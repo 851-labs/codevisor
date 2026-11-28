@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -32,4 +32,36 @@ it("serves bounded file and filesystem previews without changing original downlo
     expect((await sharp(Buffer.from(await preview.arrayBuffer())).metadata()).width).toBe(480)
     expect(Buffer.from(await (await fetch(`${server.url}${route}`)).arrayBuffer())).toEqual(bytes)
   }
+})
+
+it("answers 422 for a file the server can't make a preview of", async () => {
+  const { server } = await start()
+  const root = await mkdtemp(join(tmpdir(), "codevisor-preview-route-"))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, "broken.png")
+  await writeFile(path, "not an image")
+
+  const preview = await fetch(`${server.url}/v1/fs/file?path=${encodeURIComponent(path)}&preview=1`)
+
+  expect(preview.status).toBe(422)
+})
+
+it("keeps a server-side write failure retryable instead of calling the file unpreviewable", async () => {
+  const { server, services } = await start()
+  const root = await mkdtemp(join(tmpdir(), "codevisor-preview-route-"))
+  const previews = join(services.attachments.root, "previews")
+  await mkdir(previews, { recursive: true })
+  await chmod(previews, 0o500)
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, "image.png")
+  await writeFile(
+    path,
+    await sharp({ create: { width: 8, height: 8, channels: 3, background: "red" } })
+      .png()
+      .toBuffer()
+  )
+
+  const preview = await fetch(`${server.url}/v1/fs/file?path=${encodeURIComponent(path)}&preview=1`)
+
+  expect(preview.status).toBe(500)
 })

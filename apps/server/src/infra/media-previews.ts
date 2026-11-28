@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, rm, stat } from "node:fs/promises"
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { extname, join } from "node:path"
 import { Worker } from "node:worker_threads"
 
@@ -9,6 +9,8 @@ import sharp from "sharp"
 
 import { errorCode } from "../unknown-values.js"
 import { trimMediaPreviewCache } from "./media-preview-cache.js"
+
+export class MediaPreviewBusy extends Error {}
 
 const inFlight = new Map<string, Promise<Buffer>>()
 const waiters: Array<() => void> = []
@@ -19,7 +21,7 @@ const acquire = async (): Promise<void> => {
     active += 1
     return
   }
-  if (waiters.length >= 64) throw new Error("Media preview queue is full")
+  if (waiters.length >= 64) throw new MediaPreviewBusy("Media preview queue is full")
   await new Promise<void>((resolve) => waiters.push(resolve))
 }
 const release = (): void => {
@@ -155,12 +157,7 @@ export const mediaPreview = async (
       await mkdir(folder, { recursive: true, mode: 0o700 })
       if (mimeType === "application/pdf") await pdfFrame(path, temporary)
       else if (mimeType.startsWith("video/")) await videoFrame(path, temporary)
-      else
-        await sharp(path, { limitInputPixels: 100_000_000, sequentialRead: true, pages: 1 })
-          .rotate()
-          .resize(480, 480, { fit: "inside", withoutEnlargement: true })
-          .png()
-          .toFile(temporary)
+      else await writeFile(temporary, await imageFrame(path))
       const info = await stat(temporary)
       if (info.size > 1024 * 1024) throw new Error("Media preview exceeds its size limit")
       await rename(temporary, target)
@@ -182,6 +179,13 @@ export const mediaPreview = async (
     inFlight.delete(target)
   }
 }
+
+const imageFrame = (path: string): Promise<Buffer> =>
+  sharp(path, { limitInputPixels: 100_000_000, sequentialRead: true, pages: 1 })
+    .rotate()
+    .resize(480, 480, { fit: "inside", withoutEnlargement: true })
+    .png()
+    .toBuffer()
 
 const pdfFrame = (path: string, output: string): Promise<void> =>
   new Promise((resolve, reject) => {

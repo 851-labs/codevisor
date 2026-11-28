@@ -1,6 +1,5 @@
 import AVFoundation
 import CodevisorCore
-import CryptoKit
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
@@ -40,7 +39,8 @@ public final class AttachmentImageStore {
     return cache
   }()
 
-  private static var inFlight: [String: Task<AttachmentPreviewImage?, Never>] = [:]
+  private static var inFlight: [String: Task<AttachmentPreviewOutcome, Never>] = [:]
+  private static let maximumPreviewBytes = 1024 * 1024
   private static let disk = AttachmentPreviewDiskCache()
 
   private static var activePreviews = 0
@@ -61,6 +61,7 @@ public final class AttachmentImageStore {
   private let fetchPreview: Fetch
   private let fetchPrefix: FetchPrefix?
   private let version: Version
+  private let backoff: AttachmentPreviewBackoff
   private var versions: [String: String] = [:]
 
   public init(
@@ -68,13 +69,15 @@ public final class AttachmentImageStore {
     fetch: @escaping Fetch,
     fetchPreview: @escaping Fetch,
     fetchPrefix: FetchPrefix? = nil,
-    version: @escaping Version
+    version: @escaping Version,
+    backoff: AttachmentPreviewBackoff = .standard
   ) {
     self.namespace = namespace
     self.fetch = fetch
     self.fetchPreview = fetchPreview
     self.fetchPrefix = fetchPrefix
     self.version = version
+    self.backoff = backoff
   }
 
   public func memoryPreview(for file: PreviewFile) -> AttachmentPreviewImage? {
@@ -94,63 +97,16 @@ public final class AttachmentImageStore {
   }
 
   public func image(for file: PreviewFile) async -> AttachmentPreviewImage? {
-    let key = baseKey(for: file.source)
-    let resolvedVersion = await fileVersion(for: file.source)
-
-    if let cached = Self.memory.object(forKey: key as NSString)?.value,
-      cached.version == resolvedVersion
-    {
-      return cached
-    }
-    if let payload = await Self.disk.load(
-      baseKey: key,
-      expectedVersion: resolvedVersion
-    ), let preview = await decodeDiskPayload(payload) {
-      storeInMemory(preview, key: key)
-      return preview
-    }
-
-    let requestKey = "\(key)\u{0}\(resolvedVersion)"
-    if let task = Self.inFlight[requestKey] {
-      return await task.value
-    }
-
-    let source = file.source
-    let fetchPreview = self.fetchPreview
-    let task = Task<AttachmentPreviewImage?, Never> {
-      guard await Self.acquirePreviewSlot() else { return nil }
-      defer { Self.releasePreviewSlot() }
-      do {
-        let data = try await fetchPreview(source)
-        guard data.count <= 1024 * 1024 else { return nil }
-        return await Task.detached(priority: .userInitiated) {
-          AttachmentPreviewCodec.preview(data: data, version: resolvedVersion)
-        }.value
-      } catch { return nil }
-    }
-    Self.inFlight[requestKey] = task
-    let loaded = await task.value
-    Self.inFlight[requestKey] = nil
-    guard let loaded else { return nil }
-
-    storeInMemory(loaded, key: key)
-    Task(priority: .utility) {
-      if let encoded = await Task.detached(
-        priority: .utility,
-        operation: { () -> Data? in
-          return AttachmentPreviewCodec.pngData(for: loaded.image)
-        }
-      ).value {
-        await Self.disk.store(
-          baseKey: key,
-          version: loaded.version,
-          width: loaded.image.size.width,
-          height: loaded.image.size.height,
-          thumbnail: encoded
-        )
+    var attempt = 0
+    while true {
+      switch await loadOnce(file) {
+      case let .loaded(preview): return preview
+      case .unavailable: return nil
+      case .failed:
+        guard await backoff.wait(afterAttempt: attempt) else { return nil }
+        attempt += 1
       }
     }
-    return loaded
   }
 
   public func data(for source: PreviewFile.Source) async throws -> Data {
@@ -166,9 +122,80 @@ public final class AttachmentImageStore {
     "preview-480-v2:\(namespace):\(source.cacheKey)"
   }
 
-  private func fileVersion(for source: PreviewFile.Source) async -> String {
+  private func loadOnce(_ file: PreviewFile) async -> AttachmentPreviewOutcome {
+    let key = baseKey(for: file.source)
+    let resolvedVersion: String
+    do {
+      resolvedVersion = try await fileVersion(for: file.source)
+    } catch {
+      return AttachmentPreviewOutcome(failure: error)
+    }
+    if let stored = await storedPreview(key: key, version: resolvedVersion) { return .loaded(stored) }
+
+    let outcome = await sharedFetch(file.source, key: key, version: resolvedVersion)
+    if case let .loaded(preview) = outcome { remember(preview, key: key) }
+    return outcome
+  }
+
+  private func storedPreview(key: String, version: String) async -> AttachmentPreviewImage? {
+    if let cached = Self.memory.object(forKey: key as NSString)?.value, cached.version == version {
+      return cached
+    }
+    guard let payload = await Self.disk.load(baseKey: key, expectedVersion: version),
+      let preview = await decodeDiskPayload(payload)
+    else { return nil }
+    storeInMemory(preview, key: key)
+    return preview
+  }
+
+  private func sharedFetch(
+    _ source: PreviewFile.Source, key: String, version: String
+  ) async -> AttachmentPreviewOutcome {
+    let requestKey = "\(key)\u{0}\(version)"
+    if let task = Self.inFlight[requestKey] { return await task.value }
+
+    let fetchPreview = self.fetchPreview
+    let task = Task { await Self.fetchOutcome(source, version: version, using: fetchPreview) }
+    Self.inFlight[requestKey] = task
+    let outcome = await task.value
+    Self.inFlight[requestKey] = nil
+    return outcome
+  }
+
+  private static func fetchOutcome(
+    _ source: PreviewFile.Source, version: String, using fetchPreview: Fetch
+  ) async -> AttachmentPreviewOutcome {
+    guard await acquirePreviewSlot() else { return .failed }
+    defer { releasePreviewSlot() }
+    do {
+      return await decodedOutcome(try await fetchPreview(source), version: version)
+    } catch {
+      return AttachmentPreviewOutcome(failure: error)
+    }
+  }
+
+  private static func decodedOutcome(_ data: Data, version: String) async -> AttachmentPreviewOutcome {
+    guard data.count <= maximumPreviewBytes else { return .unavailable }
+    let preview = await Task.detached(priority: .userInitiated) {
+      AttachmentPreviewCodec.preview(data: data, version: version)
+    }.value
+    return preview.map(AttachmentPreviewOutcome.loaded) ?? .unavailable
+  }
+
+  private func remember(_ preview: AttachmentPreviewImage, key: String) {
+    storeInMemory(preview, key: key)
+    Task(priority: .utility) {
+      let encoded = await Task.detached(priority: .utility) { AttachmentPreviewCodec.pngData(for: preview.image) }.value
+      guard let encoded else { return }
+      await Self.disk.store(
+        baseKey: key, version: preview.version, width: preview.image.size.width,
+        height: preview.image.size.height, thumbnail: encoded)
+    }
+  }
+
+  private func fileVersion(for source: PreviewFile.Source) async throws -> String {
     if let cached = versions[source.cacheKey] { return cached }
-    let resolved = (try? await version(source)) ?? "unversioned"
+    let resolved = try await version(source) ?? "unversioned"
     if versions.count >= 256 { versions.removeAll(keepingCapacity: true) }
     versions[source.cacheKey] = resolved
     return resolved
@@ -208,137 +235,6 @@ public final class AttachmentImageStore {
 
 extension EnvironmentValues {
   @Entry public var attachmentImages: AttachmentImageStore? = nil
-}
-
-private actor AttachmentPreviewDiskCache {
-  struct Payload: Sendable {
-    let version: String
-    let width: CGFloat
-    let height: CGFloat
-    let thumbnail: Data
-  }
-
-  private struct Metadata: Codable {
-    let baseKey: String
-    let version: String
-    let width: Double
-    let height: Double
-  }
-
-  private struct Entry {
-    let thumbnailURL: URL
-    let metadataURL: URL
-    let size: Int
-    let modifiedAt: Date
-  }
-
-  private let maximumBytes = 128 * 1_024 * 1_024
-  private let maximumEntries = 256
-  private let directory: URL
-
-  init() {
-    directory =
-      CodevisorAppVariant.cacheURL()
-      .appendingPathComponent("AttachmentThumbnails-v1", isDirectory: true)
-  }
-
-  func load(baseKey: String, expectedVersion: String?) -> Payload? {
-    let urls = entryURLs(for: baseKey)
-    guard let metadataData = try? Data(contentsOf: urls.metadata),
-      let metadata = try? JSONDecoder().decode(Metadata.self, from: metadataData),
-      metadata.baseKey == baseKey,
-      expectedVersion == nil || metadata.version == expectedVersion,
-      metadata.width.isFinite,
-      metadata.height.isFinite,
-      metadata.width > 0,
-      metadata.height > 0,
-      let thumbnail = try? Data(contentsOf: urls.thumbnail)
-    else { return nil }
-
-    let now = Date()
-    try? FileManager.default.setAttributes(
-      [.modificationDate: now],
-      ofItemAtPath: urls.thumbnail.path
-    )
-    try? FileManager.default.setAttributes(
-      [.modificationDate: now],
-      ofItemAtPath: urls.metadata.path
-    )
-    return Payload(
-      version: metadata.version,
-      width: metadata.width,
-      height: metadata.height,
-      thumbnail: thumbnail
-    )
-  }
-
-  func store(
-    baseKey: String,
-    version: String,
-    width: CGFloat,
-    height: CGFloat,
-    thumbnail: Data
-  ) {
-    guard width.isFinite, height.isFinite, width > 0, height > 0 else { return }
-    let manager = FileManager.default
-    do {
-      try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-      let urls = entryURLs(for: baseKey)
-      let metadata = Metadata(
-        baseKey: baseKey,
-        version: version,
-        width: width,
-        height: height
-      )
-      try thumbnail.write(to: urls.thumbnail, options: .atomic)
-      try JSONEncoder().encode(metadata).write(to: urls.metadata, options: .atomic)
-      trimIfNeeded()
-    } catch {
-    }
-  }
-
-  private func entryURLs(for baseKey: String) -> (thumbnail: URL, metadata: URL) {
-    let digest = SHA256.hash(data: Data(baseKey.utf8))
-      .map { String(format: "%02x", $0) }
-      .joined()
-    return (
-      directory.appendingPathComponent("\(digest).thumb"),
-      directory.appendingPathComponent("\(digest).json")
-    )
-  }
-
-  private func trimIfNeeded() {
-    let manager = FileManager.default
-    let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
-    guard
-      let files = try? manager.contentsOfDirectory(
-        at: directory,
-        includingPropertiesForKeys: Array(keys),
-        options: [.skipsHiddenFiles]
-      )
-    else { return }
-
-    var entries: [Entry] = files.compactMap { thumbnailURL in
-      guard thumbnailURL.pathExtension == "thumb",
-        let values = try? thumbnailURL.resourceValues(forKeys: keys)
-      else { return nil }
-      return Entry(
-        thumbnailURL: thumbnailURL,
-        metadataURL: thumbnailURL.deletingPathExtension().appendingPathExtension("json"),
-        size: values.fileSize ?? 0,
-        modifiedAt: values.contentModificationDate ?? .distantPast
-      )
-    }
-    var totalBytes = entries.reduce(0) { $0 + $1.size }
-    guard entries.count > maximumEntries || totalBytes > maximumBytes else { return }
-    entries.sort { $0.modifiedAt < $1.modifiedAt }
-    while entries.count > maximumEntries || totalBytes > maximumBytes {
-      let evicted = entries.removeFirst()
-      totalBytes -= evicted.size
-      try? manager.removeItem(at: evicted.thumbnailURL)
-      try? manager.removeItem(at: evicted.metadataURL)
-    }
-  }
 }
 
 public nonisolated func attachmentPreviewImage(
