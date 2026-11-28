@@ -35,6 +35,9 @@ struct GeneralSettingsView: View {
 
   private var generalSection: some View {
     Section {
+      if !CodevisorAppVariant.isDevelopment {
+        OpenAtLoginRow()
+      }
       MenuBarModeRow()
       Toggle("Ask before quitting", isOn: confirmBeforeQuitting)
         .toggleStyle(.switch)
