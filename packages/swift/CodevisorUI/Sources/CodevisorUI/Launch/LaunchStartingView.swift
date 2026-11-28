@@ -32,5 +32,5 @@ public struct LaunchStartingView: View {
 
   private var showsSpinner: Bool { isSlow || spinnerDelayPassed }
 
-  private static var spinnerDelay: Duration { .milliseconds(500) }
+  private static var spinnerDelay: Duration { .seconds(2) }
 }
