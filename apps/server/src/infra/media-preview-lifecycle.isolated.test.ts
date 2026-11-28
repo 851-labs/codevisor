@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => {
     mkdir: vi.fn(),
     rename: vi.fn(),
     rm: vi.fn(),
+    writeFile: vi.fn(),
     render: vi.fn(),
     spawn: vi.fn(),
     worker: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock("sharp", () => ({
       rotate: () => image,
       resize: () => image,
       png: () => image,
-      toFile: mocks.render
+      toBuffer: mocks.render
     }
     return image
   }

@@ -4,7 +4,6 @@ import { homedir } from "node:os"
 import { basename, extname, isAbsolute, join, resolve as resolvePath } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { mediaPreview } from "../infra/media-previews.js"
 import {
   HttpFailure,
   requestedByteRange,
@@ -13,6 +12,7 @@ import {
   type CodevisorServerServices
 } from "../server-context.js"
 import { stringField } from "../unknown-values.js"
+import { servedMediaPreview } from "./media-preview-response.js"
 
 const filesystemMimeTypes: Readonly<Record<string, string>> = {
   ".aac": "audio/aac",
@@ -90,7 +90,7 @@ const serveFilesystemPreview = async (
   resolved: string,
   info: Stats
 ): Promise<boolean> => {
-  const preview = await mediaPreview(
+  const preview = await servedMediaPreview(
     resolved,
     filesystemMimeType(resolved),
     services.attachments.root,

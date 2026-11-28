@@ -13,6 +13,7 @@ final class TranscriptBotImageRowHost: TranscriptMountedRowHost {
   private var source = ""
   private var alt = ""
   private var image: MarkdownImage?
+  private var imageLoader: MarkdownImageLoader?
   private var loadTask: Task<Void, Never>?
   private var linkAction: MarkdownLinkAction?
   private var reportedHeight: CGFloat?
@@ -46,14 +47,26 @@ final class TranscriptBotImageRowHost: TranscriptMountedRowHost {
     self.alt = alt
     setAccessibilityLabel(alt.isEmpty ? "Image" : alt)
     reportedHeight = knownHeight
-    guard source != self.source else {
+    guard source != self.source || imageLoader.id != self.imageLoader?.id else {
       layoutPicture()
       return
     }
 
     self.source = source
+    self.imageLoader = imageLoader
+    cancelLoad()
     show(nil)
-    load(source, using: imageLoader)
+    loadIfNeeded()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window != nil else {
+      cancelLoad()
+      return
+    }
+
+    loadIfNeeded()
   }
 
   override func layout() {
@@ -113,13 +126,21 @@ final class TranscriptBotImageRowHost: TranscriptMountedRowHost {
     placeholder.addSubview(placeholderIcon)
   }
 
-  private func load(_ source: String, using loader: MarkdownImageLoader) {
-    loadTask?.cancel()
+  private func loadIfNeeded() {
+    guard image == nil, loadTask == nil, !source.isEmpty, let imageLoader else { return }
+
+    let source = source
     loadTask = Task { [weak self] in
-      let loaded = await loader.image(for: source)
-      guard !Task.isCancelled, let self, self.source == source else { return }
+      let loaded = await imageLoader.image(for: source)
+      guard !Task.isCancelled, let self else { return }
+      self.loadTask = nil
       self.show(loaded)
     }
+  }
+
+  private func cancelLoad() {
+    loadTask?.cancel()
+    loadTask = nil
   }
 
   private func show(_ loaded: MarkdownImage?) {
