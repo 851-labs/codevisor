@@ -92,15 +92,10 @@ struct RootView: View {
           created.setWindowFocused(clientWindow.window?.isKeyWindow == true)
           ChromiumAutomationBridge.shared.addStore(created)
         }
-        if !AppPreview.isRunning {
-          await environment.cloud.bootstrap()
-        }
       }
       .modifier(SidebarModeSelectionMemory(selection: selectionRef) { panelLayout.dismissDrawer() })
       .modifier(TabSwitchBenchSteps(store: store, window: clientWindow))
       .modifier(SidebarSelectionHistory(selection: selectionRef, revealRequest: sidebarRevealRequest))
-      .modifier(UpdateCenterUpkeep())
-      .modifier(ConnectionRecoveryUpkeep())
       .modifier(ChromiumBrowserHostSync())
       .modifier(CloudAuthDeeplinkHandling())
       .modifier(KeyboardNavigationPrompt())
