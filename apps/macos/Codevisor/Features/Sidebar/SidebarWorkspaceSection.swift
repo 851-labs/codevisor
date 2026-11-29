@@ -13,7 +13,6 @@ struct SidebarWorkspaceSection: View, Equatable {
   let store: SessionStore?
   let grouping: SidebarGrouping
   let rowDetails: [SidebarRowDetail]
-  var status: SidebarRowStatus? = nil
   let selection: SelectionMarkers<SidebarRowID>
   let isPinned: Bool
   let headingNamesMachine: Bool
@@ -25,7 +24,7 @@ struct SidebarWorkspaceSection: View, Equatable {
 
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.item == rhs.item && lhs.store === rhs.store && lhs.grouping == rhs.grouping
-      && lhs.rowDetails == rhs.rowDetails && lhs.status == rhs.status && lhs.selection === rhs.selection
+      && lhs.rowDetails == rhs.rowDetails && lhs.selection === rhs.selection
       && lhs.isPinned == rhs.isPinned
       && lhs.headingNamesMachine == rhs.headingNamesMachine && lhs.isReordering == rhs.isReordering
       && lhs.sectionPlacement == rhs.sectionPlacement
@@ -36,6 +35,7 @@ struct SidebarWorkspaceSection: View, Equatable {
     let content = SidebarRowContent(environment: environment, store: store, grouping: grouping, rowDetails: rowDetails)
     if let listItem = content.listItem(for: item, includingArchived: true) {
       let workspace = listItem.workspace
+      let status = SidebarRowStatusSource(environment: environment, store: store).status(of: item)
       SidebarWorkspaceRow(
         details: content.details(
           for: listItem, isPinned: isPinned, headingNamesMachine: headingNamesMachine, status: status),
@@ -124,7 +124,7 @@ struct SidebarRowContent {
   }
 
   func projectName(onServer serverId: String, projectId: UUID) -> String? {
-    ProjectGroup.grouping(list.projects).first { $0.contains(serverId: serverId, projectId: projectId) }?.name
+    list.projectGroups.name(ofProject: projectId, onServer: serverId)
   }
 
   func pullRequest(for workspace: Workspace) -> ServerGitPullRequest? {

@@ -9,7 +9,7 @@ extension SidebarView {
     guard store != nil else { return [:] }
 
     let ids = listed.map(\.id) + [revealed?.workspaceID].compactMap { $0 }
-    return SidebarNestedTabs(environment: environment).tabs(of: ids)
+    return nestedTabIndex.tabs(of: ids, source: SidebarNestedTabs(environment: environment))
   }
 
   var selectionTarget: SidebarSelectionTarget? {
@@ -93,14 +93,11 @@ extension SidebarView {
 struct SidebarNestedTabs {
   let environment: AppEnvironment
 
-  func tabs(of workspaceIDs: [UUID]) -> [UUID: [UUID]] {
-    var tabs: [UUID: [UUID]] = [:]
-    for id in workspaceIDs {
-      guard let workspace = environment.navigationStore.workspaceEntries.entry(id).workspace, nestsTabs(workspace)
-      else { continue }
-      tabs[id] = AgentChatTabs.listedTabIds(of: workspace, sessions: environment.projectList)
-    }
-    return tabs
+  func tabs(of workspaceID: UUID) -> [UUID]? {
+    guard let workspace = environment.navigationStore.workspaceEntries.entry(workspaceID).workspace,
+      nestsTabs(workspace)
+    else { return nil }
+    return AgentChatTabs.listedTabIds(of: workspace, sessions: environment.projectList)
   }
 
   private func nestsTabs(_ workspace: Workspace) -> Bool {

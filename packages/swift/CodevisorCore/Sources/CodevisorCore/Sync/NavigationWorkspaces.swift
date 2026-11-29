@@ -60,6 +60,8 @@ public final class NavigationWorkspaces {
   @ObservationIgnored private var sidebarIndex: [UUID: UUID] = [:]
   @ObservationIgnored private var parentIndex: [UUID: WorkspaceParentLink] = [:]
   @ObservationIgnored private var botProjectIndex: Set<UUID> = []
+  @ObservationIgnored private var closedChatIndex: [UUID: UUID] = [:]
+  @ObservationIgnored private var placements: [UUID: WorkspaceSidebarPlacement] = [:]
   @ObservationIgnored var lookup: (UUID) -> Workspace? = { _ in nil }
 
   init() {}
@@ -74,19 +76,33 @@ public final class NavigationWorkspaces {
   func apply(_ projection: NavigationProjection, changed: Set<UUID>, removed: Set<UUID>) {
     for id in changed { entries[id]?.update(projection.workspacesById[id]) }
     for id in removed { entries[id]?.update(nil) }
+    let moved = updatePlacements(projection, changed: changed, removed: removed)
     let parents = Self.parentLinks(in: projection)
     let botProjects = Self.botProjectIds(in: projection)
+    let closedChats = Self.closedChats(in: projection)
     guard
-      !changed.isEmpty || !removed.isEmpty || projection.sessionIndex != sidebarIndex || parents != parentIndex
-        || botProjects != botProjectIndex
+      moved || projection.sessionIndex != sidebarIndex || parents != parentIndex || botProjects != botProjectIndex
+        || closedChats != closedChatIndex
     else { return }
     sidebarIndex = projection.sessionIndex
     parentIndex = parents
     botProjectIndex = botProjects
-    let live = Self.live(from: projection, parents: parents)
+    closedChatIndex = closedChats
+    let live = Self.live(from: projection, parents: parents, closedChats: closedChats, placements: placements)
     if live != sidebar { sidebar = live }
     let nextArchived = Self.archived(from: projection)
     if nextArchived != archived { archived = nextArchived }
+  }
+
+  private func updatePlacements(_ projection: NavigationProjection, changed: Set<UUID>, removed: Set<UUID>) -> Bool {
+    var moved = false
+    for id in changed.union(removed) {
+      let placement = projection.workspacesById[id].map(WorkspaceSidebarPlacement.init)
+      guard placement != placements[id] else { continue }
+      placements[id] = placement
+      moved = true
+    }
+    return moved
   }
 
   static func archived(from projection: NavigationProjection) -> [WorkspaceSidebarItem] {
@@ -125,16 +141,21 @@ public final class NavigationWorkspaces {
     }
   }
 
-  static func live(
-    from projection: NavigationProjection, parents: [UUID: WorkspaceParentLink]
-  ) -> [WorkspaceSidebarItem] {
+  static func closedChats(in projection: NavigationProjection) -> [UUID: UUID] {
     var indexedChats: [UUID: UUID] = [:]
     for session in projection.sessions {
       guard let workspaceId = projection.sessionIndex[session.id], indexedChats[workspaceId] == nil else { continue }
       indexedChats[workspaceId] = session.id
     }
+    return indexedChats
+  }
+
+  static func live(
+    from projection: NavigationProjection, parents: [UUID: WorkspaceParentLink], closedChats indexedChats: [UUID: UUID],
+    placements: [UUID: WorkspaceSidebarPlacement]
+  ) -> [WorkspaceSidebarItem] {
     let live = projection.workspaces.filter { !$0.isArchived }
-      .map { (workspace: $0, position: $0.effectiveSidebarPosition) }
+      .map { (workspace: $0, position: placements[$0.id]?.position ?? $0.effectiveSidebarPosition) }
       .sorted { lhs, rhs in
         if lhs.position != rhs.position { return lhs.position < rhs.position }
         if lhs.workspace.serverId != rhs.workspace.serverId { return lhs.workspace.serverId < rhs.workspace.serverId }

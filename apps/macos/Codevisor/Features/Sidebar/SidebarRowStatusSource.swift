@@ -7,11 +7,12 @@ struct SidebarRowStatusSource {
   let environment: AppEnvironment
   let store: SessionStore?
 
-  var statuses: SidebarRowStatuses {
+  func status(of item: WorkspaceSidebarItem) -> SidebarRowStatus? {
     let list = environment.projectList
-    return SidebarRowStatuses(
-      environment.navigationStore.workspaceEntries.sidebar, chats: list.sessions, mainChat: list.mainChat(of:),
-      activity: activity(of:), chatless: terminalActivity(of:))
+    let main = list.mainChat(of: item)
+    let owned = main.map { list.sessionEntry($0.id, serverId: $0.serverId).ownedChats } ?? []
+    return SidebarRowStatuses.status(
+      of: item, mainChat: main, ownedChats: owned, activity: activity(of:), chatless: { terminalActivity(of: item) })
   }
 
   func status(of chat: ChatSession) -> SidebarRowStatus? {

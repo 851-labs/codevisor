@@ -28,10 +28,12 @@ extension SidebarView {
     rowContent.subtitle(for: workspace, isPinned: isPinned(workspace))
   }
 
-  private var shownWorkspaceItems: (active: [WorkspaceSidebarItem], archived: [WorkspaceSidebarItem]) {
+  private func shownWorkspaceItems(
+    in rows: [SidebarRow]
+  ) -> (active: [WorkspaceSidebarItem], archived: [WorkspaceSidebarItem]) {
     var active: [WorkspaceSidebarItem] = []
     var archived: [WorkspaceSidebarItem] = []
-    for row in sidebarRows {
+    for row in rows {
       switch row.kind {
       case let .workspace(item, .archived): archived.append(item)
       case let .workspace(item, .pinned), let .workspace(item, .custom), let .workspace(item, .group):
@@ -42,15 +44,15 @@ extension SidebarView {
     return (active, archived)
   }
 
-  var gitLookupRefreshKey: SidebarGitLookups.RefreshKey? {
+  func gitLookupRefreshKey(_ rows: [SidebarRow]) -> SidebarGitLookups.RefreshKey? {
     guard store != nil else { return nil }
     return SidebarGitLookups.refreshKey(
       details: rowDetails, workspaceIds: listedSidebarItems.map(\.id),
-      archivedWorkspaceIds: shownWorkspaceItems.archived.map(\.id))
+      archivedWorkspaceIds: shownWorkspaceItems(in: rows).archived.map(\.id))
   }
 
   func refreshGitLookups() {
-    let shown = shownWorkspaceItems
+    let shown = shownWorkspaceItems(in: sidebarRows)
     let entries = environment.navigationStore.workspaceEntries
     store?.gitLookups.refresh(
       active: shown.active.compactMap(listItem(for:)).map(\.workspace),

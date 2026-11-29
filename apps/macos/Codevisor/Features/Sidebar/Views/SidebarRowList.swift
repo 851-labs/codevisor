@@ -6,11 +6,15 @@ struct SidebarRowList<Row: Equatable, ID: Hashable, Content: View>: View {
   let id: (Row) -> ID
   var spacing: CGFloat = 1
   let animation: Animation?
+  var windowing: SidebarRowWindowing<Row, ID>? = nil
   @ViewBuilder let content: (Row) -> Content
   @State private var shown: [Shown] = []
   @State private var isPrimed = false
   @State private var progress = SidebarFoldProgress()
   @State private var batch = 0
+  @State private var heights = SidebarRowHeights()
+  @State private var band = SidebarRowBand.initial
+  @State private var estimateRevision = 0
 
   private struct Shown: Identifiable {
     let id: ID
@@ -21,13 +25,16 @@ struct SidebarRowList<Row: Equatable, ID: Hashable, Content: View>: View {
   var body: some View {
     let displayed = displayed
     SidebarRowStack(spacing: spacing, progress: progress, batch: batch) {
-      ForEach(displayed) { item in
-        content(item.row)
-          .modifier(SidebarRowFoldModifier(visibility: item.visibility))
-          .transition(item.visibility.isFolding && item.visibility.target == 1 ? .opacity : .identity)
+      if let windowing {
+        windowedRows(displayed, windowing: windowing)
+      } else {
+        ForEach(displayed) { item in
+          shownRow(item)
+        }
       }
     }
     .animation(animation, value: displayed.map(\.id))
+    .modifier(SidebarRowBandReader(isActive: windowing != nil, band: $band))
     .onAppear {
       shown = rows.map { Shown(id: id($0), row: $0, visibility: .shown) }
       isPrimed = true
@@ -35,6 +42,45 @@ struct SidebarRowList<Row: Equatable, ID: Hashable, Content: View>: View {
     .onChange(of: rows) { previous, current in
       if previous.map(id) == current.map(id) { refresh() } else { reconcile() }
     }
+  }
+
+  private func shownRow(_ item: Shown) -> some View {
+    content(item.row)
+      .modifier(SidebarRowFoldModifier(visibility: item.visibility))
+      .transition(item.visibility.isFolding && item.visibility.target == 1 ? .opacity : .identity)
+  }
+
+  private func windowedRows(_ displayed: [Shown], windowing: SidebarRowWindowing<Row, ID>) -> some View {
+    let window = plan(displayed, windowing: windowing)
+    windowing.onPlan(window)
+    return ForEach(window.entries) { entry in
+      switch entry {
+      case let .row(index, _):
+        measuredRow(displayed[index], kind: windowing.kind(displayed[index].row))
+      case let .gap(gap):
+        Color.clear.frame(height: gap.height)
+          .accessibilityHidden(true)
+          .modifier(SidebarRowFoldModifier(visibility: gap.visibility))
+          .transition(.identity)
+      }
+    }
+  }
+
+  private func plan(_ displayed: [Shown], windowing: SidebarRowWindowing<Row, ID>) -> SidebarRowWindow<ID> {
+    _ = estimateRevision
+    return SidebarRowWindow(
+      displayed.map { SidebarRowFold.Placement($0.id, $0.visibility) },
+      heights: displayed.map { heights.height(of: AnyHashable($0.id), kind: windowing.kind($0.row)) },
+      spacing: spacing, shown: band, keeping: windowing.keptIDs())
+  }
+
+  private func measuredRow(_ item: Shown, kind: Int) -> some View {
+    content(item.row)
+      .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
+        if heights.record(height, for: AnyHashable(item.id), kind: kind) { estimateRevision += 1 }
+      }
+      .modifier(SidebarRowFoldModifier(visibility: item.visibility))
+      .transition(item.visibility.isFolding && item.visibility.target == 1 ? .opacity : .identity)
   }
 
   private var displayed: [Shown] {
@@ -91,6 +137,19 @@ struct SidebarRowList<Row: Equatable, ID: Hashable, Content: View>: View {
         rows[placement.id].map { Shown(id: placement.id, row: $0, visibility: .shown) }
       }
       progress = SidebarFoldProgress()
+    }
+  }
+}
+
+private struct SidebarRowBandReader: ViewModifier {
+  let isActive: Bool
+  @Binding var band: ClosedRange<CGFloat>
+
+  func body(content: Content) -> some View {
+    if isActive {
+      content.onGeometryChange(for: ClosedRange<CGFloat>.self, of: SidebarRowBand.of) { band = $0 }
+    } else {
+      content
     }
   }
 }

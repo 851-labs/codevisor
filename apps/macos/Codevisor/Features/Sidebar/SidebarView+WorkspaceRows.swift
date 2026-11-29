@@ -8,17 +8,49 @@ extension SidebarView {
     let namingMachine = Self.placementsNamingMachine(in: rows)
     let sections = environment.workspaceSections.sections
     let membership = environment.workspaceSections.membership
-    let statuses = rowStatuses
     let details = rowDetails
-    return SidebarRowList(rows: rows, id: \.placedID, animation: Motion.listReflow(reduceMotion: reduceMotion)) { row in
+    return SidebarRowList(
+      rows: rows, id: \.placedID, animation: Motion.listReflow(reduceMotion: reduceMotion),
+      windowing: rowWindowing(rows)
+    ) { row in
       workspaceRegionRow(
         row, actions: actions, namingMachine: namingMachine, sections: sections,
-        membership: membership, statuses: statuses, rowDetails: details)
+        membership: membership, rowDetails: details)
+    }
+    .onGeometryChange(for: CGRect.self) { proxy in
+      proxy.frame(in: SidebarReorderSpace.coordinateSpace)
+    } action: { frame in
+      dragGeometry.listFrame = frame
+      if reorder.lifted != nil { frameUnbuiltRows() }
     }
   }
 
-  private var rowStatuses: SidebarRowStatuses {
-    SidebarRowStatusSource(environment: environment, store: store).statuses
+  private func rowWindowing(_ rows: [SidebarRow]) -> SidebarRowWindowing<SidebarRow, SidebarPlacedRowID> {
+    SidebarRowWindowing(
+      kind: Self.heightKind,
+      keptIDs: { keptRowIDs(in: rows) },
+      onPlan: { dragGeometry.rowWindow = $0 })
+  }
+
+  private func keptRowIDs(in rows: [SidebarRow]) -> Set<SidebarPlacedRowID> {
+    guard let kept = keptWorkspaceID else { return [] }
+
+    return Set(rows.filter { $0.workspaceID == kept }.map(\.placedID))
+  }
+
+  private var keptWorkspaceID: UUID? {
+    if case let .archivedWorkspace(_, id) = selection { return id }
+    return routedWorkspace?.id
+  }
+
+  private static func heightKind(_ row: SidebarRow) -> Int {
+    switch row.kind {
+    case .workspace: 0
+    case .tab: 1
+    case .group: 2
+    case .section: 3
+    case .showMoreArchived: 4
+    }
   }
 
   private static func placementsNamingMachine(in rows: [SidebarRow]) -> Set<SidebarRow.Placement> {
@@ -33,7 +65,7 @@ extension SidebarView {
   private func workspaceRegionRow(
     _ row: SidebarRow,
     actions: SidebarWorkspaceSection.Actions, namingMachine: Set<SidebarRow.Placement>, sections: [CustomSection],
-    membership: [UUID: UUID], statuses: SidebarRowStatuses, rowDetails: [SidebarRowDetail]
+    membership: [UUID: UUID], rowDetails: [SidebarRowDetail]
   ) -> some View {
     switch row.kind {
     case let .section(.pinned, isExpanded):
@@ -62,7 +94,6 @@ extension SidebarView {
     case let .workspace(item, placement):
       SidebarWorkspaceSection(
         item: item, store: store, grouping: grouping, rowDetails: rowDetails,
-        status: statuses.status(of: item.id),
         selection: selectionModel.rows,
         isPinned: placement == .pinned, headingNamesMachine: namingMachine.contains(placement),
         isReordering: isReordering,
@@ -131,7 +162,7 @@ extension SidebarView {
   }
 }
 
-private struct SidebarPlacedRowID: Hashable {
+struct SidebarPlacedRowID: Hashable {
   let id: SidebarRowID
   let section: SidebarSection
 }
@@ -139,5 +170,10 @@ private struct SidebarPlacedRowID: Hashable {
 extension SidebarRow {
   fileprivate var placedID: SidebarPlacedRowID {
     SidebarPlacedRowID(id: id, section: section)
+  }
+
+  fileprivate var workspaceID: UUID? {
+    guard case let .workspace(item, _) = kind else { return nil }
+    return item.id
   }
 }
