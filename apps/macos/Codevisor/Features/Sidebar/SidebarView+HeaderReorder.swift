@@ -10,6 +10,7 @@ extension SidebarView {
       reorder: reorder, row: header, isEnabled: isEnabled,
       lift: {
         guard let blocks = SidebarWorkspaceDrops.blocks(dragging: header, in: sidebarRows) else { return }
+        frameUnbuiltRows()
         reorder.liftBlock(header, in: blocks)
       },
       commit: commitHeaderDrop)

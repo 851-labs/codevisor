@@ -8,9 +8,19 @@ extension SidebarView {
       reorder: reorder, row: .workspace(id),
       lift: {
         guard let region = SidebarWorkspaceDrops.region(dragging: id, in: sidebarRows) else { return }
+        frameUnbuiltRows()
         reorder.liftItem(id, row: .workspace(id), in: region)
       },
       commit: commitWorkspaceDrop)
+  }
+
+  func frameUnbuiltRows() {
+    guard let window = dragGeometry.rowWindow, let list = dragGeometry.listFrame else { return }
+
+    for slot in window.slots where slot.height > 0 && !slot.isBuilt {
+      reorder.frames[slot.id.id] = CGRect(
+        x: list.minX, y: list.minY + slot.top, width: list.width, height: slot.height)
+    }
   }
 
   func recordWorkspaceFrame(_ frame: CGRect, for id: UUID, in placement: SidebarRow.Placement) {

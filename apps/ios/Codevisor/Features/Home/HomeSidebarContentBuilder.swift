@@ -35,7 +35,6 @@ struct HomeSidebarContentBuilder {
   }
 
   func content(_ preferences: HomeSidebarPreferences) -> HomeSidebarContent {
-    let projectGroups = ProjectGroup.grouping(environment.projectList.projects)
     let homes = botHomes
     let archivedIDs = Set(environment.navigationStore.workspaceEntries.archived.map(\.id))
     let tree = SidebarWorkspaceTree(
@@ -58,22 +57,17 @@ struct HomeSidebarContentBuilder {
         workspace.isArchived == (placement == .archived)
       else { return nil }
       return sidebarWorkspace(
-        workspace, item: item, preferences: preferences, projectGroups: projectGroups,
-        heading: placement.heading, statuses: statuses)
+        workspace, item: item, preferences: preferences, heading: placement.heading, statuses: statuses)
     }
     content.canCreateBots = !environment.bots.botMachines.isEmpty
-    let bots = botConversations.map {
-      sidebarBot($0, preferences: preferences, projectGroups: projectGroups)
-    }
+    let bots = botConversations.map { sidebarBot($0, preferences: preferences) }
     content.bots = bots.filter { !$0.bot.isArchived }
     content.archivedBots = bots.filter(\.bot.isArchived)
     content.botSections = environment.botSections.sections
     return content
   }
 
-  private func sidebarBot(
-    _ conversation: BotConversation, preferences: HomeSidebarPreferences, projectGroups: [ProjectGroup]
-  ) -> HomeSidebarBot {
+  private func sidebarBot(_ conversation: BotConversation, preferences: HomeSidebarPreferences) -> HomeSidebarBot {
     let bot = conversation.bot
     let session = environment.projectList.session(bot.sessionId, serverId: bot.serverId)
     return HomeSidebarBot(
@@ -81,7 +75,7 @@ struct HomeSidebarContentBuilder {
       status: session.map(status(for:)) ?? .idle,
       machine: preferences.rowDetails.contains(.machine) ? rowMachine(serverId: bot.serverId) : nil,
       home: environment.navigationStore.workspaceEntries.sidebar.first { $0.id == bot.workspaceId }
-        .flatMap { botSidebarWorkspace($0, preferences: preferences, projectGroups: projectGroups) },
+        .flatMap { botSidebarWorkspace($0, preferences: preferences) },
       sectionID: environment.botSections.membership[bot.id]
     )
   }
@@ -101,19 +95,17 @@ struct HomeSidebarContentBuilder {
   }
 
   private func botSidebarWorkspace(
-    _ item: WorkspaceSidebarItem, preferences: HomeSidebarPreferences, projectGroups: [ProjectGroup]
+    _ item: WorkspaceSidebarItem, preferences: HomeSidebarPreferences
   ) -> HomeSidebarWorkspace? {
     guard let workspace = environment.navigationStore.workspaceEntries.entry(item.id).workspace else { return nil }
-    return sidebarWorkspace(
-      workspace, item: item, preferences: preferences, projectGroups: projectGroups, heading: nil)
+    return sidebarWorkspace(workspace, item: item, preferences: preferences, heading: nil)
   }
 
   func agentDetails(
     for workspace: Workspace, item: WorkspaceSidebarItem, rowDetails: [SidebarRowDetail], status: SidebarRowStatus?
   ) -> HomeSidebarRowDetails {
     var details = sidebarWorkspace(
-      workspace, item: item, preferences: HomeSidebarPreferences(rowDetails: rowDetails),
-      projectGroups: ProjectGroup.grouping(environment.projectList.projects), heading: nil
+      workspace, item: item, preferences: HomeSidebarPreferences(rowDetails: rowDetails), heading: nil
     ).details
     details.rowStatus = status
     return details
@@ -130,7 +122,7 @@ struct HomeSidebarContentBuilder {
       subtitle: SidebarRowSubtitle.make(
         details: rowDetails,
         title: chat.title,
-        projectName: projectName(of: chat),
+        projectName: environment.projectList.projectGroups.name(ofProject: chat.projectId, onServer: chat.serverId),
         branch: checkout?.git.flatMap(SidebarGitLookups.head(of:)),
         worktreeName: checkout?.worktreeName,
         groupNamesProject: false
@@ -155,11 +147,6 @@ struct HomeSidebarContentBuilder {
     )
   }
 
-  private func projectName(of chat: ChatSession) -> String? {
-    ProjectGroup.grouping(environment.projectList.projects)
-      .first { $0.contains(serverId: chat.serverId, projectId: chat.projectId) }?.name
-  }
-
   private func known(_ items: [WorkspaceSidebarItem]) -> [WorkspaceSidebarItem] {
     items.filter { environment.machines.machine(for: $0.serverId) != nil }
   }
@@ -168,16 +155,14 @@ struct HomeSidebarContentBuilder {
     _ workspace: Workspace,
     item: WorkspaceSidebarItem,
     preferences: HomeSidebarPreferences,
-    projectGroups: [ProjectGroup],
     heading: SidebarWorkspaceGroup.Heading?,
     statuses: SidebarRowStatuses? = nil
   ) -> HomeSidebarWorkspace {
     let details = preferences.rowDetails
     let rowStatus = workspace.isArchived ? nil : statuses?.status(of: workspace.id)
     let rows = workspace.isArchived ? [] : rows(for: workspace)
-    let projectName = projectGroups.first {
-      $0.contains(serverId: workspace.serverId, projectId: workspace.projectId)
-    }?.name
+    let projectName = environment.projectList.projectGroups.name(
+      ofProject: workspace.projectId, onServer: workspace.serverId)
     let mainChatId = environment.projectList.mainChat(of: item)?.id
     return HomeSidebarWorkspace(
       id: workspace.id,

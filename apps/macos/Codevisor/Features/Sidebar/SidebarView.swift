@@ -30,6 +30,7 @@ struct SidebarView: View {
   @ClientPreference(SidebarPreferenceKey.machineOrder, default: []) var machineOrder: [String]
   @ClientPreference(SidebarPreferenceKey.projectOrder, default: []) var projectOrder: [String]
   @State var dragGeometry = SidebarDragGeometryStore()
+  @State var nestedTabIndex = SidebarNestedTabIndex()
 
   var list: ProjectListModel { environment.projectList }
   var groupingChoice: SidebarGroupingChoice { SidebarGroupingChoice(environment: environment) }
@@ -38,18 +39,17 @@ struct SidebarView: View {
   var isReordering: Bool { reorder.lifted != nil || tabDrag != nil }
 
   var body: some View {
-    sidebarConfiguredView
+    sidebarConfiguredView(sidebarRows)
   }
 
-  private var sidebarContent: some View {
-    let rows = sidebarRows
+  private func sidebarContent(_ rows: [SidebarRow]) -> some View {
     let rowIDs = shownRows.show(rows)
     return ScrollViewReader { proxy in
       ScrollView {
         VStack(spacing: 0) {
           newChatRows
           if !rows.isEmpty {
-            workspaceGroupList(workspaceGroups, rows: rows)
+            workspaceGroupList(rows)
           }
         }
         .padding(.top, 8)
@@ -69,7 +69,7 @@ struct SidebarView: View {
         SidebarSelectionSyncView(
           target: { selectionTarget }, rowIDs: rowIDs, model: selectionModel,
           takeScrollRequest: { revealRequest.take($0) },
-          scroll: { proxy.scrollTo($0) })
+          scroll: { id in Task { proxy.scrollTo(id) } })
       )
     }
     .scrollContentBackground(.hidden)
@@ -159,7 +159,7 @@ struct SidebarView: View {
     .allowsHitTesting(false)
   }
 
-  private func workspaceGroupList(_ groups: [SidebarWorkspaceGroup], rows: [SidebarRow]) -> some View {
+  private func workspaceGroupList(_ rows: [SidebarRow]) -> some View {
     workspaceRowList(rows)
       .padding(.horizontal, 10)
       .padding(.bottom, 8)
@@ -167,17 +167,17 @@ struct SidebarView: View {
 
   static let groupIndent: CGFloat = 8
 
-  private var vibrantContent: some View {
+  private func vibrantContent(_ rows: [SidebarRow]) -> some View {
     SidebarVibrancyHost {
-      sidebarContent
+      sidebarContent(rows)
         .environment(environment)
         .environment(\.isActiveSidebarMode, isActiveSidebarMode)
     }
     .ignoresSafeArea(.container, edges: .top)
   }
 
-  private var sidebarInteractionView: some View {
-    vibrantContent
+  private func sidebarInteractionView(_ rows: [SidebarRow]) -> some View {
+    vibrantContent(rows)
       .contentShape(Rectangle())
       .sheet(isPresented: $showingAddProject) {
         NewProjectSheet(serverId: environment.defaultComposerServerId) { project in
@@ -187,8 +187,8 @@ struct SidebarView: View {
       }
   }
 
-  private var sidebarAlertsView: some View {
-    sidebarInteractionView
+  private func sidebarAlertsView(_ rows: [SidebarRow]) -> some View {
+    sidebarInteractionView(rows)
       .modifier(
         SidebarAlertsModifier(
           pendingImport: $pendingImport,
@@ -199,9 +199,10 @@ struct SidebarView: View {
       .modifier(SectionPromptModifier(prompt: $sectionPrompt, store: environment.workspaceSections))
   }
 
-  private var sidebarConfiguredView: some View {
-    sidebarAlertsView
-      .onChange(of: workspaceSectionIDs) { previous, current in
+  private func sidebarConfiguredView(_ rows: [SidebarRow]) -> some View {
+    let refreshKey = gitLookupRefreshKey(rows)
+    return sidebarAlertsView(rows)
+      .onChange(of: workspaceSectionIDs(rows)) { previous, current in
         followArchivedSelection(from: previous, to: current)
       }
       .forgetsPlacementOfArchivedWorkspaces()
@@ -210,15 +211,15 @@ struct SidebarView: View {
           store?.clearWorkspaceStepHandler(owner: stepHandlerOwner)
         }
       }
-      .task(id: gitLookupRefreshKey) {
-        guard publishesSceneActions, gitLookupRefreshKey != nil else { return }
+      .task(id: refreshKey) {
+        guard publishesSceneActions, refreshKey != nil else { return }
         while !Task.isCancelled {
           refreshGitLookups()
           try? await Task.sleep(for: .seconds(60))
         }
       }
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-        if publishesSceneActions, gitLookupRefreshKey != nil { refreshGitLookups() }
+        if publishesSceneActions, refreshKey != nil { refreshGitLookups() }
       }
       .modifier(
         SidebarModeSceneActions(

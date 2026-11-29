@@ -33,6 +33,17 @@ public struct SidebarRowStatuses {
   }
 
   public static func status(
+    of item: WorkspaceSidebarItem, mainChat: ChatSession?, ownedChats: [ChatSession],
+    activity: (ChatSession) -> SidebarChatActivity, chatless: () -> SidebarChatActivity?
+  ) -> SidebarRowStatus? {
+    guard !item.isRestoring else { return .restoring }
+
+    let own = mainChat.map(activity) ?? chatless()
+    let hasBusySubAgent = mainChat != nil && ownedChats.contains { activity($0).isBusy }
+    return status(own: own, hasBusySubAgent: hasBusySubAgent)
+  }
+
+  public static func status(
     of chat: ChatSession, among chats: [ChatSession], activity: (ChatSession) -> SidebarChatActivity
   ) -> SidebarRowStatus? {
     let hasBusySubAgent = chats.contains {

@@ -7,4 +7,6 @@ final class SidebarDragGeometryStore {
   var workspacePlacements: [UUID: SidebarRow.Placement] = [:]
   var tabs: [UUID: CGRect] = [:]
   var visibleRows: ClosedRange<CGFloat>?
+  var rowWindow: SidebarRowWindow<SidebarPlacedRowID>?
+  var listFrame: CGRect?
 }

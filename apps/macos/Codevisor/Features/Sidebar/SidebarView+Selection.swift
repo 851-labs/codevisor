@@ -7,12 +7,13 @@ extension SidebarView {
     SidebarRows.activeWorkspaceSections(sidebarRows).map { $0.compactMap(listItem(for:)) }
   }
 
-  var workspaceSectionIDs: [[UUID]] {
-    workspaceSections.map { $0.map(\.workspace.id) }
+  func workspaceSectionIDs(_ rows: [SidebarRow]) -> [[UUID]] {
+    SidebarRows.activeWorkspaceSections(rows).map { $0.map(\.id) }
   }
 
   func moveSelection(awayFrom workspace: Workspace) {
-    moveSelection(awayFrom: workspace, isShown: routesSelectedSession(workspace), sections: workspaceSectionIDs)
+    moveSelection(
+      awayFrom: workspace, isShown: routesSelectedSession(workspace), sections: workspaceSectionIDs(sidebarRows))
   }
 
   func followArchivedSelection(from previous: [[UUID]], to current: [[UUID]]) {

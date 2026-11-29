@@ -4,32 +4,22 @@ import Observation
 @MainActor
 @Observable
 public final class ProjectListModel {
-  public internal(set) var projects: [Project] = []
+  public internal(set) var projects: [Project] = [] {
+    didSet { projectGroups = ProjectGroupIndex(projects) }
+  }
+  public private(set) var projectGroups = ProjectGroupIndex.empty
   @ObservationIgnored private var projectedProjects: [Project] = []
   @ObservationIgnored private var cloningProjects: [Project] = []
   public internal(set) var sessions: [ChatSession] = [] {
-    didSet {
-      sessionPositions = Self.positions(of: sessions)
-      sessionPositionsById = Dictionary(
-        sessions.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
-    }
+    didSet { lookup.index(sessions) }
   }
-  @ObservationIgnored private var sessionPositions: [SessionKey: Int] = [:]
-  @ObservationIgnored private var sessionPositionsById: [UUID: Int] = [:]
+  @ObservationIgnored private let lookup = SessionLookup()
 
   struct SessionKey: Hashable {
     let serverId: String
     let id: UUID
   }
 
-  private static func positions(of sessions: [ChatSession]) -> [SessionKey: Int] {
-    var positions: [SessionKey: Int] = [:]
-    positions.reserveCapacity(sessions.count)
-    for (index, session) in sessions.enumerated() {
-      positions[SessionKey(serverId: session.serverId, id: session.id)] = index
-    }
-    return positions
-  }
   @ObservationIgnored public var onAttentionTransition: ((SessionAttentionTransition) -> Void)?
   public var showsImportedSessions: Bool = true
   @ObservationIgnored var navigationStore: NavigationStore?
@@ -47,11 +37,15 @@ public final class ProjectListModel {
   }
 
   public func session(_ id: UUID, serverId: String) -> ChatSession? {
-    sessionPositions[SessionKey(serverId: serverId, id: id)].map { sessions[$0] }
+    sessionEntry(id, serverId: serverId).session
+  }
+
+  public func sessionEntry(_ id: UUID, serverId: String) -> SessionEntry {
+    lookup.entry(id, serverId: serverId)
   }
 
   public func chat(_ id: UUID, preferring serverId: String) -> ChatSession? {
-    session(id, serverId: serverId) ?? sessionPositionsById[id].map { sessions[$0] }
+    session(id, serverId: serverId) ?? lookup.position(ofAnyServer: id).map { sessions[$0] }
   }
 
   private func pendingSession(_ id: UUID, serverId: String) -> (session: ChatSession, isExpected: Bool)? {

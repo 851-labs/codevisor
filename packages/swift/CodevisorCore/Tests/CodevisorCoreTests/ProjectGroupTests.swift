@@ -44,6 +44,19 @@ struct ProjectGroupTests {
     #expect(groups.filter { $0.isNamed(by: routeID) }.map(\.id) == ["repo|github.com/acme/widget"])
   }
 
+  @Test("The group index names each project by its group, including linked members on other machines")
+  func indexFindsEachMembersGroup() {
+    let laptop = project("widget", serverId: "laptop", repoKey: "github.com/acme/widget", createdAt: 20)
+    let desktop = project("Widget Checkout", serverId: "desktop", repoKey: "github.com/acme/widget", createdAt: 10)
+    let notes = project("notes", serverId: "desktop", createdAt: 40)
+
+    let index = ProjectGroupIndex([notes, laptop, desktop])
+
+    #expect(index.name(ofProject: laptop.id, onServer: "laptop") == "Widget Checkout")
+    #expect(index.name(ofProject: notes.id, onServer: "desktop") == "notes")
+    #expect(index.name(ofProject: laptop.id, onServer: "desktop") == nil)
+  }
+
   @Test("Projects with the same repo key on different machines form one group")
   func linksAcrossMachines() {
     let laptop = project("widget", serverId: "laptop", repoKey: "github.com/acme/widget", createdAt: 20)
