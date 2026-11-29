@@ -16,6 +16,7 @@ enum BotMascotStillRenderer {
     let rig = try await BotMascotRig.make(
       file: try await artwork.riveFile(), values: try await artwork.values(for: look))
     rig.show(still.pose)
+    if still.facesViewer { rig.look(.ahead) }
     rig.settle(for: BotMascotStage.settleSeconds, step: BotMascotStage.frame)
     let frame = BotMascotFraming.box(for: still.framing, wearingHat: look.hat != BotMascotColorTable.none)
     return try await draw(rig, cropTo: frame)
