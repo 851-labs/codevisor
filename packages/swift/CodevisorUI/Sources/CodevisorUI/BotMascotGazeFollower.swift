@@ -7,6 +7,7 @@ struct BotMascotGaze: Equatable {
   let weight: Float
 
   static let none = BotMascotGaze(x: 0, y: 0, weight: 0)
+  static let ahead = BotMascotGaze(x: 0, y: 0, weight: 1)
 }
 
 struct BotMascotGazeFollower {

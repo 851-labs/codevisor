@@ -19,9 +19,12 @@ struct BotMascotStill: Hashable, Sendable {
     self.pose = pose
   }
 
+  var facesViewer: Bool { framing == .portrait }
+
   var fileName: String {
     let parts = [
-      framing.rawValue, pose.riveMode, mascot.color, mascot.hat, mascot.hatColor, mascot.eyewear, mascot.eyewearColor,
+      framing.rawValue, facesViewer ? "ahead" : "glancing", pose.riveMode, mascot.color, mascot.hat, mascot.hatColor,
+      mascot.eyewear, mascot.eyewearColor,
     ]
     return parts.map(Self.safe).joined(separator: "-") + ".png"
   }
