@@ -17,6 +17,7 @@ final class AppRuntime {
   private(set) var firstRunFolders: FirstRunFolderAccess?
   private(set) var firstRunClaudeCodeLogin: FirstRunClaudeCodeLogin?
   @ObservationIgnored private(set) var screenSharing: ScreenSharingConnections?
+  @ObservationIgnored private var upkeep: AppUpkeep?
   var startupError: String?
   @ObservationIgnored private var startupInProgress = false
   @ObservationIgnored let serverAgent = MacServerAgentController()
@@ -114,6 +115,7 @@ final class AppRuntime {
       }
       if !AppPreview.isRunning {
         runtime.environment.startNetworkMonitoring()
+        startUpkeep(runtime.environment)
         Task { @MainActor in
           await runtime.environment.prepareAllMachines()
           TerminalRuntime.prewarm()
@@ -122,6 +124,12 @@ final class AppRuntime {
     } catch {
       startupError = error.localizedDescription
     }
+  }
+
+  private func startUpkeep(_ environment: AppEnvironment) {
+    let upkeep = AppUpkeep(environment: environment)
+    self.upkeep = upkeep
+    upkeep.start()
   }
 
   private func followFolderQuestions(_ environment: AppEnvironment) -> FirstRunFolderAccess {
