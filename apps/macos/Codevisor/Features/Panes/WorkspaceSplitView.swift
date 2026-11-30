@@ -20,7 +20,7 @@ struct WorkspaceSplitView: View {
   var reusedLeafId: UUID? = nil
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.transcriptTopChromeHeight) private var transcriptTopChromeHeight
+  @Environment(\.transcriptTopBar) private var topBar
   @State private var activeDividerDrag: ActiveDividerDrag?
 
   var body: some View {
@@ -98,10 +98,10 @@ struct WorkspaceSplitView: View {
   }
 
   private func extendsChatAboveTop(_ snapshot: WorkspaceSplitLayoutSnapshot) -> Bool {
-    guard transcriptTopChromeHeight > 0, snapshot.leaves.count == 1, let leaf = snapshot.leaves.first else {
+    guard topBar?.extendsUnderWindowToolbar == true, snapshot.leaves.count == 1, let leaf = snapshot.leaves.first else {
       return false
     }
-    return groupModel(leaf.id).state.selectedPane?.kind == .chat
+    return WorkspaceLayoutPolicy.scrollsUnderTopBar(groupModel(leaf.id).state.selectedPane)
   }
 
   private func openingTransition(for opening: WorkspaceSplitOpening?) -> AnyTransition {
@@ -223,6 +223,7 @@ private struct SplitLeafView: View {
   let onFloat: (() -> Void)?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.transcriptTopBar) private var inheritedTopBar
 
   var body: some View {
     ZStack {
@@ -233,7 +234,6 @@ private struct SplitLeafView: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .overlay { inactiveSplitTint }
     .overlay { openingDivider }
     .workspaceSplitDropZone(dragCoordinator, leafId: leafId)
     .allowsHitTesting(openingEdge == nil)
@@ -247,10 +247,21 @@ private struct SplitLeafView: View {
 
   private var leafContent: some View {
     let model = groupModel(leafId)
-    return VStack(spacing: 0) {
+    let scrollsUnderHeader = WorkspaceLayoutPolicy.scrollsUnderTopBar(model.state.selectedPane)
+    return ZStack {
+      Color.clear
+      PaneGroupContent(group: model)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .padding(.top, showsHeader && !scrollsUnderHeader ? SplitLeafHeader.height : 0)
+    .environment(\.transcriptTopBar, contentTopBar(scrollsUnderHeader: scrollsUnderHeader))
+    .background { PaneActivationObserver { model.onActivated?() } }
+    .overlay { inactiveSplitTint }
+    .overlay(alignment: .top) {
       if showsHeader {
         SplitLeafHeader(
           pane: model.state.selectedPane,
+          isInactive: isInactive,
           title: paneTitle,
           sessionStore: sessionStore,
           pluginIconClient: model.pluginIconClient,
@@ -263,13 +274,14 @@ private struct SplitLeafView: View {
           onFloat: holdsMainChat(model) ? nil : onFloat
         )
       }
-      ZStack {
-        Color.clear
-        PaneGroupContent(group: model)
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background { PaneActivationObserver { model.onActivated?() } }
     }
+  }
+
+  private func contentTopBar(scrollsUnderHeader: Bool) -> TranscriptTopBar? {
+    guard scrollsUnderHeader else { return nil }
+    guard showsHeader else { return inheritedTopBar }
+
+    return .paneHeader(height: SplitLeafHeader.height)
   }
 
   @ViewBuilder

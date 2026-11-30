@@ -5,10 +5,11 @@ import Testing
 import TranscriptKit
 @testable import TranscriptSurface
 
-@Suite("Native transcript under the bot header")
+@Suite("Native transcript under a top bar")
 @MainActor
 struct TranscriptTopInsetTests {
   private static let chromeHeight: CGFloat = 74
+  private static let headerHeight: CGFloat = 28
 
   private func makeView() -> VirtualizedTranscriptScrollView {
     _ = NSApplication.shared
@@ -37,7 +38,7 @@ struct TranscriptTopInsetTests {
 
   private func extendUnderChrome(_ view: VirtualizedTranscriptScrollView) {
     view.setFrameSize(NSSize(width: view.frame.width, height: view.frame.height + Self.chromeHeight))
-    view.topChromeHeight = Self.chromeHeight
+    view.topBar = .windowToolbar(minimumHeight: Self.chromeHeight)
     view.layout()
   }
 
@@ -117,6 +118,17 @@ struct TranscriptTopInsetTests {
     #expect(view.contentView.bounds.minY < originY)
     document.mouseUp(with: try Self.mouseEvent(.leftMouseUp, at: band, in: window))
     #expect(view.textSelection.autoScrollTask == nil)
+  }
+
+  @Test("A pane header band belongs to the transcript, not the title bar")
+  func paneHeaderBandIsNotTitlebar() {
+    let view = makeView()
+    defer { view.prepareForDismantle() }
+    view.setFrameSize(NSSize(width: view.frame.width, height: view.frame.height + Self.headerHeight))
+    view.topBar = .paneHeader(height: Self.headerHeight)
+    view.layout()
+
+    #expect(view.titlebarRegion.frame.height == 0)
   }
 
   @Test(

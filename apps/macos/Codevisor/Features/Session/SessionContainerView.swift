@@ -23,6 +23,7 @@ struct SessionContainerView: View {
   @Environment(\.fileLightbox) var fileLightbox
   @Environment(WorkspacePageModel.self) var page: WorkspacePageModel?
   @Environment(\.hidesWorkspaceTitle) var hidesWorkspaceTitle
+  @Environment(\.transcriptTopBar) private var inheritedTopBar
   @State var splitDragCoordinator = WorkspaceSplitDragCoordinator()
   @State var sessionFocus = TerminalFocusController()
   @State var floatingFocusHandoff = PaneFocusHandoff()
@@ -218,12 +219,13 @@ struct SessionContainerView: View {
   var contentColumn: some View {
     let workspace = selectedWorkspace
     let page = botPage
+    let centerTree = visibleTree(liveCenterTree ?? workspace.centerTree)
     return VStack(spacing: 0) {
       SessionScreen(
         centerGroup: activeCenterModel(in: workspace),
         focus: sessionFocus,
         onWorkspaceCommand: handleWorkspaceCommand,
-        centerTree: visibleTree(liveCenterTree ?? workspace.centerTree),
+        centerTree: centerTree,
         primaryLeafId: session.flatMap { workspace.centerTree.groupId(containingChat: $0.id) },
         activeLeafId: activeLeafId,
         centerLeafModel: { leafId in configuredCenterModel(leafId: leafId) },
@@ -242,16 +244,15 @@ struct SessionContainerView: View {
         },
         onCenterTreeLiveChanged: { visible in liveCenterTree = restoringHiddenLeaves(visible) }
       )
-      .overlay { floatingPaneOverlay }
+      .environment(\.transcriptTopBar, centerTopBar)
+      .overlay { floatingPaneOverlay.environment(\.transcriptTopBar, nil) }
       .environment(\.usesSlimComposer, WorkspaceLayoutPolicy.usesBotChrome(page))
       .environment(\.botPage, page ?? .conversation)
     }
-    .overlay(alignment: .top) {
-      if WorkspaceLayoutPolicy.showsTitlebarDivider(workspace, showing: page, environment: environment) {
-        Color.separatorColor
-          .frame(height: 1)
-          .frame(maxWidth: .infinity)
-      }
-    }
+    .overlay(alignment: .top) { TopBarDivider(isVisible: centerTree.allGroups.count > 1) }
+  }
+
+  private var centerTopBar: TranscriptTopBar {
+    inheritedTopBar ?? .windowToolbar(minimumHeight: 0)
   }
 }

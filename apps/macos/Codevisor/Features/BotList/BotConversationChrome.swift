@@ -14,7 +14,7 @@ struct BotConversationChrome: ViewModifier {
     let isSplit = isSplit(showing: page)
     return
       content
-      .environment(\.transcriptTopChromeHeight, topChromeHeight(showing: page, isSplit: isSplit))
+      .environment(\.transcriptTopBar, topBar(showing: page, isSplit: isSplit))
       .environment(\.hidesWorkspaceTitle, page.agent == nil)
       .overlay(alignment: .top) {
         if !isSplit, page == .conversation {
@@ -28,10 +28,10 @@ struct BotConversationChrome: ViewModifier {
     RootSidebarVisibility(panelLayout: panelLayout).hidesDockedColumn
   }
 
-  private func topChromeHeight(showing page: BotPage, isSplit: Bool) -> CGFloat {
-    guard !isSplit, page.agent == nil else { return 0 }
+  private func topBar(showing page: BotPage, isSplit: Bool) -> TranscriptTopBar? {
+    guard !isSplit, page.agent == nil else { return nil }
 
-    return BotConversationTopBar.height(showsHeader: showsHeader)
+    return .windowToolbar(minimumHeight: BotConversationTopBar.height(showsHeader: showsHeader))
   }
 
   private func isSplit(showing page: BotPage) -> Bool {

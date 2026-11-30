@@ -171,7 +171,7 @@ extension ChatScreen {
               }
             ),
             markdownRowStyle: transcriptMarkdownRowStyle,
-            topChromeHeight: transcriptTopChromeHeight,
+            topBar: transcriptTopBar,
             addToChatShortcut: ShortcutCatalog.addToChatShortcut,
             keepsSurfacesAside: reusesChatPage,
             onInitialPresentationReady: {
@@ -185,7 +185,7 @@ extension ChatScreen {
               }
             }
           )
-          .ignoresSafeArea(.container, edges: transcriptTopChromeHeight > 0 ? .top : [])
+          .ignoresSafeArea(.container, edges: transcriptTopBar?.extendsUnderWindowToolbar == true ? .top : [])
         }
       }
     }
