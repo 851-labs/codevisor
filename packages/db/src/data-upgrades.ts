@@ -60,16 +60,7 @@ const runCanonicalChatBackfill = (
       .prepare("select state, cursor, completed, total from backfill_jobs where id = ?")
       .get(canonicalChatBackfillId)
   )
-  if (existing?.state === "completed") {
-    reportDataUpgrade(config, {
-      state: "completed",
-      id: canonicalChatBackfillId,
-      name: "Updating chat history",
-      completed: existing.total,
-      total: existing.total
-    })
-    return
-  }
+  if (existing?.state === "completed") return
 
   const transcriptTotal = countOf(sqlite, "select count(*) as count from transcript_items")
   const eventTotal = countOf(

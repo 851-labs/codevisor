@@ -29,4 +29,11 @@ public struct LaunchSnapshot: Equatable, Sendable {
     self.isWaitingForGit = isWaitingForGit
     self.startIsSlow = startIsSlow
   }
+
+  public var localServerIsUp: Bool {
+    switch serverState {
+    case .started, .alreadyRunning: true
+    case .idle, .unavailable, nil: false
+    }
+  }
 }

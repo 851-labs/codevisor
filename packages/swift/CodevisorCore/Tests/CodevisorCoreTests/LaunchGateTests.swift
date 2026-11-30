@@ -52,16 +52,26 @@ struct LaunchGateTests {
     #expect(gate.phase(for: snapshot) == .ready)
   }
 
-  @Test("Opens straight into what it last knew, without waiting for this Mac's server")
+  @Test("Opens into what it last knew once this Mac's server is up, before it finishes connecting")
   func opensIntoCachedContent() {
     let gate = LaunchGate()
-    let cached = LaunchSnapshot(hasLocalData: true, hasCachedContent: true, availability: .waiting(.starting))
-    let unreachable = LaunchSnapshot(
-      hasLocalData: true, hasCachedContent: true, serverState: .unavailable("Waiting for this Mac's server"))
+    var cached = LaunchSnapshot(
+      hasLocalData: true, hasCachedContent: true, serverState: .idle, availability: .waiting(.starting))
+    #expect(gate.phase(for: cached) == .starting)
 
+    cached.serverState = .started
     #expect(gate.phase(for: cached) == .ready)
-    #expect(gate.phase(for: unreachable) == .ready)
-    #expect(gate.phase(for: LaunchSnapshot(hasLocalData: true, availability: .waiting(.starting))) == .starting)
+
+    cached.serverState = .alreadyRunning
+    #expect(gate.phase(for: cached) == .ready)
+  }
+
+  @Test("Shows a failed start instead of opening into what it last knew")
+  func showsAFailedStartOverCachedContent() {
+    let snapshot = LaunchSnapshot(
+      hasLocalData: true, hasCachedContent: true, serverState: .unavailable("Port in use"))
+
+    #expect(LaunchGate().phase(for: snapshot) == .failed(LaunchFailure(stage: .server, message: "Port in use")))
   }
 
   @Test("Can't continue past local data that failed to open")

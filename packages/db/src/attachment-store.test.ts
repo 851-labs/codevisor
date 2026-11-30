@@ -246,19 +246,20 @@ describe("attachment object storage", () => {
     expect((await store.read(metadata)).equals(bytes)).toBe(true)
   })
 
-  it("reports an empty migration as complete", async () => {
+  it("reports nothing once every attachment is on disk", async () => {
     const directory = temporaryDirectory()
     const db = await run(
       makeDatabase({ filename: join(directory, "codevisor.sqlite"), serverId: "local" })
     )
     databases.push(db)
-    const progress: Array<{ readonly completed: number; readonly total: number }> = []
+    const store = makeAttachmentStore(directory)
+    await run(db.createFile("moved.txt", "text/plain", "file", Buffer.from("moved")))
+    await migrateAttachmentBlobs(db, store)
+    const progress: Array<string> = []
 
-    await migrateAttachmentBlobs(db, makeAttachmentStore(directory), (value) =>
-      progress.push(value)
-    )
+    await migrateAttachmentBlobs(db, store, (value) => progress.push(value.state))
 
-    expect(progress.at(-1)).toMatchObject({ completed: 1, total: 1 })
+    expect(progress).toEqual([])
   })
 
   it("rejects corrupt legacy bytes without clearing SQLite", async () => {
