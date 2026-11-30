@@ -9,6 +9,7 @@ import { Effect } from "effect"
 
 import { jsonRecord } from "./event-payloads.js"
 import type { CodevisorDatabaseService } from "./index.js"
+import type { FileStorageState } from "./rows.js"
 
 const sha256Pattern = /^[0-9a-f]{64}$/
 const migrationId = "attachment-object-store-v1"
@@ -228,14 +229,16 @@ export const migrateAttachmentBlobs = async (
   onProgress?: (progress: DataUpgradeProgress) => void
 ): Promise<void> => {
   const initial = await Effect.runPromise(db.fileStorageCounts)
+  if (!hasAttachmentsToMove(initial)) return
+
   const total = initial.sqlite + initial.dual + initial.disk
   const report = (state: DataUpgradeProgress["state"], completed: number, error?: string): void => {
     onProgress?.({
       state,
       id: migrationId,
       name: migrationName,
-      completed: total === 0 ? 1 : completed,
-      total: Math.max(1, total),
+      completed,
+      total,
       ...(error === undefined ? {} : { error })
     })
   }
@@ -294,3 +297,6 @@ export const migrateAttachmentBlobs = async (
     throw cause
   }
 }
+
+const hasAttachmentsToMove = (counts: Readonly<Record<FileStorageState, number>>): boolean =>
+  counts.sqlite + counts.dual > 0

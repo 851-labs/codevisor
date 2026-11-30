@@ -43,6 +43,23 @@ describe("@codevisor/db", () => {
     }
   })
 
+  it("reports no data upgrade when reopening an upgraded database", async () => {
+    const filename = tempDatabase()
+    await Effect.runPromise((await run(makeDatabase({ filename, serverId: "local" }))).close)
+    const progress: Array<string> = []
+
+    const reopened = await run(
+      makeDatabase({
+        filename,
+        serverId: "local",
+        onDataUpgradeProgress: (update) => progress.push(update.id)
+      })
+    )
+    await Effect.runPromise(reopened.close)
+
+    expect(progress).toEqual([])
+  })
+
   it("adopts rows written under a former server identity", async () => {
     const filename = tempDatabase()
     const before = await run(makeDatabase({ filename, serverId: "local" }))
