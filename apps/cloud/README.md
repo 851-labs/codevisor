@@ -96,36 +96,6 @@ provisionMachine`).
 Apps connect to the same `/connect` with a session bearer token (or `?token=`
 for browser WebSockets).
 
-## Self-hosting
-
-The instance is fully self-contained — run your own on a free Cloudflare
-account:
-
-```sh
-cd apps/cloud
-wrangler d1 create codevisor-cloud        # put the id in wrangler.jsonc
-wrangler d1 migrations apply codevisor-cloud --remote
-wrangler secret put BETTER_AUTH_SECRET    # openssl rand -base64 32
-wrangler secret put GITHUB_CLIENT_ID      # your own GitHub OAuth app
-wrangler secret put GITHUB_CLIENT_SECRET  # callback: <your-url>/api/auth/callback/github
-wrangler secret put MCP_GITHUB_CLIENT_ID      # GitHub OAuth app for the GitHub plugin
-wrangler secret put MCP_GITHUB_CLIENT_SECRET  # callback: http://127.0.0.1/v1/mcps/oauth/callback
-wrangler secret put MCP_SLACK_CLIENT_ID       # optional: Slack app for the Slack plugin
-wrangler secret put MCP_SLACK_CLIENT_SECRET   # optional: only if the Slack app needs it
-wrangler secret put PLUGIN_REPORT_SLACK_WEBHOOK # optional: plugin report notifications
-wrangler deploy
-```
-
-Set `PUBLIC_BASE_URL` (and a route/custom domain) and `HOOKS_BASE_URL`
-(`<PUBLIC_BASE_URL>/hooks`, or leave it out to keep webhook inboxes off) in
-`wrangler.jsonc` to your domain, then point clients at it (`codevisor auth login --server …`, or the
-"Use a self-hosted server" option in app settings). `GET
-/.well-known/codevisor` is the discovery endpoint clients validate before
-trusting a server.
-
-**Upgrading:** pull, `wrangler d1 migrations apply codevisor-cloud --remote`,
-`wrangler deploy`. Per-user hub storage migrates itself lazily on first use.
-
 ## Deploys (hosted instance)
 
 ### Sign in with Apple
