@@ -4,10 +4,10 @@ import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 
 import { createAuth } from "./auth.js"
-import { verifyMachineKey } from "./credential-routes.js"
 import { apikey, machineInvite } from "./db/schema.js"
 import type { CloudEnv } from "./env.js"
 import { userHub } from "./location-hint.js"
+import { metadataDeviceId, verifyMachineKey } from "./machine-keys.js"
 import { sha256Hex } from "./tokens.js"
 
 export const machineInviteRoutes = new Hono<{ Bindings: CloudEnv }>()
@@ -20,22 +20,7 @@ const deviceHasCredential = async (
   deviceId: string
 ): Promise<boolean> => {
   const rows = await apiKeyMetadata(env, userId)
-  return rows.some((row) => {
-    let value: unknown = row.metadata
-    for (let depth = 0; depth < 2 && typeof value === "string"; depth += 1) {
-      try {
-        value = JSON.parse(value)
-      } catch {
-        return false
-      }
-    }
-    return (
-      typeof value === "object" &&
-      value !== null &&
-      "deviceId" in value &&
-      value.deviceId === deviceId
-    )
-  })
+  return rows.some((row) => metadataDeviceId(row.metadata) === deviceId)
 }
 
 machineInviteRoutes.post("/api/machine/invites", async (c) => {

@@ -4,7 +4,7 @@ import { Hono } from "hono"
 
 import { hasAppleAuth } from "./apple-auth.js"
 import { createAuth } from "./auth.js"
-import { credentialRoutes, verifyMachineKey } from "./credential-routes.js"
+import { credentialRoutes } from "./credential-routes.js"
 import { apikey } from "./db/schema.js"
 import { hasEmailAuth } from "./email-auth.js"
 import { DEV_USER, isDevAuthEnabled, type CloudBindings, type CloudEnv } from "./env.js"
@@ -16,6 +16,7 @@ import { inboxRoutes } from "./inbox-routes.js"
 import { linearPush } from "./linear-push.js"
 import { userHub } from "./location-hint.js"
 import { machineInviteRoutes } from "./machine-invites.js"
+import { metadataDeviceId, verifyMachineKey } from "./machine-keys.js"
 import { oauthClientRoutes } from "./oauth-clients.js"
 import { oauthRelayRoutes } from "./oauth-relay.js"
 import { connectAccount, nativeHandoff, nativeScheme } from "./pages/account.js"
@@ -209,19 +210,6 @@ app.post("/api/machines/:deviceId/rename", async (c) => {
   return renamed ? c.json({ ok: true }) : c.json({ error: "unknown machine" }, 404)
 })
 
-const metadataDeviceId = (raw: string | null): string | undefined => {
-  let value: unknown = raw
-  for (let depth = 0; depth < 2 && typeof value === "string"; depth += 1) {
-    try {
-      value = JSON.parse(value)
-    } catch {
-      return undefined
-    }
-  }
-  if (typeof value !== "object" || value === null || !("deviceId" in value)) return undefined
-  return typeof value.deviceId === "string" ? value.deviceId : undefined
-}
-
 const removeMachine = async (
   env: CloudEnv,
   userId: string,
@@ -266,8 +254,8 @@ app.delete("/api/machine/peers/:deviceId", async (c) => {
 app.get("/api/machine/credential", async (c) => {
   const key = c.req.header("x-api-key")
   if (key === undefined) return c.json({ error: "missing x-api-key" }, 401)
-  const verified = await createAuth(c.env).api.verifyApiKey({ body: { key } })
-  return verified.valid ? c.json({ ok: true }) : c.json({ error: "invalid credential" }, 401)
+  const machine = await verifyMachineKey(c.env, key)
+  return machine === undefined ? c.json({ error: "invalid credential" }, 401) : c.json({ ok: true })
 })
 
 app.get("/connect", async (c) => {
@@ -279,16 +267,12 @@ app.get("/connect", async (c) => {
   let userId: string
   let deviceId: string
   if (machineKey !== undefined) {
-    const auth = createAuth(c.env)
-    const verified = await auth.api.verifyApiKey({ body: { key: machineKey } })
-    const metadata = verified.key?.metadata as { deviceId?: string } | null | undefined
-    if (!verified.valid || verified.key === null || typeof metadata?.deviceId !== "string") {
-      return c.json({ error: "invalid machine credential" }, 401)
-    }
-    userId = verified.key.referenceId
+    const machine = await verifyMachineKey(c.env, machineKey)
+    if (machine === undefined) return c.json({ error: "invalid machine credential" }, 401)
+    userId = machine.userId
     headers.set(HUB_KIND_HEADER, "machine")
-    headers.set(HUB_DEVICE_ID_HEADER, metadata.deviceId)
-    deviceId = metadata.deviceId
+    headers.set(HUB_DEVICE_ID_HEADER, machine.deviceId)
+    deviceId = machine.deviceId
   } else {
     const sessionUser = await connectionUserId(c.env, c.req.raw)
     if (sessionUser === undefined) return c.json({ error: "unauthorized" }, 401)

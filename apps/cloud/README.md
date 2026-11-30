@@ -79,9 +79,14 @@ The Hyperdrive config must have query caching **disabled**: Hyperdrive does not
 invalidate cached reads on writes, so a revoked api key or session would keep
 working for up to a minute.
 
-Auth rate limits never touch the database: Better Auth counts them in an
-`AuthRateLimiter` Durable Object per key (`src/auth-rate-limiter.ts`). Api key
-usage (`last_request`) is written after the response (`deferUpdates`).
+Every query from a Worker far from the database pays a full round trip to it
+(measured: about 90 ms from SJC or LHR, 170 ms from Tokyo, 225 ms from Sydney),
+so hot paths stay at one query each. A session lookup reads the session and its
+user in one joined query (Better Auth `experimental.joins`). Machine api keys are
+checked by `src/machine-keys.ts` with one indexed read and no writes, instead of
+Better Auth's `verifyApiKey`, which writes usage columns twice per check. Auth
+rate limits never touch the database: Better Auth counts them in an
+`AuthRateLimiter` Durable Object per key (`src/auth-rate-limiter.ts`).
 
 ### Migrations ship before the Worker
 
@@ -96,7 +101,8 @@ reason in `migration-contracts.json`. `bun run cloud:migrations:check` (part of
 
 ### Moving data from D1
 
-`scripts/copy-d1-to-postgres.ts` copies a `wrangler d1 export` into an empty,
+`scripts/copy-d1-to-postgres.ts` copies a `wrangler d1 export` (which blocks
+other D1 requests while it runs: a few seconds at our size) into an empty,
 migrated database and verifies every row (`copy`, `verify`), and replays writes
 D1 took after the copy (`reconcile <first> <final> [--apply]`, a three-way merge
 that reports conflicts instead of overwriting them).

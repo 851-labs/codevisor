@@ -71,6 +71,7 @@ export const createAuth = (env: CloudEnv) => {
     session: { expiresIn: SESSION_LIFETIME_SECONDS, updateAge: 60 * 60 * 24 },
     rateLimit: { enabled: !devAuth, customStorage: authRateLimitStorage(env) },
     advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
+    experimental: { joins: true },
     plugins: [
       ...(hasEmailAuth(env) ? [emailAuthPlugin(env)] : []),
       nativeAppleAuth(env),
@@ -81,7 +82,7 @@ export const createAuth = (env: CloudEnv) => {
         validateClient: (clientId: string) => clientId === MACHINE_CLIENT_ID,
         interval: devAuth ? "0s" : "5s"
       }),
-      apiKey({ enableMetadata: true, rateLimit: { enabled: false }, deferUpdates: true })
+      apiKey({ enableMetadata: true, rateLimit: { enabled: false } })
     ]
   })
 }

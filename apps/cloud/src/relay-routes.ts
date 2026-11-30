@@ -57,34 +57,23 @@ const storeTunnelEndpoint = async (
 ): Promise<void> => {
   const endpointId = registration.endpointId?.toLowerCase()
   if (!isEndpointId(endpointId)) return
-  const db = env.DB
-  await db
-    .delete(tunnelEndpoint)
-    .where(
+  const updatedAt = Date.now()
+  const placement = { userId: registration.userId, deviceId: registration.deviceId }
+  await Promise.all([
+    env.DB.delete(tunnelEndpoint).where(
       and(
-        eq(tunnelEndpoint.userId, registration.userId),
-        eq(tunnelEndpoint.deviceId, registration.deviceId),
+        eq(tunnelEndpoint.userId, placement.userId),
+        eq(tunnelEndpoint.deviceId, placement.deviceId),
         ne(tunnelEndpoint.endpointId, endpointId)
       )
-    )
-  await db
-    .insert(tunnelEndpoint)
-    .values({
-      endpointId,
-      userId: registration.userId,
-      deviceId: registration.deviceId,
-      kind: registration.kind,
-      updatedAt: Date.now()
-    })
-    .onConflictDoUpdate({
-      target: tunnelEndpoint.endpointId,
-      set: {
-        userId: registration.userId,
-        deviceId: registration.deviceId,
-        kind: registration.kind,
-        updatedAt: Date.now()
-      }
-    })
+    ),
+    env.DB.insert(tunnelEndpoint)
+      .values({ endpointId, ...placement, kind: registration.kind, updatedAt })
+      .onConflictDoUpdate({
+        target: tunnelEndpoint.endpointId,
+        set: { ...placement, kind: registration.kind, updatedAt }
+      })
+  ])
 }
 
 export const forgetTunnelEndpoints = async (
