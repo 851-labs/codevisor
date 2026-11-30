@@ -28,6 +28,10 @@ struct CloudAccountControllerRosterTests {
     let store = InMemoryCloudCredentialStore(token: "t", roster: cachedRoster())
     let (controller, _, _) = makeController(client: client, store: store)
 
+    #expect(controller.state == .signedIn(userEmail: "cached@example.com"))
+    #expect(controller.machines.map(\.deviceId) == ["m1"])
+    #expect(!controller.hasCompletedBootstrap)
+
     await controller.bootstrap()
 
     #expect(controller.state == .signedIn(userEmail: "cached@example.com"))
@@ -287,9 +291,13 @@ struct CloudAccountControllerRosterTests {
   func orphanRosterCleared() async {
     let store = InMemoryCloudCredentialStore(roster: cachedRoster())
     let (controller, client, _) = makeController(store: store)
+    var signedOutCount = 0
+    controller.onSignedOut = { signedOutCount += 1 }
+    #expect(controller.machines.map(\.deviceId) == ["m1"])
 
     await controller.bootstrap()
 
+    #expect(signedOutCount == 1)
     #expect(controller.state == .signedOut)
     #expect(controller.machines.isEmpty)
     #expect(store.loadRoster() == nil)
