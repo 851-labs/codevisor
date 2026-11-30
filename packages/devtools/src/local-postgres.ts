@@ -2,9 +2,10 @@ import { type ChildProcess, spawn } from "node:child_process"
 import { createWriteStream, type WriteStream } from "node:fs"
 import { mkdir, readFile } from "node:fs/promises"
 import { createServer } from "node:net"
+import { dirname } from "node:path"
 
 import { delay, describeExit, waitForExit } from "./child-processes.ts"
-import { captureCommand, runCommand } from "./commands.ts"
+import { captureCommand } from "./commands.ts"
 import { pathExists } from "./files.ts"
 import type { PostgresBinaries } from "./postgres-artifact.ts"
 
@@ -36,10 +37,10 @@ const disposableSettings = ["fsync=off", "synchronous_commit=off", "full_page_wr
 export async function startLocalPostgres(options: LocalPostgresOptions): Promise<LocalPostgres> {
   await initializeCluster(options.binaries, options.dataDirectory)
   await stopLeftoverServer(options.dataDirectory)
+  const log = await openLog(options.logFile)
   const server = spawn(options.binaries.postgres, serverArguments(options), {
     stdio: ["ignore", "ignore", "pipe"]
   })
-  const log = options.logFile === undefined ? undefined : createWriteStream(options.logFile)
   await serverReady(server, log)
   return {
     port: options.port,
@@ -69,15 +70,27 @@ async function initializeCluster(binaries: PostgresBinaries, dataDirectory: stri
   if (await pathExists(`${dataDirectory}/PG_VERSION`)) return
 
   await mkdir(dataDirectory, { recursive: true })
-  await runCommand(binaries.initdb, [
-    `--pgdata=${dataDirectory}`,
-    `--username=${LOCAL_POSTGRES_USER}`,
-    "--auth=trust",
-    "--encoding=UTF8",
-    "--no-locale",
-    "--no-sync",
-    "--no-instructions"
-  ])
+  await captureCommand(
+    binaries.initdb,
+    [
+      `--pgdata=${dataDirectory}`,
+      `--username=${LOCAL_POSTGRES_USER}`,
+      "--auth=trust",
+      "--encoding=UTF8",
+      "--no-locale",
+      "--no-sync",
+      "--no-instructions"
+    ],
+    {},
+    "inherit"
+  )
+}
+
+async function openLog(path: string | undefined): Promise<WriteStream | undefined> {
+  if (path === undefined) return undefined
+
+  await mkdir(dirname(path), { recursive: true })
+  return createWriteStream(path, { flags: "a" })
 }
 
 function serverArguments(options: LocalPostgresOptions): Array<string> {
