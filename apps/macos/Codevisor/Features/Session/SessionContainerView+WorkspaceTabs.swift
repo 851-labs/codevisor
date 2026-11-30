@@ -98,7 +98,7 @@ extension SessionContainerView {
     alert.addButton(withTitle: "Close")
     alert.addButton(withTitle: "Cancel")
     alert.beginSheetModal(for: window) { response in
-      if response == .alertFirstButtonReturn { window.performClose(nil) }
+      if response == .alertFirstButtonReturn { window.close() }
     }
   }
 }

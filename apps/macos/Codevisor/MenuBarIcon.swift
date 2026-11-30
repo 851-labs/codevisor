@@ -4,8 +4,12 @@ import SwiftUI
 struct MenuBarIcon: View {
   private static let pointSize: CGFloat = 18
 
+  @Environment(\.openWindow) private var openWindow
+
   var body: some View {
-    mark.accessibilityLabel("Codevisor")
+    mark
+      .accessibilityLabel("Codevisor")
+      .onAppear { MainWindowOpener.shared.register(openWindow) }
   }
 
   private var mark: Image {
