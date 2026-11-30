@@ -14,10 +14,16 @@
   },
   "rules": [{ "type": "Text", "globs": ["**/*.css"], "fallthrough": true }],
   "durable_objects": {
-    "bindings": [{ "name": "USER_HUB", "class_name": "UserHub" }]
+    "bindings": [
+      { "name": "USER_HUB", "class_name": "UserHub" },
+      { "name": "AUTH_RATE_LIMITER", "class_name": "AuthRateLimiter" }
+    ]
   },
   "triggers": { "crons": ["*/15 * * * *"] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserHub"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["UserHub"] },
+    { "tag": "v2", "new_sqlite_classes": ["AuthRateLimiter"] }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
