@@ -1,6 +1,10 @@
 import { toBase64Url } from "@codevisor/cloud-crypto"
+import { and, count, eq } from "drizzle-orm"
 
-import type { CloudEnv } from "./env.js"
+import type { CloudQueries } from "./db/database.js"
+import { lockUser } from "./db/locks.js"
+import { inbox, inboxRoute } from "./db/schema.js"
+import type { CloudBindings } from "./env.js"
 
 export interface InboxTarget {
   readonly plugin: string
@@ -15,62 +19,75 @@ const INBOX_ID_BYTES = 16
 export const INBOXES_OFF =
   "Webhook inboxes are turned off on this Codevisor Cloud: HOOKS_BASE_URL isn't set"
 
-export const hooksBaseUrl = (env: CloudEnv): string | undefined => env.HOOKS_BASE_URL || undefined
+export const hooksBaseUrl = (env: Pick<CloudBindings, "HOOKS_BASE_URL">): string | undefined =>
+  env.HOOKS_BASE_URL || undefined
 
 export const inboxUrl = (hooksBase: string, inboxId: string): string => `${hooksBase}/i/${inboxId}`
 
-export const provisionInbox = async (
-  db: D1Database,
+export const provisionInbox = (
+  db: CloudQueries,
   userId: string,
   target: InboxTarget
-): Promise<string | undefined> => {
-  const [, existing] = await db.batch<IdRow>([
-    db
-      .prepare(inboxSql.insertIfRoom)
-      .bind(
-        newInboxId(),
-        userId,
-        target.plugin,
-        target.accountId,
-        target.ingress,
-        Date.now(),
-        MAX_INBOXES_PER_USER
-      ),
-    db.prepare(inboxSql.byTarget).bind(userId, target.plugin, target.accountId, target.ingress)
-  ])
-  return existing?.results[0]?.id
-}
+): Promise<string | undefined> =>
+  db.transaction(async (tx) => {
+    await lockUser(tx, userId)
+    const existing = await findInbox(tx, userId, target)
+    if (existing !== undefined) return existing
+    if ((await inboxCount(tx, userId)) >= MAX_INBOXES_PER_USER) return undefined
+
+    const id = newInboxId()
+    await tx.insert(inbox).values({ id, userId, ...target, createdAt: Date.now() })
+    return id
+  })
 
 export const findInbox = async (
-  db: D1Database,
+  db: CloudQueries,
   userId: string,
   target: InboxTarget
 ): Promise<string | undefined> => {
-  const row = await db
-    .prepare(inboxSql.byTarget)
-    .bind(userId, target.plugin, target.accountId, target.ingress)
-    .first<IdRow>()
+  const [row] = await db
+    .select({ id: inbox.id })
+    .from(inbox)
+    .where(
+      and(
+        eq(inbox.userId, userId),
+        eq(inbox.plugin, target.plugin),
+        eq(inbox.accountId, target.accountId),
+        eq(inbox.ingress, target.ingress)
+      )
+    )
+    .limit(1)
   return row?.id
 }
 
-export const inboxOwner = async (db: D1Database, inboxId: string): Promise<string | undefined> => {
-  const row = await db.prepare(inboxSql.owner).bind(inboxId).first<OwnerRow>()
-  return row?.user_id
+export const inboxOwner = async (
+  db: CloudQueries,
+  inboxId: string
+): Promise<string | undefined> => {
+  const [row] = await db
+    .select({ userId: inbox.userId })
+    .from(inbox)
+    .where(eq(inbox.id, inboxId))
+    .limit(1)
+  return row?.userId
 }
 
 export const ownsInbox = async (
-  db: D1Database,
+  db: CloudQueries,
   userId: string,
   inboxId: string
 ): Promise<boolean> => (await inboxOwner(db, inboxId)) === userId
 
 export const deleteInbox = async (
-  db: D1Database,
+  db: CloudQueries,
   userId: string,
   inboxId: string
 ): Promise<boolean> => {
-  const result = await db.prepare(inboxSql.delete).bind(inboxId, userId).run()
-  return result.meta.changes > 0
+  const deleted = await db
+    .delete(inbox)
+    .where(and(eq(inbox.id, inboxId), eq(inbox.userId, userId)))
+    .returning({ id: inbox.id })
+  return deleted.length > 0
 }
 
 export interface RoutedInbox {
@@ -78,56 +95,41 @@ export interface RoutedInbox {
   readonly userId: string
 }
 
-export const routeInbox = async (
-  db: D1Database,
+export const routeInbox = (
+  db: CloudQueries,
   inboxId: string,
   route: string,
   routeKeys: ReadonlyArray<string>
-): Promise<void> => {
-  const now = Date.now()
-  await db.batch([
-    db.prepare(inboxSql.unroute).bind(inboxId, route),
-    ...[...new Set(routeKeys)].map((key) =>
-      db.prepare(inboxSql.route).bind(inboxId, route, key, now)
-    )
-  ])
-}
+): Promise<void> =>
+  db.transaction(async (tx) => {
+    const createdAt = Date.now()
+    await tx
+      .delete(inboxRoute)
+      .where(and(eq(inboxRoute.inboxId, inboxId), eq(inboxRoute.route, route)))
+    const rows = [...new Set(routeKeys)].map((routeKey) => ({
+      inboxId,
+      route,
+      routeKey,
+      createdAt
+    }))
+    if (rows.length > 0) await tx.insert(inboxRoute).values(rows)
+  })
 
-export const routedInboxes = async (
-  db: D1Database,
+export const routedInboxes = (
+  db: CloudQueries,
   route: string,
   routeKey: string
-): Promise<ReadonlyArray<RoutedInbox>> => {
-  const rows = await db.prepare(inboxSql.routed).bind(route, routeKey).all<RoutedRow>()
-  return rows.results.map((row) => ({ id: row.id, userId: row.user_id }))
+): Promise<ReadonlyArray<RoutedInbox>> =>
+  db
+    .select({ id: inbox.id, userId: inbox.userId })
+    .from(inboxRoute)
+    .innerJoin(inbox, eq(inbox.id, inboxRoute.inboxId))
+    .where(and(eq(inboxRoute.route, route), eq(inboxRoute.routeKey, routeKey)))
+    .orderBy(inbox.id)
+
+const inboxCount = async (db: CloudQueries, userId: string): Promise<number> => {
+  const [row] = await db.select({ total: count() }).from(inbox).where(eq(inbox.userId, userId))
+  return row?.total ?? 0
 }
 
 const newInboxId = (): string => toBase64Url(crypto.getRandomValues(new Uint8Array(INBOX_ID_BYTES)))
-
-interface IdRow {
-  id: string
-}
-
-interface OwnerRow {
-  user_id: string
-}
-
-interface RoutedRow {
-  id: string
-  user_id: string
-}
-
-const inboxSql = {
-  insertIfRoom: `INSERT INTO inbox (id, user_id, plugin, account_id, ingress, created_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6
-     WHERE (SELECT COUNT(*) FROM inbox WHERE user_id = ?2) < ?7
-     ON CONFLICT(user_id, plugin, account_id, ingress) DO NOTHING`,
-  byTarget:
-    "SELECT id FROM inbox WHERE user_id = ? AND plugin = ? AND account_id = ? AND ingress = ?",
-  owner: "SELECT user_id FROM inbox WHERE id = ?",
-  delete: "DELETE FROM inbox WHERE id = ? AND user_id = ?",
-  unroute: "DELETE FROM inbox_route WHERE inbox_id = ? AND route = ?",
-  route: "INSERT INTO inbox_route (inbox_id, route, route_key, created_at) VALUES (?, ?, ?, ?)",
-  routed: `SELECT inbox.id, inbox.user_id FROM inbox_route JOIN inbox ON inbox.id = inbox_route.inbox_id
-     WHERE inbox_route.route = ? AND inbox_route.route_key = ? ORDER BY inbox.id`
-}

@@ -1,5 +1,4 @@
 import { and, eq, ne } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/d1"
 import { Hono } from "hono"
 
 import { tunnelEndpoint } from "./db/schema.js"
@@ -27,11 +26,10 @@ relayRoutes.post("/api/relay/authorize", async (c) => {
     c.req.header("x-iroh-nodeid") ?? c.req.header("x-iroh-endpoint-id")
   )?.toLowerCase()
   if (!isEndpointId(endpointId)) return c.text("false", 403)
-  const row = await drizzle(c.env.DB)
-    .select({ endpointId: tunnelEndpoint.endpointId })
+  const [row] = await c.env.DB.select({ endpointId: tunnelEndpoint.endpointId })
     .from(tunnelEndpoint)
     .where(eq(tunnelEndpoint.endpointId, endpointId))
-    .get()
+    .limit(1)
   return row === undefined ? c.text("false", 403) : c.text("true")
 })
 
@@ -59,34 +57,23 @@ const storeTunnelEndpoint = async (
 ): Promise<void> => {
   const endpointId = registration.endpointId?.toLowerCase()
   if (!isEndpointId(endpointId)) return
-  const db = drizzle(env.DB)
-  await db
-    .delete(tunnelEndpoint)
-    .where(
+  const updatedAt = Date.now()
+  const placement = { userId: registration.userId, deviceId: registration.deviceId }
+  await Promise.all([
+    env.DB.delete(tunnelEndpoint).where(
       and(
-        eq(tunnelEndpoint.userId, registration.userId),
-        eq(tunnelEndpoint.deviceId, registration.deviceId),
+        eq(tunnelEndpoint.userId, placement.userId),
+        eq(tunnelEndpoint.deviceId, placement.deviceId),
         ne(tunnelEndpoint.endpointId, endpointId)
       )
-    )
-  await db
-    .insert(tunnelEndpoint)
-    .values({
-      endpointId,
-      userId: registration.userId,
-      deviceId: registration.deviceId,
-      kind: registration.kind,
-      updatedAt: Date.now()
-    })
-    .onConflictDoUpdate({
-      target: tunnelEndpoint.endpointId,
-      set: {
-        userId: registration.userId,
-        deviceId: registration.deviceId,
-        kind: registration.kind,
-        updatedAt: Date.now()
-      }
-    })
+    ),
+    env.DB.insert(tunnelEndpoint)
+      .values({ endpointId, ...placement, kind: registration.kind, updatedAt })
+      .onConflictDoUpdate({
+        target: tunnelEndpoint.endpointId,
+        set: { ...placement, kind: registration.kind, updatedAt }
+      })
+  ])
 }
 
 export const forgetTunnelEndpoints = async (
@@ -94,7 +81,7 @@ export const forgetTunnelEndpoints = async (
   userId: string,
   deviceId: string
 ): Promise<void> => {
-  await drizzle(env.DB)
-    .delete(tunnelEndpoint)
-    .where(and(eq(tunnelEndpoint.userId, userId), eq(tunnelEndpoint.deviceId, deviceId)))
+  await env.DB.delete(tunnelEndpoint).where(
+    and(eq(tunnelEndpoint.userId, userId), eq(tunnelEndpoint.deviceId, deviceId))
+  )
 }

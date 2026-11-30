@@ -16,7 +16,7 @@ import {
 import { DurableObject } from "cloudflare:workers"
 
 import { deleteHubAccount, storeCredentialCommand } from "./credential-storage.js"
-import type { CloudEnv } from "./env.js"
+import type { CloudBindings } from "./env.js"
 import { deliverToMachine, deliverToPeer, type HubDeliveryPort } from "./hub-delivery.js"
 import { HubInbox, type IngestOutcome, type SubscribeOutcome } from "./hub-inbox.js"
 import { HubMetrics } from "./hub-metrics.js"
@@ -63,7 +63,7 @@ type MachineHelloFrame = typeof MachineHello.Type
 type TunnelWelcome = ReturnType<typeof hubTunnel.appHello>
 type MachineTunnelScope = ReturnType<typeof hubTunnel.machineScope>
 
-export class UserHub extends DurableObject<CloudEnv> {
+export class UserHub extends DurableObject<CloudBindings> {
   #accountDeleted = false
   readonly #resume: ResumeSessions
   readonly #net: HubSockets
@@ -71,7 +71,7 @@ export class UserHub extends DurableObject<CloudEnv> {
   readonly #roles: HubRoles
   readonly #metrics = new HubMetrics()
 
-  constructor(ctx: DurableObjectState, env: CloudEnv) {
+  constructor(ctx: DurableObjectState, env: CloudBindings) {
     super(ctx, env)
     this.#net = new HubSockets(ctx)
     this.#inbox = new HubInbox(ctx.storage.sql, this.#net, env)

@@ -1,4 +1,6 @@
-export interface CloudEnv extends Omit<Env, "APPLE_NATIVE_CLIENT_ID" | "RELAY_MAP"> {
+import type { CloudDatabase } from "./db/database.js"
+
+export interface CloudBindings extends Omit<Env, "APPLE_NATIVE_CLIENT_ID" | "RELAY_MAP"> {
   BETTER_AUTH_SECRET?: string
   GITHUB_CLIENT_ID?: string
   GITHUB_CLIENT_SECRET?: string
@@ -31,7 +33,11 @@ export interface CloudEnv extends Omit<Env, "APPLE_NATIVE_CLIENT_ID" | "RELAY_MA
   RELAY_AUTHORIZE_TOKEN?: string
 }
 
-export const isDevAuthEnabled = (env: CloudEnv): boolean => env.DEV_AUTH === "1"
+export interface CloudEnv extends CloudBindings {
+  readonly DB: CloudDatabase
+}
+
+export const isDevAuthEnabled = (env: CloudBindings): boolean => env.DEV_AUTH === "1"
 
 export const DEV_USER = {
   email: "dev@codevisor.local",

@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono"
 import { z } from "zod"
 
+import type { CloudQueries } from "./db/database.js"
 import type { CloudEnv } from "./env.js"
 import bundledCatalog from "./generated/plugin-catalog.json"
 import { pluginAgeRatings, type PluginAgeRating } from "./plugin-moderation.js"
@@ -68,7 +69,7 @@ const pluginMeta = (server: RegistryServer): Record<string, unknown> => {
 
 const catalogServers = listedServers()
 
-const ratedServers = async (db: D1Database): Promise<RegistryServer[]> => {
+const ratedServers = async (db: CloudQueries): Promise<RegistryServer[]> => {
   const ratings = ageRatingsById(await pluginAgeRatings(db))
   return catalogServers.map((server) => withAgeRating(server, ratings.get(server.name)))
 }

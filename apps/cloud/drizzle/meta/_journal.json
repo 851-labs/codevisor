@@ -1,103 +1,12 @@
 {
   "version": "7",
-  "dialect": "sqlite",
+  "dialect": "postgresql",
   "entries": [
     {
       "idx": 0,
-      "version": "6",
-      "when": 1786136431308,
-      "tag": "0000_better-auth-init",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "6",
-      "when": 1789080348220,
-      "tag": "0001_unique_provider_identity",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "6",
-      "when": 1789165802386,
-      "tag": "0002_plugin_moderation",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "6",
-      "when": 1789166054861,
-      "tag": "0003_plugin_catalog",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "6",
-      "when": 1789178711977,
-      "tag": "0004_email_auth_rate_limits",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "6",
-      "when": 1789178803583,
-      "tag": "0005_unique_auth_codes",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "6",
-      "when": 1790409870883,
-      "tag": "0006_tunnel_endpoints",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "6",
-      "when": 1790724186051,
-      "tag": "0007_machine_invites",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "6",
-      "when": 1792790228491,
-      "tag": "0008_machine_invite_ephemeral",
-      "breakpoints": true
-    },
-    {
-      "idx": 9,
-      "version": "6",
-      "when": 1793155186178,
-      "tag": "0009_inboxes",
-      "breakpoints": true
-    },
-    {
-      "idx": 10,
-      "version": "6",
-      "when": 1793255406847,
-      "tag": "0010_drop_oauth_flow",
-      "breakpoints": true
-    },
-    {
-      "idx": 11,
-      "version": "6",
-      "when": 1793299918250,
-      "tag": "0011_inbox_routes",
-      "breakpoints": true
-    },
-    {
-      "idx": 12,
-      "version": "6",
-      "when": 1795212827285,
-      "tag": "0012_oauth_flows",
-      "breakpoints": true
-    },
-    {
-      "idx": 13,
-      "version": "6",
-      "when": 1795648629882,
-      "tag": "0013_inbox_route_keys",
+      "version": "7",
+      "when": 1796076861336,
+      "tag": "0000_baseline",
       "breakpoints": true
     }
   ]

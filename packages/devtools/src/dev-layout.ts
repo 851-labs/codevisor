@@ -42,6 +42,7 @@ export interface DevelopmentLayout {
     readonly turboCache: string
   }
   readonly wrangler: string
+  readonly postgres: string
   readonly runtime: {
     readonly root: string
     readonly temp: string
@@ -83,6 +84,7 @@ export function developmentLayout(
       turboCache: join(buildRoot, "turbo-cache")
     },
     wrangler: join(tmpRoot, ".wrangler"),
+    postgres: join(tmpRoot, "postgres"),
     runtime: {
       root: join(tmpRoot, "runtime"),
       temp: join(tmpRoot, "runtime", "temp"),

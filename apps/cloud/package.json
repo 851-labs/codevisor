@@ -14,7 +14,7 @@
     "cf-typegen": "wrangler types",
     "deploy": "WRANGLER_BUILD_CONDITIONS=@codevisor/source,workerd,worker,browser wrangler deploy",
     "db:generate": "drizzle-kit generate",
-    "db:migrate:local": "wrangler d1 migrations apply codevisor-cloud --local"
+    "db:migrate": "bun scripts/db-migrate.ts"
   },
   "dependencies": {
     "@better-auth/api-key": "1.6.26",
@@ -25,11 +25,14 @@
     "drizzle-orm": "0.45.2",
     "hono": "4.12.27",
     "jose": "6.2.3",
+    "pg": "8.23.1",
     "zod": "4.4.3"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.4.2",
+    "@codevisor/devtools": "workspace:*",
     "@tailwindcss/cli": "4.3.3",
+    "@types/pg": "8.23.1",
     "drizzle-kit": "0.31.10",
     "tailwindcss": "4.3.3",
     "typescript": "6.0.2",

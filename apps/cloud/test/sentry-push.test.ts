@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test"
 import { beforeAll, describe, expect, it } from "vitest"
 
-import type { CloudEnv } from "../src/env.js"
+import type { CloudBindings } from "../src/env.js"
 import { SENTRY_WEBHOOKS_OFF } from "../src/inbox-route-configs.js"
 import { MAX_ROUTE_KEYS } from "../src/inbox-routes.js"
 import worker from "../src/index.js"
@@ -21,8 +21,8 @@ const secret = "sentry_client_secret_test"
 const acme = "1001"
 const globex = "2002"
 
-let sentryEnv: CloudEnv
-let offEnv: CloudEnv
+let sentryEnv: CloudBindings
+let offEnv: CloudBindings
 
 beforeAll(() => {
   sentryEnv = { ...env, SENTRY_WEBHOOK_SECRET: secret }
@@ -35,7 +35,7 @@ interface DeliveryOptions {
   readonly signedWith?: string
   readonly sentAt?: number
   readonly path?: string
-  readonly cloudEnv?: CloudEnv
+  readonly cloudEnv?: CloudBindings
 }
 
 const deliver = async (resource: string, body: unknown, options: DeliveryOptions = {}) => {

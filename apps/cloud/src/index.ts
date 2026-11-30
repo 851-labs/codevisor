@@ -1,11 +1,13 @@
 import { CLOUD_PROTOCOL_VERSION } from "@codevisor/api"
+import { eq, inArray } from "drizzle-orm"
 import { Hono } from "hono"
 
 import { hasAppleAuth } from "./apple-auth.js"
 import { createAuth } from "./auth.js"
-import { credentialRoutes, verifyMachineKey } from "./credential-routes.js"
+import { credentialRoutes } from "./credential-routes.js"
+import { apikey } from "./db/schema.js"
 import { hasEmailAuth } from "./email-auth.js"
-import { DEV_USER, isDevAuthEnabled, type CloudEnv } from "./env.js"
+import { DEV_USER, isDevAuthEnabled, type CloudBindings, type CloudEnv } from "./env.js"
 import { gmailPush } from "./gmail-push.js"
 import { isMachineIcon, type MachineUpdate } from "./hub-registry.js"
 import { relayMap } from "./hub-tunnel.js"
@@ -14,6 +16,7 @@ import { inboxRoutes } from "./inbox-routes.js"
 import { linearPush } from "./linear-push.js"
 import { userHub } from "./location-hint.js"
 import { machineInviteRoutes } from "./machine-invites.js"
+import { metadataDeviceId, verifyMachineKey } from "./machine-keys.js"
 import { oauthClientRoutes } from "./oauth-clients.js"
 import { oauthRelayRoutes } from "./oauth-relay.js"
 import { connectAccount, nativeHandoff, nativeScheme } from "./pages/account.js"
@@ -30,6 +33,7 @@ import {
   relayRoutes,
   TUNNEL_ENDPOINT_HEADER
 } from "./relay-routes.js"
+import { withRequestScope } from "./request-scope.js"
 import { roleRoutes } from "./role-routes.js"
 import { sentryPush } from "./sentry-push.js"
 import { HUB_DEVICE_ID_HEADER, HUB_KIND_HEADER, UserHub } from "./user-hub.js"
@@ -206,30 +210,18 @@ app.post("/api/machines/:deviceId/rename", async (c) => {
   return renamed ? c.json({ ok: true }) : c.json({ error: "unknown machine" }, 404)
 })
 
-const metadataDeviceId = (raw: string | null): string | undefined => {
-  let value: unknown = raw
-  for (let depth = 0; depth < 2 && typeof value === "string"; depth += 1) {
-    try {
-      value = JSON.parse(value)
-    } catch {
-      return undefined
-    }
-  }
-  if (typeof value !== "object" || value === null || !("deviceId" in value)) return undefined
-  return typeof value.deviceId === "string" ? value.deviceId : undefined
-}
-
 const removeMachine = async (
   env: CloudEnv,
   userId: string,
   deviceId: string,
   cf: unknown
 ): Promise<boolean> => {
-  const { results } = await userApiKeys(env, userId)
-  const revoked = results.filter((row) => metadataDeviceId(row.metadata) === deviceId)
-  if (revoked.length > 0) {
-    await env.DB.batch(revoked.map((row) => env.DB.prepare(apiKeySql.delete).bind(row.id)))
-  }
+  const keys = await userApiKeys(env, userId)
+  const revoked = keys.filter((row) => metadataDeviceId(row.metadata) === deviceId)
+  await deleteApiKeys(
+    env,
+    revoked.map((row) => row.id)
+  )
   await forgetTunnelEndpoints(env, userId, deviceId)
   return userHub(env, userId, cf).removeMachine(deviceId)
 }
@@ -262,8 +254,8 @@ app.delete("/api/machine/peers/:deviceId", async (c) => {
 app.get("/api/machine/credential", async (c) => {
   const key = c.req.header("x-api-key")
   if (key === undefined) return c.json({ error: "missing x-api-key" }, 401)
-  const verified = await createAuth(c.env).api.verifyApiKey({ body: { key } })
-  return verified.valid ? c.json({ ok: true }) : c.json({ error: "invalid credential" }, 401)
+  const machine = await verifyMachineKey(c.env, key)
+  return machine === undefined ? c.json({ error: "invalid credential" }, 401) : c.json({ ok: true })
 })
 
 app.get("/connect", async (c) => {
@@ -275,16 +267,12 @@ app.get("/connect", async (c) => {
   let userId: string
   let deviceId: string
   if (machineKey !== undefined) {
-    const auth = createAuth(c.env)
-    const verified = await auth.api.verifyApiKey({ body: { key: machineKey } })
-    const metadata = verified.key?.metadata as { deviceId?: string } | null | undefined
-    if (!verified.valid || verified.key === null || typeof metadata?.deviceId !== "string") {
-      return c.json({ error: "invalid machine credential" }, 401)
-    }
-    userId = verified.key.referenceId
+    const machine = await verifyMachineKey(c.env, machineKey)
+    if (machine === undefined) return c.json({ error: "invalid machine credential" }, 401)
+    userId = machine.userId
     headers.set(HUB_KIND_HEADER, "machine")
-    headers.set(HUB_DEVICE_ID_HEADER, metadata.deviceId)
-    deviceId = metadata.deviceId
+    headers.set(HUB_DEVICE_ID_HEADER, machine.deviceId)
+    deviceId = machine.deviceId
   } else {
     const sessionUser = await connectionUserId(c.env, c.req.raw)
     if (sessionUser === undefined) return c.json({ error: "unauthorized" }, 401)
@@ -308,18 +296,22 @@ app.get("/device", async (c) => devicePage(c))
 app.get("/auth/handoff", nativeHandoff)
 
 const worker = {
-  fetch: app.fetch,
-  scheduled: (_controller: ScheduledController, env: CloudEnv, ctx: ExecutionContext): void => {
-    ctx.waitUntil(notifyPluginReports(env))
+  fetch: (request: Request, bindings: CloudBindings, ctx?: ExecutionContext) =>
+    withRequestScope(bindings, ctx, async (env, scoped) => app.fetch(request, env, scoped)),
+  scheduled: (_controller: ScheduledController, bindings: CloudBindings, ctx: ExecutionContext) => {
+    ctx.waitUntil(withRequestScope(bindings, ctx, notifyPluginReports))
   }
-} satisfies ExportedHandler<CloudEnv>
+} satisfies ExportedHandler<CloudBindings>
 
 export default worker
 
 const userApiKeys = (env: CloudEnv, userId: string) =>
-  env.DB.prepare(apiKeySql.byUser).bind(userId).all<{ id: string; metadata: string | null }>()
+  env.DB.select({ id: apikey.id, metadata: apikey.metadata })
+    .from(apikey)
+    .where(eq(apikey.referenceId, userId))
 
-const apiKeySql = {
-  byUser: "SELECT id, metadata FROM apikey WHERE reference_id = ?",
-  delete: "DELETE FROM apikey WHERE id = ?"
+const deleteApiKeys = async (env: CloudEnv, ids: ReadonlyArray<string>): Promise<void> => {
+  if (ids.length === 0) return
+
+  await env.DB.delete(apikey).where(inArray(apikey.id, [...ids]))
 }

@@ -4,6 +4,7 @@ import { join, resolve } from "node:path"
 
 import { delay } from "./child-processes.ts"
 import type { CommandRunner } from "./commands.ts"
+import { CLOUD_DATABASE_VARIABLE, type CloudDevDatabase } from "./dev-cloud-database.ts"
 import type { DevelopmentLayout } from "./dev-layout.ts"
 import { findAvailablePort, isPortAvailable, parsePort } from "./ports.ts"
 
@@ -58,33 +59,9 @@ export async function resolveCloudDevInstance(options: {
   }
 }
 
-export async function applyCloudDevMigrations(options: {
-  readonly cloudPersistPath: string
-  readonly repoRoot: string
-  readonly run: CommandRunner["run"]
-}): Promise<void> {
-  const migrate = [
-    "x",
-    "wrangler",
-    "d1",
-    "migrations",
-    "apply",
-    "codevisor-cloud",
-    "--local",
-    "--persist-to",
-    options.cloudPersistPath
-  ]
-  await options
-    .run("bun", migrate, join(options.repoRoot, "apps/cloud"))
-    .catch((error: unknown) => {
-      console.error(
-        `Cloud dev migrations failed (${error instanceof Error ? error.message : String(error)})`
-      )
-    })
-}
-
 export function spawnCloudDev(options: {
   readonly cloud: CloudDevInstance
+  readonly database: CloudDevDatabase | undefined
   readonly listensBeyondLoopback: boolean
   readonly repoRoot: string
   readonly worktreeName: string
@@ -112,7 +89,11 @@ export function spawnCloudDev(options: {
       ...cloud.cloudExtraVariables,
       "--show-interactive-dev-session=false"
     ],
-    { cwd: join(options.repoRoot, "apps/cloud"), env: cloudWranglerEnvironment(), stdio: "inherit" }
+    {
+      cwd: join(options.repoRoot, "apps/cloud"),
+      env: { ...cloudWranglerEnvironment(), ...databaseEnvironment(options.database) },
+      stdio: "inherit"
+    }
   )
 }
 
@@ -216,4 +197,8 @@ function hasToken(body: unknown): body is { token: string } {
   return (
     typeof body === "object" && body !== null && "token" in body && typeof body.token === "string"
   )
+}
+
+function databaseEnvironment(database: CloudDevDatabase | undefined): Record<string, string> {
+  return database === undefined ? {} : { [CLOUD_DATABASE_VARIABLE]: database.connectionString }
 }

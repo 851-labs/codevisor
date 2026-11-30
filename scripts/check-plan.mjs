@@ -92,6 +92,11 @@ const checkSteps = [
     "tsconfig.base.json",
     "tsconfig.configs.json"
   ]),
+  pathStep("cloud:migrations:check", "javascript", [
+    "apps/cloud/drizzle/**",
+    "apps/cloud/migration-contracts.json",
+    "scripts/check-cloud-migrations.mjs"
+  ]),
   pathStep("release:scripts:test", "javascript", (context) => [
     "scripts/release/**",
     "apps/www/public/install.sh",

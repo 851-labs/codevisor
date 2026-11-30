@@ -8,12 +8,8 @@ import { resolveContainerEngine } from "./container-engine.ts"
 import { terminateExactDevelopmentApp } from "./dev-app.ts"
 import { type DevelopmentTarget, parseDevelopmentRunnerArguments } from "./dev-arguments.ts"
 import { bootstrapDevelopment, ensureNativeFrameworks } from "./dev-bootstrap.ts"
-import {
-  applyCloudDevMigrations,
-  prepareCloudSession,
-  resolveCloudDevInstance,
-  spawnCloudDev
-} from "./dev-cloud.ts"
+import { startCloudDevDatabase } from "./dev-cloud-database.ts"
+import { prepareCloudSession, resolveCloudDevInstance, spawnCloudDev } from "./dev-cloud.ts"
 import { prepareDevContainers } from "./dev-containers.ts"
 import {
   devEphemeralEnvironment,
@@ -125,9 +121,9 @@ export async function runDevelopmentWorker(
 
   await bootstrapDevelopment(repoRoot, { environment: process.env })
   const macOSProject = ["-project", "apps/macos/Codevisor.xcodeproj", "-scheme", "Codevisor"]
+  const cloudDatabase = startCloudDevDatabase({ instanceHash, layout, repoRoot })
   const prepareServers = async () => {
     await run("bun", ["run", "--cwd", "apps/server", "build"])
-    await applyCloudDevMigrations({ cloudPersistPath, repoRoot, run })
     if (!includesLinux) return undefined
     const { engine, name } = await resolveContainerEngine()
     return prepareDevContainers({
@@ -167,7 +163,9 @@ export async function runDevelopmentWorker(
             `Tart VMs won't get this build's server (${error instanceof Error ? error.message : error}).`
           )
         })
+  const database = await cloudDatabase
   const cloud = spawnCloudDev({
+    database,
     cloud: {
       cloudExtraVariables: [...cloudExtraVariables, ...devNetCloudVariables(net)],
       cloudPersistPath,
@@ -350,6 +348,7 @@ export async function runDevelopmentWorker(
       [serverPort(), server],
       ...(cloudRemoteServer === undefined ? [] : [[cloudRemotePort, cloudRemoteServer] as const])
     ])
+    await database?.stop()
     process.exitCode = exitCode
   }
 

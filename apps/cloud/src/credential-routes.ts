@@ -2,24 +2,11 @@ import { CredentialCommand, decode } from "@codevisor/api"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 
-import { createAuth } from "./auth.js"
 import type { CloudEnv } from "./env.js"
 import { userHub } from "./location-hint.js"
+import { verifyMachineKey } from "./machine-keys.js"
 
 export const credentialRoutes = new Hono<{ Bindings: CloudEnv }>()
-
-export const verifyMachineKey = async (
-  env: CloudEnv,
-  key: string | undefined
-): Promise<{ readonly userId: string; readonly deviceId: string } | undefined> => {
-  if (key === undefined) return undefined
-  const verified = await createAuth(env).api.verifyApiKey({ body: { key } })
-  const metadata = verified.key?.metadata as { deviceId?: string } | null | undefined
-  if (!verified.valid || verified.key == null || typeof metadata?.deviceId !== "string") {
-    return undefined
-  }
-  return { userId: verified.key.referenceId, deviceId: metadata.deviceId }
-}
 
 credentialRoutes.post(
   "/api/machine/credentials/:id",

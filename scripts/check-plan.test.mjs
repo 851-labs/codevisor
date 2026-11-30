@@ -73,6 +73,17 @@ test("release tests follow the release scripts, the installer, and the modules t
   assert.deepEqual(planned(["scripts/dev.mjs"]), {})
 })
 
+test("Cloud migration changes run the additive-migration check", () => {
+  for (const file of [
+    "apps/cloud/drizzle/0001_add_column.sql",
+    "apps/cloud/drizzle/meta/_journal.json",
+    "apps/cloud/migration-contracts.json",
+    "scripts/check-cloud-migrations.mjs"
+  ]) {
+    assert.deepEqual(planned([file]), { "cloud:migrations:check": [] }, file)
+  }
+})
+
 test("Swift changes run the Swift style checks and tests, and never build iOS", () => {
   const swiftChecks = ["swift:format:check", "swift:lint", "swift:test"]
   const changes = {

@@ -11,7 +11,6 @@ import { colorFromHash } from "./color.ts"
 import { makeCommandRunner } from "./commands.ts"
 import { terminateExactDevelopmentApp } from "./dev-app.ts"
 import {
-  applyCloudDevMigrations,
   cloudWranglerEnvironment,
   prepareCloudSession,
   resolveCloudDevInstance
@@ -272,31 +271,5 @@ describe("cloud dev", () => {
     })
 
     expect(sharedEnvironment.CODEVISOR_DEV_CLOUD_TOKEN).toBeUndefined()
-  })
-
-  it("applies local migrations and logs instead of failing", async () => {
-    const calls: Array<Array<string>> = []
-    await applyCloudDevMigrations({
-      cloudPersistPath: "/persist",
-      repoRoot: "/repo",
-      run: async (command, args, cwd) => {
-        calls.push([command, ...args, `cwd=${cwd}`])
-        throw new Error("no wrangler")
-      }
-    })
-
-    expect(calls[0]).toEqual([
-      "bun",
-      "x",
-      "wrangler",
-      "d1",
-      "migrations",
-      "apply",
-      "codevisor-cloud",
-      "--local",
-      "--persist-to",
-      "/persist",
-      "cwd=/repo/apps/cloud"
-    ])
   })
 })

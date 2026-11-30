@@ -1,10 +1,11 @@
 import { encodeCloudFrame } from "@codevisor/api"
-import { env, SELF } from "cloudflare:test"
+import { SELF } from "cloudflare:test"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { relayMap } from "../src/hub-tunnel.js"
 import { registerTunnelEndpoint } from "../src/relay-routes.js"
 import { authed, BASE, connectApp, connectMachine, devLogin } from "./cloud-test-support.js"
+import { testDb, testEnv } from "./database-test-support.js"
 
 const endpointId = (fill: string): string => fill.repeat(64)
 const alpha = { releaseChannel: "alpha" as const }
@@ -155,16 +156,17 @@ describe("tunnel control plane", () => {
       deviceId: "device",
       kind: "machine"
     }
-    const prepare = vi.spyOn(env.DB, "prepare").mockImplementation(() => {
-      throw new Error("D1 unavailable")
+    const unavailable = new Proxy(testDb(), {
+      get: () => {
+        throw new Error("database unavailable")
+      }
     })
-    onTestFinished(() => prepare.mockRestore())
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined)
     onTestFinished(() => logged.mockRestore())
-    await registerTunnelEndpoint(env, registration)
+    await registerTunnelEndpoint(testEnv({ DB: unavailable }), registration)
     expect(logged).toHaveBeenCalledWith(
       "tunnel endpoint registration failed",
-      new Error("D1 unavailable")
+      new Error("database unavailable")
     )
   })
 })

@@ -18,6 +18,12 @@ import {
   subject
 } from "./apple-auth-test-support.js"
 import { authed, BASE, connectMachine, devLogin, expectDefined } from "./cloud-test-support.js"
+import {
+  appleAccountOwners,
+  insertAccount,
+  uniqueViolation,
+  userRowCounts
+} from "./database-test-support.js"
 import { AuthProvidersBody, readJson, SessionUserBody, UrlBody } from "./json-test-support.js"
 
 describe("Apple Cloud authorization", () => {
@@ -56,12 +62,8 @@ describe("Apple Cloud authorization", () => {
     await browser.finish(await browser.start(), await identityToken())
     const userId = (await browser.session())!.user.id
     await expect(
-      env.DB.prepare(
-        "INSERT INTO account (id, account_id, provider_id, user_id, updated_at) VALUES (?, ?, 'apple', ?, ?)"
-      )
-        .bind("duplicate-apple", subject, userId, Date.now())
-        .run()
-    ).rejects.toThrow("UNIQUE constraint failed")
+      insertAccount({ id: "duplicate-apple", accountId: subject, providerId: "apple", userId })
+    ).rejects.toMatchObject({ cause: { code: uniqueViolation } })
   })
 
   it("Mac and iPhone handoffs reach one Cloud user and the same machines, retaining the first name", async () => {
@@ -90,15 +92,7 @@ describe("Apple Cloud authorization", () => {
       appleEnv
     )
     expect(await machines.json()).toMatchObject({ machines: [{ deviceId: machine.deviceId }] })
-    expect(
-      (
-        await env.DB.prepare(
-          "SELECT count(*) AS count FROM account WHERE provider_id = 'apple' AND account_id = ?"
-        )
-          .bind(subject)
-          .first<{ count: number }>()
-      )?.count
-    ).toBe(1)
+    expect((await appleAccountOwners(subject)).length).toBe(1)
     const replay = await worker.fetch(
       new Request(`${BASE}/api/auth/one-time-token/verify`, {
         method: "POST",
@@ -150,11 +144,12 @@ describe("Apple Cloud authorization", () => {
       appleEnv
     )
     const { user } = expectDefined(await readJson(current, SessionUserBody))
-    await env.DB.prepare(
-      "INSERT INTO account (id, account_id, provider_id, user_id, updated_at) VALUES (?, ?, 'github', ?, ?)"
-    )
-      .bind("github-account", "github-person", user.id, Date.now())
-      .run()
+    await insertAccount({
+      id: "github-account",
+      accountId: "github-person",
+      providerId: "github",
+      userId: user.id
+    })
     const browser = new Browser()
     const link = await browser.request(
       "/api/auth/link-social",
@@ -175,15 +170,7 @@ describe("Apple Cloud authorization", () => {
     const phone = new Browser()
     await phone.finish(await phone.start(), await identityToken())
     expect((await phone.session())?.user.id).toBe(user.id)
-    expect(
-      (
-        await env.DB.prepare(
-          "SELECT count(*) AS count FROM account WHERE provider_id = 'apple' AND account_id = ?"
-        )
-          .bind(subject)
-          .first<{ count: number }>()
-      )?.count
-    ).toBe(1)
+    expect((await appleAccountOwners(subject)).length).toBe(1)
   })
 
   it("does not implicitly link matching emails or move an Apple identity between accounts", async () => {
@@ -213,12 +200,7 @@ describe("Apple Cloud authorization", () => {
       await identityToken()
     )
     expect(deniedLink.headers.get("location")).toContain("account_already_linked_to_different_user")
-    const account = await env.DB.prepare(
-      "SELECT user_id FROM account WHERE provider_id = 'apple' AND account_id = ?"
-    )
-      .bind(subject)
-      .first<{ user_id: string }>()
-    expect(account?.user_id).toBe(originalId)
+    expect(await appleAccountOwners(subject)).toEqual([originalId])
   })
 
   it("revokes Apple, closes the hub, and deletes sessions and machine credentials on deletion", async () => {
@@ -239,20 +221,7 @@ describe("Apple Cloud authorization", () => {
     expect((await close).code).toBe(CLOSE_REVOKED)
     expect(revoked).toEqual(["apple-refresh"])
     expect(await browser.session()).toBeNull()
-    for (const [table, column] of [
-      ["user", "id"],
-      ["session", "user_id"],
-      ["account", "user_id"],
-      ["apikey", "reference_id"]
-    ]) {
-      expect(
-        (
-          await env.DB.prepare(`SELECT count(*) AS count FROM ${table} WHERE ${column} = ?`)
-            .bind(user.id)
-            .first<{ count: number }>()
-        )?.count
-      ).toBe(0)
-    }
+    expect(await userRowCounts(user.id)).toEqual({ user: 0, session: 0, account: 0, apikey: 0 })
     const hub = env.USER_HUB.get(env.USER_HUB.idFromName(user.id))
     expect(await hub.listMachines()).toEqual([])
     expect((await hub.fetch(`${BASE}/connect`, { headers: { Upgrade: "websocket" } })).status).toBe(

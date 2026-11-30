@@ -1,7 +1,7 @@
 import { createMiddleware } from "hono/factory"
 
-import { verifyMachineKey } from "./credential-routes.js"
 import type { CloudEnv } from "./env.js"
+import { verifyMachineKey } from "./machine-keys.js"
 
 export interface AuthenticatedMachine {
   readonly userId: string

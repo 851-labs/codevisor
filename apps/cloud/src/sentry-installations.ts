@@ -1,29 +1,31 @@
+import { eq } from "drizzle-orm"
+
+import type { CloudQueries } from "./db/database.js"
+import { sentryInstallation } from "./db/schema.js"
+
 export const recordSentryInstallation = async (
-  db: D1Database,
+  db: CloudQueries,
   uuid: string,
   organizationId: string
 ): Promise<void> => {
-  await db.prepare(installationSql.record).bind(uuid, organizationId, Date.now()).run()
+  await db
+    .insert(sentryInstallation)
+    .values({ uuid, organizationId, createdAt: Date.now() })
+    .onConflictDoUpdate({ target: sentryInstallation.uuid, set: { organizationId } })
 }
 
-export const forgetSentryInstallation = async (db: D1Database, uuid: string): Promise<void> => {
-  await db.prepare(installationSql.forget).bind(uuid).run()
+export const forgetSentryInstallation = async (db: CloudQueries, uuid: string): Promise<void> => {
+  await db.delete(sentryInstallation).where(eq(sentryInstallation.uuid, uuid))
 }
 
 export const sentryInstallationOrganization = async (
-  db: D1Database,
+  db: CloudQueries,
   uuid: string
-): Promise<string | undefined> =>
-  (await db.prepare(installationSql.organization).bind(uuid).first<OrganizationRow>())
-    ?.organization_id ?? undefined
-
-interface OrganizationRow {
-  organization_id: string
-}
-
-const installationSql = {
-  record: `INSERT INTO sentry_installation (uuid, organization_id, created_at) VALUES (?, ?, ?)
-     ON CONFLICT(uuid) DO UPDATE SET organization_id = excluded.organization_id`,
-  forget: "DELETE FROM sentry_installation WHERE uuid = ?",
-  organization: "SELECT organization_id FROM sentry_installation WHERE uuid = ?"
+): Promise<string | undefined> => {
+  const [row] = await db
+    .select({ organizationId: sentryInstallation.organizationId })
+    .from(sentryInstallation)
+    .where(eq(sentryInstallation.uuid, uuid))
+    .limit(1)
+  return row?.organizationId
 }

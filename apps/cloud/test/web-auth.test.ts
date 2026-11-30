@@ -2,13 +2,13 @@ import { env } from "cloudflare:test"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import type { CloudEnv } from "../src/env.js"
+import type { CloudBindings } from "../src/env.js"
 import worker from "../src/index.js"
 import { loginURL, validAuthRedirect } from "../src/pages/auth-navigation.js"
 import { BASE } from "./cloud-test-support.js"
 import { parseJson, readJson } from "./json-test-support.js"
 
-const baseEnv: CloudEnv = {
+const baseEnv: CloudBindings = {
   ...env,
   DEV_AUTH: "0",
   BETTER_AUTH_SECRET: "web-auth-test-secret-at-least-32-characters",
@@ -115,7 +115,7 @@ describe("browser email sessions", () => {
     const email = "web-auth-browser@example.com"
     const password = "a-web-test-password"
     let mail = ""
-    const configured: CloudEnv = {
+    const configured: CloudBindings = {
       ...baseEnv,
       RESEND_API_KEY: "test-key",
       AUTH_EMAIL_FETCH: async (_input, init) => {

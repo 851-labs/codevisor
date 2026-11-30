@@ -3,10 +3,12 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter"
 import { betterAuth } from "better-auth"
 import { bearer, deviceAuthorization } from "better-auth/plugins"
 import { oneTimeToken } from "better-auth/plugins/one-time-token"
-import { drizzle } from "drizzle-orm/d1"
+import { eq, inArray } from "drizzle-orm"
 
 import { appleOptions, hasAppleAuth, revokeAppleAuthorization } from "./apple-auth.js"
 import { nativeAppleAuth } from "./apple-native.js"
+import { authRateLimitStorage } from "./auth-rate-limiter.js"
+import type { CloudQueries } from "./db/database.js"
 import * as schema from "./db/schema.js"
 import { emailAuthPlugin, hasEmailAuth } from "./email-auth.js"
 import { isDevAuthEnabled, type CloudEnv } from "./env.js"
@@ -16,7 +18,7 @@ export const MACHINE_CLIENT_ID = "codevisor-machine"
 export const SESSION_LIFETIME_SECONDS = 60 * 60 * 24 * 365
 
 export const createAuth = (env: CloudEnv) => {
-  const database = drizzleAdapter(drizzle(env.DB, { schema }), { provider: "sqlite" })
+  const database = drizzleAdapter(env.DB, { provider: "pg", schema })
   const devAuth = isDevAuthEnabled(env)
   const secret =
     env.BETTER_AUTH_SECRET ?? (devAuth ? "codevisor-dev-secret-not-for-production" : undefined)
@@ -48,15 +50,11 @@ export const createAuth = (env: CloudEnv) => {
         enabled: true,
         beforeDelete: async (user) => {
           await revokeAppleAuthorization(env, user.id)
-          await env.DB.batch([
-            env.DB.prepare(deleteUserSql.apiKeys).bind(user.id),
-            env.DB.prepare(deleteUserSql.deviceCodes).bind(user.id),
-            env.DB.prepare(deleteUserSql.verifications).bind(user.id)
-          ])
+          await deleteUserCredentials(env.DB, user.id)
           await env.USER_HUB.get(env.USER_HUB.idFromName(user.id)).deleteAccount()
         },
         afterDelete: async (user) => {
-          await env.DB.prepare(deleteUserSql.apiKeys).bind(user.id).run()
+          await deleteApiKeys(env.DB, user.id)
         }
       }
     },
@@ -71,8 +69,9 @@ export const createAuth = (env: CloudEnv) => {
       autoSignInAfterVerification: true
     },
     session: { expiresIn: SESSION_LIFETIME_SECONDS, updateAge: 60 * 60 * 24 },
-    rateLimit: { enabled: !devAuth, storage: "database" },
+    rateLimit: { enabled: !devAuth, customStorage: authRateLimitStorage(env) },
     advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
+    experimental: { joins: true },
     plugins: [
       ...(hasEmailAuth(env) ? [emailAuthPlugin(env)] : []),
       nativeAppleAuth(env),
@@ -88,9 +87,21 @@ export const createAuth = (env: CloudEnv) => {
   })
 }
 
-const deleteUserSql = {
-  apiKeys: "DELETE FROM apikey WHERE reference_id = ?",
-  deviceCodes: "DELETE FROM device_code WHERE user_id = ?",
-  verifications:
-    "DELETE FROM verification WHERE value IN (SELECT token FROM session WHERE user_id = ?)"
+const deleteUserCredentials = (db: CloudQueries, userId: string): Promise<void> =>
+  db.transaction(async (tx) => {
+    await deleteApiKeys(tx, userId)
+    await tx.delete(schema.deviceCode).where(eq(schema.deviceCode.userId, userId))
+    await tx
+      .delete(schema.verification)
+      .where(inArray(schema.verification.value, sessionTokens(tx, userId)))
+  })
+
+const deleteApiKeys = async (db: CloudQueries, userId: string): Promise<void> => {
+  await db.delete(schema.apikey).where(eq(schema.apikey.referenceId, userId))
 }
+
+const sessionTokens = (db: CloudQueries, userId: string) =>
+  db
+    .select({ token: schema.session.token })
+    .from(schema.session)
+    .where(eq(schema.session.userId, userId))

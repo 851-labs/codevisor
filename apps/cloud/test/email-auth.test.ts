@@ -3,9 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { sendAuthEmail } from "../src/email-auth.js"
-import type { CloudEnv } from "../src/env.js"
+import type { CloudBindings } from "../src/env.js"
 import worker from "../src/index.js"
 import { authed, BASE } from "./cloud-test-support.js"
+import {
+  credentialPassword,
+  replaceVerificationValue,
+  verificationValues
+} from "./database-test-support.js"
 import { AuthProvidersBody, parseJson, readJson } from "./json-test-support.js"
 
 let email: string
@@ -21,7 +26,7 @@ const Mail = z.object({
 })
 type Mail = z.infer<typeof Mail>
 let messages: Mail[]
-let configured: CloudEnv
+let configured: CloudBindings
 
 beforeEach(({ task }) => {
   email = `${task.name.replace(/[^a-z]/gi, "-")}@example.com`
@@ -103,28 +108,18 @@ describe("native email authentication", () => {
   it("stores hashed codes and passwords and consumes verification codes once", async () => {
     await signup()
     const otp = code()
-    const values = await env.DB.prepare("SELECT value FROM verification WHERE identifier = ?")
-      .bind(`email-verification-otp-${email}`)
-      .all<{ value: string }>()
-    expect(values.results.some((row) => row.value.startsWith(`${otp}:`))).toBe(false)
-    const account = await env.DB.prepare(
-      "SELECT password FROM account WHERE user_id IN (SELECT id FROM user WHERE email = ?) AND provider_id = 'credential'"
-    )
-      .bind(email)
-      .first<{ password: string }>()
-    expect(account?.password).toBeTruthy()
-    expect(account?.password).not.toBe(password)
+    const values = await verificationValues(`email-verification-otp-${email}`)
+    expect(values.some((value) => value.startsWith(`${otp}:`))).toBe(false)
+    const stored = await credentialPassword(email)
+    expect(stored).toBeTruthy()
+    expect(stored).not.toBe(password)
     expect((await verify(otp)).status).toBe(200)
     expect((await verify(otp)).status).toBe(400)
   })
 
   it("invalidates the previous code when resending", async () => {
     await signup()
-    await env.DB.prepare(
-      "UPDATE verification SET value = 'invalid-old-code:0' WHERE identifier = ?"
-    )
-      .bind(`email-verification-otp-${email}`)
-      .run()
+    await replaceVerificationValue(`email-verification-otp-${email}`, "invalid-old-code:0")
     expect((await resend()).status).toBe(200)
     expect(messages).toHaveLength(2)
     expect((await verify()).status).toBe(200)
