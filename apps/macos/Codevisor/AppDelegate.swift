@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private(set) var appInstanceLease: AppInstanceLease?
 
   private var skipsNextConfirmation = false
+  private let menuBarDockIcon = MenuBarDockIcon()
+  private var hasFinishedLaunching = false
 
   private(set) static weak var current: AppDelegate?
 
@@ -21,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    hasFinishedLaunching = true
     guard appInstanceLease != nil else { return }
     DeviceDataDeletion.finishIfPending()
     Task { @MainActor in await AppRuntime.shared.startIfNeeded() }
@@ -30,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     NSWindow.allowsAutomaticWindowTabbing = false
     CVChromiumView.profilesRoot = CodevisorAppVariant.developmentBrowserProfilesURL?.path
     guard !AppPreview.rendersFixtures else { return }
-    if MenuBarMode.isEnabled { NSApp.setActivationPolicy(.accessory) }
+    if MenuBarMode.isEnabled { menuBarDockIcon.start() }
     let scope = AppInstanceLease.Scope.current()
     do {
       if let lease = try AppInstanceLease.acquireDefault(for: scope) {
@@ -64,7 +67,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-    !MenuBarMode.isEnabled
+    guard MenuBarMode.isEnabled else { return true }
+
+    if hasFinishedLaunching { MainWindowOpener.shared.show() }
+    return false
   }
 
   private func instanceStillRunningAfterWaiting(in scope: AppInstanceLease.Scope) -> NSRunningApplication? {
