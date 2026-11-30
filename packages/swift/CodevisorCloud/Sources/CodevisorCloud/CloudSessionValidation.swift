@@ -31,6 +31,15 @@ final class CloudSessionValidation {
     self.rosterStore = rosterStore
   }
 
+  @discardableResult
+  func restoreCachedSession(for account: CloudAccountController) -> Bool {
+    guard let roster = restoreCachedRoster(for: account) else { return false }
+    account.userId = roster.userId
+    account.state = .signedIn(userEmail: roster.userEmail)
+    account.machines = roster.machines
+    return true
+  }
+
   func bootstrap(for account: CloudAccountController) async {
     guard !hasCompletedBootstrap else { return }
     await credentials.load()
@@ -38,8 +47,9 @@ final class CloudSessionValidation {
       await bootstrapSignedOut(account)
       return
     }
-    if let roster = restoreCachedRoster(for: account) {
-      resume(account, from: roster)
+    if account.state.isSignedIn || restoreCachedSession(for: account) {
+      hasCompletedBootstrap = true
+      start(for: account)
       return
     }
     await bootstrapByValidating(account)
@@ -102,18 +112,11 @@ final class CloudSessionValidation {
   }
 
   private func bootstrapSignedOut(_ account: CloudAccountController) async {
+    if account.state.isSignedIn { account.dropRestoredSession() }
     rosterStore.clearRoster()
     defer { markBootstrappedUnlessCancelled() }
     await account.refreshAuthProviders()
     account.state = .signedOut
-  }
-
-  private func resume(_ account: CloudAccountController, from roster: CachedRoster) {
-    account.userId = roster.userId
-    account.state = .signedIn(userEmail: roster.userEmail)
-    account.machines = roster.machines
-    hasCompletedBootstrap = true
-    start(for: account)
   }
 
   private func bootstrapByValidating(_ account: CloudAccountController) async {

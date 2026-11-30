@@ -21,6 +21,25 @@ struct CloudCredentialCacheTests {
     #expect(store.credentialReadCounts == (token: 1, legacyServerURL: 1, onMainThread: 0))
   }
 
+  @Test("A session restored from the cached roster still reads credentials off the main thread")
+  func restoredSessionReadsCredentialsOffMain() async throws {
+    let roster = CachedRoster(
+      serverURL: CloudAccountController.defaultServerURL.absoluteString, userEmail: nil,
+      machines: [testMachine("m1")])
+    let store = CountingCredentialStore(base: InMemoryCloudCredentialStore(token: "t", roster: roster))
+    let client = FakeCloudClient()
+    client.sessionError = URLError(.notConnectedToInternet)
+    let controller = CloudAccountController(
+      clientFactory: { _ in client }, credentialStore: store, environmentCloud: nil,
+      directPaths: CloudDirectPathController(credentialStore: store, prober: { _, _ in nil }),
+      presenceSleep: TestClock().sleep, retryClock: TestClock()
+    )
+    #expect(controller.machines.map(\.deviceId) == ["m1"])
+    await controller.bootstrap()
+    await controller.validation.task?.value
+    #expect(store.credentialReadCounts == (token: 1, legacyServerURL: 1, onMainThread: 0))
+  }
+
   @Test("A custom server saved by an older build signs out of it on launch and falls back to the default server")
   func retiredCustomServerFallsBackToDefault() async throws {
     let legacyServer = URL(string: "https://cloud.example.com")!

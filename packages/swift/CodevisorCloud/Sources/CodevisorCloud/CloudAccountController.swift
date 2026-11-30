@@ -76,6 +76,7 @@ public final class CloudAccountController {
     self.developmentSignInTicket = developmentSignInTicket
     self.hubLink = CloudHubLink(factory: hubConnectionFactory)
     self.directPaths = directPaths ?? CloudDirectPathController(credentialStore: credentialStore)
+    validation.restoreCachedSession(for: self)
   }
 
   var client: any CloudAccountClienting {
@@ -302,6 +303,13 @@ public final class CloudAccountController {
       localRegistration.deregister(token: token, localClient: localClient, accountClient: accountClient)
     }
     providerDiscovery.refreshIfUnknown(for: self)
+    onSignedOut?()
+  }
+
+  func dropRestoredSession() {
+    authenticationRevision &+= 1
+    discardSessionRoster()
+    discardSessionTransports()
     onSignedOut?()
   }
 
