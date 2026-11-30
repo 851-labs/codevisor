@@ -1,7 +1,7 @@
 import { env, SELF } from "cloudflare:test"
 import { beforeAll, describe, expect, it } from "vitest"
 
-import type { CloudEnv } from "../src/env.js"
+import type { CloudBindings } from "../src/env.js"
 import { LINEAR_WEBHOOKS_OFF } from "../src/inbox-route-configs.js"
 import worker from "../src/index.js"
 import { linearRouteKey, linearSignature } from "../src/linear-push.js"
@@ -19,8 +19,8 @@ import {
 const secret = "lin_wh_test_secret"
 const organizationId = "8f2c5a1e-0d7b-4c3a-9e61-2b4d7f9a0c11"
 
-let linearEnv: CloudEnv
-let offEnv: CloudEnv
+let linearEnv: CloudBindings
+let offEnv: CloudBindings
 
 beforeAll(() => {
   linearEnv = { ...env, LINEAR_WEBHOOK_SECRET: secret }

@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
 
@@ -14,6 +13,7 @@ import {
   subject
 } from "./apple-auth-test-support.js"
 import { authed, BASE, connectMachine, devLogin } from "./cloud-test-support.js"
+import { appleAccountOwners } from "./database-test-support.js"
 import { readJson } from "./json-test-support.js"
 
 const request = (path: string, body: Record<string, unknown>, token?: string) =>
@@ -104,13 +104,7 @@ describe("native Apple authentication", () => {
       const response = await request("apple/native/complete", body)
       expect(response.status).toBe(401)
       expect(response.headers.get("set-auth-token")).toBeNull()
-      expect(
-        await env.DB.prepare(
-          "SELECT id FROM account WHERE provider_id = 'apple' AND account_id = ?"
-        )
-          .bind(subject)
-          .first()
-      ).toBeNull()
+      expect(await appleAccountOwners(subject)).toEqual([])
     }
   )
 
@@ -183,13 +177,14 @@ describe("native Apple authentication", () => {
   })
 
   it("does not enable native authorization without configured credentials", async () => {
+    const { APPLE_NATIVE_CLIENT_ID: _nativeClientId, ...unconfigured } = appleEnv
     const response = await worker.fetch(
       new Request(`${BASE}/api/auth/apple/native/start`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: "{}"
       }),
-      { ...appleEnv, APPLE_NATIVE_CLIENT_ID: undefined }
+      unconfigured
     )
     expect(response.status).toBe(404)
   })

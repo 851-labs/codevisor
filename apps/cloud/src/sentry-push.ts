@@ -2,6 +2,7 @@ import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
 
+import type { CloudQueries } from "./db/database.js"
 import type { CloudEnv } from "./env.js"
 import {
   forgetSentryInstallation,
@@ -71,7 +72,7 @@ const handleDelivery = async (
   if (ping !== undefined) await relayPing(env, "sentry", organizationId, ping, cf)
 }
 
-const trackInstallation = async (db: D1Database, delivery: SentryDelivery): Promise<void> => {
+const trackInstallation = async (db: CloudQueries, delivery: SentryDelivery): Promise<void> => {
   const installation = InstallationData.safeParse(delivery.data.installation).data
   if (installation === undefined) return
   if (delivery.action === "deleted") return forgetSentryInstallation(db, installation.uuid)

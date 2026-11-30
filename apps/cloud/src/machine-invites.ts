@@ -1,9 +1,11 @@
 import { toBase64Url } from "@codevisor/cloud-crypto"
+import { and, eq, gt, isNull, lte } from "drizzle-orm"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 
 import { createAuth } from "./auth.js"
 import { verifyMachineKey } from "./credential-routes.js"
+import { apikey, machineInvite } from "./db/schema.js"
 import type { CloudEnv } from "./env.js"
 import { userHub } from "./location-hint.js"
 import { sha256Hex } from "./tokens.js"
@@ -17,8 +19,8 @@ const deviceHasCredential = async (
   userId: string,
   deviceId: string
 ): Promise<boolean> => {
-  const { results } = await apiKeyMetadata(env, userId)
-  return results.some((row) => {
+  const rows = await apiKeyMetadata(env, userId)
+  return rows.some((row) => {
     let value: unknown = row.metadata
     for (let depth = 0; depth < 2 && typeof value === "string"; depth += 1) {
       try {
@@ -46,18 +48,21 @@ machineInviteRoutes.post("/api/machine/invites", async (c) => {
   const ephemeralProvider = ephemeralProviderOf(await c.req.json<unknown>().catch(() => ({})))
   const token = toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
   const expiresAt = now + INVITE_TTL_MS
-  await c.env.DB.batch([
-    c.env.DB.prepare(inviteSql.deleteExpired).bind(machine.userId, now),
-    c.env.DB.prepare(inviteSql.insert).bind(
-      await sha256Hex(token),
-      machine.userId,
-      machine.deviceId,
-      inviterName,
-      now,
+  const tokenHash = await sha256Hex(token)
+  await c.env.DB.transaction(async (tx) => {
+    await tx
+      .delete(machineInvite)
+      .where(and(eq(machineInvite.userId, machine.userId), lte(machineInvite.expiresAt, now)))
+    await tx.insert(machineInvite).values({
+      tokenHash,
+      userId: machine.userId,
+      createdByDeviceId: machine.deviceId,
+      createdByName: inviterName,
+      createdAt: now,
       expiresAt,
       ephemeralProvider
-    )
-  ])
+    })
+  })
   c.header("Cache-Control", "no-store")
   return c.json({ token, expiresAt: new Date(expiresAt).toISOString() })
 })
@@ -92,39 +97,30 @@ machineInviteRoutes.post(
       return c.json({ error: "invalid invite redemption" }, 400)
     }
     const now = Date.now()
-    const invite = await c.env.DB.prepare(inviteSql.redeem)
-      .bind(now, body.deviceId, await sha256Hex(body.token), now)
-      .first<RedeemedInvite>()
-    if (invite === null) {
+    const invite = await redeemInvite(c.env, await sha256Hex(body.token), body.deviceId, now)
+    if (invite === undefined) {
       return c.json({ error: "This invite is invalid, expired, or already used." }, 401)
     }
-    if (!(await deviceHasCredential(c.env, invite.user_id, invite.created_by_device_id))) {
+    if (!(await deviceHasCredential(c.env, invite.userId, invite.createdByDeviceId))) {
       return c.json({ error: "This invite is no longer valid." }, 401)
     }
     const name = body.name.trim()
     const created = await createAuth(c.env).api.createApiKey({
       body: {
-        userId: invite.user_id,
+        userId: invite.userId,
         name: name.slice(0, 32),
         metadata: { deviceId: body.deviceId, publicKey: body.publicKey }
       }
     })
-    await userHub(c.env, invite.user_id, c.req.raw.cf).recordMachineOrigin(
+    await userHub(c.env, invite.userId, c.req.raw.cf).recordMachineOrigin(
       body.deviceId,
-      { deviceId: invite.created_by_device_id, name: invite.created_by_name },
-      invite.ephemeral_provider
+      { deviceId: invite.createdByDeviceId, name: invite.createdByName },
+      invite.ephemeralProvider
     )
     c.header("Cache-Control", "no-store")
     return c.json({ key: created.key })
   }
 )
-
-interface RedeemedInvite {
-  user_id: string
-  created_by_device_id: string
-  created_by_name: string
-  ephemeral_provider: string | null
-}
 
 const PROVIDER_ID = /^[a-z0-9-]{1,32}$/
 
@@ -137,18 +133,24 @@ const ephemeralProviderOf = (body: unknown): string | null => {
     : null
 }
 
-const apiKeyMetadata = (env: CloudEnv, userId: string) =>
-  env.DB.prepare(apiKeyMetadataSql).bind(userId).all<{ metadata: string | null }>()
-
-const apiKeyMetadataSql = "SELECT metadata FROM apikey WHERE reference_id = ?"
-
-const inviteSql = {
-  deleteExpired: "DELETE FROM machine_invite WHERE user_id = ? AND expires_at <= ?",
-  insert: `INSERT INTO machine_invite
-         (token_hash, user_id, created_by_device_id, created_by_name, created_at, expires_at,
-          ephemeral_provider)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  redeem: `UPDATE machine_invite SET redeemed_at = ?, redeemed_device_id = ?
-       WHERE token_hash = ? AND redeemed_at IS NULL AND expires_at > ?
-       RETURNING user_id, created_by_device_id, created_by_name, ephemeral_provider`
+const redeemInvite = async (env: CloudEnv, tokenHash: string, deviceId: string, now: number) => {
+  const [invite] = await env.DB.update(machineInvite)
+    .set({ redeemedAt: now, redeemedDeviceId: deviceId })
+    .where(
+      and(
+        eq(machineInvite.tokenHash, tokenHash),
+        isNull(machineInvite.redeemedAt),
+        gt(machineInvite.expiresAt, now)
+      )
+    )
+    .returning({
+      userId: machineInvite.userId,
+      createdByDeviceId: machineInvite.createdByDeviceId,
+      createdByName: machineInvite.createdByName,
+      ephemeralProvider: machineInvite.ephemeralProvider
+    })
+  return invite
 }
+
+const apiKeyMetadata = (env: CloudEnv, userId: string) =>
+  env.DB.select({ metadata: apikey.metadata }).from(apikey).where(eq(apikey.referenceId, userId))

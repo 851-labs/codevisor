@@ -1,5 +1,4 @@
 import { and, eq, ne } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/d1"
 import { Hono } from "hono"
 
 import { tunnelEndpoint } from "./db/schema.js"
@@ -27,11 +26,10 @@ relayRoutes.post("/api/relay/authorize", async (c) => {
     c.req.header("x-iroh-nodeid") ?? c.req.header("x-iroh-endpoint-id")
   )?.toLowerCase()
   if (!isEndpointId(endpointId)) return c.text("false", 403)
-  const row = await drizzle(c.env.DB)
-    .select({ endpointId: tunnelEndpoint.endpointId })
+  const [row] = await c.env.DB.select({ endpointId: tunnelEndpoint.endpointId })
     .from(tunnelEndpoint)
     .where(eq(tunnelEndpoint.endpointId, endpointId))
-    .get()
+    .limit(1)
   return row === undefined ? c.text("false", 403) : c.text("true")
 })
 
@@ -59,7 +57,7 @@ const storeTunnelEndpoint = async (
 ): Promise<void> => {
   const endpointId = registration.endpointId?.toLowerCase()
   if (!isEndpointId(endpointId)) return
-  const db = drizzle(env.DB)
+  const db = env.DB
   await db
     .delete(tunnelEndpoint)
     .where(
@@ -94,7 +92,7 @@ export const forgetTunnelEndpoints = async (
   userId: string,
   deviceId: string
 ): Promise<void> => {
-  await drizzle(env.DB)
-    .delete(tunnelEndpoint)
-    .where(and(eq(tunnelEndpoint.userId, userId), eq(tunnelEndpoint.deviceId, deviceId)))
+  await env.DB.delete(tunnelEndpoint).where(
+    and(eq(tunnelEndpoint.userId, userId), eq(tunnelEndpoint.deviceId, deviceId))
+  )
 }

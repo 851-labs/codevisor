@@ -77,10 +77,12 @@ The runner prints these lines, in this order:
 2. A banner with this instance's addresses: `server:` (the dev server),
    `www:`, `cloud:`, `data:`, `worktrees:`, `icon:`, `targets:`, and for
    `dev:linux` also `viacloud:` (Dev Cloud).
-3. `Codevisor dev server is listening on http://127.0.0.1:<port>`.
-4. `dev:linux` only: `Dev Cloud (<worktree>) is running in its Linux container.`
-5. `dev:ios` only: `Codevisor iOS is running on <simulator> against the dev cloud:`.
-6. `Codevisor dev is ready: <what started>.` The Mac app was opened just
+3. `Cloud dev database is listening on 127.0.0.1:<port>`: this worktree's
+   Postgres for the dev cloud, migrated just before.
+4. `Codevisor dev server is listening on http://127.0.0.1:<port>`.
+5. `dev:linux` only: `Dev Cloud (<worktree>) is running in its Linux container.`
+6. `dev:ios` only: `Codevisor iOS is running on <simulator> against the dev cloud:`.
+7. `Codevisor dev is ready: <what started>.` The Mac app was opened just
    before this line. Nothing is printed when its window appears, so confirm
    the process with
    `pgrep -fl "$PWD/tmp/build/macos/.*Contents/MacOS/Codevisor"`, and its
@@ -102,6 +104,9 @@ Failure lines:
 container engine`: install or start one of the engines it names; see
   [The Linux container](#the-linux-container-devlinux).
 - `Codevisor server exited unexpectedly`: usually no Node on PATH.
+- `Cloud dev database unavailable (...)` or `Cloud dev database migrations
+failed (...)`: the dev cloud then reports itself unavailable and the apps
+  run without it. The database's own log is `tmp/runtime/postgres.log`.
 - `Unknown development runner argument`: the runners take only
   `--reuse-macos-build`. There is no `--help`, and the old `--no-ios`,
   `--containers`, `--no-containers`, and `--container-engine` flags are gone.
@@ -216,6 +221,11 @@ off by default because its packages add a few seconds to every boot.
   `tmp/.codevisor/logs/server.log`. With `dev:linux`, Dev Cloud's data is
   under `tmp/remote-cloud`, its Linux workspace under `tmp/container`, and
   its server log in `tmp/container/state/server.log`.
+- **Dev cloud:** the banner's `cloud:` address (`wrangler dev`, its Durable
+  Objects in `tmp/.wrangler`). Its Postgres keeps its data in `tmp/postgres`
+  and logs to `tmp/runtime/postgres.log`; the port is derived from the worktree
+  path (22000-29999, the next free one when taken). Delete `tmp/postgres` with
+  the runner stopped to start the dev cloud from an empty database.
 - **Folders agents work in** (worktrees, bots, and no-project chats the dev
   app creates): `~/.codevisor-development/instances/<worktree hash>/codevisor`,
   outside the repo, so an agent there never picks up this repo's `AGENTS.md`.
@@ -266,6 +276,13 @@ manual cleanup:
 - The Dev Cloud container stops itself when the worktree's `tmp/` is
   deleted, even if no runner is left to remove it, and `--rm` then deletes
   its disk.
+- The dev cloud's Postgres runs inside the runner's process tree, so it
+  stops with the runner, also when the runner is killed. If one is ever left
+  running, it exits on its own within about 15 seconds of its `tmp/postgres`
+  being deleted, and the next runner start in the worktree stops it first.
+  The cloud tests start their own Postgres per run under
+  `tmp/cloud-test-postgres` and delete it afterwards; a later test run removes
+  folders a killed run left behind.
 - Every dev runner start, in any worktree, cleans up after worktrees that no
   longer exist: their containers, processes still running from their folder,
   their `~/Library` state, and their instance folder. It prints
@@ -429,6 +446,10 @@ serializes concurrent first-time provisioning:
   worktree as APFS clones, which share disk blocks until written. Swift
   artifact and Chromium entries unused for 30 days are pruned; the bun cache,
   like bun's default global cache, is not.
+
+- The Postgres server binaries (`postgres/<version>-<platform>`, about
+  150 MB on macOS) that the dev cloud and the cloud tests run, pinned in
+  `scripts/postgres.lock.json`. Versions unused for 30 days are pruned.
 
 - The Rust networking library (`net/turbo-cache/`): the xcframework and the
   Node addons that the `build:swift` and `build:node:<target>` turbo tasks

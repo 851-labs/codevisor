@@ -2,6 +2,10 @@
   "name": "@codevisor/devtools",
   "private": true,
   "type": "module",
+  "exports": {
+    "./local-postgres": "./src/local-postgres.ts",
+    "./postgres-artifact": "./src/postgres-artifact.ts"
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --pretty false",
     "test": "vitest run src --passWithNoTests",

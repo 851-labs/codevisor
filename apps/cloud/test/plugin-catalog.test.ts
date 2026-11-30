@@ -1,8 +1,11 @@
-import { env, SELF } from "cloudflare:test"
+import { SELF } from "cloudflare:test"
+import { inArray } from "drizzle-orm"
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
+import { pluginAgeRatings } from "../src/db/schema.js"
 import { BASE } from "./cloud-test-support.js"
+import { testDb } from "./database-test-support.js"
 import { readJson } from "./json-test-support.js"
 
 const official = {
@@ -39,14 +42,13 @@ const pluginMeta = (server: z.infer<typeof ServerBody>): Record<string, unknown>
   z.record(z.string(), z.unknown()).parse(server._meta?.["dev.codevisor/plugin"] ?? {})
 
 const rate = (pluginId: string, minimumAge: number) =>
-  env.DB.prepare("INSERT OR REPLACE INTO plugin_age_ratings (plugin_id, minimum_age) VALUES (?, ?)")
-    .bind(pluginId, minimumAge)
-    .run()
+  testDb()
+    .insert(pluginAgeRatings)
+    .values({ pluginId, minimumAge })
+    .onConflictDoUpdate({ target: pluginAgeRatings.pluginId, set: { minimumAge } })
 
 afterEach(async () => {
-  for (const pluginId of ratedIds) {
-    await env.DB.prepare("DELETE FROM plugin_age_ratings WHERE plugin_id = ?").bind(pluginId).run()
-  }
+  await testDb().delete(pluginAgeRatings).where(inArray(pluginAgeRatings.pluginId, ratedIds))
 })
 
 describe("plugin catalog", () => {

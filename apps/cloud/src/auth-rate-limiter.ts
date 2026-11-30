@@ -1,7 +1,7 @@
-import type { RateLimit } from "better-auth"
+import type { BetterAuthRateLimitOptions, RateLimit } from "better-auth"
 import { DurableObject } from "cloudflare:workers"
 
-import type { CloudEnv } from "./env.js"
+import type { CloudBindings } from "./env.js"
 
 export interface RateLimitDecision {
   readonly allowed: boolean
@@ -13,10 +13,18 @@ interface RateLimitRule {
   readonly max: number
 }
 
+type RateLimitStorage = NonNullable<BetterAuthRateLimitOptions["customStorage"]>
+
 const windowKey = "window"
 const millisecondsPerSecond = 1_000
 
-export class AuthRateLimiter extends DurableObject<CloudEnv> {
+export const authRateLimitStorage = (env: CloudBindings): RateLimitStorage => ({
+  get: (key) => limiterFor(env, key).read(),
+  set: (key, value) => limiterFor(env, key).write(value),
+  consume: (key, rule) => limiterFor(env, key).consume(rule)
+})
+
+export class AuthRateLimiter extends DurableObject<CloudBindings> {
   consume(rule: RateLimitRule): RateLimitDecision {
     const now = Date.now()
     const current = this.ctx.storage.kv.get<RateLimit>(windowKey)
@@ -48,6 +56,9 @@ export class AuthRateLimiter extends DurableObject<CloudEnv> {
     void this.ctx.storage.setAlarm(value.lastRequest + rule.window * millisecondsPerSecond)
   }
 }
+
+const limiterFor = (env: CloudBindings, key: string): DurableObjectStub<AuthRateLimiter> =>
+  env.AUTH_RATE_LIMITER.get(env.AUTH_RATE_LIMITER.idFromName(key))
 
 const windowEnded = (current: RateLimit, rule: RateLimitRule, now: number): boolean =>
   now - current.lastRequest >= rule.window * millisecondsPerSecond

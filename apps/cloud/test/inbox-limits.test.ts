@@ -1,10 +1,12 @@
-import { env, runInDurableObject, SELF } from "cloudflare:test"
+import { runInDurableObject, SELF } from "cloudflare:test"
 import { describe, expect, it, vi } from "vitest"
 
+import { inbox as inboxTable } from "../src/db/schema.js"
 import { MAX_QUEUED_BYTES, MAX_QUEUED_ITEMS } from "../src/device-queue.js"
 import { INBOX_ITEM_TTL_MS, INBOX_RATE_LIMIT, INBOX_RATE_WINDOW_MS } from "../src/hub-inbox.js"
 import { MAX_INBOXES_PER_USER } from "../src/inbox-store.js"
 import { authed, BASE, devLogin, disconnect, hubStub } from "./cloud-test-support.js"
+import { testDb } from "./database-test-support.js"
 import {
   createInbox,
   InboxBody,
@@ -160,13 +162,18 @@ describe("inbox limits", () => {
     const token = await signUpUser()
     const machine = await machineIdentity(token)
     const userId = await sessionUserId(token)
-    await env.DB.batch(
-      Array.from({ length: MAX_INBOXES_PER_USER }, (_, index) =>
-        env.DB.prepare(
-          "INSERT INTO inbox (id, user_id, plugin, account_id, ingress, created_at) VALUES (?, ?, 'seed', ?, 'hook', 0)"
-        ).bind(`seed-${index}-${userId}`, userId, String(index))
+    await testDb()
+      .insert(inboxTable)
+      .values(
+        Array.from({ length: MAX_INBOXES_PER_USER }, (_, index) => ({
+          id: `seed-${index}-${userId}`,
+          userId,
+          plugin: "seed",
+          accountId: String(index),
+          ingress: "hook",
+          createdAt: 0
+        }))
       )
-    )
 
     const over = await createInbox(machine.apiKey, {
       plugin: "grafana",

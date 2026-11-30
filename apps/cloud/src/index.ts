@@ -1,11 +1,13 @@
 import { CLOUD_PROTOCOL_VERSION } from "@codevisor/api"
+import { eq, inArray } from "drizzle-orm"
 import { Hono } from "hono"
 
 import { hasAppleAuth } from "./apple-auth.js"
 import { createAuth } from "./auth.js"
 import { credentialRoutes, verifyMachineKey } from "./credential-routes.js"
+import { apikey } from "./db/schema.js"
 import { hasEmailAuth } from "./email-auth.js"
-import { DEV_USER, isDevAuthEnabled, type CloudEnv } from "./env.js"
+import { DEV_USER, isDevAuthEnabled, type CloudBindings, type CloudEnv } from "./env.js"
 import { gmailPush } from "./gmail-push.js"
 import { isMachineIcon, type MachineUpdate } from "./hub-registry.js"
 import { relayMap } from "./hub-tunnel.js"
@@ -30,6 +32,7 @@ import {
   relayRoutes,
   TUNNEL_ENDPOINT_HEADER
 } from "./relay-routes.js"
+import { withRequestScope } from "./request-scope.js"
 import { roleRoutes } from "./role-routes.js"
 import { sentryPush } from "./sentry-push.js"
 import { HUB_DEVICE_ID_HEADER, HUB_KIND_HEADER, UserHub } from "./user-hub.js"
@@ -225,11 +228,12 @@ const removeMachine = async (
   deviceId: string,
   cf: unknown
 ): Promise<boolean> => {
-  const { results } = await userApiKeys(env, userId)
-  const revoked = results.filter((row) => metadataDeviceId(row.metadata) === deviceId)
-  if (revoked.length > 0) {
-    await env.DB.batch(revoked.map((row) => env.DB.prepare(apiKeySql.delete).bind(row.id)))
-  }
+  const keys = await userApiKeys(env, userId)
+  const revoked = keys.filter((row) => metadataDeviceId(row.metadata) === deviceId)
+  await deleteApiKeys(
+    env,
+    revoked.map((row) => row.id)
+  )
   await forgetTunnelEndpoints(env, userId, deviceId)
   return userHub(env, userId, cf).removeMachine(deviceId)
 }
@@ -308,18 +312,22 @@ app.get("/device", async (c) => devicePage(c))
 app.get("/auth/handoff", nativeHandoff)
 
 const worker = {
-  fetch: app.fetch,
-  scheduled: (_controller: ScheduledController, env: CloudEnv, ctx: ExecutionContext): void => {
-    ctx.waitUntil(notifyPluginReports(env))
+  fetch: (request: Request, bindings: CloudBindings, ctx?: ExecutionContext) =>
+    withRequestScope(bindings, ctx, async (env, scoped) => app.fetch(request, env, scoped)),
+  scheduled: (_controller: ScheduledController, bindings: CloudBindings, ctx: ExecutionContext) => {
+    ctx.waitUntil(withRequestScope(bindings, ctx, notifyPluginReports))
   }
-} satisfies ExportedHandler<CloudEnv>
+} satisfies ExportedHandler<CloudBindings>
 
 export default worker
 
 const userApiKeys = (env: CloudEnv, userId: string) =>
-  env.DB.prepare(apiKeySql.byUser).bind(userId).all<{ id: string; metadata: string | null }>()
+  env.DB.select({ id: apikey.id, metadata: apikey.metadata })
+    .from(apikey)
+    .where(eq(apikey.referenceId, userId))
 
-const apiKeySql = {
-  byUser: "SELECT id, metadata FROM apikey WHERE reference_id = ?",
-  delete: "DELETE FROM apikey WHERE id = ?"
+const deleteApiKeys = async (env: CloudEnv, ids: ReadonlyArray<string>): Promise<void> => {
+  if (ids.length === 0) return
+
+  await env.DB.delete(apikey).where(inArray(apikey.id, [...ids]))
 }

@@ -2,7 +2,7 @@ import { env, SELF } from "cloudflare:test"
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { CloudEnv } from "../src/env.js"
+import type { CloudBindings } from "../src/env.js"
 import { googleCertsUrl, gmailRouteKey } from "../src/gmail-push.js"
 import { GMAIL_PUSH_OFF } from "../src/inbox-route-configs.js"
 import worker from "../src/index.js"
@@ -22,8 +22,8 @@ const serviceAccount = "gmail-push@codevisor-test.iam.gserviceaccount.com"
 const topic = "projects/codevisor-test/topics/gmail"
 const mailbox = "Dylan@851.sh"
 
-let pushEnv: CloudEnv
-let offEnv: CloudEnv
+let pushEnv: CloudBindings
+let offEnv: CloudBindings
 let googleKey: CryptoKey
 let strangerKey: CryptoKey
 let jwks: { keys: Array<Record<string, unknown>> }
@@ -84,7 +84,7 @@ const envelope = (data: unknown) => ({
 const push = async (
   body: unknown,
   token: string | undefined,
-  { path = "/push/gmail", cloudEnv = pushEnv }: { path?: string; cloudEnv?: CloudEnv } = {}
+  { path = "/push/gmail", cloudEnv = pushEnv }: { path?: string; cloudEnv?: CloudBindings } = {}
 ) =>
   worker.fetch(
     new Request(`${BASE}${path}`, {

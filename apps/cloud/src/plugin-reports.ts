@@ -1,5 +1,10 @@
+import { eq, isNull } from "drizzle-orm"
+
+import type { CloudQueries } from "./db/database.js"
+import { pluginReports } from "./db/schema.js"
 import type { CloudEnv } from "./env.js"
 import { pluginPageUrl, pluginPublisher } from "./plugin-ids.js"
+import type { PluginReport } from "./plugin-moderation-store.js"
 
 export const notifyPluginReports = async (env: CloudEnv): Promise<void> => {
   const webhook = reportWebhook(env)
@@ -9,13 +14,7 @@ export const notifyPluginReports = async (env: CloudEnv): Promise<void> => {
   for (const report of pending) await deliverReport(env, webhook, report)
 }
 
-interface PendingReport {
-  id: string
-  plugin_id: string
-  plugin_name: string
-  reason: string
-  details: string
-}
+type PendingReport = PluginReport
 
 const slackTimeoutMs = 5000
 const pendingBatchSize = 20
@@ -35,7 +34,9 @@ const deliverReport = async (env: CloudEnv, webhook: URL, report: PendingReport)
   const delivered = await postToSlack(env, webhook, report).catch(() => false)
   if (!delivered) return
 
-  await env.DB.prepare(reportSql.markNotified).bind(Date.now(), report.id).run()
+  await env.DB.update(pluginReports)
+    .set({ notifiedAt: Date.now() })
+    .where(eq(pluginReports.id, report.id))
 }
 
 const postToSlack = async (env: CloudEnv, webhook: URL, report: PendingReport) => {
@@ -52,20 +53,25 @@ const postToSlack = async (env: CloudEnv, webhook: URL, report: PendingReport) =
 
 const reportText = (report: PendingReport): string =>
   [
-    `Plugin report: ${report.plugin_name}`,
-    `Plugin: ${report.plugin_id}`,
-    `Publisher: ${pluginPublisher(report.plugin_id)}`,
-    `Page: ${pluginPageUrl(report.plugin_id)}`,
+    `Plugin report: ${report.pluginName}`,
+    `Plugin: ${report.pluginId}`,
+    `Publisher: ${pluginPublisher(report.pluginId)}`,
+    `Page: ${pluginPageUrl(report.pluginId)}`,
     `Reason: ${report.reason}`,
     report.details,
     `Report: ${report.id}`
   ].join("\n")
 
-const pendingReports = async (db: D1Database): Promise<PendingReport[]> =>
-  (await db.prepare(reportSql.pending).bind(pendingBatchSize).all<PendingReport>()).results
-
-const reportSql = {
-  pending:
-    "SELECT id, plugin_id, plugin_name, reason, details FROM plugin_reports WHERE notified_at IS NULL ORDER BY created_at LIMIT ?",
-  markNotified: "UPDATE plugin_reports SET notified_at = ? WHERE id = ?"
-}
+const pendingReports = (db: CloudQueries): Promise<PendingReport[]> =>
+  db
+    .select({
+      id: pluginReports.id,
+      pluginId: pluginReports.pluginId,
+      pluginName: pluginReports.pluginName,
+      reason: pluginReports.reason,
+      details: pluginReports.details
+    })
+    .from(pluginReports)
+    .where(isNull(pluginReports.notifiedAt))
+    .orderBy(pluginReports.createdAt)
+    .limit(pendingBatchSize)

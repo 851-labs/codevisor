@@ -6,7 +6,7 @@ port forwarding.
 
 One Cloudflare Worker contains the whole plane:
 
-- **Auth** — [Better Auth](https://better-auth.com) on D1: Apple and GitHub OAuth for
+- **Auth** — [Better Auth](https://better-auth.com) on Postgres: Apple and GitHub OAuth for
   apps, RFC 8628 device flow for `codevisor auth login`, long-lived revocable
   api keys as machine credentials.
 - **`UserHub` Durable Object** — one per account. Apps and machines dial in
@@ -33,7 +33,7 @@ One Cloudflare Worker contains the whole plane:
 - **Plugin catalog** — `GET /v0/servers` (MCP Registry list format, optional
   `?search=`) and `GET /v0/servers/:name/versions/latest` serve the
   first-party `plugins/*/server.json` files (dev-only ones excluded) and
-  `plugins/popular.json`, bundled at build time (`bun run build:catalog`), with age ratings from D1
+  `plugins/popular.json`, bundled at build time (`bun run build:catalog`), with age ratings from Postgres
   merged into `_meta["dev.codevisor/plugin"].ageRating`.
 - **Managed OAuth clients** — for plugins whose MCP server has no dynamic
   client registration (GitHub, Slack), `GET /api/machine/oauth-clients/:name` hands
@@ -60,24 +60,65 @@ One Cloudflare Worker contains the whole plane:
   An unregistered `/oauth/plugins/callback` still bounces to the app's URL
   scheme for older clients.
 - **Plugin moderation** — `GET /plugins/policy` publishes blocks and age
-  ratings straight from D1; signed-in users record consent, block
+  ratings straight from Postgres; signed-in users record consent, block
   publishers, and file reports under `/api/plugins/*`. Reports are stored
   first, then posted to `PLUGIN_REPORT_SLACK_WEBHOOK` when it is set; a cron
   trigger (every 15 min) retries any that failed.
 
+## Data
+
+Accounts, sessions, api keys and everything else shared across hubs live in
+Postgres (PlanetScale in production), reached through the `HYPERDRIVE`
+binding. Each request and cron run opens its own small connection pool
+(`src/request-scope.ts`) and closes it once the response and any `waitUntil`
+work are done. The schema is `src/db/schema.ts`; `bun run db:generate` writes a
+migration into `drizzle/`, and `bun run db:migrate` applies pending ones to
+`CLOUD_DATABASE_URL` in one transaction with a 5 s lock timeout.
+
+The Hyperdrive config must have query caching **disabled**: Hyperdrive does not
+invalidate cached reads on writes, so a revoked api key or session would keep
+working for up to a minute.
+
+Auth rate limits never touch the database: Better Auth counts them in an
+`AuthRateLimiter` Durable Object per key (`src/auth-rate-limiter.ts`). Api key
+usage (`last_request`) is written after the response (`deferUpdates`).
+
+### Migrations ship before the Worker
+
+`deploy-cloud.yml` migrates the database and only then deploys the Worker, so
+for a moment the old Worker runs against the new schema. Every migration must
+keep the running Worker working: add tables, nullable columns, or columns with
+defaults; backfill with `UPDATE`. Dropping, renaming, retyping, making a column
+required, or adding a constraint to an existing table is a separate, later PR
+once no deployed code depends on the old shape, and it must be listed with a
+reason in `migration-contracts.json`. `bun run cloud:migrations:check` (part of
+`bun run check`, the pre-push hook and CI) enforces this.
+
+### Moving data from D1
+
+`scripts/copy-d1-to-postgres.ts` copies a `wrangler d1 export` into an empty,
+migrated database and verifies every row (`copy`, `verify`), and replays writes
+D1 took after the copy (`reconcile <first> <final> [--apply]`, a three-way merge
+that reports conflicts instead of overwriting them).
+
 ## Development
 
 `bun run dev` at the repo root starts this Worker automatically (`wrangler
-dev`, local D1 + DOs persisted under `tmp/wrangler`) with `DEV_AUTH=1`:
+dev`, Durable Objects persisted under `tmp/.wrangler`) with `DEV_AUTH=1`, against
+the worktree's own Postgres in `tmp/postgres`:
 
 - No GitHub OAuth app needed — `POST /dev/login` (or the "Continue as Dev
   User" button) signs in a fixed local dev user.
-- Migrations are applied on boot.
+- The database is migrated on boot.
 - The app receives `CODEVISOR_DEV_CLOUD_URL` / `CODEVISOR_DEV_CLOUD_TOKEN`.
 
-Standalone: `bun run --cwd apps/cloud dev`, tests with
-`bun run --cwd apps/cloud test` (they run in workerd via
-`@cloudflare/vitest-plugin` — real D1, real Durable Objects).
+Standalone, `bun run --cwd apps/cloud dev` needs a Postgres in
+`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`. Tests run with
+`bun run --cwd apps/cloud test` in workerd via `@cloudflare/vitest-plugin`: each
+run starts its own Postgres (binaries shared in
+`~/.codevisor-development/artifacts/postgres`, data under
+`tmp/cloud-test-postgres`, removed afterwards), migrates a template once, and
+gives every test file a fresh copy of it.
 
 ## Machine login flow
 
@@ -134,7 +175,7 @@ bunx wrangler secret put APPLE_PRIVATE_KEY < /secure/path/AuthKey_KEYID.p8
 ```
 
 Push the implementation to `main` to run the Cloud deployment workflow. CI applies
-the D1 migration and deploys the Worker; do not deploy the hosted instance manually.
+the database migrations and deploys the Worker; do not deploy the hosted instance manually.
 
 Client secret JWTs are generated with a five-minute lifetime when needed; they
 do not require scheduled manual rotation. Rotate the private key through Apple
@@ -164,7 +205,7 @@ refresh token remains available for deletion.
 
 Validation covers separate Mac/iPhone browser sessions and native handoffs,
 identity verification failures, state/token replay, linking, and deletion using
-fake Apple endpoints and real D1/DO storage. Before App Store submission, also
+fake Apple endpoints and real Postgres/DO storage. Before App Store submission, also
 complete a real Apple sign-in on a Mac and an iPhone, confirm both see the same
 machines, and test deletion with a disposable Cloud account. This change does
 not configure Apple's optional server-to-server account-change notifications.
@@ -172,7 +213,8 @@ not configure Apple's optional server-to-server account-change notifications.
 ### Continuous deployment
 
 `.github/workflows/deploy-cloud.yml` deploys continuously from `main`
-(path-filtered): typecheck + tests → D1 migrations → Worker secrets synced
+(path-filtered): a check that the database secret and Hyperdrive config exist →
+typecheck + tests → `bun run db:migrate` → Worker secrets synced
 from the repo's Actions secrets (`PLUGIN_REPORT_SLACK_WEBHOOK`, and
 `MCP_GITHUB_CLIENT_ID` + `MCP_GITHUB_CLIENT_SECRET` for the GitHub plugin,
 `MCP_SLACK_CLIENT_ID` and optional `MCP_SLACK_CLIENT_SECRET` for Slack;
@@ -186,5 +228,6 @@ resume made the global reconnect blip invisible, and the orchestration wasn't
 worth its complexity.)
 
 Schema changes must be **additive-only** (old code briefly runs against the
-new schema during a deploy). `UserHub`'s internal SQLite migrations live in
+new schema during a deploy; see [Migrations ship before the Worker](#migrations-ship-before-the-worker)).
+`UserHub`'s internal SQLite migrations live in
 `src/user-hub.ts` and are append-only, applied per-hub on wake.

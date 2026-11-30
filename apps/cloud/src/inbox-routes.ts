@@ -18,7 +18,6 @@ import { requireMachine, type MachineEnv } from "./machine-auth.js"
 
 export const inboxRoutes = new Hono<MachineEnv>()
 
-inboxRoutes.use("/api/machine/inboxes", requireMachine)
 inboxRoutes.use("/api/machine/inboxes/*", requireMachine)
 
 inboxRoutes.post("/api/machine/inboxes", bodyLimit({ maxSize: 8_192 }), async (c) => {

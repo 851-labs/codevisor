@@ -1,4 +1,5 @@
 import type { AppleOptions } from "better-auth/social-providers"
+import { and, eq } from "drizzle-orm"
 import {
   createRemoteJWKSet,
   decodeJwt,
@@ -9,7 +10,8 @@ import {
 } from "jose"
 import { z } from "zod"
 
-import type { CloudEnv } from "./env.js"
+import { account, user } from "./db/schema.js"
+import type { CloudBindings, CloudEnv } from "./env.js"
 
 const issuer = "https://appleid.apple.com"
 const appleKeys = createRemoteJWKSet(new URL(`${issuer}/auth/keys`))
@@ -19,11 +21,11 @@ const appleTokens = z.object({
   refresh_token: z.string().exactOptional()
 })
 
-export const hasAppleAuth = (env: CloudEnv): boolean =>
+export const hasAppleAuth = (env: CloudBindings): boolean =>
   Boolean(env.APPLE_CLIENT_ID && env.APPLE_TEAM_ID && env.APPLE_KEY_ID && env.APPLE_PRIVATE_KEY)
 
 export const appleClientSecret = async (
-  env: CloudEnv,
+  env: CloudBindings,
   clientId = env.APPLE_CLIENT_ID!
 ): Promise<string> => {
   if (!hasAppleAuth(env)) throw new Error("Sign in with Apple is not configured")
@@ -83,7 +85,7 @@ export const appleUserInfo = async (
       email,
       emailVerified:
         payload.email === undefined
-          ? existing?.email_verified === 1
+          ? existing?.emailVerified === true
           : payload.email_verified === true || payload.email_verified === "true",
       name: existing?.name || name || "Codevisor User"
     },
@@ -122,11 +124,10 @@ export const exchangeNativeAppleCode = async (env: CloudEnv, code: string, nonce
 }
 
 export const revokeAppleAuthorization = async (env: CloudEnv, userId: string): Promise<void> => {
-  const { results } = await appleAccountTokens(env, userId)
-  for (const account of results) {
-    const token = account.refresh_token ?? account.access_token
+  for (const tokens of await appleAccountTokens(env, userId)) {
+    const token = tokens.refreshToken ?? tokens.accessToken
     if (!token) throw new Error("Sign in with Apple again before deleting your account")
-    const clientId = account.id_token ? decodeJwt(account.id_token).aud : env.APPLE_CLIENT_ID
+    const clientId = tokens.idToken ? decodeJwt(tokens.idToken).aud : env.APPLE_CLIENT_ID
     if (
       typeof clientId !== "string" ||
       ![env.APPLE_CLIENT_ID, env.APPLE_NATIVE_CLIENT_ID].includes(clientId)
@@ -141,7 +142,7 @@ export const revokeAppleAuthorization = async (env: CloudEnv, userId: string): P
         client_id: clientId,
         client_secret: await appleClientSecret(env, clientId),
         token,
-        token_type_hint: account.refresh_token ? "refresh_token" : "access_token"
+        token_type_hint: tokens.refreshToken ? "refresh_token" : "access_token"
       })
     })
     if (!response.ok) throw new Error("Apple authorization could not be revoked. Please try again.")
@@ -149,19 +150,24 @@ export const revokeAppleAuthorization = async (env: CloudEnv, userId: string): P
   }
 }
 
-const appleAccountUser = (env: CloudEnv, payload: JWTPayload) =>
-  env.DB.prepare(appleAccountSql.user)
-    .bind(payload.sub)
-    .first<{ email: string; name: string; email_verified: number }>()
+const appleAccountUser = async (env: CloudEnv, payload: JWTPayload) => {
+  const [row] = await env.DB.select({
+    email: user.email,
+    name: user.name,
+    emailVerified: user.emailVerified
+  })
+    .from(account)
+    .innerJoin(user, eq(user.id, account.userId))
+    .where(and(eq(account.providerId, "apple"), eq(account.accountId, String(payload.sub))))
+    .limit(1)
+  return row
+}
 
 const appleAccountTokens = (env: CloudEnv, userId: string) =>
-  env.DB.prepare(appleAccountSql.tokens)
-    .bind(userId)
-    .all<{ refresh_token: string | null; access_token: string | null; id_token: string | null }>()
-
-const appleAccountSql = {
-  user: `SELECT u.email, u.name, u.email_verified FROM account a
-       JOIN user u ON u.id = a.user_id WHERE a.provider_id = 'apple' AND a.account_id = ?`,
-  tokens:
-    "SELECT refresh_token, access_token, id_token FROM account WHERE user_id = ? AND provider_id = 'apple'"
-}
+  env.DB.select({
+    refreshToken: account.refreshToken,
+    accessToken: account.accessToken,
+    idToken: account.idToken
+  })
+    .from(account)
+    .where(and(eq(account.userId, userId), eq(account.providerId, "apple")))

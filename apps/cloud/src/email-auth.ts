@@ -1,9 +1,9 @@
 import { APIError, createAuthMiddleware } from "better-auth/api"
 import { emailOTP } from "better-auth/plugins"
 
-import type { CloudEnv } from "./env.js"
+import type { CloudBindings, CloudEnv } from "./env.js"
 
-export const hasEmailAuth = (env: CloudEnv): boolean => Boolean(env.RESEND_API_KEY)
+export const hasEmailAuth = (env: CloudBindings): boolean => Boolean(env.RESEND_API_KEY)
 
 export const emailAuthPlugin = (env: CloudEnv) => {
   let deliveryFailed = false
@@ -55,7 +55,12 @@ export const emailAuthPlugin = (env: CloudEnv) => {
   }
 }
 
-export async function sendAuthEmail(env: CloudEnv, email: string, code: string, reset: boolean) {
+export async function sendAuthEmail(
+  env: CloudBindings,
+  email: string,
+  code: string,
+  reset: boolean
+) {
   const title = reset ? "Reset your password" : "Verify your email"
   const instruction = reset
     ? "Enter this code in Codevisor to reset your password."

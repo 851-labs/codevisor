@@ -1,39 +1,41 @@
 import { relations, sql } from "drizzle-orm"
 import {
-  sqliteTable,
+  pgTable,
   text,
   integer,
+  bigint,
+  boolean,
+  timestamp,
   index,
   uniqueIndex,
   primaryKey,
   check
-} from "drizzle-orm/sqlite-core"
+} from "drizzle-orm/pg-core"
 
-export const user = sqliteTable("user", {
+const epochMilliseconds = (name: string) => bigint(name, { mode: "number" })
+const instant = (name: string) => timestamp(name, { withTimezone: true, mode: "date" })
+
+export const user = pgTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
-  emailVerified: integer("email_verified", { mode: "boolean" }).default(false).notNull(),
+  emailVerified: boolean("email_verified").default(false).notNull(),
   image: text("image"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-    .notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  createdAt: instant("created_at").defaultNow().notNull(),
+  updatedAt: instant("updated_at")
+    .defaultNow()
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull()
 })
 
-export const session = sqliteTable(
+export const session = pgTable(
   "session",
   {
     id: text("id").primaryKey(),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: instant("expires_at").notNull(),
     token: text("token").notNull().unique(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-      .notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    createdAt: instant("created_at").defaultNow().notNull(),
+    updatedAt: instant("updated_at")
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
     ipAddress: text("ip_address"),
@@ -45,7 +47,7 @@ export const session = sqliteTable(
   (table) => [index("session_userId_idx").on(table.userId)]
 )
 
-export const account = sqliteTable(
+export const account = pgTable(
   "account",
   {
     id: text("id").primaryKey(),
@@ -57,18 +59,12 @@ export const account = sqliteTable(
     accessToken: text("access_token"),
     refreshToken: text("refresh_token"),
     idToken: text("id_token"),
-    accessTokenExpiresAt: integer("access_token_expires_at", {
-      mode: "timestamp_ms"
-    }),
-    refreshTokenExpiresAt: integer("refresh_token_expires_at", {
-      mode: "timestamp_ms"
-    }),
+    accessTokenExpiresAt: instant("access_token_expires_at"),
+    refreshTokenExpiresAt: instant("refresh_token_expires_at"),
     scope: text("scope"),
     password: text("password"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-      .notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    createdAt: instant("created_at").defaultNow().notNull(),
+    updatedAt: instant("updated_at")
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull()
   },
@@ -78,45 +74,36 @@ export const account = sqliteTable(
   ]
 )
 
-export const verification = sqliteTable(
+export const verification = pgTable(
   "verification",
   {
     id: text("id").primaryKey(),
     identifier: text("identifier").notNull(),
     value: text("value").notNull(),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-      .notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    expiresAt: instant("expires_at").notNull(),
+    createdAt: instant("created_at").defaultNow().notNull(),
+    updatedAt: instant("updated_at")
+      .defaultNow()
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull()
   },
   (table) => [uniqueIndex("verification_identifier_idx").on(table.identifier)]
 )
 
-export const rateLimit = sqliteTable("rate_limit", {
-  id: text("id").primaryKey(),
-  key: text("key").notNull().unique(),
-  count: integer("count").notNull(),
-  lastRequest: integer("last_request").notNull()
-})
-
-export const deviceCode = sqliteTable("device_code", {
+export const deviceCode = pgTable("device_code", {
   id: text("id").primaryKey(),
   deviceCode: text("device_code").notNull(),
   userCode: text("user_code").notNull(),
   userId: text("user_id"),
-  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  expiresAt: instant("expires_at").notNull(),
   status: text("status").notNull(),
-  lastPolledAt: integer("last_polled_at", { mode: "timestamp_ms" }),
+  lastPolledAt: instant("last_polled_at"),
   pollingInterval: integer("polling_interval"),
   clientId: text("client_id"),
   scope: text("scope")
 })
 
-export const apikey = sqliteTable(
+export const apikey = pgTable(
   "apikey",
   {
     id: text("id").primaryKey(),
@@ -128,19 +115,17 @@ export const apikey = sqliteTable(
     key: text("key").notNull(),
     refillInterval: integer("refill_interval"),
     refillAmount: integer("refill_amount"),
-    lastRefillAt: integer("last_refill_at", { mode: "timestamp_ms" }),
-    enabled: integer("enabled", { mode: "boolean" }).default(true),
-    rateLimitEnabled: integer("rate_limit_enabled", {
-      mode: "boolean"
-    }).default(true),
+    lastRefillAt: instant("last_refill_at"),
+    enabled: boolean("enabled").default(true),
+    rateLimitEnabled: boolean("rate_limit_enabled").default(true),
     rateLimitTimeWindow: integer("rate_limit_time_window").default(86400000),
     rateLimitMax: integer("rate_limit_max").default(10),
     requestCount: integer("request_count").default(0),
     remaining: integer("remaining"),
-    lastRequest: integer("last_request", { mode: "timestamp_ms" }),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+    lastRequest: instant("last_request"),
+    expiresAt: instant("expires_at"),
+    createdAt: instant("created_at").notNull(),
+    updatedAt: instant("updated_at").notNull(),
     permissions: text("permissions"),
     metadata: text("metadata")
   },
@@ -157,20 +142,14 @@ export const userRelations = relations(user, ({ many }) => ({
 }))
 
 export const sessionRelations = relations(session, ({ one }) => ({
-  user: one(user, {
-    fields: [session.userId],
-    references: [user.id]
-  })
+  user: one(user, { fields: [session.userId], references: [user.id] })
 }))
 
 export const accountRelations = relations(account, ({ one }) => ({
-  user: one(user, {
-    fields: [account.userId],
-    references: [user.id]
-  })
+  user: one(user, { fields: [account.userId], references: [user.id] })
 }))
 
-export const pluginReports = sqliteTable(
+export const pluginReports = pgTable(
   "plugin_reports",
   {
     id: text("id").primaryKey(),
@@ -179,8 +158,8 @@ export const pluginReports = sqliteTable(
     pluginName: text("plugin_name").notNull(),
     reason: text("reason").notNull(),
     details: text("details").notNull().default(""),
-    createdAt: integer("created_at").notNull(),
-    notifiedAt: integer("notified_at")
+    createdAt: epochMilliseconds("created_at").notNull(),
+    notifiedAt: epochMilliseconds("notified_at")
   },
   (table) => [
     index("plugin_reports_pending").on(table.notifiedAt, table.createdAt),
@@ -188,15 +167,15 @@ export const pluginReports = sqliteTable(
   ]
 )
 
-export const pluginBlocks = sqliteTable(
+export const pluginBlocks = pgTable(
   "plugin_blocks",
   {
     targetKind: text("target_kind").notNull(),
     target: text("target").notNull(),
     reason: text("reason").notNull().default("This plugin is unavailable on iOS."),
-    createdAt: integer("created_at")
+    createdAt: epochMilliseconds("created_at")
       .notNull()
-      .default(sql`(unixepoch() * 1000)`)
+      .default(sql`((extract(epoch from now()) * 1000)::bigint)`)
   },
   (table) => [
     primaryKey({ columns: [table.targetKind, table.target] }),
@@ -204,7 +183,7 @@ export const pluginBlocks = sqliteTable(
   ]
 )
 
-export const pluginAgeRatings = sqliteTable(
+export const pluginAgeRatings = pgTable(
   "plugin_age_ratings",
   {
     pluginId: text("plugin_id").primaryKey(),
@@ -213,19 +192,19 @@ export const pluginAgeRatings = sqliteTable(
   (table) => [check("plugin_age_values", sql`${table.minimumAge} IN (4, 9, 13, 16, 18)`)]
 )
 
-export const pluginPublisherBlocks = sqliteTable(
+export const pluginPublisherBlocks = pgTable(
   "plugin_publisher_blocks",
   {
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     publisher: text("publisher").notNull(),
-    createdAt: integer("created_at").notNull()
+    createdAt: epochMilliseconds("created_at").notNull()
   },
   (table) => [primaryKey({ columns: [table.userId, table.publisher] })]
 )
 
-export const pluginConsents = sqliteTable(
+export const pluginConsents = pgTable(
   "plugin_consents",
   {
     userId: text("user_id")
@@ -235,12 +214,12 @@ export const pluginConsents = sqliteTable(
     consentKey: text("consent_key").notNull(),
     noticeVersion: integer("notice_version").notNull(),
     metadata: text("metadata").notNull().default("{}"),
-    createdAt: integer("created_at").notNull()
+    createdAt: epochMilliseconds("created_at").notNull()
   },
   (table) => [primaryKey({ columns: [table.userId, table.pluginId, table.consentKey] })]
 )
 
-export const tunnelEndpoint = sqliteTable(
+export const tunnelEndpoint = pgTable(
   "tunnel_endpoint",
   {
     endpointId: text("endpoint_id").primaryKey(),
@@ -249,12 +228,12 @@ export const tunnelEndpoint = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     deviceId: text("device_id").notNull(),
     kind: text("kind").notNull(),
-    updatedAt: integer("updated_at").notNull()
+    updatedAt: epochMilliseconds("updated_at").notNull()
   },
   (table) => [index("tunnel_endpoint_user_device").on(table.userId, table.deviceId)]
 )
 
-export const machineInvite = sqliteTable(
+export const machineInvite = pgTable(
   "machine_invite",
   {
     tokenHash: text("token_hash").primaryKey(),
@@ -263,16 +242,16 @@ export const machineInvite = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     createdByDeviceId: text("created_by_device_id").notNull(),
     createdByName: text("created_by_name").notNull(),
-    createdAt: integer("created_at").notNull(),
-    expiresAt: integer("expires_at").notNull(),
-    redeemedAt: integer("redeemed_at"),
+    createdAt: epochMilliseconds("created_at").notNull(),
+    expiresAt: epochMilliseconds("expires_at").notNull(),
+    redeemedAt: epochMilliseconds("redeemed_at"),
     redeemedDeviceId: text("redeemed_device_id"),
     ephemeralProvider: text("ephemeral_provider")
   },
   (table) => [index("machine_invite_user_expires").on(table.userId, table.expiresAt)]
 )
 
-export const inbox = sqliteTable(
+export const inbox = pgTable(
   "inbox",
   {
     id: text("id").primaryKey(),
@@ -282,14 +261,14 @@ export const inbox = sqliteTable(
     plugin: text("plugin").notNull(),
     accountId: text("account_id").notNull(),
     ingress: text("ingress").notNull(),
-    createdAt: integer("created_at").notNull()
+    createdAt: epochMilliseconds("created_at").notNull()
   },
   (table) => [
     uniqueIndex("inbox_user_target").on(table.userId, table.plugin, table.accountId, table.ingress)
   ]
 )
 
-export const inboxRoute = sqliteTable(
+export const inboxRoute = pgTable(
   "inbox_route",
   {
     inboxId: text("inbox_id")
@@ -297,7 +276,7 @@ export const inboxRoute = sqliteTable(
       .references(() => inbox.id, { onDelete: "cascade" }),
     route: text("route").notNull(),
     routeKey: text("route_key").notNull(),
-    createdAt: integer("created_at").notNull()
+    createdAt: epochMilliseconds("created_at").notNull()
   },
   (table) => [
     primaryKey({ columns: [table.inboxId, table.route, table.routeKey] }),
@@ -305,13 +284,13 @@ export const inboxRoute = sqliteTable(
   ]
 )
 
-export const sentryInstallation = sqliteTable("sentry_installation", {
+export const sentryInstallation = pgTable("sentry_installation", {
   uuid: text("uuid").primaryKey(),
   organizationId: text("organization_id").notNull(),
-  createdAt: integer("created_at").notNull()
+  createdAt: epochMilliseconds("created_at").notNull()
 })
 
-export const oauthFlow = sqliteTable(
+export const oauthFlow = pgTable(
   "oauth_flow",
   {
     flowId: text("flow_id").primaryKey(),
@@ -320,8 +299,8 @@ export const oauthFlow = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     deviceId: text("device_id").notNull(),
     app: text("app"),
-    opensApp: integer("opens_app", { mode: "boolean" }).notNull().default(false),
-    expiresAt: integer("expires_at").notNull()
+    opensApp: boolean("opens_app").notNull().default(false),
+    expiresAt: epochMilliseconds("expires_at").notNull()
   },
   (table) => [index("oauth_flow_user_expires").on(table.userId, table.expiresAt)]
 )

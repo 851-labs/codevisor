@@ -1,0 +1,21 @@
+{
+  "version": "18.7.0-beta.19",
+  "assets": {
+    "darwin-arm64": {
+      "url": "https://registry.npmjs.org/@embedded-postgres/darwin-arm64/-/darwin-arm64-18.7.0-beta.19.tgz",
+      "integrity": "sha512-cUehAUPzwxweDYLrzYDvAQSV7Ie9+19RbT7m+jhOCQoykjjWFInPu0FB+58k/nlyQ8xIkjEzFg/OTMQg4wgRdw=="
+    },
+    "darwin-x64": {
+      "url": "https://registry.npmjs.org/@embedded-postgres/darwin-x64/-/darwin-x64-18.7.0-beta.19.tgz",
+      "integrity": "sha512-Je4cD+On7Pn78jsMMmtYifYr1GAx+VakJgrEuhjeePwWCFRm+p97UIIlQajBV+fbG2gLhLzp2YurJ8625LgB0w=="
+    },
+    "linux-x64": {
+      "url": "https://registry.npmjs.org/@embedded-postgres/linux-x64/-/linux-x64-18.7.0-beta.19.tgz",
+      "integrity": "sha512-AtioykrKVZ5N+LNJWnxt1GW3p7yol7/s5nfcvnIpYR6jlCk+c3hHyHgc2c4tK5yeXC/+0uS1Wt53giu22C2yOA=="
+    },
+    "linux-arm64": {
+      "url": "https://registry.npmjs.org/@embedded-postgres/linux-arm64/-/linux-arm64-18.7.0-beta.19.tgz",
+      "integrity": "sha512-8Vf8dz6zlaU6KkohjHbMWN4T7/ptHfRIcWP0kh7PTpnXUxAgPGOZAMvud9MFWloM9cEqpHkCYyhWTaXrQodaig=="
+    }
+  }
+}

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { SESSION_LIFETIME_SECONDS } from "../src/auth.js"
-import type { CloudEnv } from "../src/env.js"
+import type { CloudBindings } from "../src/env.js"
 import worker from "../src/index.js"
 import { BASE, devLogin, authed, connectMachine } from "./cloud-test-support.js"
 import {
@@ -35,9 +35,9 @@ describe("discovery", () => {
   })
 })
 
-const fetchAppSiteAssociation = (overrides: Partial<CloudEnv>) =>
+const fetchAppSiteAssociation = (overrides: Partial<CloudBindings>) =>
   worker.fetch(new Request(`${BASE}/.well-known/apple-app-site-association`), {
-    ...(env as CloudEnv),
+    ...(env as CloudBindings),
     ...overrides
   })
 

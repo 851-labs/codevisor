@@ -1,9 +1,11 @@
 import type { CloudMachinePresence } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
-import { env, SELF } from "cloudflare:test"
+import { SELF } from "cloudflare:test"
 import { describe, expect, it, vi } from "vitest"
 
+import { machineInvite } from "../src/db/schema.js"
 import { authed, BASE, connectMachine, devLogin } from "./cloud-test-support.js"
+import { testDb } from "./database-test-support.js"
 import { KeyBody, MachinesBody, readJson, TokenBody } from "./json-test-support.js"
 
 const mintInvite = (apiKey: string) =>
@@ -32,10 +34,7 @@ const machines = async (session: string): Promise<CloudMachinePresence[]> => {
   return (await readJson(response, MachinesBody)).machines
 }
 
-const inviteCount = (): Promise<number> =>
-  env.DB.prepare("SELECT COUNT(*) AS count FROM machine_invite")
-    .first<{ count: number }>()
-    .then((row) => row?.count ?? 0)
+const inviteCount = (): Promise<number> => testDb().$count(machineInvite)
 
 describe("machine invites", () => {
   it("lets a machine add a new machine that joins with its own credential", async () => {

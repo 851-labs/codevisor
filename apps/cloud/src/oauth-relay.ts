@@ -1,8 +1,11 @@
 import { toBase64Url } from "@codevisor/cloud-crypto"
+import { and, eq, gt, lte } from "drizzle-orm"
 import { type Context, Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
 
+import type { CloudQueries } from "./db/database.js"
+import { oauthFlow } from "./db/schema.js"
 import type { CloudEnv } from "./env.js"
 import type { OAuthCallbackItem } from "./inbox-frames.js"
 import { userHub } from "./location-hint.js"
@@ -58,10 +61,10 @@ export const relayOAuthCallback = async (
   if (callback === undefined) return undefined
 
   const flow = await claimFlow(c.env.DB, await flowIdOf(callback.state), Date.now())
-  if (flow === null) return undefined
+  if (flow === undefined) return undefined
 
-  const hub = userHub(c.env, flow.user_id, c.req.raw.cf)
-  const delivery = await hub.deliverOAuthCallback(flow.device_id, callback)
+  const hub = userHub(c.env, flow.userId, c.req.raw.cf)
+  const delivery = await hub.deliverOAuthCallback(flow.deviceId, callback)
   return oauthCallbackPage(c, delivery, pageOptions(flow, callback))
 }
 
@@ -78,10 +81,10 @@ interface RegisteredFlow {
 }
 
 interface FlowOwnerRow {
-  user_id: string
-  device_id: string
-  app: string | null
-  opens_app: number
+  readonly userId: string
+  readonly deviceId: string
+  readonly app: string | null
+  readonly opensApp: boolean
 }
 
 const FlowBody = z.object({
@@ -109,7 +112,7 @@ const registeredFlow = (body: z.infer<typeof FlowBody>, expiresAt: number): Regi
 }
 
 const pageOptions = (flow: FlowOwnerRow, callback: OAuthCallbackItem): OAuthPageOptions => ({
-  ...(flow.app === null ? {} : { app: flow.app, opensApp: flow.opens_app === 1 }),
+  ...(flow.app === null ? {} : { app: flow.app, opensApp: flow.opensApp }),
   ...(callback.error === undefined ? {} : { error: callback.error })
 })
 
@@ -132,34 +135,36 @@ const presentParam = (query: URLSearchParams, name: string): Array<[string, stri
   return value === null ? [] : [[name, value]]
 }
 
-const registerFlow = async (
-  db: D1Database,
+const registerFlow = (
+  db: CloudQueries,
   machine: AuthenticatedMachine,
   flow: RegisteredFlow
-): Promise<boolean> => {
-  const [, inserted] = await db.batch([
-    db.prepare(flowSql.deleteExpired).bind(machine.userId, Date.now()),
-    db
-      .prepare(flowSql.insert)
-      .bind(
-        flow.flowId,
-        machine.userId,
-        machine.deviceId,
-        flow.app,
-        flow.opensApp ? 1 : 0,
-        flow.expiresAt
-      )
-  ])
-  return (inserted?.meta.changes ?? 0) > 0
-}
+): Promise<boolean> =>
+  db.transaction(async (tx) => {
+    await tx
+      .delete(oauthFlow)
+      .where(and(eq(oauthFlow.userId, machine.userId), lte(oauthFlow.expiresAt, Date.now())))
+    const inserted = await tx
+      .insert(oauthFlow)
+      .values({ ...flow, userId: machine.userId, deviceId: machine.deviceId })
+      .onConflictDoNothing({ target: oauthFlow.flowId })
+      .returning({ flowId: oauthFlow.flowId })
+    return inserted.length > 0
+  })
 
-const claimFlow = (db: D1Database, flowId: string, now: number): Promise<FlowOwnerRow | null> =>
-  db.prepare(flowSql.claim).bind(flowId, now).first<FlowOwnerRow>()
-
-const flowSql = {
-  deleteExpired: "DELETE FROM oauth_flow WHERE user_id = ? AND expires_at <= ?",
-  insert: `INSERT INTO oauth_flow (flow_id, user_id, device_id, app, opens_app, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(flow_id) DO NOTHING`,
-  claim: `DELETE FROM oauth_flow WHERE flow_id = ? AND expires_at > ?
-     RETURNING user_id, device_id, app, opens_app`
+const claimFlow = async (
+  db: CloudQueries,
+  flowId: string,
+  now: number
+): Promise<FlowOwnerRow | undefined> => {
+  const [flow] = await db
+    .delete(oauthFlow)
+    .where(and(eq(oauthFlow.flowId, flowId), gt(oauthFlow.expiresAt, now)))
+    .returning({
+      userId: oauthFlow.userId,
+      deviceId: oauthFlow.deviceId,
+      app: oauthFlow.app,
+      opensApp: oauthFlow.opensApp
+    })
+  return flow
 }

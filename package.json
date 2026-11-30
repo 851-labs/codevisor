@@ -59,6 +59,7 @@
     "boundaries": "turbo boundaries",
     "ratchet:check": "node scripts/check-size-ratchet.mjs",
     "comments:check": "node scripts/check-comments.mjs",
+    "cloud:migrations:check": "node scripts/check-cloud-migrations.mjs",
     "ios-simulator": "bun scripts/ios-simulator.mjs",
     "mascots:export-art": "bun --conditions=@codevisor/source scripts/export-bot-mascot-art.mjs",
     "mascots:export-crew": "bun --conditions=@codevisor/source scripts/export-bots-empty-crew.mjs"

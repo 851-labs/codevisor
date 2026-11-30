@@ -5,12 +5,22 @@ import {
   SELF,
   waitOnExecutionContext
 } from "cloudflare:test"
+import { eq } from "drizzle-orm"
+import type { PgTable } from "drizzle-orm/pg-core"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
+import {
+  pluginAgeRatings,
+  pluginBlocks,
+  pluginConsents,
+  pluginPublisherBlocks,
+  pluginReports
+} from "../src/db/schema.js"
 import worker from "../src/index.js"
 import { reportsPerHour } from "../src/plugin-moderation.js"
 import { BASE, devLogin } from "./cloud-test-support.js"
+import { testDb } from "./database-test-support.js"
 import { parseJson } from "./json-test-support.js"
 
 const report = {
@@ -46,11 +56,15 @@ const send = (path: string, token?: string, body?: unknown, method = "POST") =>
 const reportId = (index: number): string =>
   `a0000000-0000-4000-8000-${String(index).padStart(12, "0")}`
 
-const reportRow = (id: string) =>
-  env.DB.prepare("SELECT plugin_id, notified_at FROM plugin_reports WHERE id = ?").bind(id).first()
+const reportRow = async (id: string) => {
+  const [row] = await testDb()
+    .select({ plugin_id: pluginReports.pluginId, notified_at: pluginReports.notifiedAt })
+    .from(pluginReports)
+    .where(eq(pluginReports.id, id))
+  return row ?? null
+}
 
-const tableCount = async (table: string): Promise<unknown> =>
-  (await env.DB.prepare(`SELECT count(*) AS total FROM ${table}`).first())?.total
+const tableCount = (table: PgTable): Promise<number> => testDb().$count(table)
 
 const slackBindings = (fetcher: (url: string, init?: RequestInit) => Promise<Response>) => ({
   ...env,
@@ -58,11 +72,11 @@ const slackBindings = (fetcher: (url: string, init?: RequestInit) => Promise<Res
   PLUGIN_REPORT_FETCH: fetcher
 })
 
-const userTables = ["plugin_reports", "plugin_consents", "plugin_publisher_blocks"]
+const userTables = [pluginReports, pluginConsents, pluginPublisherBlocks]
 const policyPlugin = "com.example/notes"
 
 beforeEach(async () => {
-  for (const table of userTables) await env.DB.prepare(`DELETE FROM ${table}`).run()
+  for (const table of userTables) await testDb().delete(table)
 })
 
 describe("plugin reports", () => {
@@ -138,7 +152,7 @@ describe("plugin reports", () => {
       notified_at: Date.now()
     })
     expect((await send("/api/plugins/reports", token, report)).status).toBe(200)
-    expect(await tableCount("plugin_reports")).toBe(1)
+    expect(await tableCount(pluginReports)).toBe(1)
   })
 
   it("stores reports and posts nothing while no Slack webhook is set", async () => {
@@ -164,11 +178,9 @@ describe("plugin reports", () => {
 
   it("rejects a report id that belongs to someone else", async () => {
     const token = await devLogin()
-    await env.DB.prepare(
-      "INSERT INTO plugin_reports (id, user_id, plugin_id, plugin_name, reason, created_at) VALUES (?, NULL, ?, ?, ?, ?)"
-    )
-      .bind(report.id, report.pluginId, report.pluginName, report.reason, Date.now())
-      .run()
+    await testDb()
+      .insert(pluginReports)
+      .values({ ...report, details: "", userId: null, createdAt: Date.now() })
 
     expect((await send("/api/plugins/reports", token, report)).status).toBe(409)
   })
@@ -280,7 +292,7 @@ describe("plugin consent and publisher blocks", () => {
     expect(
       (await send("/api/plugins/publishers/app.linear", secondSession, undefined, "DELETE")).status
     ).toBe(200)
-    expect(await tableCount("plugin_publisher_blocks")).toBe(0)
+    expect(await tableCount(pluginPublisherBlocks)).toBe(0)
   })
 
   it("rejects malformed publishers", async () => {
@@ -298,14 +310,13 @@ describe("plugin consent and publisher blocks", () => {
 
 describe("plugin policy", () => {
   it("publishes blocks and age ratings from the database without caching", async () => {
-    await env.DB.prepare(
-      "INSERT INTO plugin_blocks (target_kind, target) VALUES ('plugin', ?), ('publisher', 'abusive.example')"
-    )
-      .bind(policyPlugin)
-      .run()
-    await env.DB.prepare("INSERT INTO plugin_age_ratings (plugin_id, minimum_age) VALUES (?, 18)")
-      .bind(policyPlugin)
-      .run()
+    await testDb()
+      .insert(pluginBlocks)
+      .values([
+        { targetKind: "plugin", target: policyPlugin },
+        { targetKind: "publisher", target: "abusive.example" }
+      ])
+    await testDb().insert(pluginAgeRatings).values({ pluginId: policyPlugin, minimumAge: 18 })
 
     const response = await SELF.fetch(`${BASE}/plugins/policy`)
 
@@ -327,10 +338,8 @@ describe("plugin policy", () => {
       ageRatings: expect.arrayContaining([{ pluginId: policyPlugin, minimumAge: 18 }])
     })
 
-    await env.DB.prepare("DELETE FROM plugin_blocks").run()
-    await env.DB.prepare("DELETE FROM plugin_age_ratings WHERE plugin_id = ?")
-      .bind(policyPlugin)
-      .run()
+    await testDb().delete(pluginBlocks)
+    await testDb().delete(pluginAgeRatings).where(eq(pluginAgeRatings.pluginId, policyPlugin))
     expect(await (await SELF.fetch(`${BASE}/plugins/policy`)).json()).toMatchObject({ blocks: [] })
   })
 })
