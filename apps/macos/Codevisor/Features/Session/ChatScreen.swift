@@ -23,7 +23,7 @@ struct ChatScreen: View {
   @Environment(\.transcriptWebLinkActions) var transcriptWebLinkActions
   @Environment(\.codeHighlightTheme) var codeHighlightTheme
   @Environment(\.usesSlimComposer) var usesSlimComposer
-  @Environment(\.transcriptTopChromeHeight) var transcriptTopChromeHeight
+  @Environment(\.transcriptTopBar) var transcriptTopBar
   @Environment(AppEnvironment.self) var environment
   @Environment(\.allowsRemoteComputerUsePreview) var allowsRemoteComputerUsePreview
   @Environment(\.workspaceChildAgents) var workspaceChildAgents
@@ -73,6 +73,8 @@ struct ChatScreen: View {
     self.presentsBotConversation = presentsBotConversation
   }
 
+  var paneHeaderClearance: CGFloat { transcriptTopBar?.heightWithinPane ?? 0 }
+
   var attachmentImages: AttachmentImageStore { SessionAttachmentImages.store(for: controller) }
 
   var projection: TranscriptSettledProjection { presentationSurface.projection }
@@ -111,9 +113,9 @@ struct ChatScreen: View {
       .focusesComposerAfterAddToChat(controller, focus: focus)
       .overlay { initialLoadingOverlay }
       .overlay(alignment: .bottom) { bottomChromeOverlay }
-      .overlay(alignment: .topTrailing) { findBarOverlay }
+      .overlay(alignment: .topTrailing) { findBarOverlay.padding(.top, paneHeaderClearance) }
       .focusedValue(\.transcriptFind, presentationSurface.findModel)
-      .overlay { livePreviewPiPOverlay }
+      .overlay { livePreviewPiPOverlay.padding(.top, paneHeaderClearance) }
       .modifier(ChatSetupSheets(controller: controller))
       .environment(\.attachmentImages, attachmentImages)
       .environment(\.fileOpener, transcriptFileOpener)

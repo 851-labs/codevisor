@@ -3,7 +3,10 @@ import CodevisorCore
 import CodevisorUI
 
 struct SplitLeafHeader: View {
+  static let height: CGFloat = 28
+
   let pane: PaneDescriptorState?
+  let isInactive: Bool
   let title: (PaneDescriptorState) -> String
   let sessionStore: SessionStore?
   let pluginIconClient: (any CodevisorServerClienting)?
@@ -27,7 +30,7 @@ struct SplitLeafHeader: View {
             .font(.tabLabel(weight: .medium))
             .lineLimit(1)
             .truncationMode(.tail)
-            .foregroundStyle(.primary)
+            .foregroundStyle(isInactive ? .secondary : .primary)
 
           Spacer(minLength: 6)
         }
@@ -39,8 +42,9 @@ struct SplitLeafHeader: View {
       actionsMenu
     }
     .padding(.horizontal, 8)
-    .frame(height: 28)
-    .overlay(alignment: .bottom) { Divider() }
+    .frame(height: Self.height)
+    .background { WindowBackgroundMaterial() }
+    .overlay(alignment: .bottom) { TopBarDivider(isVisible: true) }
   }
 
   private var iconName: String {

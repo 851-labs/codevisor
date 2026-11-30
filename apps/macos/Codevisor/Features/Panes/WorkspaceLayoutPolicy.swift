@@ -27,9 +27,7 @@ enum WorkspaceLayoutPolicy {
     return workspace.centerTree.allGroups.count - covered.count > 1
   }
 
-  static func showsTitlebarDivider(
-    _ workspace: Workspace, showing page: BotPage?, environment: AppEnvironment
-  ) -> Bool {
-    !usesBotChrome(page) || isSplit(workspace, showing: page, environment: environment)
+  static func scrollsUnderTopBar(_ pane: PaneDescriptorState?) -> Bool {
+    pane?.kind == .chat || pane?.kind == .subagent
   }
 }

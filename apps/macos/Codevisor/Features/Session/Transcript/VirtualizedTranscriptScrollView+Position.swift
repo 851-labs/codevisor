@@ -86,12 +86,16 @@ extension VirtualizedTranscriptScrollView {
   }
 
   func updateTopContentInset() {
-    let inset = topChromeHeight.rounded()
+    let inset = (topBar?.height(over: self) ?? 0).rounded()
     guard inset != topContentInset else { return }
     if !needsTopInsetGeometry { topInsetAnchor = currentViewportAnchor() }
     topContentInset = inset
     scrollerInsets.top = inset
     needsTopInsetGeometry = true
+  }
+
+  var titlebarHeight: CGFloat {
+    topBar?.extendsUnderWindowToolbar == true ? topContentInset : 0
   }
 
   private func rebuildKeepingVisibleTop() {

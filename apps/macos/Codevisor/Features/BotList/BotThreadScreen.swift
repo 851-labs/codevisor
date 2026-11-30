@@ -18,7 +18,7 @@ struct BotThreadScreen: View {
       isReadOnly: true,
       presentsBotConversation: true
     )
-    .environment(\.transcriptTopChromeHeight, BotConversationHeader.height)
+    .environment(\.transcriptTopBar, .windowToolbar(minimumHeight: BotConversationHeader.height))
     .overlay(alignment: .top) {
       BotThreadHeader(bot: bot, participant: other)
         .ignoresSafeArea(edges: .top)

@@ -109,8 +109,8 @@ final class VirtualizedTranscriptScrollView: NSScrollView {
   var pendingInitialState: SessionScrollState?
   var hasOlderHistory = false
   var paginationHeaderLayout = TranscriptPaginationHeaderLayout()
-  var topChromeHeight: CGFloat = 0 {
-    didSet { if topChromeHeight != oldValue { needsLayout = true } }
+  var topBar: TranscriptTopBar? {
+    didSet { if topBar != oldValue { needsLayout = true } }
   }
   var topContentInset: CGFloat = 0
   var needsTopInsetGeometry = false
@@ -366,7 +366,7 @@ final class VirtualizedTranscriptScrollView: NSScrollView {
     let previousDistance = lastViewportDistanceFromBottom
     super.layout()
     updateTopContentInset()
-    titlebarRegion.cover(topOf: contentView, height: topContentInset, in: self)
+    titlebarRegion.cover(topOf: contentView, height: titlebarHeight, in: self)
     if hasPendingViewportResize || needsTopInsetGeometry {
       applyPositionTransaction {
         layoutViewport(previousSize: previousSize, previousDistance: previousDistance)

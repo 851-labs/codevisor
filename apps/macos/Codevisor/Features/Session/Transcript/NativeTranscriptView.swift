@@ -10,7 +10,7 @@ struct NativeTranscriptView: NSViewRepresentable {
   let input: TranscriptSurfaceInput
   let callbacks: TranscriptSurfaceCallbacks
   let markdownRowStyle: TranscriptMarkdownRowStyle
-  var topChromeHeight: CGFloat = 0
+  var topBar: TranscriptTopBar?
   var addToChatShortcut: TranscriptAddToChatShortcut?
   var keepsSurfacesAside = false
   var onInitialPresentationReady: (@MainActor () -> Void)? = nil
@@ -136,7 +136,7 @@ struct NativeTranscriptView: NSViewRepresentable {
   private func configure(_ view: VirtualizedTranscriptScrollView) {
     view.onInitialPresentationReady = reportInitialPresentationReady
     view.markdownRowStyle = markdownRowStyle
-    view.topChromeHeight = topChromeHeight
+    view.topBar = topBar
     view.addToChatShortcut = addToChatShortcut
     view.configureWhenOnScreen(input, callbacks: callbacks)
     if view.isInitialPresentationReady {
