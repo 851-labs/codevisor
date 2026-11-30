@@ -7,11 +7,12 @@ interface __BaseEnv_Env {
   PUBLIC_BASE_URL: "https://cloud.codevisor.dev"
   INSTANCE_NAME: "Codevisor Cloud"
   USER_HUB: DurableObjectNamespace<import("./src/index").UserHub>
+  AUTH_RATE_LIMITER: DurableObjectNamespace<import("./src/index").AuthRateLimiter>
 }
 declare namespace Cloudflare {
   interface GlobalProps {
     mainModule: typeof import("./src/index")
-    durableNamespaces: "UserHub"
+    durableNamespaces: "UserHub" | "AuthRateLimiter"
   }
   interface Env extends __BaseEnv_Env {}
 }

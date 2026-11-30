@@ -35,6 +35,7 @@ import { sentryPush } from "./sentry-push.js"
 import { HUB_DEVICE_ID_HEADER, HUB_KIND_HEADER, UserHub } from "./user-hub.js"
 import { CLOUD_VERSION } from "./version.js"
 
+export { AuthRateLimiter } from "./auth-rate-limiter.js"
 export { UserHub }
 
 type HonoEnv = { Bindings: CloudEnv }
