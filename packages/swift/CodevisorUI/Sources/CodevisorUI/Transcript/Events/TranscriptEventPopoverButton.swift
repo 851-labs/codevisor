@@ -14,8 +14,23 @@ struct TranscriptEventPopoverButton<Label: View>: View {
     }
     .buttonStyle(.plain)
     .accessibilityHint("Shows the message")
-    .anchoredPopover(isPresented: $isPresented, arrowEdge: .bottom) {
-      TranscriptEventPopover(marker: marker)
-    }
+    .modifier(TranscriptEventPresentation(marker: marker, isPresented: $isPresented))
+  }
+}
+
+private struct TranscriptEventPresentation: ViewModifier {
+  let marker: TranscriptEventMarker
+  @Binding var isPresented: Bool
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content.sheet(isPresented: $isPresented) {
+        TranscriptEventSheet(marker: marker)
+      }
+    #else
+      content.anchoredPopover(isPresented: $isPresented, arrowEdge: .bottom) {
+        TranscriptEventPopover(marker: marker)
+      }
+    #endif
   }
 }
