@@ -4,18 +4,24 @@ public struct PluginSheetHeader<PluginIcon: View>: View {
   private let title: String
   private let subtitle: String?
   private let pluginIcon: PluginIcon
+  private let pairsWithCodevisor: Bool
 
-  public init(title: String, subtitle: String?, @ViewBuilder pluginIcon: () -> PluginIcon) {
+  public init(
+    title: String, subtitle: String?, pairsWithCodevisor: Bool = true, @ViewBuilder pluginIcon: () -> PluginIcon
+  ) {
     self.title = title
     self.subtitle = subtitle
+    self.pairsWithCodevisor = pairsWithCodevisor
     self.pluginIcon = pluginIcon()
   }
 
   public var body: some View {
     VStack(spacing: 12) {
       HStack(spacing: 12) {
-        CodevisorAppIconView(size: PluginSheetLayout.iconSide)
-        PluginSheetConnectorDots()
+        if pairsWithCodevisor {
+          CodevisorAppIconView(size: PluginSheetLayout.iconSide)
+          PluginSheetConnectorDots()
+        }
         pluginIcon
           .frame(width: PluginSheetLayout.iconSide, height: PluginSheetLayout.iconSide)
           .clipShape(AppIconTile.shape(side: PluginSheetLayout.iconSide))
