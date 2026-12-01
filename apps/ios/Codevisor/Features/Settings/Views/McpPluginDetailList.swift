@@ -13,6 +13,8 @@ struct McpPluginDetailList: View {
   @State private var accounts: PluginAccountsModel?
   @State private var lists: PluginListsModel?
   @State private var removalError: String?
+  @State private var editingAccount: PluginAccountEditing?
+  @State private var guidingAccount: PluginAccountGuideModel?
 
   private var client: any CodevisorServerClienting {
     environment.machines.client(for: machineId)
@@ -29,13 +31,14 @@ struct McpPluginDetailList: View {
         }
       }
       if let accounts {
-        PluginAccountsSection(model: accounts)
+        PluginAccountsSection(model: accounts, editing: $editingAccount, guiding: $guidingAccount)
       }
       McpAccountsSection(entry: entry, model: model)
       McpMachinesSection(entry: entry, model: model)
       if let lists { PluginListLinks(model: lists, server: server) }
       if entry.canRemove { manageSection }
     }
+    .modifier(PluginAccountsSheets(model: accounts, editing: $editingAccount, guiding: $guidingAccount))
     .task(id: server.id) { await loadPluginDetails() }
     .task(id: "\(server.id)|\(isConnected)") { await lists?.loadTools(for: server) }
     .toolbar {
