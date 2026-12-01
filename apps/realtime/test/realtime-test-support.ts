@@ -107,6 +107,9 @@ const open = async <Frame>(
   }
 }
 
+export const appHello = (): string =>
+  hello({ deviceId: crypto.randomUUID(), kind: "app", name: "Realtime App" })
+
 const hello = (device: { deviceId: string; kind: "app" | "machine"; name: string }): string =>
   encodeCloudFrame({
     t: "hello",

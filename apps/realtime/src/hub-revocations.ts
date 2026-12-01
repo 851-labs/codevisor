@@ -1,5 +1,7 @@
 import { CONNECT_TICKET_LIFETIME_MS } from "@codevisor/cloud-realtime"
 
+import type { SocketAttachment } from "./hub-schema.js"
+
 export interface ConnectingCredential {
   readonly kind: "app" | "machine"
   readonly deviceId?: string | undefined
@@ -23,6 +25,15 @@ export class HubRevocations {
     if (revokedAt === undefined) return false
 
     return credential.kind === "app" || revokedAt >= credential.issuedAtMs
+  }
+
+  refusesSocket(attachment: SocketAttachment): boolean {
+    return this.refuses({
+      kind: attachment.kind,
+      deviceId: attachment.deviceId,
+      sessionId: attachment.sessionId,
+      issuedAtMs: attachment.issuedAtMs ?? 0
+    })
   }
 
   sweep(now: number): void {

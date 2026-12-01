@@ -146,6 +146,7 @@ export const SocketAttachment = z.object({
   machineGeneration: z.number().exactOptional(),
   tunnel: z.boolean().exactOptional(),
   sessionId: z.string().exactOptional(),
+  issuedAtMs: z.number().exactOptional(),
   helloDone: z.boolean()
 })
 export type SocketAttachment = z.infer<typeof SocketAttachment>

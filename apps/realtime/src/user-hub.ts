@@ -269,6 +269,7 @@ export class UserHub extends DurableObject<RealtimeBindings> {
     const frame = decodeAppToHub(message)
     if (frame.t === "ping") return answerPing(socket)
     if (frame.t !== "hello") return
+    if (this.#revocations.refusesSocket(attachment)) return socket.close(CLOSE_REVOKED, "revoked")
     if (this.#rejectsProtocol(socket, frame.protocol, APP_UPDATE_HINT)) return
     const { token, resumed } = await this.#adoptSession(attachment, "app", frame)
     if (this.#accountDeleted) return
@@ -307,6 +308,7 @@ export class UserHub extends DurableObject<RealtimeBindings> {
       return hubTunnel.addr(this.ctx.storage.sql, this.#net, attachment, frame.tunnel)
     }
     if (frame.t !== "hello") return
+    if (this.#revocations.refusesSocket(attachment)) return socket.close(CLOSE_REVOKED, "revoked")
     if (this.#rejectsProtocol(socket, frame.protocol, MACHINE_UPDATE_HINT)) return
     const deviceId = attachment.deviceId!
     const { token, resumed } = await this.#adoptSession(attachment, "machine", frame)

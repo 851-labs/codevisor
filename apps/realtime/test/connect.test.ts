@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 
 import { CLOSE_REVOKED } from "../src/user-hub.js"
 import {
+  appHello,
   connectApp,
   connectMachine,
   internal,
@@ -46,6 +47,25 @@ describe("connecting with tickets", () => {
 
     const ticket = await ticketFor({ userId, kind: "app", sessionId: "session-out" })
     expect((await upgrade({ "x-codevisor-ticket": ticket })).status).toBe(401)
+  })
+
+  it("closes a socket whose session was revoked before it said hello", async () => {
+    const userId = crypto.randomUUID()
+    const ticket = await ticketFor({ userId, kind: "app", sessionId: "session-early" })
+    const response = await upgrade({ "x-codevisor-ticket": ticket })
+    const socket = response.webSocket!
+    const closed = new Promise<number>((resolve) =>
+      socket.addEventListener("close", (event) => resolve(event.code))
+    )
+    socket.accept()
+
+    await internal(userId, "/sessions/revoke", {
+      method: "POST",
+      body: { sessionIds: ["session-early"] }
+    })
+    if (socket.readyState === WebSocket.OPEN) socket.send(appHello())
+
+    expect(await closed).toBe(CLOSE_REVOKED)
   })
 
   it("refuses a removed machine's earlier tickets but lets it rejoin with a new one", async () => {

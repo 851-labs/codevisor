@@ -45,6 +45,7 @@ const connectingCredential = (request: Request): ConnectingCredential | string =
 const newAttachment = (credential: ConnectingCredential): SocketAttachment => ({
   kind: credential.kind,
   connectionId: crypto.randomUUID(),
+  issuedAtMs: credential.issuedAtMs,
   helloDone: false,
   ...(credential.deviceId === undefined ? {} : { deviceId: credential.deviceId }),
   ...(credential.sessionId === undefined ? {} : { sessionId: credential.sessionId })
