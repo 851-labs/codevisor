@@ -1,0 +1,40 @@
+{
+  "name": "@codevisor/cloud-db",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@codevisor/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./migrate": {
+      "@codevisor/source": "./src/migrate.ts",
+      "types": "./dist/migrate.d.ts",
+      "import": "./dist/migrate.js"
+    },
+    "./schema": {
+      "@codevisor/source": "./src/schema.ts",
+      "types": "./dist/schema.d.ts",
+      "import": "./dist/schema.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit --tsBuildInfoFile tmp/typecheck.tsbuildinfo --pretty false",
+    "test": "vitest run src --passWithNoTests",
+    "test:coverage": "vitest run src --passWithNoTests",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "bun scripts/db-migrate.ts"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.2",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@codevisor/vitest-config": "workspace:*",
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.10",
+    "vitest": "4.1.6"
+  }
+}

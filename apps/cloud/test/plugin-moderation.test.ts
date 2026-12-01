@@ -1,4 +1,11 @@
 import {
+  pluginAgeRatings,
+  pluginBlocks,
+  pluginConsents,
+  pluginPublisherBlocks,
+  pluginReports
+} from "@codevisor/cloud-db/schema"
+import {
   createExecutionContext,
   createScheduledController,
   env,
@@ -10,15 +17,8 @@ import type { PgTable } from "drizzle-orm/pg-core"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import {
-  pluginAgeRatings,
-  pluginBlocks,
-  pluginConsents,
-  pluginPublisherBlocks,
-  pluginReports
-} from "../src/db/schema.js"
-import worker from "../src/index.js"
 import { reportsPerHour } from "../src/plugin-moderation.js"
+import worker from "../src/worker.js"
 import { BASE, devLogin } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
 import { parseJson } from "./json-test-support.js"

@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "codevisor-cloud",
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-07-13",
   "compatibility_flags": ["nodejs_compat"],
   "routes": [{ "pattern": "cloud.codevisor.dev", "custom_domain": true }],
@@ -16,13 +16,15 @@
   "durable_objects": {
     "bindings": [
       { "name": "USER_HUB", "class_name": "UserHub" },
-      { "name": "AUTH_RATE_LIMITER", "class_name": "AuthRateLimiter" }
+      { "name": "AUTH_RATE_LIMITER", "class_name": "AuthRateLimiter" },
+      { "name": "REALTIME_DIRECTORY", "class_name": "RealtimeDirectory" }
     ]
   },
   "triggers": { "crons": ["*/15 * * * *"] },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["UserHub"] },
-    { "tag": "v2", "new_sqlite_classes": ["AuthRateLimiter"] }
+    { "tag": "v2", "new_sqlite_classes": ["AuthRateLimiter"] },
+    { "tag": "v3", "new_sqlite_classes": ["RealtimeDirectory"] }
   ],
   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "ac0df14414f340f9b369ee0b43b96330" }],
   "vars": {

@@ -1,3 +1,4 @@
+import { apikey, oauthFlow, user } from "@codevisor/cloud-db/schema"
 import { env } from "cloudflare:test"
 import { eq } from "drizzle-orm"
 import { Client } from "pg"
@@ -6,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { copySnapshot, isIdentical, verifyCopy } from "../scripts/d1-copy/copy.ts"
 import { applyReconcile, hasConflicts, planReconcile } from "../scripts/d1-copy/reconcile.ts"
 import { copiedTables, type Row, type Snapshot } from "../scripts/d1-copy/tables.ts"
-import { apikey, oauthFlow, user } from "../src/db/schema.js"
 import { testDb } from "./database-test-support.js"
 
 const createdAt = 1_796_000_000_000

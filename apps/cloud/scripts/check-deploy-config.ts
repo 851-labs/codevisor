@@ -10,6 +10,10 @@ const problems = async (): Promise<Array<string>> => {
     found.push(
       "The CLOUD_DATABASE_MIGRATION_URL secret isn't set: create the PlanetScale database and its migration role, then add the secret."
     )
+  if (!process.env.REALTIME_SIGNING_KEY)
+    found.push(
+      "The REALTIME_SIGNING_KEY secret isn't set: generate it with `bun run --cwd apps/cloud realtime:keygen` and add it as an Actions secret."
+    )
   const id = await configuredHyperdriveId()
   if (id === undefined || !hyperdriveId.test(id) || placeholderId.test(id))
     found.push(
@@ -31,9 +35,7 @@ const configuredHyperdriveId = async (): Promise<string | undefined> => {
 const found = await problems()
 for (const problem of found) console.error(`::error::${problem}`)
 if (found.length > 0) {
-  console.error(
-    "The cloud can't deploy until its Postgres database is set up; nothing was migrated or deployed."
-  )
+  console.error("The cloud can't deploy until it is set up; nothing was migrated or deployed.")
   process.exit(1)
 }
-console.log("The cloud database and Hyperdrive config are set up.")
+console.log("The cloud database, Hyperdrive config and realtime signing key are set up.")

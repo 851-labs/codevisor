@@ -1,9 +1,9 @@
+import { pluginAgeRatings } from "@codevisor/cloud-db/schema"
 import { SELF } from "cloudflare:test"
 import { inArray } from "drizzle-orm"
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { pluginAgeRatings } from "../src/db/schema.js"
 import { BASE } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
 import { readJson } from "./json-test-support.js"

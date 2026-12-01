@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
 import path from "node:path"
 
+import { migrateDatabase } from "@codevisor/cloud-db/migrate"
 import {
   ephemeralPort,
   startLocalPostgres,
@@ -9,7 +10,6 @@ import {
 import { ensurePostgresBinaries } from "@codevisor/devtools/postgres-artifact"
 import type { TestProject } from "vitest/node"
 
-import { migrateDatabase } from "../scripts/migrate-database.ts"
 import { cloudTestTemplate } from "./database-names.ts"
 
 const repoRoot = path.resolve(import.meta.dirname, "../../..")

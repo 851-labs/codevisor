@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { sendAuthEmail } from "../src/email-auth.js"
-import type { CloudBindings } from "../src/env.js"
-import worker from "../src/index.js"
+import type { CombinedBindings } from "../src/worker.js"
+import worker from "../src/worker.js"
 import { authed, BASE } from "./cloud-test-support.js"
 import {
   credentialPassword,
@@ -26,7 +26,7 @@ const Mail = z.object({
 })
 type Mail = z.infer<typeof Mail>
 let messages: Mail[]
-let configured: CloudBindings
+let configured: CombinedBindings
 
 beforeEach(({ task }) => {
   email = `${task.name.replace(/[^a-z]/gi, "-")}@example.com`

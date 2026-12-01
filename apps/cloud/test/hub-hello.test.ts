@@ -1,15 +1,14 @@
 import { CLOUD_PROTOCOL_VERSION, encodeCloudFrame } from "@codevisor/api"
-import { env, runInDurableObject } from "cloudflare:test"
-import { afterEach, expect, it, vi } from "vitest"
-
-import { SocketAttachment } from "../src/hub-schema.js"
+import { SocketAttachment } from "@codevisor/realtime/src/hub-schema.js"
 import {
   CLOSE_DELIVERY_FAILED,
   CLOSE_UNSUPPORTED_PROTOCOL,
   HUB_DEVICE_ID_HEADER,
   HUB_KIND_HEADER,
   type UserHub
-} from "../src/user-hub.js"
+} from "@codevisor/realtime/src/user-hub.js"
+import { env, runInDurableObject } from "cloudflare:test"
+import { afterEach, expect, it, vi } from "vitest"
 
 afterEach(() => vi.restoreAllMocks())
 

@@ -14,10 +14,10 @@ import {
   type WireRelayEnvelope
 } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
+import type { UserHub } from "@codevisor/realtime/src/user-hub.js"
 import { env, runInDurableObject, SELF } from "cloudflare:test"
 import { afterEach, beforeEach, expect, vi } from "vitest"
 
-import type { UserHub } from "../src/user-hub.js"
 import { KeyBody, readJson, SessionUserBody, TokenBody } from "./json-test-support.js"
 
 export const BASE = "http://localhost:8787"

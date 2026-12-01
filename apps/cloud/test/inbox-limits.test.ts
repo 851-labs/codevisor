@@ -1,12 +1,14 @@
+import { MAX_QUEUED_BYTES, MAX_QUEUED_ITEMS } from "@codevisor/realtime/src/device-queue.js"
+import {
+  INBOX_ITEM_TTL_MS,
+  INBOX_RATE_LIMIT,
+  INBOX_RATE_WINDOW_MS
+} from "@codevisor/realtime/src/hub-inbox.js"
+import { MAX_INBOXES_PER_USER } from "@codevisor/realtime/src/hub-inboxes.js"
 import { runInDurableObject, SELF } from "cloudflare:test"
 import { describe, expect, it, vi } from "vitest"
 
-import { inbox as inboxTable } from "../src/db/schema.js"
-import { MAX_QUEUED_BYTES, MAX_QUEUED_ITEMS } from "../src/device-queue.js"
-import { INBOX_ITEM_TTL_MS, INBOX_RATE_LIMIT, INBOX_RATE_WINDOW_MS } from "../src/hub-inbox.js"
-import { MAX_INBOXES_PER_USER } from "../src/inbox-store.js"
 import { authed, BASE, devLogin, disconnect, hubStub } from "./cloud-test-support.js"
-import { testDb } from "./database-test-support.js"
 import {
   createInbox,
   InboxBody,
@@ -19,7 +21,7 @@ import {
   subscribe,
   withHubSql
 } from "./inbox-test-support.js"
-import { readJson, SessionUserBody } from "./json-test-support.js"
+import { readJson } from "./json-test-support.js"
 
 const fillerDevice = "filler-device"
 
@@ -38,13 +40,6 @@ const seedFiller = (token: string, items: number, bytesEach: number) =>
 
 const clearFiller = (token: string) =>
   withHubSql(token, (sql) => sql.exec("DELETE FROM device_queue WHERE device_id = ?", fillerDevice))
-
-const sessionUserId = async (token: string): Promise<string> => {
-  const response = await SELF.fetch(`${BASE}/api/auth/get-session`, { headers: authed(token) })
-  const body = await readJson(response, SessionUserBody)
-  if (body === null) throw new Error("expected a session")
-  return body.user.id
-}
 
 const offlineSubscriber = async (token: string) => {
   const machine = await newInboxMachine(token)
@@ -161,19 +156,14 @@ describe("inbox limits", () => {
   it("caps inboxes per account but still returns existing ones", async () => {
     const token = await signUpUser()
     const machine = await machineIdentity(token)
-    const userId = await sessionUserId(token)
-    await testDb()
-      .insert(inboxTable)
-      .values(
-        Array.from({ length: MAX_INBOXES_PER_USER }, (_, index) => ({
-          id: `seed-${index}-${userId}`,
-          userId,
-          plugin: "seed",
-          accountId: String(index),
-          ingress: "hook",
-          createdAt: 0
-        }))
+    await withHubSql(token, (sql) =>
+      sql.exec(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ? - 1)
+         INSERT INTO inboxes (inbox_id, plugin, account_id, ingress, created_at)
+         SELECT 'seed-' || i, 'seed', CAST(i AS TEXT), 'hook', 0 FROM n`,
+        MAX_INBOXES_PER_USER
       )
+    )
 
     const over = await createInbox(machine.apiKey, {
       plugin: "grafana",
@@ -187,6 +177,6 @@ describe("inbox limits", () => {
       ingress: "hook"
     })
     expect(repeat.status).toBe(200)
-    expect((await readJson(repeat, InboxBody)).id).toBe(`seed-0-${userId}`)
+    expect((await readJson(repeat, InboxBody)).id).toBe("seed-0")
   })
 })

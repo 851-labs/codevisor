@@ -1,119 +1,81 @@
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
 
-import { inboxRouteConfig } from "./inbox-route-configs.js"
-import {
-  deleteInbox,
-  findInbox,
-  hooksBaseUrl,
-  INBOXES_OFF,
-  inboxUrl,
-  ownsInbox,
-  provisionInbox,
-  routeInbox
-} from "./inbox-store.js"
-import { userHub } from "./location-hint.js"
+import { forgetLegacyInbox, legacyInbox, type InboxTarget } from "./legacy-inboxes.js"
 import { requireMachine, type MachineEnv } from "./machine-auth.js"
+import { forwardToRealtime } from "./realtime-forward.js"
+import { accountRealtime } from "./realtime.js"
 
 export const inboxRoutes = new Hono<MachineEnv>()
 
 inboxRoutes.use("/api/machine/inboxes/*", requireMachine)
 
 inboxRoutes.post("/api/machine/inboxes", bodyLimit({ maxSize: 8_192 }), async (c) => {
-  const hooksBase = hooksBaseUrl(c.env)
-  if (hooksBase === undefined) return c.json({ error: INBOXES_OFF }, 503)
-
-  const target = InboxTargetBody.safeParse(await c.req.json<unknown>().catch(() => undefined))
-  if (!target.success) return c.json({ error: "invalid inbox" }, 400)
-
-  const id = await provisionInbox(c.env.DB, c.var.machine.userId, target.data)
-  if (id === undefined) return c.json({ error: "too many inboxes" }, 409)
-
-  c.header("Cache-Control", "no-store")
-  return c.json({ id, url: inboxUrl(hooksBase, id) })
+  await importLegacyTarget(c, targetOf(parsedJson(await c.req.text())))
+  return forwardToRealtime(c, c.var.machine.userId, "/inboxes")
 })
 
 inboxRoutes.get("/api/machine/inboxes", async (c) => {
-  const target = InboxTargetBody.safeParse(c.req.query())
-  if (!target.success) return c.json({ error: "invalid inbox" }, 400)
-
-  const id = await findInbox(c.env.DB, c.var.machine.userId, target.data)
-  if (id === undefined) return c.json(unknownInbox, 404)
-
-  c.header("Cache-Control", "no-store")
-  return c.json({ id })
+  await importLegacyTarget(c, targetOf(c.req.query()))
+  return forwardToRealtime(c, c.var.machine.userId, "/inboxes", new URL(c.req.url).search)
 })
 
-inboxRoutes.put("/api/machine/inboxes/:id/devices/self", async (c) => {
-  const inboxId = c.req.param("id")
-  const { userId, deviceId } = c.var.machine
-  if (!(await ownsInbox(c.env.DB, userId, inboxId))) return c.json(unknownInbox, 404)
+inboxRoutes.put("/api/machine/inboxes/:id/devices/self", (c) =>
+  forwardToRealtime(c, c.var.machine.userId, deviceSubscriptionPath(c))
+)
 
-  const outcome = await userHub(c.env, userId, c.req.raw.cf).subscribeInbox(inboxId, deviceId)
-  if (outcome === "unknown-device") return c.json({ error: "machine is not connected" }, 409)
+inboxRoutes.delete("/api/machine/inboxes/:id/devices/self", (c) =>
+  forwardToRealtime(c, c.var.machine.userId, deviceSubscriptionPath(c))
+)
 
-  return c.json({ ok: true })
-})
-
-inboxRoutes.delete("/api/machine/inboxes/:id/devices/self", async (c) => {
-  const inboxId = c.req.param("id")
-  const { userId, deviceId } = c.var.machine
-  if (!(await ownsInbox(c.env.DB, userId, inboxId))) return c.json(unknownInbox, 404)
-
-  await userHub(c.env, userId, c.req.raw.cf).unsubscribeInbox(inboxId, deviceId)
-  return c.json({ ok: true })
-})
-
-inboxRoutes.put(
-  "/api/machine/inboxes/:id/routes/:route",
-  bodyLimit({ maxSize: 8_192 }),
-  async (c) => {
-    const inboxId = c.req.param("id")
-    if (!(await ownsInbox(c.env.DB, c.var.machine.userId, inboxId)))
-      return c.json(unknownInbox, 404)
-
-    const route = inboxRouteConfig(c.env, c.req.param("route"))
-    if (route === undefined) return c.json({ error: "unknown route" }, 404)
-    if (route.config === undefined) return c.json({ error: route.unavailable }, 503)
-
-    const body = RouteBody.safeParse(await c.req.json<unknown>().catch(() => undefined))
-    if (!body.success) return c.json({ error: "invalid route key" }, 400)
-
-    await routeInbox(c.env.DB, inboxId, c.req.param("route"), routeKeysOf(body.data))
-    return c.json({ config: route.config })
-  }
+inboxRoutes.put("/api/machine/inboxes/:id/routes/:route", bodyLimit({ maxSize: 8_192 }), (c) =>
+  forwardToRealtime(c, c.var.machine.userId, `${inboxPath(c)}/routes/${segment(c, "route")}`)
 )
 
 inboxRoutes.delete("/api/machine/inboxes/:id", async (c) => {
-  const inboxId = c.req.param("id")
-  const { userId } = c.var.machine
-  if (!(await deleteInbox(c.env.DB, userId, inboxId))) return c.json(unknownInbox, 404)
-
-  await userHub(c.env, userId, c.req.raw.cf).revokeInbox(inboxId)
-  return c.json({ ok: true })
+  const response = await forwardToRealtime(c, c.var.machine.userId, inboxPath(c))
+  if (response.ok) await forgetLegacyInbox(c.env.DB, c.var.machine.userId, c.req.param("id"))
+  return response
 })
 
-const unknownInbox = { error: "unknown inbox" }
+type InboxContext = Context<MachineEnv>
 
-const targetPart = z.string().min(1).max(200)
+const segment = (c: InboxContext, name: string): string => encodeURIComponent(c.req.param(name)!)
 
-export const MAX_ROUTE_KEYS = 50
+const inboxPath = (c: InboxContext): string => `/inboxes/${segment(c, "id")}`
 
-const routeKey = z.string().regex(/^[0-9a-f]{64}$/)
+const deviceSubscriptionPath = (c: InboxContext): string =>
+  `${inboxPath(c)}/devices/${encodeURIComponent(c.var.machine.deviceId)}`
 
-const RouteBody = z
-  .object({
-    key: routeKey.optional(),
-    keys: z.array(routeKey).min(1).max(MAX_ROUTE_KEYS).optional()
+const importLegacyTarget = async (
+  c: InboxContext,
+  target: InboxTarget | undefined
+): Promise<void> => {
+  if (target === undefined) return
+
+  const userId = c.var.machine.userId
+  const legacy = await legacyInbox(c.env.DB, userId, target)
+  if (legacy === undefined) return
+
+  await accountRealtime(c.env, userId, c.req.raw).importLegacy({
+    inboxes: [legacy],
+    tunnelEndpoints: []
   })
-  .refine((body) => body.key !== undefined || body.keys !== undefined)
-
-const routeKeysOf = (body: z.infer<typeof RouteBody>): ReadonlyArray<string> =>
-  body.keys ?? (body.key === undefined ? [] : [body.key])
+}
 
 const InboxTargetBody = z.object({
-  plugin: targetPart,
+  plugin: z.string().min(1).max(200),
   accountId: z.string().max(200),
-  ingress: targetPart
+  ingress: z.string().min(1).max(200)
 })
+
+const targetOf = (value: unknown): InboxTarget | undefined => InboxTargetBody.safeParse(value).data
+
+const parsedJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}

@@ -1,8 +1,8 @@
+import { apikey } from "@codevisor/cloud-db/schema"
 import { SELF } from "cloudflare:test"
 import { eq } from "drizzle-orm"
 import { describe, expect, it } from "vitest"
 
-import { apikey } from "../src/db/schema.js"
 import { authed, BASE, devLogin } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
 import { KeyBody, readJson } from "./json-test-support.js"

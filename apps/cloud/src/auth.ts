@@ -1,5 +1,7 @@
 import { apiKey } from "@better-auth/api-key"
 import { drizzleAdapter } from "@better-auth/drizzle-adapter"
+import type { CloudQueries } from "@codevisor/cloud-db"
+import * as schema from "@codevisor/cloud-db/schema"
 import { betterAuth } from "better-auth"
 import { bearer, deviceAuthorization } from "better-auth/plugins"
 import { oneTimeToken } from "better-auth/plugins/one-time-token"
@@ -7,11 +9,9 @@ import { eq, inArray } from "drizzle-orm"
 
 import { appleOptions, hasAppleAuth, revokeAppleAuthorization } from "./apple-auth.js"
 import { nativeAppleAuth } from "./apple-native.js"
-import { authRateLimitStorage } from "./auth-rate-limiter.js"
-import type { CloudQueries } from "./db/database.js"
-import * as schema from "./db/schema.js"
 import { emailAuthPlugin, hasEmailAuth } from "./email-auth.js"
 import { isDevAuthEnabled, type CloudEnv } from "./env.js"
+import { accountRealtime } from "./realtime.js"
 
 export const MACHINE_CLIENT_ID = "codevisor-machine"
 
@@ -51,7 +51,7 @@ export const createAuth = (env: CloudEnv) => {
         beforeDelete: async (user) => {
           await revokeAppleAuthorization(env, user.id)
           await deleteUserCredentials(env.DB, user.id)
-          await env.USER_HUB.get(env.USER_HUB.idFromName(user.id)).deleteAccount()
+          await accountRealtime(env, user.id).deleteAccount()
         },
         afterDelete: async (user) => {
           await deleteApiKeys(env.DB, user.id)
@@ -68,8 +68,20 @@ export const createAuth = (env: CloudEnv) => {
       sendOnSignIn: false,
       autoSignInAfterVerification: true
     },
+    databaseHooks: {
+      session: {
+        delete: {
+          before: async (session) => {
+            await accountRealtime(env, session.userId).revokeSessions([session.id])
+          }
+        }
+      }
+    },
     session: { expiresIn: SESSION_LIFETIME_SECONDS, updateAge: 60 * 60 * 24 },
-    rateLimit: { enabled: !devAuth, customStorage: authRateLimitStorage(env) },
+    rateLimit: {
+      enabled: !devAuth,
+      ...(env.rateLimitStorage === undefined ? {} : { customStorage: env.rateLimitStorage })
+    },
     advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
     experimental: { joins: true },
     plugins: [

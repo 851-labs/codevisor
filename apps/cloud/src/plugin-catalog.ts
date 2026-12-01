@@ -1,7 +1,7 @@
+import type { CloudQueries } from "@codevisor/cloud-db"
 import { Hono, type Context } from "hono"
 import { z } from "zod"
 
-import type { CloudQueries } from "./db/database.js"
 import type { CloudEnv } from "./env.js"
 import bundledCatalog from "./generated/plugin-catalog.json"
 import { pluginAgeRatings, type PluginAgeRating } from "./plugin-moderation.js"

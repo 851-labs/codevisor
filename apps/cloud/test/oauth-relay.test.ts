@@ -1,9 +1,9 @@
+import { MAX_QUEUED_BYTES } from "@codevisor/realtime/src/device-queue.js"
+import { OAUTH_ITEM_TTL_MS } from "@codevisor/realtime/src/hub-inbox.js"
 import { runInDurableObject, SELF } from "cloudflare:test"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { MAX_QUEUED_BYTES } from "../src/device-queue.js"
-import { OAUTH_ITEM_TTL_MS } from "../src/hub-inbox.js"
 import { flowIdOf, OAUTH_FLOW_TTL_MS } from "../src/oauth-relay.js"
 import { BASE, devLogin, disconnect, hubStub } from "./cloud-test-support.js"
 import {
