@@ -9,37 +9,39 @@ struct PluginAccountGuideScreen: View {
   @Bindable var model: PluginAccountGuideModel
   let onSaved: () async -> Void
   @State private var isCheckingCloud = false
+  @State private var detent = PresentationDetent.medium
 
   var body: some View {
-    NavigationStack {
-      ScrollViewReader { scroller in
-        ScrollView {
-          VStack(spacing: 20) {
-            PluginAccountGuideStepList(model: model, cloudSignInNote: cloudSignInNote, onSubmit: primaryAction)
-            if let loadError = model.loadError {
-              PluginAccountGuideLoadError(message: loadError) { Task { await model.load() } }
-            }
-          }
-          .padding(.horizontal, 16)
-          .padding(.top, 8)
-          .padding(.bottom, 16)
+    VStack(spacing: 0) {
+      PluginAccountGuideSheetBar(model: model, onBack: { model.goBack() }, onClose: { dismiss() })
+      ScrollView {
+        if let step = model.currentStep {
+          PluginAccountGuideStepPage(step: step, model: model, note: cloudSignInNote, onSubmit: primaryAction)
+            .id(model.stepIndex)
+            .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)))
         }
-        .scrollDismissesKeyboard(.interactively)
-        .onChange(of: model.stepIndex) { revealCurrentStep(scroller) }
-        .onChange(of: model.errorMessage) { revealCurrentStep(scroller) }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-          revealCurrentStep(scroller)
+        if let loadError = model.loadError {
+          PluginAccountGuideLoadError(message: loadError) { Task { await model.load() } }
+            .padding(.horizontal, 20)
         }
       }
-      .background(Color(.systemGroupedBackground))
-      .safeAreaInset(edge: .bottom) {
-        PluginAccountGuidePrimaryButton(model: model, isCheckingCloud: isCheckingCloud, action: primaryAction)
-      }
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { toolbar }
+      .scrollBounceBehavior(.basedOnSize)
+      .scrollDismissesKeyboard(.interactively)
     }
+    .safeAreaInset(edge: .bottom) {
+      PluginAccountGuidePrimaryButton(model: model, isCheckingCloud: isCheckingCloud, action: primaryAction)
+    }
+    .background(Color(.systemBackground))
+    .presentationDetents([.medium, .large], selection: $detent)
+    .presentationDragIndicator(.hidden)
     .interactiveDismissDisabled(model.hasProgress)
-    .animation(.snappy(duration: 0.2), value: model.stepIndex)
+    .animation(.snappy(duration: 0.25), value: model.stepIndex)
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+      detent = .large
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+      detent = .medium
+    }
     .task { await model.load() }
     .task(id: model.isOnCloudSignInStep) { await waitForCloudSignIn() }
     .onChange(of: scenePhase) { _, phase in
@@ -47,30 +49,9 @@ struct PluginAccountGuideScreen: View {
     }
   }
 
-  @ToolbarContentBuilder
-  private var toolbar: some ToolbarContent {
-    ToolbarItem(placement: .topBarLeading) {
-      if !model.isFirstStep {
-        Button("Back", systemImage: "chevron.backward") { model.goBack() }
-          .labelStyle(.iconOnly)
-          .disabled(model.isSaving)
-      }
-    }
-    ToolbarItem(placement: .principal) {
-      PluginAccountGuideTitle(model: model)
-    }
-    ToolbarItem(placement: .topBarTrailing) {
-      Button("Close", systemImage: "xmark", role: .cancel) { dismiss() }
-        .labelStyle(.iconOnly)
-    }
-  }
-
-  private var cloudSignInNote: String {
-    "Sign in on the computer this plugin runs on. Setup continues here once it's signed in."
-  }
-
-  private func revealCurrentStep(_ scroller: ScrollViewProxy) {
-    withAnimation(.snappy(duration: 0.25)) { scroller.scrollTo(model.stepIndex, anchor: .bottom) }
+  private var cloudSignInNote: String? {
+    guard model.isOnCloudSignInStep else { return nil }
+    return "Sign in on the computer this plugin runs on. Setup continues here once it's signed in."
   }
 
   private func primaryAction() {

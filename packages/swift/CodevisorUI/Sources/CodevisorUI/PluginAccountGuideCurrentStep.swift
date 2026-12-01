@@ -1,13 +1,22 @@
 import CodevisorCore
 import SwiftUI
 
-struct PluginAccountGuideCurrentStep: View {
+public struct PluginAccountGuideCurrentStep: View {
   let step: ServerPluginAccountGuide.Step
   let note: String?
   @Bindable var model: PluginAccountGuideModel
   let onSubmit: () -> Void
 
-  var body: some View {
+  public init(
+    step: ServerPluginAccountGuide.Step, note: String?, model: PluginAccountGuideModel, onSubmit: @escaping () -> Void
+  ) {
+    self.step = step
+    self.note = note
+    self.model = model
+    self.onSubmit = onSubmit
+  }
+
+  public var body: some View {
     VStack(alignment: .leading, spacing: PluginAccountGuideMetrics.detailSpacing) {
       Text(step.detail)
         .font(PluginAccountGuideMetrics.detailFont)

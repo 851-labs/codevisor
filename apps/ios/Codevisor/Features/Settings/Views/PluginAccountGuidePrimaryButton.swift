@@ -14,10 +14,10 @@ struct PluginAccountGuidePrimaryButton: View {
       OnboardingFilledButtonStyle(background: background, foreground: .white, showsProgress: isWorking)
     )
     .disabled(!isEnabled)
-    .padding(.horizontal, 16)
+    .padding(.horizontal, 20)
     .padding(.top, 8)
     .padding(.bottom, 8)
-    .background(Color(.systemGroupedBackground))
+    .background(Color(.systemBackground))
   }
 
   private var isWorking: Bool { model.isSaving || isCheckingCloud }
