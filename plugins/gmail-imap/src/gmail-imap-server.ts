@@ -1,6 +1,3 @@
-import { GmailApiError } from "@codevisor/plugin-gmail/gmail-api"
-import { gmailEventTypes } from "@codevisor/plugin-gmail/gmail-event-catalog"
-import { runGmailTool } from "@codevisor/plugin-gmail/gmail-tools"
 import {
   accountCheckRequest,
   type Clock,
@@ -20,6 +17,8 @@ import {
 } from "@codevisor/plugin-kit"
 import { ProtocolError, Server } from "@modelcontextprotocol/server"
 
+import { GmailApiError } from "./gmail-api.js"
+import { gmailEventTypes } from "./gmail-event-catalog.js"
 import {
   gmailImapAccount,
   type GmailImapAccount,
@@ -34,6 +33,7 @@ import { imapSession } from "./gmail-imap-session.js"
 import { gmailImapSkill } from "./gmail-imap-skill.js"
 import { smtpSender } from "./gmail-imap-smtp.js"
 import { gmailImapTools } from "./gmail-imap-tool-catalog.js"
+import { runGmailTool } from "./gmail-tools.js"
 
 export interface GmailImapServerOptions {
   hosts?: GmailHosts

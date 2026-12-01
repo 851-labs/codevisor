@@ -1,8 +1,8 @@
-import type { GmailMessage, GmailPart } from "@codevisor/plugin-gmail/gmail-api"
-import { plainTextBody } from "@codevisor/plugin-gmail/gmail-body"
 import type { FetchMessageObject } from "imapflow"
 import PostalMime, { type Attachment, decodeWords, type Email } from "postal-mime"
 
+import type { GmailMessage, GmailPart } from "./gmail-api.js"
+import { plainTextBody } from "./gmail-body.js"
 import { gmailIdOf } from "./gmail-imap-ids.js"
 import { labelIdsOf } from "./gmail-imap-labels.js"
 

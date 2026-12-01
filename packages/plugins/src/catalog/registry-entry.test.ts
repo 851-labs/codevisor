@@ -182,7 +182,7 @@ const flagged = (featureFlag: unknown) =>
 
 describe("catalog feature flags", () => {
   it("carries the feature flag a plugin waits behind, and ignores anything that isn't a name", () => {
-    expect(flagged("gmailPlugin")?.featureFlag).toBe("gmailPlugin")
+    expect(flagged("slackPlugin")?.featureFlag).toBe("slackPlugin")
     expect(flagged(true)).not.toHaveProperty("featureFlag")
   })
 })

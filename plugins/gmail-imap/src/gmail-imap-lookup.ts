@@ -1,5 +1,4 @@
-import type { GmailMessage, GmailThread, MessageFormat } from "@codevisor/plugin-gmail/gmail-api"
-
+import type { GmailMessage, GmailThread, MessageFormat } from "./gmail-api.js"
 import { fetchMessages, newestFirst } from "./gmail-imap-fetch.js"
 import { imapIdOf, notFoundError } from "./gmail-imap-ids.js"
 import type { MessageCache } from "./gmail-imap-search.js"

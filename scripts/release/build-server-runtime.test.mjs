@@ -130,15 +130,13 @@ test("dev-only plugins stay out of the packaged runtime", async (t) => {
   await assert.rejects(access(join(runtime, "plugins/test-events/dist")))
 })
 
-test("bundles the Google, Linear and Sentry sign-in clients from the build's secrets, readable only by their owner", async (t) => {
-  const google = JSON.stringify({ installed: { client_id: "client.apps.googleusercontent.com" } })
+test("bundles the Linear and Sentry sign-in clients from the build's secrets, readable only by their owner", async (t) => {
   const linear = JSON.stringify({ installed: { client_id: "linear-client", client_secret: "s" } })
   const sentry = JSON.stringify({ installed: { client_id: "sentry-client", client_secret: "s" } })
   const { result, runtime } = await packageRuntime(
     t,
     {},
     {
-      CODEVISOR_GOOGLE_OAUTH_CLIENT_JSON: google,
       CODEVISOR_LINEAR_OAUTH_CLIENT_JSON: linear,
       CODEVISOR_SENTRY_OAUTH_CLIENT_JSON: sentry
     }
@@ -146,7 +144,6 @@ test("bundles the Google, Linear and Sentry sign-in clients from the build's sec
 
   assert.equal(result.status, 73, result.stderr)
   for (const [file, client] of [
-    ["config/google-oauth-client.json", google],
     ["config/linear-oauth-client.json", linear],
     ["config/sentry-oauth-client.json", sentry]
   ]) {
@@ -156,23 +153,23 @@ test("bundles the Google, Linear and Sentry sign-in clients from the build's sec
   }
 })
 
-test("refuses a Google client secret that isn't an installed-app client, without printing it", async (t) => {
+test("refuses a Linear client secret that isn't an installed-app client, without printing it", async (t) => {
   const cases = ["not json secret-value", JSON.stringify({ web: { client_id: "secret-value" } })]
   for (const secret of cases) {
     const { result, runtime } = await packageRuntime(
       t,
       {},
-      { CODEVISOR_GOOGLE_OAUTH_CLIENT_JSON: secret }
+      { CODEVISOR_LINEAR_OAUTH_CLIENT_JSON: secret }
     )
 
     assert.equal(result.status, 1)
-    assert.match(result.stderr, /isn't a Google installed-app client/)
+    assert.match(result.stderr, /isn't a Linear installed-app client/)
     assert.doesNotMatch(result.stderr + result.stdout, /secret-value/)
-    await assert.rejects(access(join(runtime, "config/google-oauth-client.json")))
+    await assert.rejects(access(join(runtime, "config/linear-oauth-client.json")))
   }
 })
 
-test("leaves the Google client out when the build has no secret", async (t) => {
+test("leaves the sign-in clients out when the build has no secrets", async (t) => {
   const { result, runtime } = await packageRuntime(t)
 
   assert.equal(result.status, 73, result.stderr)

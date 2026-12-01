@@ -241,13 +241,13 @@ emit them on your open `events/stream` streams for that account. Return
 `{ accepted: <events emitted>, status?: <http status> }`, for example
 `{ accepted: 0, status: 401 }` on a bad signature.
 
-An ingress with a `route` (first-party only, today `"gmail"`, `"linear"` and `"sentry"`) isn't pasted
+An ingress with a `route` (first-party only, today `"linear"` and `"sentry"`) isn't pasted
 anywhere: Codevisor Cloud routes a provider's push notifications to it by the
 account's route keys: the `routeKeys` its `codevisor/account/check` returned at sign-in
 (Sentry's organization ids), else the OAuth spec's `routeKeyField` from userinfo (Linear's
-workspace id), else its identity (Gmail's address). Each `events/stream` request then carries
+workspace id), else its identity. Each `events/stream` request then carries
 `params._meta["dev.codevisor/ingress"] = { ingress: [{ name, url, route?: { name, ...settings } }] }`,
-where the route settings come from the cloud (for Gmail, the Pub/Sub `topic`).
+where the route settings come from the cloud.
 A stream may set a lifetime and end itself; Codevisor reopens it at once with a
 fresh token and its saved cursor, which is the place to renew upstream watches.
 

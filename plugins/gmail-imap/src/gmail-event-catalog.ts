@@ -2,8 +2,6 @@ import { emptyArguments, type EventType } from "@codevisor/plugin-kit"
 
 export const messageReceivedEvent = "message.received"
 
-export const gmailIngress = { name: "gmail", title: "Gmail push notifications", route: "gmail" }
-
 const stringList = { type: "array", items: { type: "string" } }
 
 export const gmailEventTypes: ReadonlyArray<EventType> = [

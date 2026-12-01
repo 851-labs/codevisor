@@ -25,10 +25,6 @@ Optional environment:
                                 slow runners reuse it and only build native parts.
   CODEVISOR_NODE_GYP            node-gyp executable for native addons (default:
                                 the repository's node_modules/.bin/node-gyp).
-  CODEVISOR_GOOGLE_OAUTH_CLIENT_JSON
-                                Google installed-app client JSON for Google plugin
-                                sign-in. Written to config/google-oauth-client.json;
-                                never printed.
   CODEVISOR_LINEAR_OAUTH_CLIENT_JSON
                                 Linear OAuth app client as {"installed":{client_id,
                                 client_secret}} for Linear plugin sign-in. Written
@@ -172,7 +168,6 @@ write_installed_oauth_client() {
   (umask 077 && printf '%s' "$client_json" > "$runtime_dir/config/$file")
 }
 
-write_installed_oauth_client CODEVISOR_GOOGLE_OAUTH_CLIENT_JSON google-oauth-client.json Google
 write_installed_oauth_client CODEVISOR_LINEAR_OAUTH_CLIENT_JSON linear-oauth-client.json Linear
 write_installed_oauth_client CODEVISOR_SENTRY_OAUTH_CLIENT_JSON sentry-oauth-client.json Sentry
 
@@ -293,7 +288,7 @@ printf '{"version":"%s","buildNumber":%s,"sourceRevision":"%s","target":"%s"}\n'
 runtime_root="$(cd "$runtime_dir" && pwd -P)"
 (
   cd /
-  env -u CODEVISOR_GOOGLE_OAUTH_CLIENT_FILE -u CODEVISOR_LINEAR_OAUTH_CLIENT_FILE -u CODEVISOR_SENTRY_OAUTH_CLIENT_FILE -u CODEVISOR_DEV_INSTANCE_ID \
+  env -u CODEVISOR_LINEAR_OAUTH_CLIENT_FILE -u CODEVISOR_SENTRY_OAUTH_CLIENT_FILE -u CODEVISOR_DEV_INSTANCE_ID \
     CODEVISOR_SMOKE_RUNTIME="$runtime_root" "$runtime_root/bin/node" --input-type=module -e '
     const { existsSync } = await import("node:fs")
     const { pathToFileURL } = await import("node:url")
@@ -317,7 +312,7 @@ runtime_root="$(cd "$runtime_dir" && pwd -P)"
       throw new Error("Packaged Linux Computer Use helper is not discoverable from /")
     }
     const boot = await import(pathToFileURL(`${runtime}/serve-boot.js`))
-    for (const [provider, file] of [["google", "google-oauth-client.json"], ["linear", "linear-oauth-client.json"], ["sentry", "sentry-oauth-client.json"]]) {
+    for (const [provider, file] of [["linear", "linear-oauth-client.json"], ["sentry", "sentry-oauth-client.json"]]) {
       if (!existsSync(`${runtime}/config/${file}`)) continue
       if ((await boot.bootInstalledOAuthClients()(provider)) === undefined) {
         throw new Error(`Packaged server cannot find its bundled ${provider} sign-in client`)

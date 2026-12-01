@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 
-import type { Outgoing } from "@codevisor/plugin-gmail/gmail-api"
 import PostalMime, { type Address } from "postal-mime"
+
+import type { Outgoing } from "./gmail-api.js"
 
 export interface Envelope {
   [key: string]: unknown

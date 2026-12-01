@@ -127,7 +127,7 @@ describe("plugin catalog files", () => {
       moduleDirectory: join(root, "none")
     })
 
-    expect(fromModule.entry("dev.codevisor/gmail")?.source).toBe("first-party")
+    expect(fromModule.entry("dev.codevisor/gmail-imap")?.source).toBe("first-party")
     expect(fromPackage.bundledLaunch(grafanaServer.name)?.args).toEqual([
       join(root, "plugins", "grafana", "dist", "main.js")
     ])

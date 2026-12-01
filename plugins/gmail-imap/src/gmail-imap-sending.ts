@@ -1,5 +1,4 @@
-import type { GmailMessage, Outgoing } from "@codevisor/plugin-gmail/gmail-api"
-
+import type { GmailMessage, Outgoing } from "./gmail-api.js"
 import { deleteDraft, storedDraft } from "./gmail-imap-drafts.js"
 import { sentCopy } from "./gmail-imap-lookup.js"
 import { deliverable, messageIdOf, preparedMessage } from "./gmail-imap-outgoing.js"

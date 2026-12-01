@@ -1,6 +1,6 @@
-import type { GmailMessage, MessageFormat } from "@codevisor/plugin-gmail/gmail-api"
 import type { FetchQueryObject, ImapFlow, SearchObject } from "imapflow"
 
+import type { GmailMessage, MessageFormat } from "./gmail-api.js"
 import type { InboxArrival } from "./gmail-imap-inbox-position.js"
 import { gmailMessageOf } from "./gmail-imap-messages.js"
 

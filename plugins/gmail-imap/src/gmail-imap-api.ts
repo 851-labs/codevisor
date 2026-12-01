@@ -1,5 +1,4 @@
-import { type GmailApi, GmailApiError } from "@codevisor/plugin-gmail/gmail-api"
-
+import type { GmailApi } from "./gmail-api.js"
 import type { GmailImapAccount } from "./gmail-imap-account.js"
 import { deleteDraft, storeDraft, storedDraft } from "./gmail-imap-drafts.js"
 import {
@@ -34,12 +33,10 @@ export const gmailImapApi = (connection: GmailImapConnection): GmailApi => {
   }
 
   return {
-    profile: async () => ({ emailAddress: account.email, historyId: "0" }),
     listMessages: (page) => listMessages(session, cache, page),
     listThreads: (page) => listThreads(session, page),
     message: (id, format) => messageById(session, cache, id, format),
     thread: (id, format) => threadById(session, id, format),
-    history: unavailable,
     labels: () => listLabels(session),
     createLabel: (fields) => createLabel(session, fields),
     updateLabel: (id, fields) => renameLabel(session, id, fields),
@@ -61,14 +58,6 @@ export const gmailImapApi = (connection: GmailImapConnection): GmailApi => {
     sendDraft: (id) => sendStoredDraft(sender, id),
     send: (outgoing) => sendOutgoing(sender, outgoing),
     modifyMessages: (ids, change) => relabelMessages(session, ids, change),
-    watch: unavailable,
-    stop: unavailable,
     modifyThread: (id, change) => relabelThread(session, id, change)
   }
 }
-
-const unavailable = async (): Promise<never> => {
-  throw new GmailApiError(notImplemented, "Not available over IMAP.")
-}
-
-const notImplemented = 501

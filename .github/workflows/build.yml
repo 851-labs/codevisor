@@ -88,7 +88,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: scripts/release/build-server-archive.sh "$VERSION" dist/release
         env:
-          CODEVISOR_GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_GOOGLE_OAUTH_CLIENT_JSON }}
           CODEVISOR_LINEAR_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_LINEAR_OAUTH_CLIENT_JSON }}
           CODEVISOR_SENTRY_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_SENTRY_OAUTH_CLIENT_JSON }}
       - run: scripts/release/package-server-js.sh dist/release/build-inputs/codevisor-server-js.tar.gz
@@ -123,7 +122,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: scripts/release/build-server-archive.sh "$VERSION" dist/release
         env:
-          CODEVISOR_GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_GOOGLE_OAUTH_CLIENT_JSON }}
           CODEVISOR_LINEAR_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_LINEAR_OAUTH_CLIENT_JSON }}
           CODEVISOR_SENTRY_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_SENTRY_OAUTH_CLIENT_JSON }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -162,7 +160,6 @@ jobs:
       - name: Build Intel macOS server archive
         env:
           CODEVISOR_PREBUILT_SERVER_JS: dist/release/build-inputs/codevisor-server-js.tar.gz
-          CODEVISOR_GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_GOOGLE_OAUTH_CLIENT_JSON }}
           CODEVISOR_LINEAR_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_LINEAR_OAUTH_CLIENT_JSON }}
           CODEVISOR_SENTRY_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_SENTRY_OAUTH_CLIENT_JSON }}
         run: |

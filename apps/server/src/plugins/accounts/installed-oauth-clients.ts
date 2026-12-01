@@ -15,14 +15,6 @@ export interface InstalledOAuthClientsOptions {
 
 export const installedClientSources: ReadonlyMap<string, InstalledClientSource> = new Map([
   [
-    "google",
-    {
-      envVar: "CODEVISOR_GOOGLE_OAUTH_CLIENT_FILE",
-      bundledFile: join("config", "google-oauth-client.json"),
-      devFile: join(".codevisor-dev-secrets", "google-gmail-dev-oauth-client.json")
-    }
-  ],
-  [
     "linear",
     {
       envVar: "CODEVISOR_LINEAR_OAUTH_CLIENT_FILE",
