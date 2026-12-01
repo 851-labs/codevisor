@@ -13,10 +13,18 @@ const check = async (fields: Record<string, unknown>) => {
 }
 
 describe("account check", () => {
-  it("names the account after the workspace", async () => {
+  it("names the account after the workspace and tells workspaces apart by their address", async () => {
     const { result } = await check({ userToken, signingSecret })
 
-    await expect(result).resolves.toEqual({ label: "Acme" })
+    await expect(result).resolves.toEqual({ identity: "acme.slack.com", label: "Acme" })
+  })
+
+  it("points each rejection at the field that caused it", async () => {
+    const secret = await check({ userToken, signingSecret: "nope" })
+    const token = await check({ userToken: "xoxp-revoked", signingSecret })
+
+    await expect(secret.result).rejects.toMatchObject({ data: { field: "signingSecret" } })
+    await expect(token.result).rejects.toMatchObject({ data: { field: "userToken" } })
   })
 
   it("explains which token was pasted when it isn't the user token", async () => {

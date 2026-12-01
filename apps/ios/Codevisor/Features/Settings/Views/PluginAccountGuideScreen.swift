@@ -20,6 +20,13 @@ struct PluginAccountGuideScreen: View {
           }
           PluginAccountGuideStepSection(step: step, model: model)
         }
+        if model.isOnCloudSignInStep {
+          Section {
+            Button("Try Again") { Task { await model.load() } }
+          } footer: {
+            Text("Sign in to Codevisor Cloud on this machine, then try again.")
+          }
+        }
         if let loadError = model.loadError {
           Section {
             Text(loadError).foregroundStyle(.secondary)

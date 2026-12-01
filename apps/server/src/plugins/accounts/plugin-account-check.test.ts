@@ -20,7 +20,8 @@ const offline: AccountCheckConnections = async () => {
   throw new Error("not connected")
 }
 
-const protocolError = (code: number, message: string) => Object.assign(new Error(message), { code })
+const protocolError = (code: number, message: string, data?: unknown) =>
+  Object.assign(new Error(message), { code, data })
 
 describe("plugin account checks", () => {
   it("sends the unsaved account to the plugin and keeps the name it returns", async () => {
@@ -61,6 +62,19 @@ describe("plugin account checks", () => {
     await expect(checkPluginAccount(connect, serverId, account)).rejects.toMatchObject({
       status: 400,
       message: "That's the bot token"
+    })
+  })
+
+  it("names the field the plugin rejected so setup can return to it", async () => {
+    const { connect } = pluginReplying(async () => {
+      throw protocolError(-32602, "That's the bot token", { field: "userToken" })
+    })
+
+    await expect(checkPluginAccount(connect, serverId, account)).rejects.toMatchObject({
+      status: 400,
+      message: "That's the bot token",
+      code: "accountFieldInvalid",
+      details: { key: "userToken" }
     })
   })
 

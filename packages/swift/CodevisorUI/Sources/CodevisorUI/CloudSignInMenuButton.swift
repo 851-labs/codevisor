@@ -36,11 +36,15 @@
       var items: [CloudSignInMenuItem] = []
 
       @objc func open(_ sender: NSButton) {
+        popUp(below: sender, alignment: .trailing)
+      }
+
+      func popUp(below view: NSView, alignment: HorizontalAlignment) {
         let menu = NSMenu()
         for (index, item) in items.enumerated() {
           menu.addItem(menuItem(item, tag: index))
         }
-        menu.popUp(positioning: nil, at: menuOrigin(menu, below: sender), in: sender)
+        menu.popUp(positioning: nil, at: menuOrigin(menu, below: view, alignment: alignment), in: view)
       }
 
       @objc func choose(_ sender: NSMenuItem) {
@@ -60,9 +64,9 @@
         return menuItem
       }
 
-      private func menuOrigin(_ menu: NSMenu, below button: NSButton) -> NSPoint {
+      private func menuOrigin(_ menu: NSMenu, below button: NSView, alignment: HorizontalAlignment) -> NSPoint {
         let gap: CGFloat = 4
-        let x = button.bounds.maxX - menu.size.width
+        let x = alignment == .center ? button.bounds.midX - menu.size.width / 2 : button.bounds.maxX - menu.size.width
         if button.isFlipped {
           return NSPoint(x: x, y: button.bounds.maxY + gap)
         }

@@ -1,10 +1,11 @@
-import { accountFromMeta, invalidParamsError } from "@codevisor/plugin-kit"
+import { accountFromMeta, invalidAccountFieldError } from "@codevisor/plugin-kit"
 
 import { identityReply } from "./slack-api-schemas.js"
 import { type Fetch, rejectsToken, slackApi, SlackApiError } from "./slack-api.js"
 
 export interface CheckedSlackAccount {
   [key: string]: unknown
+  identity: string
   label: string
 }
 
@@ -33,23 +34,25 @@ export const checkSlackAccount = async (
   meta: Record<string, unknown> | undefined
 ): Promise<CheckedSlackAccount> => {
   const fields = accountFromMeta(meta)?.fields ?? {}
-  const token = requireUserToken(fields.userToken)
   requireSigningSecret(fields.signingSecret)
+  const token = requireUserToken(fields.userToken)
 
   const reply = await slackApi(fetcher, token).callWithScopes("auth.test").catch(rejectedCheck)
   requireScopes(reply.scopes)
 
   const me = identityReply.parse(reply.body)
-  return { label: me.team }
+  return { identity: workspaceHost(me.url), label: me.team }
 }
+
+const workspaceHost = (url: string): string => URL.parse(url)?.host ?? url
+
+const tokenError = (message: string) => invalidAccountFieldError("userToken", message)
 
 const requireUserToken = (value: unknown): string => {
   const token = typeof value === "string" ? value.trim() : ""
   if (token.startsWith(userTokenPrefix)) return token
 
-  throw invalidParamsError(
-    tokenHints.find(([prefix]) => token.startsWith(prefix))?.[1] ?? notAUserToken
-  )
+  throw tokenError(tokenHints.find(([prefix]) => token.startsWith(prefix))?.[1] ?? notAUserToken)
 }
 
 const userTokenPrefix = "xoxp-"
@@ -75,7 +78,8 @@ const tokenHints: ReadonlyArray<readonly [string, string]> = [
 const requireSigningSecret = (value: unknown): void => {
   if (typeof value === "string" && signingSecretPattern.test(value.trim())) return
 
-  throw invalidParamsError(
+  throw invalidAccountFieldError(
+    "signingSecret",
     "That doesn't look like a Signing Secret. In your app’s settings, open Basic Information and copy the Signing Secret under App Credentials: it's 32 letters and numbers."
   )
 }
@@ -83,10 +87,10 @@ const requireSigningSecret = (value: unknown): void => {
 const signingSecretPattern = /^[0-9a-f]{32}$/i
 
 const rejectedCheck = (error: unknown): never => {
-  if (error instanceof SlackApiError && rejectsToken(error)) throw invalidParamsError(tokenRejected)
-  if (error instanceof SlackApiError) throw invalidParamsError(error.message)
+  if (error instanceof SlackApiError && rejectsToken(error)) throw tokenError(tokenRejected)
+  if (error instanceof SlackApiError) throw tokenError(error.message)
 
-  throw invalidParamsError(
+  throw tokenError(
     `Couldn't reach Slack to check the token: ${error instanceof Error ? error.message : String(error)}`
   )
 }
@@ -98,7 +102,7 @@ const requireScopes = (granted: ReadonlyArray<string>): void => {
   const missing = requiredUserScopes.filter((scope) => !granted.includes(scope))
   if (missing.length === 0) return
 
-  throw invalidParamsError(
+  throw tokenError(
     `Your Slack app is missing ${missing.join(", ")}. Create it again with Create Slack App, or add those User Token Scopes under OAuth & Permissions and reinstall it.`
   )
 }

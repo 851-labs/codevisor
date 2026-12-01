@@ -27,6 +27,18 @@ export class SlackApiError extends Error {
 
 export const slackApiUrl = "https://slack.com/api/"
 
+export const slackFetchFrom = (
+  env: Readonly<Record<string, string | undefined>>,
+  fetcher: Fetch = fetch
+): Fetch => {
+  const base = env.CODEVISOR_SLACK_API_URL
+  if (base === undefined || base === "") return fetcher
+
+  const apiUrl = base.endsWith("/") ? base : `${base}/`
+  return (url, init) =>
+    fetcher(url.startsWith(slackApiUrl) ? apiUrl + url.slice(slackApiUrl.length) : url, init)
+}
+
 export const rejectsToken = (error: SlackApiError): boolean => signInErrors.has(error.code)
 
 export const slackApi = (fetcher: Fetch, token: string): SlackApi => {

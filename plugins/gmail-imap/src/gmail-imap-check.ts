@@ -1,4 +1,4 @@
-import { accountFromMeta, invalidParamsError } from "@codevisor/plugin-kit"
+import { accountFromMeta, invalidAccountFieldError } from "@codevisor/plugin-kit"
 
 import { appPasswordOf, emailOf, type GmailImapAccount } from "./gmail-imap-account.js"
 import { asksForAppPassword, reasonOf, rejectsSignIn } from "./gmail-imap-errors.js"
@@ -27,14 +27,14 @@ const requireEmail = (value: unknown): string => {
   const email = emailOf(value)
   if (emailPattern.test(email)) return email
 
-  throw invalidParamsError("Enter the full Gmail address, such as you@gmail.com.")
+  throw invalidAccountFieldError("email", "Enter the full Gmail address, such as you@gmail.com.")
 }
 
 const requireAppPassword = (value: unknown): string => {
   const password = appPasswordOf(value)
   if (appPasswordPattern.test(password)) return password
 
-  throw invalidParamsError(
+  throw passwordError(
     "That doesn't look like an app password. Google shows it once as 16 letters, in four groups of four; copy all of it."
   )
 }
@@ -47,11 +47,13 @@ const signIn = async (host: MailHost, account: GmailImapAccount): Promise<void> 
 }
 
 const rejectedCheck = (error: unknown): never => {
-  if (asksForAppPassword(error)) throw invalidParamsError(googlePasswordGiven)
-  if (rejectsSignIn(error)) throw invalidParamsError(signInRejected)
+  if (asksForAppPassword(error)) throw passwordError(googlePasswordGiven)
+  if (rejectsSignIn(error)) throw passwordError(signInRejected)
 
-  throw invalidParamsError(`Couldn't reach Gmail to check the app password: ${reasonOf(error)}`)
+  throw passwordError(`Couldn't reach Gmail to check the app password: ${reasonOf(error)}`)
 }
+
+const passwordError = (message: string) => invalidAccountFieldError("appPassword", message)
 
 const googlePasswordGiven =
   "Google asked for an app password, not your Google account password. Create one with Create App Password and paste it here."
