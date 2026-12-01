@@ -1,1 +1,6 @@
-[]
+[
+  {
+    "migration": "0001_retire_oauth_gmail_inboxes",
+    "reason": "Deletes only the inboxes of the removed Google sign-in Gmail plugin (dev.codevisor/gmail). The running Worker's Gmail push route then finds no inbox and acknowledges, and no other plugin's inboxes are touched."
+  }
+]
