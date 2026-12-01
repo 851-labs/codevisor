@@ -9,11 +9,7 @@ struct PluginAccountGuideStepPage: View {
   let onSubmit: () -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      PluginAccountGuideIcon(model: model, side: iconSide)
-        .frame(width: iconSide, height: iconSide)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .accessibilityHidden(true)
+    VStack(alignment: .leading, spacing: 10) {
       Text(step.title)
         .font(.title2.bold())
         .fixedSize(horizontal: false, vertical: true)
@@ -22,9 +18,7 @@ struct PluginAccountGuideStepPage: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 24)
-    .padding(.top, 4)
+    .padding(.top, 12)
     .padding(.bottom, 16)
   }
-
-  private let iconSide: CGFloat = 44
 }

@@ -12,8 +12,7 @@ struct PluginAccountGuideScreen: View {
   @State private var detent = PresentationDetent.medium
 
   var body: some View {
-    VStack(spacing: 0) {
-      PluginAccountGuideSheetBar(model: model, onBack: { model.goBack() }, onClose: { dismiss() })
+    NavigationStack {
       ScrollView {
         if let step = model.currentStep {
           PluginAccountGuideStepPage(step: step, model: model, note: cloudSignInNote, onSubmit: primaryAction)
@@ -27,11 +26,13 @@ struct PluginAccountGuideScreen: View {
       }
       .scrollBounceBehavior(.basedOnSize)
       .scrollDismissesKeyboard(.interactively)
+      .safeAreaInset(edge: .bottom) {
+        PluginAccountGuidePrimaryButton(model: model, isCheckingCloud: isCheckingCloud, action: primaryAction)
+      }
+      .navigationTitle(model.title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { toolbar }
     }
-    .safeAreaInset(edge: .bottom) {
-      PluginAccountGuidePrimaryButton(model: model, isCheckingCloud: isCheckingCloud, action: primaryAction)
-    }
-    .background(Color(.systemBackground))
     .presentationDetents([.medium, .large], selection: $detent)
     .presentationDragIndicator(.hidden)
     .interactiveDismissDisabled(model.hasProgress)
@@ -46,6 +47,18 @@ struct PluginAccountGuideScreen: View {
     .task(id: model.isOnCloudSignInStep) { await waitForCloudSignIn() }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active, model.isOnCloudSignInStep { checkCloudSignIn() }
+    }
+  }
+
+  @ToolbarContentBuilder
+  private var toolbar: some ToolbarContent {
+    ToolbarItem(placement: .topBarLeading) {
+      if model.isFirstStep {
+        Button(role: .close) { dismiss() }
+      } else {
+        Button("Back", systemImage: "chevron.backward") { model.goBack() }
+          .disabled(model.isSaving)
+      }
     }
   }
 

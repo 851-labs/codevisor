@@ -8,16 +8,17 @@ struct PluginAccountGuidePrimaryButton: View {
 
   var body: some View {
     Button(action: action) {
-      label
+      HStack(spacing: 8) {
+        label
+        if isWorking { ProgressView() }
+      }
+      .frame(maxWidth: .infinity)
     }
-    .buttonStyle(
-      OnboardingFilledButtonStyle(background: background, foreground: .white, showsProgress: isWorking)
-    )
+    .buttonStyle(.glassProminent)
+    .controlSize(.large)
     .disabled(!isEnabled)
     .padding(.horizontal, 20)
-    .padding(.top, 8)
-    .padding(.bottom, 8)
-    .background(Color(.systemBackground))
+    .padding(.vertical, 8)
   }
 
   private var isWorking: Bool { model.isSaving || isCheckingCloud }
@@ -26,8 +27,6 @@ struct PluginAccountGuidePrimaryButton: View {
     guard !isWorking else { return false }
     return model.isOnCloudSignInStep || model.canContinue
   }
-
-  private var background: Color { isEnabled || isWorking ? .accentColor : Color(.systemGray4) }
 
   @ViewBuilder
   private var label: some View {
