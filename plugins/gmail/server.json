@@ -21,6 +21,7 @@
       "entry": "dist/main.js",
       "ageRating": 4,
       "featureFlag": "gmailPlugin",
+      "replaces": "dev.codevisor/gmail-imap",
       "accounts": {
         "label": "Google account",
         "oauth": {

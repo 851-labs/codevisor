@@ -9,7 +9,9 @@ account's mail: find and read conversations, draft replies, send messages you ap
 inbox organized. An agent can also wait for new mail and act when it arrives.
 
 <Callout title="Preview">
-  The Gmail plugin is in limited preview and isn't in the plugin catalog for everyone yet.
+  Signing in with Google is in limited preview. Until it's available to everyone, the Gmail plugin
+  in the catalog connects with a Google app password instead; see [Connect with an app
+  password](#connect-with-an-app-password).
 </Callout>
 
 ## What agents can do
@@ -87,3 +89,33 @@ Choose **Sign Out** for the account in Gmail's plugin settings, or uninstall the
 stops new-mail notifications for the account, deletes its sign-in tokens, and removes the account's
 inbox and address hash from Cloud. You can also revoke access at any time from your Google
 Account's [third-party connections](https://myaccount.google.com/connections) page.
+
+## Connect with an app password
+
+The Gmail plugin in the catalog connects with a Google app password over IMAP and SMTP, so it needs
+no Google sign-in. It has the same tools and the same **message.received** event, with the same
+message and thread ids.
+
+1. Turn on [2-Step Verification](https://myaccount.google.com/signinoptions/twosv) for your Google
+   account. Google only offers app passwords on accounts that have it.
+2. Create an [app password](https://myaccount.google.com/apppasswords) named Codevisor and copy the
+   16 letters Google shows. Some Google Workspace admins turn app passwords off; if Google says
+   they aren't available, ask your admin.
+3. In Codevisor, open **Settings › Plugins**, choose **Browse Plugins…**, add **Gmail**, and enter
+   the address and the app password. Codevisor checks them with Gmail before saving the account.
+
+A few things differ from signing in with Google:
+
+- Mail goes out only from the account's own address. Gmail's **Send mail as** aliases aren't
+  available, so `list_send_as` lists just that address.
+- `update_label` only renames labels, and `create_label` can't set colors or visibility; change
+  those in Gmail. Your own labels' ids are their names, and inbox categories aren't listed.
+- `update_draft` gives the draft a new id each time it changes.
+- New mail arrives while one of your computers running the plugin is online; it listens to the
+  inbox directly over IMAP, without Codevisor Cloud.
+
+The app password is kept in Codevisor's credential vault, like the plugin's other secrets, and the
+plugin talks to Gmail directly from your computer; your mail doesn't pass through Codevisor's
+servers. To disconnect, remove the
+account in Gmail's plugin settings, and revoke the app password on Google's
+[app passwords](https://myaccount.google.com/apppasswords) page.

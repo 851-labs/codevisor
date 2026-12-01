@@ -74,7 +74,7 @@ private struct PluginAccountGuideStepSection: View {
         .disabled(!model.canContinue)
       }
       ForEach(model.fields(in: step)) { field in
-        SecureField(field.label, text: text(for: field), prompt: Text(field.placeholder ?? field.label))
+        PluginAccountGuideFieldInput(field: field, text: text(for: field))
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
       }
@@ -91,4 +91,19 @@ private struct PluginAccountGuideStepSection: View {
       set: { model.draft.values[field.key] = $0.isEmpty ? nil : .string($0) }
     )
   }
+}
+
+private struct PluginAccountGuideFieldInput: View {
+  let field: ServerConfigField
+  let text: Binding<String>
+
+  var body: some View {
+    if field.isSecret {
+      SecureField(field.label, text: text, prompt: prompt)
+    } else {
+      TextField(field.label, text: text, prompt: prompt)
+    }
+  }
+
+  private var prompt: Text { Text(field.placeholder ?? field.label) }
 }
