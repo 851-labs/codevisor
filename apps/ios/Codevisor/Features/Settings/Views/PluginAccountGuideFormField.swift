@@ -9,7 +9,6 @@ struct PluginAccountGuideFormField: View {
 
   var body: some View {
     input
-      .multilineTextAlignment(.trailing)
       .keyboardType(keyboard)
       .textContentType(field.type == .email ? .emailAddress : nil)
       .textInputAutocapitalization(.never)

@@ -160,6 +160,7 @@ const guidedSpec: PluginAccountSpec = {
       {
         title: "Create the app",
         detail: "Opens the provider.",
+        symbol: "plus.app",
         link: {
           title: "Create App",
           url: "https://tokens.example/apps?new_app=1",
@@ -181,7 +182,7 @@ const guidedAccountId = "6f1c2a8e-4b7d-4c2e-9a1f-3d5e7b9c0a12"
 const offlineCloud = async () => Promise.reject(new Error("not connected"))
 
 describe("guided account setup", () => {
-  it("fills the account's webhook URL into the guide's links and keeps each step's hint", async () => {
+  it("fills the account's webhook URL into the guide's links and keeps each step's hint and symbol", async () => {
     const { accounts, server } = await accountsFixture({ spec: guidedSpec })
 
     const guide = await accounts.guide(server.id, guidedAccountId, async () => [
@@ -196,6 +197,7 @@ describe("guided account setup", () => {
         {
           title: "Create the app",
           detail: "Opens the provider.",
+          symbol: "plus.app",
           link: {
             title: "Create App",
             url: `https://tokens.example/apps?new_app=1&manifest_json=${encodeURIComponent(

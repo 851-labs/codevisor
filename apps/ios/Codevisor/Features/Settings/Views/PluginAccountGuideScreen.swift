@@ -11,6 +11,7 @@ struct PluginAccountGuideScreen: View {
   @State private var path: [PluginAccountGuidePage] = []
   @State private var isCheckingCloud = false
   @State private var openedLink = false
+  @State private var openedSteps: Set<Int> = []
   @State private var confirmsDiscard = false
   @FocusState private var focusedField: String?
 
@@ -55,23 +56,80 @@ struct PluginAccountGuideScreen: View {
   private func content(for page: PluginAccountGuidePage) -> some View {
     switch page {
     case .cloud:
+      PluginAccountGuideExplainer(
+        symbol: "cloud",
+        title: model.cloudSignInStep?.title ?? "Sign in to Codevisor Cloud",
+        message: "\(model.cloudSignInStep?.detail ?? "") \(cloudSignInNote)",
+        primaryTitle: "Check Again",
+        isPrimaryEnabled: true,
+        isWorking: isCheckingCloud,
+        secondaryTitle: nil,
+        onPrimary: checkCloudSignIn,
+        onSecondary: {}
+      )
+    case let .link(stepIndex):
+      linkExplainer(step: model.steps[stepIndex], index: stepIndex, page: page)
+    case .fields:
       Form {
-        if let step = model.cloudSignInStep {
-          PluginAccountGuideCloudSection(step: step, isChecking: isCheckingCloud, onCheck: checkCloudSignIn)
+        ForEach(Array(fieldEntries.enumerated()), id: \.element.field.key) { position, entry in
+          PluginAccountGuideFieldSection(
+            field: entry.field, hint: entry.hint, showsError: entry.field.key == errorFieldKey,
+            isLast: position == fieldEntries.count - 1, model: model, focusedField: $focusedField, onSubmit: submit
+          )
+          .id(entry.field.key)
         }
         loadErrorSection
       }
-    case let .link(stepIndex):
-      PluginAccountGuideLinkPage(step: model.steps[stepIndex], model: model, onOpen: open)
-    case .fields:
-      Form {
-        PluginAccountGuideFieldsSection(
-          fields: fields, hints: fieldSteps.compactMap(\.hint), model: model, focusedField: $focusedField,
-          onSubmit: submit)
-        loadErrorSection
-      }
+      .scrollDismissesKeyboard(.interactively)
       .onAppear { focusedField = firstEmptyField }
     }
+  }
+
+  private func linkExplainer(
+    step: ServerPluginAccountGuide.Step, index: Int, page: PluginAccountGuidePage
+  )
+    -> some View
+  {
+    let opened = openedSteps.contains(index)
+    let linkTitle = step.link?.title ?? step.title
+    return PluginAccountGuideExplainer(
+      symbol: step.symbol ?? "safari",
+      title: step.title,
+      message: step.hint ?? step.detail,
+      primaryTitle: opened ? "Continue" : linkTitle,
+      isPrimaryEnabled: model.guide != nil,
+      isWorking: false,
+      secondaryTitle: opened ? "Open Again" : "I've Already Done This",
+      onPrimary: {
+        if opened { next(after: page) } else { openLink(of: step, index: index) }
+      },
+      onSecondary: {
+        if opened { openLink(of: step, index: index) } else { next(after: page) }
+      }
+    )
+  }
+
+  private struct FieldEntry {
+    let field: ServerConfigField
+    let hint: String?
+  }
+
+  private var fieldEntries: [FieldEntry] {
+    fieldSteps.flatMap { step in
+      let stepFields = model.fields(in: step)
+      return stepFields.map { field in
+        FieldEntry(field: field, hint: field.key == stepFields.last?.key ? step.hint : nil)
+      }
+    }
+  }
+
+  private var errorFieldKey: String? {
+    guard model.errorMessage != nil else { return nil }
+    return model.rejectedFieldKey ?? fields.last?.key
+  }
+
+  private var cloudSignInNote: String {
+    "Sign in on the computer this plugin runs on. Setup continues here once it's signed in."
   }
 
   @ViewBuilder
@@ -86,11 +144,7 @@ struct PluginAccountGuideScreen: View {
   }
 
   private func title(for page: PluginAccountGuidePage) -> String {
-    switch page {
-    case .cloud: model.cloudSignInStep?.title ?? model.title
-    case let .link(stepIndex): model.steps[stepIndex].title
-    case .fields: model.title
-    }
+    page == .fields ? model.title : ""
   }
 
   @ToolbarContentBuilder
@@ -100,8 +154,8 @@ struct PluginAccountGuideScreen: View {
         Button(role: .close, action: close)
       }
     }
-    ToolbarItem(placement: .confirmationAction) {
-      if page == .fields {
+    if page == .fields {
+      ToolbarItem(placement: .confirmationAction) {
         if model.isSaving {
           ProgressView()
         } else {
@@ -109,16 +163,8 @@ struct PluginAccountGuideScreen: View {
             .buttonStyle(.glassProminent)
             .disabled(!model.canConnect)
         }
-      } else {
-        Button("Next") { next(after: page) }
-          .buttonStyle(.glassProminent)
-          .disabled(!canLeave(page))
       }
     }
-  }
-
-  private func canLeave(_ page: PluginAccountGuidePage) -> Bool {
-    page != .cloud && model.guide != nil
   }
 
   private func next(after page: PluginAccountGuidePage) {
@@ -134,7 +180,9 @@ struct PluginAccountGuideScreen: View {
     confirmsDiscard = true
   }
 
-  private func open(_ url: URL) {
+  private func openLink(of step: ServerPluginAccountGuide.Step, index: Int) {
+    guard let link = step.link, let url = URL(string: link.url) else { return }
+    openedSteps.insert(index)
     openedLink = true
     openURL(url)
   }

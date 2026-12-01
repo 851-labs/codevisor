@@ -30,6 +30,7 @@ export const PluginAccountGuideStep = Schema.Struct({
   title: Schema.String,
   detail: Schema.String,
   hint: Schema.optional(Schema.String),
+  symbol: Schema.optional(Schema.String),
   link: Schema.optional(PluginAccountGuideLink),
   fields: Schema.optional(Schema.Array(Schema.String))
 })
@@ -55,6 +56,7 @@ export const ResolvedPluginAccountGuideStep = Schema.Struct({
   title: Schema.String,
   detail: Schema.String,
   hint: Schema.optional(Schema.String),
+  symbol: Schema.optional(Schema.String),
   link: Schema.optional(Schema.Struct({ title: Schema.String, url: Schema.String })),
   fields: Schema.Array(Schema.String)
 })

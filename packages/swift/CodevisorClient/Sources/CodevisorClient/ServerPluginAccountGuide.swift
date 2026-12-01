@@ -15,15 +15,20 @@ public struct ServerPluginAccountGuide: Codable, Equatable, Sendable {
     public var title: String
     public var detail: String
     public var hint: String?
+    public var symbol: String?
     public var link: Link?
     public var fields: [String]
 
     public var id: String { title }
 
-    public init(title: String, detail: String, hint: String? = nil, link: Link? = nil, fields: [String] = []) {
+    public init(
+      title: String, detail: String, hint: String? = nil, symbol: String? = nil, link: Link? = nil,
+      fields: [String] = []
+    ) {
       self.title = title
       self.detail = detail
       self.hint = hint
+      self.symbol = symbol
       self.link = link
       self.fields = fields
     }
@@ -33,6 +38,7 @@ public struct ServerPluginAccountGuide: Codable, Equatable, Sendable {
       title = try container.decode(String.self, forKey: .title)
       detail = try container.decode(String.self, forKey: .detail)
       hint = try container.decodeIfPresent(String.self, forKey: .hint)
+      symbol = try container.decodeIfPresent(String.self, forKey: .symbol)
       link = try container.decodeIfPresent(Link.self, forKey: .link)
       fields = try container.decodeIfPresent([String].self, forKey: .fields) ?? []
     }
