@@ -290,6 +290,16 @@ struct PluginSetupModelTests {
     let last = try #require(setup.currentStep)
     #expect(setup.isLastStep && setup.fields(in: last).map(\.key) == ["token"] && !setup.canContinue)
 
+    setup.errorMessage = "Rejected"
+    #expect(!setup.isFinished(stepAt: 1) && setup.isFinished(stepAt: 0))
+    setup.revisit(stepAt: 1)
+    #expect(setup.stepIndex == 1 && setup.errorMessage == "Rejected")
+    setup.revisit(stepAt: 0)
+    #expect(setup.stepIndex == 0 && setup.errorMessage == nil)
+    #expect(!setup.isFinished(stepAt: 1) && setup.canRevisit(stepAt: 1))
+    setup.revisit(stepAt: 1)
+    #expect(setup.stepIndex == 1)
+
     setup.draft.values["token"] = .string("glsa_1")
     #expect(setup.canContinue)
     #expect(await setup.save()?.id == "acc-1")

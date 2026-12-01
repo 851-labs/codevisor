@@ -9,6 +9,7 @@ public final class PluginAccountGuideModel: Identifiable {
   public private(set) var loadError: String?
   public private(set) var isSaving = false
   public private(set) var stepIndex = 0
+  public private(set) var furthestStepIndex = 0
   public var errorMessage: String?
   public var draft: ConfigFieldDraft
 
@@ -34,6 +35,8 @@ public final class PluginAccountGuideModel: Identifiable {
   }
 
   public var title: String { guide?.title ?? spec.guide?.title ?? spec.label }
+
+  public var summary: String? { guide?.summary ?? spec.guide?.summary }
 
   public var steps: [ServerPluginAccountGuide.Step] { guide?.steps ?? spec.guide?.steps ?? [] }
 
@@ -71,6 +74,7 @@ public final class PluginAccountGuideModel: Identifiable {
     guard canContinue, !isLastStep else { return }
     errorMessage = nil
     stepIndex += 1
+    furthestStepIndex = max(furthestStepIndex, stepIndex)
   }
 
   public func goBack() {
@@ -78,6 +82,16 @@ public final class PluginAccountGuideModel: Identifiable {
     errorMessage = nil
     stepIndex -= 1
   }
+
+  public func revisit(stepAt index: Int) {
+    guard canRevisit(stepAt: index), !isSaving else { return }
+    errorMessage = nil
+    stepIndex = index
+  }
+
+  public func isFinished(stepAt index: Int) -> Bool { index < furthestStepIndex && index != stepIndex }
+
+  public func canRevisit(stepAt index: Int) -> Bool { index <= furthestStepIndex && index != stepIndex }
 
   public func save() async -> ServerPluginAccount? {
     guard let guide, isLastStep, canContinue else { return nil }

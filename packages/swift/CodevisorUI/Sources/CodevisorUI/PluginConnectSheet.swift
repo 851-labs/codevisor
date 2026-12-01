@@ -35,7 +35,7 @@ public struct PluginConnectSheet: View {
   public var body: some View {
     NavigationStack { content.modifier(ClearsInitialFocus()) }
       #if os(macOS)
-        .frame(width: 460)
+        .frame(width: PluginSheetLayout.width)
       #endif
       .disabled(model.isWorking)
       .interactiveDismissDisabled(model.isWorking)
@@ -53,7 +53,7 @@ public struct PluginConnectSheet: View {
       }
       .padding(.vertical, 28)
       .overlay(alignment: .topTrailing) {
-        PluginConnectCloseButton { dismiss() }.padding(12)
+        PluginSheetCornerButton.close { dismiss() }.padding(12)
       }
     }
 
@@ -152,33 +152,10 @@ private struct PluginConnectHeader: View {
   let client: any CodevisorServerClienting
 
   var body: some View {
-    VStack(spacing: 12) {
-      HStack(spacing: 12) {
-        CodevisorAppIconView(size: Self.iconSide)
-        HStack(spacing: 4) {
-          ForEach(0..<3, id: \.self) { _ in
-            Circle().fill(.tertiary).frame(width: 4, height: 4)
-          }
-        }
-        PluginCatalogIcon(entry: entry, client: client, side: Self.iconSide)
-          .clipShape(AppIconTile.shape(side: Self.iconSide))
-      }
-      .accessibilityHidden(true)
-      VStack(spacing: 4) {
-        Text(entry.name).font(.title.weight(.semibold))
-        if !entry.description.isEmpty {
-          Text(entry.description)
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-      }
+    PluginSheetHeader(title: entry.name, subtitle: entry.description) {
+      PluginCatalogIcon(entry: entry, client: client, side: PluginSheetLayout.iconSide)
     }
-    .padding(.horizontal, 28)
   }
-
-  private static let iconSide: CGFloat = 60
 }
 
 private struct PluginConnectActions: View {
@@ -219,27 +196,6 @@ private struct PluginConnectActions: View {
     }
   }
 }
-
-#if os(macOS)
-  private struct PluginConnectCloseButton: View {
-    let close: () -> Void
-
-    var body: some View {
-      Button(action: close) {
-        Image(systemName: "xmark")
-          .font(.system(size: 11, weight: .bold))
-          .foregroundStyle(.secondary)
-          .frame(width: 24, height: 24)
-          .background(.quaternary, in: Circle())
-          .contentShape(Circle())
-      }
-      .buttonStyle(.plain)
-      .keyboardShortcut(.cancelAction)
-      .accessibilityLabel("Close")
-      .help("Close")
-    }
-  }
-#endif
 
 private struct PluginConnectProblems: View {
   let restriction: String?

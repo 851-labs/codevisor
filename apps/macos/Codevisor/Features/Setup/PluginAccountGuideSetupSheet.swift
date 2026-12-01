@@ -9,37 +9,38 @@ struct PluginAccountGuideSetupSheet: View {
   let onSaved: () async -> Void
 
   var body: some View {
-    SetupSheet(
-      symbol: "puzzlepiece.extension",
-      title: model.title,
-      subtitle: model.currentStep?.detail ?? model.spec.guide?.summary,
-      primaryTitle: primaryTitle,
-      canContinue: model.canContinue,
-      onCancel: { dismiss() },
-      onBack: model.isFirstStep ? nil : { model.goBack() },
-      onContinue: primaryAction,
-      stepsInCard: false,
-      icon: AnyView(PluginAccountGuideIcon(model: model, side: 40))
-    ) {
-      if let step = model.currentStep, !model.fields(in: step).isEmpty || model.errorMessage != nil {
-        PluginAccountGuideStepInput(step: step, model: model)
-          .id(step.id)
+    VStack(spacing: 18) {
+      PluginSheetHeader(title: model.title, subtitle: model.isFirstStep ? model.summary : nil) {
+        PluginAccountGuideIcon(model: model, side: PluginSheetLayout.iconSide)
       }
+      PluginAccountGuideStepList(model: model, onSubmit: primaryAction)
+        .padding(.horizontal, 28)
       if let loadError = model.loadError {
         PluginAccountGuideLoadError(message: loadError) { Task { await model.load() } }
       }
+      PluginAccountGuidePrimaryButton(model: model, action: primaryAction)
+        .padding(.horizontal, 28)
     }
-    .disabled(model.isSaving)
+    .padding(.top, 32)
+    .padding(.bottom, 24)
+    .frame(width: PluginSheetLayout.width)
+    .overlay(alignment: .topTrailing) {
+      PluginSheetCornerButton.close { dismiss() }.padding(12)
+    }
+    .overlay(alignment: .topLeading) {
+      if !model.isFirstStep {
+        PluginSheetCornerButton.back { model.goBack() }
+          .padding(12)
+          .disabled(model.isSaving)
+      }
+    }
     .animation(.snappy(duration: 0.2), value: model.stepIndex)
     .task { await model.load() }
   }
 
-  private var primaryTitle: String {
-    if let link = model.currentStep?.link { return link.title }
-    return model.isLastStep ? "Connect" : "Next"
-  }
-
   private func primaryAction() {
+    guard model.canContinue else { return }
+
     if let link = model.currentStep?.link, let url = URL(string: link.url) {
       openURL(url)
       model.goForward()
@@ -58,21 +59,38 @@ struct PluginAccountGuideSetupSheet: View {
   }
 }
 
-private struct PluginAccountGuideStepInput: View {
-  let step: ServerPluginAccountGuide.Step
-  @Bindable var model: PluginAccountGuideModel
+private struct PluginAccountGuidePrimaryButton: View {
+  let model: PluginAccountGuideModel
+  let action: () -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      ForEach(model.fields(in: step)) { field in
-        PluginAccountGuideField(field: field, value: $model.draft.values[field.key])
-      }
-      if let errorMessage = model.errorMessage {
-        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-          .font(.callout)
-          .foregroundStyle(.red)
-          .fixedSize(horizontal: false, vertical: true)
-      }
+    Button(action: action) {
+      label.frame(maxWidth: .infinity)
+    }
+    .buttonStyle(.borderedProminent)
+    .controlSize(.large)
+    .keyboardShortcut(.defaultAction)
+    .disabled(!model.canContinue)
+  }
+
+  @ViewBuilder
+  private var label: some View {
+    if model.isSaving {
+      ProgressView().controlSize(.small)
+    } else if let link = model.currentStep?.link {
+      Label(link.title, systemImage: "arrow.up.forward")
+        .labelStyle(PluginAccountGuideTrailingIconLabelStyle())
+    } else {
+      Text(model.isLastStep ? "Connect" : "Continue")
+    }
+  }
+}
+
+private struct PluginAccountGuideTrailingIconLabelStyle: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 6) {
+      configuration.title
+      configuration.icon.imageScale(.small)
     }
   }
 }
@@ -89,35 +107,6 @@ private struct PluginAccountGuideLoadError: View {
       Button("Try Again", action: onRetry)
     }
     .frame(maxWidth: .infinity)
-  }
-}
-
-private struct PluginAccountGuideField: View {
-  let field: ServerConfigField
-  @Binding var value: ServerConfigFieldValue?
-
-  var body: some View {
-    input
-      .textFieldStyle(.roundedBorder)
-      .controlSize(.large)
-      .labelsHidden()
-  }
-
-  @ViewBuilder
-  private var input: some View {
-    if field.isSecret {
-      SecureField(field.label, text: text, prompt: prompt)
-    } else {
-      TextField(field.label, text: text, prompt: prompt)
-    }
-  }
-
-  private var prompt: Text { Text(field.placeholder ?? field.label) }
-
-  private var text: Binding<String> {
-    Binding(
-      get: { value?.text ?? "" },
-      set: { value = $0.isEmpty ? nil : .string($0) }
-    )
+    .padding(.horizontal, 28)
   }
 }
