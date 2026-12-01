@@ -1,0 +1,179 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.codevisor/gmail-imap",
+  "title": "Gmail",
+  "description": "Search, read, draft, send and organize email, and wake bots on new mail. Connects with a Google app password.",
+  "version": "1.0.0",
+  "websiteUrl": "https://codevisor.dev/docs/plugins/gmail",
+  "icons": [
+    {
+      "src": "https://www.gstatic.com/images/branding/product/2x/gmail_2020q4_512dp.png"
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/851-labs/codevisor",
+    "source": "github",
+    "subfolder": "plugins/gmail-imap"
+  },
+  "_meta": {
+    "dev.codevisor/plugin": {
+      "bundled": "gmail-imap",
+      "entry": "dist/main.js",
+      "ageRating": 4,
+      "accounts": {
+        "label": "Gmail account",
+        "fields": [
+          {
+            "key": "email",
+            "label": "Gmail address",
+            "type": "string",
+            "required": true,
+            "placeholder": "you@gmail.com"
+          },
+          {
+            "key": "appPassword",
+            "label": "App password",
+            "type": "secret",
+            "required": true,
+            "placeholder": "Paste app password…"
+          }
+        ],
+        "guide": {
+          "title": "Connect Gmail",
+          "summary": "Connect Gmail with an app password from your Google account. It takes about two minutes.",
+          "steps": [
+            {
+              "title": "Turn on 2-Step Verification",
+              "detail": "App passwords need 2-Step Verification on your Google account. Open it to turn it on, or to check that it's already on.",
+              "link": {
+                "title": "Open 2-Step Verification",
+                "url": "https://myaccount.google.com/signinoptions/twosv"
+              }
+            },
+            {
+              "title": "Create an app password",
+              "detail": "Name it Codevisor, then copy the 16-letter password Google shows. If Google says app passwords aren't available, your Google Workspace admin has turned them off.",
+              "link": {
+                "title": "Create App Password",
+                "url": "https://myaccount.google.com/apppasswords"
+              }
+            },
+            {
+              "title": "Gmail address",
+              "detail": "The address of the Google account you made the app password in.",
+              "fields": ["email"]
+            },
+            {
+              "title": "App password",
+              "detail": "Paste the app password. Codevisor checks it with Gmail when you save.",
+              "fields": ["appPassword"]
+            }
+          ]
+        }
+      },
+      "capabilities": {
+        "tools": [
+          {
+            "name": "search_messages",
+            "description": "Search messages. Returns compact summaries with message and thread ids.",
+            "effects": "read"
+          },
+          {
+            "name": "search_threads",
+            "description": "Search conversations. Returns one compact summary per thread.",
+            "effects": "read"
+          },
+          {
+            "name": "read_message",
+            "description": "Read one message: headers, labels, plain-text body and attachment names. The body includes quoted history.",
+            "effects": "read"
+          },
+          {
+            "name": "read_thread",
+            "description": "Read a whole conversation, oldest first, with quoted history trimmed from each message.",
+            "effects": "read"
+          },
+          {
+            "name": "list_labels",
+            "description": "List the mailbox's labels. Your own labels' ids are their names; Gmail's inbox categories aren't listed.",
+            "effects": "read"
+          },
+          {
+            "name": "list_send_as",
+            "description": "List the addresses this account can send from. With an app password that's only the account's own address; Gmail's send-as aliases aren't available.",
+            "effects": "read"
+          },
+          {
+            "name": "create_draft",
+            "description": "Create a draft without sending it. Pass inReplyToMessageId to draft a reply in that message's thread; recipients and subject then default to the reply's.",
+            "effects": "write"
+          },
+          {
+            "name": "update_draft",
+            "description": "Change a draft. Fields you leave out keep their current values. The draft gets a new draftId; use the one this returns.",
+            "effects": "write"
+          },
+          {
+            "name": "send",
+            "description": "Send a new message, or an existing draft by draftId. Requires the user's explicit approval: confirm must be true.",
+            "effects": "external-write"
+          },
+          {
+            "name": "reply",
+            "description": "Send a reply in a message's thread, to its sender (or everyone with replyAll). Requires the user's explicit approval: confirm must be true.",
+            "effects": "external-write"
+          },
+          {
+            "name": "archive",
+            "description": "Archive messages or threads: remove them from the inbox.",
+            "effects": "write"
+          },
+          {
+            "name": "modify_labels",
+            "description": "Add or remove labels by name or id on messages or threads.",
+            "effects": "write"
+          },
+          {
+            "name": "create_label",
+            "description": "Create a label. Use / in the name to nest it under an existing label, such as Clients/Acme. Colors and visibility can only be set in Gmail.",
+            "effects": "write"
+          },
+          {
+            "name": "update_label",
+            "description": "Rename a label. Colors and visibility can only be changed in Gmail. System labels such as INBOX can't change.",
+            "effects": "write"
+          },
+          {
+            "name": "delete_label",
+            "description": "Delete a label. Its messages stay in the mailbox and lose only that label. System labels can't be deleted.",
+            "effects": "write"
+          },
+          {
+            "name": "mark_read",
+            "description": "Mark messages or threads as read.",
+            "effects": "write"
+          },
+          {
+            "name": "mark_unread",
+            "description": "Mark messages or threads as unread.",
+            "effects": "write"
+          }
+        ],
+        "events": [
+          {
+            "name": "message.received",
+            "description": "A new message arrived in the inbox. Mail you sent yourself is skipped."
+          }
+        ],
+        "skills": [
+          {
+            "name": "gmail",
+            "description": "Work in the user's Gmail safely: search, read whole threads, draft first, and send only with explicit approval."
+          }
+        ],
+        "panes": [],
+        "ingress": []
+      }
+    }
+  }
+}
