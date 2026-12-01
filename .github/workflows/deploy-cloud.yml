@@ -130,8 +130,6 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           WRANGLER_BUILD_CONDITIONS: "@codevisor/source,workerd,worker,browser"
-      - name: Verify deployed instance
-        run: curl --fail --silent --show-error https://cloud.codevisor.dev/health
       - name: Import pre-split inboxes and relay endpoints into realtime
         working-directory: apps/cloud
         run: bun run realtime:import
@@ -139,3 +137,5 @@ jobs:
           CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_MIGRATION_URL }}
           REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
           REALTIME_URL: https://cloud.codevisor.dev
+      - name: Verify deployed instance
+        run: curl --fail --silent --show-error https://cloud.codevisor.dev/health

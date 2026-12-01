@@ -69,7 +69,7 @@ export class HubInboxRegistry {
 
   importLegacy(userId: string, inboxes: ReadonlyArray<LegacyInbox>): Promise<void> {
     return this.#exclusive(async () => {
-      for (const inbox of inboxes) await this.#importOne(userId, inbox)
+      await Promise.all(inboxes.map((inbox) => this.#importOne(userId, inbox)))
     })
   }
 

@@ -30,10 +30,8 @@ export class HubTunnelEndpoints {
   }
 
   async importLegacy(userId: string, endpoints: ReadonlyArray<LegacyTunnelEndpoint>) {
-    for (const endpoint of endpoints) {
-      if (this.#stored(endpoint.deviceId) !== undefined) continue
-      await this.register({ userId, ...endpoint })
-    }
+    const unknown = endpoints.filter((endpoint) => this.#stored(endpoint.deviceId) === undefined)
+    await Promise.all(unknown.map((endpoint) => this.register({ userId, ...endpoint })))
   }
 
   async forget(deviceId: string): Promise<void> {
