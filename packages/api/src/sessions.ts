@@ -3,7 +3,6 @@ import { Schema } from "effect"
 import { AgentReferenceFields } from "./agent-references.js"
 import { SessionAutoResume } from "./auto-resume.js"
 import { Labels } from "./labels.js"
-import { CreateProjectRequest } from "./projects.js"
 import { PromptAttribution } from "./prompt-source.js"
 import { ActionRequiredKind, TurnFailure } from "./session-attention.js"
 import {
@@ -418,21 +417,6 @@ export const MarkSessionReadRequest = Schema.Struct({
   throughSequence: Schema.Number
 })
 export type MarkSessionReadRequest = typeof MarkSessionReadRequest.Type
-
-export const OpenSessionRequest = Schema.Struct({
-  project: Schema.optional(CreateProjectRequest),
-  session: CreateSessionRequest,
-  update: Schema.optional(UpdateSessionRequest),
-  transcriptLimit: Schema.optional(Schema.Number)
-})
-export type OpenSessionRequest = typeof OpenSessionRequest.Type
-
-export const OpenSessionResponse = Schema.Struct({
-  session: SessionSummary,
-  transcript: TranscriptPage,
-  runtime: Schema.Unknown
-})
-export type OpenSessionResponse = typeof OpenSessionResponse.Type
 
 export const PromptDelivery = Schema.Literals(["steer", "queue"])
 export type PromptDelivery = typeof PromptDelivery.Type

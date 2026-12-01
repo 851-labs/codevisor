@@ -675,21 +675,6 @@
     }
   },
   {
-    "text": "  private func connectServerSession(",
-    "violation": {
-      "location": {
-        "character": 11,
-        "file": "packages/swift/CodevisorCore/Sources/CodevisorCore/Session/SessionController+Connection.swift",
-        "line": 278
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 97 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
     "text": "  func perform(with client: any CodevisorServerClienting) async throws {",
     "violation": {
       "location": {

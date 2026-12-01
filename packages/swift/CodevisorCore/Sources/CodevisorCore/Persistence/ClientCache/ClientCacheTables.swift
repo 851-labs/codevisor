@@ -78,6 +78,19 @@ enum ClientCacheTables {
 
     CREATE INDEX cache_transcript_items_in_order ON cache_transcript_items (machine_id, chat_id, sequence);
 
+    CREATE TABLE cache_bot_messages (
+        machine_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        has_older INTEGER NOT NULL,
+        payload BLOB NOT NULL,
+        PRIMARY KEY (machine_id, chat_id, message_id),
+        FOREIGN KEY (machine_id, chat_id) REFERENCES cache_transcripts (machine_id, chat_id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX cache_bot_messages_in_order ON cache_bot_messages (machine_id, chat_id, sequence);
+
     CREATE TABLE cache_attachments (
         machine_id TEXT NOT NULL,
         file_id TEXT NOT NULL,

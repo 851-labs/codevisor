@@ -323,6 +323,13 @@ extension SessionController {
     guard !presentsBotConversation else { return }
     presentsBotConversation = true
     model?.presentBotConversation()
+    loadMissingBotConversation()
+  }
+
+  private func loadMissingBotConversation() {
+    guard let model, model !== cachedTranscriptModel, !isConnecting, !model.hasLoadedBotConversation else { return }
+
+    Task { await model.loadBotConversation(preloaded: nil) }
   }
 
   public func retryUnsentMessage(id: UUID) async {

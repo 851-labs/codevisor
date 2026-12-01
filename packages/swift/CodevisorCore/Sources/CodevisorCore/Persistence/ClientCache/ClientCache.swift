@@ -70,6 +70,13 @@ public final class ClientCache: Sendable {
     }
   }
 
+  func recordBotConversation(_ update: BotConversationUpdate, chat: CachedChatKey) {
+    enqueueInOrder("bot.\(chat.machineId).\(chat.chatId)") { cache in
+      try cache.botMessages.write(update, chat: chat)
+      cache.noteWrite()
+    }
+  }
+
   func recordFile(_ data: Data, variant: AttachmentCacheTables.Variant, file: CachedFileKey) {
     guard data.count <= limits.largestFileBytes else { return }
 
@@ -131,6 +138,20 @@ public final class ClientCache: Sendable {
     }
   }
 
+  func botConversation(of chat: CachedChatKey) async -> CachedBotConversation? {
+    await work.perform { [self] in
+      do {
+        return try botMessages.conversation(of: chat)
+      } catch is DecodingError {
+        try? transcripts.remove(chat)
+        return nil
+      } catch {
+        recover(from: error, during: "bot.load")
+        return nil
+      }
+    }
+  }
+
   func forgetTranscript(_ chat: CachedChatKey) {
     enqueueInOrder("transcript.forget.\(chat.machineId).\(chat.chatId)") { cache in
       try cache.transcripts.remove(chat)
@@ -153,6 +174,7 @@ public final class ClientCache: Sendable {
 
   var navigation: NavigationCacheTables { NavigationCacheTables(database: database) }
   var transcripts: TranscriptCacheTables { TranscriptCacheTables(database: database) }
+  var botMessages: BotMessageCacheTables { BotMessageCacheTables(database: database) }
   var attachments: AttachmentCacheTables { AttachmentCacheTables(database: database) }
   var queuedSends: QueuedSendCacheTables { QueuedSendCacheTables(database: database) }
 

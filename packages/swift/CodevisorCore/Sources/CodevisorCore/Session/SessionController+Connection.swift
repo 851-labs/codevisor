@@ -123,8 +123,13 @@ extension SessionController {
   }
 
   private func holdInitialHistoryLoadingForServer() {
-    guard hasExistingAgentSession, cachedTranscriptModel == nil, settledConversation.isEmpty else { return }
+    guard loadsHistoryOnOpen, hasNothingToShow else { return }
     isLoadingInitialHistory = true
+  }
+
+  private var hasNothingToShow: Bool {
+    if presentsBotConversation { return model?.botLog.isEmpty ?? true }
+    return cachedTranscriptModel == nil && settledConversation.isEmpty
   }
 
   func waitUntilServerReady() async {
@@ -299,67 +304,24 @@ extension SessionController {
     if session.harnessId.isEmpty {
       session.harnessId = harnessId
     }
-    if !session.hasAgentSession,
-      let resumeAgentSessionId,
-      !resumeAgentSessionId.isEmpty
-    {
+    if !session.hasAgentSession, let resumeAgentSessionId, !resumeAgentSessionId.isEmpty {
       session.agentSessionId = resumeAgentSessionId
     }
-    let loadsExistingHistory = session.hasAgentSession
-    if loadsExistingHistory {
-      isLoadingInitialHistory = true
-      initialHistoryLoadStartedAt =
-        initialHistoryLoadStartedAt
-        ?? ProcessInfo.processInfo.systemUptime
-    }
+    let loadsExistingHistory = session.hasAgentSession || presentsBotConversation
+    if loadsExistingHistory { beginInitialHistoryLoading() }
     defer {
       if loadsExistingHistory {
         finishInitialHistoryLoading(sessionId: session.id, outcome: "failed")
       }
     }
 
-    var preloadedTranscript: ServerTranscriptPage?
-    var persistedRuntime: ServerSessionRuntimeMetadata?
-    let workspaceId = isGuestInHostWorkspace ? nil : hostWorkspaceId
-    let transport: ServerSessionTransport
-    let model: SessionModel
-    let reusesCachedDisplay: Bool
-    var cachedTranscriptLoad: Task<Void, Never>?
-    if let cached = cachedDisplay(reusableWith: serverClient) {
-      transport = cached.transport
-      model = cached
-      reusesCachedDisplay = true
-      if loadsExistingHistory {
-        finishInitialHistoryLoading(sessionId: session.id, outcome: "cached")
-      }
-    } else {
-      transport = recordingPages(of: ServerSessionTransport(client: serverClient, sessionId: session.id))
-      model = makeServerSessionModel(transport: transport, harnessId: harnessId, sessionId: session.id)
-      reusesCachedDisplay = false
-      cachedTranscriptLoad = startCachedTranscriptLoad(
-        in: model, transport: transport, sessionId: session.id, serverId: scopedServerId,
-        loadsExistingHistory: loadsExistingHistory)
-    }
-    let opened: ServerSessionOpenResult
-    do {
-      guard
-        let response = try await serverClient.openSessionReturningData(
-          session,
-          project: project,
-          workspaceId: workspaceId,
-          transcriptLimit: SessionModel.initialTranscriptPageSize
-        )
-      else { throw CodevisorServerClientError.invalidResponse }
-      opened = response
-    } catch {
-      await cachedTranscriptLoad?.value
-      throw error
-    }
+    let display = openingDisplay(
+      for: session, harnessId: harnessId, serverClient: serverClient, loadsExistingHistory: loadsExistingHistory)
+    let model = display.model
+    let opened = try await openServerSession(session, serverClient: serverClient, awaiting: display.cachedLoad)
     supersedeCachedTranscriptLoad()
-    let showsCachedHistory = reusesCachedDisplay || cachedTranscriptModel === model
+    let showsCachedHistory = display.reusesCachedDisplay || cachedTranscriptModel === model
     session = try opened.response.session.chatSession(serverId: scopedServerId)
-    preloadedTranscript = opened.response.transcript
-    persistedRuntime = opened.response.runtime
     if let data = opened.data { rememberOpenedTranscript(data) }
     self.serverSession = session
 
@@ -369,13 +331,7 @@ extension SessionController {
       onAgentSessionCreated?(agentSessionId)
     }
 
-    if showsCachedHistory {
-      await model.loadHistoryReplacingCachedDisplay(preloaded: preloadedTranscript.map(transport.historyPage(from:)))
-      cachedTranscriptModel = nil
-    } else {
-      await model.loadHistoryForInitialDisplay(preloaded: preloadedTranscript.map(transport.historyPage(from:)))
-      retireCachedDisplay()
-    }
+    await loadOpenedHistory(opened.response, into: model, replacingCachedDisplay: showsCachedHistory)
     pendingPlanApproval = model.pendingPlanApproval
     if loadsExistingHistory {
       finishInitialHistoryLoading(sessionId: session.id, outcome: "ready")
@@ -385,10 +341,75 @@ extension SessionController {
     if setupPhases.isEmpty, self.model == nil {
       self.model = model
     }
+    adoptOpenedRuntime(opened.response.runtime, of: model, harnessId: harnessId)
+    return model
+  }
 
-    if let metadata = persistedRuntime {
-      applyPersistedRuntime(metadata, to: model, harnessId: harnessId)
+  private struct OpeningDisplay {
+    let model: SessionModel
+    let reusesCachedDisplay: Bool
+    let cachedLoad: Task<Void, Never>?
+  }
+
+  private func beginInitialHistoryLoading() {
+    isLoadingInitialHistory = true
+    initialHistoryLoadStartedAt = initialHistoryLoadStartedAt ?? ProcessInfo.processInfo.systemUptime
+  }
+
+  private func openingDisplay(
+    for session: ChatSession, harnessId: String, serverClient: any CodevisorServerClienting,
+    loadsExistingHistory: Bool
+  ) -> OpeningDisplay {
+    if let cached = cachedDisplay(reusableWith: serverClient) {
+      if loadsExistingHistory, presentsContent(of: cached) {
+        finishInitialHistoryLoading(sessionId: session.id, outcome: "cached")
+      }
+      return OpeningDisplay(model: cached, reusesCachedDisplay: true, cachedLoad: nil)
     }
+
+    let transport = recordingPages(of: ServerSessionTransport(client: serverClient, sessionId: session.id))
+    let model = makeServerSessionModel(transport: transport, harnessId: harnessId, sessionId: session.id)
+    let cachedLoad = startCachedTranscriptLoad(
+      in: model, transport: transport, sessionId: session.id, serverId: session.serverId,
+      loadsExistingHistory: loadsExistingHistory)
+    return OpeningDisplay(model: model, reusesCachedDisplay: false, cachedLoad: cachedLoad)
+  }
+
+  private func openServerSession(
+    _ session: ChatSession, serverClient: any CodevisorServerClienting, awaiting cachedLoad: Task<Void, Never>?
+  ) async throws -> ServerSessionOpenResult {
+    do {
+      guard
+        let opened = try await serverClient.openSessionReturningData(
+          session, project: project, workspaceId: isGuestInHostWorkspace ? nil : hostWorkspaceId,
+          transcriptLimit: SessionModel.initialTranscriptPageSize)
+      else { throw CodevisorServerClientError.invalidResponse }
+      return opened
+    } catch {
+      await cachedLoad?.value
+      throw error
+    }
+  }
+
+  private func loadOpenedHistory(
+    _ opened: ServerSessionOpenResponse, into model: SessionModel, replacingCachedDisplay: Bool
+  ) async {
+    let transcript = model.transport.historyPage(from: opened.transcript)
+    if replacingCachedDisplay {
+      await model.loadHistoryReplacingCachedDisplay(preloaded: transcript)
+      cachedTranscriptModel = nil
+    } else {
+      await model.loadHistoryForInitialDisplay(preloaded: transcript)
+      retireCachedDisplay()
+    }
+    if presentsBotConversation { model.presentBotConversation() }
+    await model.loadBotConversation(preloaded: opened.conversation)
+  }
+
+  private func adoptOpenedRuntime(
+    _ runtime: ServerSessionRuntimeMetadata?, of model: SessionModel, harnessId: String
+  ) {
+    if let runtime { applyPersistedRuntime(runtime, to: model, harnessId: harnessId) }
     didLoadExistingRuntimeConfiguration = true
     didFinishExistingRuntimeConfiguration = true
     updateConfigurationValidationState()
@@ -398,7 +419,5 @@ extension SessionController {
     if !model.configOptions.isEmpty {
       configOptionsByHarness[harnessId] = model.configOptions
     }
-
-    return model
   }
 }

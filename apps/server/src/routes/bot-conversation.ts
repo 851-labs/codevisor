@@ -12,7 +12,8 @@ import {
   swallowError,
   writeJson,
   type CodevisorServerServices,
-  type EventFanout
+  type EventFanout,
+  type RouteState
 } from "../server-context.js"
 import { isRecord } from "../unknown-values.js"
 import { captureMarkdownFiles } from "./assistant-artifacts.js"
@@ -50,18 +51,11 @@ export const routeBotConversation = async (route: RouteContext): Promise<boolean
   const { services, fanout, routeState, request, response, url } = route
   const conversationSessionId = matchRoute(url.pathname, "/v1/sessions/:id/conversation")
   if (conversationSessionId !== undefined && request.method === "GET") {
-    const page = await run(
-      services.db.listBotMessages(
-        conversationSessionId,
-        pageBefore(url.searchParams.get("before")),
-        pageLimit(url.searchParams.get("limit"))
-      )
-    )
-    const body: BotConversationPage = {
-      ...page,
-      working: hasLiveTurn(routeState, conversationSessionId)
-    }
-    writeJson(response, 200, body)
+    const page = await botConversationPage(services, routeState, conversationSessionId, {
+      before: pageBefore(url.searchParams.get("before")),
+      limit: pageLimit(url.searchParams.get("limit"))
+    })
+    writeJson(response, 200, page)
     return true
   }
 
@@ -121,6 +115,19 @@ export const routeBotConversation = async (route: RouteContext): Promise<boolean
   return false
 }
 
+export const newestBotConversationPage = async (
+  services: CodevisorServerServices,
+  routeState: RouteState,
+  sessionId: string
+): Promise<BotConversationPage | undefined> => {
+  if ((await botForChat(services, sessionId)) === undefined) return undefined
+
+  return botConversationPage(services, routeState, sessionId, {
+    before: undefined,
+    limit: PAGE_LIMIT
+  })
+}
+
 export const makeBotConversationListener = (
   services: CodevisorServerServices,
   fanout: EventFanout
@@ -133,6 +140,21 @@ export const makeBotConversationListener = (
     const sessionId = event.subjectId
     void serialized(sessionId, () => postBotNotice(services, fanout, sessionId, notice))
   }
+}
+
+interface BotConversationWindow {
+  readonly before: number | undefined
+  readonly limit: number
+}
+
+const botConversationPage = async (
+  services: CodevisorServerServices,
+  routeState: RouteState,
+  sessionId: string,
+  window: BotConversationWindow
+): Promise<BotConversationPage> => {
+  const page = await run(services.db.listBotMessages(sessionId, window.before, window.limit))
+  return { ...page, working: hasLiveTurn(routeState, sessionId) }
 }
 
 const turnNotice = (event: EventEnvelope): string | undefined => {
