@@ -11,7 +11,6 @@ struct PluginAccountGuideScreen: View {
   @State private var path: [PluginAccountGuidePage] = []
   @State private var isCheckingCloud = false
   @State private var openedLink = false
-  @State private var openedSteps: Set<Int> = []
   @State private var confirmsDiscard = false
   @FocusState private var focusedField: String?
 
@@ -68,7 +67,7 @@ struct PluginAccountGuideScreen: View {
         onSecondary: {}
       )
     case let .link(stepIndex):
-      linkExplainer(step: model.steps[stepIndex], index: stepIndex, page: page)
+      linkExplainer(step: model.steps[stepIndex], page: page)
     case .fields:
       Form {
         ForEach(Array(fieldEntries.enumerated()), id: \.element.field.key) { position, entry in
@@ -85,27 +84,21 @@ struct PluginAccountGuideScreen: View {
     }
   }
 
-  private func linkExplainer(
-    step: ServerPluginAccountGuide.Step, index: Int, page: PluginAccountGuidePage
-  )
-    -> some View
-  {
-    let opened = openedSteps.contains(index)
-    let linkTitle = step.link?.title ?? step.title
-    return PluginAccountGuideExplainer(
+  private func linkExplainer(step: ServerPluginAccountGuide.Step, page: PluginAccountGuidePage) -> some View {
+    PluginAccountGuideExplainer(
       symbol: step.symbol ?? "safari",
       title: step.title,
       message: step.hint ?? step.detail,
-      primaryTitle: opened ? "Continue" : linkTitle,
+      primaryTitle: step.link?.title ?? step.title,
+      primarySymbol: "arrow.up.right",
       isPrimaryEnabled: model.guide != nil,
       isWorking: false,
-      secondaryTitle: opened ? "Open Again" : "I've Already Done This",
+      secondaryTitle: "I've Already Done This",
       onPrimary: {
-        if opened { next(after: page) } else { openLink(of: step, index: index) }
+        openLink(of: step)
+        next(after: page)
       },
-      onSecondary: {
-        if opened { openLink(of: step, index: index) } else { next(after: page) }
-      }
+      onSecondary: { next(after: page) }
     )
   }
 
@@ -180,9 +173,8 @@ struct PluginAccountGuideScreen: View {
     confirmsDiscard = true
   }
 
-  private func openLink(of step: ServerPluginAccountGuide.Step, index: Int) {
+  private func openLink(of step: ServerPluginAccountGuide.Step) {
     guard let link = step.link, let url = URL(string: link.url) else { return }
-    openedSteps.insert(index)
     openedLink = true
     openURL(url)
   }

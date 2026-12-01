@@ -5,6 +5,7 @@ struct PluginAccountGuideExplainer: View {
   let title: String
   let message: String
   let primaryTitle: String
+  var primarySymbol: String?
   let isPrimaryEnabled: Bool
   let isWorking: Bool
   let secondaryTitle: String?
@@ -18,23 +19,37 @@ struct PluginAccountGuideExplainer: View {
       Text(message)
     }
     .safeAreaInset(edge: .bottom) {
-      VStack(spacing: 8) {
+      VStack {
         Button(action: onPrimary) {
-          if isWorking {
-            ProgressView().frame(maxWidth: .infinity)
-          } else {
-            Text(primaryTitle).frame(maxWidth: .infinity)
-          }
+          primaryLabel.frame(maxWidth: .infinity)
         }
         .buttonStyle(.glassProminent)
         .controlSize(.large)
         .disabled(!isPrimaryEnabled || isWorking)
         if let secondaryTitle {
-          Button(secondaryTitle, action: onSecondary)
-            .controlSize(.large)
+          Button(action: onSecondary) {
+            Text(secondaryTitle).frame(maxWidth: .infinity, minHeight: 44)
+          }
+          .buttonStyle(.borderless)
+          .controlSize(.large)
         }
       }
       .padding()
+    }
+  }
+
+  @ViewBuilder
+  private var primaryLabel: some View {
+    if isWorking {
+      ProgressView()
+    } else if let primarySymbol {
+      HStack {
+        Text(primaryTitle)
+        Image(systemName: primarySymbol)
+      }
+      .accessibilityElement(children: .combine)
+    } else {
+      Text(primaryTitle)
     }
   }
 }
