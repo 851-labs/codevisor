@@ -1,5 +1,4 @@
 import CodevisorCore
-import CodevisorUI
 import SwiftUI
 
 struct PluginAccountGuideStepRow: View {
@@ -7,8 +6,17 @@ struct PluginAccountGuideStepRow: View {
   let position: PluginAccountGuideStepPosition
   let progress: PluginAccountGuideStepProgress
   let canRevisit: Bool
+  let note: String?
   @Bindable var model: PluginAccountGuideModel
   let onSubmit: () -> Void
+
+  #if os(macOS)
+    static let horizontalPadding: CGFloat = 12
+    private static let verticalPadding: CGFloat = 9
+  #else
+    static let horizontalPadding: CGFloat = 16
+    private static let verticalPadding: CGFloat = 13
+  #endif
 
   var body: some View {
     if canRevisit {
@@ -18,11 +26,15 @@ struct PluginAccountGuideStepRow: View {
         row
       }
       .buttonStyle(.plain)
-      .help("Show this step")
+      #if os(macOS)
+        .help("Show this step")
+      #endif
       .accessibilityLabel(accessibilityLabel)
       .accessibilityHint("Shows this step")
+    } else if progress == .current {
+      row.accessibilityElement(children: .contain)
     } else {
-      row.accessibilityElement(children: progress == .current ? .contain : .combine)
+      row.accessibilityElement(children: .ignore).accessibilityLabel(accessibilityLabel)
     }
   }
 
@@ -32,13 +44,13 @@ struct PluginAccountGuideStepRow: View {
       VStack(alignment: .leading, spacing: 10) {
         title
         if progress == .current {
-          PluginAccountGuideCurrentStep(step: step, model: model, onSubmit: onSubmit)
+          PluginAccountGuideCurrentStep(step: step, note: note, model: model, onSubmit: onSubmit)
         }
       }
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 9)
+    .padding(.horizontal, Self.horizontalPadding)
+    .padding(.vertical, Self.verticalPadding)
     .contentShape(Rectangle())
   }
 
@@ -52,30 +64,7 @@ struct PluginAccountGuideStepRow: View {
       .font(progress == .current ? .body.weight(.semibold) : .body)
       .foregroundStyle(progress == .upcoming ? .secondary : .primary)
       .frame(minHeight: PluginAccountGuideStepMarker.side)
-  }
-}
-
-private struct PluginAccountGuideCurrentStep: View {
-  let step: ServerPluginAccountGuide.Step
-  @Bindable var model: PluginAccountGuideModel
-  let onSubmit: () -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(step.detail)
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      ForEach(Array(model.fields(in: step).enumerated()), id: \.element.id) { index, field in
-        PluginAccountGuideField(
-          field: field, value: $model.draft.values[field.key], focusesOnAppear: index == 0, onSubmit: onSubmit)
-      }
-      if let errorMessage = model.errorMessage {
-        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-          .font(.callout)
-          .foregroundStyle(.red)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-    }
+      .accessibilityLabel(progress == .current ? accessibilityLabel : step.title)
+      .accessibilityAddTraits(progress == .current ? .isHeader : [])
   }
 }

@@ -4,113 +4,100 @@ import SwiftUI
 
 struct PluginAccountGuideScreen: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.openURL) private var openURL
+  @Environment(\.scenePhase) private var scenePhase
   @Bindable var model: PluginAccountGuideModel
   let onSaved: () async -> Void
+  @State private var isCheckingCloud = false
 
   var body: some View {
     NavigationStack {
-      Form {
-        if let step = model.currentStep {
-          Section {
-          } header: {
-            Text(step.detail)
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-              .textCase(nil)
+      ScrollViewReader { scroller in
+        ScrollView {
+          VStack(spacing: 24) {
+            PluginAccountGuideHeader(model: model)
+            PluginAccountGuideStepList(model: model, cloudSignInNote: cloudSignInNote, onSubmit: primaryAction)
+            if let loadError = model.loadError {
+              PluginAccountGuideLoadError(message: loadError) { Task { await model.load() } }
+            }
           }
-          PluginAccountGuideStepSection(step: step, model: model)
+          .padding(.horizontal, 20)
+          .padding(.bottom, 24)
         }
-        if model.isOnCloudSignInStep {
-          Section {
-            Button("Try Again") { Task { await model.load() } }
-          } footer: {
-            Text("Sign in to Codevisor Cloud on this machine, then try again.")
-          }
-        }
-        if let loadError = model.loadError {
-          Section {
-            Text(loadError).foregroundStyle(.secondary)
-            Button("Try Again") { Task { await model.load() } }
-          }
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: model.stepIndex) { revealCurrentStep(scroller) }
+        .onChange(of: model.errorMessage) { revealCurrentStep(scroller) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+          revealCurrentStep(scroller)
         }
       }
-      .navigationTitle(model.title)
+      .background(Color(.systemGroupedBackground))
+      .safeAreaInset(edge: .bottom) {
+        PluginAccountGuidePrimaryButton(model: model, isCheckingCloud: isCheckingCloud, action: primaryAction)
+      }
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          if model.isFirstStep {
-            Button("Cancel", role: .cancel) { dismiss() }
-          } else {
-            Button("Back") { model.goBack() }
-          }
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button(model.isLastStep ? "Connect" : "Next") { Task { await primaryAction() } }
-            .disabled(!model.canContinue)
-        }
-      }
-      .animation(.snappy(duration: 0.2), value: model.stepIndex)
-      .task { await model.load() }
+      .toolbar { toolbar }
+    }
+    .interactiveDismissDisabled(model.hasProgress)
+    .animation(.snappy(duration: 0.2), value: model.stepIndex)
+    .task { await model.load() }
+    .task(id: model.isOnCloudSignInStep) { await waitForCloudSignIn() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active, model.isOnCloudSignInStep { checkCloudSignIn() }
     }
   }
 
-  private func primaryAction() async {
-    guard model.isLastStep else {
-      model.goForward()
+  @ToolbarContentBuilder
+  private var toolbar: some ToolbarContent {
+    ToolbarItem(placement: .topBarLeading) {
+      if !model.isFirstStep {
+        Button("Back", systemImage: "chevron.backward") { model.goBack() }
+          .labelStyle(.iconOnly)
+          .disabled(model.isSaving)
+      }
+    }
+    ToolbarItem(placement: .topBarTrailing) {
+      Button("Close", systemImage: "xmark", role: .cancel) { dismiss() }
+        .labelStyle(.iconOnly)
+    }
+  }
+
+  private var cloudSignInNote: String {
+    "Codevisor Cloud signs in on the computer this plugin runs on, not on this iPhone. Open Codevisor there and sign in; setup carries on here by itself."
+  }
+
+  private func revealCurrentStep(_ scroller: ScrollViewProxy) {
+    withAnimation(.snappy(duration: 0.25)) { scroller.scrollTo(model.stepIndex, anchor: .bottom) }
+  }
+
+  private func primaryAction() {
+    if model.isOnCloudSignInStep {
+      checkCloudSignIn()
       return
     }
-    guard await model.save() != nil else { return }
+    Task {
+      guard await model.continueSetup(opening: { openURL($0) }) != nil else { return }
 
-    await onSaved()
-    dismiss()
-  }
-}
-
-private struct PluginAccountGuideStepSection: View {
-  @Environment(\.openURL) private var openURL
-  let step: ServerPluginAccountGuide.Step
-  @Bindable var model: PluginAccountGuideModel
-
-  var body: some View {
-    Section {
-      if let link = step.link, let url = URL(string: link.url) {
-        Button(link.title) {
-          openURL(url)
-          model.goForward()
-        }
-        .disabled(!model.canContinue)
-      }
-      ForEach(model.fields(in: step)) { field in
-        PluginAccountGuideFieldInput(field: field, text: text(for: field))
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
-      }
-    } footer: {
-      if let errorMessage = model.errorMessage {
-        Text(errorMessage).foregroundStyle(.red)
-      }
+      await onSaved()
+      dismiss()
     }
   }
 
-  private func text(for field: ServerConfigField) -> Binding<String> {
-    Binding(
-      get: { model.draft.values[field.key]?.text ?? "" },
-      set: { model.draft.values[field.key] = $0.isEmpty ? nil : .string($0) }
-    )
-  }
-}
-
-private struct PluginAccountGuideFieldInput: View {
-  let field: ServerConfigField
-  let text: Binding<String>
-
-  var body: some View {
-    if field.isSecret {
-      SecureField(field.label, text: text, prompt: prompt)
-    } else {
-      TextField(field.label, text: text, prompt: prompt)
+  private func checkCloudSignIn() {
+    guard !isCheckingCloud else { return }
+    isCheckingCloud = true
+    Task {
+      await model.load()
+      isCheckingCloud = false
     }
   }
 
-  private var prompt: Text { Text(field.placeholder ?? field.label) }
+  private func waitForCloudSignIn() async {
+    while model.isOnCloudSignInStep, !Task.isCancelled {
+      try? await Task.sleep(for: cloudCheckInterval)
+      if scenePhase == .active, !isCheckingCloud { await model.load() }
+    }
+  }
+
+  private let cloudCheckInterval = Duration.seconds(3)
 }

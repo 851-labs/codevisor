@@ -20,6 +20,7 @@ public final class PluginAccountGuideModel: Identifiable {
   @ObservationIgnored let client: any CodevisorServerClienting
   @ObservationIgnored private let serverId: String
   @ObservationIgnored private let accountId: String
+  @ObservationIgnored private let startingValues: [String: ServerConfigFieldValue]
 
   public init(
     spec: ServerPluginAccountSpec,
@@ -33,7 +34,9 @@ public final class PluginAccountGuideModel: Identifiable {
     self.catalogId = catalogId
     self.client = client
     self.accountId = accountId
-    draft = ConfigFieldDraft(fields: spec.fields)
+    let draft = ConfigFieldDraft(fields: spec.fields)
+    self.draft = draft
+    startingValues = draft.values
   }
 
   public var title: String { guide?.title ?? spec.guide?.title ?? spec.label }
@@ -51,6 +54,14 @@ public final class PluginAccountGuideModel: Identifiable {
   public var isFirstStep: Bool { stepIndex == firstStepIndex }
 
   public var isLastStep: Bool { stepIndex == steps.count - 1 }
+
+  public var primaryAction: PluginAccountGuidePrimaryAction {
+    if isOnCloudSignInStep { return .signInToCloud }
+    if let link = currentStep?.link, let url = URL(string: link.url) { return .openLink(title: link.title, url: url) }
+    return isLastStep ? .connect : .next
+  }
+
+  public var hasProgress: Bool { furthestStepIndex > firstStepIndex || draft.values != startingValues }
 
   public var canContinue: Bool {
     guard let currentStep, !isSaving, !isOnCloudSignInStep else { return false }
@@ -70,6 +81,32 @@ public final class PluginAccountGuideModel: Identifiable {
     } catch {
       showCloudSignIn(ServerPluginAccountRefusal.cloudSignInStep(in: error), or: error)
     }
+  }
+
+  public func continueSetup(opening open: (URL) -> Void) async -> ServerPluginAccount? {
+    guard canContinue else { return nil }
+
+    switch primaryAction {
+    case .signInToCloud:
+      return nil
+    case let .openLink(_, url):
+      open(url)
+      goForward()
+      return nil
+    case .next:
+      goForward()
+      return nil
+    case .connect:
+      return await save()
+    }
+  }
+
+  public func value(for key: String) -> ServerConfigFieldValue? { draft.values[key] }
+
+  public func setValue(_ value: ServerConfigFieldValue?, for key: String) {
+    guard draft.values[key] != value else { return }
+    draft.values[key] = value
+    errorMessage = nil
   }
 
   public func fields(in step: ServerPluginAccountGuide.Step) -> [ServerConfigField] {

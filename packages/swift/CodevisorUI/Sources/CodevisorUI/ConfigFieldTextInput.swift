@@ -1,3 +1,4 @@
+import CodevisorCore
 import SwiftUI
 
 struct ConfigFieldTextInput: View {
@@ -5,6 +6,7 @@ struct ConfigFieldTextInput: View {
   @Binding var text: String
   let prompt: Text?
   let isSecure: Bool
+  var fieldType = ServerConfigFieldType.string
 
   var body: some View {
     #if os(iOS)
@@ -26,6 +28,8 @@ struct ConfigFieldTextInput: View {
         .autocorrectionDisabled()
         #if os(iOS)
           .textInputAutocapitalization(.never)
+          .keyboardType(ConfigFieldKeyboard.keyboard(for: fieldType))
+          .textContentType(ConfigFieldKeyboard.contentType(for: fieldType))
         #endif
     }
   }

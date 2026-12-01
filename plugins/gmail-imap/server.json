@@ -26,7 +26,7 @@
           {
             "key": "email",
             "label": "Gmail address",
-            "type": "string",
+            "type": "email",
             "required": true,
             "placeholder": "you@gmail.com"
           },

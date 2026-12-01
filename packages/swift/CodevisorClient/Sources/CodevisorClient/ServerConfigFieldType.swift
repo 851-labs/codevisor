@@ -4,6 +4,7 @@ public enum ServerConfigFieldType: String, Codable, Sendable {
   case string
   case secret
   case url
+  case email
   case number
   case boolean
   case choice

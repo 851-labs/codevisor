@@ -26,6 +26,29 @@ struct PluginAccountGuideModelTests {
 
     #expect(setup.stepIndex == 0 && setup.furthestStepIndex == 1)
     #expect(setup.errorMessage == "That isn't a Signing Secret.")
+
+    setup.setValue(.string("nope"), for: "secret")
+    #expect(setup.errorMessage == "That isn't a Signing Secret.")
+    setup.setValue(.string("abc123"), for: "secret")
+    #expect(setup.errorMessage == nil)
+  }
+
+  @Test("Continuing opens a step's link and moves on, then connects on the last step")
+  func guidedSetupContinues() async throws {
+    let transport = SetupTransport()
+    transport.respond("GET /v1/plugins/mcp-1/accounts/acct-new/guide", with: Self.resolvedGuide)
+    let spec = try JSONDecoder().decode(ServerPluginAccountSpec.self, from: Data(Self.guidedSpec.utf8))
+    let setup = PluginAccountGuideModel(
+      spec: spec, serverId: "mcp-1", client: client(transport), accountId: "acct-new")
+    await setup.load()
+    var opened: [URL] = []
+
+    #expect(!setup.hasProgress)
+    #expect(setup.primaryAction == .openLink(title: "Open", url: URL(string: "https://g.example/new?x=1")!))
+    #expect(await setup.continueSetup { opened.append($0) } == nil)
+
+    #expect(opened == [URL(string: "https://g.example/new?x=1")!])
+    #expect(setup.stepIndex == 1 && setup.primaryAction == .connect && setup.hasProgress)
   }
 
   @Test("A guide that needs Codevisor Cloud starts with a sign-in step, then checks it off and carries on")
