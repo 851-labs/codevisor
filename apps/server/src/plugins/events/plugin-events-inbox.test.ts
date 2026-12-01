@@ -3,7 +3,7 @@ import { expect, it } from "vitest"
 import { inboxDevice, sealedInboxItem } from "../../infra/cloud-inbox-test-support.js"
 import { makeCloudInbox } from "../../infra/cloud-inbox.js"
 import { jsonRequest } from "../../test-support.js"
-import { fakeCloud, startPluginApp } from "../plugin-test-support.js"
+import { fakeCloud, startPluginApp, withoutAccountChecks } from "../plugin-test-support.js"
 import { capabilitiesWith, savePluginRow } from "./plugin-events-test-support.js"
 
 const grafanaId = "dev.codevisor/grafana"
@@ -25,7 +25,7 @@ it("hands relayed webhooks to the plugin that provisioned the inbox, ignoring ot
       : {}
   )
   const inbox = makeCloudInbox()
-  const running = await startPluginApp({ cloud, inbox })
+  const running = withoutAccountChecks(await startPluginApp({ cloud, inbox }))
   const grafana = await savePluginRow(running.services.db, "Grafana", {
     catalogId: grafanaId,
     enabled: false,
@@ -84,7 +84,7 @@ it("keeps a routed ingress out of the paste list and deletes an account's inboxe
       ? { id: "inbox-1", url: "https://in.example/i/1" }
       : {}
   )
-  const running = await startPluginApp({ cloud, inbox: makeCloudInbox() })
+  const running = withoutAccountChecks(await startPluginApp({ cloud, inbox: makeCloudInbox() }))
   const grafana = await savePluginRow(running.services.db, "Grafana", {
     catalogId: grafanaId,
     enabled: false,

@@ -15,21 +15,26 @@ export interface AccountCheckConnection {
 
 export type AccountCheckConnections = (serverId: string) => Promise<AccountCheckConnection>
 
+export interface CheckedPlugin {
+  readonly id: string
+  readonly name: string
+}
+
 export const checkPluginAccount = async (
   connect: AccountCheckConnections,
-  serverId: string,
+  plugin: CheckedPlugin,
   account: AccountContext
 ): Promise<AccountCheck | undefined> => {
-  const connection = await connect(serverId).catch(() => undefined)
-  if (connection === undefined) return undefined
-
+  const connection = await connect(plugin.id).catch((cause: unknown) => {
+    throw couldNotStart(plugin, cause)
+  })
   const reply = await connection
     .request(
       accountCheckMethod,
       {},
       { meta: accountMeta(account), timeoutMs: accountCheckTimeoutMs }
     )
-    .catch(rejectedOrUnchecked)
+    .catch((cause: unknown) => rejectedOrUnchecked(cause, plugin))
   return reply === undefined ? undefined : accountCheckOf(reply)
 }
 
@@ -39,8 +44,10 @@ const accountMeta = (account: AccountContext): Record<string, unknown> => ({
   [accountMetaKey]: account
 })
 
-const rejectedOrUnchecked = (cause: unknown): undefined => {
-  if (field(cause, "code") !== invalidParamsCode) return undefined
+const rejectedOrUnchecked = (cause: unknown, plugin: CheckedPlugin): undefined => {
+  const code = field(cause, "code")
+  if (code === methodNotFoundCode) return undefined
+  if (code !== invalidParamsCode) throw couldNotCheck(plugin, cause)
 
   const message = cause instanceof Error ? cause.message : "The plugin rejected this account"
   const key = field(field(cause, "data"), "field")
@@ -51,6 +58,16 @@ const rejectedOrUnchecked = (cause: unknown): undefined => {
 export const accountFieldInvalidCode = "accountFieldInvalid"
 
 const invalidParamsCode = -32602
+const methodNotFoundCode = -32601
+
+const couldNotStart = (plugin: CheckedPlugin, cause: unknown): HttpFailure =>
+  new HttpFailure(502, `Couldn't start ${plugin.name} to check this account: ${reasonOf(cause)}`)
+
+const couldNotCheck = (plugin: CheckedPlugin, cause: unknown): HttpFailure =>
+  new HttpFailure(502, `${plugin.name} couldn't check this account: ${reasonOf(cause)}`)
+
+const reasonOf = (cause: unknown): string =>
+  cause instanceof Error && cause.message !== "" ? cause.message : String(cause)
 
 const accountCheckOf = (reply: Record<string, unknown>): AccountCheck => ({
   ...textField(reply, "identity"),

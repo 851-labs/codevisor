@@ -6,7 +6,13 @@ import { fakeOAuthProvider, routeGoogleTo } from "./accounts/plugin-oauth-test-s
 import { savePluginRow } from "./events/plugin-events-test-support.js"
 import { makePluginCatalog } from "./plugin-catalog.js"
 import { makePluginPlatform } from "./plugin-platform.js"
-import { fakeCloud, localBaseUrl, pluginServices, type CloudReply } from "./plugin-test-support.js"
+import {
+  fakeCloud,
+  localBaseUrl,
+  pluginServices,
+  withoutAccountChecks,
+  type CloudReply
+} from "./plugin-test-support.js"
 
 const capturingInbox = () => {
   let deliver: InboxOAuthHandler | undefined
@@ -23,7 +29,9 @@ const capturingInbox = () => {
 
 const linkedPlatform = async (reply?: CloudReply, inbox?: CloudInbox) => {
   const { cloud, requests } = fakeCloud(reply)
-  const started = await pluginServices({ cloud, ...(inbox === undefined ? {} : { inbox }) })
+  const started = withoutAccountChecks(
+    await pluginServices({ cloud, ...(inbox === undefined ? {} : { inbox }) })
+  )
   const gmail = await savePluginRow(started.services.db, "Gmail", {
     catalogId: "dev.codevisor/gmail",
     enabled: false
@@ -117,7 +125,7 @@ describe("plugin platform", () => {
   })
 
   it("tells listeners about saved accounts until they unsubscribe", async () => {
-    const started = await pluginServices()
+    const started = withoutAccountChecks(await pluginServices())
     const grafana = await savePluginRow(started.services.db, "Grafana", {
       catalogId: "dev.codevisor/grafana",
       enabled: false
@@ -134,7 +142,7 @@ describe("plugin platform", () => {
   })
 
   it("lets removal listeners use an account before it goes, even when one of them fails", async () => {
-    const started = await pluginServices()
+    const started = withoutAccountChecks(await pluginServices())
     const grafana = await savePluginRow(started.services.db, "Grafana", {
       catalogId: "dev.codevisor/grafana",
       enabled: false

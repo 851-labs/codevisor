@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { type AccountCheckConnections, checkPluginAccount } from "./plugin-account-check.js"
 
-const serverId = "slack-1"
+const plugin = { id: "slack-1", name: "Slack" }
 const account = { id: "acct-1", fields: { token: "t" } }
 
 const pluginReplying = (reply: () => Promise<Record<string, unknown>>) => {
@@ -31,7 +31,7 @@ describe("plugin account checks", () => {
       extra: 1
     }))
 
-    expect(await checkPluginAccount(connect, serverId, account)).toEqual({
+    expect(await checkPluginAccount(connect, plugin, account)).toEqual({
       identity: "@dana · acme",
       label: "Acme"
     })
@@ -48,10 +48,10 @@ describe("plugin account checks", () => {
     const { connect } = pluginReplying(async () => ({ routeKeys: ["101", "", 7, "202"] }))
     const malformed = pluginReplying(async () => ({ routeKeys: "101" }))
 
-    expect(await checkPluginAccount(connect, serverId, account)).toEqual({
+    expect(await checkPluginAccount(connect, plugin, account)).toEqual({
       routeKeys: ["101", "202"]
     })
-    expect(await checkPluginAccount(malformed.connect, serverId, account)).toEqual({})
+    expect(await checkPluginAccount(malformed.connect, plugin, account)).toEqual({})
   })
 
   it("turns the plugin's rejection into a 400 with its reason", async () => {
@@ -59,7 +59,7 @@ describe("plugin account checks", () => {
       throw protocolError(-32602, "That's the bot token")
     })
 
-    await expect(checkPluginAccount(connect, serverId, account)).rejects.toMatchObject({
+    await expect(checkPluginAccount(connect, plugin, account)).rejects.toMatchObject({
       status: 400,
       message: "That's the bot token"
     })
@@ -70,7 +70,7 @@ describe("plugin account checks", () => {
       throw protocolError(-32602, "That's the bot token", { field: "userToken" })
     })
 
-    await expect(checkPluginAccount(connect, serverId, account)).rejects.toMatchObject({
+    await expect(checkPluginAccount(connect, plugin, account)).rejects.toMatchObject({
       status: 400,
       message: "That's the bot token",
       code: "accountFieldInvalid",
@@ -78,12 +78,29 @@ describe("plugin account checks", () => {
     })
   })
 
-  it("saves unchecked when the plugin has no check or can't be reached", async () => {
+  it("saves unchecked when the plugin has no check", async () => {
     const unsupported = pluginReplying(async () => {
       throw protocolError(-32601, "Method not found")
     })
 
-    expect(await checkPluginAccount(unsupported.connect, serverId, account)).toBeUndefined()
-    expect(await checkPluginAccount(offline, serverId, account)).toBeUndefined()
+    expect(await checkPluginAccount(unsupported.connect, plugin, account)).toBeUndefined()
+  })
+
+  it("refuses the account when the plugin can't start", async () => {
+    await expect(checkPluginAccount(offline, plugin, account)).rejects.toMatchObject({
+      status: 502,
+      message: "Couldn't start Slack to check this account: not connected"
+    })
+  })
+
+  it("refuses the account when the plugin fails while checking it", async () => {
+    const { connect } = pluginReplying(async () => {
+      throw protocolError(-32001, "Request timed out")
+    })
+
+    await expect(checkPluginAccount(connect, plugin, account)).rejects.toMatchObject({
+      status: 502,
+      message: "Slack couldn't check this account: Request timed out"
+    })
   })
 })

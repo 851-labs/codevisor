@@ -10,6 +10,7 @@ import {
   createChat,
   post,
   startPluginServer,
+  withoutAccountChecks,
   testEventsId,
   type PluginServer
 } from "../plugin-test-support.js"
@@ -126,7 +127,7 @@ describe("plugin setup requests", () => {
   })
 
   it("marks the card connected and tells the agent once an account is added", async () => {
-    const running = await startPluginServer()
+    const running = withoutAccountChecks(await startPluginServer())
     const chat = await createChat(running, "Chat")
     await requestSetup(running, chat, grafanaId)
 
@@ -154,7 +155,7 @@ describe("plugin setup requests", () => {
   })
 
   it("offers only the connect step for a plugin that is installed but not connected", async () => {
-    const running = await startPluginServer()
+    const running = withoutAccountChecks(await startPluginServer())
     const chat = await createChat(running, "Chat")
     const serverId = await installGrafana(running)
 
