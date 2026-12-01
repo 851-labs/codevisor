@@ -9,7 +9,12 @@ import { terminateExactDevelopmentApp } from "./dev-app.ts"
 import { type DevelopmentTarget, parseDevelopmentRunnerArguments } from "./dev-arguments.ts"
 import { bootstrapDevelopment, ensureNativeFrameworks } from "./dev-bootstrap.ts"
 import { startCloudDevDatabase } from "./dev-cloud-database.ts"
-import { prepareCloudSession, resolveCloudDevInstance, spawnCloudDev } from "./dev-cloud.ts"
+import {
+  buildCloudServer,
+  prepareCloudSession,
+  resolveCloudDevInstance,
+  spawnCloudDev
+} from "./dev-cloud.ts"
 import { prepareDevContainers } from "./dev-containers.ts"
 import {
   devEphemeralEnvironment,
@@ -95,7 +100,7 @@ export async function runDevelopmentWorker(
       run
     })
   }
-  const { cloudExtraVariables, cloudPersistPath, cloudPort, cloudUrl } =
+  const { cloudExtraVariables, cloudPersistPath, cloudPort, cloudServerPort, cloudUrl } =
     await resolveCloudDevInstance({
       environment: process.env,
       instanceHash,
@@ -123,7 +128,10 @@ export async function runDevelopmentWorker(
   const macOSProject = ["-project", "apps/macos/Codevisor.xcodeproj", "-scheme", "Codevisor"]
   const cloudDatabase = startCloudDevDatabase({ instanceHash, layout, repoRoot })
   const prepareServers = async () => {
-    await run("bun", ["run", "--cwd", "apps/server", "build"])
+    await Promise.all([
+      run("bun", ["run", "--cwd", "apps/server", "build"]),
+      buildCloudServer(repoRoot)
+    ])
     if (!includesLinux) return undefined
     const { engine, name } = await resolveContainerEngine()
     return prepareDevContainers({
@@ -170,6 +178,7 @@ export async function runDevelopmentWorker(
       cloudExtraVariables: [...cloudExtraVariables, ...devNetCloudVariables(net)],
       cloudPersistPath,
       cloudPort,
+      cloudServerPort,
       cloudUrl
     },
     listensBeyondLoopback: containerContext !== undefined || vmHost !== undefined,
@@ -376,7 +385,7 @@ export async function runDevelopmentWorker(
     }
   })
 
-  void waitForExit(cloud).then((result) => {
+  void cloud.exited.then((result) => {
     if (!stopping) {
       console.error(`cloud dev server exited unexpectedly (${describeExit(result)}).`)
     }

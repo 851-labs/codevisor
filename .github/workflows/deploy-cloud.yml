@@ -139,3 +139,46 @@ jobs:
           REALTIME_URL: https://cloud.codevisor.dev
       - name: Verify deployed instance
         run: curl --fail --silent --show-error https://cloud.codevisor.dev/health
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
+      - name: Check the Fly cloud app exists
+        id: fly
+        run: |
+          if [ -n "$FLY_API_TOKEN" ] && flyctl status --app codevisor-cloud >/dev/null 2>&1; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The codevisor-cloud Fly app isn't set up yet; the Node cloud isn't deployed."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - name: Stage the Fly cloud's secrets
+        if: steps.fly.outputs.deploy == 'true'
+        working-directory: apps/cloud
+        run: bun scripts/fly-secrets.ts codevisor-cloud
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_URL }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
+          GITHUB_CLIENT_ID: ${{ secrets.CLOUD_GITHUB_CLIENT_ID }}
+          GITHUB_CLIENT_SECRET: ${{ secrets.CLOUD_GITHUB_CLIENT_SECRET }}
+          APPLE_CLIENT_ID: ${{ secrets.APPLE_CLIENT_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_PRIVATE_KEY: ${{ secrets.APPLE_PRIVATE_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          PLUGIN_REPORT_SLACK_WEBHOOK: ${{ secrets.PLUGIN_REPORT_SLACK_WEBHOOK }}
+          MCP_GITHUB_CLIENT_ID: ${{ secrets.MCP_GITHUB_CLIENT_ID }}
+          MCP_GITHUB_CLIENT_SECRET: ${{ secrets.MCP_GITHUB_CLIENT_SECRET }}
+          MCP_SLACK_CLIENT_ID: ${{ secrets.MCP_SLACK_CLIENT_ID }}
+          MCP_SLACK_CLIENT_SECRET: ${{ secrets.MCP_SLACK_CLIENT_SECRET }}
+      - name: Deploy the Node cloud to Fly
+        if: steps.fly.outputs.deploy == 'true'
+        run: |
+          relay_map="$(node apps/relay/relay-map.mjs)"
+          flyctl deploy . --app codevisor-cloud --config apps/cloud/fly.toml \
+            --dockerfile apps/cloud/Dockerfile --remote-only --env "RELAY_MAP=$relay_map"
+          curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
+            https://codevisor-cloud.fly.dev/health
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

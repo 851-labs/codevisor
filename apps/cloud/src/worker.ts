@@ -34,7 +34,9 @@ const worker = {
     ctx: ExecutionContext
   ) => {
     const services = combinedServices(bindings, ctx)
-    ctx.waitUntil(withRequestScope(bindings, services.request, ctx, notifyPluginReports))
+    ctx.waitUntil(
+      withRequestScope(bindings, services.request, ctx, (env) => notifyPluginReports(env))
+    )
   }
 } satisfies ExportedHandler<CombinedBindings>
 

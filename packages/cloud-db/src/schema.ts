@@ -304,3 +304,13 @@ export const oauthFlow = pgTable(
   },
   (table) => [index("oauth_flow_user_expires").on(table.userId, table.expiresAt)]
 )
+
+export const authRateLimit = pgTable(
+  "auth_rate_limit",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull(),
+    windowStart: epochMilliseconds("window_start").notNull()
+  },
+  (table) => [index("auth_rate_limit_window").on(table.windowStart)]
+)

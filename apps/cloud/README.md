@@ -78,6 +78,35 @@ the same internal API between them that they use once deployed apart.
   first, then posted to `PLUGIN_REPORT_SLACK_WEBHOOK` when it is set; a cron
   trigger (every 15 min) retries any that failed.
 
+## Running on Node
+
+`src/server.ts` serves the same app on Node (`@hono/node-server`), for Fly and
+for self-hosting. `bun run build:server` bundles it to `dist/server.mjs`;
+`apps/cloud/Dockerfile` builds an image from the repo root
+(`docker build -f apps/cloud/Dockerfile .`). Configuration is environment
+variables:
+
+| Variable                               | What                                                                                                                                                                   |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLOUD_DATABASE_URL`                   | Postgres (direct, no Hyperdrive)                                                                                                                                       |
+| `PUBLIC_BASE_URL`, `INSTANCE_NAME`     | As on the Worker                                                                                                                                                       |
+| `REALTIME_URL`, `REALTIME_SIGNING_KEY` | Where realtime's internal API is, and the key cloud signs with                                                                                                         |
+| `DATABASE_POOL_MAX`                    | Connections per process (default 4)                                                                                                                                    |
+| `TRUSTED_PROXY`                        | `cloudflare` keeps `cf-connecting-ip` and the location headers only when the request came from a Cloudflare address; `none` (default) replaces them with the real peer |
+| `SCHEDULED_WORK`                       | `off` skips the 15-minute plugin-report and rate-limit cleanup loop                                                                                                    |
+| `PORT`, `HOST`                         | Listen address (default `0.0.0.0:8080`)                                                                                                                                |
+
+plus the sign-in and plugin secrets listed in `src/node/config.ts`. On Node,
+sign-in rate limits live in Postgres (`auth_rate_limit`, one atomic upsert per
+check) instead of the `AuthRateLimiter` Durable Object. The scheduled loop
+takes a Postgres advisory lock, so only one machine runs it at a time.
+
+`fly.toml` deploys it as `codevisor-cloud` in `iad`, next to PlanetScale:
+2 machines with 4 connections each. PlanetScale allows 25 connections and
+Hyperdrive holds up to 15 until the cutover removes it.
+`deploy-cloud.yml` deploys it once the Fly app exists, staging its secrets
+from the repository's Actions secrets (`scripts/fly-secrets.ts`).
+
 ## Data
 
 Accounts, sessions, api keys and everything else shared across hubs live in

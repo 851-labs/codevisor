@@ -13,7 +13,9 @@ import { terminateExactDevelopmentApp } from "./dev-app.ts"
 import {
   cloudWranglerEnvironment,
   prepareCloudSession,
-  resolveCloudDevInstance
+  resolveCloudDevInstance,
+  wranglerVariables,
+  type CloudDevStack
 } from "./dev-cloud.ts"
 import { createDevelopmentAppIcon, createDevelopmentBrowserExtensionIcons } from "./dev-icons.ts"
 import { developmentLayout } from "./dev-layout.ts"
@@ -214,8 +216,10 @@ describe("cloud dev", () => {
       cloudExtraVariables: ["--var", "SECRET:value"],
       cloudPersistPath: join(repoRoot, "tmp/.wrangler"),
       cloudPort: 47123,
+      cloudServerPort: expect.any(Number),
       cloudUrl: "http://localhost:47123"
     })
+    expect(cloud.cloudServerPort).not.toBe(cloud.cloudPort)
     expect(cloudWranglerEnvironment({ A: "1" }).WRANGLER_BUILD_CONDITIONS).toContain(
       "@codevisor/source"
     )
@@ -233,13 +237,27 @@ describe("cloud dev", () => {
     ).rejects.toThrow(/already in use/)
   })
 
+  it("gives the Node cloud the same variables wrangler gets", () => {
+    expect(
+      wranglerVariables([
+        "--var",
+        "A:1",
+        "--var",
+        'RELAY_MAP:[{"url":"https://x"}]',
+        "--ip",
+        "0.0.0.0"
+      ])
+    ).toEqual({ A: "1", RELAY_MAP: '[{"url":"https://x"}]' })
+    expect(wranglerVariables(["--var", "missing-separator", "--var"])).toEqual({})
+  })
+
   it("hands the dev login token to the app once the cloud is healthy", async () => {
     const port = await listen((request, response) => {
       response.setHeader("content-type", "application/json")
       response.end(request.url === "/dev/login" ? JSON.stringify({ token: "dev-token" }) : "{}")
     })
     const sharedEnvironment: Record<string, string | undefined> = {}
-    const cloudProcess = running(spawn("/bin/sleep", ["60"]))
+    const cloudProcess = stackOf(running(spawn("/bin/sleep", ["60"])))
 
     await prepareCloudSession({
       cloudProcess,
@@ -255,21 +273,29 @@ describe("cloud dev", () => {
     await waitForExit(exited)
     const sharedEnvironment: Record<string, string | undefined> = {}
     await prepareCloudSession({
-      cloudProcess: exited,
+      cloudProcess: stackOf(exited),
       cloudUrl: "http://127.0.0.1:1",
       sharedEnvironment
     })
 
     const port = await listen((request, response) => {
-      response.statusCode = request.url === "/health" ? 200 : 500
+      response.statusCode = request.url === "/.well-known/codevisor" ? 200 : 500
       response.end()
     })
     await prepareCloudSession({
-      cloudProcess: running(spawn("/bin/sleep", ["60"])),
+      cloudProcess: stackOf(running(spawn("/bin/sleep", ["60"]))),
       cloudUrl: `http://127.0.0.1:${port}`,
       sharedEnvironment
     })
 
     expect(sharedEnvironment.CODEVISOR_DEV_CLOUD_TOKEN).toBeUndefined()
   })
+})
+
+const stackOf = (child: ChildProcess): CloudDevStack => ({
+  exited: new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal }))),
+  running: () => child.exitCode === null && child.signalCode === null,
+  kill: (signal) => {
+    child.kill(signal)
+  }
 })

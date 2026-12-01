@@ -15,6 +15,13 @@
       "when": 1796155849822,
       "tag": "0001_retire_oauth_gmail_inboxes",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796165331724,
+      "tag": "0002_auth_rate_limit",
+      "breakpoints": true
     }
   ]
 }

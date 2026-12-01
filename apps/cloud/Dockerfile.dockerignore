@@ -1,0 +1,14 @@
+**/node_modules
+**/.git
+**/dist
+**/tmp
+**/.wrangler
+**/.dev.vars
+**/.env*
+apps/macos
+apps/ios
+apps/pixelbook
+apps/screen-sharing-bench
+packages/swift
+packages/ghostty-terminal
+.repos

@@ -1,6 +1,7 @@
 import { REALTIME_INTERNAL_PREFIX } from "@codevisor/cloud-realtime"
 import { Hono } from "hono"
 
+import { forwardUnmatchedToCloud } from "./cloud-forward.js"
 import { connectRoutes } from "./connect.js"
 import type { RealtimeBindings } from "./env.js"
 import { inboxIngress } from "./inbox-ingress.js"
@@ -29,6 +30,7 @@ app.route("/", linearPush)
 app.route("/", sentryPush)
 app.route(REALTIME_INTERNAL_PREFIX, internal)
 app.get("/health", (c) => c.json({ ok: true }))
+app.notFound(forwardUnmatchedToCloud)
 
 export const realtimeWorker = {
   fetch: (request: Request, env: RealtimeBindings, ctx?: ExecutionContext) =>
