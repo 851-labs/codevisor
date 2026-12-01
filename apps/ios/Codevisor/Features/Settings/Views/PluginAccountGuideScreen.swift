@@ -29,7 +29,7 @@ struct PluginAccountGuideScreen: View {
       .safeAreaInset(edge: .bottom) {
         PluginAccountGuidePrimaryButton(model: model, isCheckingCloud: isCheckingCloud, action: primaryAction)
       }
-      .navigationTitle(model.title)
+      .navigationTitle(stepTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { toolbar }
     }
@@ -50,8 +50,18 @@ struct PluginAccountGuideScreen: View {
     }
   }
 
+  private var stepTitle: String { model.currentStep?.title ?? model.title }
+
   @ToolbarContentBuilder
   private var toolbar: some ToolbarContent {
+    ToolbarItem(placement: .principal) {
+      Text(stepTitle)
+        .font(.headline)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .truncationMode(.tail)
+        .accessibilityAddTraits(.isHeader)
+    }
     ToolbarItem(placement: .topBarLeading) {
       if model.isFirstStep {
         Button(role: .close) { dismiss() }

@@ -19,7 +19,7 @@ enum PluginAccountGuideMetrics {
     static let titleSpacing: CGFloat = 6
     static let detailSpacing: CGFloat = 8
     static let fieldSpacing: CGFloat = 14
-    static let detailFont = Font.subheadline
+    static let detailFont = Font.body
     static let noteFont = Font.footnote
     static let errorFont = Font.footnote
     static let currentTitleFont = Font.headline

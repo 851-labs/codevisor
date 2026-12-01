@@ -9,16 +9,10 @@ struct PluginAccountGuideStepPage: View {
   let onSubmit: () -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(step.title)
-        .font(.title2.bold())
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityAddTraits(.isHeader)
-      PluginAccountGuideCurrentStep(step: step, note: note, model: model, onSubmit: onSubmit)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 24)
-    .padding(.top, 12)
-    .padding(.bottom, 16)
+    PluginAccountGuideCurrentStep(step: step, note: note, model: model, onSubmit: onSubmit)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 24)
+      .padding(.top, 8)
+      .padding(.bottom, 16)
   }
 }
