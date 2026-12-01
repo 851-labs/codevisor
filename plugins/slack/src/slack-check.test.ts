@@ -38,7 +38,7 @@ describe("account check", () => {
   it("rejects a signing secret that isn't 32 hex characters", async () => {
     const { result } = await check({ userToken, signingSecret: "not-a-secret" })
 
-    await expect(result).rejects.toThrow("That isn't a Signing Secret")
+    await expect(result).rejects.toThrow("doesn't look like a Signing Secret")
   })
 
   it("lists the scopes the installed app is missing", async () => {
@@ -51,7 +51,7 @@ describe("account check", () => {
     )
 
     await expect(result).rejects.toThrow(
-      /needs: channels:history, channels:read, .*users:read\.email\. /
+      /missing channels:history, channels:read, .*users:read\.email\./
     )
   })
 

@@ -30,23 +30,23 @@
             "label": "Signing Secret",
             "type": "secret",
             "required": true,
-            "placeholder": "Paste Signing Secret…"
+            "placeholder": "Paste signing secret…"
           },
           {
             "key": "userToken",
             "label": "User OAuth Token",
             "type": "secret",
             "required": true,
-            "placeholder": "xoxp-…"
+            "placeholder": "Paste user OAuth token…"
           }
         ],
         "guide": {
           "title": "Connect Slack",
-          "summary": "Codevisor works in Slack through a small app you create in your workspace. It takes about three minutes.",
+          "summary": "Connect Slack through a small app in your workspace. It takes about two minutes.",
           "steps": [
             {
               "title": "Create the Slack app",
-              "detail": "Slack opens with Codevisor's app filled in, including its permissions and events URL. Pick your workspace, then click Next and Create.",
+              "detail": "Create a Slack app to give your agents access to Slack.",
               "link": {
                 "title": "Create Slack App",
                 "url": "https://api.slack.com/apps?new_app=1",
@@ -100,17 +100,13 @@
               }
             },
             {
-              "title": "Copy the Signing Secret",
-              "detail": "Slack opens the new app's Basic Information page. Under App Credentials, click Show next to Signing Secret, then copy it.",
+              "title": "Signing Secret",
+              "detail": "Copy the Signing Secret from Basic Information › App Credentials.",
               "fields": ["signingSecret"]
             },
             {
-              "title": "Install the app in your workspace",
-              "detail": "Click Install App in the sidebar, then Install to Workspace, then Allow. If your workspace needs an admin to approve apps, Slack asks them first. Come back once it's approved."
-            },
-            {
-              "title": "Copy the User OAuth Token",
-              "detail": "Slack shows it on the Install App page under OAuth Tokens. It starts with xoxp-. Codevisor checks it with Slack when you connect.",
+              "title": "User OAuth Token",
+              "detail": "Copy the User OAuth Token from OAuth & Permissions › OAuth Tokens.",
               "fields": ["userToken"]
             }
           ]

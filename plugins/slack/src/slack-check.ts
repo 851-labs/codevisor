@@ -58,20 +58,20 @@ const requireUserToken = (value: unknown): string => {
 const userTokenPrefix = "xoxp-"
 
 const notAUserToken =
-  "That isn't a User OAuth Token. Copy the one under OAuth Tokens on your app's Install App page in Slack. It starts with xoxp-."
+  "That doesn't look like a User OAuth Token. In your app’s settings on api.slack.com/apps, copy it from OAuth & Permissions; it starts with xoxp-."
 
 const tokenHints: ReadonlyArray<readonly [string, string]> = [
   [
     "xoxb-",
-    "That's the Bot User OAuth Token. Copy the User OAuth Token instead. It starts with xoxp-."
+    "That's the Bot User OAuth Token. Copy the User OAuth Token instead; it starts with xoxp-."
   ],
   [
     "xapp-",
-    "That's an app-level token. Copy the User OAuth Token from the Install App page instead. It starts with xoxp-."
+    "That's an app-level token. Copy the User OAuth Token from OAuth & Permissions instead; it starts with xoxp-."
   ],
   [
     "xoxe",
-    "That's a configuration token. Copy the User OAuth Token from the Install App page instead. It starts with xoxp-."
+    "That's a configuration token. Copy the User OAuth Token from OAuth & Permissions instead; it starts with xoxp-."
   ]
 ]
 
@@ -80,7 +80,7 @@ const requireSigningSecret = (value: unknown): void => {
 
   throw invalidAccountFieldError(
     "signingSecret",
-    "That isn't a Signing Secret. On Basic Information, click Show next to Signing Secret and copy all 32 letters and numbers. Don't use the Client Secret or Verification Token."
+    "That doesn't look like a Signing Secret. In your app’s settings, open Basic Information and copy the Signing Secret under App Credentials: it's 32 letters and numbers."
   )
 }
 
@@ -96,13 +96,13 @@ const rejectedCheck = (error: unknown): never => {
 }
 
 const tokenRejected =
-  "Slack didn't accept that token. Copy the User OAuth Token again from your app's Install App page. If you removed the app from your workspace, install it again first."
+  "Slack didn't accept that token. Copy the User OAuth Token again from OAuth & Permissions in your app’s settings."
 
 const requireScopes = (granted: ReadonlyArray<string>): void => {
   const missing = requiredUserScopes.filter((scope) => !granted.includes(scope))
   if (missing.length === 0) return
 
   throw tokenError(
-    `This token is missing permissions Codevisor needs: ${missing.join(", ")}. Add them under User Token Scopes on your app's OAuth & Permissions page, reinstall the app, and paste the new token. Or start over with Create Slack App.`
+    `Your Slack app is missing ${missing.join(", ")}. Create it again with Create Slack App, or add those User Token Scopes under OAuth & Permissions and reinstall it.`
   )
 }
