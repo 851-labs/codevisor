@@ -51,6 +51,8 @@ public final class PluginAccountGuideModel: Identifiable {
     steps.indices.contains(stepIndex) ? steps[stepIndex] : nil
   }
 
+  public var firstStepIndex: Int { cloudSignInStep != nil && !needsCloudSignIn ? 1 : 0 }
+
   public var isFirstStep: Bool { stepIndex == firstStepIndex }
 
   public var isLastStep: Bool { stepIndex == steps.count - 1 }
@@ -153,8 +155,6 @@ public final class PluginAccountGuideModel: Identifiable {
       return nil
     }
   }
-
-  private var firstStepIndex: Int { cloudSignInStep != nil && !needsCloudSignIn ? 1 : 0 }
 
   private func showCloudSignIn(_ step: ServerPluginAccountGuide.Step?, or error: any Error) {
     guard let step else {
