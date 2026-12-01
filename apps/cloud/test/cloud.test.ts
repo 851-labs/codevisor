@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { SESSION_LIFETIME_SECONDS } from "../src/auth.js"
-import type { CloudBindings } from "../src/env.js"
-import worker from "../src/index.js"
+import type { CombinedBindings } from "../src/worker.js"
+import worker from "../src/worker.js"
 import { BASE, devLogin, authed, connectMachine } from "./cloud-test-support.js"
 import {
   AuthProvidersBody,
@@ -35,9 +35,9 @@ describe("discovery", () => {
   })
 })
 
-const fetchAppSiteAssociation = (overrides: Partial<CloudBindings>) =>
+const fetchAppSiteAssociation = (overrides: Partial<CombinedBindings>) =>
   worker.fetch(new Request(`${BASE}/.well-known/apple-app-site-association`), {
-    ...(env as CloudBindings),
+    ...(env as CombinedBindings),
     ...overrides
   })
 

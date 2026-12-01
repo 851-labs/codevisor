@@ -4,17 +4,27 @@ The Codevisor Cloud instance: sign in once, see all your machines, and connect
 to them from anywhere through an **end-to-end encrypted relay** — no VPN, no
 port forwarding.
 
-One Cloudflare Worker contains the whole plane:
+Codevisor Cloud is two services. This one, **cloud**, owns accounts, sign-in,
+api keys, the plugin catalog and moderation, OAuth client secrets, the pages,
+and everything else that reads or writes Postgres or calls another service's
+API. [**realtime**](../realtime/README.md) moves bytes between a user's devices
+and tracks who is online. Realtime never touches Postgres and cloud never holds
+sockets: cloud signs connect tickets and internal tokens
+(`@codevisor/cloud-realtime`), and calls realtime's internal API whenever a
+device needs to hear about something.
 
-- **Auth** — [Better Auth](https://better-auth.com) on Postgres: Apple and GitHub OAuth for
+Until the cutover both run in one Worker: `src/worker.ts` sends realtime's paths
+to `@codevisor/realtime` in-process and everything else to `src/app.ts`, with
+the same internal API between them that they use once deployed apart.
+
+- **Auth**: [Better Auth](https://better-auth.com) on Postgres: Apple and GitHub OAuth for
   apps, RFC 8628 device flow for `codevisor auth login`, long-lived revocable
-  api keys as machine credentials.
-- **`UserHub` Durable Object** — one per account. Apps and machines dial in
-  over WebSockets (hibernation: idle machines cost ~nothing); the hub tracks
-  presence and routes relay frames between peers. Placement follows the first
-  device to touch the account: every hub access passes a location hint derived
-  from the request's geolocation (`src/location-hint.ts`), so hubs spawn near
-  their users instead of wherever Cloudflare's default placement lands.
+  api keys as machine credentials. `POST /api/realtime/tickets` turns either
+  into a one-hour connect ticket for realtime; deleting a session (sign-out,
+  revoke, password reset) tells realtime to drop that app at once.
+- **Machines**: `/api/machines` and `/api/machine/*` authenticate here, then ask
+  realtime, which owns the machine list, inbox registrations, role leases and
+  credential coordination.
 - **Relay protocol** — multiplexed channels (`@codevisor/api` cloud-protocol).
   Relay traffic is binary: each WebSocket message carries one or more
   envelopes (small JSON header + raw ciphertext payload — no base64, and
@@ -29,7 +39,10 @@ One Cloudflare Worker contains the whole plane:
   `<PUBLIC_BASE_URL>/hooks`). Without `HOOKS_BASE_URL` inboxes are off:
   provisioning and deliveries answer 503.
   Each request is sealed to every subscribed device's public key and kept in
-  that device's queue in `UserHub` until it acks (7-day TTL).
+  that device's queue in realtime's `UserHub` until it acks (7-day TTL).
+  Cloud authenticates the machine and passes these routes to realtime, which
+  owns the inbox registry and serves the public URLs, so webhooks never reach
+  cloud.
 - **Plugin catalog** — `GET /v0/servers` (MCP Registry list format, optional
   `?search=`) and `GET /v0/servers/:name/versions/latest` serve the
   first-party `plugins/*/server.json` files (dev-only ones excluded) and
@@ -68,11 +81,12 @@ One Cloudflare Worker contains the whole plane:
 ## Data
 
 Accounts, sessions, api keys and everything else shared across hubs live in
-Postgres (PlanetScale in production), reached through the `HYPERDRIVE`
+Postgres (schema and migrations in [`packages/cloud-db`](../../packages/cloud-db)) (PlanetScale in production), reached through the `HYPERDRIVE`
 binding. Each request and cron run opens its own small connection pool
 (`src/request-scope.ts`) and closes it once the response and any `waitUntil`
-work are done. The schema is `src/db/schema.ts`; `bun run db:generate` writes a
-migration into `drizzle/`, and `bun run db:migrate` applies pending ones to
+work are done. The schema is `packages/cloud-db/src/schema.ts`; `bun run
+db:generate` there writes a migration into its `drizzle/`, and `bun run
+db:migrate` applies pending ones to
 `CLOUD_DATABASE_URL` in one transaction with a 5 s lock timeout.
 
 The Hyperdrive config must have query caching **disabled**: Hyperdrive does not
@@ -96,7 +110,7 @@ keep the running Worker working: add tables, nullable columns, or columns with
 defaults; backfill with `UPDATE`. Dropping, renaming, retyping, making a column
 required, or adding a constraint to an existing table is a separate, later PR
 once no deployed code depends on the old shape, and it must be listed with a
-reason in `migration-contracts.json`. `bun run cloud:migrations:check` (part of
+reason in `packages/cloud-db/migration-contracts.json`. `bun run cloud:migrations:check` (part of
 `bun run check`, the pre-push hook and CI) enforces this.
 
 ### Moving data from D1
@@ -219,13 +233,17 @@ not configure Apple's optional server-to-server account-change notifications.
 ### Continuous deployment
 
 `.github/workflows/deploy-cloud.yml` deploys continuously from `main`
-(path-filtered): a check that the database secret and Hyperdrive config exist →
-typecheck + tests → `bun run db:migrate` → Worker secrets synced
+(path-filtered): a check that the database secret, Hyperdrive config and
+`REALTIME_SIGNING_KEY` exist → typecheck + tests of cloud, realtime and their
+shared packages → `bun run db:migrate` → Worker secrets synced (including
+`REALTIME_SIGNING_KEY`; realtime derives its public keys from it)
 from the repo's Actions secrets (`PLUGIN_REPORT_SLACK_WEBHOOK`, and
 `MCP_GITHUB_CLIENT_ID` + `MCP_GITHUB_CLIENT_SECRET` for the GitHub plugin,
 `MCP_SLACK_CLIENT_ID` and optional `MCP_SLACK_CLIENT_SECRET` for Slack;
 each step skips when its secrets are empty) → `wrangler deploy` to
-`cloud.codevisor.dev` → health check. A deploy restarts each hub and drops
+`cloud.codevisor.dev` → health check → `realtime:import`, which copies
+pre-split inboxes, routing keys, iroh endpoints and Sentry installations from
+Postgres into realtime without overwriting newer realtime state. A deploy restarts each hub and drops
 its WebSockets — Durable Object sockets cannot be drained — but clients ride
 that out on their own: they reconnect with jittered backoff and resume their
 sessions inside the hub's grace window, with frames buffered meanwhile
@@ -236,4 +254,8 @@ worth its complexity.)
 Schema changes must be **additive-only** (old code briefly runs against the
 new schema during a deploy; see [Migrations ship before the Worker](#migrations-ship-before-the-worker)).
 `UserHub`'s internal SQLite migrations live in
-`src/user-hub.ts` and are append-only, applied per-hub on wake.
+`apps/realtime/src/hub-schema.ts` and are append-only, applied per-hub on wake.
+
+The signing key is an Ed25519 JWK: `bun run --cwd apps/cloud realtime:keygen`
+prints a new one. Rotate by giving the new key a new `kid`; realtime accepts
+every key listed in `REALTIME_PUBLIC_KEYS`.

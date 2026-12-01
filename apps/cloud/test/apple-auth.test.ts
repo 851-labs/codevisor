@@ -1,10 +1,10 @@
+import { CLOSE_REVOKED } from "@codevisor/realtime/src/user-hub.js"
 import { env } from "cloudflare:test"
 import { generateKeyPair, jwtVerify, SignJWT } from "jose"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { appleClientSecret } from "../src/apple-auth.js"
-import worker from "../src/index.js"
-import { CLOSE_REVOKED } from "../src/user-hub.js"
+import worker from "../src/worker.js"
 import {
   appleEnv,
   Browser,

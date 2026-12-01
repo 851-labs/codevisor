@@ -1,9 +1,11 @@
+import { connectDatabase, type CloudDatabase } from "@codevisor/cloud-db"
+import * as schema from "@codevisor/cloud-db/schema"
 import { env } from "cloudflare:test"
 import { and, eq } from "drizzle-orm"
 
-import { connectDatabase, type CloudDatabase } from "../src/db/database.js"
-import * as schema from "../src/db/schema.js"
 import type { CloudEnv } from "../src/env.js"
+import { cloudRealtimeSigner, realtimeClient } from "../src/realtime.js"
+import worker, { type CombinedBindings } from "../src/worker.js"
 
 let database: CloudDatabase | undefined
 
@@ -16,11 +18,18 @@ export const testDb = (): CloudDatabase => {
   return database
 }
 
-export const testEnv = (overrides: Partial<CloudEnv> = {}): CloudEnv => ({
-  ...env,
-  DB: testDb(),
-  ...overrides
-})
+export const testEnv = (overrides: Partial<CombinedBindings> = {}): CloudEnv => {
+  const bindings: CombinedBindings = { ...env, ...overrides }
+  const realtimeSigner = cloudRealtimeSigner(bindings)
+  const transport = async (request: Request) => worker.fetch(request, bindings)
+  return {
+    ...bindings,
+    DB: testDb(),
+    realtimeSigner,
+    realtime: realtimeClient(bindings, realtimeSigner, transport),
+    rateLimitStorage: undefined
+  }
+}
 
 export const appleAccountOwners = async (subject: string): Promise<string[]> => {
   const rows = await testDb()

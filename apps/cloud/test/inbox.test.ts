@@ -1,9 +1,9 @@
+import { INBOXES_OFF } from "@codevisor/realtime/src/inbox-config.js"
+import { inboxIngress } from "@codevisor/realtime/src/inbox-ingress.js"
 import { SELF } from "cloudflare:test"
 import { describe, expect, it } from "vitest"
 
-import { inboxIngress } from "../src/inbox-ingress.js"
 import { inboxRoutes } from "../src/inbox-routes.js"
-import { INBOXES_OFF } from "../src/inbox-store.js"
 import { BASE, devLogin, disconnect } from "./cloud-test-support.js"
 import { testEnv } from "./database-test-support.js"
 import {
@@ -273,7 +273,7 @@ describe("MCP webhook receiver discovery", () => {
 })
 
 describe("webhook inboxes without HOOKS_BASE_URL", () => {
-  const unconfigured = { ...testEnv(), HOOKS_BASE_URL: undefined }
+  const unconfigured = testEnv({ HOOKS_BASE_URL: "" })
 
   it("refuses to hand out an inbox and says why", async () => {
     const machine = await machineIdentity(await devLogin())

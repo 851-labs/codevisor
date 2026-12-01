@@ -1,7 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
 
-import worker from "../src/index.js"
+import worker from "../src/worker.js"
 import {
   appleEnv,
   Browser,

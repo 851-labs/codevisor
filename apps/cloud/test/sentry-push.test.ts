@@ -1,11 +1,11 @@
+import { SENTRY_WEBHOOKS_OFF } from "@codevisor/realtime/src/inbox-route-configs.js"
+import { MAX_ROUTE_KEYS } from "@codevisor/realtime/src/internal-inboxes.js"
+import { hmacSha256Hex, routeKeyOf } from "@codevisor/realtime/src/webhook-relay.js"
 import { env } from "cloudflare:test"
 import { beforeAll, describe, expect, it } from "vitest"
 
-import type { CloudBindings } from "../src/env.js"
-import { SENTRY_WEBHOOKS_OFF } from "../src/inbox-route-configs.js"
-import { MAX_ROUTE_KEYS } from "../src/inbox-routes.js"
-import worker from "../src/index.js"
-import { hmacSha256Hex, routeKeyOf } from "../src/webhook-relay.js"
+import type { CombinedBindings } from "../src/worker.js"
+import worker from "../src/worker.js"
 import { BASE } from "./cloud-test-support.js"
 import {
   newInboxMachine,
@@ -21,8 +21,8 @@ const secret = "sentry_client_secret_test"
 const acme = "1001"
 const globex = "2002"
 
-let sentryEnv: CloudBindings
-let offEnv: CloudBindings
+let sentryEnv: CombinedBindings
+let offEnv: CombinedBindings
 
 beforeAll(() => {
   sentryEnv = { ...env, SENTRY_WEBHOOK_SECRET: secret }
@@ -35,7 +35,7 @@ interface DeliveryOptions {
   readonly signedWith?: string
   readonly sentAt?: number
   readonly path?: string
-  readonly cloudEnv?: CloudBindings
+  readonly cloudEnv?: CombinedBindings
 }
 
 const deliver = async (resource: string, body: unknown, options: DeliveryOptions = {}) => {

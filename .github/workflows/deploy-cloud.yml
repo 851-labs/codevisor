@@ -6,9 +6,11 @@ on:
       - main
     paths:
       - "apps/cloud/**"
-      - "apps/cloud/drizzle/**"
+      - "apps/realtime/**"
       - "packages/api/**"
       - "packages/cloud-crypto/**"
+      - "packages/cloud-db/**"
+      - "packages/cloud-realtime/**"
       - "plugins/*/server.json"
       - "plugins/popular.json"
       - "apps/relay/relays.json"
@@ -31,18 +33,28 @@ jobs:
           bun-version-file: package.json
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Check the cloud database is set up
+      - name: Check the cloud database and realtime signing key are set up
         working-directory: apps/cloud
         run: bun scripts/check-deploy-config.ts
         env:
           CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_MIGRATION_URL }}
+          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
       - name: Build, typecheck, and test
-        run: bunx turbo run typecheck test --filter=@codevisor/cloud
+        run: >-
+          bunx turbo run typecheck test
+          --filter=@codevisor/cloud --filter=@codevisor/realtime
+          --filter=@codevisor/cloud-db --filter=@codevisor/cloud-realtime
       - name: Migrate the cloud database
-        working-directory: apps/cloud
+        working-directory: packages/cloud-db
         run: bun run db:migrate
         env:
           CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_MIGRATION_URL }}
+      - name: Sync the realtime signing key
+        working-directory: apps/cloud
+        run: printf '%s' "$REALTIME_SIGNING_KEY" | bunx wrangler secret put REALTIME_SIGNING_KEY
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
       - name: Sync the relay authorize token
         working-directory: apps/cloud
         run: echo "$RELAY_AUTHORIZE_TOKEN" | bunx wrangler secret put RELAY_AUTHORIZE_TOKEN
@@ -118,5 +130,12 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           WRANGLER_BUILD_CONDITIONS: "@codevisor/source,workerd,worker,browser"
+      - name: Import pre-split inboxes and relay endpoints into realtime
+        working-directory: apps/cloud
+        run: bun run realtime:import
+        env:
+          CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_MIGRATION_URL }}
+          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
+          REALTIME_URL: https://cloud.codevisor.dev
       - name: Verify deployed instance
         run: curl --fail --silent --show-error https://cloud.codevisor.dev/health

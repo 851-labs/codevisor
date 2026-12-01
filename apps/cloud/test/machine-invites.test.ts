@@ -1,9 +1,9 @@
 import type { CloudMachinePresence } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
+import { machineInvite } from "@codevisor/cloud-db/schema"
 import { SELF } from "cloudflare:test"
 import { describe, expect, it, vi } from "vitest"
 
-import { machineInvite } from "../src/db/schema.js"
 import { authed, BASE, connectMachine, devLogin } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
 import { KeyBody, MachinesBody, readJson, TokenBody } from "./json-test-support.js"

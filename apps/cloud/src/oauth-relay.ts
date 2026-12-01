@@ -1,14 +1,13 @@
 import { toBase64Url } from "@codevisor/cloud-crypto"
+import type { CloudQueries } from "@codevisor/cloud-db"
+import { oauthFlow } from "@codevisor/cloud-db/schema"
+import type { OAuthCallbackItem } from "@codevisor/cloud-realtime"
 import { and, eq, gt, lte } from "drizzle-orm"
 import { type Context, Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
 
-import type { CloudQueries } from "./db/database.js"
-import { oauthFlow } from "./db/schema.js"
 import type { CloudEnv } from "./env.js"
-import type { OAuthCallbackItem } from "./inbox-frames.js"
-import { userHub } from "./location-hint.js"
 import { requireMachine, type AuthenticatedMachine } from "./machine-auth.js"
 import { nativeScheme } from "./pages/account.js"
 import {
@@ -16,6 +15,7 @@ import {
   oauthCallbackPage,
   type OAuthPageOptions
 } from "./pages/oauth-callback.js"
+import { accountRealtime } from "./realtime.js"
 
 export const OAUTH_FLOW_TTL_MS = 15 * 60 * 1000
 export const OAUTH_CALLBACK_PATH = "/oauth/callback"
@@ -63,8 +63,8 @@ export const relayOAuthCallback = async (
   const flow = await claimFlow(c.env.DB, await flowIdOf(callback.state), Date.now())
   if (flow === undefined) return undefined
 
-  const hub = userHub(c.env, flow.userId, c.req.raw.cf)
-  const delivery = await hub.deliverOAuthCallback(flow.deviceId, callback)
+  const realtime = accountRealtime(c.env, flow.userId, c.req.raw)
+  const delivery = await realtime.deliverOAuthCallback(flow.deviceId, callback)
   return oauthCallbackPage(c, delivery, pageOptions(flow, callback))
 }
 

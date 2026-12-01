@@ -1,12 +1,13 @@
 import { defaultKeyHasher } from "@better-auth/api-key"
+import { apikey } from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
 
-import { apikey } from "./db/schema.js"
 import type { CloudEnv } from "./env.js"
 
 export interface MachineKeyOwner {
   readonly userId: string
   readonly deviceId: string
+  readonly expiresAtMs: number | undefined
 }
 
 export const verifyMachineKey = async (
@@ -19,7 +20,8 @@ export const verifyMachineKey = async (
   if (row === undefined || !isUsable(row, Date.now())) return undefined
 
   const deviceId = metadataDeviceId(row.metadata)
-  return deviceId === undefined ? undefined : { userId: row.referenceId, deviceId }
+  if (deviceId === undefined) return undefined
+  return { userId: row.referenceId, deviceId, expiresAtMs: row.expiresAt?.getTime() }
 }
 
 export const metadataDeviceId = (raw: string | null): string | undefined => {

@@ -1,7 +1,6 @@
+import { ResumeSessions } from "@codevisor/realtime/src/resume-sessions.js"
 import { env, runInDurableObject } from "cloudflare:test"
 import { expect, it } from "vitest"
-
-import { ResumeSessions } from "../src/resume-sessions.js"
 
 const graceMs = 60_000
 

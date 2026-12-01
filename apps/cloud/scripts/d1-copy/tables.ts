@@ -1,7 +1,6 @@
+import * as schema from "@codevisor/cloud-db/schema"
 import { is } from "drizzle-orm"
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core"
-
-import * as schema from "../../src/db/schema.ts"
 
 export type Row = Readonly<Record<string, unknown>>
 

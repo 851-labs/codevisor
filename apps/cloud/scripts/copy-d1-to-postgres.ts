@@ -1,13 +1,13 @@
 import { readFile } from "node:fs/promises"
 import { DatabaseSync } from "node:sqlite"
 
+import { postgresClientConfig } from "@codevisor/cloud-db"
+import { migrateDatabase } from "@codevisor/cloud-db/migrate"
 import { Client } from "pg"
 
 import { copySnapshot, isIdentical, verifyCopy, type TableReport } from "./d1-copy/copy.ts"
 import { applyReconcile, hasConflicts, planReconcile, type TablePlan } from "./d1-copy/reconcile.ts"
 import type { Row, Snapshot } from "./d1-copy/tables.ts"
-import { migrateDatabase } from "./migrate-database.ts"
-import { postgresClientConfig } from "./postgres-connection.ts"
 
 const usage = `Usage (target: CLOUD_DATABASE_URL, a direct connection to the database):
   node scripts/copy-d1-to-postgres.ts copy <d1-export.sql>

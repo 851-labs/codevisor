@@ -10,11 +10,11 @@ import {
   generateDeviceKeyPair,
   openJson
 } from "@codevisor/cloud-crypto"
+import type { InboxItemFrame } from "@codevisor/realtime/src/inbox-frames.js"
 import { runInDurableObject, SELF } from "cloudflare:test"
 import { expect } from "vitest"
 import { z } from "zod"
 
-import type { InboxItemFrame } from "../src/inbox-frames.js"
 import { authed, BASE, connectSocket, hubStub, SocketReader } from "./cloud-test-support.js"
 import { KeyBody, readJson, TokenBody } from "./json-test-support.js"
 

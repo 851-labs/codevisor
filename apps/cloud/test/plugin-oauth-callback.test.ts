@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test"
 import { describe, expect, it } from "vitest"
 
-import worker from "../src/index.js"
+import worker from "../src/worker.js"
 import { BASE } from "./cloud-test-support.js"
 
 const flowId = "Qm9nT3V0RmxvdzAxMjM0NTY3ODlhYmNk"

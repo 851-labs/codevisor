@@ -202,7 +202,10 @@ describe("hub roles", () => {
     await holderSeenBy(owner)
     await (
       await hubStub(token)
-    ).recordMachineOrigin(sandboxId, { deviceId: owner.deviceId, name: "Desktop" }, "e2b")
+    ).recordMachineOrigin(sandboxId, {
+      addedBy: { deviceId: owner.deviceId, name: "Desktop" },
+      ephemeralProvider: "e2b"
+    })
 
     const sandbox = await join(token, "Sandbox", "always-on", sandboxId)
     await holderSeenBy(sandbox)

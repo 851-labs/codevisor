@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-const cloudRoot = fileURLToPath(new URL("../apps/cloud/", import.meta.url))
+const cloudRoot = fileURLToPath(new URL("../packages/cloud-db/", import.meta.url))
 const migrationsRoot = join(cloudRoot, "drizzle")
 const contractsFile = join(cloudRoot, "migration-contracts.json")
 
@@ -124,7 +124,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const problem of problems) console.error(problem)
   if (problems.length > 0) {
     console.error(
-      "\nCloud migrations run before the new Worker deploys, so each one must keep the running Worker working.\nShip a breaking step in its own PR after no deployed code uses what it changes, and list it in apps/cloud/migration-contracts.json with a reason."
+      "\nCloud migrations run before the new cloud deploys, so each one must keep the running cloud working.\nShip a breaking step in its own PR after no deployed code uses what it changes, and list it in packages/cloud-db/migration-contracts.json with a reason."
     )
     process.exit(1)
   }

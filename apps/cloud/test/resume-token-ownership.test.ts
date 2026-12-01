@@ -1,7 +1,6 @@
+import { ResumeSessions } from "@codevisor/realtime/src/resume-sessions.js"
 import { env, runInDurableObject } from "cloudflare:test"
 import { expect, it, vi } from "vitest"
-
-import { ResumeSessions } from "../src/resume-sessions.js"
 
 it("one resume token can adopt its identity only once during concurrent rotation", async () => {
   const stub = env.USER_HUB.get(env.USER_HUB.idFromName("resume-token-ownership"))

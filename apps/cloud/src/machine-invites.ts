@@ -1,13 +1,13 @@
 import { toBase64Url } from "@codevisor/cloud-crypto"
+import { apikey, machineInvite } from "@codevisor/cloud-db/schema"
 import { and, eq, gt, isNull, lte } from "drizzle-orm"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 
 import { createAuth } from "./auth.js"
-import { apikey, machineInvite } from "./db/schema.js"
 import type { CloudEnv } from "./env.js"
-import { userHub } from "./location-hint.js"
 import { metadataDeviceId, verifyMachineKey } from "./machine-keys.js"
+import { accountRealtime } from "./realtime.js"
 import { sha256Hex } from "./tokens.js"
 
 export const machineInviteRoutes = new Hono<{ Bindings: CloudEnv }>()
@@ -27,7 +27,7 @@ machineInviteRoutes.post("/api/machine/invites", async (c) => {
   const machine = await verifyMachineKey(c.env, c.req.header("x-api-key"))
   if (machine === undefined) return c.json({ error: "invalid machine credential" }, 401)
   const now = Date.now()
-  const machines = await userHub(c.env, machine.userId, c.req.raw.cf).listMachines()
+  const machines = await accountRealtime(c.env, machine.userId, c.req.raw).listMachines()
   const inviterName =
     machines.find((entry) => entry.deviceId === machine.deviceId)?.name ?? "another machine"
   const ephemeralProvider = ephemeralProviderOf(await c.req.json<unknown>().catch(() => ({})))
@@ -97,11 +97,10 @@ machineInviteRoutes.post(
         metadata: { deviceId: body.deviceId, publicKey: body.publicKey }
       }
     })
-    await userHub(c.env, invite.userId, c.req.raw.cf).recordMachineOrigin(
-      body.deviceId,
-      { deviceId: invite.createdByDeviceId, name: invite.createdByName },
-      invite.ephemeralProvider
-    )
+    await accountRealtime(c.env, invite.userId, c.req.raw).recordMachineOrigin(body.deviceId, {
+      addedBy: { deviceId: invite.createdByDeviceId, name: invite.createdByName },
+      ephemeralProvider: invite.ephemeralProvider
+    })
     c.header("Cache-Control", "no-store")
     return c.json({ key: created.key })
   }

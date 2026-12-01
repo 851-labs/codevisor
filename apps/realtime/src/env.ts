@@ -1,0 +1,25 @@
+import type { RealtimeDirectory } from "./directory.js"
+import type { UserHub } from "./user-hub.js"
+
+export interface CloudFetcher {
+  readonly fetch: (request: Request) => Promise<Response>
+}
+
+export interface RealtimeBindings {
+  readonly USER_HUB: DurableObjectNamespace<UserHub>
+  readonly REALTIME_DIRECTORY: DurableObjectNamespace<RealtimeDirectory>
+  readonly CLOUD?: CloudFetcher
+  readonly CLOUD_URL?: string
+  readonly REALTIME_PUBLIC_KEYS?: string
+  readonly DEV_AUTH?: string
+  readonly HOOKS_BASE_URL?: string
+  readonly RELAY_MAP?: string
+  readonly RELAY_AUTHORIZE_TOKEN?: string
+  readonly RESUME_GRACE_MS?: string
+  readonly OAUTH_RESULT_WAIT_MS?: string
+  readonly LINEAR_WEBHOOK_SECRET?: string
+  readonly SENTRY_WEBHOOK_SECRET?: string
+}
+
+export const isDevAuthEnabled = (env: Pick<RealtimeBindings, "DEV_AUTH">): boolean =>
+  env.DEV_AUTH === "1"

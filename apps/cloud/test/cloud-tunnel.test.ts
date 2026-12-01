@@ -1,11 +1,8 @@
 import { encodeCloudFrame } from "@codevisor/api"
 import { SELF } from "cloudflare:test"
-import { describe, expect, it, onTestFinished, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
-import { relayMap } from "../src/hub-tunnel.js"
-import { registerTunnelEndpoint } from "../src/relay-routes.js"
 import { authed, BASE, connectApp, connectMachine, devLogin } from "./cloud-test-support.js"
-import { testDb, testEnv } from "./database-test-support.js"
 
 const endpointId = (fill: string): string => fill.repeat(64)
 const alpha = { releaseChannel: "alpha" as const }
@@ -132,41 +129,5 @@ describe("tunnel control plane", () => {
     })
     expect(removed.status).toBe(200)
     expect(await (await authorize(endpointId("f"))).text()).toBe("false")
-  })
-
-  it("ignores malformed relay map entries", () => {
-    expect(relayMap({})).toEqual([])
-    expect(relayMap({ RELAY_MAP: "not json" })).toEqual([])
-    expect(relayMap({ RELAY_MAP: '{"url":"https://x"}' })).toEqual([])
-    expect(
-      relayMap({
-        RELAY_MAP: JSON.stringify([
-          { url: "http://insecure.example" },
-          null,
-          { url: "https://ok.example" }
-        ])
-      })
-    ).toEqual([{ url: "https://ok.example" }])
-  })
-
-  it("registers relay access on a best-effort basis", async () => {
-    const registration = {
-      endpointId: endpointId("c"),
-      userId: "user",
-      deviceId: "device",
-      kind: "machine"
-    }
-    const unavailable = new Proxy(testDb(), {
-      get: () => {
-        throw new Error("database unavailable")
-      }
-    })
-    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    onTestFinished(() => logged.mockRestore())
-    await registerTunnelEndpoint(testEnv({ DB: unavailable }), registration)
-    expect(logged).toHaveBeenCalledWith(
-      "tunnel endpoint registration failed",
-      new Error("database unavailable")
-    )
   })
 })

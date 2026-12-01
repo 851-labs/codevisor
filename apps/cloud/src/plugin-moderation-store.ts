@@ -1,14 +1,12 @@
-import { and, count, eq, gt } from "drizzle-orm"
-
-import type { CloudQueries } from "./db/database.js"
-import { lockUser } from "./db/locks.js"
+import { lockUser, type CloudQueries } from "@codevisor/cloud-db"
 import {
   pluginAgeRatings as ageRatings,
   pluginBlocks as blocks,
   pluginConsents as consents,
   pluginPublisherBlocks as publisherBlocks,
   pluginReports as reports
-} from "./db/schema.js"
+} from "@codevisor/cloud-db/schema"
+import { and, count, eq, gt } from "drizzle-orm"
 
 export interface PluginAgeRating {
   readonly pluginId: string

@@ -1,10 +1,10 @@
+import { LINEAR_WEBHOOKS_OFF } from "@codevisor/realtime/src/inbox-route-configs.js"
+import { linearRouteKey, linearSignature } from "@codevisor/realtime/src/linear-push.js"
 import { env, SELF } from "cloudflare:test"
 import { beforeAll, describe, expect, it } from "vitest"
 
-import type { CloudBindings } from "../src/env.js"
-import { LINEAR_WEBHOOKS_OFF } from "../src/inbox-route-configs.js"
-import worker from "../src/index.js"
-import { linearRouteKey, linearSignature } from "../src/linear-push.js"
+import type { CombinedBindings } from "../src/worker.js"
+import worker from "../src/worker.js"
 import { BASE } from "./cloud-test-support.js"
 import {
   newInboxMachine,
@@ -19,8 +19,8 @@ import {
 const secret = "lin_wh_test_secret"
 const organizationId = "8f2c5a1e-0d7b-4c3a-9e61-2b4d7f9a0c11"
 
-let linearEnv: CloudBindings
-let offEnv: CloudBindings
+let linearEnv: CombinedBindings
+let offEnv: CombinedBindings
 
 beforeAll(() => {
   linearEnv = { ...env, LINEAR_WEBHOOK_SECRET: secret }

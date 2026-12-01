@@ -3,14 +3,14 @@ import { exportJWK, exportPKCS8, generateKeyPair, jwtVerify, SignJWT, type JWTPa
 import { afterEach, beforeAll, beforeEach, expect, vi } from "vitest"
 import { z } from "zod"
 
-import type { CloudBindings } from "../src/env.js"
-import worker from "../src/index.js"
+import type { CombinedBindings } from "../src/worker.js"
+import worker from "../src/worker.js"
 import { BASE } from "./cloud-test-support.js"
 import { readJson } from "./json-test-support.js"
 
 export const issuer = "https://appleid.apple.com"
 export const clientId = "com.example.codevisor.cloud"
-export let appleEnv: CloudBindings
+export let appleEnv: CombinedBindings
 export let signingKey: CryptoKey
 export let clientPublicKey: CryptoKey
 let jwks: { keys: Record<string, unknown>[] }

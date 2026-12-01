@@ -3,6 +3,7 @@ import { availableParallelism } from "node:os"
 import path from "node:path"
 
 import { cloudflareTest } from "@cloudflare/vitest-plugin"
+import { DEV_REALTIME_SIGNING_KEY } from "@codevisor/cloud-realtime"
 import { defineConfig } from "vitest/config"
 
 const pgRequire = createRequire(createRequire(import.meta.url).resolve("pg"))
@@ -23,7 +24,8 @@ export default defineConfig({
           INSTANCE_NAME: "Codevisor Cloud (test)",
           RELAY_MAP: JSON.stringify([{ url: "https://relay-test.codevisor.dev", quicPort: 7842 }]),
           RELAY_AUTHORIZE_TOKEN: "relay-secret, relay-next",
-          OAUTH_RESULT_WAIT_MS: "1500"
+          OAUTH_RESULT_WAIT_MS: "1500",
+          REALTIME_SIGNING_KEY: DEV_REALTIME_SIGNING_KEY
         }
       }
     })

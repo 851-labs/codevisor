@@ -1,3 +1,4 @@
+import { account, user } from "@codevisor/cloud-db/schema"
 import type { AppleOptions } from "better-auth/social-providers"
 import { and, eq } from "drizzle-orm"
 import {
@@ -10,7 +11,6 @@ import {
 } from "jose"
 import { z } from "zod"
 
-import { account, user } from "./db/schema.js"
 import type { CloudBindings, CloudEnv } from "./env.js"
 
 const issuer = "https://appleid.apple.com"

@@ -1,7 +1,7 @@
+import { OAUTH_ITEM_TTL_MS, type OAuthDelivery } from "@codevisor/cloud-realtime"
 import type { Context } from "hono"
 
 import type { CloudEnv } from "../env.js"
-import { OAUTH_ITEM_TTL_MS, type OAuthDelivery } from "../hub-inbox.js"
 import { heading, page } from "./pages.js"
 
 type Ctx = Context<{ Bindings: CloudEnv }>

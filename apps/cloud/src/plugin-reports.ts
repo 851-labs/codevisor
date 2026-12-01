@@ -1,7 +1,7 @@
+import type { CloudQueries } from "@codevisor/cloud-db"
+import { pluginReports } from "@codevisor/cloud-db/schema"
 import { eq, isNull } from "drizzle-orm"
 
-import type { CloudQueries } from "./db/database.js"
-import { pluginReports } from "./db/schema.js"
 import type { CloudEnv } from "./env.js"
 import { pluginPageUrl, pluginPublisher } from "./plugin-ids.js"
 import type { PluginReport } from "./plugin-moderation-store.js"

@@ -83,7 +83,7 @@
       }
     },
     {
-      "files": ["apps/cloud/**"],
+      "files": ["apps/cloud/**", "apps/realtime/**"],
       "rules": {
         "codevisor/isolated-module-mocks": "off",
         "codevisor/no-import-time-test-hooks": "off"

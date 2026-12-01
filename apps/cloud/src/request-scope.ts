@@ -1,20 +1,45 @@
-import { connectDatabase } from "./db/database.js"
-import type { CloudBindings, CloudEnv } from "./env.js"
+import { connectDatabase } from "@codevisor/cloud-db"
+import type { RealtimeTransport } from "@codevisor/cloud-realtime"
+
+import type { CloudBindings, CloudEnv, RateLimitStorage } from "./env.js"
+import { cloudRealtimeSigner, realtimeClient } from "./realtime.js"
+
+export interface RequestServices {
+  readonly connectionString: string
+  readonly realtime: RealtimeTransport
+  readonly rateLimitStorage: RateLimitStorage | undefined
+}
 
 export const withRequestScope = async <T>(
   bindings: CloudBindings,
+  services: RequestServices,
   ctx: ExecutionContext | undefined,
   handle: (env: CloudEnv, ctx: ExecutionContext | undefined) => Promise<T>
 ): Promise<T> => {
-  const database = connectDatabase(bindings.HYPERDRIVE.connectionString)
+  const database = connectDatabase(services.connectionString)
   const background = backgroundTasks()
-  const env: CloudEnv = { ...bindings, DB: database.db }
+  const env = cloudEnv(bindings, services, database.db)
   try {
     return await handle(env, trackedContext(ctx, background.add))
   } finally {
     const closed = background.settled().then(database.close)
     if (ctx === undefined) await closed
     else ctx.waitUntil(closed)
+  }
+}
+
+const cloudEnv = (
+  bindings: CloudBindings,
+  services: RequestServices,
+  db: CloudEnv["DB"]
+): CloudEnv => {
+  const realtimeSigner = cloudRealtimeSigner(bindings)
+  return {
+    ...bindings,
+    DB: db,
+    realtimeSigner,
+    realtime: realtimeClient(bindings, realtimeSigner, services.realtime),
+    rateLimitStorage: services.rateLimitStorage
   }
 }
 
