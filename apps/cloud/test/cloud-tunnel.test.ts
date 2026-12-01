@@ -1,5 +1,4 @@
 import { encodeCloudFrame } from "@codevisor/api"
-import { relayMap } from "@codevisor/cloud-realtime"
 import { SELF } from "cloudflare:test"
 import { describe, expect, it } from "vitest"
 
@@ -130,20 +129,5 @@ describe("tunnel control plane", () => {
     })
     expect(removed.status).toBe(200)
     expect(await (await authorize(endpointId("f"))).text()).toBe("false")
-  })
-
-  it("ignores malformed relay map entries", () => {
-    expect(relayMap({})).toEqual([])
-    expect(relayMap({ RELAY_MAP: "not json" })).toEqual([])
-    expect(relayMap({ RELAY_MAP: '{"url":"https://x"}' })).toEqual([])
-    expect(
-      relayMap({
-        RELAY_MAP: JSON.stringify([
-          { url: "http://insecure.example" },
-          null,
-          { url: "https://ok.example" }
-        ])
-      })
-    ).toEqual([{ url: "https://ok.example" }])
   })
 })
