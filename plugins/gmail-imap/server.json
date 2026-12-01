@@ -45,6 +45,7 @@
             {
               "title": "Turn on 2-Step Verification",
               "detail": "App passwords need 2-Step Verification on your Google account. Open it to turn it on, or to check that it's already on.",
+              "hint": "2-Step Verification is required for the Gmail plugin to work.",
               "link": {
                 "title": "Open 2-Step Verification",
                 "url": "https://myaccount.google.com/signinoptions/twosv"
@@ -53,6 +54,7 @@
             {
               "title": "Create an app password",
               "detail": "Name it Codevisor, then copy the 16-letter password Google shows. If Google says app passwords aren't available, your Google Workspace admin has turned them off.",
+              "hint": "Name it Codevisor, then copy the 16-letter password Google shows.",
               "link": {
                 "title": "Create App Password",
                 "url": "https://myaccount.google.com/apppasswords"
@@ -66,6 +68,7 @@
             {
               "title": "App password",
               "detail": "Paste the app password. Codevisor checks it with Gmail when you save.",
+              "hint": "Use an app password, not your Google account password.",
               "fields": ["appPassword"]
             }
           ]

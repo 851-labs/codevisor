@@ -46,6 +46,7 @@
             {
               "title": "Create the Slack app",
               "detail": "Create a Slack app to give your agents access to Slack.",
+              "hint": "Slack opens with the app's settings filled in.",
               "link": {
                 "title": "Create Slack App",
                 "url": "https://api.slack.com/apps?new_app=1",
@@ -101,11 +102,13 @@
             {
               "title": "Signing Secret",
               "detail": "Copy the Signing Secret from Basic Information › App Credentials.",
+              "hint": "Copy the Signing Secret from Basic Information › App Credentials.",
               "fields": ["signingSecret"]
             },
             {
               "title": "User OAuth Token",
               "detail": "Copy the User OAuth Token from OAuth & Permissions › OAuth Tokens.",
+              "hint": "Copy the User OAuth Token from OAuth & Permissions › OAuth Tokens.",
               "fields": ["userToken"]
             }
           ]
