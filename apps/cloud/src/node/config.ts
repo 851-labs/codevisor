@@ -1,4 +1,5 @@
 import type { CloudBindings } from "../env.js"
+import { CLOUD_SECRET_NAMES } from "../ops/secret-names.js"
 import type { TrustedProxy } from "./edge-headers.js"
 
 export interface NodeServerConfig {
@@ -29,25 +30,10 @@ const defaultPoolMax = 4
 const defaultPort = 8080
 
 const bindingNames = [
-  "BETTER_AUTH_SECRET",
-  "GITHUB_CLIENT_ID",
-  "GITHUB_CLIENT_SECRET",
-  "MCP_GITHUB_CLIENT_ID",
-  "MCP_GITHUB_CLIENT_SECRET",
-  "MCP_SLACK_CLIENT_ID",
-  "MCP_SLACK_CLIENT_SECRET",
-  "MANAGED_OAUTH_CLOUD_CALLBACK",
-  "APPLE_CLIENT_ID",
+  ...CLOUD_SECRET_NAMES,
   "APPLE_NATIVE_CLIENT_ID",
-  "APPLE_TEAM_ID",
-  "APPLE_KEY_ID",
-  "APPLE_PRIVATE_KEY",
-  "RESEND_API_KEY",
-  "AUTH_EMAIL_FROM",
-  "PLUGIN_REPORT_SLACK_WEBHOOK",
   "DEV_AUTH",
   "RELAY_MAP",
-  "REALTIME_SIGNING_KEY",
   "REALTIME_URL"
 ] as const
 
