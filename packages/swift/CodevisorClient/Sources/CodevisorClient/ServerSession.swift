@@ -459,6 +459,7 @@ public struct ServerSessionOpenResponse: Decodable, Sendable {
   public var session: ServerSession
   public var transcript: ServerTranscriptPage
   public var runtime: ServerSessionRuntimeMetadata?
+  public var conversation: ServerBotConversationPage?
 }
 
 public struct ServerTranscriptEntry: Decodable, Equatable, Sendable {

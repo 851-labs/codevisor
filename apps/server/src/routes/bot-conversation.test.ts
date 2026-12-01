@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { BotConversationPage, decode, SessionSummary } from "@codevisor/api"
+import { BotConversationPage, decode, OpenSessionResponse, SessionSummary } from "@codevisor/api"
 import { Effect } from "effect"
 import { describe, expect, it, vi } from "vitest"
 
@@ -21,6 +21,26 @@ const prompt = (running: Running, sessionId: string, text: string, messageId?: s
     body: JSON.stringify({ text, ...(messageId === undefined ? {} : { messageId }) }),
     method: "POST"
   })
+
+const open = async (running: Running, sessionId: string) =>
+  decode(OpenSessionResponse)(
+    (
+      await jsonRequest(running.server, `/v1/sessions/${sessionId}/open`, {
+        body: JSON.stringify({ session: { harnessId: "codex", projectId: "api-project" } }),
+        method: "POST"
+      })
+    ).body
+  )
+
+const createChat = async (running: Running) =>
+  decode(SessionSummary)(
+    (
+      await jsonRequest(running.server, "/v1/sessions", {
+        body: JSON.stringify({ projectId: "api-project", harnessId: "codex", title: "Fix login" }),
+        method: "POST"
+      })
+    ).body
+  ).id
 
 const readsSteersAtNextStep = ({ agents }: Running): ReadonlyArray<string> => {
   const interrupted: Array<string> = []
@@ -61,6 +81,20 @@ describe("bot conversations", () => {
         (event) => event.kind === "bot.message"
       )
     ).toHaveLength(1)
+  })
+
+  it("hands a bot's newest messages to whoever opens its chat, and none for an ordinary chat", async () => {
+    const { running, bot } = await startBot()
+    await prompt(running, bot.sessionId, "hello", "client-1")
+    await waitFor(() => endedTurns(running, bot.sessionId) === 1)
+    const chatId = await createChat(running)
+
+    const botChat = await open(running, bot.sessionId)
+    const ordinaryChat = await open(running, chatId)
+
+    expect(botChat.conversation?.messages.map((message) => message.id)).toEqual(["client-1"])
+    expect(botChat.conversation?.hasMore).toBe(false)
+    expect(ordinaryChat.conversation).toBeUndefined()
   })
 
   it("takes a retried send once when the first attempt already landed", async () => {

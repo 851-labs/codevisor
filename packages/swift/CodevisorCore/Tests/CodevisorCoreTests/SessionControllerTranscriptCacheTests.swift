@@ -88,17 +88,68 @@ struct SessionControllerTranscriptCacheTests {
     #expect(model.conversation.isEmpty)
   }
 
+  @Test("A bot chat shows its saved messages before the open returns, then adds the server's")
+  func savedBotMessagesShowUntilTheServerAnswers() async throws {
+    let fixture = try Fixture(savedBotTexts: ["saved"], freshBotTexts: ["saved", "fresh"])
+    defer { fixture.tearDown() }
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    fixture.client.openSessionGate = gate
+    defer { release.finish() }
+
+    let connect = Task { try await fixture.controller.connect(harnessId: "codex") }
+    await awaitObserved { fixture.controller.model != nil }
+    #expect(fixture.botTexts() == ["saved"])
+    #expect(!fixture.controller.isAwaitingInitialHistory)
+
+    release.finish()
+    _ = try await connect.value
+    #expect(fixture.botTexts() == ["saved", "fresh"])
+  }
+
+  @Test("A bot chat with no saved messages keeps loading until the server's arrive, and saves them for next time")
+  func botChatLoadsUntilItsMessagesArrive() async throws {
+    let fixture = try Fixture(savedBotTexts: [], freshBotTexts: ["fresh"])
+    defer { fixture.tearDown() }
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    fixture.client.openSessionGate = gate
+    defer { release.finish() }
+
+    let connect = Task { try await fixture.controller.connect(harnessId: "codex") }
+    await awaitObserved { fixture.controller.model != nil }
+    #expect(fixture.botTexts().isEmpty)
+    #expect(fixture.controller.isAwaitingInitialHistory)
+
+    release.finish()
+    _ = try await connect.value
+    #expect(fixture.botTexts() == ["fresh"])
+    #expect(!fixture.controller.isAwaitingInitialHistory)
+    #expect(await fixture.savedBotTexts() == ["fresh"])
+  }
+
+  @Test("A server that opens a bot chat without its messages is asked for them before the chat counts as loaded")
+  func botMessagesAreFetchedWhenTheOpenOmitsThem() async throws {
+    let fixture = try Fixture(savedBotTexts: [], freshBotTexts: nil)
+    defer { fixture.tearDown() }
+    fixture.client.botConversationPage = Fixture.botPage(["fetched"], sessionId: fixture.sessionId)
+
+    _ = try await fixture.controller.connect(harnessId: "codex")
+
+    #expect(fixture.botTexts() == ["fetched"])
+    #expect(!fixture.controller.isAwaitingInitialHistory)
+  }
+
   @MainActor
   private final class Fixture {
     let sessionId = UUID()
     let client: FakeSessionServerClient
     let controller: SessionController
     let cacheFixture: ClientCacheFixture
+    let cache: ClientCache
 
     init() throws {
       let project = Project.fromFolder(URL(fileURLWithPath: "/fixture/project"), serverId: "local")
       cacheFixture = try ClientCacheFixture()
-      let cache = try cacheFixture.makeCache()
+      cache = try cacheFixture.makeCache()
       let saved = Self.openResponse(sessionId: sessionId, project: project, text: "saved")
       cache.recordOpenedTranscript(saved, chat: CachedChatKey(machineId: "local", chatId: sessionId))
       client = FakeSessionServerClient(sessionId: sessionId)
@@ -111,6 +162,34 @@ struct SessionControllerTranscriptCacheTests {
         ChatSession(
           id: sessionId, projectId: project.id, serverId: "local", harnessId: "codex", agentSessionId: "agent-1",
           title: "Seen before", createdAt: Date(timeIntervalSince1970: 1)))
+    }
+
+    convenience init(savedBotTexts: [String], freshBotTexts: [String]?) throws {
+      try self.init()
+      if !savedBotTexts.isEmpty {
+        cache.recordBotConversation(.newest(Self.botPage(savedBotTexts, sessionId: sessionId)), chat: chat)
+      }
+      client.openSessionResponse?.conversation = freshBotTexts.map { Self.botPage($0, sessionId: sessionId) }
+      controller.presentBotConversation(true)
+    }
+
+    var chat: CachedChatKey { CachedChatKey(machineId: "local", chatId: sessionId) }
+
+    func botTexts() -> [String] {
+      (controller.model?.transcriptBotConversation?.messages ?? []).map(\.text)
+    }
+
+    func savedBotTexts() async -> [String] {
+      (await cache.botConversation(of: chat)?.messages ?? []).map(\.text)
+    }
+
+    static func botPage(_ texts: [String], sessionId: UUID) -> ServerBotConversationPage {
+      let messages = texts.enumerated().map { index, text in
+        ServerBotMessage(
+          id: "bot-\(text)", sessionId: sessionId.uuidString.lowercased(), sequence: index + 1, sender: .bot,
+          text: text, createdAt: "2026-09-08T17:45:00.000Z")
+      }
+      return ServerBotConversationPage(messages: messages, hasMore: false, working: false)
     }
 
     func userTexts() -> [String] {

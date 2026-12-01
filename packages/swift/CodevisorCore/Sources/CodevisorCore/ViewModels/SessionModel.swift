@@ -87,6 +87,11 @@ public final class SessionModel {
   var sendingNoticeDelay: Duration = .seconds(1)
   var sendGiveUpDelay: Duration = UnreachableSend.limit
   public internal(set) var hasOlderBotMessages = false
+  var hasLoadedBotConversation = false
+  var isLoadingBotConversation = false {
+    didSet { if isLoadingBotConversation != oldValue { transcriptProjectionRevision &+= 1 } }
+  }
+  @ObservationIgnored var onBotConversationUpdate: ((BotConversationUpdate) -> Void)?
   public internal(set) var isLoadingOlderBotMessages = false
   public internal(set) var modelFallback: SessionModelFallback?
   public internal(set) var isTakingLongerThanExpected = false

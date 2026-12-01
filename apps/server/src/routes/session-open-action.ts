@@ -11,6 +11,7 @@ import type {
   RouteState
 } from "../server-context.js"
 import { withAutoResume } from "./auto-resume-routes.js"
+import { newestBotConversationPage } from "./bot-conversation.js"
 import { applySessionUpdate, createSessionIfMissing, findSession } from "./session-workspace.js"
 import { withUpdateGate } from "./update-gate.js"
 
@@ -54,7 +55,8 @@ export const openSessionAction = async (
     openSessionId
   )
   const runtime = await run(services.db.getSessionRuntimeState(openSessionId))
-  writeJson(response, 200, { session, transcript, runtime })
+  const conversation = await newestBotConversationPage(services, routeState, openSessionId)
+  writeJson(response, 200, { session, transcript, runtime, conversation })
   return true
 }
 

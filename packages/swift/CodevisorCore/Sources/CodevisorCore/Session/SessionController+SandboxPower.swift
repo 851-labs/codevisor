@@ -16,7 +16,12 @@ extension SessionController {
   }
 
   public var isAwaitingInitialHistory: Bool {
-    isLoadingInitialHistory && transcriptSandboxPower == nil
+    (isLoadingInitialHistory || isAwaitingBotConversation) && transcriptSandboxPower == nil
+  }
+
+  private var isAwaitingBotConversation: Bool {
+    guard presentsBotConversation, let model else { return false }
+    return model.isLoadingBotConversation && model.botLog.isEmpty
   }
 
   public func wakeSandbox() async {

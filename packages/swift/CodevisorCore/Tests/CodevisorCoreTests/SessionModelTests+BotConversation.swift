@@ -22,6 +22,7 @@ extension SessionModelTests {
     )
     model.presentBotConversation()
     await model.loadHistoryForInitialDisplay()
+    await model.loadBotConversation(preloaded: nil)
     await settleUntil { model.botLog.count == 1 && !client.sessionEventSinceValues.isEmpty }
 
     client.emit(
@@ -181,6 +182,7 @@ extension SessionModelTests {
     model.sendingNoticeDelay = .seconds(3600)
     model.presentBotConversation()
     await model.loadHistoryForInitialDisplay()
+    await model.loadBotConversation(preloaded: nil)
     await settleUntil { model.botLog.count == 1 && !client.sessionEventSinceValues.isEmpty }
     return (client, model)
   }

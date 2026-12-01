@@ -1,10 +1,10 @@
 import Foundation
 
 enum ClientCacheSchema {
-  static let version = 1
+  static let version = 2
 
   static let tables = [
-    "cache_queued_sends", "cache_attachments", "cache_transcript_items", "cache_transcripts",
+    "cache_queued_sends", "cache_attachments", "cache_bot_messages", "cache_transcript_items", "cache_transcripts",
     "cache_checkouts", "cache_panes", "cache_chats", "cache_workspaces", "cache_projects", "cache_machines",
   ]
 

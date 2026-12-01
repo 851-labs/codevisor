@@ -39,6 +39,9 @@ extension SessionController {
     model.onPlanApprovalChanged = { [weak self] required in
       self?.pendingPlanApproval = required
     }
+    model.onBotConversationUpdate = { [weak self] update in
+      self?.cacheRecorder?.record(update)
+    }
     return model
   }
 
@@ -51,16 +54,23 @@ extension SessionController {
     let generation = transcriptCacheLoadGeneration
     return Task { [weak self] in
       let page = await recorder.cachedPage(through: transport)
-      guard let self, let page, transcriptCacheLoadGeneration == generation,
+      let botConversation = await recorder.cachedBotConversation()
+      guard let self, page != nil || botConversation != nil, transcriptCacheLoadGeneration == generation,
         setupPhases.isEmpty, self.model == nil
       else { return }
-      model.showCachedHistory(page)
+      if presentsBotConversation { model.presentBotConversation() }
+      if let page { model.showCachedHistory(page) }
+      if let botConversation { model.showCachedBotConversation(botConversation) }
       self.model = model
       cachedTranscriptModel = model
-      if loadsExistingHistory {
+      if loadsExistingHistory, presentsContent(of: model) {
         finishInitialHistoryLoading(sessionId: sessionId, outcome: "cached")
       }
     }
+  }
+
+  func presentsContent(of cached: SessionModel) -> Bool {
+    !presentsBotConversation || !cached.botLog.isEmpty
   }
 
   func showCachedTranscript() {
@@ -71,7 +81,11 @@ extension SessionController {
       transport: transport, harnessId: serverSession.harnessId, sessionId: serverSession.id)
     _ = startCachedTranscriptLoad(
       in: model, transport: transport, sessionId: serverSession.id, serverId: serverSession.serverId,
-      loadsExistingHistory: hasExistingAgentSession)
+      loadsExistingHistory: loadsHistoryOnOpen)
+  }
+
+  var loadsHistoryOnOpen: Bool {
+    hasExistingAgentSession || presentsBotConversation
   }
 
   public var showsCachedTranscript: Bool {

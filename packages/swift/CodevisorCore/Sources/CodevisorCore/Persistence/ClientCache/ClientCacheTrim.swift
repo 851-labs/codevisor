@@ -74,6 +74,8 @@ struct ClientCacheTrim: Sendable {
     SELECT t.machine_id, t.chat_id,
         length(t.head) + COALESCE((SELECT SUM(length(i.payload)) FROM cache_transcript_items i
             WHERE i.machine_id = t.machine_id AND i.chat_id = t.chat_id), 0)
+            + COALESCE((SELECT SUM(length(m.payload)) FROM cache_bot_messages m
+            WHERE m.machine_id = t.machine_id AND m.chat_id = t.chat_id), 0)
     FROM cache_transcripts t ORDER BY t.opened_at
     """
   private static let deleteTranscriptSql = "DELETE FROM cache_transcripts WHERE machine_id = ? AND chat_id = ?"

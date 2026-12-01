@@ -26,6 +26,14 @@ struct SessionCacheRecorder: Sendable {
     return page.conversation.isEmpty ? nil : page
   }
 
+  func cachedBotConversation() async -> CachedBotConversation? {
+    await cache.botConversation(of: chat)
+  }
+
+  func record(_ update: BotConversationUpdate) {
+    cache.recordBotConversation(update, chat: chat)
+  }
+
   func recordOpened(_ data: Data) {
     cache.recordOpenedTranscript(data, chat: chat)
   }

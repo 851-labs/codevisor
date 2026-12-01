@@ -41,24 +41,35 @@ extension SessionModel {
   }
 
   public func presentBotConversation() {
-    guard !presentsBotConversation else { return }
     presentsBotConversation = true
-    Task { await refreshBotConversation() }
+  }
+
+  func showCachedBotConversation(_ cached: CachedBotConversation) {
+    guard botLog.isEmpty, !hasLoadedBotConversation else { return }
+
+    botLog.replace(with: cached.messages)
+    hasOlderBotMessages = cached.hasOlder
+  }
+
+  func loadBotConversation(preloaded: ServerBotConversationPage?) async {
+    if let preloaded { return adoptBotConversation(preloaded) }
+    guard presentsBotConversation, !isLoadingBotConversation else { return }
+
+    isLoadingBotConversation = true
+    defer { isLoadingBotConversation = false }
+    do {
+      adoptBotConversation(try await newestBotConversation())
+    } catch {
+      if !isTaskCancellation(error) { errorMessage = serverErrorMessage(error) }
+    }
   }
 
   func refreshBotConversation() async {
     guard presentsBotConversation,
       let page = try? await transport.botConversation(before: nil, limit: Self.botConversationPageSize)
     else { return }
-    let newestKnown = botLog.lastSequence
-    let oldestFetched = page.messages.map(\.sequence).min()
-    let leavesGap = newestKnown.flatMap { known in oldestFetched.map { $0 > known + 1 } } ?? false
-    if botLog.isEmpty || leavesGap {
-      botLog.replace(with: page.messages)
-      hasOlderBotMessages = page.hasMore
-    } else {
-      for message in page.messages { upsertBotMessage(message) }
-    }
+
+    adoptBotConversation(page)
   }
 
   @discardableResult
@@ -72,12 +83,48 @@ extension SessionModel {
     else { return 0 }
     botLog.prepend(page.messages)
     hasOlderBotMessages = page.hasMore
+    onBotConversationUpdate?(.older(page, before: oldest))
     return page.messages.count
   }
 
   func upsertBotMessage(_ message: ServerBotMessage) {
+    mergeBotMessage(message)
+    onBotConversationUpdate?(.message(message))
+  }
+
+  private func mergeBotMessage(_ message: ServerBotMessage) {
     if let id = UUID(uuidString: message.id) { confirmOutgoing(id) }
     botLog.upsert(message)
+  }
+
+  private func adoptBotConversation(_ page: ServerBotConversationPage) {
+    if botLog.isEmpty || leavesGap(page) {
+      botLog.replace(with: page.messages)
+      hasOlderBotMessages = page.hasMore
+    } else {
+      for message in page.messages { mergeBotMessage(message) }
+    }
+    hasLoadedBotConversation = true
+    onBotConversationUpdate?(.newest(page))
+  }
+
+  private func leavesGap(_ page: ServerBotConversationPage) -> Bool {
+    guard let newestKnown = botLog.lastSequence, let oldestFetched = page.messages.map(\.sequence).min() else {
+      return false
+    }
+    return oldestFetched > newestKnown + 1
+  }
+
+  private func newestBotConversation() async throws -> ServerBotConversationPage {
+    while true {
+      do {
+        return try await transport.botConversation(before: nil, limit: Self.botConversationPageSize)
+      } catch  where ServerConnectionLoss.isConnectionLoss(error) {
+        let reconnected = await transport.waitUntilConnected()
+        try Task.checkCancellation()
+        guard reconnected else { throw error }
+      }
+    }
   }
 
   static func sentAt(_ value: String) -> Date? {
