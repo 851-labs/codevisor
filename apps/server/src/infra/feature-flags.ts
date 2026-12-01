@@ -19,18 +19,14 @@ export const featureFlagCatalog: ReadonlyArray<FeatureFlagDefinition> = [
       "Adds a Developer section to the command palette with tools such as the debug overlay."
   },
   {
-    id: "slackPlugin",
-    title: "Slack Plugin",
-    description:
-      "Shows Slack in Browse Plugins on all your devices. You connect it through a Slack app you create in your workspace."
-  },
-  {
     id: "sentryPlugin",
     title: "Sentry Plugin",
     description:
       "Shows Sentry in Browse Plugins on all your devices, in place of Sentry's own MCP server. You sign in with Sentry."
   }
 ]
+
+const isKnownFlag = (id: string): boolean => featureFlagCatalog.some((flag) => flag.id === id)
 
 type FlagDatabase = Pick<CodevisorDatabaseService, "getSyncEntries">
 
@@ -45,6 +41,9 @@ export const enabledFeatureFlags = async (db: FlagDatabase): Promise<ReadonlySet
   const entries = await Effect.runPromise(db.getSyncEntries(FEATURE_FLAGS_NAMESPACE))
   return new Set(entries.filter(isEnabled).map((entry) => entry.key))
 }
+
+export const enabledKnownFeatureFlags = async (db: FlagDatabase): Promise<ReadonlySet<string>> =>
+  new Set([...(await enabledFeatureFlags(db))].filter(isKnownFlag))
 
 export const setFeatureFlag = async (
   db: Pick<CodevisorDatabaseService, "getSyncEntries" | "mergeSyncEntries">,

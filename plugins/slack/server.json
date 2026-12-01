@@ -20,7 +20,6 @@
       "bundled": "slack",
       "entry": "dist/main.js",
       "ageRating": 4,
-      "featureFlag": "slackPlugin",
       "accounts": {
         "label": "Slack workspace",
         "noun": "workspace",

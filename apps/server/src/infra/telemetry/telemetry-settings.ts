@@ -1,7 +1,7 @@
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { Effect } from "effect"
 
-import { enabledFeatureFlags } from "../feature-flags.js"
+import { enabledKnownFeatureFlags } from "../feature-flags.js"
 import { syncedUpdateChannel } from "../release-channel.js"
 
 export interface TelemetrySettings {
@@ -26,7 +26,7 @@ export const syncedTelemetrySettings = (
   choice: TelemetryChoice
 ): TelemetrySettings => ({
   enabled: () => syncedChoiceEnabled(db, choice),
-  enabledFlags: () => enabledFeatureFlags(db),
+  enabledFlags: () => enabledKnownFeatureFlags(db),
   updateChannel: async () => {
     const channel = await syncedUpdateChannel(db)
     return typeof channel === "string" ? channel : "stable"
