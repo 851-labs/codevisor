@@ -17,13 +17,11 @@
     "realtime:keygen": "bun scripts/realtime-keygen.ts",
     "realtime:import": "bun --conditions=@codevisor/source scripts/import-realtime-directory.ts",
     "build:server": "bun build ./src/main.ts --target node --format esm --outdir ./dist --entry-naming server.mjs --conditions @codevisor/source --loader .css:text --sourcemap=linked",
-    "start": "node --enable-source-maps dist/server.mjs",
-    "secrets": "bun --conditions=@codevisor/source scripts/cloud-secrets.ts"
+    "start": "node --enable-source-maps dist/server.mjs"
   },
   "dependencies": {
     "@better-auth/api-key": "1.6.26",
     "@better-auth/drizzle-adapter": "1.6.26",
-    "@better-auth/utils": "0.4.2",
     "@codevisor/api": "workspace:*",
     "@codevisor/cloud-crypto": "workspace:*",
     "@codevisor/cloud-db": "workspace:*",
@@ -31,7 +29,6 @@
     "@codevisor/realtime": "workspace:*",
     "@hono/node-server": "1.19.14",
     "better-auth": "1.6.26",
-    "better-call": "1.3.7",
     "drizzle-orm": "0.45.2",
     "hono": "4.12.27",
     "jose": "6.2.3",

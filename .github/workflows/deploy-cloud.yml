@@ -140,6 +140,15 @@ jobs:
           REALTIME_URL: https://cloud.codevisor.dev
       - name: Verify deployed instance
         run: curl --fail --silent --show-error https://cloud.codevisor.dev/health
+      - name: Confirm the secret transfer routes are gone from the Worker
+        run: |
+          for path in /api/ops/secret-transfer /api/ops/secret-check; do
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "https://cloud.codevisor.dev$path")"
+            if [ "$status" != "404" ]; then
+              echo "::error::$path answered $status on the Worker; it must be gone."
+              exit 1
+            fi
+          done
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
       - name: Check the Fly cloud app is set up
         id: fly
@@ -165,5 +174,12 @@ jobs:
             --dockerfile apps/cloud/Dockerfile --remote-only --env "RELAY_MAP=$relay_map"
           curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
             https://codevisor-cloud.fly.dev/health
+          for path in /api/ops/secret-transfer /api/ops/secret-check; do
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "https://codevisor-cloud.fly.dev$path")"
+            if [ "$status" != "404" ]; then
+              echo "::error::$path answered $status on Fly; it must be gone."
+              exit 1
+            fi
+          done
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

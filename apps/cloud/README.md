@@ -107,35 +107,14 @@ Hyperdrive holds up to 15 until the cutover removes it.
 `deploy-cloud.yml` deploys it once the Fly app holds its secrets; Fly is
 where they live, not Actions.
 
-### Moving the sign-in secrets to Fly (one time)
+### Where the cloud's secrets live
 
-Some secrets exist only in the Worker, and `BETTER_AUTH_SECRET` can't change
-without signing everyone out. The _Cloud secrets_ workflow (manual dispatch)
-moves them from the Worker straight into Fly's secret store:
-
-- **Ask for them:** `transfer` generates an X25519 key pair in memory and asks
-  the Worker's `POST /api/ops/secret-transfer` for the secrets in
-  `src/ops/secret-names.ts`. It sends a 5-minute token signed with
-  `REALTIME_SIGNING_KEY` for that one purpose, bound to its public key.
-- **What the Worker returns:** the values sealed to that key (X25519 +
-  ChaCha20-Poly1305, as for inbox items), so they're unreadable in transit and
-  in any log.
-- **Single use:** the route refuses after the first successful call, using a
-  Durable Object claim. It refuses without claiming if `BETTER_AUTH_SECRET` or
-  `REALTIME_SIGNING_KEY` is missing, and every route closes on 2026-12-22.
-- **Where they go:** the workflow opens the reply in memory and pipes it to
-  `flyctl secrets import --stage`, and to a 1Password item when
-  `OP_SERVICE_ACCOUNT_TOKEN` and the `OP_CLOUD_SECRETS_VAULT` variable are
-  set. It prints names only.
-- **Check:** `verify` asks the Worker and Fly (`POST /api/ops/secret-check`)
-  for HMACs of every value, keyed by a fresh random challenge, and compares
-  them. Each side also signs a random session token with Better Auth's cookie
-  signing, and the other must verify it. That's how app session tokens are
-  checked.
-
-Fly's deploy only runs once Fly holds `CLOUD_DATABASE_URL`,
-`BETTER_AUTH_SECRET` and `REALTIME_SIGNING_KEY`. A later PR removes both
-routes and checks that they answer 404.
+The cloud's secrets (`src/ops/secret-names.ts`) live in Fly's secret store,
+with a copy in 1Password. They were moved there once from the Worker by a
+sealed, single-use transfer. That transfer and its check routes have since
+been removed; CI checks that `/api/ops/*` answers 404. To change one, update
+it with `flyctl secrets set` and in 1Password. `REALTIME_SIGNING_KEY` is also
+an Actions secret, because CI signs with it.
 
 ## Data
 
