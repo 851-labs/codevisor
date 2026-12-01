@@ -14,15 +14,15 @@ struct PluginAccountGuideScreen: View {
     NavigationStack {
       ScrollViewReader { scroller in
         ScrollView {
-          VStack(spacing: 24) {
-            PluginAccountGuideHeader(model: model)
+          VStack(spacing: 20) {
             PluginAccountGuideStepList(model: model, cloudSignInNote: cloudSignInNote, onSubmit: primaryAction)
             if let loadError = model.loadError {
               PluginAccountGuideLoadError(message: loadError) { Task { await model.load() } }
             }
           }
-          .padding(.horizontal, 20)
-          .padding(.bottom, 24)
+          .padding(.horizontal, 16)
+          .padding(.top, 8)
+          .padding(.bottom, 16)
         }
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: model.stepIndex) { revealCurrentStep(scroller) }
@@ -56,6 +56,9 @@ struct PluginAccountGuideScreen: View {
           .disabled(model.isSaving)
       }
     }
+    ToolbarItem(placement: .principal) {
+      PluginAccountGuideTitle(model: model)
+    }
     ToolbarItem(placement: .topBarTrailing) {
       Button("Close", systemImage: "xmark", role: .cancel) { dismiss() }
         .labelStyle(.iconOnly)
@@ -63,7 +66,7 @@ struct PluginAccountGuideScreen: View {
   }
 
   private var cloudSignInNote: String {
-    "Codevisor Cloud signs in on the computer this plugin runs on, not on this iPhone. Open Codevisor there and sign in; setup carries on here by itself."
+    "Sign in on the computer this plugin runs on. Setup continues here once it's signed in."
   }
 
   private func revealCurrentStep(_ scroller: ScrollViewProxy) {

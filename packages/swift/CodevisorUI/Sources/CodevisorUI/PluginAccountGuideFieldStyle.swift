@@ -21,9 +21,9 @@ struct PluginAccountGuideFieldStyle: ViewModifier {
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .submitLabel(isLastStep ? .done : .continue)
-        .padding(.horizontal, 14)
-        .frame(minHeight: 48)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
   #endif
 }

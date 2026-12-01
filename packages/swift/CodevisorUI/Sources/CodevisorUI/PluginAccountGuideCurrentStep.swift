@@ -8,23 +8,25 @@ struct PluginAccountGuideCurrentStep: View {
   let onSubmit: () -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: PluginAccountGuideMetrics.detailSpacing) {
       Text(step.detail)
-        .font(.callout)
+        .font(PluginAccountGuideMetrics.detailFont)
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
       if let note {
         Label(note, systemImage: "laptopcomputer")
-          .font(.callout)
+          .font(PluginAccountGuideMetrics.noteFont)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
       ForEach(Array(model.fields(in: step).enumerated()), id: \.element.id) { index, field in
         PluginAccountGuideField(field: field, model: model, focusesOnAppear: index == 0, onSubmit: onSubmit)
+          .padding(
+            .top, index == 0 ? PluginAccountGuideMetrics.fieldSpacing - PluginAccountGuideMetrics.detailSpacing : 0)
       }
       if let errorMessage = model.errorMessage {
         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-          .font(.callout)
+          .font(PluginAccountGuideMetrics.errorFont)
           .foregroundStyle(.red)
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityLabel("Error: \(errorMessage)")

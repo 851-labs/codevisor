@@ -14,9 +14,9 @@ struct PluginAccountGuidePrimaryButton: View {
       OnboardingFilledButtonStyle(background: background, foreground: .white, showsProgress: isWorking)
     )
     .disabled(!isEnabled)
-    .padding(.horizontal, 20)
+    .padding(.horizontal, 16)
     .padding(.top, 8)
-    .padding(.bottom, 12)
+    .padding(.bottom, 8)
     .background(Color(.systemGroupedBackground))
   }
 

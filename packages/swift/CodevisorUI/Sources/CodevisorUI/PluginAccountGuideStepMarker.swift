@@ -8,8 +8,8 @@ struct PluginAccountGuideStepMarker: View {
     static let side: CGFloat = 22
     private static let numeralSize: CGFloat = 12
   #else
-    static let side: CGFloat = 26
-    private static let numeralSize: CGFloat = 14
+    static let side: CGFloat = 24
+    private static let numeralSize: CGFloat = 13
   #endif
 
   var body: some View {

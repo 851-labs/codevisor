@@ -32,7 +32,7 @@ public struct PluginAccountGuideStepList: View {
   }
 
   private var dividerInset: CGFloat {
-    PluginAccountGuideStepMarker.side + PluginAccountGuideStepRow.horizontalPadding + 12
+    PluginAccountGuideStepMarker.side + PluginAccountGuideMetrics.rowHorizontalPadding + 12
   }
 
   private func note(for index: Int) -> String? {
@@ -55,7 +55,7 @@ private struct PluginAccountGuideStepListBackground: View {
     }
   #else
     var body: some View {
-      RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(.secondarySystemGroupedBackground))
+      RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemGroupedBackground))
     }
   #endif
 }

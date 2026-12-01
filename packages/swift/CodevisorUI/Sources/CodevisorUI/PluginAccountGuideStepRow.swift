@@ -10,14 +10,6 @@ struct PluginAccountGuideStepRow: View {
   @Bindable var model: PluginAccountGuideModel
   let onSubmit: () -> Void
 
-  #if os(macOS)
-    static let horizontalPadding: CGFloat = 12
-    private static let verticalPadding: CGFloat = 9
-  #else
-    static let horizontalPadding: CGFloat = 16
-    private static let verticalPadding: CGFloat = 13
-  #endif
-
   var body: some View {
     if canRevisit {
       Button {
@@ -41,7 +33,7 @@ struct PluginAccountGuideStepRow: View {
   private var row: some View {
     HStack(alignment: .top, spacing: 12) {
       PluginAccountGuideStepMarker(number: position.number, progress: progress)
-      VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: PluginAccountGuideMetrics.titleSpacing) {
         title
         if progress == .current {
           PluginAccountGuideCurrentStep(step: step, note: note, model: model, onSubmit: onSubmit)
@@ -49,9 +41,14 @@ struct PluginAccountGuideStepRow: View {
       }
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, Self.horizontalPadding)
-    .padding(.vertical, Self.verticalPadding)
+    .padding(.horizontal, PluginAccountGuideMetrics.rowHorizontalPadding)
+    .padding(.vertical, verticalPadding)
     .contentShape(Rectangle())
+  }
+
+  private var verticalPadding: CGFloat {
+    progress == .current
+      ? PluginAccountGuideMetrics.currentRowVerticalPadding : PluginAccountGuideMetrics.rowVerticalPadding
   }
 
   private var accessibilityLabel: String {
@@ -61,7 +58,7 @@ struct PluginAccountGuideStepRow: View {
 
   private var title: some View {
     Text(step.title)
-      .font(progress == .current ? .body.weight(.semibold) : .body)
+      .font(progress == .current ? PluginAccountGuideMetrics.currentTitleFont : .body)
       .foregroundStyle(progress == .upcoming ? .secondary : .primary)
       .frame(minHeight: PluginAccountGuideStepMarker.side)
       .accessibilityLabel(progress == .current ? accessibilityLabel : step.title)
