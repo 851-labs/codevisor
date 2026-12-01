@@ -11,19 +11,14 @@
   struct CloudSignInMenuButton: NSViewRepresentable {
     let title: String
     let items: [CloudSignInMenuItem]
-    var prominent = false
-
-    private let prominentHeight: CGFloat = 28
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> MenuPushButton {
       let button = MenuPushButton(title: title, target: context.coordinator, action: #selector(Coordinator.open(_:)))
       button.bezelStyle = .push
-      button.controlSize = prominent ? .large : .regular
-      button.keyEquivalent = prominent ? "\r" : ""
-      if prominent { button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large)) }
-      button.setContentHuggingPriority(prominent ? .defaultLow : .required, for: .horizontal)
+      button.controlSize = .regular
+      button.setContentHuggingPriority(.required, for: .horizontal)
       return button
     }
 
@@ -34,20 +29,22 @@
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: MenuPushButton, context: Context) -> CGSize? {
-      let size = nsView.intrinsicContentSize
-      guard prominent, let width = proposal.width else { return size }
-      return CGSize(width: width, height: max(size.height, prominentHeight))
+      nsView.intrinsicContentSize
     }
 
     final class Coordinator: NSObject {
       var items: [CloudSignInMenuItem] = []
 
       @objc func open(_ sender: NSButton) {
+        popUp(below: sender, alignment: .trailing)
+      }
+
+      func popUp(below view: NSView, alignment: HorizontalAlignment) {
         let menu = NSMenu()
         for (index, item) in items.enumerated() {
           menu.addItem(menuItem(item, tag: index))
         }
-        menu.popUp(positioning: nil, at: menuOrigin(menu, below: sender), in: sender)
+        menu.popUp(positioning: nil, at: menuOrigin(menu, below: view, alignment: alignment), in: view)
       }
 
       @objc func choose(_ sender: NSMenuItem) {
@@ -67,9 +64,9 @@
         return menuItem
       }
 
-      private func menuOrigin(_ menu: NSMenu, below button: NSButton) -> NSPoint {
+      private func menuOrigin(_ menu: NSMenu, below button: NSView, alignment: HorizontalAlignment) -> NSPoint {
         let gap: CGFloat = 4
-        let x = button.bounds.maxX - menu.size.width
+        let x = alignment == .center ? button.bounds.midX - menu.size.width / 2 : button.bounds.maxX - menu.size.width
         if button.isFlipped {
           return NSPoint(x: x, y: button.bounds.maxY + gap)
         }

@@ -8,6 +8,7 @@ struct PluginAccountGuideSetupSheet: View {
   @Environment(\.openURL) private var openURL
   @Bindable var model: PluginAccountGuideModel
   let onSaved: () async -> Void
+  @State private var showsCloudSignIn = false
 
   var body: some View {
     VStack(spacing: 18) {
@@ -21,14 +22,9 @@ struct PluginAccountGuideSetupSheet: View {
       if let loadError = model.loadError {
         PluginAccountGuideLoadError(message: loadError) { Task { await model.load() } }
       }
-      Group {
-        if model.isOnCloudSignInStep {
-          PluginAccountGuideCloudSignInButton(cloud: environment.cloud) { Task { await model.load() } }
-        } else {
-          PluginAccountGuidePrimaryButton(model: model, action: primaryAction)
-        }
-      }
-      .padding(.horizontal, 28)
+      PluginAccountGuidePrimaryButton(model: model, cloud: environment.cloud, action: primaryAction)
+        .cloudSignInMenu(isPresented: $showsCloudSignIn, cloud: environment.cloud)
+        .padding(.horizontal, 28)
     }
     .padding(.top, 32)
     .padding(.bottom, 24)
@@ -59,7 +55,19 @@ struct PluginAccountGuideSetupSheet: View {
 
   private let cloudConnectAttempts = 10
 
+  private func signInToCloud() {
+    guard environment.cloud.state.isSignedIn else {
+      showsCloudSignIn = true
+      return
+    }
+    Task { await model.load() }
+  }
+
   private func primaryAction() {
+    if model.isOnCloudSignInStep {
+      signInToCloud()
+      return
+    }
     guard model.canContinue else { return }
 
     if let link = model.currentStep?.link, let url = URL(string: link.url) {
@@ -82,6 +90,7 @@ struct PluginAccountGuideSetupSheet: View {
 
 private struct PluginAccountGuidePrimaryButton: View {
   let model: PluginAccountGuideModel
+  let cloud: CloudAccountController
   let action: () -> Void
 
   var body: some View {
@@ -91,13 +100,19 @@ private struct PluginAccountGuidePrimaryButton: View {
     .buttonStyle(.borderedProminent)
     .controlSize(.large)
     .keyboardShortcut(.defaultAction)
-    .disabled(!model.canContinue)
+    .disabled(!isEnabled)
+  }
+
+  private var isEnabled: Bool {
+    model.isOnCloudSignInStep ? !cloud.isCloudSigningIn : model.canContinue
   }
 
   @ViewBuilder
   private var label: some View {
-    if model.isSaving {
+    if model.isSaving || (model.isOnCloudSignInStep && cloud.isCloudSigningIn) {
       ProgressView().controlSize(.small)
+    } else if model.isOnCloudSignInStep {
+      Text(cloud.state.isSignedIn ? "Try Again" : "Sign In")
     } else if let link = model.currentStep?.link {
       Label(link.title, systemImage: "arrow.up.forward")
         .labelStyle(PluginAccountGuideTrailingIconLabelStyle())
@@ -112,24 +127,6 @@ private struct PluginAccountGuideTrailingIconLabelStyle: LabelStyle {
     HStack(spacing: 6) {
       configuration.title
       configuration.icon.imageScale(.small)
-    }
-  }
-}
-
-private struct PluginAccountGuideCloudSignInButton: View {
-  let cloud: CloudAccountController
-  let onRetry: () -> Void
-
-  var body: some View {
-    if cloud.state.isSignedIn {
-      Button(action: onRetry) {
-        Text("Try Again").frame(maxWidth: .infinity)
-      }
-      .buttonStyle(.borderedProminent)
-      .controlSize(.large)
-      .keyboardShortcut(.defaultAction)
-    } else {
-      CloudSignInControl(cloud: cloud, prominent: true)
     }
   }
 }

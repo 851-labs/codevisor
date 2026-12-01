@@ -7,20 +7,19 @@
     let cloud: CloudAccountController
     let signIn: (CloudSignInProvider) -> Void
     let signInWithEmail: () -> Void
-    var prominent = false
 
     var body: some View {
-      if prominent {
-        CloudSignInMenuButton(title: "Sign In", items: items, prominent: true)
-          .disabled(items.isEmpty)
-      } else {
-        CloudSignInMenuButton(title: "Sign In", items: items)
-          .fixedSize()
-          .disabled(items.isEmpty)
-      }
+      let items = Self.items(cloud: cloud, signIn: signIn, signInWithEmail: signInWithEmail)
+      CloudSignInMenuButton(title: "Sign In", items: items)
+        .fixedSize()
+        .disabled(items.isEmpty)
     }
 
-    private var items: [CloudSignInMenuItem] {
+    static func items(
+      cloud: CloudAccountController,
+      signIn: @escaping (CloudSignInProvider) -> Void,
+      signInWithEmail: @escaping () -> Void
+    ) -> [CloudSignInMenuItem] {
       var items: [CloudSignInMenuItem] = []
       if cloud.supportsGitHubSignIn {
         items.append(.init(title: "Sign in with GitHub", image: gitHubMark) { signIn(.github) })
@@ -40,13 +39,13 @@
       return items
     }
 
-    private var gitHubMark: NSImage? {
+    private static var gitHubMark: NSImage? {
       let image = Bundle.module.image(forResource: CodevisorSymbol.gitHubMark.rawValue)
       image?.isTemplate = true
       return image
     }
 
-    private func symbol(_ name: String) -> NSImage? {
+    private static func symbol(_ name: String) -> NSImage? {
       NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }
   }
