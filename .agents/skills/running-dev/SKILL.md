@@ -77,12 +77,17 @@ The runner prints these lines, in this order:
 2. A banner with this instance's addresses: `server:` (the dev server),
    `www:`, `cloud:`, `data:`, `worktrees:`, `icon:`, `targets:`, and for
    `dev:linux` also `viacloud:` (Dev Cloud).
-3. `Cloud dev database is listening on 127.0.0.1:<port>`: this worktree's
+3. `Building the bundled plugins the dev server launches: <plugins>`, turbo's
+   summary, then `Bundled plugins are built (<seconds>).` They build next to
+   the server's and the cloud's builds, so these lines can interleave with
+   theirs and with the next one.
+   See [Bundled plugins](#bundled-plugins).
+4. `Cloud dev database is listening on 127.0.0.1:<port>`: this worktree's
    Postgres for the dev cloud, migrated just before.
-4. `Codevisor dev server is listening on http://127.0.0.1:<port>`.
-5. `dev:linux` only: `Dev Cloud (<worktree>) is running in its Linux container.`
-6. `dev:ios` only: `Codevisor iOS is running on <simulator> against the dev cloud:`.
-7. `Codevisor dev is ready: <what started>.` The Mac app was opened just
+5. `Codevisor dev server is listening on http://127.0.0.1:<port>`.
+6. `dev:linux` only: `Dev Cloud (<worktree>) is running in its Linux container.`
+7. `dev:ios` only: `Codevisor iOS is running on <simulator> against the dev cloud:`.
+8. `Codevisor dev is ready: <what started>.` The Mac app was opened just
    before this line. Nothing is printed when its window appears, so confirm
    the process with
    `pgrep -fl "$PWD/tmp/build/macos/.*Contents/MacOS/Codevisor"`, and its
@@ -103,6 +108,8 @@ Failure lines:
 - `dev:linux runs its remote machine in a Linux container and found no
 container engine`: install or start one of the engines it names; see
   [The Linux container](#the-linux-container-devlinux).
+- `.../node_modules/.bin/turbo failed (code 1)`: a bundled plugin did not
+  compile; the TypeScript errors are just above.
 - `Codevisor server exited unexpectedly`: usually no Node on PATH.
 - `Cloud dev database unavailable (...)` or `Cloud dev database migrations
 failed (...)`: the dev cloud then reports itself unavailable and the apps
@@ -302,7 +309,7 @@ manual cleanup:
   stops the runner, the dev server, and Dev Cloud if it runs. Data in `tmp/`
   survives.
 - **Pick up a code change:** stop the runner, wait for it to exit, start it
-  again. It rebuilds what changed.
+  again. It rebuilds what changed, bundled plugins included.
 - **Relaunch without a native change** (after quitting the app, a crash, a
   permission grant that needs the same signed binary, or a server-only
   change): wait for the old runner to exit, then run
@@ -484,6 +491,36 @@ also deletes the dev instance's data and sign-in.
 The runners install dependencies themselves, and a new worktree's
 post-checkout hook does too, so `bun install` is not a setup step. Only when
 intentionally rebuilding GhosttyKit itself, run `bun run ghostty:build`.
+
+## Bundled plugins
+
+The dev server launches first-party plugins (Gmail, Linear, Slack, Sentry,
+Test Events, and the rest) from `plugins/<name>/dist/main.js`. Every runner,
+`--reuse-macos-build` included, builds them on each start with
+`turbo run build`, so a fresh worktree's plugins start without a manual
+build. The list is every `plugins/*/server.json` whose
+`_meta["dev.codevisor/plugin"].bundled` names a plugin folder, the same
+field the server's catalog launches from, including dev-only and
+feature-flagged plugins. Libraries such as `plugins/kit` build only as
+dependencies.
+
+- **Time:** measured 3.3s with nothing built yet, which a fresh worktree
+  hides behind the server's own first build (16s), and 0.7s when nothing
+  changed, as turbo restores `dist` from `tmp/build/turbo-cache`.
+- **Edits:** turbo rebuilds a plugin when any file in its folder, or in a
+  plugin it depends on, changes. The runner does not watch them while it
+  runs: the server keeps each plugin's process once it connects, so a
+  rebuilt `dist` would not be used anyway. Restart the runner to run your
+  edit.
+- **`dev:linux`:** the container's server launches the same `dist`, which the
+  runner copies into `tmp/container/app` after building it.
+- **Where:** output stays in each plugin's `dist`, inside the worktree.
+  Without a `TURBO_TOKEN`, which only CI has, turbo prints
+  `Remote caching disabled` and uses the worktree's cache only.
+- **Deleting a plugin's `dist` by hand:** its `tsconfig.tsbuildinfo` sits
+  next to `dist`, and `tsc -b` would treat the plugin as built and emit
+  nothing. The runner deletes that stale build info and forces the build,
+  printing `Rebuilding <plugins>: dist was deleted.`
 
 ## Website and mascot playground
 
