@@ -12,7 +12,7 @@ struct PluginAccountGuideSetupSheet: View {
   var body: some View {
     VStack(spacing: 18) {
       PluginSheetHeader(
-        title: model.title, subtitle: model.isFirstStep ? model.summary : nil, pairsWithCodevisor: false
+        title: model.title, subtitle: nil, pairsWithCodevisor: false
       ) {
         PluginAccountGuideIcon(model: model, side: PluginSheetLayout.iconSide)
       }

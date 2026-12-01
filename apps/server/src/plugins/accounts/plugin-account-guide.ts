@@ -106,6 +106,6 @@ export const cloudSignInRequiredCode = "cloudSignInRequired"
 
 const cloudSignInStep = (pluginName: string) => ({
   title: "Sign in to Codevisor Cloud",
-  detail: `${pluginName} sends events to Codevisor through Codevisor Cloud.`,
+  detail: `Sign in to Codevisor Cloud to connect ${pluginName}.`,
   fields: []
 })

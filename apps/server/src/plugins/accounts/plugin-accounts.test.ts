@@ -214,7 +214,7 @@ describe("guided account setup", () => {
       details: {
         step: {
           title: "Sign in to Codevisor Cloud",
-          detail: `${server.name} sends events to Codevisor through Codevisor Cloud.`,
+          detail: `Sign in to Codevisor Cloud to connect ${server.name}.`,
           fields: []
         }
       }

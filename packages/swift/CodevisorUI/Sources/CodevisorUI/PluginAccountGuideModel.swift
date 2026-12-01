@@ -38,8 +38,6 @@ public final class PluginAccountGuideModel: Identifiable {
 
   public var title: String { guide?.title ?? spec.guide?.title ?? spec.label }
 
-  public var summary: String? { guide?.summary ?? spec.guide?.summary }
-
   public var steps: [ServerPluginAccountGuide.Step] {
     (cloudSignInStep.map { [$0] } ?? []) + (guide?.steps ?? spec.guide?.steps ?? [])
   }
