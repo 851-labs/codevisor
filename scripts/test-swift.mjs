@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 
 import { developmentLayout } from "../packages/devtools/src/dev-layout.ts"
 import { prepareSwiftPackage } from "../packages/devtools/src/swift-artifacts.ts"
+import { quietLimitMs, runWatched } from "./swift-stall.mjs"
 
 export const mainSerialExecutorSuites = JSON.parse(
   readFileSync(
@@ -32,7 +33,7 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url))
 
 export async function runSwiftTests(
   options = [],
-  { run = spawnSync, runBundles = runTestBundles } = {}
+  { run = runSwift, runBundles = runTestBundles } = {}
 ) {
   const args = options.filter((arg) => arg !== skipHardwareCodecTests)
   const hardwareCodecSelection = args.length < options.length ? ["--skip", hardwareCodecFilter] : []
@@ -57,7 +58,10 @@ export async function runSwiftTests(
     let status
     if (step.bundles === undefined) {
       status = swiftStatus(
-        run("swift", [...step.swift, ...selected], { cwd: repoRoot, stdio: "inherit" })
+        await run("swift", [...step.swift, ...selected], {
+          cwd: repoRoot,
+          stdio: "inherit"
+        })
       )
     } else {
       status = await runBundles(step.bundles, selected, run)
@@ -67,9 +71,30 @@ export async function runSwiftTests(
   return 0
 }
 
+function runSwift(command, args, options) {
+  if (process.stdout.isTTY) return spawnSync(command, args, options)
+  return runWatched(command, args, {
+    cwd: options.cwd,
+    diagnostics: join(
+      developmentLayout(repoRoot).build.root,
+      "swift-stall",
+      new Date().toISOString().replaceAll(":", "-")
+    ),
+    lockFiles: [join(repoRoot, swiftPackagePath, ".build/.lock")]
+  })
+}
+
 function swiftStatus(result) {
   if (result.error) throw result.error
+  if (result.stalled) reportStalled()
   return result.status ?? 1
+}
+
+function reportStalled() {
+  const message = `swift printed nothing for ${quietLimitMs / 60_000} min, so swift:test stopped it; the diagnostics above show where it was stuck`
+  if (process.env.GITHUB_ACTIONS === "true")
+    console.log(`::error title=swift:test stalled::${message}`)
+  console.error(`swift:test: ${message}`)
 }
 
 function testBundlePaths(packagePath, products) {
@@ -96,10 +121,10 @@ function testBundleEnvironment(products) {
   }
 }
 
-export async function runTestBundles(packagePath, selection, run = spawnSync) {
-  const fallback = () =>
+export async function runTestBundles(packagePath, selection, run = runSwift) {
+  const fallback = async () =>
     swiftStatus(
-      run("swift", ["test", "--package-path", packagePath, "--skip-build", ...selection], {
+      await run("swift", ["test", "--package-path", packagePath, "--skip-build", ...selection], {
         cwd: repoRoot,
         stdio: "inherit"
       })
@@ -154,7 +179,10 @@ export function runBundle(helper, bundle, args, env, timeLimitMs = bundleTimeLim
   return new Promise((resolveBundle) => {
     let output = ""
     let timedOut = false
-    const child = spawn(helper, ["--test-bundle-path", bundle, ...args], { cwd: repoRoot, env })
+    const child = spawn(helper, ["--test-bundle-path", bundle, ...args], {
+      cwd: repoRoot,
+      env
+    })
     const timer = setTimeout(() => {
       timedOut = true
       child.kill("SIGKILL")
@@ -180,7 +208,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (net.status !== 0) process.exitCode = net.status ?? 1
   else {
     const store = developmentLayout(repoRoot).build.swiftArtifactStore
-    await prepareSwiftPackage({ repoRoot, packagePath: swiftPackagePath, store })
+    await prepareSwiftPackage({
+      repoRoot,
+      packagePath: swiftPackagePath,
+      store
+    })
     process.exitCode = await runSwiftTests(process.argv.slice(2))
   }
 }

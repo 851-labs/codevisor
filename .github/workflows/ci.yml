@@ -149,7 +149,9 @@ jobs:
         if: failure() || cancelled()
         with:
           name: check-logs-${{ github.job }}
-          path: tmp/build/check/*.log
+          path: |
+            tmp/build/check/*.log
+            tmp/build/swift-stall/
           if-no-files-found: ignore
           retention-days: 7
 
