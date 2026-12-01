@@ -58,6 +58,19 @@ export class FakeMailbox extends EventEmitter {
     return message
   }
 
+  moveBackToInbox(message: FakeMessage): void {
+    this.messages.splice(this.messages.indexOf(message), 1)
+    message.uid = this.nextUid++
+    message.labels.add("\\Inbox")
+    this.messages.push(message)
+    this.emit("changed")
+  }
+
+  archive(message: FakeMessage): void {
+    message.labels.delete("\\Inbox")
+    this.emit("changed")
+  }
+
   remove(message: FakeMessage): void {
     this.messages.splice(this.messages.indexOf(message), 1)
     this.emit("changed")

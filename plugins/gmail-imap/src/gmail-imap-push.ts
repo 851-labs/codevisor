@@ -1,4 +1,3 @@
-import { receivedOccurrence } from "@codevisor/plugin-gmail/gmail-history"
 import {
   type Clock,
   createEventStreams,
@@ -11,10 +10,10 @@ import type { GmailImapAccount } from "./gmail-imap-account.js"
 import { gmailImapError } from "./gmail-imap-errors.js"
 import {
   catchUp,
+  drainArrivals,
   enqueue,
   feedCursor,
   type InboxFeed,
-  newArrivals,
   openInboxFeed
 } from "./gmail-imap-feed.js"
 import type { MailHost } from "./gmail-imap-hosts.js"
@@ -32,31 +31,34 @@ export const gmailImapStreamLifetimeMs = 60 * 60_000
 
 export const createGmailImapPush = (host: MailHost, clock: Clock): GmailImapPush => {
   const feeds = new Map<string, Promise<InboxFeed>>()
-  const cursors = new Map<string, string>()
+  const liveFeeds = new Map<string, InboxFeed>()
   const streams = createEventStreams({
     clock,
-    heartbeatCursor: (stream) => cursors.get(String(stream.accountId)) ?? null
+    heartbeatCursor: (stream) => {
+      const feed = liveFeeds.get(String(stream.accountId))
+      return feed === undefined ? null : feedCursor(feed)
+    }
   })
 
-  const drain = async (feed: InboxFeed): Promise<void> => {
-    const messages = await newArrivals(feed)
-    const cursor = feedCursor(feed)
-    cursors.set(feed.accountId, cursor)
-    for (const message of messages)
-      streams.publish(
-        receivedOccurrence(message, cursor),
-        (stream) => stream.accountId === feed.accountId
-      )
-  }
+  const drain = (feed: InboxFeed): Promise<void> =>
+    drainArrivals(feed, (occurrences) => {
+      for (const occurrence of occurrences)
+        streams.publish(occurrence, (stream) => stream.accountId === feed.accountId)
+    })
 
   const startFeed = async (account: GmailImapAccount): Promise<InboxFeed> => {
     const feed = await openInboxFeed(imapClient(host, account, listeningAutoIdleDelayMs), account)
-    cursors.set(account.id, feedCursor(feed))
+    liveFeeds.set(account.id, feed)
     feed.client.on("exists", () => {
       enqueue(feed, () => drain(feed)).catch(() => feed.closed.abort())
     })
-    feed.closed.signal.addEventListener("abort", () => feeds.delete(account.id), { once: true })
+    feed.closed.signal.addEventListener("abort", () => forgetFeed(account.id), { once: true })
     return feed
+  }
+
+  const forgetFeed = (accountId: string): void => {
+    feeds.delete(accountId)
+    liveFeeds.delete(accountId)
   }
 
   const joinFeed = async (account: GmailImapAccount): Promise<InboxFeed> => {
@@ -75,7 +77,7 @@ export const createGmailImapPush = (host: MailHost, clock: Clock): GmailImapPush
     feed.streams -= 1
     if (feed.streams > 0) return
 
-    feeds.delete(feed.accountId)
+    forgetFeed(feed.accountId)
     feed.closed.abort()
     void feed.client.logout().catch(() => undefined)
   }
@@ -92,8 +94,8 @@ export const createGmailImapPush = (host: MailHost, clock: Clock): GmailImapPush
       const opening = {
         name: params.name,
         accountId: account.id,
-        position: { cursor: feedCursor(feed), truncated: caughtUp.truncated },
-        backlog: caughtUp.messages.map((message) => receivedOccurrence(message, feedCursor(feed))),
+        position: { cursor: caughtUp.cursor, truncated: caughtUp.truncated },
+        backlog: caughtUp.occurrences,
         lifetimeMs: gmailImapStreamLifetimeMs
       }
       const signal = AbortSignal.any([extra.mcpReq.signal, feed.closed.signal])

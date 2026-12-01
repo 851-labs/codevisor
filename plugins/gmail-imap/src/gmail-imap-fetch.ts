@@ -1,6 +1,7 @@
 import type { GmailMessage, MessageFormat } from "@codevisor/plugin-gmail/gmail-api"
 import type { FetchQueryObject, ImapFlow, SearchObject } from "imapflow"
 
+import type { InboxArrival } from "./gmail-imap-inbox-position.js"
 import { gmailMessageOf } from "./gmail-imap-messages.js"
 
 export const newestFirst = async (flow: ImapFlow, query: SearchObject): Promise<Array<number>> =>
@@ -11,14 +12,27 @@ export const fetchMessages = async (
   uids: ReadonlyArray<number>,
   format: MessageFormat,
   extraLabels: ReadonlyArray<string> = []
-): Promise<Array<GmailMessage>> => {
+): Promise<Array<GmailMessage>> =>
+  (await fetchArrivals(flow, uids, extraLabels, format)).map((arrival) => arrival.message)
+
+export const fetchArrivals = async (
+  flow: ImapFlow,
+  uids: ReadonlyArray<number>,
+  extraLabels: ReadonlyArray<string> = [],
+  format: MessageFormat = "metadata"
+): Promise<Array<InboxArrival>> => {
   if (uids.length === 0) return []
 
   const fetched = await flow.fetchAll([...uids], fetchQuery(format), { uid: true })
   const inRequestedOrder = fetched.toSorted(
     (left, right) => uids.indexOf(left.uid) - uids.indexOf(right.uid)
   )
-  return Promise.all(inRequestedOrder.map((message) => gmailMessageOf(message, extraLabels)))
+  return Promise.all(
+    inRequestedOrder.map(async (message) => ({
+      uid: message.uid,
+      message: await gmailMessageOf(message, extraLabels)
+    }))
+  )
 }
 
 export const fetchThreadIds = async (

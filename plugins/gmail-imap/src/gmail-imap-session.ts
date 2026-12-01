@@ -68,7 +68,7 @@ const connect = async (flow: ImapFlow): Promise<ConnectedClient> => {
   return { flow, paths: await mailboxPaths(flow) }
 }
 
-const mailboxPaths = async (flow: ImapFlow): Promise<Record<Mailbox, string>> => {
+export const mailboxPaths = async (flow: ImapFlow): Promise<Record<Mailbox, string>> => {
   const mailboxes = await flow.list()
   const pathOf = (specialUse: string, fallback: string): string =>
     mailboxes.find((mailbox) => mailbox.specialUse === specialUse)?.path ?? fallback

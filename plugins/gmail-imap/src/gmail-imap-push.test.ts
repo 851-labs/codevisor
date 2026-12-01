@@ -45,11 +45,11 @@ describe("gmail-imap message.received", () => {
     const event = await connected.inbox.next("notifications/events/event", stream.subscriptionId)
     controller.abort()
 
-    expect(stream.active.params).toMatchObject({ cursor: "1:0", truncated: false })
+    expect(stream.active.params).toMatchObject({ cursor: "1:0:0", truncated: false })
     expect(event.params).toMatchObject({
       eventId: gmailId(arrived.msgId),
       name: "message.received",
-      cursor: "1:2",
+      cursor: `1:2:${gmailId(arrived.msgId)}`,
       data: {
         messageId: gmailId(arrived.msgId),
         threadId: gmailId(arrived.thrId),
@@ -65,15 +65,21 @@ describe("gmail-imap message.received", () => {
 
   it("replays mail that arrived since the saved cursor, and starts fresh from a foreign cursor", async () => {
     const connected = await connectGmailImap(gmail)
-    gmail.mailbox.deliver({ from: "a@x.io", subject: "Old", body: "old" })
+    const old = gmail.mailbox.deliver({ from: "a@x.io", subject: "Old", body: "old" })
     const missed = gmail.mailbox.deliver({ from: "a@x.io", subject: "Missed", body: "new" })
 
-    const resumed = await openStream(connected, streamParams("1:1"))
+    const resumed = await openStream(connected, streamParams(`1:1:${gmailId(old.msgId)}`))
     const backlog = await connected.inbox.next("notifications/events/event", resumed.subscriptionId)
     const foreign = await openStream(connected, streamParams("123456"))
 
-    expect(backlog.params).toMatchObject({ eventId: gmailId(missed.msgId) })
-    expect(foreign.active.params).toMatchObject({ cursor: "1:2", truncated: true })
+    expect(backlog.params).toMatchObject({
+      eventId: gmailId(missed.msgId),
+      cursor: `1:2:${gmailId(missed.msgId)}`
+    })
+    expect(foreign.active.params).toMatchObject({
+      cursor: `1:2:${gmailId(missed.msgId)}`,
+      truncated: true
+    })
   })
 
   it("refuses a stream when Google rejects the app password", async () => {
@@ -90,17 +96,41 @@ describe("gmail-imap message.received", () => {
     await expect(opened).rejects.toMatchObject({ code: -32024 })
   })
 
-  it("shares one inbox connection between an account's streams and caps a long backlog", async () => {
+  it("replays everything since the saved position oldest first, each event carrying its own position", async () => {
     const connected = await connectGmailImap(gmail)
-    for (let index = 0; index < 101; index += 1)
+    const delivered = Array.from({ length: 120 }, (_, index) =>
       gmail.mailbox.deliver({ from: "a@x.io", subject: `n${index}`, body: "x" })
+    )
 
-    const first = await openStream(connected, streamParams(null))
-    const second = await openStream(connected, streamParams("1:0"))
+    const live = await openStream(connected, streamParams(null))
+    const resumed = await openStream(connected, streamParams("1:0:0"))
+    const replayed = connected.inbox.forSubscription(resumed.subscriptionId).slice(1)
 
-    expect(first.active.params).toMatchObject({ cursor: "1:101" })
-    expect(second.active.params).toMatchObject({ cursor: "1:101", truncated: true })
-    expect(connected.inbox.forSubscription(second.subscriptionId)).toHaveLength(101)
+    const newest = delivered.at(-1)!
+    expect(live.active.params).toMatchObject({ cursor: `1:120:${gmailId(newest.msgId)}` })
+    expect(resumed.active.params).toMatchObject({ cursor: "1:0:0", truncated: false })
+    expect(replayed.map((event) => event.params?.eventId)).toEqual(
+      delivered.map((message) => gmailId(message.msgId))
+    )
+    expect(replayed.map((event) => event.params?.cursor)).toEqual(
+      delivered.map((message) => `1:${message.uid}:${gmailId(message.msgId)}`)
+    )
+  })
+
+  it("doesn't fire for mail moved back into the inbox", async () => {
+    const connected = await connectGmailImap(gmail)
+    const old = gmail.mailbox.deliver({ from: "a@x.io", subject: "Old", body: "old" })
+    const stream = await openStream(connected, streamParams(null))
+
+    gmail.mailbox.archive(old)
+    gmail.mailbox.moveBackToInbox(old)
+    const fresh = gmail.mailbox.deliver({ from: "a@x.io", subject: "Fresh", body: "new" })
+    await connected.inbox.next("notifications/events/event", stream.subscriptionId)
+
+    const events = connected.inbox
+      .forSubscription(stream.subscriptionId)
+      .filter((notification) => notification.method === "notifications/events/event")
+    expect(events.map((event) => event.params?.eventId)).toEqual([gmailId(fresh.msgId)])
   })
 
   it("doesn't offer polling", async () => {

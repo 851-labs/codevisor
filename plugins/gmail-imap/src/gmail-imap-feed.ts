@@ -1,28 +1,34 @@
-import { sameAddress } from "@codevisor/plugin-gmail/gmail-addresses"
-import type { GmailMessage } from "@codevisor/plugin-gmail/gmail-api"
-import { senderOf } from "@codevisor/plugin-gmail/gmail-message"
+import type { EventOccurrence } from "@codevisor/plugin-kit"
 import type { ImapFlow } from "imapflow"
 
 import type { GmailImapAccount } from "./gmail-imap-account.js"
-import { fetchMessages, newestFirst } from "./gmail-imap-fetch.js"
+import { fetchArrivals, newestFirst } from "./gmail-imap-fetch.js"
+import {
+  type InboxPosition,
+  positionCursor,
+  positionIn,
+  type Replay,
+  replayArrivals
+} from "./gmail-imap-inbox-position.js"
+import { mailboxPaths } from "./gmail-imap-session.js"
 
 export interface InboxFeed {
   accountId: string
   email: string
   client: ImapFlow
-  uidValidity: string
-  lastUid: number
+  position: InboxPosition
   streams: number
   work: Promise<void>
   closed: AbortController
 }
 
 export interface CaughtUp {
+  cursor: string
   truncated: boolean
-  messages: ReadonlyArray<GmailMessage>
+  occurrences: ReadonlyArray<EventOccurrence>
 }
 
-export const maxBacklog = 100
+export const replayBatchSize = 50
 
 export const openInboxFeed = async (
   client: ImapFlow,
@@ -30,13 +36,13 @@ export const openInboxFeed = async (
 ): Promise<InboxFeed> => {
   client.on("error", () => undefined)
   await client.connect()
+  const newestId = await newestMessageId(client, (await mailboxPaths(client)).all)
   const inbox = await client.mailboxOpen("INBOX")
   const feed: InboxFeed = {
     accountId: account.id,
     email: account.email,
     client,
-    uidValidity: String(inbox.uidValidity),
-    lastUid: inbox.uidNext - 1,
+    position: { uidValidity: String(inbox.uidValidity), uid: inbox.uidNext - 1, newestId },
     streams: 0,
     work: Promise.resolve(),
     closed: new AbortController()
@@ -45,31 +51,32 @@ export const openInboxFeed = async (
   return feed
 }
 
-export const feedCursor = (feed: InboxFeed): string => `${feed.uidValidity}:${feed.lastUid}`
+export const feedCursor = (feed: InboxFeed): string => positionCursor(feed.position)
 
 export const catchUp = async (
   feed: InboxFeed,
   cursor: string | null | undefined
 ): Promise<CaughtUp> => {
-  if (cursor == null) return { truncated: false, messages: [] }
+  if (cursor == null) return { cursor: feedCursor(feed), truncated: false, occurrences: [] }
 
-  const since = lastUidIn(cursor, feed.uidValidity)
-  if (since === undefined) return { truncated: true, messages: [] }
+  const from = positionIn(cursor, feed.position.uidValidity)
+  if (from === undefined) return { cursor: feedCursor(feed), truncated: true, occurrences: [] }
 
-  const uids = await uidsBetween(feed, since, feed.lastUid)
-  return {
-    truncated: uids.length > maxBacklog,
-    messages: await incoming(feed, uids.slice(0, maxBacklog))
-  }
+  const occurrences: Array<EventOccurrence> = []
+  await replayBatches(feed, from, feed.position.uid, (replay) =>
+    occurrences.push(...replay.occurrences)
+  )
+  return { cursor, truncated: false, occurrences }
 }
 
-export const newArrivals = async (feed: InboxFeed): Promise<ReadonlyArray<GmailMessage>> => {
-  const uids = await uidsBetween(feed, feed.lastUid, Number.MAX_SAFE_INTEGER)
-  if (uids.length === 0) return []
-
-  feed.lastUid = Math.max(...uids)
-  return incoming(feed, uids)
-}
+export const drainArrivals = (
+  feed: InboxFeed,
+  publish: (occurrences: ReadonlyArray<EventOccurrence>) => void
+): Promise<void> =>
+  replayBatches(feed, feed.position, Number.MAX_SAFE_INTEGER, (replay) => {
+    publish(replay.occurrences)
+    feed.position = replay.position
+  })
 
 export const enqueue = <T>(feed: InboxFeed, task: () => Promise<T>): Promise<T> => {
   const run = feed.work.then(task)
@@ -80,28 +87,35 @@ export const enqueue = <T>(feed: InboxFeed, task: () => Promise<T>): Promise<T> 
   return run
 }
 
-const lastUidIn = (cursor: string, uidValidity: string): number | undefined => {
-  const match = cursorPattern.exec(cursor)
-  if (match === null || match[1] !== uidValidity) return undefined
-
-  return Number(match[2])
+const replayBatches = async (
+  feed: InboxFeed,
+  from: InboxPosition,
+  through: number,
+  onBatch: (replay: Replay) => void
+): Promise<void> => {
+  const uids = await uidsAfter(feed, from.uid, through)
+  let position = from
+  for (let start = 0; start < uids.length; start += replayBatchSize) {
+    const arrivals = await fetchArrivals(feed.client, uids.slice(start, start + replayBatchSize), [
+      inboxLabel
+    ])
+    const replay = replayArrivals(arrivals, position, feed.email)
+    onBatch(replay)
+    position = replay.position
+  }
 }
 
-const uidsBetween = async (feed: InboxFeed, after: number, through: number) =>
-  (await newestFirst(feed.client, { uid: `${after + 1}:*` })).filter(
-    (uid) => uid > after && uid <= through
-  )
+const uidsAfter = async (feed: InboxFeed, after: number, through: number): Promise<Array<number>> =>
+  (await newestFirst(feed.client, { uid: `${after + 1}:*` }))
+    .filter((uid) => uid > after && uid <= through)
+    .toReversed()
 
-const incoming = async (
-  feed: InboxFeed,
-  uids: ReadonlyArray<number>
-): Promise<Array<GmailMessage>> =>
-  (await fetchMessages(feed.client, uids.toReversed(), "metadata", [inboxLabel])).filter(
-    (message) => isIncoming(message, feed.email)
-  )
+const newestMessageId = async (client: ImapFlow, allMail: string): Promise<bigint> => {
+  const mailbox = await client.mailboxOpen(allMail, { readOnly: true })
+  if (mailbox.exists === 0) return 0n
 
-const isIncoming = (message: GmailMessage, email: string): boolean =>
-  !message.labelIds.includes("SENT") && !sameAddress(senderOf(message), email)
+  const newest = await client.fetchOne("*", { uid: true })
+  return newest === false ? 0n : BigInt(newest.emailId ?? 0)
+}
 
-const cursorPattern = /^(\d+):(\d+)$/
 const inboxLabel = "\\Inbox"
