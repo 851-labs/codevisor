@@ -8,11 +8,14 @@ import ScreenSharingV2
 final class ScreenSharingAttempt {
   struct Plan {
     var intent: ServerScreenSharingRequest.Intent
-    var preferredDisplayId: String?
+    var wantedDisplayId: @MainActor () -> String?
+    var returnToDisplayId: @MainActor () -> String? = { nil }
   }
 
   enum Report {
     case transport(ScreenSharingTransportEvent)
+    case unavailable([ServerScreenSharingUnavailableDisplay])
+    case switchesDisplayByReconnecting(Bool)
     case takingLong
     case firstFrameDecoded
   }
@@ -80,10 +83,11 @@ final class ScreenSharingAttempt {
     do {
       if let end = try await host.whyItEnded() { return end }
       try checkOpen()
-      let capabilities = try await host.capabilities()
+      let capabilities = try await host.capabilities { report(.unavailable($0.base.unavailable ?? [])) }
       try checkOpen()
       let transport = try makeTransport(for: capabilities)
       self.transport = transport
+      report(.switchesDisplayByReconnecting(transport.switchesDisplayByReconnecting))
       try await transport.open { [weak self] in self?.handle($0) }
       guard let end = await transport.monitor() else { throw CancellationError() }
 
@@ -107,7 +111,10 @@ final class ScreenSharingAttempt {
     report(.transport(.sharing(display: nil, displays: displays)))
 
     if machine.target == nil, capabilities.base.provider == "vnc", let makeVNC = machine.makeVNCTransport {
-      guard let display = displays.first(where: { $0.id == plan.preferredDisplayId }) ?? displays.first else {
+      let wanted = plan.wantedDisplayId()
+      let before = plan.returnToDisplayId()
+      let offered = displays.first { $0.id == wanted } ?? displays.first { $0.id == before }
+      guard let display = offered ?? displays.first else {
         throw ScreenSharingAttemptEnd.refused(.noDisplay)
       }
 
@@ -121,7 +128,7 @@ final class ScreenSharingAttempt {
 
     return ScreenSharingMediaSessionTransport(
       host: host, machine: machine, clock: clock,
-      plan: .init(capabilities: capabilities, intent: plan.intent, preferredDisplayId: plan.preferredDisplayId))
+      plan: .init(capabilities: capabilities, intent: plan.intent, preferredDisplayId: plan.wantedDisplayId()))
   }
 
   private func handle(_ event: ScreenSharingTransportEvent) {

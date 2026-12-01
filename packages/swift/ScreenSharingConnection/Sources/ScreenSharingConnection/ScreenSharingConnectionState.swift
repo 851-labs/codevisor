@@ -6,4 +6,8 @@ public enum ScreenSharingConnectionState: Equatable, Sendable {
   case live
   case reconnecting
   case failed(ScreenSharingFailureReason)
+
+  public var isConnecting: Bool {
+    if case .connecting = self { true } else { false }
+  }
 }
