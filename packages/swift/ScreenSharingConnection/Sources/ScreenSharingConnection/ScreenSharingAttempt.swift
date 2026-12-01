@@ -9,6 +9,7 @@ final class ScreenSharingAttempt {
   struct Plan {
     var intent: ServerScreenSharingRequest.Intent
     var wantedDisplayId: @MainActor () -> String?
+    var returnToDisplayId: @MainActor () -> String? = { nil }
   }
 
   enum Report {
@@ -111,7 +112,9 @@ final class ScreenSharingAttempt {
 
     if machine.target == nil, capabilities.base.provider == "vnc", let makeVNC = machine.makeVNCTransport {
       let wanted = plan.wantedDisplayId()
-      guard let display = displays.first(where: { $0.id == wanted }) ?? displays.first else {
+      let before = plan.returnToDisplayId()
+      let offered = displays.first { $0.id == wanted } ?? displays.first { $0.id == before }
+      guard let display = offered ?? displays.first else {
         throw ScreenSharingAttemptEnd.refused(.noDisplay)
       }
 

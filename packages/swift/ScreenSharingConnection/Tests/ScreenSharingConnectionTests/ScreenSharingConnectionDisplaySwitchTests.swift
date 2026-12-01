@@ -187,6 +187,35 @@ struct ScreenSharingConnectionDisplaySwitchTests {
     #expect(harness.connection.display == Self.second, "the older heartbeat's answer is not shown")
   }
 
+  @Test("A pick while a session is starting on the host stops that session before starting one for the pick")
+  func stopsTheStartingSessionBeforeThePick() async {
+    let host = FakeHost()
+    host.displays = [Self.first, Self.second]
+    let harness = ConnectionHarness(host: host)
+    harness.show()
+    _ = await harness.startedSession()
+
+    harness.connection.switchDisplay(to: Self.second.id)
+    await awaitObserved { harness.host.stops.count == 1 && harness.host.starts.count == 2 }
+
+    #expect(harness.host.starts.last?.displayId == Self.second.id)
+  }
+
+  @Test("Picking the display the connection is already opening doesn't start over")
+  func keepsTheAttemptForTheDisplayBeingOpened() async {
+    let host = FakeHost()
+    host.displays = [Self.first, Self.second]
+    let harness = ConnectionHarness(host: host)
+    harness.connection.preferredDisplayId = Self.second.id
+    harness.show()
+
+    harness.connection.switchDisplay(to: Self.second.id)
+    #expect(harness.connection.displaySwitch == nil)
+    await harness.goLive()
+
+    #expect(harness.host.starts.map(\.displayId) == [Self.second.id] && harness.host.stops.isEmpty)
+  }
+
   @Test("A pick while the connection is still coming up opens the picked display, and is saved once it shows")
   func picksWhileConnecting() async {
     let host = FakeHost()

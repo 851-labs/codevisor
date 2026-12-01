@@ -10,8 +10,4 @@ public enum ScreenSharingConnectionState: Equatable, Sendable {
   public var isConnecting: Bool {
     if case .connecting = self { true } else { false }
   }
-
-  public var isUnderway: Bool {
-    isConnecting || self == .live || self == .reconnecting
-  }
 }

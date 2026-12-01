@@ -96,6 +96,11 @@ struct ScreenSharingViewerTests {
     ]
     #expect(state.offersAChoiceOfDisplays)
     #expect(state.displays == [Self.display])
+
+    state.surface.displays = []
+    state.surface.unavailableDisplays.append(
+      ServerScreenSharingUnavailableDisplay(id: "vnc:screen", name: "Screen", problem: "Nobody is logged in."))
+    #expect(!state.offersAChoiceOfDisplays, "nothing to pick when no display can be viewed")
   }
 
   @Test func aFailedSwitchNamesThePickedDisplayEvenOnceItIsNoLongerListed() {

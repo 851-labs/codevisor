@@ -154,6 +154,42 @@ struct ScreenSharingVNCDisplaySwitchTests {
     #expect(connection.displaySwitch?.phase == .switching && connection.preferredDisplayId == nil)
   }
 
+  @Test("A picked display the machine no longer offers goes back to the display shown before, not the first one")
+  func goesBackToTheDisplayShownBefore() async throws {
+    let server = try await RFBLoopbackServer()
+    defer { server.stop() }
+    let projector = ServerScreenSharingDisplay(id: "vnc:projector", name: "Projector", width: 64, height: 48)
+    let (harness, opened) = linuxMachine(port: server.port, displays: [Self.desktop, Self.screen, projector])
+    let connection = harness.connection
+    connection.preferredDisplayId = projector.id
+    _ = harness.show()
+    await awaitObserved { connection.state == .live }
+    harness.host.displays = [Self.desktop, projector]
+
+    connection.switchDisplay(to: Self.screen.id)
+    await awaitObserved { connection.displaySwitch?.phase != .switching && connection.state == .live }
+
+    #expect(connection.display == projector && opened.ids == [projector.id, projector.id])
+  }
+
+  @Test("A machine that can't be reached in the middle of a pick keeps the pick, and opens it once back")
+  func keepsThePickThroughALostConnection() async throws {
+    let server = try await RFBLoopbackServer()
+    defer { server.stop() }
+    let (harness, opened) = linuxMachine(port: server.port)
+    let connection = harness.connection
+    _ = harness.show()
+    await awaitObserved { connection.state == .live }
+    harness.host.answerNext(.capabilities, .failure(FakeHost.unreachable))
+
+    connection.switchDisplay(to: Self.screen.id)
+    await harness.elapseRetryWait(.seconds(1))
+    #expect(connection.displaySwitch?.phase == .switching, "the lost connection isn't the display failing")
+    await awaitObserved { connection.state == .live && connection.displaySwitch?.phase == .confirmed }
+
+    #expect(connection.display == Self.screen && opened.ids == [Self.desktop.id, Self.screen.id])
+  }
+
   @Test("The displays the machine can't share are kept with the reason it gives")
   func keepsWhyADisplayIsUnavailable() async throws {
     let server = try await RFBLoopbackServer()

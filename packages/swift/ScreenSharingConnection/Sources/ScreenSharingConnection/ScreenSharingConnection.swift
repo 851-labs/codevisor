@@ -82,13 +82,18 @@ public final class ScreenSharingConnection {
 
   private func switchByReconnecting(to displayId: String) -> Bool {
     guard picksByReconnecting else { return false }
-    guard (pendingSwitch?.displayId ?? display?.id) != displayId else { return true }
+    guard (pendingSwitch?.displayId ?? display?.id ?? wantedDisplayId) != displayId else { return true }
 
     pendingSwitch = ScreenSharingReconnectSwitch(displayId: displayId, returnTo: pendingSwitch?.returnTo ?? display?.id)
     machine.userAsked()
-    handle(.displayPicked)
+    pickAgain()
     displaySwitch = switching(to: displayId, .switching)
     return true
+  }
+
+  private func pickAgain() {
+    stopOnHost()
+    handle(.displayPicked)
   }
 
   private func switchInSession(to displayId: String) -> Bool {
@@ -135,14 +140,17 @@ public final class ScreenSharingConnection {
     preferredDisplayId = pending.displayId
   }
 
-  private func returnFromPendingSwitch() -> Bool {
-    guard let pending = pendingSwitch else { return false }
+  private func returnFromPendingSwitch() {
+    guard let pending = pendingSwitch else { return }
 
     pendingSwitch = nil
     returnTo = pending.returnTo
     displaySwitch = switching(to: pending.displayId, .unavailable(message: problem(of: pending.displayId)))
     display = displays.first { $0.id == pending.returnTo }
-    return true
+  }
+
+  private func isThePickFailing(_ end: ScreenSharingAttemptEnd) -> Bool {
+    pendingSwitch != nil && isOnScreen && end != .dropped(.cantReach)
   }
 
   private func abandonPendingSwitch() {
@@ -239,16 +247,18 @@ public final class ScreenSharingConnection {
     switch command {
     case .start(let intent, let wait, let asksWhyItEnded):
       if asksWhyItEnded { host.sessionDropped() }
-      start(.init(intent: intent, wantedDisplayId: wantedDisplay), after: wait)
+      start(.init(intent: intent, wantedDisplayId: wantedDisplay, returnToDisplayId: displayBeforeThePick), after: wait)
     case .restart:
       stopOnHost()
-      start(.init(intent: .attach, wantedDisplayId: wantedDisplay), after: .zero)
+      start(
+        .init(intent: .attach, wantedDisplayId: wantedDisplay, returnToDisplayId: displayBeforeThePick), after: .zero)
     case .stop:
       stop()
       abandonPendingSwitch()
     case .stopAndTryQuietly(let wait):
       stop()
-      start(.init(intent: .attach, wantedDisplayId: wantedDisplay), after: wait)
+      start(
+        .init(intent: .attach, wantedDisplayId: wantedDisplay, returnToDisplayId: displayBeforeThePick), after: wait)
     case nil:
       break
     }
@@ -280,11 +290,10 @@ public final class ScreenSharingConnection {
     }
     attempt?.runner = runner
     guard let end = await runner.run(), attempt?.id == id else { return }
-    guard returnFromPendingSwitch(), isOnScreen, end != .dropped(.cantReach) else {
-      return handle(.attemptEnded(end))
-    }
+    guard isThePickFailing(end) else { return handle(.attemptEnded(end)) }
 
-    handle(.displayPicked)
+    returnFromPendingSwitch()
+    pickAgain()
   }
 
   private func receive(_ report: ScreenSharingAttempt.Report, from id: UUID) {
@@ -328,6 +337,10 @@ public final class ScreenSharingConnection {
 
   private var wantedDisplay: @MainActor () -> String? {
     { [weak self] in self?.wantedDisplayId }
+  }
+
+  private var displayBeforeThePick: @MainActor () -> String? {
+    { [weak self] in self?.pendingSwitch?.returnTo }
   }
 
   private func stop() {

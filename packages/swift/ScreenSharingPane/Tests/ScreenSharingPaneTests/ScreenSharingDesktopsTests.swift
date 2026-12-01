@@ -126,6 +126,65 @@ struct ScreenSharingDesktopsTests {
     #expect(relaunched?.selectedDisplay == FakeHost.second)
   }
 
+  @Test("Picking a display again after its switch failed, while the share is off, saves it once it shows")
+  func secondPickAfterAFailureIsSaved() async {
+    let harness = DesktopsHarness()
+    harness.host.displays = [FakeHost.display, FakeHost.second]
+    harness.host.displaySwitchAnswer = .unavailable(message: "That display is asleep.")
+    let model = harness.model()
+    let view = harness.show(model)
+    await harness.goLive(model)
+    model?.select(displayId: FakeHost.second.id)
+    await awaitObserved { model?.displaySwitchFailure != nil }
+    harness.hide(view, of: model)
+    await turnOff(model, harness)
+
+    model?.select(displayId: FakeHost.second.id)
+    harness.showAgain(view, of: model)
+    await harness.goLive(model)
+
+    #expect(model?.selectedDisplay == FakeHost.second)
+    #expect(await savedDisplay(harness) == FakeHost.second.id)
+  }
+
+  private func turnOff(_ model: ScreenSharingPaneModel?, _ harness: DesktopsHarness) async {
+    for wait in [ScreenSharingConnectionDeadlines.unseenDebounce, ScreenSharingConnectionDeadlines.linger] {
+      guard model?.state != .off else { return }
+
+      await harness.clock.waitForSleep(wait)
+      harness.clock.advance(by: wait)
+      await Task.yield()
+    }
+    await awaitObserved { model?.state == .off }
+  }
+
+  @Test("A pick of the display the pane was seeded with is saved only once it shows")
+  func seededPickIsSavedOnlyOnceShown() async {
+    let harness = DesktopsHarness()
+    harness.host.displays = [FakeHost.display]
+    let model = harness.model(seedDisplayId: FakeHost.second.id)
+    harness.show(model)
+    await harness.goLive(model)
+    harness.host.displays = [FakeHost.display, FakeHost.second]
+    harness.host.displaySwitchAnswer = .unavailable(message: "That display is asleep.")
+    await harness.heartbeat()
+    await awaitObserved { model?.displays.count == 2 }
+
+    model?.select(displayId: FakeHost.second.id)
+    await awaitObserved { model?.displaySwitchFailure != nil }
+
+    #expect(await savedDisplay(harness) == nil)
+  }
+
+  private func savedDisplay(_ harness: DesktopsHarness) async -> String? {
+    let preferences = ScreenSharingMachinePreferences(defaults: harness.defaults)
+    for _ in 0..<50 {
+      if let saved = preferences.preferredDisplay(machineId: DesktopsHarness.machineId) { return saved }
+      await Task.yield()
+    }
+    return nil
+  }
+
   @Test("A pick the machine can't switch to isn't saved, and the phone says why until it's dismissed")
   func failedPickIsNotSaved() async {
     let harness = DesktopsHarness()

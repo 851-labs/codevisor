@@ -67,7 +67,7 @@ public final class ScreenSharingPaneModel {
 
   public var unavailableDisplays: [ServerScreenSharingUnavailableDisplay] { connection.unavailableDisplays }
 
-  public var offersAChoiceOfDisplays: Bool { displays.count + unavailableDisplays.count > 1 }
+  public var offersAChoiceOfDisplays: Bool { !displays.isEmpty && displays.count + unavailableDisplays.count > 1 }
 
   public var selectedDisplay: ServerScreenSharingDisplay? { connection.display }
 
@@ -103,8 +103,8 @@ public final class ScreenSharingPaneModel {
     guard id != pickedDisplayId, displays.contains(where: { $0.id == id }) else { return }
 
     dismissedDisplaySwitch = nil
-    chosenDisplay.choose(id)
     connection.switchDisplay(to: id)
+    chosenDisplay.choose(id)
   }
 
   public var displaySwitchFailure: String? {

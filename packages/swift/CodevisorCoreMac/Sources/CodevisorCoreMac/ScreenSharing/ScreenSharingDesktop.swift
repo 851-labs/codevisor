@@ -57,7 +57,7 @@ public final class ScreenSharingDesktop {
       observe { [weak self] in self?.connectionChanged(to: connection.state) },
       observe { [weak self] in self?.settleTheChosenDisplay(connection.displaySwitch) },
       observe { [weak self] in
-        self?.saveTheChosenDisplay(preferred: connection.preferredDisplayId, shared: connection.display?.id)
+        self?.saveTheChosenDisplay(shown: connection.state == .live ? connection.display?.id : nil)
         self?.configureResolution(for: connection.display?.id, among: connection.displays)
       },
     ]
@@ -157,7 +157,7 @@ public final class ScreenSharingDesktop {
   func selectDisplay(_ displayId: String) {
     chosenDisplayId = displayId
     connection.switchDisplay(to: displayId)
-    saveTheChosenDisplay(preferred: connection.preferredDisplayId, shared: connection.display?.id)
+    saveTheChosenDisplay(shown: connection.state == .live ? connection.display?.id : nil)
   }
 
   func askForTheSavedDisplay(seed: String?) {
@@ -214,8 +214,8 @@ public final class ScreenSharingDesktop {
     }
   }
 
-  private func saveTheChosenDisplay(preferred: String?, shared: String?) {
-    guard let chosenDisplayId, chosenDisplayId == preferred || chosenDisplayId == shared else { return }
+  private func saveTheChosenDisplay(shown: String?) {
+    guard let chosenDisplayId, chosenDisplayId == shown else { return }
     guard connection.displaySwitch?.phase != .switching else { return }
 
     preferences.setPreferredDisplay(chosenDisplayId, machineId: machineId)
