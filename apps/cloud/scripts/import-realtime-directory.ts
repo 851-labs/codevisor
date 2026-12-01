@@ -1,6 +1,7 @@
 import { connectDatabase } from "@codevisor/cloud-db"
 import { RealtimeClient, realtimeSigner } from "@codevisor/cloud-realtime"
 
+import { untilDeployed } from "../src/deployed-transport.ts"
 import { importLegacyDirectory } from "../src/realtime-import.ts"
 
 const required = (name: string): string => {
@@ -16,7 +17,7 @@ const database = connectDatabase(required("CLOUD_DATABASE_URL"))
 const signer = realtimeSigner(required("REALTIME_SIGNING_KEY"))
 const realtime = new RealtimeClient({
   baseUrl: required("REALTIME_URL"),
-  transport: (request) => fetch(request),
+  transport: untilDeployed((request) => fetch(request)),
   token: signer.internalToken
 })
 try {
