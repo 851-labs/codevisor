@@ -12,7 +12,10 @@ public final class PluginAccountGuideModel: Identifiable {
   public private(set) var isSaving = false
   public private(set) var stepIndex = 0
   public private(set) var furthestStepIndex = 0
-  public var errorMessage: String?
+  public var errorMessage: String? {
+    didSet { if errorMessage == nil { rejectedFieldKey = nil } }
+  }
+  public private(set) var rejectedFieldKey: String?
   public var draft: ConfigFieldDraft
 
   @ObservationIgnored public let spec: ServerPluginAccountSpec
@@ -140,8 +143,15 @@ public final class PluginAccountGuideModel: Identifiable {
     index >= firstStepIndex && index <= furthestStepIndex && index != stepIndex
   }
 
+  public var canConnect: Bool { guide != nil && !isSaving && !needsCloudSignIn && draft.isComplete }
+
   public func save() async -> ServerPluginAccount? {
-    guard let guide, isLastStep, canContinue else { return nil }
+    guard isLastStep, canContinue else { return nil }
+    return await connect()
+  }
+
+  public func connect() async -> ServerPluginAccount? {
+    guard let guide, canConnect else { return nil }
 
     isSaving = true
     defer { isSaving = false }
@@ -150,8 +160,10 @@ public final class PluginAccountGuideModel: Identifiable {
       errorMessage = nil
       return saved
     } catch {
-      returnToStep(refusing: ServerPluginAccountRefusal.fieldKey(in: error))
+      let fieldKey = ServerPluginAccountRefusal.fieldKey(in: error)
+      returnToStep(refusing: fieldKey)
       errorMessage = ErrorReporter.userFacingMessage(for: error)
+      rejectedFieldKey = fieldKey
       return nil
     }
   }

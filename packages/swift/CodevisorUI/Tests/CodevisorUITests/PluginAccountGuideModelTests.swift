@@ -33,6 +33,31 @@ struct PluginAccountGuideModelTests {
     #expect(setup.errorMessage == nil)
   }
 
+  @Test("Connecting from one form names the rejected field until it's edited")
+  func singleFormConnectNamesRejectedField() async throws {
+    let transport = SetupTransport()
+    transport.respond("GET /v1/plugins/mcp-1/accounts/acct-new/guide", with: Self.twoFieldGuide)
+    transport.respond(
+      "POST /v1/plugins/mcp-1/accounts",
+      with: #"{"error":"That isn't a Signing Secret.","code":"accountFieldInvalid","details":{"key":"secret"}}"#,
+      status: 400)
+    let spec = try JSONDecoder().decode(ServerPluginAccountSpec.self, from: Data(Self.twoFieldSpec.utf8))
+    let setup = PluginAccountGuideModel(
+      spec: spec, serverId: "mcp-1", client: client(transport), accountId: "acct-new")
+    await setup.load()
+
+    setup.setValue(.string("nope"), for: "secret")
+    #expect(!setup.canConnect)
+    setup.setValue(.string("xoxp-1"), for: "token")
+    #expect(setup.canConnect && setup.stepIndex == 0)
+
+    #expect(await setup.connect() == nil)
+    #expect(setup.rejectedFieldKey == "secret" && setup.errorMessage == "That isn't a Signing Secret.")
+
+    setup.setValue(.string("abc123"), for: "secret")
+    #expect(setup.rejectedFieldKey == nil && setup.errorMessage == nil)
+  }
+
   @Test("Continuing opens a step's link and moves on, then connects on the last step")
   func guidedSetupContinues() async throws {
     let transport = SetupTransport()
