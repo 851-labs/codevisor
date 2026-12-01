@@ -34,7 +34,7 @@ public struct PluginAccountGuideCurrentStep: View {
             .top, index == 0 ? PluginAccountGuideMetrics.fieldSpacing - PluginAccountGuideMetrics.detailSpacing : 0)
       }
       if let errorMessage = model.errorMessage {
-        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+        Text(errorMessage)
           .font(PluginAccountGuideMetrics.errorFont)
           .foregroundStyle(.red)
           .fixedSize(horizontal: false, vertical: true)
