@@ -17,9 +17,11 @@ export interface GuideIngressUrl {
 export const resolveAccountGuide = (
   guide: PluginAccountGuide,
   accountId: string,
-  ingress: ReadonlyArray<GuideIngressUrl>
+  ingress: ReadonlyArray<GuideIngressUrl>,
+  pluginName: string
 ): ResolvedPluginAccountGuide => {
   const values = new Map(ingress.map((entry) => [entry.name, entry.url]))
+  requireIngress(guide, values, pluginName)
   return {
     accountId,
     title: guide.title,
@@ -75,22 +77,35 @@ const filledJson = (value: unknown, values: IngressValues): unknown => {
 }
 
 const filled = (text: string, values: IngressValues): string =>
-  text.replaceAll(ingressPlaceholder, (_match, name: string) => ingressUrl(values, name))
+  text.replaceAll(ingressPlaceholder, (_match, name: string) => values.get(name) ?? "")
 
 const ingressPlaceholder = /\{\{ingress\.([\w-]+)\}\}/g
 
-const ingressUrl = (values: IngressValues, name: string): string => {
-  const url = values.get(name)
-  if (url !== undefined) return url
+const ingressNames = (guide: PluginAccountGuide): ReadonlyArray<string> =>
+  [...JSON.stringify(guide.steps).matchAll(ingressPlaceholder)].map((match) => match[1] ?? "")
+
+export const guideUsesIngress = (guide: PluginAccountGuide): boolean =>
+  ingressNames(guide).length > 0
+
+const requireIngress = (
+  guide: PluginAccountGuide,
+  values: IngressValues,
+  pluginName: string
+): void => {
+  if (ingressNames(guide).every((name) => values.has(name))) return
 
   throw new HttpFailure(
     409,
     "Sign in to Codevisor Cloud to set up this account. Codevisor Cloud gives it the webhook URL its events arrive at.",
-    cloudSignInRequiredCode
+    cloudSignInRequiredCode,
+    { step: cloudSignInStep(pluginName) }
   )
 }
 
 export const cloudSignInRequiredCode = "cloudSignInRequired"
 
-export const guideUsesIngress = (guide: PluginAccountGuide): boolean =>
-  JSON.stringify(guide.steps).includes("{{ingress.")
+const cloudSignInStep = (pluginName: string) => ({
+  title: "Sign in to Codevisor Cloud",
+  detail: `${pluginName} sends events to Codevisor through Codevisor Cloud.`,
+  fields: []
+})

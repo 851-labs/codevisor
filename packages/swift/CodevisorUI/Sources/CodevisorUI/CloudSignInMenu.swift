@@ -7,11 +7,17 @@
     let cloud: CloudAccountController
     let signIn: (CloudSignInProvider) -> Void
     let signInWithEmail: () -> Void
+    var prominent = false
 
     var body: some View {
-      CloudSignInMenuButton(title: "Sign In", items: items)
-        .fixedSize()
-        .disabled(items.isEmpty)
+      if prominent {
+        CloudSignInMenuButton(title: "Sign In", items: items, prominent: true)
+          .disabled(items.isEmpty)
+      } else {
+        CloudSignInMenuButton(title: "Sign In", items: items)
+          .fixedSize()
+          .disabled(items.isEmpty)
+      }
     }
 
     private var items: [CloudSignInMenuItem] {

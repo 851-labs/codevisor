@@ -196,8 +196,8 @@ export const makePluginAccounts = (deps: PluginAccountsDeps): PluginAccounts => 
       if (guide === undefined) throw new HttpFailure(404, `${server.name} has no setup guide`)
 
       const id = requireGuideAccountId(accountId)
-      if (!guideUsesIngress(guide)) return resolveAccountGuide(guide, id, [])
-      return resolveAccountGuide(guide, id, await ingress())
+      if (!guideUsesIngress(guide)) return resolveAccountGuide(guide, id, [], server.name)
+      return resolveAccountGuide(guide, id, await ingress(), server.name)
     },
     remove: async (serverId, accountId) => {
       const account = await ownedAccount(serverId, accountId)

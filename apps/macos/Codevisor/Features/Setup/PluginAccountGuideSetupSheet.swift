@@ -19,10 +19,16 @@ struct PluginAccountGuideSetupSheet: View {
       PluginAccountGuideStepList(model: model, onSubmit: primaryAction)
         .padding(.horizontal, 28)
       if let loadError = model.loadError {
-        PluginAccountGuideLoadError(message: loadError, cloud: cloudToSignIn) { Task { await model.load() } }
+        PluginAccountGuideLoadError(message: loadError) { Task { await model.load() } }
       }
-      PluginAccountGuidePrimaryButton(model: model, action: primaryAction)
-        .padding(.horizontal, 28)
+      Group {
+        if model.isOnCloudSignInStep {
+          PluginAccountGuideCloudSignInButton(cloud: environment.cloud) { Task { await model.load() } }
+        } else {
+          PluginAccountGuidePrimaryButton(model: model, action: primaryAction)
+        }
+      }
+      .padding(.horizontal, 28)
     }
     .padding(.top, 32)
     .padding(.bottom, 24)
@@ -40,10 +46,6 @@ struct PluginAccountGuideSetupSheet: View {
     .animation(.snappy(duration: 0.2), value: model.stepIndex)
     .task { await model.load() }
     .task(id: environment.cloud.state.isSignedIn) { await reloadAfterCloudSignIn() }
-  }
-
-  private var cloudToSignIn: CloudAccountController? {
-    model.needsCloudSignIn && !environment.cloud.state.isSignedIn ? environment.cloud : nil
   }
 
   private func reloadAfterCloudSignIn() async {
@@ -114,9 +116,26 @@ private struct PluginAccountGuideTrailingIconLabelStyle: LabelStyle {
   }
 }
 
+private struct PluginAccountGuideCloudSignInButton: View {
+  let cloud: CloudAccountController
+  let onRetry: () -> Void
+
+  var body: some View {
+    if cloud.state.isSignedIn {
+      Button(action: onRetry) {
+        Text("Try Again").frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.borderedProminent)
+      .controlSize(.large)
+      .keyboardShortcut(.defaultAction)
+    } else {
+      CloudSignInControl(cloud: cloud, prominent: true)
+    }
+  }
+}
+
 private struct PluginAccountGuideLoadError: View {
   let message: String
-  let cloud: CloudAccountController?
   let onRetry: () -> Void
 
   var body: some View {
@@ -125,11 +144,7 @@ private struct PluginAccountGuideLoadError: View {
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
-      if let cloud {
-        CloudSignInControl(cloud: cloud)
-      } else {
-        Button("Try Again", action: onRetry)
-      }
+      Button("Try Again", action: onRetry)
     }
     .frame(maxWidth: .infinity)
     .padding(.horizontal, 28)

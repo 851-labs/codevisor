@@ -210,7 +210,14 @@ describe("guided account setup", () => {
     await expect(accounts.guide(server.id, guidedAccountId, async () => [])).rejects.toMatchObject({
       status: 409,
       code: "cloudSignInRequired",
-      message: expect.stringContaining("Sign in to Codevisor Cloud to set up this account.")
+      message: expect.stringContaining("Sign in to Codevisor Cloud to set up this account."),
+      details: {
+        step: {
+          title: "Sign in to Codevisor Cloud",
+          detail: `${server.name} sends events to Codevisor through Codevisor Cloud.`,
+          fields: []
+        }
+      }
     })
   })
 

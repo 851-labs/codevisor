@@ -28,23 +28,39 @@ struct PluginAccountGuideModelTests {
     #expect(setup.errorMessage == "That isn't a Signing Secret.")
   }
 
-  @Test("A guide that needs a webhook URL asks for Codevisor Cloud when signed out")
+  @Test("A guide that needs Codevisor Cloud starts with a sign-in step, then checks it off and carries on")
   func guidedSetupNeedsCloud() async throws {
     let transport = SetupTransport()
     transport.respond(
       "GET /v1/plugins/mcp-1/accounts/acct-new/guide",
-      with: #"{"error":"Sign in to Codevisor Cloud to set up this account.","code":"cloudSignInRequired"}"#,
+      with: #"{"error":"Sign in.","code":"cloudSignInRequired","details":{"step":"#
+        + #"{"title":"Sign in to Codevisor Cloud","detail":"Slack sends events through Cloud.","fields":[]}}}"#,
       status: 409)
     let spec = try JSONDecoder().decode(ServerPluginAccountSpec.self, from: Data(Self.guidedSpec.utf8))
     let setup = PluginAccountGuideModel(
       spec: spec, serverId: "mcp-1", client: client(transport), accountId: "acct-new")
 
     await setup.load()
-    #expect(setup.needsCloudSignIn && !setup.canContinue)
+    #expect(setup.steps.map(\.title) == ["Sign in to Codevisor Cloud", "Create the app", "Paste the token"])
+    #expect(setup.isOnCloudSignInStep && setup.isFirstStep && !setup.canContinue && setup.loadError == nil)
 
     transport.respond("GET /v1/plugins/mcp-1/accounts/acct-new/guide", with: Self.resolvedGuide)
     await setup.load()
-    #expect(!setup.needsCloudSignIn && setup.loadError == nil && setup.canContinue)
+    #expect(setup.steps.count == 3 && setup.stepIndex == 1 && setup.isFinished(stepAt: 0))
+    #expect(setup.isFirstStep && setup.canContinue && !setup.canRevisit(stepAt: 0))
+  }
+
+  @Test("A guide shows only its own steps when Codevisor Cloud is already signed in")
+  func guidedSetupSignedIn() async throws {
+    let transport = SetupTransport()
+    transport.respond("GET /v1/plugins/mcp-1/accounts/acct-new/guide", with: Self.resolvedGuide)
+    let spec = try JSONDecoder().decode(ServerPluginAccountSpec.self, from: Data(Self.guidedSpec.utf8))
+    let setup = PluginAccountGuideModel(
+      spec: spec, serverId: "mcp-1", client: client(transport), accountId: "acct-new")
+
+    await setup.load()
+
+    #expect(setup.steps.map(\.title) == ["Create the app", "Paste the token"] && setup.stepIndex == 0)
   }
 
   private func client(_ transport: SetupTransport) -> CodevisorServerClient {

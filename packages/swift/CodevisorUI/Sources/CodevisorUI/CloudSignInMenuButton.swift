@@ -11,14 +11,19 @@
   struct CloudSignInMenuButton: NSViewRepresentable {
     let title: String
     let items: [CloudSignInMenuItem]
+    var prominent = false
+
+    private let prominentHeight: CGFloat = 28
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> MenuPushButton {
       let button = MenuPushButton(title: title, target: context.coordinator, action: #selector(Coordinator.open(_:)))
       button.bezelStyle = .push
-      button.controlSize = .regular
-      button.setContentHuggingPriority(.required, for: .horizontal)
+      button.controlSize = prominent ? .large : .regular
+      button.keyEquivalent = prominent ? "\r" : ""
+      if prominent { button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large)) }
+      button.setContentHuggingPriority(prominent ? .defaultLow : .required, for: .horizontal)
       return button
     }
 
@@ -29,7 +34,9 @@
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: MenuPushButton, context: Context) -> CGSize? {
-      nsView.intrinsicContentSize
+      let size = nsView.intrinsicContentSize
+      guard prominent, let width = proposal.width else { return size }
+      return CGSize(width: width, height: max(size.height, prominentHeight))
     }
 
     final class Coordinator: NSObject {
