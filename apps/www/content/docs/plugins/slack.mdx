@@ -51,18 +51,20 @@ events.
 ## Connect your workspace
 
 Codevisor reaches Slack through a small app that you create in your own workspace, so no one else's
-app gets access to your messages. Codevisor walks you through it when you install the plugin:
+app gets access to your messages. Slack sends events to Codevisor through Codevisor Cloud, so sign
+in to Codevisor Cloud first; the setup offers to sign you in if you haven't. Codevisor walks you
+through it when you install the plugin:
 
 1. In Codevisor, open **Settings › Plugins**, choose **Browse Plugins…**, and install **Slack**.
    The **Connect Slack** setup opens.
-2. Choose **Create Slack App**. Slack opens with the app's settings filled in. Pick your workspace,
-   choose **Next**, then **Create and Install**, and **Allow** the install.
-3. When Slack says **Codevisor is ready!**, choose **Go to App Settings**. Under **App Credentials**,
-   choose **Show** next to **Signing Secret**, copy it, and paste it into Codevisor.
-4. Open **OAuth & Permissions** in the sidebar, copy the **User OAuth Token** (it starts with
-   `xoxp-`), and paste it into Codevisor.
-5. Choose **Connect**. Codevisor checks the token with Slack and names the account after your
-   workspace.
+2. Choose **Create Slack App**. Slack opens with the app's name, permissions, and events URL filled
+   in. Pick your workspace, then choose **Next** and **Create**.
+3. Slack opens the app's **Basic Information** page. Under **App Credentials**, choose **Show** next
+   to **Signing Secret**, copy it, and paste it into Codevisor.
+4. In Slack, choose **Install App** in the sidebar, then **Install to Workspace**, and **Allow**.
+5. Copy the **User OAuth Token** that Slack now shows (it starts with `xoxp-`), paste it into
+   Codevisor, and choose **Connect**. Codevisor checks the token with Slack and names the account
+   after your workspace. If Slack rejects something, the setup goes back to that step and says why.
 
 If your workspace only allows approved apps, Slack sends the install to an admin first; finish
 setup after they approve it. You can connect more than one workspace; agents choose one per tool call.

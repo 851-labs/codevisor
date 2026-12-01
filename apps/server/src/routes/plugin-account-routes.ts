@@ -7,6 +7,7 @@ import { Schema } from "effect"
 
 import type { PluginAccounts } from "../plugins/accounts/plugin-accounts.js"
 import { HttpFailure, matchRouteParams, readSchema, writeJson } from "../server-context.js"
+import { liveCloudDeviceId } from "./cloud.js"
 import { appSchemeParameter } from "./oauth-returns.js"
 import type { RouteContext } from "./route-context.js"
 import { signInTicket, startedOnAnotherDevice, ticketParameter } from "./sign-in-handoffs.js"
@@ -117,8 +118,19 @@ const routeGuide = async (
   const serverId = params.serverId!
   const accountId = params.accountId!
   const events = route.routeState.pluginEvents
-  const ingress = async () => (await events?.ingressUrls(serverId, accountId)) ?? []
+  const ingress = async () => {
+    if (events === undefined || liveCloudDeviceId(route.config) === undefined) return []
+    return events.ingressUrls(serverId, accountId).catch(cloudUnreachable)
+  }
   return respond(route, await accounts.guide(serverId, accountId, ingress))
+}
+
+const cloudUnreachable = (): never => {
+  throw new HttpFailure(
+    502,
+    "Couldn't get this account's webhook URL from Codevisor Cloud. Check your connection and try again.",
+    "cloudUnavailable"
+  )
 }
 
 const OAuthStartBody = Schema.Struct({

@@ -85,6 +85,12 @@ const ingressUrl = (values: IngressValues, name: string): string => {
 
   throw new HttpFailure(
     409,
-    "Sign in to Codevisor Cloud to set up this account. Its webhook URL comes from Codevisor Cloud."
+    "Sign in to Codevisor Cloud to set up this account. Codevisor Cloud gives it the webhook URL its events arrive at.",
+    cloudSignInRequiredCode
   )
 }
+
+export const cloudSignInRequiredCode = "cloudSignInRequired"
+
+export const guideUsesIngress = (guide: PluginAccountGuide): boolean =>
+  JSON.stringify(guide.steps).includes("{{ingress.")

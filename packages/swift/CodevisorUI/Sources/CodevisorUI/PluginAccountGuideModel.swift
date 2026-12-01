@@ -7,6 +7,7 @@ import Observation
 public final class PluginAccountGuideModel: Identifiable {
   public private(set) var guide: ServerPluginAccountGuide?
   public private(set) var loadError: String?
+  public private(set) var needsCloudSignIn = false
   public private(set) var isSaving = false
   public private(set) var stepIndex = 0
   public private(set) var furthestStepIndex = 0
@@ -61,8 +62,10 @@ public final class PluginAccountGuideModel: Identifiable {
     do {
       guide = try await client.pluginAccountGuide(serverId: serverId, accountId: accountId)
       loadError = nil
+      needsCloudSignIn = false
     } catch {
       loadError = ErrorReporter.userFacingMessage(for: error)
+      needsCloudSignIn = ServerPluginAccountRefusal.needsCloudSignIn(error)
     }
   }
 
@@ -103,9 +106,15 @@ public final class PluginAccountGuideModel: Identifiable {
       errorMessage = nil
       return saved
     } catch {
+      returnToStep(refusing: ServerPluginAccountRefusal.fieldKey(in: error))
       errorMessage = ErrorReporter.userFacingMessage(for: error)
       return nil
     }
+  }
+
+  private func returnToStep(refusing fieldKey: String?) {
+    guard let fieldKey, let index = steps.firstIndex(where: { $0.fields.contains(fieldKey) }) else { return }
+    stepIndex = index
   }
 
   private func accountDraft(_ guide: ServerPluginAccountGuide) -> ServerPluginAccountDraft {

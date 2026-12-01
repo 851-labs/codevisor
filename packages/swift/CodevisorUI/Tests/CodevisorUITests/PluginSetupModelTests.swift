@@ -450,7 +450,7 @@ private struct CompletionBody: Decodable {
   var callbackUrl: String
 }
 
-private final class SetupTransport: ServerRequestTransport, Sendable {
+final class SetupTransport: ServerRequestTransport, Sendable {
   private let routes = Mutex<[String: (status: Int, body: String)]>([:])
   private let sent = Mutex<[String: [String]]>([:])
   private let sentQueries = Mutex<[String: [String]]>([:])

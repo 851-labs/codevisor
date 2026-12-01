@@ -42,11 +42,13 @@ const accountMeta = (account: AccountContext): Record<string, unknown> => ({
 const rejectedOrUnchecked = (cause: unknown): undefined => {
   if (field(cause, "code") !== invalidParamsCode) return undefined
 
-  throw new HttpFailure(
-    400,
-    cause instanceof Error ? cause.message : "The plugin rejected this account"
-  )
+  const message = cause instanceof Error ? cause.message : "The plugin rejected this account"
+  const key = field(field(cause, "data"), "field")
+  if (typeof key !== "string") throw new HttpFailure(400, message)
+  throw new HttpFailure(400, message, accountFieldInvalidCode, { key })
 }
+
+export const accountFieldInvalidCode = "accountFieldInvalid"
 
 const invalidParamsCode = -32602
 

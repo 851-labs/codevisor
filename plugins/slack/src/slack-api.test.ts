@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { type Fetch, slackApi } from "./slack-api.js"
+import { type Fetch, slackApi, slackFetchFrom } from "./slack-api.js"
 
 const replying =
   (response: () => Response): Fetch =>
@@ -73,5 +73,26 @@ describe("Slack Web API errors", () => {
     await expect(api.sendFile("https://files.slack.com/up", new Uint8Array(1))).rejects.toThrow(
       "Slack didn't take the file (HTTP 403)."
     )
+  })
+})
+
+describe("Slack API address", () => {
+  it("sends Web API calls to CODEVISOR_SLACK_API_URL when it's set, and everything else as is", async () => {
+    const requested: Array<string> = []
+    const recording: Fetch = async (url) => {
+      requested.push(url)
+      return Response.json({ ok: true })
+    }
+    const local = slackFetchFrom({ CODEVISOR_SLACK_API_URL: "http://127.0.0.1:12680" }, recording)
+
+    await slackApi(local, "xoxp-t").call("auth.test")
+    await local("https://files.slack.com/f", {})
+    await slackApi(slackFetchFrom({}, recording), "xoxp-t").call("auth.test")
+
+    expect(requested).toEqual([
+      "http://127.0.0.1:12680/auth.test",
+      "https://files.slack.com/f",
+      "https://slack.com/api/auth.test"
+    ])
   })
 })

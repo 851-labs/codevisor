@@ -37,4 +37,7 @@ export const unsupportedDeliveryError = (mode: string): ProtocolError =>
 export const invalidParamsError = (message: string): ProtocolError =>
   new ProtocolError(ProtocolErrorCode.InvalidParams, message)
 
+export const invalidAccountFieldError = (field: string, message: string): ProtocolError =>
+  new ProtocolError(ProtocolErrorCode.InvalidParams, message, { field })
+
 export const resourceNotFoundError = (uri: string): ProtocolError => new ResourceNotFoundError(uri)

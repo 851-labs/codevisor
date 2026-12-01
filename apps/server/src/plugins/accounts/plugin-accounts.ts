@@ -18,6 +18,7 @@ import { splitFieldValues } from "./plugin-account-fields.js"
 import { makePluginOAuthFlows } from "./plugin-account-flows.js"
 import {
   type GuideIngressUrl,
+  guideUsesIngress,
   requireGuideAccountId,
   resolveAccountGuide
 } from "./plugin-account-guide.js"
@@ -195,6 +196,7 @@ export const makePluginAccounts = (deps: PluginAccountsDeps): PluginAccounts => 
       if (guide === undefined) throw new HttpFailure(404, `${server.name} has no setup guide`)
 
       const id = requireGuideAccountId(accountId)
+      if (!guideUsesIngress(guide)) return resolveAccountGuide(guide, id, [])
       return resolveAccountGuide(guide, id, await ingress())
     },
     remove: async (serverId, accountId) => {

@@ -173,6 +173,8 @@ const guidedSpec: PluginAccountSpec = {
 
 const guidedAccountId = "6f1c2a8e-4b7d-4c2e-9a1f-3d5e7b9c0a12"
 
+const offlineCloud = async () => Promise.reject(new Error("not connected"))
+
 describe("guided account setup", () => {
   it("fills the account's webhook URL into the guide's links", async () => {
     const { accounts, server } = await accountsFixture({ spec: guidedSpec })
@@ -205,9 +207,19 @@ describe("guided account setup", () => {
   it("asks for Codevisor Cloud when the guide needs a webhook URL it can't get", async () => {
     const { accounts, server } = await accountsFixture({ spec: guidedSpec })
 
-    await expect(accounts.guide(server.id, guidedAccountId, async () => [])).rejects.toThrow(
-      "Sign in to Codevisor Cloud to set up this account."
-    )
+    await expect(accounts.guide(server.id, guidedAccountId, async () => [])).rejects.toMatchObject({
+      status: 409,
+      code: "cloudSignInRequired",
+      message: expect.stringContaining("Sign in to Codevisor Cloud to set up this account.")
+    })
+  })
+
+  it("doesn't ask Codevisor Cloud for a webhook URL when the guide has no use for one", async () => {
+    const steps = [{ title: "Paste the token", detail: "From the app page.", fields: ["token"] }]
+    const { accounts, server } = await accountsFixture({
+      spec: { ...tokenSpec, guide: { title: "Connect Tokens", summary: "Paste it.", steps } }
+    })
+    expect((await accounts.guide(server.id, guidedAccountId, offlineCloud)).steps).toHaveLength(1)
   })
 
   it("only provisions webhook URLs for UUID account ids of plugins with a guide", async () => {

@@ -3,6 +3,7 @@ import CodevisorUI
 import SwiftUI
 
 struct PluginAccountGuideSetupSheet: View {
+  @Environment(AppEnvironment.self) private var environment
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   @Bindable var model: PluginAccountGuideModel
@@ -18,7 +19,7 @@ struct PluginAccountGuideSetupSheet: View {
       PluginAccountGuideStepList(model: model, onSubmit: primaryAction)
         .padding(.horizontal, 28)
       if let loadError = model.loadError {
-        PluginAccountGuideLoadError(message: loadError) { Task { await model.load() } }
+        PluginAccountGuideLoadError(message: loadError, cloud: cloudToSignIn) { Task { await model.load() } }
       }
       PluginAccountGuidePrimaryButton(model: model, action: primaryAction)
         .padding(.horizontal, 28)
@@ -38,7 +39,23 @@ struct PluginAccountGuideSetupSheet: View {
     }
     .animation(.snappy(duration: 0.2), value: model.stepIndex)
     .task { await model.load() }
+    .task(id: environment.cloud.state.isSignedIn) { await reloadAfterCloudSignIn() }
   }
+
+  private var cloudToSignIn: CloudAccountController? {
+    model.needsCloudSignIn && !environment.cloud.state.isSignedIn ? environment.cloud : nil
+  }
+
+  private func reloadAfterCloudSignIn() async {
+    guard environment.cloud.state.isSignedIn else { return }
+    for _ in 0..<cloudConnectAttempts where model.needsCloudSignIn {
+      await model.load()
+      guard model.needsCloudSignIn else { return }
+      try? await Task.sleep(for: .seconds(1))
+    }
+  }
+
+  private let cloudConnectAttempts = 10
 
   private func primaryAction() {
     guard model.canContinue else { return }
@@ -99,6 +116,7 @@ private struct PluginAccountGuideTrailingIconLabelStyle: LabelStyle {
 
 private struct PluginAccountGuideLoadError: View {
   let message: String
+  let cloud: CloudAccountController?
   let onRetry: () -> Void
 
   var body: some View {
@@ -106,7 +124,12 @@ private struct PluginAccountGuideLoadError: View {
       Text(message)
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
-      Button("Try Again", action: onRetry)
+        .fixedSize(horizontal: false, vertical: true)
+      if let cloud {
+        CloudSignInControl(cloud: cloud)
+      } else {
+        Button("Try Again", action: onRetry)
+      }
     }
     .frame(maxWidth: .infinity)
     .padding(.horizontal, 28)
