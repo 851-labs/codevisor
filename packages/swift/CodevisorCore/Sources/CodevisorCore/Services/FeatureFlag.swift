@@ -2,7 +2,6 @@ import Foundation
 
 public enum FeatureFlag: String, CaseIterable, Identifiable, Sendable {
   case developerMode
-  case slackPlugin
   case sentryPlugin
 
   public var id: String { rawValue }
@@ -12,7 +11,6 @@ public enum FeatureFlag: String, CaseIterable, Identifiable, Sendable {
   public var title: String {
     switch self {
     case .developerMode: "Developer Mode"
-    case .slackPlugin: "Slack Plugin"
     case .sentryPlugin: "Sentry Plugin"
     }
   }
@@ -20,8 +18,6 @@ public enum FeatureFlag: String, CaseIterable, Identifiable, Sendable {
   public var detail: String {
     switch self {
     case .developerMode: "Adds a Developer section to the command palette with tools such as the debug overlay."
-    case .slackPlugin:
-      "Shows Slack in Browse Plugins on all your devices. You connect it through a Slack app you create in your workspace."
     case .sentryPlugin:
       "Shows Sentry in Browse Plugins on all your devices, in place of Sentry's own MCP server. You sign in with Sentry."
     }

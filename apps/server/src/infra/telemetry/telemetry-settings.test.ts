@@ -49,10 +49,11 @@ describe("telemetry settings", () => {
     ).toBe(true)
   })
 
-  it("describes the synced update channel and every enabled flag", async () => {
+  it("describes the synced update channel and every enabled flag that still exists", async () => {
     const db = database(
       [{ key: "updateChannel", value: "alpha" }],
       [
+        { key: "sentryPlugin", value: true },
         { key: "slackPlugin", value: true },
         { key: "developerMode", value: true },
         { key: "sentryPlugin", value: false }
@@ -60,7 +61,7 @@ describe("telemetry settings", () => {
     )
     expect(await telemetryContext(syncedTelemetrySettings(db, "shareAnalytics"))).toEqual({
       updateChannel: "alpha",
-      flags: ["developerMode", "slackPlugin"]
+      flags: ["developerMode", "sentryPlugin"]
     })
     expect(await telemetryContext(syncedTelemetrySettings(database([]), "shareAnalytics"))).toEqual(
       {

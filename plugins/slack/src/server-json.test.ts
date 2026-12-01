@@ -62,11 +62,11 @@ it("publishes a server.json whose capability digest matches what the server serv
       "dev.codevisor/plugin": {
         bundled: "slack",
         entry: "dist/main.js",
-        featureFlag: "slackPlugin",
         ageRating: expect.toBeOneOf([4, 9, 13, 16, 18])
       }
     }
   })
+  expect(serverJson).not.toHaveProperty(["_meta", "dev.codevisor/plugin", "featureFlag"])
   await client.close()
 })
 

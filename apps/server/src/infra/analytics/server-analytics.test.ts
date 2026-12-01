@@ -6,7 +6,7 @@ import { makeServerAnalytics } from "./server-analytics.js"
 
 const settings = (enabled: boolean): TelemetrySettings => ({
   enabled: async () => enabled,
-  enabledFlags: async () => new Set(["slackPlugin", "developerMode"]),
+  enabledFlags: async () => new Set(["sentryPlugin", "developerMode"]),
   updateChannel: async () => "alpha"
 })
 
@@ -50,9 +50,9 @@ describe("makeServerAnalytics", () => {
           platform: "server",
           release_channel: "release",
           update_channel: "alpha",
-          feature_flags: ["developerMode", "slackPlugin"],
+          feature_flags: ["developerMode", "sentryPlugin"],
           flag_developerMode: true,
-          flag_slackPlugin: true,
+          flag_sentryPlugin: true,
           action: "split",
           in_bot: true,
           $process_person_profile: false,
