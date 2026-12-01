@@ -5,6 +5,7 @@ import Observation
 @Observable
 public final class SidebarSelectionModel {
   public let rows = SelectionMarkers<SidebarRowID>()
+  public let activeWorkspace = SelectionMarkers<UUID>()
 
   private var revealRevision = 0
   @ObservationIgnored private var target: SidebarSelectionTarget?
@@ -22,6 +23,7 @@ public final class SidebarSelectionModel {
 
   public func select(_ target: SidebarSelectionTarget?) {
     self.target = target
+    activeWorkspace.select(SidebarSelectionSync.activeWorkspace(showing: target))
     let needed = SidebarSelectionSync.revealed(showing: target, unrevealedRowIDs: unrevealedRowIDs)
     if needed != currentReveal { revealRevision &+= 1 }
   }

@@ -50,6 +50,6 @@ private struct WorkspaceRowActiveMenu: View {
       Label("Archive", systemImage: "archivebox")
         .labelStyle(.titleAndIcon)
     }
-    .shortcut(.archiveWorkspace)
+    .shortcut(actions.archiveShortcut)
   }
 }

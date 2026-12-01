@@ -14,6 +14,7 @@ struct SidebarWorkspaceSection: View, Equatable {
   let grouping: SidebarGrouping
   let rowDetails: [SidebarRowDetail]
   let selection: SelectionMarkers<SidebarRowID>
+  let activeWorkspace: SelectionMarkers<UUID>
   let isPinned: Bool
   let headingNamesMachine: Bool
   let isReordering: Bool
@@ -25,7 +26,7 @@ struct SidebarWorkspaceSection: View, Equatable {
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.item == rhs.item && lhs.store === rhs.store && lhs.grouping == rhs.grouping
       && lhs.rowDetails == rhs.rowDetails && lhs.selection === rhs.selection
-      && lhs.isPinned == rhs.isPinned
+      && lhs.activeWorkspace === rhs.activeWorkspace && lhs.isPinned == rhs.isPinned
       && lhs.headingNamesMachine == rhs.headingNamesMachine && lhs.isReordering == rhs.isReordering
       && lhs.sectionPlacement == rhs.sectionPlacement
       && lhs.sections == rhs.sections
@@ -45,7 +46,8 @@ struct SidebarWorkspaceSection: View, Equatable {
         onActivate: { actions.activate(listItem) },
         lifecycle: .active(
           actions.commands.actions(
-            for: item, workspace: workspace, isPinned: isPinned, sectionPlacement: sectionPlacement))
+            for: item, workspace: workspace, isPinned: isPinned, sectionPlacement: sectionPlacement,
+            isActiveWorkspace: activeWorkspace.isSelected(item.id)))
       )
     }
   }

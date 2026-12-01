@@ -94,7 +94,7 @@ extension SidebarView {
     case let .workspace(item, placement):
       SidebarWorkspaceSection(
         item: item, store: store, grouping: grouping, rowDetails: rowDetails,
-        selection: selectionModel.rows,
+        selection: selectionModel.rows, activeWorkspace: selectionModel.activeWorkspace,
         isPinned: placement == .pinned, headingNamesMachine: namingMachine.contains(placement),
         isReordering: isReordering,
         sectionPlacement: WorkspaceSectionPlacement(row, membership: membership),

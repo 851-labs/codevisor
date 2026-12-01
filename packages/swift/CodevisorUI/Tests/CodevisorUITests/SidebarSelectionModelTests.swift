@@ -68,6 +68,32 @@ struct SidebarSelectionModelTests {
     #expect(requested)
     #expect(model.reveal(amongUnrevealed: [.workspace(listed)]) == nil)
   }
+
+  @Test("The selected workspace stays the active one while its tab row holds the highlight")
+  func activeWorkspaceFollowsTheSelectionNotTheHighlight() {
+    let model = SidebarSelectionModel()
+
+    model.select(target(listed))
+    model.highlight(among: [.workspace(listed), .tab(tab)])
+
+    #expect(model.rows.isSelected(.tab(tab)))
+    #expect(!model.rows.isSelected(.workspace(listed)))
+    #expect(model.activeWorkspace.isSelected(listed))
+  }
+
+  @Test("Selecting another workspace or an archived one leaves the earlier workspace inactive")
+  func activeWorkspaceMovesWithTheSelection() {
+    let model = SidebarSelectionModel()
+    model.select(target(listed))
+
+    model.select(target(hidden))
+    #expect(!model.activeWorkspace.isSelected(listed))
+    #expect(model.activeWorkspace.isSelected(hidden))
+
+    model.select(SidebarSelectionTarget(workspaceID: listed, tabID: tab, isArchived: true))
+    #expect(!model.activeWorkspace.isSelected(listed))
+    #expect(!model.activeWorkspace.isSelected(hidden))
+  }
 }
 
 private final class Requested: @unchecked Sendable {
