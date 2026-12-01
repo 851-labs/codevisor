@@ -13,7 +13,6 @@
     "test:coverage": "vitest run src --coverage"
   },
   "dependencies": {
-    "@codevisor/plugin-gmail": "workspace:*",
     "@codevisor/plugin-kit": "workspace:*",
     "@modelcontextprotocol/server": "2.4.0",
     "imapflow": "2.12.1",

@@ -1,4 +1,4 @@
-import { GmailApiError } from "@codevisor/plugin-gmail/gmail-api"
+import { GmailApiError } from "./gmail-api.js"
 
 export const gmailIdOf = (decimal: string | undefined): string => BigInt(decimal ?? 0).toString(16)
 

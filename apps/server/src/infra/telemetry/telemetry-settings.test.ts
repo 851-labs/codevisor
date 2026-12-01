@@ -55,7 +55,7 @@ describe("telemetry settings", () => {
       [
         { key: "slackPlugin", value: true },
         { key: "developerMode", value: true },
-        { key: "gmailPlugin", value: false }
+        { key: "sentryPlugin", value: false }
       ]
     )
     expect(await telemetryContext(syncedTelemetrySettings(db, "shareAnalytics"))).toEqual({

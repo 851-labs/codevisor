@@ -102,6 +102,7 @@ export const makeMcpService = (
         sqlite.transaction(() => {
           sqlite.prepare(mcpServerSql.deleteEventSubscriptions).run(id)
           sqlite.prepare(mcpServerSql.deleteEvents).run(id)
+          sqlite.prepare(mcpServerSql.deleteEventCursors).run(id)
           sqlite.prepare(mcpServerSql.delete).run(id)
         })()
       }),
@@ -195,7 +196,9 @@ const mcpServerSql = {
                capabilities = excluded.capabilities, updated_at = excluded.updated_at`,
   delete: "delete from mcp_servers where id = ?",
   deleteEventSubscriptions: "delete from plugin_event_subscriptions where server_id = ?",
-  deleteEvents: "delete from plugin_events where server_id = ?"
+  deleteEvents: "delete from plugin_events where server_id = ?",
+  deleteEventCursors: `delete from plugin_event_cursors
+    where json_valid(source_key) and json_extract(source_key, '$[0]') = ?`
 }
 
 const mcpSettingSql = {

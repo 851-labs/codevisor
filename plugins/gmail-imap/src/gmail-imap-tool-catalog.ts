@@ -1,5 +1,6 @@
-import { gmailTools } from "@codevisor/plugin-gmail/gmail-tool-catalog"
 import type { Tool } from "@modelcontextprotocol/server"
+
+import { gmailTools } from "./gmail-tool-catalog.js"
 
 interface ToolChange {
   description?: string

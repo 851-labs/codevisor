@@ -1,8 +1,9 @@
-import { sameAddress } from "@codevisor/plugin-gmail/gmail-addresses"
-import type { GmailMessage } from "@codevisor/plugin-gmail/gmail-api"
-import { receivedOccurrence } from "@codevisor/plugin-gmail/gmail-history"
-import { senderOf } from "@codevisor/plugin-gmail/gmail-message"
 import type { EventOccurrence } from "@codevisor/plugin-kit"
+
+import { sameAddress } from "./gmail-addresses.js"
+import type { GmailMessage } from "./gmail-api.js"
+import { senderOf } from "./gmail-message.js"
+import { receivedOccurrence } from "./gmail-received.js"
 
 export interface InboxPosition {
   uidValidity: string

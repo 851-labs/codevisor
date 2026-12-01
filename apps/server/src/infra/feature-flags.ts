@@ -19,12 +19,6 @@ export const featureFlagCatalog: ReadonlyArray<FeatureFlagDefinition> = [
       "Adds a Developer section to the command palette with tools such as the debug overlay."
   },
   {
-    id: "gmailPlugin",
-    title: "Gmail Plugin",
-    description:
-      "Shows Gmail in Browse Plugins on all your devices. In testing: only @851.sh Google accounts can sign in."
-  },
-  {
     id: "slackPlugin",
     title: "Slack Plugin",
     description:

@@ -74,9 +74,6 @@
       "path": "./plugins/kit"
     },
     {
-      "path": "./plugins/gmail"
-    },
-    {
       "path": "./plugins/gmail-imap"
     },
     {

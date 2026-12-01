@@ -22,9 +22,6 @@ export interface CloudBindings extends Omit<Env, "APPLE_NATIVE_CLIENT_ID" | "REL
   PLUGIN_REPORT_FETCH?: (input: string, init?: RequestInit) => Promise<Response>
   DEV_AUTH?: string
   HOOKS_BASE_URL?: string
-  GMAIL_PUSH_AUDIENCE?: string
-  GMAIL_PUSH_SERVICE_ACCOUNT?: string
-  GMAIL_PUSH_TOPIC?: string
   LINEAR_WEBHOOK_SECRET?: string
   SENTRY_WEBHOOK_SECRET?: string
   RESUME_GRACE_MS?: string

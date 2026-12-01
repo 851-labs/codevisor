@@ -1,11 +1,11 @@
-import type { GmailLabel, LabelChange, LabelFields } from "@codevisor/plugin-gmail/gmail-api"
-import { GmailToolError } from "@codevisor/plugin-gmail/gmail-labels"
 import type { ImapFlow, ListResponse } from "imapflow"
 
+import type { GmailLabel, LabelChange, LabelFields } from "./gmail-api.js"
 import { newestFirst } from "./gmail-imap-fetch.js"
 import { imapIdOf } from "./gmail-imap-ids.js"
 import { imapLabelChange, systemLabels } from "./gmail-imap-labels.js"
 import type { ImapSession } from "./gmail-imap-session.js"
+import { GmailToolError } from "./gmail-labels.js"
 
 export const listLabels = (session: ImapSession): Promise<Array<GmailLabel>> =>
   session.withClient(async (flow) => [

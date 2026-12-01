@@ -6,15 +6,15 @@ import { describe, expect, it, onTestFinished } from "vitest"
 
 import { installedClientSources, installedOAuthClients } from "./installed-oauth-clients.js"
 
-const googleClient = (clientId: string, clientSecret?: string) => ({
+const linearClient = (clientId: string, clientSecret?: string) => ({
   installed: {
     client_id: clientId,
     ...(clientSecret === undefined ? {} : { client_secret: clientSecret }),
-    redirect_uris: googleRedirects
+    redirect_uris: linearRedirects
   }
 })
 
-const googleRedirects = ["http://localhost"]
+const linearRedirects = ["http://localhost"]
 
 const temporaryRoot = async (): Promise<string> => {
   const root = await mkdtemp(join(tmpdir(), "installed-oauth-"))
@@ -29,7 +29,7 @@ const writeClient = async (path: string, contents: unknown): Promise<string> => 
   return path
 }
 
-const google = installedClientSources.get("google")!
+const linear = installedClientSources.get("linear")!
 
 const layout = async () => {
   const root = await temporaryRoot()
@@ -38,71 +38,71 @@ const layout = async () => {
   return {
     home,
     runtimeRoot,
-    devFile: join(home, google.devFile),
-    bundledFile: join(runtimeRoot, google.bundledFile),
+    devFile: join(home, linear.devFile),
+    bundledFile: join(runtimeRoot, linear.bundledFile),
     clients: (env: NodeJS.ProcessEnv, dev: boolean) =>
       installedOAuthClients({ env, dev, home, runtimeRoot })
   }
 }
 
 describe("installed OAuth clients", () => {
-  it("reads Google's client file from the dev secrets folder in dev instances", async () => {
+  it("reads Linear's client file from the dev secrets folder in dev instances", async () => {
     const paths = await layout()
-    await writeClient(paths.devFile, googleClient("dev-client", "dev-secret"))
+    await writeClient(paths.devFile, linearClient("dev-client", "dev-secret"))
 
-    const client = await paths.clients({}, true)("google")
+    const client = await paths.clients({}, true)("linear")
 
     expect(client).toEqual({
       clientId: "dev-client",
       clientSecret: "dev-secret",
-      redirectUris: googleRedirects
+      redirectUris: linearRedirects
     })
   })
 
   it("uses the client a release build bundled, in any build and ahead of the dev file", async () => {
     const paths = await layout()
-    await writeClient(paths.devFile, googleClient("dev-client"))
-    await writeClient(paths.bundledFile, googleClient("bundled-client", "bundled-secret"))
+    await writeClient(paths.devFile, linearClient("dev-client"))
+    await writeClient(paths.bundledFile, linearClient("bundled-client", "bundled-secret"))
 
-    const release = await paths.clients({}, false)("google")
-    const dev = await paths.clients({}, true)("google")
+    const release = await paths.clients({}, false)("linear")
+    const dev = await paths.clients({}, true)("linear")
 
     expect(release).toEqual({
       clientId: "bundled-client",
       clientSecret: "bundled-secret",
-      redirectUris: googleRedirects
+      redirectUris: linearRedirects
     })
     expect(dev).toEqual(release)
   })
 
   it("prefers the file the environment points to, and falls back when it's unusable", async () => {
     const paths = await layout()
-    await writeClient(paths.bundledFile, googleClient("bundled-client"))
-    const configured = await writeClient(join(paths.home, "prod.json"), googleClient("prod-client"))
+    await writeClient(paths.bundledFile, linearClient("bundled-client"))
+    const configured = await writeClient(join(paths.home, "prod.json"), linearClient("prod-client"))
     const broken = await writeClient(join(paths.home, "broken.json"), "{")
 
     const fromEnv = await paths.clients(
-      { CODEVISOR_GOOGLE_OAUTH_CLIENT_FILE: configured },
+      { CODEVISOR_LINEAR_OAUTH_CLIENT_FILE: configured },
       false
-    )("google")
+    )("linear")
     const fallback = await paths.clients(
-      { CODEVISOR_GOOGLE_OAUTH_CLIENT_FILE: broken },
+      { CODEVISOR_LINEAR_OAUTH_CLIENT_FILE: broken },
       false
-    )("google")
+    )("linear")
 
-    expect(fromEnv).toEqual({ clientId: "prod-client", redirectUris: googleRedirects })
-    expect(fallback).toEqual({ clientId: "bundled-client", redirectUris: googleRedirects })
+    expect(fromEnv).toEqual({ clientId: "prod-client", redirectUris: linearRedirects })
+    expect(fallback).toEqual({ clientId: "bundled-client", redirectUris: linearRedirects })
   })
 
   it("has no client in release builds without configuration, or for unknown providers", async () => {
     const paths = await layout()
-    await writeClient(paths.devFile, googleClient("dev-client"))
+    await writeClient(paths.devFile, linearClient("dev-client"))
 
-    const release = paths.clients({ CODEVISOR_GOOGLE_OAUTH_CLIENT_FILE: "" }, false)
+    const release = paths.clients({ CODEVISOR_LINEAR_OAUTH_CLIENT_FILE: "" }, false)
     const dev = paths.clients({}, true)
 
-    expect(await release("google")).toBeUndefined()
-    expect(await dev("slack")).toBeUndefined()
+    expect(await release("linear")).toBeUndefined()
+    expect(await dev("google")).toBeUndefined()
     expect(await dev("constructor")).toBeUndefined()
   })
 
@@ -115,6 +115,6 @@ describe("installed OAuth clients", () => {
     const paths = await layout()
     if (contents !== undefined) await writeClient(paths.devFile, contents)
 
-    expect(await paths.clients({}, true)("google")).toBeUndefined()
+    expect(await paths.clients({}, true)("linear")).toBeUndefined()
   })
 })

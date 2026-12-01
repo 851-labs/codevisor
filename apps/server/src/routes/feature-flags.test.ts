@@ -40,11 +40,11 @@ describe("/v1/feature-flags", () => {
     const ahead = { wallMs: Date.now() + 86_400_000, counter: 0, deviceId: "fast-mac" }
     await jsonRequest(server, "/v1/sync/feature-flags", {
       method: "PUT",
-      body: JSON.stringify({ entries: [{ key: "gmailPlugin", value: true, timestamp: ahead }] })
+      body: JSON.stringify({ entries: [{ key: "slackPlugin", value: true, timestamp: ahead }] })
     })
-    expect(await enabledIds(server)).toEqual(["gmailPlugin"])
+    expect(await enabledIds(server)).toEqual(["slackPlugin"])
 
-    await jsonRequest(server, "/v1/feature-flags/gmailPlugin", put(false))
+    await jsonRequest(server, "/v1/feature-flags/slackPlugin", put(false))
     expect(await enabledIds(server)).toEqual([])
   })
 
@@ -63,7 +63,7 @@ describe("/v1/feature-flags", () => {
     const response = await jsonRequest(server, "/v1/feature-flags/robots", put(true))
     expect(response.status).toBe(404)
     expect(field(response.body, "error")).toBe(
-      "Unknown feature flag: robots. Known flags: developerMode, gmailPlugin, slackPlugin, sentryPlugin"
+      "Unknown feature flag: robots. Known flags: developerMode, slackPlugin, sentryPlugin"
     )
   })
 })

@@ -30,22 +30,22 @@ const developerMode = {
   description: "Adds a Developer section.",
   enabled: true
 }
-const gmail = {
-  id: "gmailPlugin",
-  title: "Gmail Plugin",
-  description: "Shows Gmail.",
+const slack = {
+  id: "slackPlugin",
+  title: "Slack Plugin",
+  description: "Shows Slack.",
   enabled: false
 }
 
 describe("codevisor flags", () => {
   it("lists each flag with whether it is on, in aligned columns", async () => {
     const { deps, logs } = world({
-      "GET /v1/feature-flags": { status: 200, body: { flags: [developerMode, gmail] } }
+      "GET /v1/feature-flags": { status: 200, body: { flags: [developerMode, slack] } }
     })
     expect(await flagsListCommand(deps)).toBe(0)
     expect(logs).toEqual([
       "developerMode  on   Adds a Developer section.",
-      "gmailPlugin    off  Shows Gmail."
+      "slackPlugin    off  Shows Slack."
     ])
   })
 
@@ -67,12 +67,12 @@ describe("codevisor flags", () => {
     const { deps, errors } = world({
       "PUT /v1/feature-flags/robots": {
         status: 404,
-        body: { error: "Unknown feature flag: robots. Known flags: gmailPlugin" }
+        body: { error: "Unknown feature flag: robots. Known flags: slackPlugin" }
       }
     })
     expect(await flagsSetCommand(deps, { flag: "robots", enabled: true })).toBe(1)
     expect(errors).toEqual([
-      "Couldn't turn robots on: Unknown feature flag: robots. Known flags: gmailPlugin"
+      "Couldn't turn robots on: Unknown feature flag: robots. Known flags: slackPlugin"
     ])
   })
 })

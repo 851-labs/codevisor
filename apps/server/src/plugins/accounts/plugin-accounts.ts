@@ -91,6 +91,7 @@ export interface PluginAccounts {
   readonly completeOAuth: (state: string, code: string | undefined, error?: string) => Promise<void>
   readonly ownsOAuthState: (state: string) => Promise<boolean>
   readonly remove: (serverId: string, accountId: string) => Promise<void>
+  readonly removePlugin: (pluginKey: string, serverId?: string) => Promise<void>
   readonly guide: (
     serverId: string,
     accountId: string,
@@ -128,6 +129,13 @@ export const makePluginAccounts = (deps: PluginAccountsDeps): PluginAccounts => 
     const account = (await accountsOf(serverId)).find((record) => record.id === accountId)
     if (account === undefined) throw new HttpFailure(404, `Account not found: ${accountId}`)
     return account
+  }
+
+  const forget = async (account: PluginAccountRecord, serverId: string | undefined) => {
+    if (serverId !== undefined) await deps.beforeRemove?.(serverId, account.id)
+    if (account.credential !== undefined)
+      await deps.vault.revoke(account.credential).catch(() => undefined)
+    deps.onChanged(await deps.store.remove(account.id))
   }
 
   const existingSecrets = async (record: PluginAccountRecord | undefined) => {
@@ -199,12 +207,10 @@ export const makePluginAccounts = (deps: PluginAccountsDeps): PluginAccounts => 
       if (!guideUsesIngress(guide)) return resolveAccountGuide(guide, id, [], server.name)
       return resolveAccountGuide(guide, id, await ingress(), server.name)
     },
-    remove: async (serverId, accountId) => {
-      const account = await ownedAccount(serverId, accountId)
-      await deps.beforeRemove?.(serverId, account.id)
-      if (account.credential !== undefined)
-        await deps.vault.revoke(account.credential).catch(() => undefined)
-      deps.onChanged(await deps.store.remove(account.id))
+    remove: async (serverId, accountId) =>
+      forget(await ownedAccount(serverId, accountId), serverId),
+    removePlugin: async (pluginKey, serverId) => {
+      for (const account of await deps.store.list(pluginKey)) await forget(account, serverId)
     },
     context: async (serverId, accountId) => {
       const accounts = await accountsOf(serverId)

@@ -1,6 +1,6 @@
-import type { GmailDraft, GmailMessage, Outgoing } from "@codevisor/plugin-gmail/gmail-api"
 import type { ImapFlow } from "imapflow"
 
+import type { GmailDraft, GmailMessage, Outgoing } from "./gmail-api.js"
 import { fetchMessages, newestFirst } from "./gmail-imap-fetch.js"
 import { imapIdOf, notFoundError } from "./gmail-imap-ids.js"
 import { preparedMessage } from "./gmail-imap-outgoing.js"

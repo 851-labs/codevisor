@@ -1,4 +1,4 @@
-import type { GmailLabel, LabelChange } from "@codevisor/plugin-gmail/gmail-api"
+import type { GmailLabel, LabelChange } from "./gmail-api.js"
 
 export interface ImapLabelChange {
   addLabels: Array<string>

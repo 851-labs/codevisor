@@ -1,7 +1,6 @@
-import { GmailApiError } from "@codevisor/plugin-gmail/gmail-api"
-import { GmailToolError } from "@codevisor/plugin-gmail/gmail-labels"
-
+import { GmailApiError } from "./gmail-api.js"
 import { rejectedAppPassword } from "./gmail-imap-account.js"
+import { GmailToolError } from "./gmail-labels.js"
 
 export const gmailImapError = (error: unknown): Error => {
   if (error instanceof GmailApiError || error instanceof GmailToolError) return error

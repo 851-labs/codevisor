@@ -1,11 +1,6 @@
-import type {
-  GmailMessage,
-  GmailMessageList,
-  GmailThreadList,
-  Page
-} from "@codevisor/plugin-gmail/gmail-api"
 import type { ImapFlow } from "imapflow"
 
+import type { GmailMessage, GmailMessageList, GmailThreadList, Page } from "./gmail-api.js"
 import { fetchMessages, fetchThreadIds, newestFirst, searchQuery } from "./gmail-imap-fetch.js"
 import { gmailIdOf } from "./gmail-imap-ids.js"
 import type { ImapSession } from "./gmail-imap-session.js"
