@@ -26,19 +26,10 @@ final class NewChatSendLanding {
     )
   }
 
-  func holds(_ session: ObjectIdentifier) -> Bool {
-    heldSession == session
-  }
-
   func release(_ session: ObjectIdentifier) {
     if heldSession == session { heldSession = nil }
     TranscriptSendStaging.shared.releaseHeldSend(session: session)
     TranscriptSendStaging.shared.removeLandingProvider(for: session, owner: self)
-  }
-
-  func returnSend(_ session: ObjectIdentifier) {
-    TranscriptSendStaging.shared.cancel(session: session, animated: true)
-    isDeparting = false
   }
 
   var landing: TranscriptSendLanding? {

@@ -53,6 +53,10 @@ extension SessionModel {
     }
   }
 
+  func sendAttemptStartedAt(_ id: UUID) -> Date? {
+    sendAttemptStarts[id] ?? outgoingMessages.first { $0.message.id == id }?.sentAt
+  }
+
   func holdsLocalUserMessage(_ id: UUID) -> Bool {
     settledIndexById[id] != nil || outgoingMessages.contains { $0.message.id == id }
   }
@@ -125,7 +129,11 @@ extension SessionModel {
     _ message: UserMessage, delivery: ServerPromptDelivery?, actionID: String
   ) async -> SendOutcome {
     let notice = startSendingNotice(for: message.id)
-    defer { notice.cancel() }
+    sendAttemptStarts[message.id] = now()
+    defer {
+      notice.cancel()
+      sendAttemptStarts[message.id] = nil
+    }
     let deadline = ContinuousClock.now.advanced(by: sendGiveUpDelay)
     while true {
       do {

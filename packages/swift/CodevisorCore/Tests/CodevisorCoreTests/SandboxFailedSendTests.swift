@@ -180,7 +180,11 @@ private final class FailingSandboxServerClient: CodevisorServerClienting, @unche
   func createScratchProject(id: UUID) async throws -> ServerProject {
     ServerProject(
       id: Self.scratchId.uuidString, name: "amber-fox", origin: .codevisor, createdAt: "2026-10-27T00:00:00.000Z",
-      locations: [], isScratch: true)
+      locations: [
+        ServerProjectLocation(
+          id: UUID().uuidString, projectId: Self.scratchId.uuidString, serverId: "local",
+          folderPath: "/fixture/workspaces/amber-fox", createdAt: "2026-10-27T00:00:00.000Z")
+      ], isScratch: true)
   }
 
   func info() async throws -> ServerInfo {

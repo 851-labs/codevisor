@@ -7,7 +7,7 @@ extension SessionStore {
     for session: ChatSession, project: Project, startedBy controller: SessionController
   ) -> Workspace {
     var created = workspace(for: session, project: project, awaitsOwnCheckout: controller.awaitsOwnCheckout)
-    created.name = session.worktreeName ?? project.name
+    created.name = project.initialWorkspaceName(startedBy: session)
     created.hasCustomName = false
     environment.workspaces.save(created)
     return created

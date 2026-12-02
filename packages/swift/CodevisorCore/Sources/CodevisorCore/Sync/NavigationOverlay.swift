@@ -25,20 +25,8 @@ enum NavigationOverlay {
 
   static func apply(_ intent: NavigationIntent, to records: inout NavigationRecords) {
     switch intent {
-    case let .upsertProject(project):
-      upsert(project, into: &records.projects)
-    case let .deleteProject(projectId, sessionIds, _):
-      let removed = Set(sessionIds)
-      records.projects.removeAll { $0.id == projectId }
-      records.sessions.removeAll { $0.projectId == projectId || removed.contains($0.id) }
-    case let .setProjectWorktreeBase(projectId, worktreeBase):
-      if let index = records.projects.firstIndex(where: { $0.id == projectId }) {
-        records.projects[index].worktreeBase = worktreeBase
-      }
-    case let .setProjectDefaultRunLocation(projectId, location):
-      if let index = records.projects.firstIndex(where: { $0.id == projectId }) {
-        records.projects[index].defaultRunLocation = location
-      }
+    case .upsertProject, .expectProject, .deleteProject, .setProjectWorktreeBase, .setProjectDefaultRunLocation:
+      applyProjectChange(intent, to: &records)
     case let .upsertSession(session, workspaceId):
       upsertSession(session, into: &records)
       if let workspaceId { records.assignments[session.id] = workspaceId }
@@ -102,6 +90,32 @@ enum NavigationOverlay {
     } else {
       projects.append(project)
     }
+  }
+
+  private static func applyProjectChange(_ intent: NavigationIntent, to records: inout NavigationRecords) {
+    switch intent {
+    case let .upsertProject(project):
+      upsert(project, into: &records.projects)
+    case let .expectProject(project):
+      if !records.projects.contains(where: { $0.id == project.id }) { records.projects.append(project) }
+    case let .deleteProject(projectId, sessionIds, _):
+      let removed = Set(sessionIds)
+      records.projects.removeAll { $0.id == projectId }
+      records.sessions.removeAll { $0.projectId == projectId || removed.contains($0.id) }
+    case let .setProjectWorktreeBase(projectId, worktreeBase):
+      updateProject(projectId, in: &records) { $0.worktreeBase = worktreeBase }
+    case let .setProjectDefaultRunLocation(projectId, location):
+      updateProject(projectId, in: &records) { $0.defaultRunLocation = location }
+    default:
+      return
+    }
+  }
+
+  private static func updateProject(
+    _ id: UUID, in records: inout NavigationRecords, _ change: (inout Project) -> Void
+  ) {
+    guard let index = records.projects.firstIndex(where: { $0.id == id }) else { return }
+    change(&records.projects[index])
   }
 
   private static func upsertSession(_ session: ChatSession, into records: inout NavigationRecords) {

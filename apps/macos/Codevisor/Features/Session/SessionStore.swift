@@ -242,7 +242,7 @@ final class SessionStore {
     if case let .guest(workspace) = host { return workspace }
     let seed = WorkspaceSessionSeed(
       sessionId: session.id,
-      initialName: session.worktreeName ?? project.name,
+      initialName: project.initialWorkspaceName(startedBy: session),
       serverId: session.serverId,
       projectId: project.id,
       rootDirectory: awaitsOwnCheckout ? nil : session.cwd ?? project.folderURL.path,

@@ -78,6 +78,7 @@ public final class SessionModel {
     }
   }
   var unreachedSend: UnreachedSend?
+  @ObservationIgnored var sendAttemptStarts: [UUID: Date] = [:]
   public internal(set) var unacceptedTurnPromptID: UUID? {
     didSet { if unacceptedTurnPromptID != oldValue { transcriptProjectionRevision &+= 1 } }
   }

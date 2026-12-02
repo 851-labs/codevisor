@@ -207,7 +207,7 @@ extension SessionController {
   }
 
   var capabilityCwd: String {
-    project.isRunTargetPlaceholder ? "" : project.folderURL.path
+    project.lacksFolder ? "" : project.folderURL.path
   }
 
   @discardableResult

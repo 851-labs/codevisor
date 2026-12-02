@@ -165,12 +165,6 @@ struct NewChatView: View {
     } action: { frame in
       sendLanding.pageFrame = frame
     }
-    .onChange(of: controller?.isSubmitting ?? false) { wasSubmitting, isSubmitting in
-      guard wasSubmitting, !isSubmitting, let controller else { return }
-      let session = ObjectIdentifier(controller)
-      guard sendLanding.holds(session) else { return }
-      sendLanding.returnSend(session)
-    }
     .overlay(alignment: .top) {
       if let message = controller?.failureBannerMessage {
         setupFailureBanner(message)

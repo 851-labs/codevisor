@@ -127,6 +127,11 @@ struct WorkspaceScreen: View {
   }
 
   var resolvedProject: Project? {
+    guard let known = knownProject, known.awaitsScratchFolder else { return knownProject }
+    return environment.projectList.projects.first { $0.serverId == known.serverId && $0.id == known.id } ?? known
+  }
+
+  private var knownProject: Project? {
     project
       ?? resolvedWorkspace.flatMap { workspace in
         environment.projectList.projects.first {
@@ -349,9 +354,7 @@ struct WorkspaceScreen: View {
   var blocksServerContent: Bool {
     if isDraft { return false }
     if environment.machines.attention(for: resolvedServerId) != nil { return true }
-    if let pane = activePane, pane.kind == .chat,
-      let controller = chatController(for: pane), controller.model != nil
-    {
+    if let pane = activePane, pane.kind == .chat, chatController(for: pane)?.hasTranscriptToShow == true {
       return false
     }
     return !canShowServerContent

@@ -2,6 +2,7 @@ import Foundation
 
 public enum NavigationIntent: Codable, Equatable, Sendable {
   case upsertProject(Project)
+  case expectProject(Project)
   case deleteProject(projectId: UUID, sessionIds: [UUID], deletesFiles: Bool? = nil)
   case setProjectWorktreeBase(projectId: UUID, worktreeBase: ProjectWorktreeBase?)
   case setProjectDefaultRunLocation(projectId: UUID, location: ProjectRunLocation?)
@@ -21,7 +22,7 @@ public enum NavigationIntent: Codable, Equatable, Sendable {
 
   public var coalescingKey: String {
     switch self {
-    case let .upsertProject(project): "project:\(project.id)"
+    case let .upsertProject(project), let .expectProject(project): "project:\(project.id)"
     case let .deleteProject(projectId, _, _): "project:\(projectId)"
     case let .setProjectWorktreeBase(projectId, _): "project-base:\(projectId)"
     case let .setProjectDefaultRunLocation(projectId, _): "project-run-location:\(projectId)"
@@ -46,7 +47,7 @@ public enum NavigationIntent: Codable, Equatable, Sendable {
     case let .upsertPane(_, workspaceId), let .closePane(_, workspaceId),
       let .promotePane(_, workspaceId, _), let .movePane(_, workspaceId, _):
       workspaceId
-    case .upsertProject, .deleteProject, .setProjectWorktreeBase, .setProjectDefaultRunLocation,
+    case .upsertProject, .expectProject, .deleteProject, .setProjectWorktreeBase, .setProjectDefaultRunLocation,
       .expectSession, .renameSession, .deleteSession, .markSessionRead, .markSessionUnread,
       .renameWorkspace, .setWorkspaceArchived, .reorderWorkspace:
       nil
@@ -54,8 +55,10 @@ public enum NavigationIntent: Codable, Equatable, Sendable {
   }
 
   var isSentElsewhere: Bool {
-    if case .expectSession = self { return true }
-    return false
+    switch self {
+    case .expectSession, .expectProject: true
+    default: false
+    }
   }
 
   var expectedSessionId: UUID? {
@@ -65,6 +68,11 @@ public enum NavigationIntent: Codable, Equatable, Sendable {
 
   var upsertedProjectId: UUID? {
     if case let .upsertProject(project) = self { return project.id }
+    return nil
+  }
+
+  var expectedProjectId: UUID? {
+    if case let .expectProject(project) = self { return project.id }
     return nil
   }
 
@@ -98,7 +106,7 @@ public enum NavigationIntent: Codable, Equatable, Sendable {
       } else {
         _ = try await client.upsertSession(session)
       }
-    case .expectSession:
+    case .expectSession, .expectProject:
       return
     case let .renameSession(session):
       _ = try await client.renameSession(session)

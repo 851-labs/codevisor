@@ -59,11 +59,6 @@ extension SessionController {
     guard !hasSentFirst else { return }
 
     isFirstSendConnecting = !hasExistingAgentSession
-    if project.isRunTargetPlaceholder, let provisional = provisionalCloneProject() { project = provisional }
-    guard !project.isRunTargetPlaceholder else {
-      isSubmitting = true
-      return
-    }
     Task { [weak self] in self?.acceptFirstSend(prompt) }
   }
 
@@ -90,10 +85,12 @@ extension SessionController {
 
   func prepareSession(for prompt: String) async -> SessionPreparation {
     let showsSetupPhases = showsSetupPhasesForSubmission
-    if let failure = await materializeRunTarget() { return .notStarted(failure) }
     acceptFirstSend(prompt)
     isSubmitting = false
 
+    if let failure = await createAwaitedScratchFolder() {
+      return .failed(failure, returnsToNewChat: showsSetupPhases)
+    }
     if let failure = await cloneRequestedProject(showsSetupPhases: showsSetupPhases) {
       return .failed(failure, returnsToNewChat: false)
     }
@@ -117,10 +114,6 @@ extension SessionController {
     switch preparation {
     case .ready:
       return
-    case let .notStarted(message):
-      restoreComposer()
-      isSubmitting = false
-      status = .failed(message)
     case let .returnsToNewChat(message):
       restoreComposer()
       handleSetupFailure(message, returnsToNewChat: true)
@@ -135,18 +128,10 @@ extension SessionController {
       && resumeAgentSessionId?.isEmpty != false
   }
 
-  private func materializeRunTarget() async -> String? {
-    guard project.isRunTargetPlaceholder else { return nil }
-    if let provisional = provisionalCloneProject() {
-      project = provisional
-      return nil
-    }
-    return await materializeScratchProject()
-  }
-
   private func acceptFirstSend(_ prompt: String) {
     guard !hasSentFirst else { return }
 
+    adoptProvisionalRunTarget()
     firstSendSelections = rememberedConfigValues
     hasSentFirst = true
     if onFirstSend != nil {
@@ -157,7 +142,7 @@ extension SessionController {
   }
 
   public var awaitsOwnCheckout: Bool {
-    sandboxTarget != nil || awaitsNewWorktree
+    sandboxTarget != nil || awaitsNewWorktree || project.awaitsScratchFolder
   }
 
   private var awaitsNewWorktree: Bool {
@@ -263,20 +248,25 @@ extension SessionController {
     setupPhases.contains { $0.id == SessionSetupPhase.worktreePhaseId && $0.isRunning }
   }
 
-  func materializeScratchProject() async -> String? {
+  private func adoptProvisionalRunTarget() {
+    guard project.isRunTargetPlaceholder else { return }
+    project = provisionalCloneProject() ?? .scratchAwaitingFolder(serverId: project.serverId)
+  }
+
+  private func createAwaitedScratchFolder() async -> String? {
+    guard project.awaitsScratchFolder else { return nil }
     guard let serverClient else {
       return "Starting a chat needs the Codevisor server. Start it and try again."
     }
     status = .connecting("Preparing folder…")
+    defer { status = .idle }
     do {
-      let created = try await serverClient.createScratchProject(id: UUID())
+      let created = try await serverClient.createScratchProject(id: project.id)
       let scratch = try created.project(serverId: project.serverId)
       onScratchProjectCreated?(scratch)
       project = scratch
-      status = .idle
       return nil
     } catch {
-      status = .idle
       return serverErrorMessage(error)
     }
   }

@@ -87,6 +87,17 @@ struct NavigationOutboxTests {
     #expect(outbox.entries.isEmpty)
   }
 
+  @Test("A project expected from a first send waits unsent and leaves once the server lists it")
+  func expectedProjectRetires() {
+    let outbox = NavigationOutbox(store: InMemoryStore())
+    let project = Project.scratchAwaitingFolder(serverId: "m")
+    outbox.enqueue(.expectProject(project), machineId: "m")
+    #expect(outbox.entries.map(\.intent.isSentElsewhere) == [true])
+    #expect(!outbox.retireListedProjects(machineId: "m", listed: [UUID()]))
+    #expect(outbox.retireListedProjects(machineId: "m", listed: [project.id]))
+    #expect(outbox.entries.isEmpty)
+  }
+
   @Test("An accepted new project leaves once the server lists it, even before the cache reaches its cursor")
   func acceptedProjectRetires() {
     let outbox = NavigationOutbox(store: InMemoryStore())

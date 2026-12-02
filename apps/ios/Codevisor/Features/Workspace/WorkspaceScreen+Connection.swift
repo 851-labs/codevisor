@@ -168,7 +168,7 @@ extension WorkspaceScreen {
     environment.workspaces.ensureWorkspace(
       for: WorkspaceSessionSeed(
         sessionId: session.id,
-        initialName: session.worktreeName ?? project.name,
+        initialName: project.initialWorkspaceName(startedBy: session),
         serverId: session.serverId,
         projectId: project.id,
         rootDirectory: awaitsOwnCheckout ? nil : session.cwd ?? project.folderURL.path,
