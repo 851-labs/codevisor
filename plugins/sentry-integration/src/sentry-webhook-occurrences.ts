@@ -1,15 +1,14 @@
 import type { EventOccurrence } from "@codevisor/plugin-kit"
-
-import type { SentryApi, SentryIssue } from "./sentry-api.js"
+import type { SentryApi, SentryIssue } from "@codevisor/plugin-sentry/sentry-api"
 import {
-  alertOccurrences,
   assignedOccurrences,
-  commentOccurrences,
   createdOccurrences,
   escalatingOccurrences,
   type OrganizationView,
   regressedOccurrences
-} from "./sentry-occurrences.js"
+} from "@codevisor/plugin-sentry/sentry-occurrences"
+
+import { alertOccurrences, commentOccurrences } from "./sentry-integration-occurrences.js"
 import type { SentryPing } from "./sentry-ping.js"
 
 export const webhookOccurrences = async (

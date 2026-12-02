@@ -5,17 +5,13 @@ import {
   type EventOccurrence,
   type EventsStreamParams,
   type StreamClosed,
-  type StreamExtra,
-  type WebhookParams
+  type StreamExtra
 } from "@codevisor/plugin-kit"
 
 import type { SentryAccount } from "./sentry-account.js"
 import { type Fetch, sentryApi, type SentryApi, type SentryHosts } from "./sentry-api.js"
-import { sentryIngress } from "./sentry-event-catalog.js"
 import type { OrganizationView } from "./sentry-occurrences.js"
-import { sentryPingOf } from "./sentry-ping.js"
 import { pollIntervalMs, polledEvents, pollOrganization, type PollState } from "./sentry-poll.js"
-import { webhookOccurrences } from "./sentry-webhook-occurrences.js"
 
 export interface SentryFeeds {
   open(
@@ -23,14 +19,17 @@ export interface SentryFeeds {
     account: SentryAccount,
     extra: StreamExtra
   ): Promise<StreamClosed>
-  receive(params: WebhookParams, account: SentryAccount): Promise<WebhookOutcome>
+  deliver(
+    account: SentryAccount,
+    organizationId: string,
+    occurrencesFor: OccurrencesFor
+  ): Promise<number>
 }
 
-export interface WebhookOutcome {
-  [key: string]: unknown
-  accepted: number
-  status: number
-}
+export type OccurrencesFor = (
+  api: SentryApi,
+  view: OrganizationView
+) => Promise<ReadonlyArray<EventOccurrence>>
 
 export interface SentryFeedsOptions {
   fetch: Fetch
@@ -119,23 +118,13 @@ export const createSentryFeeds = (options: SentryFeedsOptions): SentryFeeds => {
       }
       return streams.open(opening, extra).finally(() => leave(feed, params.name))
     },
-    receive: async (params, account) => {
-      if (params.ingress !== sentryIngress.name) return outcome(0, notFound)
-
-      const ping = sentryPingOf(params.request.body)
-      if (ping === undefined) return outcome(0, badRequest)
-
+    deliver: async (account, organizationId, occurrencesFor) => {
       const feed = feeds.get(account.id)
-      const view = feed?.views?.find(
-        (candidate) => candidate.organization.id === ping.organizationId
-      )
-      if (feed === undefined || feed.streams === 0 || view === undefined) return outcome(0, ok)
+      const view = streamedView(feed, organizationId)
+      if (feed === undefined || view === undefined) return 0
 
       feed.accessToken = account.accessToken
-      return webhookOccurrences(ping, apiFor(feed), view).then(
-        (occurrences) => outcome(publish(account.id, occurrences), ok),
-        () => outcome(0, upstreamFailed)
-      )
+      return publish(account.id, await occurrencesFor(apiFor(feed), view))
     }
   }
 }
@@ -161,6 +150,15 @@ const track = (feed: AccountFeed, eventName: string, change: 1 | -1): void => {
   else feed.polled.delete(eventName)
 }
 
+const streamedView = (
+  feed: AccountFeed | undefined,
+  organizationId: string
+): OrganizationView | undefined => {
+  if (feed === undefined || feed.streams === 0) return undefined
+
+  return feed.views?.find((view) => view.organization.id === organizationId)
+}
+
 const newFeed = (account: SentryAccount, now: number): AccountFeed => ({
   accountId: account.id,
   accessToken: account.accessToken,
@@ -183,10 +181,3 @@ export const organizationViews = async (api: SentryApi): Promise<Array<Organizat
     }))
   )
 }
-
-const ok = 200
-const badRequest = 400
-const notFound = 404
-const upstreamFailed = 502
-
-const outcome = (accepted: number, status: number): WebhookOutcome => ({ accepted, status })

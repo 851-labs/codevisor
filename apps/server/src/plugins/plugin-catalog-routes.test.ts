@@ -7,6 +7,7 @@ import { jsonRequest } from "../test-support.js"
 import {
   alertsServer,
   catalogFixture,
+  type FixtureServer,
   flaggedServer,
   openServer,
   ticketsServer,
@@ -34,8 +35,11 @@ const entryIds = async (running: CatalogApp, path: string) =>
     (entry) => entry.id
   )
 
-const flaggedApp = async (flagged = flaggedServer) => {
-  const fixture = await catalogFixture([alertsServer, flagged], [ticketsServer])
+const flaggedApp = async (
+  flagged: FixtureServer = flaggedServer,
+  successors: ReadonlyArray<FixtureServer> = []
+) => {
+  const fixture = await catalogFixture([alertsServer, flagged, ...successors], [ticketsServer])
   return { ...(await startPluginApp({ catalog: fixture.options })), fixture }
 }
 
@@ -55,12 +59,13 @@ let flagWrites = 0
 const setFlag = (
   running: Awaited<ReturnType<typeof flaggedApp>>,
   value: unknown,
-  deleted = false
+  deleted = false,
+  key = "mailPlugin"
 ) =>
   run(
     running.services.db.mergeSyncEntries(FEATURE_FLAGS_NAMESPACE, [
       {
-        key: "mailPlugin",
+        key,
         value,
         deleted,
         timestamp: { wallMs: flagEpochMs + ++flagWrites, counter: 0, deviceId: "mac" }
@@ -110,6 +115,30 @@ describe("feature-flagged catalog plugins", () => {
     expect(before).toEqual(["dev.codevisor/alerts", "io.example/tickets"])
     expect(after).toEqual(["dev.codevisor/alerts", flaggedId])
     expect(replaced.status).toBe(404)
+  })
+
+  it("hide what an earlier replacement replaced once a later one in the chain is offered", async () => {
+    const successor = {
+      ...flaggedServer,
+      name: "dev.codevisor/mail-next",
+      title: "Mail Next",
+      _meta: {
+        "dev.codevisor/plugin": {
+          bundled: "mail-next",
+          featureFlag: "developerMode",
+          replaces: flaggedId
+        }
+      }
+    }
+    const running = await flaggedApp(replacingServer, [successor])
+    await setFlag(running, false)
+
+    const before = await entryIds(running, "/v1/plugins/catalog")
+    await setFlag(running, true, false, "developerMode")
+    const after = await entryIds(running, "/v1/plugins/catalog")
+
+    expect(before).toEqual(["dev.codevisor/alerts", "io.example/tickets"])
+    expect(after).toEqual(["dev.codevisor/alerts", successor.name])
   })
 
   it("keeps an installed copy working after the flag is turned off", async () => {

@@ -2,7 +2,10 @@ import { anyResult } from "@codevisor/plugin-kit/test-support"
 import type { Notification } from "@modelcontextprotocol/server"
 import { describe, expect, it, vi } from "vitest"
 
+import type { SentryFeeds } from "./sentry-feeds.js"
+import { createdOccurrences, type OrganizationView } from "./sentry-occurrences.js"
 import { pollIntervalMs } from "./sentry-poll.js"
+import { sentryPollingPlugin } from "./sentry-server.js"
 import {
   accountFor,
   activity,
@@ -13,6 +16,7 @@ import {
   myTeam,
   openSentryStream,
   sam,
+  sentryToken,
   start
 } from "./sentry-test-support.js"
 
@@ -32,29 +36,38 @@ const pollOnce = async (connected: ConnectedSentry, searches: number) => {
   )
 }
 
+const newIssue = (_api: unknown, view: OrganizationView) =>
+  Promise.resolve(createdOccurrences(view, fakeIssue()))
+
 const at = (offsetMs: number) => new Date(start + offsetMs).toISOString()
 
 const acmePayload = { id: "101", slug: "acme", name: "Acme" }
 
 describe("sentry events", () => {
-  it("declares typed push events and a routed Sentry webhook ingress", async () => {
+  it("declares the four polled issue events and no webhook ingress", async () => {
     const { client } = await connectSentry()
 
     const listed = await client.request({ method: "events/list" }, anyResult)
 
-    expect(client.getServerCapabilities()?.extensions).toMatchObject({
-      "dev.codevisor/webhooks": { ingress: [{ name: "sentry", route: "sentry" }] }
-    })
+    expect(client.getServerCapabilities()?.extensions).not.toHaveProperty("dev.codevisor/webhooks")
     expect(listed.events).toMatchObject(
-      [
-        "issue.created",
-        "issue.regressed",
-        "issue.escalating",
-        "issue.assigned",
-        "comment.created",
-        "alert.fired"
-      ].map((name) => ({ name, delivery: ["push"], payloadSchema: { type: "object" } }))
+      ["issue.created", "issue.regressed", "issue.escalating", "issue.assigned"].map((name) => ({
+        name,
+        delivery: ["push"],
+        payloadSchema: { type: "object" }
+      }))
     )
+  })
+
+  it("delivers by push only", async () => {
+    const { client } = await connectSentry()
+
+    const polled = client.request(
+      { method: "events/poll", params: { name: "issue.created", arguments: {}, cursor: null } },
+      anyResult
+    )
+
+    await expect(polled).rejects.toMatchObject({ code: -32026 })
   })
 
   it("opens a stream only with an account Sentry accepts", async () => {
@@ -175,171 +188,88 @@ describe("sentry events", () => {
     ])
     expect(connected.sentry.detailReads.toSorted()).toEqual(["2", "3"])
   })
-})
 
-const receive = (connected: ConnectedSentry, fields: Record<string, unknown>, ingress?: string) =>
-  connected.client.request(
-    { method: "codevisor/webhook", params: webhookParams(fields, ingress) },
-    anyResult
-  )
-
-const webhookParams = (fields: Record<string, unknown>, ingress = "sentry") => ({
-  ingress,
-  request: {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: Buffer.from(
-      JSON.stringify({ organizationId: "101", timestamp: at(5_000), ...fields })
-    ).toString("base64"),
-    receivedAt: at(5_000)
-  },
-  _meta: accountFor()
-})
-
-describe("sentry webhooks", () => {
-  it("turns relayed issue changes into events at once", async () => {
+  it("polls escalations, skipping issues deleted before their details were read, and assignments to me with who made them", async () => {
     const connected = await connectSentry()
+    const escalating = await openSentryStream(connected, "issue.escalating")
+    const assigned = await openSentryStream(connected, "issue.assigned")
+    await pollOnce(connected, 4)
     connected.sentry.issues.set(
-      "4242",
+      "5",
       fakeIssue({
+        id: "5",
+        culprit: null,
         substatus: "escalating",
+        lastSeen: at(45_000),
+        activity: [activity({ id: "701", type: "set_escalating", dateCreated: at(40_000) })]
+      })
+    )
+    connected.sentry.issues.set(
+      "8",
+      fakeIssue({ id: "8", substatus: "escalating", lastSeen: at(45_000) })
+    )
+    connected.sentry.deleted.add("8")
+    connected.sentry.issues.set(
+      "6",
+      fakeIssue({
+        id: "6",
         assignedTo: { type: "user", id: me.id, name: "Dana" },
         activity: [
-          activity({ id: "600", type: "set_regression" }),
-          activity({ id: "601", type: "set_escalating" }),
-          activity({ id: "602", type: "assigned", data: { assignee: me.id, assigneeType: "user" } })
+          activity({
+            id: "702",
+            type: "assigned",
+            user: me,
+            data: { assignee: me.id, assigneeType: "user" }
+          })
         ]
       })
     )
-    const streams = await Promise.all(
-      ["issue.created", "issue.regressed", "issue.escalating", "issue.assigned"].map((name) =>
-        openSentryStream(connected, name)
-      )
+
+    await pollOnce(connected, 4)
+
+    await vi.waitFor(() =>
+      expect(delivered(connected, escalating.subscriptionId)).toMatchObject([
+        { eventId: "issue.escalating:701", data: { issue: { id: "5", culprit: "" } } }
+      ])
     )
-
-    const outcomes = await Promise.all([
-      receive(connected, { resource: "issue", action: "created", issueId: "4242" }),
-      receive(connected, {
-        resource: "issue",
-        action: "unresolved",
-        issueId: "4242",
-        substatus: "regressed"
-      }),
-      receive(connected, {
-        resource: "issue",
-        action: "unresolved",
-        issueId: "4242",
-        substatus: "escalating"
-      }),
-      receive(connected, { resource: "issue", action: "assigned", issueId: "4242" })
-    ])
-
-    expect(outcomes).toEqual(Array.from({ length: 4 }, () => ({ accepted: 1, status: 200 })))
-    expect(
-      streams.map((stream) => delivered(connected, stream.subscriptionId)[0]?.eventId)
-    ).toEqual([
-      "issue.created:4242",
-      "issue.regressed:600",
-      "issue.escalating:601",
-      "issue.assigned:602"
-    ])
-    expect(delivered(connected, streams[3]?.subscriptionId)[0]?.data).toMatchObject({
-      toMe: true,
-      toMyTeam: false,
-      byMe: false
-    })
-  })
-
-  it("delivers comments and alerts, which only the integration sends", async () => {
-    const connected = await connectSentry()
-    connected.sentry.issues.set(
-      "4242",
-      fakeIssue({
-        activity: [activity({ id: "77", type: "note", user: me, data: { text: "On it" } })]
-      })
-    )
-    const comments = await openSentryStream(connected, "comment.created")
-    const alerts = await openSentryStream(connected, "alert.fired")
-
-    await receive(connected, {
-      resource: "comment",
-      action: "created",
-      issueId: "4242",
-      commentId: "77"
-    })
-    await receive(connected, {
-      resource: "event_alert",
-      action: "triggered",
-      issueId: "4242",
-      eventId: "abc",
-      alert: { rule: "Checkout errors", status: "triggered" }
-    })
-    await receive(connected, {
-      resource: "metric_alert",
-      action: "critical",
-      alert: { rule: "Too many errors", status: "critical", incidentId: "17" }
-    })
-
-    expect(delivered(connected, comments.subscriptionId)).toMatchObject([
-      {
-        eventId: "comment.created:77",
-        data: {
-          comment: { id: "77", text: "On it" },
-          author: { id: me.id, email: me.email },
-          byMe: true
+    expect(connected.sentry.detailReads).toContain("8")
+    await vi.waitFor(() =>
+      expect(delivered(connected, assigned.subscriptionId)).toMatchObject([
+        {
+          eventId: "issue.assigned:702",
+          data: {
+            assignee: { type: "user", id: me.id, name: "Dana" },
+            toMe: true,
+            toMyTeam: false,
+            byMe: true
+          }
         }
-      }
-    ])
-    expect(delivered(connected, alerts.subscriptionId)).toMatchObject([
-      {
-        eventId: "alert.fired:issue:abc:Checkout errors",
-        data: {
-          alert: { kind: "issue", rule: "Checkout errors", status: "triggered" },
-          issue: { id: "4242" }
-        }
-      },
-      {
-        eventId: "alert.fired:metric:17:critical",
-        data: { alert: { kind: "metric", rule: "Too many errors" }, issue: null }
-      }
-    ])
-  })
-
-  it("ignores pings for other organizations, other people's assignments and bad bodies", async () => {
-    const connected = await connectSentry()
-    connected.sentry.issues.set(
-      "4242",
-      fakeIssue({
-        activity: [activity({ type: "assigned", data: { assignee: sam.id, assigneeType: "user" } })]
-      })
+      ])
     )
-    const notStreaming = await receive(connected, {
-      resource: "issue",
-      action: "created",
-      issueId: "4242"
-    })
-    await openSentryStream(connected, "issue.assigned")
+  })
+})
 
-    const outcomes = await Promise.all([
-      receive(connected, {
-        resource: "issue",
-        action: "created",
-        organizationId: "999",
-        issueId: "4242"
-      }),
-      receive(connected, { resource: "issue", action: "assigned", issueId: "4242" }),
-      receive(connected, { resource: "issue", action: "created", issueId: "404" }),
-      receive(connected, { resource: "issue", action: "created", issueId: "4242" }, "other"),
-      receive(connected, { resource: "nope" })
+describe("sentry plugin extensions", () => {
+  it("deliver occurrences only to the account's open streams, in organizations it belongs to", async () => {
+    let feeds: SentryFeeds | undefined
+    const connected = await connectSentry({
+      ...sentryPollingPlugin,
+      register: (_server, opened) => {
+        feeds = opened
+      }
+    })
+    const created = await openSentryStream(connected, "issue.created")
+    const dana = { id: "acct-1", accessToken: sentryToken }
+
+    const accepted = await Promise.all([
+      feeds?.deliver(dana, "101", newIssue),
+      feeds?.deliver(dana, "999", newIssue),
+      feeds?.deliver({ id: "acct-2", accessToken: sentryToken }, "101", newIssue)
     ])
 
-    expect([notStreaming, ...outcomes]).toEqual([
-      { accepted: 0, status: 200 },
-      { accepted: 0, status: 200 },
-      { accepted: 0, status: 200 },
-      { accepted: 0, status: 200 },
-      { accepted: 0, status: 404 },
-      { accepted: 0, status: 400 }
+    expect(accepted).toEqual([1, 0, 0])
+    expect(delivered(connected, created.subscriptionId)).toMatchObject([
+      { eventId: "issue.created:4242", data: { organization: acmePayload } }
     ])
   })
 })
@@ -351,13 +281,10 @@ const check = (connected: ConnectedSentry, meta: Record<string, unknown>) =>
   )
 
 describe("sentry account check", () => {
-  it("names the account by email and routes it by every organization it belongs to", async () => {
+  it("names the account by email without routing it to any webhook", async () => {
     const connected = await connectSentry()
 
-    await expect(check(connected, accountFor())).resolves.toEqual({
-      identity: me.email,
-      routeKeys: ["101", "202"]
-    })
+    await expect(check(connected, accountFor())).resolves.toEqual({ identity: me.email })
     await expect(check(connected, {})).resolves.toEqual({})
     await expect(check(connected, accountFor("sntryu_revoked"))).rejects.toMatchObject({
       code: -32602

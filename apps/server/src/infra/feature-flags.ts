@@ -23,6 +23,12 @@ export const featureFlagCatalog: ReadonlyArray<FeatureFlagDefinition> = [
     title: "Sentry Plugin",
     description:
       "Shows Sentry in Browse Plugins on all your devices, in place of Sentry's own MCP server. You sign in with Sentry."
+  },
+  {
+    id: "sentryIntegrationPlugin",
+    title: "Sentry Integration Plugin",
+    description:
+      "Shows the unreleased Sentry plugin that gets instant events from Sentry organizations that installed the Codevisor integration, in place of the Sentry plugin that checks Sentry every 30 seconds."
   }
 ]
 

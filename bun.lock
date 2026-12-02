@@ -646,6 +646,20 @@
         "vitest": "4.1.6",
       },
     },
+    "plugins/sentry-integration": {
+      "name": "@codevisor/plugin-sentry-integration",
+      "dependencies": {
+        "@codevisor/plugin-kit": "workspace:*",
+        "@codevisor/plugin-sentry": "workspace:*",
+        "@modelcontextprotocol/server": "2.4.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@codevisor/vitest-config": "workspace:*",
+        "@modelcontextprotocol/client": "2.4.0",
+        "vitest": "4.1.6",
+      },
+    },
     "plugins/slack": {
       "name": "@codevisor/plugin-slack",
       "dependencies": {
@@ -916,6 +930,8 @@
     "@codevisor/plugin-linear": ["@codevisor/plugin-linear@workspace:plugins/linear"],
 
     "@codevisor/plugin-sentry": ["@codevisor/plugin-sentry@workspace:plugins/sentry"],
+
+    "@codevisor/plugin-sentry-integration": ["@codevisor/plugin-sentry-integration@workspace:plugins/sentry-integration"],
 
     "@codevisor/plugin-slack": ["@codevisor/plugin-slack@workspace:plugins/slack"],
 

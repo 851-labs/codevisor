@@ -6,24 +6,29 @@ import {
   eventsExtension,
   eventsPollRequest,
   eventsStreamRequest,
+  type EventType,
   eventTypeNamed,
   forbiddenError,
   registerEventTypes,
   registerResources,
   registerSkills,
   skillCatalog,
+  type SkillDefinition,
   skillsExtension,
   systemClock,
-  unsupportedDeliveryError,
-  webhookRequest,
-  webhooksExtension
+  unsupportedDeliveryError
 } from "@codevisor/plugin-kit"
 import { ProtocolError, Server } from "@modelcontextprotocol/server"
 
-import { missingSentryAccount, rejectedSentrySignIn, sentryAccount } from "./sentry-account.js"
+import {
+  missingSentryAccount,
+  rejectedSentrySignIn,
+  requireSentryAccount,
+  sentryAccount
+} from "./sentry-account.js"
 import { type Fetch, SentryApiError, sentryCloudHosts, type SentryHosts } from "./sentry-api.js"
-import { checkSentryAccount } from "./sentry-check.js"
-import { sentryEventTypes, sentryIngress } from "./sentry-event-catalog.js"
+import { checkSentryAccount, type SentryAccountReply } from "./sentry-check.js"
+import { sentryIssueEventTypes } from "./sentry-event-catalog.js"
 import { createSentryFeeds, type SentryFeeds } from "./sentry-feeds.js"
 import { callSentryTool } from "./sentry-mcp.js"
 import { sentrySkill } from "./sentry-skill.js"
@@ -35,32 +40,54 @@ export interface SentryServerOptions {
   hosts?: SentryHosts
 }
 
-export const sentryCapabilities = {
+export interface SentryPlugin {
+  name: string
+  eventTypes: ReadonlyArray<EventType>
+  skill: SkillDefinition
+  extensions?: Record<string, unknown>
+  accountReply?: SentryAccountReply
+  register?: (server: Server, feeds: SentryFeeds) => void
+}
+
+export const sentryPollingPlugin: SentryPlugin = {
+  name: "sentry",
+  eventTypes: sentryIssueEventTypes,
+  skill: sentrySkill
+}
+
+export const createSentryServer = (
+  options: SentryServerOptions = {},
+  plugin: SentryPlugin = sentryPollingPlugin
+): Server => {
+  const fetcher = options.fetch ?? fetch
+  const hosts = options.hosts ?? sentryCloudHosts
+  const server = new Server(
+    { name: plugin.name, version: "1.0.0" },
+    { capabilities: capabilitiesOf(plugin) }
+  )
+
+  const feeds = createSentryFeeds({ fetch: fetcher, hosts, clock: options.clock ?? systemClock })
+  const skills = skillCatalog([plugin.skill])
+  registerTools(server, fetcher, hosts)
+  registerEvents(server, plugin.eventTypes, feeds)
+  registerAccountHooks(server, (meta) =>
+    checkSentryAccount(fetcher, hosts, meta, plugin.accountReply)
+  )
+  registerResources(server, skills.resources)
+  registerSkills(server, skills)
+  plugin.register?.(server, feeds)
+  return server
+}
+
+const capabilitiesOf = (plugin: SentryPlugin) => ({
   tools: {},
   resources: {},
   extensions: {
     [eventsExtension]: { listChanged: false },
     [skillsExtension]: {},
-    [webhooksExtension]: { ingress: [sentryIngress] }
+    ...plugin.extensions
   }
-}
-
-export const createSentryServer = (options: SentryServerOptions = {}): Server => {
-  const fetcher = options.fetch ?? fetch
-  const hosts = options.hosts ?? sentryCloudHosts
-  const server = new Server(
-    { name: "sentry", version: "1.0.0" },
-    { capabilities: sentryCapabilities }
-  )
-
-  const feeds = createSentryFeeds({ fetch: fetcher, hosts, clock: options.clock ?? systemClock })
-  registerTools(server, fetcher, hosts)
-  registerEvents(server, feeds)
-  registerAccountHooks(server, fetcher, hosts, feeds)
-  registerResources(server, skills.resources)
-  registerSkills(server, skills)
-  return server
-}
+})
 
 const registerTools = (server: Server, fetcher: Fetch, hosts: SentryHosts): void => {
   server.setRequestHandler("tools/list", () => ({ tools: [...sentryTools] }))
@@ -80,15 +107,19 @@ const registerTools = (server: Server, fetcher: Fetch, hosts: SentryHosts): void
   })
 }
 
-const registerEvents = (server: Server, feeds: SentryFeeds): void => {
-  registerEventTypes(server, sentryEventTypes)
+const registerEvents = (
+  server: Server,
+  eventTypes: ReadonlyArray<EventType>,
+  feeds: SentryFeeds
+): void => {
+  registerEventTypes(server, eventTypes)
   server.setRequestHandler(eventsPollRequest.method, eventsPollRequest, (params) => {
-    eventTypeNamed(sentryEventTypes, params.name)
+    eventTypeNamed(eventTypes, params.name)
     throw unsupportedDeliveryError("poll")
   })
   server.setRequestHandler(eventsStreamRequest.method, eventsStreamRequest, (params, ctx) => {
-    eventTypeNamed(sentryEventTypes, params.name)
-    const account = requireAccount(ctx.mcpReq._meta)
+    eventTypeNamed(eventTypes, params.name)
+    const account = requireSentryAccount(ctx.mcpReq._meta)
 
     return feeds.open(params, account, ctx).catch(rethrowAsProtocolError)
   })
@@ -96,24 +127,12 @@ const registerEvents = (server: Server, feeds: SentryFeeds): void => {
 
 const registerAccountHooks = (
   server: Server,
-  fetcher: Fetch,
-  hosts: SentryHosts,
-  feeds: SentryFeeds
+  check: (meta: Record<string, unknown> | undefined) => Promise<Record<string, unknown>>
 ): void => {
-  server.setRequestHandler(webhookRequest.method, webhookRequest, (params, ctx) =>
-    feeds.receive(params, requireAccount(ctx.mcpReq._meta))
-  )
   server.setRequestHandler(accountCheckRequest.method, accountCheckRequest, (_params, ctx) =>
-    checkSentryAccount(fetcher, hosts, ctx.mcpReq._meta)
+    check(ctx.mcpReq._meta)
   )
   server.setRequestHandler(accountRemoveRequest.method, accountRemoveRequest, () => ({}))
-}
-
-const requireAccount = (meta: Record<string, unknown> | undefined) => {
-  const account = sentryAccount(meta)
-  if (account === undefined) throw forbiddenError(missingSentryAccount)
-
-  return account
 }
 
 const rethrowAsProtocolError = (error: unknown): never => {
@@ -128,5 +147,3 @@ const rethrowAsProtocolError = (error: unknown): never => {
 
 const unauthorized = 401
 const upstreamErrorCode = -32603
-
-const skills = skillCatalog([sentrySkill])

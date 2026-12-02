@@ -1,4 +1,4 @@
-import { accountFromMeta } from "@codevisor/plugin-kit"
+import { accountFromMeta, forbiddenError } from "@codevisor/plugin-kit"
 
 export interface SentryAccount {
   id: string
@@ -19,3 +19,10 @@ export const missingSentryAccount =
 
 export const rejectedSentrySignIn =
   "Sentry rejected the sign-in. Sign in again from Settings › Plugins › Sentry."
+
+export const requireSentryAccount = (meta: Record<string, unknown> | undefined): SentryAccount => {
+  const account = sentryAccount(meta)
+  if (account === undefined) throw forbiddenError(missingSentryAccount)
+
+  return account
+}

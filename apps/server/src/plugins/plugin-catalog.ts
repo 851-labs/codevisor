@@ -91,10 +91,14 @@ const offered = (
 const replacementOffered = (
   source: CatalogSource,
   entry: PluginCatalogEntry,
-  enabled: ReadonlySet<string>
+  enabled: ReadonlySet<string>,
+  visited: ReadonlySet<string> = new Set([entry.id])
 ): boolean => {
   const replacement = source.entry(source.replacedBy(entry.id) ?? "")
-  return replacement !== undefined && flagAllows(replacement, enabled)
+  if (replacement === undefined || visited.has(replacement.id)) return false
+  if (flagAllows(replacement, enabled)) return true
+
+  return replacementOffered(source, replacement, enabled, new Set([...visited, replacement.id]))
 }
 
 const flagAllows = (entry: PluginCatalogEntry, enabled: ReadonlySet<string>): boolean =>

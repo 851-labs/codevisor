@@ -66,6 +66,7 @@ describe("plugin catalog", () => {
   it("filters by name or title, ignoring case", async () => {
     expect(names(await listServers("?search=LINEAR"))).toEqual(["dev.codevisor/linear"])
     expect(names(await listServers("?search=sentry"))).toEqual([
+      "dev.codevisor/sentry-integration",
       "dev.codevisor/sentry",
       "io.sentry/mcp"
     ])

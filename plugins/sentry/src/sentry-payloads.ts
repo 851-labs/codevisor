@@ -1,12 +1,6 @@
 import type { EventOccurrence } from "@codevisor/plugin-kit"
 
-import type {
-  SentryActivity,
-  SentryAssignee,
-  SentryIssue,
-  SentryOrganization,
-  SentryPerson
-} from "./sentry-api.js"
+import type { SentryAssignee, SentryIssue, SentryOrganization } from "./sentry-api.js"
 
 export const organizationPayload = (organization: SentryOrganization) => ({
   id: organization.id,
@@ -36,17 +30,6 @@ export const assigneePayload = (assignee: SentryAssignee | null | undefined) =>
     ? null
     : { type: assignee.type, id: assignee.id, name: assignee.name }
 
-export const personPayload = (person: SentryPerson | null | undefined) =>
-  person === null || person === undefined
-    ? null
-    : { id: person.id, name: person.name, email: person.email }
-
-export const commentPayload = (note: SentryActivity) => ({
-  id: note.id,
-  text: clipped(typeof note.data.text === "string" ? note.data.text : ""),
-  createdAt: note.dateCreated
-})
-
 export const occurrence = (
   name: string,
   key: string,
@@ -60,8 +43,3 @@ export const occurrence = (
   data: { organization: organizationPayload(organization), ...data },
   cursor: null
 })
-
-export const maxCommentChars = 4_000
-
-const clipped = (text: string): string =>
-  text.length > maxCommentChars ? `${text.slice(0, maxCommentChars)}…` : text
