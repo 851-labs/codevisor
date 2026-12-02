@@ -1,12 +1,12 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer, type RequestListener } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { waitForExit } from "./child-processes.ts"
+import { delay, waitForExit } from "./child-processes.ts"
 import { colorFromHash } from "./color.ts"
 import { makeCommandRunner } from "./commands.ts"
 import { terminateExactDevelopmentApp } from "./dev-app.ts"
@@ -14,6 +14,7 @@ import {
   cloudWranglerEnvironment,
   prepareCloudSession,
   resolveCloudDevInstance,
+  spawnCloudDev,
   wranglerVariables,
   type CloudDevStack
 } from "./dev-cloud.ts"
@@ -23,6 +24,7 @@ import { resolveDevelopmentSigningArguments } from "./dev-signing.ts"
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
 })
 
@@ -250,6 +252,70 @@ describe("cloud dev", () => {
     ).toEqual({ A: "1", RELAY_MAP: '[{"url":"https://x"}]' })
     expect(wranglerVariables(["--var", "missing-separator", "--var"])).toEqual({})
   })
+
+  it.each([
+    {
+      watch: true,
+      server: "--enable-source-maps --watch-path=dist dist/server.mjs",
+      watcher: true
+    },
+    { watch: false, server: "--enable-source-maps dist/server.mjs", watcher: false }
+  ])(
+    "starts the realtime Worker and the Node cloud, logging to a file (watch: $watch)",
+    async ({ watch, server, watcher }) => {
+      const repoRoot = await scratch()
+      const bin = join(repoRoot, "bin")
+      for (const directory of [bin, join(repoRoot, "apps/cloud"), join(repoRoot, "apps/realtime")])
+        await mkdir(directory, { recursive: true })
+      for (const command of ["bun", "node"]) {
+        await writeFile(join(bin, command), `#!/bin/sh\necho "${command} $*"\nexec sleep 60\n`)
+        await chmod(join(bin, command), 0o755)
+      }
+      vi.stubEnv("PATH", `${bin}:${process.env.PATH}`)
+      const logFile = join(repoRoot, "cloud.log")
+      const ports = { https: 1, quic: 2, router: 3, internal: 4, metrics: 5 }
+      const relay = { name: "relay-1", host: "127.0.0.1", url: "https://127.0.0.1:1", ports }
+
+      const stack = spawnCloudDev({
+        cloud: {
+          cloudExtraVariables: ["--var", "SECRET:value"],
+          cloudPersistPath: join(repoRoot, "wrangler"),
+          cloudPort: 41_001,
+          cloudServerPort: 12_001,
+          cloudUrl: "http://localhost:41001"
+        },
+        database: { connectionString: "postgres://db", stop: async () => {} },
+        net: {
+          relayHost: "127.0.0.1",
+          relays: [relay],
+          netRoot: repoRoot,
+          caFile: join(repoRoot, "ca.pem"),
+          authorizeToken: "relay-token"
+        },
+        listensBeyondLoopback: false,
+        repoRoot,
+        worktreeName: "test",
+        watch,
+        logFile
+      })
+      cleanups.push(async () => {
+        stack.kill("SIGKILL")
+        await stack.exited
+      })
+      const lines = async () => (await readFile(logFile, "utf8")).trim().split("\n")
+      for (let attempt = 0; (await lines()).length < (watcher ? 3 : 2) && attempt < 100; attempt++)
+        await delay(50)
+
+      const log = await lines()
+      expect(log).toContainEqual(expect.stringMatching(/^bun x wrangler dev --port 41001 /))
+      expect(log.find((line) => line.startsWith("bun x wrangler"))).toContain(
+        "--var SECRET:value --var RELAY_MAP:"
+      )
+      expect(log).toContain(`node ${server}`)
+      expect(log.includes("bun run build:server --watch --no-clear-screen")).toBe(watcher)
+      expect(stack.running()).toBe(true)
+    }
+  )
 
   it("hands the dev login token to the app once the cloud is healthy", async () => {
     const port = await listen((request, response) => {
