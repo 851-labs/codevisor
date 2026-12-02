@@ -7,6 +7,7 @@ import { Hono } from "hono"
 import { hasAppleAuth } from "./apple-auth.js"
 import { createAuth } from "./auth.js"
 import { credentialRoutes } from "./credential-routes.js"
+import { EDGE_TRUSTED_HEADER } from "./edge-trust.js"
 import { hasEmailAuth } from "./email-auth.js"
 import { DEV_USER, isDevAuthEnabled, type CloudEnv } from "./env.js"
 import { inboxRoutes } from "./inbox-routes.js"
@@ -66,6 +67,10 @@ app.get("/.well-known/codevisor", (c) =>
 
 app.get("/health", (c) =>
   c.json({ ok: true, service: "cloud", runtime: c.env.CLOUD_RUNTIME ?? "worker" })
+)
+
+app.get("/health/edge", (c) =>
+  c.json({ edge: c.req.header(EDGE_TRUSTED_HEADER) === "1" }, 200, { "cache-control": "no-store" })
 )
 
 app.get("/.well-known/mcp-webhook-receiver.json", (c) =>

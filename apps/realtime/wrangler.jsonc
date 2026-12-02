@@ -12,6 +12,7 @@
     { "pattern": "cloud.codevisor.dev/api/relay/authorize*", "zone_name": "codevisor.dev" },
     { "pattern": "cloud.codevisor.dev/internal/*", "zone_name": "codevisor.dev" }
   ],
+  "triggers": { "crons": [] },
   "observability": {
     "enabled": true
   },

@@ -1,5 +1,17 @@
-import { servedByCombinedWorker, servedByNodeCloud, servedByRealtime, untilLive } from "./live.js"
-import { CUTOVER, REQUIRED_FLY_SECRETS, type Infra, type Topology } from "./model.js"
+import {
+  field,
+  servedByCombinedWorker,
+  servedByNodeCloud,
+  servedByRealtime,
+  untilLive
+} from "./live.js"
+import {
+  CUTOVER,
+  REQUIRED_FLY_SECRETS,
+  type DnsRecord,
+  type Infra,
+  type Topology
+} from "./model.js"
 
 export interface Preflight {
   readonly topology: Topology
@@ -9,8 +21,10 @@ export interface Preflight {
 export const topology = async (infra: Infra): Promise<Topology> => {
   const domain = await infra.edge.customDomainId()
   const records = await infra.edge.hostRecords()
-  if (domain !== undefined && records.length === 0) return "combined"
-  if (domain === undefined && isFlyOrigin(records)) return "split"
+  infra.log(`${CUTOVER.host} DNS records: ${records.map(describeRecord).join(", ") || "none"}`)
+  const toFly = records.some(isFlyRecord)
+  if (domain !== undefined && !toFly) return "combined"
+  if (domain === undefined && toFly && records.every(isFlyRecord)) return "split"
   return "mixed"
 }
 
@@ -91,6 +105,7 @@ export const switchOver = async (
     what: `realtime version ${realtime} on ${CUTOVER.host}`,
     check: async () => servedByRealtime(realtime)(await infra.probe.host("/internal/health"))
   })
+  infra.log(`edge secret through the Worker's fallback: ${await edgeSeen(infra)}`)
   await addMissingRoutes(infra, routePatterns)
   await pointHostAtFly(infra)
   await untilLive(infra, {
@@ -99,6 +114,11 @@ export const switchOver = async (
       servedByNodeCloud(await infra.probe.host("/health")) &&
       servedByRealtime(realtime)(await infra.probe.host("/internal/health")) &&
       (await infra.probe.host("/connect")).status === 426
+  })
+  await untilLive(infra, {
+    what: `Fly receiving ${CUTOVER.host}'s requests with the edge secret (if this times out, run rollback: sign-in rate limits would see Cloudflare's IPs)`,
+    check: async () => (await edgeSeen(infra)) === true,
+    timeoutMs: 60_000
   })
   infra.log(`switched; to roll back run: cutover rollback (back to ${await rollbackTarget(infra)})`)
 }
@@ -123,16 +143,22 @@ export const rollback = async (
   infra.log("rolled back to the combined Worker")
 }
 
+const edgeSeen = async (infra: Infra): Promise<boolean | "unknown"> => {
+  const result = await infra.probe.host("/health/edge")
+  const seen = field(result.body, "edge")
+  return typeof seen === "boolean" ? seen : "unknown"
+}
+
 const passes = async (run: () => Promise<void>): Promise<undefined> => {
   await run()
   return undefined
 }
 
-const isFlyOrigin = (records: ReadonlyArray<{ type: string; content: string; proxied: boolean }>) =>
-  records.length === 1 &&
-  records[0]!.type === "CNAME" &&
-  records[0]!.content === CUTOVER.flyOrigin &&
-  records[0]!.proxied
+const isFlyRecord = (record: DnsRecord): boolean =>
+  record.type === "CNAME" && record.content === CUTOVER.flyOrigin && record.proxied
+
+const describeRecord = (record: DnsRecord): string =>
+  `${record.type} → ${record.content}${record.proxied ? " (proxied)" : ""}`
 
 const sslProblem = (mode: string): string | undefined =>
   mode === "full" || mode === "strict"
@@ -219,6 +245,7 @@ const pointHostAtFly = async (infra: Infra): Promise<void> => {
   const domain = await infra.edge.customDomainId()
   if (domain !== undefined) await infra.edge.detachCustomDomain(domain)
   try {
+    await clearHostRecords(infra)
     await infra.edge.createOriginRecord()
   } catch (cause) {
     await infra.edge.attachCustomDomain()
@@ -229,9 +256,29 @@ const pointHostAtFly = async (infra: Infra): Promise<void> => {
   }
 }
 
+const clearHostRecords = async (infra: Infra): Promise<void> => {
+  await untilLive(infra, {
+    what: `the custom domain's DNS record for ${CUTOVER.host} to go`,
+    check: async () => (await infra.edge.hostRecords()).length === 0,
+    timeoutMs: 10_000,
+    consecutive: 1
+  }).catch(async () => {
+    for (const record of await infra.edge.hostRecords()) await infra.edge.deleteRecord(record.id)
+  })
+}
+
 const pointHostAtWorker = async (infra: Infra): Promise<void> => {
-  for (const record of await infra.edge.hostRecords()) await infra.edge.deleteRecord(record.id)
-  if ((await infra.edge.customDomainId()) === undefined) await infra.edge.attachCustomDomain()
+  const records = await infra.edge.hostRecords()
+  for (const record of records) await infra.edge.deleteRecord(record.id)
+  if ((await infra.edge.customDomainId()) !== undefined) return
+  try {
+    await infra.edge.attachCustomDomain()
+  } catch (cause) {
+    if (records.some(isFlyRecord)) await infra.edge.createOriginRecord()
+    throw new Error(`Couldn't reattach the custom domain, so ${CUTOVER.host} points at Fly again`, {
+      cause
+    })
+  }
 }
 
 const messageOf = (cause: unknown): string =>

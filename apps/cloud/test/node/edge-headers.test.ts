@@ -21,16 +21,18 @@ describe("Cloudflare edge headers", () => {
     expect(trusted.headers.get("cf-connecting-ip")).toBe("1.2.3.4")
     expect(trusted.headers.get("cf-ipcontinent")).toBe("EU")
     expect(trusted.headers.has("x-codevisor-edge")).toBe(false)
+    expect(trusted.headers.get("x-codevisor-edge-trusted")).toBe("1")
   })
 
   it("doesn't trust another Cloudflare customer's Worker that forges the client headers", () => {
     for (const forged of [{}, { "x-codevisor-edge": "guess" }]) {
       const spoofed = withTrustedEdgeHeaders(
-        request({ "fly-client-ip": "172.70.1.1", ...forged }),
+        request({ "fly-client-ip": "172.70.1.1", "x-codevisor-edge-trusted": "1", ...forged }),
         { proxy: "cloudflare", edgeSecret },
         cloudflarePeer
       )
       expect(spoofed.headers.get("cf-connecting-ip")).toBe("172.70.1.1")
+      expect(spoofed.headers.has("x-codevisor-edge-trusted")).toBe(false)
       expect(spoofed.headers.has("cf-ipcontinent")).toBe(false)
     }
   })

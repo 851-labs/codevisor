@@ -43,7 +43,8 @@ app.notFound(forwardUnmatchedToCloud)
 
 export const realtimeWorker = {
   fetch: (request: Request, env: RealtimeBindings, ctx?: ExecutionContext) =>
-    app.fetch(request, env, ctx)
+    app.fetch(request, env, ctx),
+  scheduled: async () => undefined
 } satisfies ExportedHandler<RealtimeBindings>
 
 export default realtimeWorker
