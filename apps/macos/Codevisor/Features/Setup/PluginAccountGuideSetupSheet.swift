@@ -105,22 +105,12 @@ private struct PluginAccountGuidePrimaryButton: View {
       case .signInToCloud:
         Text(cloud.state.isSignedIn ? "Try Again" : "Sign In")
       case let .openLink(title, _):
-        Label(title, systemImage: "arrow.up.forward")
-          .labelStyle(PluginAccountGuideTrailingIconLabelStyle())
+        Label(title, systemImage: "arrow.up.right.square")
       case .next:
         Text("Continue")
       case .connect:
         Text("Connect")
       }
-    }
-  }
-}
-
-private struct PluginAccountGuideTrailingIconLabelStyle: LabelStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    HStack(spacing: 6) {
-      configuration.title
-      configuration.icon.imageScale(.small)
     }
   }
 }

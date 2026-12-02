@@ -90,7 +90,7 @@ struct PluginAccountGuideScreen: View {
       title: step.title,
       message: step.hint ?? step.detail,
       primaryTitle: step.link?.title ?? step.title,
-      primarySymbol: "arrow.up.right",
+      primarySymbol: "arrow.up.right.square",
       isPrimaryEnabled: model.guide != nil,
       isWorking: false,
       secondaryTitle: "I've Already Done This",

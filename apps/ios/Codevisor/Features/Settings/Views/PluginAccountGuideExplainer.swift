@@ -43,11 +43,7 @@ struct PluginAccountGuideExplainer: View {
     if isWorking {
       ProgressView()
     } else if let primarySymbol {
-      HStack {
-        Text(primaryTitle)
-        Image(systemName: primarySymbol)
-      }
-      .accessibilityElement(children: .combine)
+      Label(primaryTitle, systemImage: primarySymbol)
     } else {
       Text(primaryTitle)
     }
