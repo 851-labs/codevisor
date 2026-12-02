@@ -20,27 +20,15 @@ export interface ConnectTicket {
   readonly expiresAtMs: number
 }
 
-export type OpsPurpose = "secret-transfer" | "secret-check"
-
-export interface OpsToken {
-  readonly purpose: OpsPurpose
-  readonly id: string
-  readonly receiverKey?: string
-}
-
 export interface RealtimeSigner {
   readonly signConnectTicket: (ticket: ConnectTicket) => Promise<string>
   readonly internalToken: () => Promise<string>
-  readonly opsToken: (token: OpsToken) => Promise<string>
 }
 
 export interface RealtimeVerifier {
   readonly verifyConnectTicket: (token: string) => Promise<ConnectTicket | undefined>
   readonly verifyInternalToken: (token: string) => Promise<boolean>
-  readonly verifyOpsToken: (token: string, purpose: OpsPurpose) => Promise<OpsToken | undefined>
 }
-
-export const OPS_TOKEN_LIFETIME_MS = 5 * 60 * 1000
 
 export const CONNECT_TICKET_LIFETIME_MS = 60 * 60 * 1000
 
@@ -67,21 +55,7 @@ export const realtimeSigner = (privateKeyJwk: string): RealtimeSigner => {
           .setIssuedAt(Math.floor(now / millisecondsPerSecond))
           .setExpirationTime(Math.floor((now + internalTokenLifetimeMs) / millisecondsPerSecond))
           .sign(await key)
-      ),
-    opsToken: async (token) => {
-      const now = Date.now()
-      return new SignJWT({
-        prp: token.purpose,
-        ...(token.receiverKey === undefined ? {} : { rpk: token.receiverKey })
-      })
-        .setProtectedHeader({ alg: algorithm, kid: jwk.kid })
-        .setIssuer(issuer)
-        .setAudience(opsAudience)
-        .setJti(token.id)
-        .setIssuedAt(Math.floor(now / millisecondsPerSecond))
-        .setExpirationTime(Math.floor((now + OPS_TOKEN_LIFETIME_MS) / millisecondsPerSecond))
-        .sign(await key)
-    }
+      )
   }
 }
 
@@ -94,11 +68,7 @@ export const realtimeVerifier = (publicKeysJson: string): RealtimeVerifier => {
       const result = await verified(token, ticketAudience)
       return result === undefined ? undefined : connectTicketOf(result.payload)
     },
-    verifyInternalToken: async (token) => (await verified(token, internalAudience)) !== undefined,
-    verifyOpsToken: async (token, purpose) => {
-      const result = await verified(token, opsAudience)
-      return result === undefined ? undefined : opsTokenOf(result.payload, purpose)
-    }
+    verifyInternalToken: async (token) => (await verified(token, internalAudience)) !== undefined
   }
 }
 
@@ -117,7 +87,6 @@ const algorithm = "EdDSA"
 const issuer = "codevisor-cloud"
 const ticketAudience = "codevisor-realtime/connect"
 const internalAudience = "codevisor-realtime/internal"
-const opsAudience = "codevisor-cloud/ops"
 const millisecondsPerSecond = 1_000
 const internalTokenLifetimeMs = 5 * 60 * 1000
 const internalTokenReuseMs = 60 * 1000
@@ -174,20 +143,6 @@ const connectTicketOf = (payload: unknown): ConnectTicket | undefined => {
     issuedAtMs: iat_ms,
     expiresAtMs: exp * millisecondsPerSecond
   }
-}
-
-const OpsClaims = z.object({
-  prp: z.enum(["secret-transfer", "secret-check"]),
-  jti: z.string().min(16),
-  rpk: z.string().optional()
-})
-
-const opsTokenOf = (payload: unknown, purpose: OpsPurpose): OpsToken | undefined => {
-  const claims = OpsClaims.safeParse(payload)
-  if (!claims.success || claims.data.prp !== purpose) return undefined
-
-  const { jti, rpk } = claims.data
-  return { purpose, id: jti, ...(rpk === undefined ? {} : { receiverKey: rpk }) }
 }
 
 const internalTokenCache = () => {

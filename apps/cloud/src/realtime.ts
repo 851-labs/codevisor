@@ -2,13 +2,10 @@ import {
   DEV_REALTIME_SIGNING_KEY,
   hubLocationHint,
   RealtimeClient,
-  publicKeysOf,
   realtimeSigner,
-  realtimeVerifier,
   type HubLocationHint,
   type RealtimeAccount,
   type RealtimeSigner,
-  type RealtimeVerifier,
   type RealtimeTransport,
   type RequestGeo
 } from "@codevisor/cloud-realtime"
@@ -19,8 +16,7 @@ export const cloudRealtimeSigner = (env: CloudBindings): RealtimeSigner => {
   const signer = () => signerFor(signingKey(env))
   return {
     signConnectTicket: (ticket) => signer().signConnectTicket(ticket),
-    internalToken: () => signer().internalToken(),
-    opsToken: (token) => signer().opsToken(token)
+    internalToken: () => signer().internalToken()
   }
 }
 
@@ -34,9 +30,6 @@ export const realtimeClient = (
     transport,
     token: signer.internalToken
   })
-
-export const opsVerifier = (env: CloudBindings): RealtimeVerifier =>
-  realtimeVerifier(publicKeysOf(signingKey(env)))
 
 export const accountRealtime = (
   env: Pick<CloudEnv, "realtime">,

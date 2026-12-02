@@ -15,7 +15,6 @@ import { machineInviteRoutes } from "./machine-invites.js"
 import { metadataDeviceId, verifyMachineKey } from "./machine-keys.js"
 import { oauthClientRoutes } from "./oauth-clients.js"
 import { oauthRelayRoutes } from "./oauth-relay.js"
-import { secretCheckRoutes } from "./ops/secret-check.js"
 import { connectAccount, nativeHandoff, nativeScheme } from "./pages/account.js"
 import { loginURL, validAuthRedirect } from "./pages/auth-navigation.js"
 import { loginPage } from "./pages/login.js"
@@ -48,7 +47,6 @@ app.route("/", pluginOAuthCallback)
 app.route("/", oauthClientRoutes)
 app.route("/", oauthRelayRoutes)
 app.route("/", roleRoutes)
-app.route("/", secretCheckRoutes)
 
 app.get("/.well-known/codevisor", (c) =>
   c.json({

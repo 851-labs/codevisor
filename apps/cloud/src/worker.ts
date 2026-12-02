@@ -10,7 +10,6 @@ import {
 import { cloudApp } from "./app.js"
 import { AuthRateLimiter, authRateLimitStorage } from "./auth-rate-limiter.js"
 import type { CloudBindings } from "./env.js"
-import { SECRET_TRANSFER_PATH, transferSecrets } from "./ops/secret-transfer.js"
 import { notifyPluginReports } from "./plugin-reports.js"
 import { withRequestScope, type RequestServices } from "./request-scope.js"
 
@@ -25,11 +24,7 @@ export type CombinedBindings = CloudBindings &
 const worker = {
   fetch: (request: Request, bindings: CombinedBindings, ctx?: ExecutionContext) => {
     const services = combinedServices(bindings, ctx)
-    const { pathname } = new URL(request.url)
-    if (pathname === SECRET_TRANSFER_PATH) {
-      return transferSecrets(request, bindings, realtimePublicKeys(bindings))
-    }
-    if (isRealtimePath(pathname)) return services.realtime(request)
+    if (isRealtimePath(new URL(request.url).pathname)) return services.realtime(request)
 
     return services.cloud(request)
   },
