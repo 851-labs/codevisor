@@ -1,6 +1,8 @@
 import { lookup } from "node:dns/promises"
 import { connect } from "node:tls"
 
+import { z } from "zod"
+
 import { CUTOVER, type Fly, type Probe, type ProbeResult } from "./model.js"
 import { run } from "./processes.js"
 
@@ -21,8 +23,15 @@ export const flyctlFly = (): Fly => {
       await flyctl(["secrets", "deploy", "--app", CUTOVER.flyApp])
     },
     certificateChallenge: async () => {
-      await flyctl(["certs", "add", CUTOVER.host, "--app", CUTOVER.flyApp]).catch(() => "")
-      return acmeChallenge(await flyctl(["certs", "setup", CUTOVER.host, "--app", CUTOVER.flyApp]))
+      const added = await flyctl([
+        "certs",
+        "add",
+        CUTOVER.host,
+        "--app",
+        CUTOVER.flyApp,
+        "--json"
+      ]).catch(() => flyctl(["certs", "show", CUTOVER.host, "--app", CUTOVER.flyApp, "--json"]))
+      return acmeChallenge(added)
     },
     servesHostCertificate: () => servesValidCertificate(CUTOVER.flyOrigin, CUTOVER.host)
   }
@@ -40,18 +49,22 @@ export const secretNames = (json: string): string[] => {
     .filter((name): name is string => typeof name === "string")
 }
 
-export const acmeChallenge = (instructions: string) => {
-  const match =
-    /(_acme-challenge\.[a-z0-9.-]+?)\.?\s+(?:IN\s+)?CNAME\s+([a-z0-9.-]+\.flydns\.net)\.?/i.exec(
-      instructions
-    )
-  if (match === null) {
+export const acmeChallenge = (certificateJson: string) => {
+  const challenge = AcmeChallenge.safeParse(JSON.parse(certificateJson)).data?.dns_requirements
+    .acme_challenge
+  if (challenge === undefined) {
     throw new Error(
-      `Couldn't read the DNS-01 record from \`flyctl certs setup ${CUTOVER.host}\`; add it by hand`
+      `flyctl didn't report the DNS-01 record for ${CUTOVER.host}; run \`flyctl certs setup ${CUTOVER.host}\` and add it by hand`
     )
   }
-  return { name: match[1]!, target: match[2]! }
+  return challenge
 }
+
+const AcmeChallenge = z.object({
+  dns_requirements: z.object({
+    acme_challenge: z.object({ name: z.string().min(1), target: z.string().min(1) })
+  })
+})
 
 const probe = async (url: string): Promise<ProbeResult> => {
   const separator = url.includes("?") ? "&" : "?"

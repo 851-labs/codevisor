@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto"
 import { BlockList, isIPv6 } from "node:net"
 
+import { EDGE_TRUSTED_HEADER } from "../edge-trust.js"
+
 export type TrustedProxy = "cloudflare" | "none"
 
 export interface PeerAddresses {
@@ -24,6 +26,8 @@ export const withTrustedEdgeHeaders = (
   const fromEdge = cameThroughEdge(request, trust, connecting)
   const headers = new Headers(request.headers)
   headers.delete(EDGE_SECRET_HEADER)
+  headers.delete(EDGE_TRUSTED_HEADER)
+  if (fromEdge) headers.set(EDGE_TRUSTED_HEADER, "1")
   if (!fromEdge) {
     for (const name of edgeHeaders) headers.delete(name)
     if (connecting !== undefined) headers.set("cf-connecting-ip", connecting)

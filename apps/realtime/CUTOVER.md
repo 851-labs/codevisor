@@ -27,13 +27,14 @@ everything first and changes nothing if a check fails.
 ### What switch does
 
 1. **Deploy the realtime version.** It goes to 100%, and the step polls `https://cloud.codevisor.dev/internal/health` until it reports that exact version id 3 times in a row. Every device reconnects once, within about a second, and resumes its session. While the custom domain is still attached, cloud paths reach Fly through the version's fallback, with the edge header, so client IPs are kept.
-2. **Point the hostname at Fly.** It adds the path routes, then detaches the custom domain and creates the proxied CNAME to Fly back to back. There is about a second in which `cloud.codevisor.dev` has no record. If the CNAME can't be created, the custom domain is reattached at once.
+2. **Point the hostname at Fly.** It adds the path routes and detaches the custom domain. It waits up to 10 s for the domain's own DNS record to go, deleting it if it stays, then creates the proxied CNAME to Fly. That leaves `cloud.codevisor.dev` without a record for about a second. If the CNAME can't be created, the custom domain is reattached at once.
 3. **Wait until it's live.** It polls until `/health` comes from the Node cloud, `/internal/health` from realtime, and `/connect` answers 426 from realtime.
+4. **Check the edge secret arrives.** Fly's `/health/edge` must say `true` through `cloud.codevisor.dev`. If it doesn't within a minute, the step stops and asks for **rollback**: without it, sign-in rate limits would see Cloudflare's IPs instead of users'.
 
 ### What rollback does
 
 1. **Redeploy the combined version.** By default this is the one named in the active version's `cutover from …` message; `rollback_to` overrides it. It waits until `/internal/health` answers 404, which means the combined Worker is serving.
-2. **Point the hostname back at the Worker.** It deletes the CNAME and reattaches the custom domain back to back, then removes the path routes.
+2. **Point the hostname back at the Worker.** It deletes the CNAME and reattaches the custom domain back to back; if the reattach fails, it recreates the CNAME. Then it removes the path routes.
 3. **Wait until it's live.** It polls until `/health` comes from the combined Worker.
 
 After the first normal deploy following the switch, CI redeploys realtime from

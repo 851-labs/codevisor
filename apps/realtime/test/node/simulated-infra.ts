@@ -36,14 +36,18 @@ export interface Simulation {
     failNextOriginRecord: boolean
     failWrites: boolean
     acmeRecords: Map<string, string>
+    edgeRuleWorks: boolean
+    customDomainRecord: boolean
   }
   readonly events: string[]
 }
 
-const fly = (path: string): ProbeResult =>
-  path === "/health"
-    ? { status: 200, body: { ok: true, service: "cloud", runtime: "node" } }
-    : { status: 404, body: "404 Not Found" }
+const fly = (path: string, edge = false): ProbeResult => {
+  if (path === "/health")
+    return { status: 200, body: { ok: true, service: "cloud", runtime: "node" } }
+  if (path === "/health/edge") return { status: 200, body: { edge } }
+  return { status: 404, body: "404 Not Found" }
+}
 
 export const simulation = (): Simulation => {
   const events: string[] = []
@@ -62,7 +66,9 @@ export const simulation = (): Simulation => {
     hostCertificate: false,
     failNextOriginRecord: false,
     failWrites: false,
-    acmeRecords: new Map()
+    acmeRecords: new Map(),
+    edgeRuleWorks: true,
+    customDomainRecord: true
   }
   let pendingProbes = 0
   let clock = 0
@@ -83,8 +89,9 @@ export const simulation = (): Simulation => {
     if (path === "/internal/health" || path === "/health") {
       return { status: 200, body: { ok: true, service: "realtime", version: state.served } }
     }
-    return fly(path)
+    return fly(path, edgeArrives())
   }
+  const edgeArrives = (): boolean => state.edgeRuleWorks && state.edgeRuleSecret !== undefined
   const routed = (path: string): boolean =>
     state.routes.some((route) =>
       path.startsWith(route.pattern.replace(CUTOVER.host, "").replace(/\*$/, ""))
@@ -92,7 +99,7 @@ export const simulation = (): Simulation => {
   const host = (path: string): ProbeResult => {
     if (state.customDomain) return worker(path)
     if (state.records.some((record) => record.content === CUTOVER.flyOrigin)) {
-      return routed(path) ? worker(path) : fly(path)
+      return routed(path) ? worker(path) : fly(path, edgeArrives())
     }
     return { status: 530, body: "error 1016" }
   }
@@ -110,6 +117,8 @@ export const simulation = (): Simulation => {
       sslMode: async () => state.sslMode,
       customDomainId: async () => (state.customDomain ? "domain-1" : undefined),
       attachCustomDomain: async () => {
+        if (state.records.length > 0)
+          throw new Error("hostname already has externally managed DNS records")
         write("attach custom domain")
         state.customDomain = true
       },
@@ -117,8 +126,14 @@ export const simulation = (): Simulation => {
         write("detach custom domain")
         state.customDomain = false
       },
-      hostRecords: async () => [...state.records],
+      hostRecords: async () => [
+        ...(state.customDomain && state.customDomainRecord
+          ? [{ id: "worker-record", type: "AAAA", content: "100::", proxied: true }]
+          : []),
+        ...state.records
+      ],
       createOriginRecord: async () => {
+        if (state.customDomain) throw new Error("a record for this hostname already exists")
         if (state.failNextOriginRecord) {
           state.failNextOriginRecord = false
           throw new Error("record already exists")
@@ -187,7 +202,7 @@ export const simulation = (): Simulation => {
       }),
       servesHostCertificate: async () => state.hostCertificate
     },
-    probe: { host: async (path) => host(path), flyOrigin: async (path) => fly(path) },
+    probe: { host: async (path) => host(path), flyOrigin: async (path) => fly(path, false) },
     log: () => undefined,
     sleep: async (ms) => void (clock += ms),
     now: () => clock

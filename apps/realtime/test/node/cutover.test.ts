@@ -118,4 +118,19 @@ describe("cutover", () => {
     })
     expect(await servedTopology(sim.infra)).toBe("split")
   })
+
+  it("stops after the DNS move if Fly isn't receiving the edge secret, so it can be rolled back", async () => {
+    const sim = await prepared()
+    sim.state.edgeRuleWorks = false
+
+    await expect(switchOver(sim.infra, ROUTE_PATTERNS)).rejects.toThrow(/edge secret.*run rollback/)
+    await rollback(sim.infra, ROUTE_PATTERNS)
+    expect(await topology(sim.infra)).toBe("combined")
+  })
+
+  it("reads the custom domain's own DNS record as part of the combined topology", async () => {
+    const sim = simulation()
+    expect((await sim.infra.edge.hostRecords()).length).toBe(1)
+    expect(await topology(sim.infra)).toBe("combined")
+  })
 })
