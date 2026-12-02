@@ -106,14 +106,15 @@ const piped = (
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
-      stdio: ["pipe", options.keepOutput ? "pipe" : "ignore", "pipe"]
+      stdio: [input === "" ? "ignore" : "pipe", options.keepOutput ? "pipe" : "ignore", "pipe"]
     })
     let output = ""
     let errors = ""
     child.stdout?.on("data", (chunk) => (output += String(chunk)))
     child.stderr?.on("data", (chunk) => (errors += String(chunk)))
+    child.stdin?.on("error", () => undefined)
     child.once("error", reject)
-    child.once("exit", (code) => {
+    child.once("close", (code) => {
       if (code === 0) return resolve(output)
       const reason = redacted(errors.trim(), secretValues).slice(-2_000)
       reject(new Error(`${command} ${args.slice(0, 2).join(" ")} exited with ${code}: ${reason}`))

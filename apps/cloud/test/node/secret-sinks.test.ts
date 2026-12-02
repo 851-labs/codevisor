@@ -44,6 +44,17 @@ describe("Fly sink", () => {
     expect(failure).toMatch(/secrets unset exited with 1/)
   })
 
+  it("reports a flyctl that exits without reading its input instead of crashing", async () => {
+    const flyctl = await fakeFlyctl('echo "unknown flag" >&2; exit 1')
+    const values = { values: { BETTER_AUTH_SECRET: "x".repeat(1_000_000) }, missing: [] }
+
+    const failure = await flySink("app", flyctl)
+      .write(values)
+      .catch((cause: Error) => cause.message)
+
+    expect(failure).toMatch(/exited with 1: unknown flag/)
+  })
+
   it("refuses at once without a Fly token", async () => {
     process.env.FLY_API_TOKEN = ""
     onTestFinished(() => void delete process.env.FLY_API_TOKEN)
