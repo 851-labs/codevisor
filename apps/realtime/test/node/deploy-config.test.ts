@@ -14,10 +14,11 @@ const base = baseConfig(join(import.meta.dirname, "../.."))
 const vars = { RELAY_MAP: "[]", REALTIME_PUBLIC_KEYS: "[]" }
 
 describe("Worker configs for a deploy", () => {
-  it("gives production only the custom domain it already has, forwarding to the production Fly app", () => {
+  it("gives production exactly the custom domains wrangler.jsonc lists, forwarding to the production Fly app", () => {
+    expect(base.routes[0]).toEqual({ pattern: "cloud.codevisor.dev", custom_domain: true })
     expect(realtimeConfig(base, PRODUCTION, vars)).toMatchObject({
       name: "codevisor-cloud",
-      routes: [{ pattern: "cloud.codevisor.dev", custom_domain: true }],
+      routes: base.routes,
       workers_dev: false,
       vars: {
         FORWARD_UNMATCHED_TO: "https://codevisor-cloud.fly.dev",

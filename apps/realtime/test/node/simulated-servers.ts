@@ -145,7 +145,7 @@ const CommandBody = z.object({ tool: z.string(), args: z.array(z.string()) })
 const DeployedConfig = z.looseObject({
   name: z.string(),
   main: z.string().optional(),
-  routes: z.array(z.object({ pattern: z.string(), custom_domain: z.literal(true) })).length(1)
+  routes: z.array(z.object({ pattern: z.string(), custom_domain: z.literal(true) })).min(1)
 })
 
 const answerCommand = async (
