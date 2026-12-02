@@ -36,7 +36,11 @@ export const realtimeConfig = (
     }
   })
 
-export const standInConfig = (base: BaseConfig, target: Target): Record<string, unknown> =>
+export const standInConfig = (
+  base: BaseConfig,
+  target: Target,
+  vars: Readonly<Record<string, string>>
+): Record<string, unknown> =>
   onlyFor(target, {
     name: target.script,
     main: "ops/rehearsal/stand-in.ts",
@@ -52,7 +56,14 @@ export const standInConfig = (base: BaseConfig, target: Target): Record<string, 
         { name: "REALTIME_DIRECTORY", class_name: "RealtimeDirectory" }
       ]
     },
-    migrations: base.migrations
+    migrations: base.migrations,
+    version_metadata: { binding: "CF_VERSION_METADATA" },
+    observability: { enabled: true },
+    vars: {
+      ...vars,
+      CLOUD_URL: `https://${target.flyOrigin}`,
+      HOOKS_BASE_URL: `https://${target.host}/hooks`
+    }
   })
 
 const onlyFor = (target: Target, config: Record<string, unknown>): Record<string, unknown> => {

@@ -151,12 +151,12 @@ const verifyRealtime = async (infra: Infra, version: string): Promise<void> => {
   await untilLive(infra, {
     what: `cloud paths forwarded to Fly with the client's address trusted`,
     check: async () => {
-      const edge = await infra.probe.host("/health/edge")
-      const discovery = await infra.probe.host("/.well-known/codevisor")
-      const session = await infra.probe.host("/api/auth/get-session")
-      const socket = await infra.probe.host("/connect")
+      const edge = await probeOrError(infra, "/health/edge")
+      const discovery = await probeOrError(infra, "/.well-known/codevisor")
+      const session = await probeOrError(infra, "/api/auth/get-session")
+      const socket = await probeOrError(infra, "/connect")
       infra.log(
-        `checks: /health/edge ${describe(edge)}; discovery ${discovery.status}; get-session ${session.status}; /connect ${socket.status}`
+        `checks: /health/edge ${describe(edge)}; discovery ${describe(discovery)}; get-session ${describe(session)}; /connect ${describe(socket)}`
       )
       return (
         trustedThroughWorker(edge) &&
@@ -167,6 +167,14 @@ const verifyRealtime = async (infra: Infra, version: string): Promise<void> => {
     },
     timeoutMs: 60_000
   })
+}
+
+const probeOrError = (infra: Infra, path: string): Promise<ProbeResult> => {
+  const started = infra.now()
+  return infra.probe.host(path).catch((cause: unknown) => ({
+    status: 0,
+    body: `failed after ${infra.now() - started} ms: ${messageOf(cause)}`
+  }))
 }
 
 const confirmDnsUntouched = async (infra: Infra, snapshot: Snapshot): Promise<void> => {

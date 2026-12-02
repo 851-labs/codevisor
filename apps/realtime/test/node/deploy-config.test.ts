@@ -22,7 +22,10 @@ describe("Worker configs for a deploy", () => {
   })
 
   it("never lets a rehearsal config name a production hostname, Worker or Fly app", () => {
-    for (const config of [realtimeConfig(base, REHEARSAL, vars), standInConfig(base, REHEARSAL)]) {
+    for (const config of [
+      realtimeConfig(base, REHEARSAL, vars),
+      standInConfig(base, REHEARSAL, vars)
+    ]) {
       const text = JSON.stringify(config)
       expect(text).not.toContain("cloud.codevisor.dev")
       expect(text).not.toContain('"codevisor-cloud"')
@@ -34,7 +37,7 @@ describe("Worker configs for a deploy", () => {
   })
 
   it("gives the stand-in the same Durable Object migrations and cron as the combined Worker", () => {
-    expect(standInConfig(base, REHEARSAL)).toMatchObject({
+    expect(standInConfig(base, REHEARSAL, vars)).toMatchObject({
       migrations: base.migrations,
       triggers: { crons: ["*/15 * * * *"] }
     })

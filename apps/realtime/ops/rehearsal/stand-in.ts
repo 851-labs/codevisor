@@ -1,16 +1,18 @@
-class Stub {
-  fetch(): Response {
-    return new Response("404 Not Found", { status: 404 })
-  }
-}
+import { isRealtimePath, realtimeWorker, type RealtimeBindings } from "../../src/index.js"
 
-export class UserHub extends Stub {}
-export class AuthRateLimiter extends Stub {}
-export class RealtimeDirectory extends Stub {}
+export { AuthRateLimiter, RealtimeDirectory, UserHub } from "../../src/index.js"
 
 export default {
-  fetch: (request: Request): Response => {
-    if (new URL(request.url).pathname === "/health") return Response.json({ ok: true })
+  fetch: (
+    request: Request,
+    env: RealtimeBindings,
+    ctx: ExecutionContext
+  ): Response | Promise<Response> => {
+    const path = new URL(request.url).pathname
+    if (path === "/health") return Response.json({ ok: true })
+    if (isRealtimePath(path) && !path.startsWith("/internal/")) {
+      return realtimeWorker.fetch(request, env, ctx)
+    }
     return new Response("404 Not Found", { status: 404 })
   },
   scheduled: async (): Promise<void> => undefined
