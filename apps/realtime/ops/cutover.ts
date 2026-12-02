@@ -1,3 +1,4 @@
+import { isFlyRecord, moveHostToFly, restoreCustomDomain } from "./host.js"
 import {
   field,
   servedByCombinedWorker,
@@ -6,10 +7,10 @@ import {
   untilLive
 } from "./live.js"
 import {
-  CUTOVER,
   REQUIRED_FLY_SECRETS,
   type DnsRecord,
   type Infra,
+  type ProbeResult,
   type Topology
 } from "./model.js"
 
@@ -21,10 +22,11 @@ export interface Preflight {
 export const topology = async (infra: Infra): Promise<Topology> => {
   const domain = await infra.edge.customDomainId()
   const records = await infra.edge.hostRecords()
-  infra.log(`${CUTOVER.host} DNS records: ${records.map(describeRecord).join(", ") || "none"}`)
-  const toFly = records.some(isFlyRecord)
+  infra.log(`${infra.target.host} DNS records: ${records.map(describeRecord).join(", ") || "none"}`)
+  const fly = (record: DnsRecord) => isFlyRecord(infra, record)
+  const toFly = records.some(fly)
   if (domain !== undefined && !toFly) return "combined"
-  if (domain === undefined && toFly && records.every(isFlyRecord)) return "split"
+  if (domain === undefined && toFly && records.every(fly)) return "split"
   return "mixed"
 }
 
@@ -50,13 +52,13 @@ export const preflight = async (infra: Infra, strict: boolean): Promise<Prefligh
     sslProblem(await infra.edge.sslMode())
   )
   await check("the Node cloud answers on Fly", async () =>
-    healthProblem(await infra.probe.flyOrigin("/health"))
+    healthProblem(infra, await infra.probe.flyOrigin("/health"))
   )
   await check("Fly holds the cloud's secrets", async () =>
     secretsProblem(await infra.fly.secretNames(), strict)
   )
   if (strict) {
-    await check(`Fly serves a valid certificate for ${CUTOVER.host}`, async () =>
+    await check(`Fly serves a valid certificate for ${infra.target.host}`, async () =>
       (await infra.fly.servesHostCertificate()) ? undefined : "no valid certificate yet"
     )
     await check("the edge secret header rule exists", async () =>
@@ -84,7 +86,7 @@ export const prepare = async (
   await ensureEdgeSecret(infra)
   await ensureCertificate(infra)
   const realtime = await infra.versions.upload(
-    { ...realtimeVars, FORWARD_UNMATCHED_TO: `https://${CUTOVER.flyOrigin}` },
+    { ...realtimeVars, FORWARD_UNMATCHED_TO: `https://${infra.target.flyOrigin}` },
     `cutover from ${combined}`
   )
   infra.log(`uploaded realtime version ${realtime} (not deployed); rollback target is ${combined}`)
@@ -95,32 +97,36 @@ export const switchOver = async (
   infra: Infra,
   routePatterns: ReadonlyArray<string>
 ): Promise<void> => {
+  const { host } = infra.target
   const state = await preflight(infra, true)
   if (state.topology !== "combined")
     throw new Error(`Switch expects the combined topology, found ${state.topology}`)
-  const realtime = await preparedRealtimeVersion(infra, singleVersion(state.activeVersions))
+  const combined = singleVersion(state.activeVersions)
+  const realtime = await preparedRealtimeVersion(infra, combined)
 
   await infra.versions.deploy(realtime, "cutover: realtime takes the Worker")
+  await untilActive(infra, realtime)
   await untilLive(infra, {
-    what: `realtime version ${realtime} on ${CUTOVER.host}`,
+    what: `realtime version ${realtime} on ${host}`,
     check: async () => servedByRealtime(realtime)(await infra.probe.host("/internal/health"))
   })
   infra.log(`edge secret through the Worker's fallback: ${await edgeSeen(infra)}`)
   await addMissingRoutes(infra, routePatterns)
-  await pointHostAtFly(infra)
+  await moveHostToFly(infra, () =>
+    untilLive(infra, {
+      what: `the Node cloud behind ${host} and realtime on its paths`,
+      check: async () =>
+        servedByNodeCloud(await infra.probe.host("/health")) &&
+        servedByRealtime(realtime)(await infra.probe.host("/internal/health")) &&
+        (await infra.probe.host("/connect")).status === 426
+    })
+  )
   await untilLive(infra, {
-    what: `the Node cloud behind ${CUTOVER.host} and realtime on its paths`,
-    check: async () =>
-      servedByNodeCloud(await infra.probe.host("/health")) &&
-      servedByRealtime(realtime)(await infra.probe.host("/internal/health")) &&
-      (await infra.probe.host("/connect")).status === 426
-  })
-  await untilLive(infra, {
-    what: `Fly receiving ${CUTOVER.host}'s requests with the edge secret (if this times out, run rollback: sign-in rate limits would see Cloudflare's IPs)`,
-    check: async () => (await edgeSeen(infra)) === true,
+    what: `Fly receiving ${host}'s requests with the edge secret (if this times out, run rollback: sign-in rate limits would see Cloudflare's IPs)`,
+    check: async () => (await edgeSeen(infra)) === "true",
     timeoutMs: 60_000
   })
-  infra.log(`switched; to roll back run: cutover rollback (back to ${await rollbackTarget(infra)})`)
+  infra.log(`switched; to roll back run: cutover rollback (back to ${combined})`)
 }
 
 export const rollback = async (
@@ -128,34 +134,51 @@ export const rollback = async (
   routePatterns: ReadonlyArray<string>,
   explicitTarget?: string
 ): Promise<void> => {
+  const { host } = infra.target
   const target = explicitTarget ?? (await rollbackTarget(infra))
-  await infra.versions.deploy(target, "cutover rollback: combined Worker")
-  await untilLive(infra, {
-    what: `combined version ${target} on the Worker`,
-    check: async () => (await infra.probe.host("/internal/health")).status === 404
-  })
-  await pointHostAtWorker(infra)
+  await restoreCustomDomain(infra)
+  const active = await infra.versions.active()
+  if (active.length !== 1 || active[0] !== target) {
+    await infra.versions.deploy(target, "cutover rollback: combined Worker")
+  }
+  await untilActive(infra, target)
   await removeRoutes(infra, routePatterns)
+  infra.log(`Cloudflare: ${host} is the custom domain of version ${target}, with no cutover routes`)
   await untilLive(infra, {
-    what: `the combined Worker serving all of ${CUTOVER.host}`,
+    what: `the combined Worker answering on ${host}`,
     check: async () => servedByCombinedWorker(await infra.probe.host("/health"))
+  }).catch((cause: unknown) => {
+    throw new Error(
+      `Cloudflare is rolled back, but ${host} hasn't answered from the combined Worker yet; check its DNS from outside (resolvers may still cache a missing record)`,
+      { cause }
+    )
   })
   infra.log("rolled back to the combined Worker")
 }
 
-const edgeSeen = async (infra: Infra): Promise<boolean | "unknown"> => {
+const untilActive = (infra: Infra, version: string): Promise<void> =>
+  untilLive(infra, {
+    what: `version ${version} active at 100% according to Cloudflare`,
+    check: async () => {
+      const active = await infra.versions.active()
+      return active.length === 1 && active[0] === version
+    },
+    timeoutMs: 60_000,
+    consecutive: 1
+  })
+
+const edgeSeen = async (infra: Infra): Promise<string> => {
   const result = await infra.probe.host("/health/edge")
   const seen = field(result.body, "edge")
-  return typeof seen === "boolean" ? seen : "unknown"
+  if (typeof seen === "boolean") return String(seen)
+  const body = typeof result.body === "string" ? result.body : JSON.stringify(result.body)
+  return `unknown (${result.status}: ${body.slice(0, 200)})`
 }
 
 const passes = async (run: () => Promise<void>): Promise<undefined> => {
   await run()
   return undefined
 }
-
-const isFlyRecord = (record: DnsRecord): boolean =>
-  record.type === "CNAME" && record.content === CUTOVER.flyOrigin && record.proxied
 
 const describeRecord = (record: DnsRecord): string =>
   `${record.type} → ${record.content}${record.proxied ? " (proxied)" : ""}`
@@ -165,10 +188,10 @@ const sslProblem = (mode: string): string | undefined =>
     ? undefined
     : `SSL mode is "${mode}"; Fly redirects HTTP to HTTPS`
 
-const healthProblem = (result: { status: number; body: unknown }): string | undefined =>
+const healthProblem = (infra: Infra, result: ProbeResult): string | undefined =>
   servedByNodeCloud(result)
     ? undefined
-    : `https://${CUTOVER.flyOrigin}/health answered ${result.status}`
+    : `https://${infra.target.flyOrigin}/health answered ${result.status}`
 
 const secretsProblem = (names: ReadonlyArray<string>, strict: boolean): string | undefined => {
   const needed = strict
@@ -199,13 +222,13 @@ const ensureEdgeSecret = async (infra: Infra): Promise<void> => {
 
 const ensureCertificate = async (infra: Infra): Promise<void> => {
   if (await infra.fly.servesHostCertificate()) {
-    infra.log(`certificate: Fly already serves ${CUTOVER.host}`)
+    infra.log(`certificate: Fly already serves ${infra.target.host}`)
     return
   }
   const challenge = await infra.fly.certificateChallenge()
   await infra.edge.ensureDnsOnlyCname(challenge.name, challenge.target)
   await untilLive(infra, {
-    what: `Fly's certificate for ${CUTOVER.host}`,
+    what: `Fly's certificate for ${infra.target.host}`,
     check: () => infra.fly.servesHostCertificate(),
     timeoutMs: 10 * 60 * 1000,
     consecutive: 1
@@ -213,7 +236,7 @@ const ensureCertificate = async (infra: Infra): Promise<void> => {
 }
 
 const preparedRealtimeVersion = async (infra: Infra, combined: string): Promise<string> => {
-  const realtime = await infra.versions.latestTagged(CUTOVER.versionTag)
+  const realtime = await infra.versions.latestTagged(infra.target.versionTag)
   if (realtime === undefined) throw new Error("No prepared realtime version; run prepare")
   if ((await infra.versions.message(realtime)) !== `cutover from ${combined}`) {
     throw new Error(
@@ -226,7 +249,11 @@ const preparedRealtimeVersion = async (infra: Infra, combined: string): Promise<
 const rollbackTarget = async (infra: Infra): Promise<string> => {
   const active = singleVersion(await infra.versions.active())
   const match = /^cutover from (\S+)$/.exec(await infra.versions.message(active))
-  if (match === null) throw new Error(`The active version ${active} doesn't name a rollback target`)
+  if (match === null) {
+    throw new Error(
+      `The active version ${active} doesn't name a rollback target; pass --to <combined version id>`
+    )
+  }
   return match[1]!
 }
 
@@ -238,46 +265,6 @@ const addMissingRoutes = async (infra: Infra, patterns: ReadonlyArray<string>): 
 const removeRoutes = async (infra: Infra, patterns: ReadonlyArray<string>): Promise<void> => {
   for (const route of await infra.edge.routes()) {
     if (patterns.includes(route.pattern)) await infra.edge.deleteRoute(route.id)
-  }
-}
-
-const pointHostAtFly = async (infra: Infra): Promise<void> => {
-  const domain = await infra.edge.customDomainId()
-  if (domain !== undefined) await infra.edge.detachCustomDomain(domain)
-  try {
-    await clearHostRecords(infra)
-    await infra.edge.createOriginRecord()
-  } catch (cause) {
-    await infra.edge.attachCustomDomain()
-    throw new Error(
-      `Couldn't point ${CUTOVER.host} at Fly, so the Worker's custom domain is back`,
-      { cause }
-    )
-  }
-}
-
-const clearHostRecords = async (infra: Infra): Promise<void> => {
-  await untilLive(infra, {
-    what: `the custom domain's DNS record for ${CUTOVER.host} to go`,
-    check: async () => (await infra.edge.hostRecords()).length === 0,
-    timeoutMs: 10_000,
-    consecutive: 1
-  }).catch(async () => {
-    for (const record of await infra.edge.hostRecords()) await infra.edge.deleteRecord(record.id)
-  })
-}
-
-const pointHostAtWorker = async (infra: Infra): Promise<void> => {
-  const records = await infra.edge.hostRecords()
-  for (const record of records) await infra.edge.deleteRecord(record.id)
-  if ((await infra.edge.customDomainId()) !== undefined) return
-  try {
-    await infra.edge.attachCustomDomain()
-  } catch (cause) {
-    if (records.some(isFlyRecord)) await infra.edge.createOriginRecord()
-    throw new Error(`Couldn't reattach the custom domain, so ${CUTOVER.host} points at Fly again`, {
-      cause
-    })
   }
 }
 

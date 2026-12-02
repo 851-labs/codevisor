@@ -1,7 +1,11 @@
-import { CUTOVER, type Versions } from "./model.js"
+import type { Target, Versions } from "./model.js"
 import { run } from "./processes.js"
 
-export const wranglerVersions = (realtimeDirectory: string, token: string): Versions => {
+export const wranglerVersions = (
+  realtimeDirectory: string,
+  token: string,
+  target: Target
+): Versions => {
   const wrangler = (args: ReadonlyArray<string>) =>
     run("bunx", ["wrangler", ...args], {
       cwd: realtimeDirectory,
@@ -12,23 +16,25 @@ export const wranglerVersions = (realtimeDirectory: string, token: string): Vers
     })
   return {
     active: async () =>
-      versionIds(await wrangler(["deployments", "status", "--name", CUTOVER.script, "--json"])),
+      versionIds(await wrangler(["deployments", "status", "--name", target.script, "--json"])),
     latestTagged: async (tag) => {
       const versions = JSON.parse(
-        await wrangler(["versions", "list", "--name", CUTOVER.script, "--json"])
+        await wrangler(["versions", "list", "--name", target.script, "--json"])
       ) as unknown
       return taggedVersions(versions, tag).at(-1)
     },
     message: async (id) =>
       versionMessage(
-        JSON.parse(await wrangler(["versions", "view", id, "--name", CUTOVER.script, "--json"]))
+        JSON.parse(await wrangler(["versions", "view", id, "--name", target.script, "--json"]))
       ),
     upload: async (vars, message) => {
       const output = await wrangler([
         "versions",
         "upload",
+        "--name",
+        target.script,
         "--tag",
-        CUTOVER.versionTag,
+        target.versionTag,
         "--message",
         message,
         ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])
@@ -43,7 +49,7 @@ export const wranglerVersions = (realtimeDirectory: string, token: string): Vers
         "deploy",
         `${id}@100%`,
         "--name",
-        CUTOVER.script,
+        target.script,
         "--message",
         message,
         "--yes"

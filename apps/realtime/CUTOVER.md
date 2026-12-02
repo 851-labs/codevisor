@@ -26,16 +26,28 @@ everything first and changes nothing if a check fails.
 
 ### What switch does
 
-1. **Deploy the realtime version.** It goes to 100%, and the step polls `https://cloud.codevisor.dev/internal/health` until it reports that exact version id 3 times in a row. Every device reconnects once, within about a second, and resumes its session. While the custom domain is still attached, cloud paths reach Fly through the version's fallback, with the edge header, so client IPs are kept.
-2. **Point the hostname at Fly.** It adds the path routes and detaches the custom domain. It waits up to 10 s for the domain's own DNS record to go, deleting it if it stays, then creates the proxied CNAME to Fly. That leaves `cloud.codevisor.dev` without a record for about a second. If the CNAME can't be created, the custom domain is reattached at once.
-3. **Wait until it's live.** It polls until `/health` comes from the Node cloud, `/internal/health` from realtime, and `/connect` answers 426 from realtime.
-4. **Check the edge secret arrives.** Fly's `/health/edge` must say `true` through `cloud.codevisor.dev`. If it doesn't within a minute, the step stops and asks for **rollback**: without it, sign-in rate limits would see Cloudflare's IPs instead of users'.
+1. **Deploy the realtime version.** It goes to 100%. The step waits until Cloudflare's API reports it active, then polls `https://cloud.codevisor.dev/internal/health` until it reports that exact version id 3 times in a row. Every device reconnects once, within about a second, and resumes its session. While the custom domain is still attached, cloud paths reach Fly through the version's fallback.
+2. **Add the path routes.** They take effect once the hostname is an ordinary proxied record.
+3. **Point the hostname at Fly.** It detaches the custom domain and creates the proxied CNAME to Fly straight after, with no other call in between. Cloudflare can't hold both at once: the custom domain owns the hostname's record, so the CNAME can only exist after the detach. That leaves the hostname without a record for one API round trip. If the domain's old record is still there, the step retries the CNAME every 250 ms and deletes the old record after 2 s.
+4. **Wait until it's live.** It polls until `/health` comes from the Node cloud, `/internal/health` from realtime, and `/connect` answers 426 from realtime.
+5. **Check the edge secret arrives.** Fly's `/health/edge` must say `true` through `cloud.codevisor.dev`. If it doesn't within a minute, the step stops and asks for **rollback**: without it, sign-in rate limits would see Cloudflare's IPs instead of users'.
+
+From the detach until step 4 passes, any failure, and a cancelled run (SIGINT or SIGTERM), reattaches the custom domain at once. The reattach replaces the CNAME in the same call, and is retried 5 times. The realtime version stays deployed, serving everything through its fallback, until you run **rollback**.
 
 ### What rollback does
 
-1. **Redeploy the combined version.** By default this is the one named in the active version's `cutover from …` message; `rollback_to` overrides it. It waits until `/internal/health` answers 404, which means the combined Worker is serving.
-2. **Point the hostname back at the Worker.** It deletes the CNAME and reattaches the custom domain back to back; if the reattach fails, it recreates the CNAME. Then it removes the path routes.
-3. **Wait until it's live.** It polls until `/health` comes from the combined Worker.
+1. **Reattach the custom domain first.** One call puts the hostname back on the Worker and replaces the CNAME (`PUT /workers/scripts/<worker>/domains/records` with `override_existing_dns_record`, the call `wrangler deploy` makes). This needs nothing to resolve.
+2. **Redeploy the combined version**, unless it's already active, and wait until Cloudflare's API reports it active. By default this is the one named in the active version's `cutover from …` message; `rollback_to` overrides it.
+3. **Remove the path routes.**
+4. **Check the hostname.** `/health` should come from the combined Worker. This is the last check, not a gate: if it fails, Cloudflare is already rolled back and the step says so.
+
+Rollback also cleans up after a partial switch. With the combined Worker active and routes left behind, run it with `rollback_to` set to that version: it reattaches (a no-op), skips the deploy, and removes the routes.
+
+Every step records the hostname's authoritative DNS every 250 ms, prints it at the end, and keeps it as the `dns-watch-*` artifact.
+
+## Rehearsal (required before every production switch)
+
+The same workflow runs against a throwaway target with `target: rehearsal`. That is `cutover-test.codevisor.dev`, a custom domain of the throwaway Worker `codevisor-cutover-rehearsal`, in front of the throwaway Fly app `codevisor-cutover-rehearsal`. It uses its own header rule (`codevisor_edge_secret_cutover_test_codevisor_dev`) and its own `FLY_REHEARSAL_API_TOKEN`. `inject_failure` (rehearsal only; production refuses it) fails the switch right after the detach, or right after the CNAME, so the automatic recovery runs against the real API.
 
 After the first normal deploy following the switch, CI redeploys realtime from
 `apps/realtime` without the fallback. The active version then no longer names

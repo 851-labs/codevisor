@@ -1,11 +1,24 @@
-export const CUTOVER = {
+export interface Target {
+  readonly host: string
+  readonly zone: string
+  readonly script: string
+  readonly flyApp: string
+  readonly flyOrigin: string
+  readonly versionTag: string
+}
+
+export const PRODUCTION: Target = {
   host: "cloud.codevisor.dev",
   zone: "codevisor.dev",
   script: "codevisor-cloud",
   flyApp: "codevisor-cloud",
   flyOrigin: "codevisor-cloud.fly.dev",
   versionTag: "cutover"
-} as const
+}
+
+export const FAULTS = ["after-detach", "after-origin-record"] as const
+
+export type Fault = (typeof FAULTS)[number]
 
 export const REQUIRED_FLY_SECRETS = [
   "CLOUD_DATABASE_URL",
@@ -45,7 +58,7 @@ export interface Edge {
   readonly hasEdgeSecretRule: () => Promise<boolean>
   readonly setEdgeSecretRule: (secret: string) => Promise<void>
   readonly enableVisitorLocation: () => Promise<void>
-  readonly ensureDnsOnlyCname: (name: string, target: string) => Promise<void>
+  readonly ensureDnsOnlyCname: (name: string, content: string) => Promise<void>
 }
 
 export interface Versions {
@@ -75,6 +88,9 @@ export interface Probe {
 }
 
 export interface Infra {
+  readonly target: Target
+  readonly fault: Fault | undefined
+  readonly whileInterruptible: (restore: () => Promise<void>) => () => void
   readonly edge: Edge
   readonly versions: Versions
   readonly fly: Fly

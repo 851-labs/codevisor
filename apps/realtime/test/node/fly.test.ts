@@ -19,12 +19,12 @@ describe("Fly certificate challenge", () => {
       }
     }
 
-    expect(acmeChallenge(JSON.stringify(certificate))).toEqual({
+    expect(acmeChallenge(JSON.stringify(certificate), "cloud.codevisor.dev")).toEqual({
       name: "_acme-challenge.cloud.codevisor.dev",
       target: "cloud.codevisor.dev.x1y2.flydns.net"
     })
-    expect(() => acmeChallenge(JSON.stringify({ hostname: "cloud.codevisor.dev" }))).toThrow(
-      /add it by hand/
-    )
+    expect(() =>
+      acmeChallenge(JSON.stringify({ hostname: "cloud.codevisor.dev" }), "cloud.codevisor.dev")
+    ).toThrow(/add it by hand/)
   })
 })

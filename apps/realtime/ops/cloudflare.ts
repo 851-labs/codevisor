@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { CUTOVER, type DnsRecord, type Edge, type Route } from "./model.js"
+import { PRODUCTION, type DnsRecord, type Edge, type Route, type Target } from "./model.js"
 
 export interface CloudflareAccess {
   readonly token: string
@@ -9,11 +9,11 @@ export interface CloudflareAccess {
   readonly fetch?: typeof fetch
 }
 
-export const cloudflareEdge = (access: CloudflareAccess): Edge => {
+export const cloudflareEdge = (access: CloudflareAccess, target: Target): Edge => {
   const api = cloudflareApi(access)
   const zone = memo(async () => {
-    const zones = await api.get(`/zones?name=${CUTOVER.zone}`, z.array(Identified))
-    if (zones[0] === undefined) throw new Error(`No Cloudflare zone ${CUTOVER.zone}`)
+    const zones = await api.get(`/zones?name=${target.zone}`, z.array(Identified))
+    if (zones[0] === undefined) throw new Error(`No Cloudflare zone ${target.zone}`)
     return zones[0].id
   })
   const domains = `/accounts/${access.accountId}/workers/domains`
@@ -25,7 +25,7 @@ export const cloudflareEdge = (access: CloudflareAccess): Edge => {
       if (result.status !== "active") throw new Error(`token status is ${result.status}`)
     },
     checkWrites: async () => {
-      const probeName = `_codevisor-cutover-preflight.${CUTOVER.zone}`
+      const probeName = `_codevisor-cutover-preflight.${target.zone}`
       const record = await api.post(`/zones/${await zone()}/dns_records`, Identified, {
         type: "TXT",
         name: probeName,
@@ -34,8 +34,8 @@ export const cloudflareEdge = (access: CloudflareAccess): Edge => {
       })
       await api.delete(`/zones/${await zone()}/dns_records/${record.id}`)
       const route = await api.post(`/zones/${await zone()}/workers/routes`, Identified, {
-        pattern: `${CUTOVER.host}/__codevisor-cutover-preflight*`,
-        script: CUTOVER.script
+        pattern: `${target.host}/__codevisor-cutover-preflight*`,
+        script: target.script
       })
       await api.delete(`/zones/${await zone()}/workers/routes/${route.id}`)
       await api.get(domains, z.unknown())
@@ -43,25 +43,29 @@ export const cloudflareEdge = (access: CloudflareAccess): Edge => {
     },
     sslMode: async () => (await api.get(`/zones/${await zone()}/settings/ssl`, Setting)).value,
     customDomainId: async () => {
-      const attached = await api.get(`${domains}?hostname=${CUTOVER.host}`, z.array(WorkerDomain))
-      return attached.find((domain) => domain.service === CUTOVER.script)?.id
+      const attached = await api.get(`${domains}?hostname=${target.host}`, z.array(WorkerDomain))
+      return attached.find((domain) => domain.service === target.script)?.id
     },
     attachCustomDomain: async () => {
-      await api.put(domains, z.unknown(), {
-        hostname: CUTOVER.host,
-        service: CUTOVER.script,
-        environment: "production",
-        zone_id: await zone()
-      })
+      await api.put(
+        `/accounts/${access.accountId}/workers/scripts/${target.script}/domains/records`,
+        z.unknown(),
+        {
+          override_scope: true,
+          override_existing_origin: true,
+          override_existing_dns_record: true,
+          origins: [{ hostname: target.host, zone_id: await zone() }]
+        }
+      )
     },
     detachCustomDomain: async (id) => api.delete(`${domains}/${id}`),
     hostRecords: async () =>
-      api.get(`/zones/${await zone()}/dns_records?name=${CUTOVER.host}`, z.array(Record)),
+      api.get(`/zones/${await zone()}/dns_records?name=${target.host}`, z.array(Record)),
     createOriginRecord: async () => {
       await api.post(`/zones/${await zone()}/dns_records`, z.unknown(), {
         type: "CNAME",
-        name: CUTOVER.host,
-        content: CUTOVER.flyOrigin,
+        name: target.host,
+        content: target.flyOrigin,
         proxied: true,
         ttl: 1
       })
@@ -71,30 +75,31 @@ export const cloudflareEdge = (access: CloudflareAccess): Edge => {
     createRoute: async (pattern) => {
       await api.post(`/zones/${await zone()}/workers/routes`, z.unknown(), {
         pattern,
-        script: CUTOVER.script
+        script: target.script
       })
     },
     deleteRoute: async (id) => api.delete(`/zones/${await zone()}/workers/routes/${id}`),
-    hasEdgeSecretRule: async () => (await edgeRuleset(api, await zone()))?.rule !== undefined,
-    setEdgeSecretRule: async (secret) => setEdgeRule(api, await zone(), secret),
+    hasEdgeSecretRule: async () =>
+      (await edgeRuleset(api, await zone(), target))?.rule !== undefined,
+    setEdgeSecretRule: async (secret) => setEdgeRule(api, await zone(), target, secret),
     enableVisitorLocation: async () => {
       await api.patch(`/zones/${await zone()}/managed_headers`, z.unknown(), {
         managed_request_headers: [{ id: "add_visitor_location_headers", enabled: true }],
         managed_response_headers: []
       })
     },
-    ensureDnsOnlyCname: async (name, target) => {
+    ensureDnsOnlyCname: async (name, content) => {
       const existing = await api.get(
         `/zones/${await zone()}/dns_records?name=${name}`,
         z.array(Record)
       )
-      if (existing.some((record) => record.type === "CNAME" && record.content === target)) return
+      if (existing.some((record) => record.type === "CNAME" && record.content === content)) return
       for (const record of existing)
         await api.delete(`/zones/${await zone()}/dns_records/${record.id}`)
       await api.post(`/zones/${await zone()}/dns_records`, z.unknown(), {
         type: "CNAME",
         name,
-        content: target,
+        content,
         proxied: false,
         ttl: 60
       })
@@ -103,20 +108,23 @@ export const cloudflareEdge = (access: CloudflareAccess): Edge => {
   return edge
 }
 
-export const EDGE_RULE_REF = "codevisor_edge_secret"
+export const edgeRuleRef = (target: Target): string => {
+  if (target.host === PRODUCTION.host) return "codevisor_edge_secret"
+  return `codevisor_edge_secret_${target.host.replaceAll(/[^a-z0-9]/g, "_")}`
+}
 
 const edgePhase = "http_request_late_transform"
 
-const edgeRule = (secret: string) => ({
-  ref: EDGE_RULE_REF,
-  description: "Codevisor cloud: prove a request came through this zone",
-  expression: `(http.host eq "${CUTOVER.host}")`,
+const edgeRule = (target: Target, secret: string) => ({
+  ref: edgeRuleRef(target),
+  description: `Codevisor cloud: prove a request to ${target.host} came through this zone`,
+  expression: `(http.host eq "${target.host}")`,
   action: "rewrite",
   action_parameters: { headers: { "x-codevisor-edge": { operation: "set", value: secret } } },
   enabled: true
 })
 
-const edgeRuleset = async (api: CloudflareApi, zone: string) => {
+const edgeRuleset = async (api: CloudflareApi, zone: string, target: Target) => {
   const ruleset = await api
     .get(`/zones/${zone}/rulesets/phases/${edgePhase}/entrypoint`, Ruleset)
     .catch((cause: unknown) => {
@@ -124,25 +132,31 @@ const edgeRuleset = async (api: CloudflareApi, zone: string) => {
       throw cause
     })
   if (ruleset === undefined) return undefined
-  return { id: ruleset.id, rule: ruleset.rules?.find((rule) => rule.ref === EDGE_RULE_REF) }
+  return { id: ruleset.id, rule: ruleset.rules?.find((rule) => rule.ref === edgeRuleRef(target)) }
 }
 
-const setEdgeRule = async (api: CloudflareApi, zone: string, secret: string): Promise<void> => {
-  const existing = await edgeRuleset(api, zone)
+const setEdgeRule = async (
+  api: CloudflareApi,
+  zone: string,
+  target: Target,
+  secret: string
+): Promise<void> => {
+  const rule = edgeRule(target, secret)
+  const existing = await edgeRuleset(api, zone, target)
   if (existing === undefined) {
     await api.put(`/zones/${zone}/rulesets/phases/${edgePhase}/entrypoint`, z.unknown(), {
-      rules: [edgeRule(secret)]
+      rules: [rule]
     })
     return
   }
   if (existing.rule === undefined) {
-    await api.post(`/zones/${zone}/rulesets/${existing.id}/rules`, z.unknown(), edgeRule(secret))
+    await api.post(`/zones/${zone}/rulesets/${existing.id}/rules`, z.unknown(), rule)
     return
   }
   await api.patch(
     `/zones/${zone}/rulesets/${existing.id}/rules/${existing.rule.id}`,
     z.unknown(),
-    edgeRule(secret)
+    rule
   )
 }
 
@@ -175,22 +189,29 @@ const cloudflareApi = (access: CloudflareAccess) => {
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       }
     )
-    const parsed = Envelope.safeParse(await response.json().catch(() => undefined))
+    const where = `${method} ${path.split("?")[0]}`
+    const text = await response.text()
+    if (text.trim() === "") return emptyAnswer(response.status, where, schema)
+    const parsed = Envelope.safeParse(jsonOf(text))
     if (!parsed.success) {
       throw new CloudflareError(
         response.status,
-        `${method} ${path.split("?")[0]} answered ${response.status} with an unexpected body`
+        `${where} answered ${response.status} with a body that isn't Cloudflare's JSON: ${text.slice(0, 200)}`
       )
     }
     const payload = parsed.data
     if (!response.ok || payload.success === false) {
       const reason = `${errorsOf(payload)}${permissionHint(response.status, path)}`
+      throw new CloudflareError(response.status, `${where} failed (${response.status}): ${reason}`)
+    }
+    const result = schema.safeParse(payload.result)
+    if (!result.success) {
       throw new CloudflareError(
         response.status,
-        `${method} ${path.split("?")[0]} failed (${response.status}): ${reason}`
+        `${where} answered ${response.status} with a result in an unexpected shape`
       )
     }
-    return schema.parse(payload.result)
+    return result.data
   }
   return {
     get: <T>(path: string, schema: z.ZodType<T>) => call("GET", path, schema),
@@ -200,6 +221,28 @@ const cloudflareApi = (access: CloudflareAccess) => {
     patch: <T>(path: string, schema: z.ZodType<T>, body: unknown) =>
       call("PATCH", path, schema, body),
     delete: async (path: string) => void (await call("DELETE", path, z.unknown()))
+  }
+}
+
+const emptyAnswer = <T>(status: number, where: string, schema: z.ZodType<T>): T => {
+  if (status < 200 || status > 299) {
+    throw new CloudflareError(status, `${where} failed (${status}) with an empty body`)
+  }
+  const result = schema.safeParse(undefined)
+  if (!result.success) {
+    throw new CloudflareError(
+      status,
+      `${where} succeeded (${status}) without the result the cutover needs`
+    )
+  }
+  return result.data
+}
+
+const jsonOf = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
   }
 }
 

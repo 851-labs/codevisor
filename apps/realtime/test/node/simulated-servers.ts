@@ -7,7 +7,7 @@ import { join } from "node:path"
 
 import { z } from "zod"
 
-import { CUTOVER } from "../../ops/model.js"
+import { edgeRuleRef } from "../../ops/cloudflare.js"
 import type { Simulation } from "./simulated-infra.js"
 
 export interface SimulatedServers {
@@ -17,7 +17,7 @@ export interface SimulatedServers {
 
 export const startSimulatedServers = async (sim: Simulation): Promise<SimulatedServers> => {
   const directory = await mkdtemp(join(tmpdir(), "cutover-e2e-"))
-  const tls = await certificates(directory)
+  const tls = await certificates(directory, sim.target.host)
   const control = createServer((request, response) => void handle(sim, request, response))
   const fly = createHttpsServer(
     tls,
@@ -35,6 +35,9 @@ export const startSimulatedServers = async (sim: Simulation): Promise<SimulatedS
       CLOUDFLARE_API_BASE: `${controlUrl}/client/v4`,
       CUTOVER_HOST_ORIGIN: controlUrl,
       CUTOVER_FLY_ORIGIN: flyUrl,
+      CUTOVER_HOST: sim.target.host,
+      CUTOVER_WORKER: sim.target.script,
+      CUTOVER_FLY_APP: sim.target.flyApp,
       RELAY_MAP: "[]"
     },
     stop: async () => {
@@ -64,6 +67,99 @@ const answerProbe = async (
   response.end(typeof body === "string" ? body : JSON.stringify(body))
 }
 
+interface RealAnswer {
+  readonly method: string
+  readonly path: RegExp
+  readonly status: 200 | 204
+  readonly seen: string
+}
+
+export const REAL_ANSWERS: ReadonlyArray<RealAnswer> = [
+  { method: "GET", path: /^\/zones$/, status: 200, seen: "every preflight" },
+  {
+    method: "GET",
+    path: /^\/accounts\/[^/]+\/tokens\/verify$/,
+    status: 200,
+    seen: "every preflight"
+  },
+  { method: "GET", path: /^\/zones\/[^/]+\/settings\/ssl$/, status: 200, seen: "every preflight" },
+  { method: "GET", path: /^\/zones\/[^/]+\/dns_records$/, status: 200, seen: "every preflight" },
+  { method: "POST", path: /^\/zones\/[^/]+\/dns_records$/, status: 200, seen: "every preflight" },
+  {
+    method: "DELETE",
+    path: /^\/zones\/[^/]+\/dns_records\/[^/]+$/,
+    status: 200,
+    seen: "every preflight"
+  },
+  {
+    method: "GET",
+    path: /^\/zones\/[^/]+\/workers\/routes$/,
+    status: 200,
+    seen: "switch 46795312173"
+  },
+  {
+    method: "POST",
+    path: /^\/zones\/[^/]+\/workers\/routes$/,
+    status: 200,
+    seen: "every preflight"
+  },
+  {
+    method: "DELETE",
+    path: /^\/zones\/[^/]+\/workers\/routes\/[^/]+$/,
+    status: 200,
+    seen: "every preflight"
+  },
+  {
+    method: "GET",
+    path: /^\/accounts\/[^/]+\/workers\/domains$/,
+    status: 200,
+    seen: "every preflight"
+  },
+  {
+    method: "DELETE",
+    path: /^\/accounts\/[^/]+\/workers\/domains\/[^/]+$/,
+    status: 204,
+    seen: "switch 46795312173"
+  },
+  {
+    method: "PUT",
+    path: /^\/accounts\/[^/]+\/workers\/scripts\/[^/]+\/domains\/records$/,
+    status: 200,
+    seen: "every wrangler deploy of the combined Worker"
+  },
+  { method: "GET", path: /^\/zones\/[^/]+\/rulesets$/, status: 200, seen: "every preflight" },
+  {
+    method: "GET",
+    path: /^\/zones\/[^/]+\/rulesets\/phases\/[^/]+\/entrypoint$/,
+    status: 200,
+    seen: "preflight --strict"
+  },
+  {
+    method: "PUT",
+    path: /^\/zones\/[^/]+\/rulesets\/phases\/[^/]+\/entrypoint$/,
+    status: 200,
+    seen: "unconfirmed"
+  },
+  {
+    method: "POST",
+    path: /^\/zones\/[^/]+\/rulesets\/[^/]+\/rules$/,
+    status: 200,
+    seen: "unconfirmed"
+  },
+  {
+    method: "PATCH",
+    path: /^\/zones\/[^/]+\/rulesets\/[^/]+\/rules\/[^/]+$/,
+    status: 200,
+    seen: "unconfirmed"
+  },
+  {
+    method: "PATCH",
+    path: /^\/zones\/[^/]+\/managed_headers$/,
+    status: 200,
+    seen: "prepare 46792701295"
+  }
+]
+
 const answerCloudflare = async (
   sim: Simulation,
   method: string,
@@ -71,11 +167,14 @@ const answerCloudflare = async (
   body: string,
   response: ServerResponse
 ) => {
+  const path = url.pathname.replace("/client/v4", "")
+  const real = REAL_ANSWERS.find((answer) => answer.method === method && answer.path.test(path))
   const reply = (status: number, payload: unknown) => {
     response.writeHead(status, { "content-type": "application/json" })
     response.end(JSON.stringify(payload))
   }
   try {
+    if (real === undefined) throw new Error(`no recorded real answer for ${method} ${path}`)
     const result = await cloudflare(sim, method, url, body === "" ? undefined : JSON.parse(body))
     if (result === notFound)
       return reply(404, {
@@ -83,13 +182,15 @@ const answerCloudflare = async (
         errors: [{ code: 10007, message: "not found" }],
         result: null
       })
+    if (real.status === 204) {
+      response.writeHead(204)
+      return response.end()
+    }
     reply(200, { success: true, errors: null, messages: null, result })
   } catch (cause) {
-    reply(400, {
-      success: false,
-      errors: [{ code: 1004, message: cause instanceof Error ? cause.message : String(cause) }],
-      result: null
-    })
+    const message = cause instanceof Error ? cause.message : String(cause)
+    const code = Number(/^(\d+):/.exec(message)?.[1] ?? 1004)
+    reply(400, { success: false, errors: [{ code, message }], messages: [], result: null })
   }
 }
 
@@ -121,7 +222,8 @@ const cloudflare = async (
     return deleteRoute(sim, path)
   if (route === "GET /accounts/acct/workers/domains")
     return customDomains(sim, url.searchParams.get("hostname"))
-  if (route === "PUT /accounts/acct/workers/domains") return edge.attachCustomDomain()
+  if (route === `PUT /accounts/acct/workers/scripts/${sim.target.script}/domains/records`)
+    return attachDomain(sim, DomainRecordsBody.parse(body))
   if (method === "DELETE" && path.startsWith("/accounts/acct/workers/domains/"))
     return edge.detachCustomDomain(lastSegment(path))
   if (path === "/zones/zone/rulesets/phases/http_request_late_transform/entrypoint")
@@ -131,8 +233,15 @@ const cloudflare = async (
   throw new Error(`the simulation doesn't know ${route}`)
 }
 
+const attachDomain = async (sim: Simulation, body: z.infer<typeof DomainRecordsBody>) => {
+  if (!body.override_existing_dns_record || body.origins[0]?.hostname !== sim.target.host)
+    throw new Error("100117: the hostname already has DNS records")
+  await sim.infra.edge.attachCustomDomain()
+  return [{ hostname: sim.target.host, service: sim.target.script }]
+}
+
 const dnsRecords = async (sim: Simulation, name: string) => {
-  if (name === CUTOVER.host) return sim.infra.edge.hostRecords()
+  if (name === sim.target.host) return sim.infra.edge.hostRecords()
   const target = sim.state.acmeRecords.get(name)
   return target === undefined
     ? []
@@ -144,7 +253,7 @@ const createDnsRecord = async (
   body: { type: string; name: string; content: string }
 ) => {
   if (body.type === "TXT") return { id: "preflight-txt" }
-  if (body.name === CUTOVER.host) {
+  if (body.name === sim.target.host) {
     await sim.infra.edge.createOriginRecord()
     return { id: "origin" }
   }
@@ -174,19 +283,23 @@ const deleteRoute = async (sim: Simulation, path: string) => {
 const customDomains = async (sim: Simulation, hostname: string | null) => {
   if (hostname === null) return []
   const id = await sim.infra.edge.customDomainId()
-  return id === undefined ? [] : [{ id, service: CUTOVER.script, hostname }]
+  return id === undefined ? [] : [{ id, service: sim.target.script, hostname }]
 }
 
 const edgeRuleset = async (sim: Simulation, method: string, body: unknown) => {
   if (method === "GET") {
     return sim.state.edgeRuleSecret === undefined
       ? notFound
-      : { id: "rs", rules: [{ id: "rule", ref: "codevisor_edge_secret" }] }
+      : { id: "rs", rules: [{ id: "rule", ref: edgeRuleRef(sim.target) }] }
   }
   await sim.infra.edge.setEdgeSecretRule(edgeSecretOf(EntrypointBody.parse(body).rules[0]!))
   return { id: "rs" }
 }
 
+const DomainRecordsBody = z.object({
+  override_existing_dns_record: z.boolean(),
+  origins: z.array(z.object({ hostname: z.string() }))
+})
 const RuleBody = z.object({
   action_parameters: z.object({
     headers: z.object({ "x-codevisor-edge": z.object({ value: z.string() }) })
@@ -247,7 +360,7 @@ const wrangler = async (sim: Simulation, args: string[]): Promise<string> => {
         args[index - 1] === "--var" ? [value.split(/:(.*)/s).slice(0, 2)] : []
       )
     )
-    return `Uploaded codevisor-cloud\nWorker Version ID: ${await versions.upload(vars, flag("message"))}\n`
+    return `Uploaded ${sim.target.script}\nWorker Version ID: ${await versions.upload(vars, flag("message"))}\n`
   }
   if (group === "versions" && action === "deploy") {
     await versions.deploy((first ?? "").replace(/@100%$/, ""), flag("message"))
@@ -272,7 +385,7 @@ const flyctl = async (sim: Simulation, args: string[], input: string): Promise<s
   }
   if (group === "certs" && (action === "add" || action === "show")) {
     return JSON.stringify({
-      hostname: CUTOVER.host,
+      hostname: sim.target.host,
       dns_requirements: { acme_challenge: await fly.certificateChallenge() }
     })
   }
@@ -301,15 +414,12 @@ if (process.stdin.isTTY || process.stdin.readableEnded) process.stdin.emit("end"
   await chmod(join(directory, "flyctl"), 0o755)
 }
 
-const certificates = async (directory: string) => {
+const certificates = async (directory: string, host: string) => {
   const openssl = (args: string[]) => {
     const result = spawnSync("openssl", args, { cwd: directory, stdio: "ignore" })
     if (result.status !== 0) throw new Error(`openssl ${args[0]} failed`)
   }
-  await writeFile(
-    join(directory, "san.ext"),
-    "subjectAltName=DNS:cloud.codevisor.dev,IP:127.0.0.1\n"
-  )
+  await writeFile(join(directory, "san.ext"), `subjectAltName=DNS:${host},IP:127.0.0.1\n`)
   openssl([
     "req",
     "-x509",
@@ -335,7 +445,7 @@ const certificates = async (directory: string) => {
     "-out",
     "leaf.csr",
     "-subj",
-    "/CN=cloud.codevisor.dev"
+    `/CN=${host}`
   ])
   openssl([
     "x509",

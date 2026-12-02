@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { cloudflareEdge } from "../../ops/cloudflare.js"
+import { PRODUCTION, type Target } from "../../ops/model.js"
 
 interface Call {
   readonly method: string
@@ -8,7 +9,7 @@ interface Call {
   readonly body: unknown
 }
 
-const fakeCloudflare = (answers: Record<string, unknown>) => {
+const fakeCloudflare = (answers: Record<string, unknown>, target: Target = PRODUCTION) => {
   const calls: Call[] = []
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(urlOf(input))
@@ -20,6 +21,14 @@ const fakeCloudflare = (answers: Record<string, unknown>) => {
       body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined
     })
     const key = `${method} ${path}`
+    if (answers[key] === empty) return new Response(null, { status: 204 })
+    if (answers[key] === emptyOk) return new Response("", { status: 200 })
+    if (answers[key] === errorPage) {
+      return new Response("<html>error 1016</html>", {
+        status: 530,
+        headers: { "content-type": "text/html" }
+      })
+    }
     if (key in answers && answers[key] === 404) {
       return Response.json({ success: false, errors: [{ message: "not found" }] }, { status: 404 })
     }
@@ -41,7 +50,7 @@ const fakeCloudflare = (answers: Record<string, unknown>) => {
       result: answers[key] ?? { id: "new" }
     })
   }
-  const edge = cloudflareEdge({ token: "token", accountId: "acct", fetch })
+  const edge = cloudflareEdge({ token: "token", accountId: "acct", fetch }, target)
   return { edge, calls: () => calls.filter((call) => !call.path.startsWith("/zones?name=")) }
 }
 
@@ -50,6 +59,10 @@ const urlOf = (input: RequestInfo | URL): string => {
   if (input instanceof Request) return input.url
   return input
 }
+
+const empty = Symbol("204 with no body")
+const emptyOk = Symbol("200 with no body")
+const errorPage = Symbol("an HTML error page")
 
 const zone = { "GET /zones?name=codevisor.dev": [{ id: "zone" }] }
 const entrypoint = "/zones/zone/rulesets/phases/http_request_late_transform/entrypoint"
@@ -77,12 +90,74 @@ describe("Cloudflare edge", () => {
       },
       {
         method: "PUT",
-        path: "/accounts/acct/workers/domains",
+        path: "/accounts/acct/workers/scripts/codevisor-cloud/domains/records",
         body: {
-          hostname: "cloud.codevisor.dev",
-          service: "codevisor-cloud",
-          environment: "production",
-          zone_id: "zone"
+          override_scope: true,
+          override_existing_origin: true,
+          override_existing_dns_record: true,
+          origins: [{ hostname: "cloud.codevisor.dev", zone_id: "zone" }]
+        }
+      }
+    ])
+  })
+
+  it("takes Cloudflare's 204 with no body as success, as the domain detach answers", async () => {
+    const { edge } = fakeCloudflare({
+      ...zone,
+      "DELETE /accounts/acct/workers/domains/domain-1": empty,
+      "DELETE /zones/zone/workers/routes/route-1": emptyOk
+    })
+
+    await expect(edge.detachCustomDomain("domain-1")).resolves.toBeUndefined()
+    await expect(edge.deleteRoute("route-1")).resolves.toBeUndefined()
+  })
+
+  it("fails clearly when a call it needs a result from answers without one, or with an error page", async () => {
+    const { edge } = fakeCloudflare({
+      ...zone,
+      "GET /accounts/acct/workers/domains?hostname=cloud.codevisor.dev": emptyOk,
+      "GET /zones/zone/dns_records?name=cloud.codevisor.dev": errorPage
+    })
+
+    await expect(edge.customDomainId()).rejects.toThrow(
+      "GET /accounts/acct/workers/domains succeeded (200) without the result the cutover needs"
+    )
+    await expect(edge.hostRecords()).rejects.toThrow(
+      "GET /zones/zone/dns_records answered 530 with a body that isn't Cloudflare's JSON: <html>error 1016</html>"
+    )
+  })
+
+  it("aims every call at the configured target, with its own edge rule", async () => {
+    const target = {
+      ...PRODUCTION,
+      host: "cutover-test.codevisor.dev",
+      script: "codevisor-cutover-rehearsal",
+      flyApp: "codevisor-cutover-rehearsal",
+      flyOrigin: "codevisor-cutover-rehearsal.fly.dev"
+    }
+    const { edge, calls } = fakeCloudflare(
+      { ...zone, [`GET ${entrypoint}`]: { id: "ruleset", rules: [] } },
+      target
+    )
+
+    await edge.createOriginRecord()
+    await edge.attachCustomDomain()
+    await edge.setEdgeSecretRule("s")
+
+    expect(calls()).toMatchObject([
+      {
+        body: { name: "cutover-test.codevisor.dev", content: "codevisor-cutover-rehearsal.fly.dev" }
+      },
+      {
+        path: "/accounts/acct/workers/scripts/codevisor-cutover-rehearsal/domains/records",
+        body: { origins: [{ hostname: "cutover-test.codevisor.dev" }] }
+      },
+      { method: "GET" },
+      {
+        method: "POST",
+        body: {
+          ref: "codevisor_edge_secret_cutover_test_codevisor_dev",
+          expression: '(http.host eq "cutover-test.codevisor.dev")'
         }
       }
     ])

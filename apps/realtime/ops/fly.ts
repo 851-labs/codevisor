@@ -3,7 +3,7 @@ import { connect } from "node:tls"
 
 import { z } from "zod"
 
-import { CUTOVER, type Fly, type Probe, type ProbeResult } from "./model.js"
+import type { Fly, Probe, ProbeResult, Target } from "./model.js"
 import { run } from "./processes.js"
 
 const flyctl = (args: ReadonlyArray<string>, input?: string) =>
@@ -14,40 +14,40 @@ export interface Origins {
   readonly flyOrigin: string
 }
 
-export const productionOrigins: Origins = {
-  host: `https://${CUTOVER.host}`,
-  flyOrigin: `https://${CUTOVER.flyOrigin}`
-}
+export const originsOf = (target: Target): Origins => ({
+  host: `https://${target.host}`,
+  flyOrigin: `https://${target.flyOrigin}`
+})
 
-export const flyctlFly = (origins: Origins = productionOrigins): Fly => {
+export const flyctlFly = (target: Target, origins: Origins = originsOf(target)): Fly => {
   return {
     secretNames: async () =>
-      secretNames(await flyctl(["secrets", "list", "--app", CUTOVER.flyApp, "--json"])),
+      secretNames(await flyctl(["secrets", "list", "--app", target.flyApp, "--json"])),
     stageSecret: async (name, value) => {
       await flyctl(
-        ["secrets", "import", "--stage", "--app", CUTOVER.flyApp],
+        ["secrets", "import", "--stage", "--app", target.flyApp],
         `${name}="""${value}"""`
       )
     },
     applySecrets: async () => {
-      await flyctl(["secrets", "deploy", "--app", CUTOVER.flyApp])
+      await flyctl(["secrets", "deploy", "--app", target.flyApp])
     },
     certificateChallenge: async () => {
       const added = await flyctl([
         "certs",
         "add",
-        CUTOVER.host,
+        target.host,
         "--app",
-        CUTOVER.flyApp,
+        target.flyApp,
         "--json"
-      ]).catch(() => flyctl(["certs", "show", CUTOVER.host, "--app", CUTOVER.flyApp, "--json"]))
-      return acmeChallenge(added)
+      ]).catch(() => flyctl(["certs", "show", target.host, "--app", target.flyApp, "--json"]))
+      return acmeChallenge(added, target.host)
     },
-    servesHostCertificate: () => servesValidCertificate(new URL(origins.flyOrigin), CUTOVER.host)
+    servesHostCertificate: () => servesValidCertificate(new URL(origins.flyOrigin), target.host)
   }
 }
 
-export const httpsProbe = (origins: Origins = productionOrigins): Probe => ({
+export const httpsProbe = (origins: Origins): Probe => ({
   host: (path) => probe(`${origins.host}${path}`),
   flyOrigin: (path) => probe(`${origins.flyOrigin}${path}`)
 })
@@ -59,12 +59,12 @@ export const secretNames = (json: string): string[] => {
     .filter((name): name is string => typeof name === "string")
 }
 
-export const acmeChallenge = (certificateJson: string) => {
+export const acmeChallenge = (certificateJson: string, host: string) => {
   const challenge = AcmeChallenge.safeParse(JSON.parse(certificateJson)).data?.dns_requirements
     .acme_challenge
   if (challenge === undefined) {
     throw new Error(
-      `flyctl didn't report the DNS-01 record for ${CUTOVER.host}; run \`flyctl certs setup ${CUTOVER.host}\` and add it by hand`
+      `flyctl didn't report the DNS-01 record for ${host}; run \`flyctl certs setup ${host}\` and add it by hand`
     )
   }
   return challenge
