@@ -23,9 +23,15 @@ on:
           - measure
           - rehearsal-setup
           - rehearsal-teardown
+          - zone-negative-ttl
       rollback_to:
         description: "Version id to roll back to (rollback only)"
         required: false
+        type: string
+      negative_ttl_seconds:
+        description: "zone-negative-ttl only: how long resolvers may remember that a codevisor.dev name doesn't exist (the zone's soa.min_ttl, 60 to 86400; the target doesn't matter)"
+        required: false
+        default: "60"
         type: string
       inject_failure:
         description: "Rehearsal only: fail right after the deploy to prove it rolls itself back"
@@ -105,7 +111,9 @@ jobs:
           bun run --silent realtime-ops --target "$TARGET" watch-dns > "$RUNNER_TEMP/dns-watch.log" 2>&1 &
           watcher=$!
           trap 'kill -TERM "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null; echo "--- authoritative DNS during this step"; cat "$RUNNER_TEMP/dns-watch.log"' EXIT
-          if [ "$ACTION" = rollback ]; then
+          if [ "$ACTION" = zone-negative-ttl ]; then
+            bun run --silent realtime-ops zone-negative-ttl --seconds "$NEGATIVE_TTL_SECONDS"
+          elif [ "$ACTION" = rollback ]; then
             bun run --silent realtime-ops --target "$TARGET" rollback --to "$ROLLBACK_TO"
           elif [ "$ACTION" = preflight ]; then
             bun run --silent realtime-ops --target "$TARGET" preflight --expect "$(bun run --silent realtime-ops --target "$TARGET" served)"
@@ -116,6 +124,7 @@ jobs:
           TARGET: ${{ inputs.target }}
           ACTION: ${{ inputs.action }}
           ROLLBACK_TO: ${{ inputs.rollback_to }}
+          NEGATIVE_TTL_SECONDS: ${{ inputs.negative_ttl_seconds }}
           OPS_INJECT_FAILURE: ${{ inputs.inject_failure }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
