@@ -60,7 +60,7 @@ export const runOps = async (
       await watchHost(context.target, Number(option("seconds") ?? "0"))
       return 0
     case "rehearsal-setup":
-      await rehearsalSetup(context.infra())
+      await rehearsalSetup(context.infra(), context.resolvesHost)
       return 0
     case "rehearsal-teardown":
       await rehearsalTeardown(context.infra(), context.token())
@@ -117,7 +117,8 @@ const opsContext = (environment: Environment, targetName: string) => {
       "SENTRY_WEBHOOK_SECRET"
     ])
   })
-  return { target, origins, infra, plan, token }
+  const resolvesHost = !environment.OPS_HOST_ORIGIN
+  return { target, origins, infra, plan, token, resolvesHost }
 }
 
 const targetOf = (name: string): Target => {
@@ -149,7 +150,7 @@ const rehearsalOnly = (infra: Infra): void => {
   }
 }
 
-const rehearsalSetup = async (infra: Infra): Promise<void> => {
+const rehearsalSetup = async (infra: Infra, resolvesHost: boolean): Promise<void> => {
   rehearsalOnly(infra)
   const service = await infra.edge.customDomainService()
   if (service !== undefined && service !== infra.target.script) {
@@ -159,6 +160,15 @@ const rehearsalSetup = async (infra: Infra): Promise<void> => {
     config: standInConfig(baseConfig(directory), infra.target),
     secrets: {}
   })
+  if (resolvesHost) {
+    const lookup = await authoritativeLookup(infra.target.host, infra.target.zone)
+    await untilLive(infra, {
+      what: `${infra.target.host} published by Cloudflare's nameservers`,
+      check: async () => (await lookup()).length > 0,
+      timeoutMs: 300_000,
+      consecutive: 1
+    })
+  }
   await untilLive(infra, {
     what: `the stand-in combined Worker ${version} on ${infra.target.host}`,
     check: async () => servedByCombinedWorker(await infra.probe.host("/health")),

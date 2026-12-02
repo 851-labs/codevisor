@@ -59,9 +59,16 @@ jobs:
       - name: Deploy the Node cloud to the rehearsal Fly app
         if: inputs.target == 'rehearsal' && inputs.action == 'rehearsal-setup'
         run: |
-          signing_key="$(bun --conditions=@codevisor/source -e 'import { DEV_REALTIME_SIGNING_KEY } from "@codevisor/cloud-realtime"; process.stdout.write(DEV_REALTIME_SIGNING_KEY)')"
+          if ! flyctl secrets list --app codevisor-realtime-rehearsal --json | jq -e 'any(.[]; (.name // .Name) == "CLOUD_DATABASE_URL")' > /dev/null; then
+            echo "::error::the rehearsal Fly app has no CLOUD_DATABASE_URL; point it at the rehearsal database first"
+            exit 1
+          fi
+          if [ -z "$FORWARD_SECRET" ]; then
+            echo "::error::REHEARSAL_FORWARD_SECRET isn't set"
+            exit 1
+          fi
+          signing_key="$(cd apps/realtime && bun --conditions=@codevisor/source -e 'import { DEV_REALTIME_SIGNING_KEY } from "@codevisor/cloud-realtime"; process.stdout.write(DEV_REALTIME_SIGNING_KEY)')"
           {
-            printf 'CLOUD_DATABASE_URL="""postgres://rehearsal:rehearsal@127.0.0.1:5432/rehearsal"""\n'
             printf 'BETTER_AUTH_SECRET="""%s"""\n' "$(openssl rand -hex 32)"
             printf 'REALTIME_SIGNING_KEY="""%s"""\n' "$signing_key"
             printf 'FORWARD_SECRET="""%s"""\n' "$FORWARD_SECRET"
@@ -88,10 +95,13 @@ jobs:
           if [ "$TARGET" = rehearsal ]; then
             REALTIME_SIGNING_KEY="$(bun --conditions=@codevisor/source -e 'import { DEV_REALTIME_SIGNING_KEY } from "@codevisor/cloud-realtime"; process.stdout.write(DEV_REALTIME_SIGNING_KEY)')"
             RELAY_MAP="[]"
+            FORWARD_SECRET="$REHEARSAL_FORWARD_SECRET"
           else
             RELAY_MAP="$(node ../relay/relay-map.mjs)"
+            FORWARD_SECRET="$PRODUCTION_FORWARD_SECRET"
           fi
-          export REALTIME_SIGNING_KEY RELAY_MAP
+          unset REHEARSAL_FORWARD_SECRET PRODUCTION_FORWARD_SECRET
+          export REALTIME_SIGNING_KEY RELAY_MAP FORWARD_SECRET
           bun run --silent realtime-ops --target "$TARGET" watch-dns > "$RUNNER_TEMP/dns-watch.log" 2>&1 &
           watcher=$!
           trap 'kill -TERM "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null; echo "--- authoritative DNS during this step"; cat "$RUNNER_TEMP/dns-watch.log"' EXIT
@@ -107,10 +117,11 @@ jobs:
           ACTION: ${{ inputs.action }}
           ROLLBACK_TO: ${{ inputs.rollback_to }}
           OPS_INJECT_FAILURE: ${{ inputs.inject_failure }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_CUTOVER_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           REALTIME_SIGNING_KEY: ${{ inputs.target == 'production' && secrets.REALTIME_SIGNING_KEY || '' }}
-          FORWARD_SECRET: ${{ inputs.target == 'production' && secrets.CLOUD_FORWARD_SECRET || secrets.REHEARSAL_FORWARD_SECRET }}
+          PRODUCTION_FORWARD_SECRET: ${{ secrets.CLOUD_FORWARD_SECRET }}
+          REHEARSAL_FORWARD_SECRET: ${{ secrets.REHEARSAL_FORWARD_SECRET }}
           RELAY_AUTHORIZE_TOKEN: ${{ inputs.target == 'production' && secrets.RELAY_AUTHORIZE_TOKEN || '' }}
           LINEAR_WEBHOOK_SECRET: ${{ inputs.target == 'production' && secrets.LINEAR_WEBHOOK_SECRET || '' }}
           SENTRY_WEBHOOK_SECRET: ${{ inputs.target == 'production' && secrets.SENTRY_WEBHOOK_SECRET || '' }}
