@@ -24,6 +24,25 @@ except OSError as e:
 print(total)
 `
 
+export async function runRetryingStall(command, args, options) {
+  const first = await runAttempt(command, args, options, 1)
+  if (!first.stalled) return first
+
+  announce(
+    "warning",
+    "swift:test stalled, retrying once",
+    `${[command, ...args].join(" ")} printed nothing for ${quietDescription(options)} and was stopped; ` +
+      `retrying it once. The stalled attempt's diagnostics are in ${first.diagnostics}, uploaded with the job's check logs`
+  )
+  const second = await runAttempt(command, args, options, 2)
+  return { ...second, retried: true }
+}
+
+export function announce(level, title, message) {
+  if (process.env.GITHUB_ACTIONS === "true") console.log(`::${level} title=${title}::${message}`)
+  console.error(`${title}: ${message}`)
+}
+
 export function runWatched(command, args, options) {
   const { cwd, quietLimit = quietLimitMs, ...stall } = options
   return new Promise((resolveRun) => {
@@ -60,6 +79,18 @@ export function runWatched(command, args, options) {
       resolveRun({ status, signal, stalled: watch.stalled() })
     })
   })
+}
+
+async function runAttempt(command, args, options, attempt) {
+  const diagnostics = join(options.diagnostics, `attempt-${attempt}`)
+  const result = await runWatched(command, args, { ...options, diagnostics })
+  return { ...result, diagnostics, retried: false }
+}
+
+function quietDescription(options) {
+  const quietLimit = options.quietLimit ?? quietLimitMs
+  if (quietLimit < 60_000) return `${quietLimit / 1000}s`
+  return `${quietLimit / 60_000} min`
 }
 
 export async function reportStall(stall) {

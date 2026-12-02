@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 
 import { developmentLayout } from "../packages/devtools/src/dev-layout.ts"
 import { prepareSwiftPackage } from "../packages/devtools/src/swift-artifacts.ts"
-import { quietLimitMs, runWatched } from "./swift-stall.mjs"
+import { announce, quietLimitMs, runRetryingStall } from "./swift-stall.mjs"
 
 export const mainSerialExecutorSuites = JSON.parse(
   readFileSync(
@@ -73,7 +73,7 @@ export async function runSwiftTests(
 
 function runSwift(command, args, options) {
   if (process.stdout.isTTY) return spawnSync(command, args, options)
-  return runWatched(command, args, {
+  return runRetryingStall(command, args, {
     cwd: options.cwd,
     diagnostics: join(
       developmentLayout(repoRoot).build.root,
@@ -86,15 +86,16 @@ function runSwift(command, args, options) {
 
 function swiftStatus(result) {
   if (result.error) throw result.error
-  if (result.stalled) reportStalled()
+  if (result.stalled) reportStalledTwice(result.diagnostics)
   return result.status ?? 1
 }
 
-function reportStalled() {
-  const message = `swift printed nothing for ${quietLimitMs / 60_000} min, so swift:test stopped it; the diagnostics above show where it was stuck`
-  if (process.env.GITHUB_ACTIONS === "true")
-    console.log(`::error title=swift:test stalled::${message}`)
-  console.error(`swift:test: ${message}`)
+function reportStalledTwice(diagnostics) {
+  announce(
+    "error",
+    "swift:test stalled twice",
+    `swift printed nothing for ${quietLimitMs / 60_000} min on its first run and again on its retry; the diagnostics of both are in ${dirname(diagnostics)}`
+  )
 }
 
 function testBundlePaths(packagePath, products) {
