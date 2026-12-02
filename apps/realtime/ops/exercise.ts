@@ -69,7 +69,7 @@ export const exercise = async (io: ExerciseIo): Promise<void> => {
 }
 
 export const holdConnection = async (io: ExerciseIo, seconds: number): Promise<void> => {
-  const token = await signIn(io.origins.host)
+  const token = await signIn(io.origins.flyOrigin)
   const deadline = io.now() + seconds * 1_000
   let drops = 0
   let longestOutageMs = 0
