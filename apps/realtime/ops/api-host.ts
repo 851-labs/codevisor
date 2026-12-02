@@ -109,7 +109,7 @@ export const addApiHost = async (io: ApiHostIo, accountId: string): Promise<void
   await untilLive(io, {
     what: `${apiHost} published by Cloudflare's nameservers (not advertised to any client yet)`,
     check: () => io.published(apiHost),
-    timeoutMs: 15 * 60_000,
+    timeoutMs: 5 * 60_000,
     consecutive: 1
   })
   await untilLive(io, {

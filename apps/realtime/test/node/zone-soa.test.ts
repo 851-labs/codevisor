@@ -60,8 +60,8 @@ const nameservers = (minimumAfter: (call: number) => number) => {
     calls += 1
     const minimum = minimumAfter(calls)
     return name === "codevisor.dev"
-      ? { rcode: 0, soa: [{ section: "answer", ttl: minimum, minimum }] }
-      : { rcode: NXDOMAIN, soa: [{ section: "authority", ttl: minimum, minimum }] }
+      ? { rcode: 0, addresses: [], soa: [{ section: "answer", ttl: minimum, minimum }] }
+      : { rcode: NXDOMAIN, addresses: [], soa: [{ section: "authority", ttl: minimum, minimum }] }
   }
   return ask
 }
@@ -172,6 +172,7 @@ describe("lowering the zone's negative-caching time", () => {
       address === "162.159.44.211"
         ? {
             rcode: name === "codevisor.dev" ? 0 : NXDOMAIN,
+            addresses: [],
             soa: [
               {
                 section: name === "codevisor.dev" ? "answer" : "authority",
@@ -182,6 +183,7 @@ describe("lowering the zone's negative-caching time", () => {
           }
         : {
             rcode: name === "codevisor.dev" ? 0 : NXDOMAIN,
+            addresses: [],
             soa: [
               { section: name === "codevisor.dev" ? "answer" : "authority", ttl: 60, minimum: 60 }
             ]

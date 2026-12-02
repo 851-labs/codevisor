@@ -5,7 +5,8 @@ import { publicKeysOf } from "@codevisor/cloud-realtime"
 import { addApiHost, removeApiHost, type ApiHostIo } from "./api-host.js"
 import { cloudflareApi, cloudflareEdge } from "./cloudflare.js"
 import { baseConfig, customDomains, realtimeConfig, standInConfig } from "./deploy-config.js"
-import { authoritativeLookup, watchDns } from "./dns-watch.js"
+import { authoritativeLookup, authoritativeNameservers } from "./dns-query.js"
+import { watchDns } from "./dns-watch.js"
 import { exercise, holdConnection } from "./exercise.js"
 import { flyctlApiHost, httpsProbe, originsOf, pinnedProbe, type Origins } from "./fly.js"
 import { servedByCombinedWorker, untilLive } from "./live.js"
@@ -13,7 +14,7 @@ import { FAULTS, PRODUCTION, REHEARSAL, type Fault, type Infra, type Target } fr
 import { run } from "./processes.js"
 import { deployRealtime, measureHop, preflight, rollback, served } from "./realtime.js"
 import { wranglerWorkers } from "./workers.js"
-import { askAuthoritative, authoritativeNameservers, setNegativeTtl } from "./zone-soa.js"
+import { askAuthoritative, setNegativeTtl } from "./zone-soa.js"
 
 type Environment = Readonly<Record<string, string | undefined>>
 

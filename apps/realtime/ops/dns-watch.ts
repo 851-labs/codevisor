@@ -1,5 +1,3 @@
-import { Resolver } from "node:dns/promises"
-
 export interface DnsAnswer {
   readonly at: number
   readonly addresses: ReadonlyArray<string>
@@ -20,25 +18,6 @@ export interface DnsWatch {
   readonly sleep: (ms: number) => Promise<void>
   readonly running: () => boolean
   readonly intervalMs?: number
-}
-
-export const authoritativeLookup = async (
-  host: string,
-  zone: string
-): Promise<() => Promise<ReadonlyArray<string>>> => {
-  const system = new Resolver()
-  const nameservers = await system.resolveNs(zone)
-  const addresses = (await Promise.all(nameservers.map((name) => system.resolve4(name)))).flat()
-  const resolver = new Resolver({ timeout: 1_000, tries: 1 })
-  resolver.setServers(addresses)
-  return async () => {
-    const answers = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)])
-    const found = answers.flatMap((answer) => (answer.status === "fulfilled" ? answer.value : []))
-    if (found.length > 0) return found
-    const failure = answers.find((answer) => answer.status === "rejected")
-    if (failure?.status === "rejected") throw failure.reason
-    return []
-  }
 }
 
 export const watchDns = async (watch: DnsWatch): Promise<DnsWatchSummary> => {

@@ -62,7 +62,40 @@ describe("raw DNS queries to the authoritative nameservers", () => {
 
     expect(parseReply(reply)).toEqual({
       rcode: 3,
-      soa: [{ section: "authority", ttl: 60, minimum: 60 }]
+      soa: [{ section: "authority", ttl: 60, minimum: 60 }],
+      addresses: []
     })
+  })
+
+  it("reads IPv4 and IPv6 answers", () => {
+    const question = Buffer.concat([name("api.codevisor.dev"), u16(1), u16(1)])
+    const a = Buffer.concat([
+      Buffer.from([0xc0, 0x0c]),
+      u16(1),
+      u16(1),
+      u32(300),
+      u16(4),
+      Buffer.from([104, 21, 9, 202])
+    ])
+    const aaaa = Buffer.concat([
+      Buffer.from([0xc0, 0x0c]),
+      u16(28),
+      u16(1),
+      u32(300),
+      u16(16),
+      Buffer.from([0x26, 0x06, 0x47, 0x00, 0x30, 0x30, 0, 0, 0, 0, 0, 0, 0xac, 0x43, 0xbd, 0x8f])
+    ])
+    const reply = Buffer.concat([
+      Buffer.from([0, 1, 0x84, 0]),
+      u16(1),
+      u16(2),
+      u16(0),
+      u16(0),
+      question,
+      a,
+      aaaa
+    ])
+
+    expect(parseReply(reply).addresses).toEqual(["104.21.9.202", "2606:4700:3030:0:0:0:ac43:bd8f"])
   })
 })

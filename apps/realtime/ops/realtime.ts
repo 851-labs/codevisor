@@ -111,7 +111,7 @@ export const deployRealtime = async (infra: Infra, plan: DeployPlan): Promise<st
     await untilLive(infra, {
       what: `${host} published by Cloudflare's nameservers (not advertised to any client yet)`,
       check: () => infra.published(host),
-      timeoutMs: 15 * 60_000,
+      timeoutMs: 5 * 60_000,
       consecutive: 1
     })
   }
