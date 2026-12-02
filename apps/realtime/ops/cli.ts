@@ -5,7 +5,7 @@ import { publicKeysOf } from "@codevisor/cloud-realtime"
 import { addApiHost, removeApiHost, type ApiHostIo } from "./api-host.js"
 import { cloudflareApi, cloudflareEdge } from "./cloudflare.js"
 import { baseConfig, customDomains, realtimeConfig, standInConfig } from "./deploy-config.js"
-import { authoritativeLookup, authoritativeNameservers } from "./dns-query.js"
+import { authoritativeAnswers, authoritativeLookup, authoritativeNameservers } from "./dns-query.js"
 import { watchDns } from "./dns-watch.js"
 import { exercise, holdConnection } from "./exercise.js"
 import { flyctlApiHost, httpsProbe, originsOf, pinnedProbe, type Origins } from "./fly.js"
@@ -282,7 +282,7 @@ const watchHost = async (target: Target, seconds: number): Promise<void> => {
     hosts.map(async (host) =>
       watchDns({
         host,
-        lookup: await authoritativeLookup(host, target.zone),
+        lookup: await authoritativeAnswers(host, target.zone),
         log: (line) => console.log(line),
         now: () => Date.now(),
         sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

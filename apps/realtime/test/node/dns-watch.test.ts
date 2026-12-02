@@ -1,48 +1,57 @@
 import { describe, expect, it } from "vitest"
 
+import type { NameserverAnswer, NameserverOutcome } from "../../ops/dns-query.js"
 import { watchDns } from "../../ops/dns-watch.js"
 
-const watched = async (answers: ReadonlyArray<ReadonlyArray<string> | Error>) => {
+const answer = (server: string, outcome: NameserverOutcome): NameserverAnswer => ({
+  server,
+  outcome,
+  addresses: outcome === "records" ? ["104.21.9.202"] : []
+})
+
+const both = (desiree: NameserverOutcome, ricardo: NameserverOutcome): NameserverAnswer[] => [
+  answer("desiree", desiree),
+  answer("ricardo", ricardo)
+]
+
+const watched = async (polls: ReadonlyArray<ReadonlyArray<NameserverAnswer>>) => {
   let clock = 0
   let index = 0
   const lines: string[] = []
   const summary = await watchDns({
-    host: "cutover-test.codevisor.dev",
-    lookup: async () => {
-      const answer = answers[index]!
-      index += 1
-      if (answer instanceof Error) throw Object.assign(answer, { code: "ENOTFOUND" })
-      return answer
-    },
+    host: "cloud.codevisor.dev",
+    lookup: async () => polls[index++]!,
     log: (line) => lines.push(line),
     now: () => clock,
     sleep: async (ms) => void (clock += ms),
-    running: () => index < answers.length
+    running: () => index < polls.length
   })
   return { summary, lines }
 }
 
 describe("watching the host's authoritative DNS", () => {
-  it("measures every moment the host had no record, from the first empty answer to the next real one", async () => {
+  it("counts a nameserver that doesn't answer separately, never as a gap", async () => {
     const { summary, lines } = await watched([
-      ["104.21.9.202"],
-      ["104.21.9.202"],
-      new Error("no record"),
-      [],
-      ["172.67.189.143"]
+      both("records", "records"),
+      both("unanswered", "records"),
+      both("unanswered", "unanswered"),
+      both("records", "records")
     ])
 
-    expect(summary).toEqual({ polls: 5, emptyPolls: 2, longestGapMs: 500 })
-    expect(lines.slice(0, -1).map((line) => line.split(" ").slice(1).join(" "))).toEqual([
-      "cutover-test.codevisor.dev: 104.21.9.202",
-      "cutover-test.codevisor.dev: NO RECORD (ENOTFOUND)",
-      "cutover-test.codevisor.dev: NO RECORD (empty)",
-      "cutover-test.codevisor.dev: 172.67.189.143"
-    ])
+    expect(summary).toEqual({ polls: 4, gapPolls: 0, unansweredQueries: 3, longestGapMs: 0 })
+    expect(lines.at(1)).toContain("104.21.9.202; unanswered: desiree")
+    expect(lines.at(-1)).toContain("0 with a nameserver answering without the record")
   })
 
-  it("reports no gap when the host always answered", async () => {
-    const { summary } = await watched([["104.21.9.202"], ["172.67.189.143"]])
-    expect(summary.longestGapMs).toBe(0)
+  it("measures a gap from the first answer without the record to the next answer with it", async () => {
+    const { summary, lines } = await watched([
+      both("records", "records"),
+      both("nxdomain", "records"),
+      both("unanswered", "empty"),
+      both("records", "records")
+    ])
+
+    expect(summary).toEqual({ polls: 4, gapPolls: 2, unansweredQueries: 1, longestGapMs: 500 })
+    expect(lines.at(1)).toContain("NO RECORD on desiree (nxdomain)")
   })
 })
