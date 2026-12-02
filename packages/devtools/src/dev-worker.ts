@@ -39,13 +39,7 @@ import {
   remoteDevelopmentEnvironment
 } from "./dev-layout.ts"
 import { verifyReusableMacOSApp } from "./dev-macos-reuse.ts"
-import {
-  devNetCaPem,
-  devNetCloudVariables,
-  devNetEnvironment,
-  launchDevNet,
-  prepareDevNet
-} from "./dev-net.ts"
+import { devNetCaPem, devNetEnvironment, launchDevNet, prepareDevNet } from "./dev-net.ts"
 import { buildBundledPlugins } from "./dev-plugins.ts"
 import { launchDevRemoteServer, type RemoteServerHandle } from "./dev-remote-server.ts"
 import { ensureDevServerArchive } from "./dev-server-archive.ts"
@@ -177,12 +171,13 @@ export async function runDevelopmentWorker(
   const cloud = spawnCloudDev({
     database,
     cloud: {
-      cloudExtraVariables: [...cloudExtraVariables, ...devNetCloudVariables(net)],
+      cloudExtraVariables,
       cloudPersistPath,
       cloudPort,
       cloudServerPort,
       cloudUrl
     },
+    net,
     listensBeyondLoopback: containerContext !== undefined || vmHost !== undefined,
     repoRoot,
     worktreeName

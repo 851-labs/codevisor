@@ -31,6 +31,7 @@ jobs:
       range: ${{ steps.range.outputs.range }}
       swift: ${{ steps.plan.outputs.swift }}
       net: ${{ steps.plan.outputs.net }}
+      net_e2e: ${{ steps.plan.outputs.net_e2e }}
       chrome: ${{ steps.plan.outputs.chrome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -62,7 +63,10 @@ jobs:
             changed="$(git diff --name-only "${RANGE#--base=}" HEAD)"
           fi
           touches() { grep -qE "$1" <<<"$changed" && echo true || echo false; }
-          echo "net=$(touches '^(packages/net/|rust-toolchain\.toml|scripts/net-|scripts/build-net-swift\.sh|packages/devtools/src/(apfs-clone|artifact-lock|build-progress|net-artifact|net-build|net-build-cache)\.ts|\.github/workflows/ci\.yml|\.github/actions/setup-rust/)')" >> "$GITHUB_OUTPUT"
+          net='^(packages/net/|rust-toolchain\.toml|scripts/net-|scripts/build-net-swift\.sh|packages/devtools/src/(apfs-clone|artifact-lock|build-progress|net-artifact|net-build|net-build-cache)\.ts|\.github/workflows/ci\.yml|\.github/actions/setup-rust/)'
+          cloud='^(apps/cloud/|apps/realtime/|packages/(cloud-client|cloud-crypto|cloud-db|cloud-realtime)/|packages/api/src/cloud-|apps/server/src/infra/cloud-|scripts/postgres\.lock\.json|packages/devtools/src/(dev-cloud|dev-cloud-database|dev-net|dev-relays|dev-relay-certificates|local-postgres|postgres-artifact)\.ts)'
+          echo "net=$(touches "$net")" >> "$GITHUB_OUTPUT"
+          echo "net_e2e=$(touches "$net|$cloud")" >> "$GITHUB_OUTPUT"
           echo "chrome=$(touches '^(packages/automation/|\.github/workflows/(ci|_test-chrome)\.yml)')" >> "$GITHUB_OUTPUT"
           {
             echo "### Planned checks"
@@ -174,7 +178,7 @@ jobs:
 
   e2e-net:
     needs: plan
-    if: needs.plan.outputs.net == 'true'
+    if: needs.plan.outputs.net_e2e == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -187,7 +191,7 @@ jobs:
       - name: Reserve tunnel fixture listener ports
         run: |
           tunnel_reserved_ports="$(sysctl -n net.ipv4.ip_local_reserved_ports)"
-          sudo sysctl -w "net.ipv4.ip_local_reserved_ports=${tunnel_reserved_ports:+${tunnel_reserved_ports},}30000-34999,47000-48999"
+          sudo sysctl -w "net.ipv4.ip_local_reserved_ports=${tunnel_reserved_ports:+${tunnel_reserved_ports},}30000-34999,41000-50999"
       - run: bun run net:e2e
 
   test-chrome:

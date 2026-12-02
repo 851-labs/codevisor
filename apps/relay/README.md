@@ -48,7 +48,7 @@ time, running the live smoke test after each one.
 Each relay has a single Machine, so a deploy restarts that relay. Direct
 connections don't notice. Connections going through it pause for a few seconds
 and continue on the same connection: in the spike, a restart caused one 3.9 s
-stall and no reconnect, and `scripts/net-e2e.mjs` checks this on every CI run.
+stall and no reconnect, and `scripts/net-e2e.mjs` checks this in CI.
 
 ### Secrets
 

@@ -1,4 +1,5 @@
-import { type ChildProcess, execFileSync, spawn } from "node:child_process"
+import { type ChildProcess, execFileSync, spawn, type StdioOptions } from "node:child_process"
+import { openSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
@@ -6,6 +7,8 @@ import { delay, waitForExit, type ExitStatus } from "./child-processes.ts"
 import { runCommand, type CommandRunner } from "./commands.ts"
 import type { CloudDevDatabase } from "./dev-cloud-database.ts"
 import type { DevelopmentLayout } from "./dev-layout.ts"
+import { devNetCloudVariables } from "./dev-net.ts"
+import type { DevRelayNet } from "./dev-relays.ts"
 import { findAvailablePort, isPortAvailable, parsePort } from "./ports.ts"
 
 export const CLOUD_WRANGLER_BUILD_CONDITIONS = "@codevisor/source,workerd,worker,browser"
@@ -52,7 +55,7 @@ export async function readCloudDevVariables(
 export async function resolveCloudDevInstance(options: {
   readonly environment: Environment
   readonly instanceHash: string
-  readonly layout: DevelopmentLayout
+  readonly layout: Pick<DevelopmentLayout, "wrangler">
   readonly repoRoot: string
 }): Promise<CloudDevInstance> {
   const variables = await readCloudDevVariables(options.repoRoot)
@@ -73,16 +76,41 @@ export async function buildCloudServer(repoRoot: string): Promise<void> {
   await runCommand("bun", ["run", "--cwd", "apps/cloud", "build:server"], { cwd: repoRoot })
 }
 
-export function spawnCloudDev(options: {
+interface CloudDevOptions {
   readonly cloud: CloudDevInstance
-  readonly database: CloudDevDatabase | undefined
+  readonly net: DevRelayNet
   readonly listensBeyondLoopback: boolean
   readonly repoRoot: string
   readonly worktreeName: string
+  readonly watch: boolean
+  readonly stdio: StdioOptions
+}
+
+export function spawnCloudDev(options: {
+  readonly cloud: CloudDevInstance
+  readonly database: CloudDevDatabase | undefined
+  readonly net: DevRelayNet
+  readonly listensBeyondLoopback: boolean
+  readonly repoRoot: string
+  readonly worktreeName: string
+  readonly watch?: boolean
+  readonly logFile?: string
 }): CloudDevStack {
+  const resolved: CloudDevOptions = {
+    ...options,
+    cloud: {
+      ...options.cloud,
+      cloudExtraVariables: [
+        ...options.cloud.cloudExtraVariables,
+        ...devNetCloudVariables(options.net)
+      ]
+    },
+    watch: options.watch ?? true,
+    stdio: cloudStdio(options.logFile)
+  }
   const processes = [
-    spawnRealtime(options),
-    ...(options.database === undefined ? [] : spawnCloudServer(options, options.database))
+    spawnRealtime(resolved),
+    ...(options.database === undefined ? [] : spawnCloudServer(resolved, options.database))
   ]
   return {
     exited: Promise.race(processes.map(waitForExit)).catch(failedToStart),
@@ -93,12 +121,14 @@ export function spawnCloudDev(options: {
   }
 }
 
-function spawnRealtime(options: {
-  readonly cloud: CloudDevInstance
-  readonly listensBeyondLoopback: boolean
-  readonly repoRoot: string
-  readonly worktreeName: string
-}): ChildProcess {
+function cloudStdio(logFile: string | undefined): StdioOptions {
+  if (logFile === undefined) return "inherit"
+
+  const log = openSync(logFile, "a")
+  return ["ignore", log, log]
+}
+
+function spawnRealtime(options: CloudDevOptions): ChildProcess {
   const { cloud } = options
   return spawn(
     "bun",
@@ -125,41 +155,45 @@ function spawnRealtime(options: {
     {
       cwd: join(options.repoRoot, "apps/realtime"),
       env: cloudWranglerEnvironment(),
-      stdio: "inherit"
+      stdio: options.stdio
     }
   )
 }
 
 function spawnCloudServer(
-  options: {
-    readonly cloud: CloudDevInstance
-    readonly repoRoot: string
-    readonly worktreeName: string
-  },
+  options: CloudDevOptions,
   database: CloudDevDatabase
 ): Array<ChildProcess> {
-  const { cloud, repoRoot } = options
+  const { cloud, repoRoot, stdio } = options
   const appDirectory = join(repoRoot, "apps/cloud")
-  const watcher = spawn("bun", ["run", "build:server", "--watch", "--no-clear-screen"], {
-    cwd: appDirectory,
-    stdio: "inherit"
-  })
-  const server = spawn("node", ["--enable-source-maps", "--watch-path=dist", "dist/server.mjs"], {
-    cwd: appDirectory,
-    env: {
-      ...process.env,
-      ...wranglerVariables(cloud.cloudExtraVariables),
-      CLOUD_DATABASE_URL: database.connectionString,
-      PUBLIC_BASE_URL: cloud.cloudUrl,
-      INSTANCE_NAME: `Codevisor Cloud (${options.worktreeName})`,
-      DEV_AUTH: "1",
-      REALTIME_URL: `http://127.0.0.1:${cloud.cloudPort}`,
-      HOST: "127.0.0.1",
-      PORT: String(cloud.cloudServerPort)
-    },
-    stdio: "inherit"
-  })
-  return [watcher, server]
+  const watcher = options.watch
+    ? [
+        spawn("bun", ["run", "build:server", "--watch", "--no-clear-screen"], {
+          cwd: appDirectory,
+          stdio
+        })
+      ]
+    : []
+  const server = spawn(
+    "node",
+    ["--enable-source-maps", ...(options.watch ? ["--watch-path=dist"] : []), "dist/server.mjs"],
+    {
+      cwd: appDirectory,
+      env: {
+        ...process.env,
+        ...wranglerVariables(cloud.cloudExtraVariables),
+        CLOUD_DATABASE_URL: database.connectionString,
+        PUBLIC_BASE_URL: cloud.cloudUrl,
+        INSTANCE_NAME: `Codevisor Cloud (${options.worktreeName})`,
+        DEV_AUTH: "1",
+        REALTIME_URL: `http://127.0.0.1:${cloud.cloudPort}`,
+        HOST: "127.0.0.1",
+        PORT: String(cloud.cloudServerPort)
+      },
+      stdio
+    }
+  )
+  return [...watcher, server]
 }
 
 export async function prepareCloudSession(options: {
@@ -168,9 +202,10 @@ export async function prepareCloudSession(options: {
   readonly sharedEnvironment: Record<string, string | undefined>
 }): Promise<boolean> {
   try {
-    if (!(await waitForCloud(options.cloudProcess, options.cloudUrl))) return false
-
-    options.sharedEnvironment.CODEVISOR_DEV_CLOUD_TOKEN = await devLoginToken(options.cloudUrl)
+    options.sharedEnvironment.CODEVISOR_DEV_CLOUD_TOKEN = await signInToDevCloud(
+      options.cloudProcess,
+      options.cloudUrl
+    )
     console.log(
       `\nCloud dev instance ready at ${options.cloudUrl}\n  Device approvals: ${options.cloudUrl}/device\n`
     )
@@ -181,6 +216,15 @@ export async function prepareCloudSession(options: {
     )
     return false
   }
+}
+
+export async function signInToDevCloud(
+  cloudProcess: CloudDevStack,
+  cloudUrl: string
+): Promise<string> {
+  if (!(await waitForCloud(cloudProcess, cloudUrl))) throw new Error("the cloud exited on startup")
+
+  return devLoginToken(cloudUrl)
 }
 
 async function devVariableFiles(
