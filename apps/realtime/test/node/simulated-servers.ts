@@ -131,10 +131,23 @@ const answerCloudflare = (
 const cloudflareResult = (cloud: SimulatedCloud, path: string, search: URLSearchParams) => {
   if (path === "/zones") return [{ id: "zone" }]
   if (path.endsWith("/workers/domains")) {
-    const service = cloud.state.domainService
-    return service === undefined || search.get("hostname") !== cloud.target.host
-      ? []
-      : [{ id: "domain", hostname: cloud.target.host, service }]
+    const attached = [
+      ...(cloud.state.domainService === undefined
+        ? []
+        : [{ id: "domain", hostname: cloud.target.host, service: cloud.state.domainService }]),
+      ...[...cloud.state.otherDomains].map(([hostname, service]) => ({
+        id: `domain-${hostname}`,
+        hostname,
+        service
+      }))
+    ]
+    const hostname = search.get("hostname")
+    const service = search.get("service")
+    return attached.filter(
+      (domain) =>
+        (hostname === null || domain.hostname === hostname) &&
+        (service === null || domain.service === service)
+    )
   }
   if (path.endsWith("/entrypoint")) return { id: "rs", rules: [] }
   return search.get("name") === cloud.target.host ? cloud.state.records : []

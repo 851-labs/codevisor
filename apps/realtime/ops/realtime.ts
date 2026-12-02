@@ -62,6 +62,14 @@ export const preflight = async (infra: Infra, plan: DeployPlan): Promise<Snapsho
       return service === target.script ? undefined : `it belongs to ${service ?? "nothing"}`
     })
   }
+  await check(`the deploy keeps every custom domain ${target.script} has`, async () => {
+    const dropped = (await infra.edge.attachedDomains())
+      .map((domain) => domain.hostname)
+      .filter((hostname) => !plan.hosts.includes(hostname))
+    return dropped.length === 0
+      ? undefined
+      : `wrangler.jsonc doesn't list ${dropped.join(", ")}, so the deploy would detach it and delete its DNS record; detach it on purpose with detach-hostname instead`
+  })
   const fresh: string[] = []
   for (const host of plan.hosts.filter((name) => name !== target.host)) {
     await check(`${host} is ${target.script}'s or a new name with no DNS records`, async () => {
@@ -244,3 +252,25 @@ const messageOf = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause)
 
 const documentationAddress = "192.0.2.1"
+
+export const detachHostname = async (
+  infra: Infra,
+  hostname: string,
+  advertised: () => Promise<boolean>
+): Promise<void> => {
+  if (hostname === infra.target.host) throw new Error(`${hostname} is the main hostname; refusing`)
+  if (await advertised()) {
+    throw new Error(
+      `Discovery advertises ${hostname}; clients may be using it, refusing to detach it`
+    )
+  }
+  const domain = (await infra.edge.attachedDomains()).find(
+    (attached) => attached.hostname === hostname
+  )
+  if (domain === undefined) {
+    infra.log(`${hostname} isn't attached to ${infra.target.script}`)
+    return
+  }
+  await infra.edge.detachDomain(domain.id)
+  infra.log(`detached ${hostname} from ${infra.target.script}; remove it from wrangler.jsonc next`)
+}

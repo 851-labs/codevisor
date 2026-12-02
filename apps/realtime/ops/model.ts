@@ -49,6 +49,10 @@ export interface DnsRecord {
 
 export interface Edge {
   readonly customDomainService: (host?: string) => Promise<string | undefined>
+  readonly attachedDomains: () => Promise<
+    ReadonlyArray<{ readonly id: string; readonly hostname: string }>
+  >
+  readonly detachDomain: (id: string) => Promise<void>
   readonly hostRecords: (host?: string) => Promise<DnsRecord[]>
 }
 

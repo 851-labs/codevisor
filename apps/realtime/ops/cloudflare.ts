@@ -24,6 +24,14 @@ export const cloudflareEdge = (access: CloudflareAccess, target: Target): Edge =
       )
       return attached.find((domain) => domain.hostname === host)?.service
     },
+    attachedDomains: async () =>
+      (
+        await api.get(
+          `/accounts/${access.accountId}/workers/domains?service=${target.script}`,
+          z.array(WorkerDomain)
+        )
+      ).filter((domain) => domain.service === target.script),
+    detachDomain: async (id) => api.delete(`/accounts/${access.accountId}/workers/domains/${id}`),
     hostRecords: async (host = target.host) =>
       api.get(`/zones/${await zone()}/dns_records?name=${host}`, z.array(Record))
   }

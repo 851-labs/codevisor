@@ -27,8 +27,13 @@ on:
           - exercise
           - add-api-host
           - remove-api-host
+          - detach-hostname
       rollback_to:
         description: "Version id to roll back to (rollback only)"
+        required: false
+        type: string
+      hostname:
+        description: "detach-hostname only: the secondary custom domain to detach (never the main one, never an advertised one)"
         required: false
         type: string
       negative_ttl_seconds:
@@ -121,6 +126,8 @@ jobs:
           trap 'kill -TERM "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null; echo "--- authoritative DNS during this step"; cat "$RUNNER_TEMP/dns-watch.log"' EXIT
           if [ "$ACTION" = zone-negative-ttl ]; then
             bun run --silent realtime-ops zone-negative-ttl --seconds "$NEGATIVE_TTL_SECONDS"
+          elif [ "$ACTION" = detach-hostname ]; then
+            bun run --silent realtime-ops --target "$TARGET" detach-hostname --host "$DETACH_HOSTNAME"
           elif [ "$ACTION" = rollback ]; then
             bun run --silent realtime-ops --target "$TARGET" rollback --to "$ROLLBACK_TO"
           elif [ "$ACTION" = preflight ]; then
@@ -132,6 +139,7 @@ jobs:
           TARGET: ${{ inputs.target }}
           ACTION: ${{ inputs.action }}
           ROLLBACK_TO: ${{ inputs.rollback_to }}
+          DETACH_HOSTNAME: ${{ inputs.hostname }}
           NEGATIVE_TTL_SECONDS: ${{ inputs.negative_ttl_seconds }}
           OPS_INJECT_FAILURE: ${{ inputs.inject_failure }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -12,14 +12,21 @@ import { flyctlApiHost, httpsProbe, originsOf, pinnedProbe, type Origins } from 
 import { servedByCombinedWorker, untilLive } from "./live.js"
 import { FAULTS, PRODUCTION, REHEARSAL, type Fault, type Infra, type Target } from "./model.js"
 import { run } from "./processes.js"
-import { deployRealtime, measureHop, preflight, rollback, served } from "./realtime.js"
+import {
+  deployRealtime,
+  detachHostname,
+  measureHop,
+  preflight,
+  rollback,
+  served
+} from "./realtime.js"
 import { wranglerWorkers } from "./workers.js"
 import { askAuthoritative, setNegativeTtl } from "./zone-soa.js"
 
 type Environment = Readonly<Record<string, string | undefined>>
 
 export const USAGE =
-  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|add-api-host|remove-api-host|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]"
+  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|add-api-host|remove-api-host|detach-hostname --host <hostname>|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]"
 
 const directory = join(import.meta.dirname, "..")
 
@@ -72,6 +79,14 @@ export const runOps = async (
         requiredOption(environment.CLOUDFLARE_ACCOUNT_ID, "CLOUDFLARE_ACCOUNT_ID is not set")
       )
       return 0
+    case "detach-hostname": {
+      const hostname = requiredOption(option("host"), "detach-hostname needs --host <hostname>")
+      await detachHostname(context.infra(), hostname, async () => {
+        const discovery = await fetch(`${context.origins.host}/.well-known/codevisor`)
+        return (await discovery.text()).includes(`//${hostname}`)
+      })
+      return 0
+    }
     case "remove-api-host":
       await removeApiHost(apiHostIo(context))
       return 0

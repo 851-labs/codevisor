@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { deployRealtime, rollback, served, type DeployPlan } from "../../ops/realtime.js"
+import {
+  deployRealtime,
+  detachHostname,
+  rollback,
+  served,
+  type DeployPlan
+} from "../../ops/realtime.js"
 import { FORWARD_SECRET, simulatedCloud } from "./simulated-cloud.js"
 
 const plan = (servedBy: "combined" | "realtime", secret = FORWARD_SECRET): DeployPlan => ({
@@ -128,5 +134,30 @@ describe("putting realtime on cloud.codevisor.dev with a Worker deploy", () => {
       /custom domain of some-other-worker/
     )
     expect(other.events).toEqual([])
+  })
+
+  it("refuses a deploy whose config would detach a hostname the Worker has", async () => {
+    const cloud = simulatedCloud()
+    cloud.state.otherDomains.set("realtime.codevisor.dev", "codevisor-cloud")
+
+    await expect(deployRealtime(cloud.infra, plan("combined"))).rejects.toThrow(
+      /doesn't list realtime\.codevisor\.dev, so the deploy would detach it/
+    )
+    expect(cloud.events).toEqual([])
+  })
+
+  it("detaches a secondary hostname only on purpose, never the main one or an advertised one", async () => {
+    const cloud = simulatedCloud()
+    cloud.state.otherDomains.set("realtime.codevisor.dev", "codevisor-cloud")
+
+    await expect(
+      detachHostname(cloud.infra, "cloud.codevisor.dev", async () => false)
+    ).rejects.toThrow(/main hostname/)
+    await expect(
+      detachHostname(cloud.infra, "realtime.codevisor.dev", async () => true)
+    ).rejects.toThrow(/advertises/)
+    await detachHostname(cloud.infra, "realtime.codevisor.dev", async () => false)
+    expect(cloud.events).toEqual(["detach realtime.codevisor.dev"])
+    expect(cloud.state.otherDomains.has("realtime.codevisor.dev")).toBe(false)
   })
 })

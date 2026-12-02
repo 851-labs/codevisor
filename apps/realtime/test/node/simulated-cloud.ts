@@ -150,6 +150,20 @@ export const simulatedCloud = (target: Target = PRODUCTION): SimulatedCloud => {
     edge: {
       customDomainService: async (name = target.host) =>
         name === target.host ? state.domainService : state.otherDomains.get(name),
+      attachedDomains: async () => [
+        ...(state.domainService === target.script
+          ? [{ id: "primary", hostname: target.host }]
+          : []),
+        ...[...state.otherDomains]
+          .filter(([, service]) => service === target.script)
+          .map(([hostname]) => ({ id: `domain-${hostname}`, hostname }))
+      ],
+      detachDomain: async (id) => {
+        const hostname = id.replace(/^domain-/, "")
+        state.otherDomains.delete(hostname)
+        state.otherRecords.delete(hostname)
+        events.push(`detach ${hostname}`)
+      },
       hostRecords: async (name = target.host) =>
         name === target.host ? [...state.records] : [...(state.otherRecords.get(name) ?? [])]
     },
