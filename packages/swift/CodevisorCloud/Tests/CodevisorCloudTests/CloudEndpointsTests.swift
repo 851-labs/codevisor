@@ -1,3 +1,4 @@
+import CodevisorTestSupport
 import Foundation
 import Testing
 
@@ -26,8 +27,7 @@ struct CloudEndpointsTests {
     (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
   }
 
-  @Test(
-    "Uses the server address until discovery advertises others, and the server again when an address is unreachable")
+  @Test("Uses the server address until discovery advertises others, and again once it stops")
   func directoryChoosesAddresses() {
     let directory = Self.directory()
     #expect(directory.baseURL(.api, for: Self.server) == Self.server)
@@ -35,12 +35,6 @@ struct CloudEndpointsTests {
     directory.record(CloudEndpointAddresses(api: Self.api, realtime: Self.realtime), for: Self.server)
     #expect(directory.baseURL(.api, for: Self.server) == Self.api)
     #expect(directory.baseURL(.realtime, for: Self.server) == Self.realtime)
-
-    let now = Date()
-    directory.markUnreachable(Self.realtime, now: now)
-    #expect(directory.baseURL(.realtime, for: Self.server, now: now.addingTimeInterval(60)) == Self.server)
-    #expect(directory.baseURL(.api, for: Self.server, now: now.addingTimeInterval(60)) == Self.api)
-    #expect(directory.baseURL(.realtime, for: Self.server, now: now.addingTimeInterval(301)) == Self.realtime)
 
     directory.record(nil, for: Self.server)
     #expect(directory.baseURL(.api, for: Self.server) == Self.server)
@@ -77,46 +71,44 @@ struct CloudEndpointsTests {
       ])
   }
 
-  @Test("An unreachable api address falls back to the server for this request and the next few minutes")
-  func clientFallsBack() async throws {
+  @Test("An unreachable api address is an error like an unreachable cloud, with no retry elsewhere")
+  func clientDoesNotFallBack() async throws {
     let directory = Self.directory()
     directory.record(CloudEndpointAddresses(api: Self.api, realtime: Self.realtime), for: Self.server)
     _ = directory.claimRefresh(for: Self.server)
     let seen = EndpointRequestLog()
     let client = CloudAccountClient(baseURL: Self.server, endpoints: directory) { request in
       seen.append(request.url!.absoluteString)
-      if request.url!.host() == "api.codevisor.dev" { throw URLError(.cannotFindHost) }
-      return Self.ok(request, Data(#"{"machines":[]}"#.utf8))
+      throw URLError(.cannotFindHost)
     }
 
-    _ = try await client.machines(token: "t")
-    _ = try await client.machines(token: "t")
-    #expect(
-      seen.values == [
-        "https://api.codevisor.dev/api/machines",
-        "https://cloud.codevisor.dev/api/machines",
-        "https://cloud.codevisor.dev/api/machines",
-      ])
+    await #expect(throws: URLError.self) { _ = try await client.machines(token: "t") }
+    #expect(seen.values == ["https://api.codevisor.dev/api/machines"])
   }
 
-  @Test("A server error from the api address is the answer, not a reason to fall back")
-  func serverErrorsDoNotFallBack() async throws {
+  @Test("The hub connects to the realtime address and refreshes discovery while it reconnects")
+  func hubUsesRealtime() async throws {
     let directory = Self.directory()
     directory.record(CloudEndpointAddresses(api: Self.api, realtime: Self.realtime), for: Self.server)
-    _ = directory.claimRefresh(for: Self.server)
-    let seen = EndpointRequestLog()
-    let client = CloudAccountClient(baseURL: Self.server, endpoints: directory) { request in
-      seen.append(request.url!.absoluteString)
-      let response = HTTPURLResponse(url: request.url!, statusCode: 503, httpVersion: nil, headerFields: nil)!
-      return (Data(), response)
-    }
+    let discovered = TestSignal()
+    let scripted = ScriptedCloudHub()
+    let transport = FakeWebSocketTransport { _ in scripted.socket }
+    let hub = CloudHubConnection(
+      serverURL: Self.server,
+      credentialStore: InMemoryCloudCredentialStore(token: "t"),
+      webSocketTransport: transport,
+      endpoints: directory,
+      discoverEndpoints: { discovered.signal() },
+      readyTimeout: .seconds(2),
+      sleep: TestClock().sleep,
+      reconnectDelay: { _ in .seconds(1) }
+    )
 
-    var failed = false
-
-    do { _ = try await client.machines(token: "t") } catch { failed = true }
-
-    #expect(failed)
-    #expect(seen.values == ["https://api.codevisor.dev/api/machines"])
+    try await hub.waitUntilReady()
+    await discovered.wait()
+    #expect(transport.requests.first?.absoluteString == "wss://realtime.codevisor.dev/connect?token=t")
+    #expect(!directory.claimRefresh(for: Self.server))
+    await hub.shutdown()
   }
 }
 

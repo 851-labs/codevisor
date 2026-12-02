@@ -2,15 +2,13 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
   apiFetch,
   cloudEndpointUrl,
-  markCloudEndpointDown,
   readCloudEndpoints,
-  refreshCloudEndpoints,
-  resetCloudEndpointHealth
+  refreshCloudEndpoints
 } from "./cloud-endpoints.js"
 
 const server = "https://cloud.codevisor.dev"
@@ -20,7 +18,6 @@ let path = ""
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "cloud-endpoints-"))
   path = join(directory, "cloud-endpoints.json")
-  resetCloudEndpointHealth()
 })
 
 afterEach(async () => {
@@ -65,64 +62,25 @@ describe("the machine's cloud endpoints", () => {
     ])
   })
 
-  it("falls back to the server when the api address can't be reached, and stays there for a while", async () => {
+  it("lets an unreachable api address fail the call, with no retry on the server", async () => {
     await refreshCloudEndpoints(discovery(advertised), server, path)
     const seen: string[] = []
     const send = apiFetch(
       async (url) => {
         seen.push(url)
-        if (url.startsWith("https://api.")) throw new TypeError("fetch failed")
-        return new Response("ok")
+        throw new TypeError("fetch failed")
       },
       server,
       () => readCloudEndpoints(path, server)
     )
 
-    expect(await (await send(`${server}/api/machines`)).text()).toBe("ok")
-    await send(`${server}/api/machines`)
-    expect(seen).toEqual([
-      "https://api.codevisor.dev/api/machines",
-      `${server}/api/machines`,
-      `${server}/api/machines`
-    ])
+    await expect(send(`${server}/api/machines`)).rejects.toThrow("fetch failed")
+    expect(seen).toEqual(["https://api.codevisor.dev/api/machines"])
   })
 
-  it("uses the realtime address until it's marked unreachable, then the server", () => {
+  it("uses the realtime address while discovery advertises it, and the server otherwise", () => {
     const stored = { serverUrl: server, ...advertised }
-    expect(cloudEndpointUrl(stored, server, "realtime", 0)).toBe("https://realtime.codevisor.dev")
-    markCloudEndpointDown("https://realtime.codevisor.dev", 0)
-    expect(cloudEndpointUrl(stored, server, "realtime", 1_000)).toBe(server)
-    expect(cloudEndpointUrl(stored, server, "realtime", 5 * 60_000 + 1)).toBe(
-      "https://realtime.codevisor.dev"
-    )
+    expect(cloudEndpointUrl(stored, server, "realtime")).toBe("https://realtime.codevisor.dev")
     expect(cloudEndpointUrl(undefined, server, "realtime")).toBe(server)
-  })
-})
-
-describe("a slow api address", () => {
-  it("gives up on it after a short wait and retries on the server without the expired signal", async () => {
-    await refreshCloudEndpoints(discovery(advertised), server, path)
-    const seen: string[] = []
-    const send = apiFetch(
-      async (url, init) => {
-        seen.push(url)
-        if (url.startsWith("https://api.")) {
-          await new Promise((_resolve, reject) =>
-            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))
-          )
-        }
-        expect(init?.signal?.aborted ?? false).toBe(false)
-        return new Response("ok")
-      },
-      server,
-      () => readCloudEndpoints(path, server)
-    )
-
-    vi.useFakeTimers()
-    const pending = send(`${server}/api/machines`)
-    await vi.advanceTimersByTimeAsync(10_000)
-    vi.useRealTimers()
-    expect(await (await pending).text()).toBe("ok")
-    expect(seen).toEqual(["https://api.codevisor.dev/api/machines", `${server}/api/machines`])
   })
 })

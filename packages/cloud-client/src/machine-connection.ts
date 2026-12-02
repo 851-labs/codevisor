@@ -29,8 +29,6 @@ import {
   type InboxAckResults,
   RelayOutbox,
   reconnectDelayMs,
-  RESUME_RETAIN_CAP_BYTES,
-  hubSocketUrl,
   REVOKED_RECHECK_MS,
   type CancelTimeout,
   type CloudSocket,
@@ -39,11 +37,12 @@ import {
   type MachineDisconnectReason
 } from "./machine-socket.js"
 
+const RESUME_RETAIN_CAP_BYTES = 256 * 1024
+
 export type { MachineConnectionOptions } from "./machine-connection-options.js"
 
 export class CloudMachineConnection {
   #socket: CloudSocket | undefined
-  #socketBase = ""
   #outbox: RelayOutbox | undefined
   #state: MachineConnectionState = "stopped"
   #attempt = 0
@@ -139,11 +138,13 @@ export class CloudMachineConnection {
 
   #connect(): void {
     const { credentials } = this.options
-    if (this.#state !== "revoked")
+    if (this.#state !== "revoked") {
       this.#setState(this.#attempt === 0 ? "connecting" : "reconnecting")
-    this.#socketBase = this.options.realtimeUrl?.() ?? credentials.serverUrl
+    }
+    const base = this.options.realtimeUrl?.() ?? credentials.serverUrl
+    const url = `${base.replace(/\/+$/, "").replace(/^http/, "ws")}/connect`
     const tunnelEndpointId = this.options.tunnelEndpointId
-    const socket = this.options.socketFactory(hubSocketUrl(this.#socketBase), {
+    const socket = this.options.socketFactory(url, {
       "x-api-key": credentials.apiKey,
       ...(tunnelEndpointId === undefined ? {} : { "x-codevisor-tunnel-endpoint": tunnelEndpointId })
     })
@@ -369,7 +370,6 @@ export class CloudMachineConnection {
 
   #onSocketClosed(socket: CloudSocket, code: number): void {
     if (this.#socket !== socket) return
-    if (this.#state !== "connected") this.options.onUnreachable?.(this.#socketBase)
     this.#socket = undefined
     this.#clearLivenessTimers()
     this.#suspendOrDrop()

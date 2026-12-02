@@ -13,7 +13,7 @@ import {
   type CloudBridge,
   type CloudBridgeOptions
 } from "./cloud-bridge.js"
-import { cloudEndpointsPath, resetCloudEndpointHealth } from "./cloud-endpoints.js"
+import { cloudEndpointsPath } from "./cloud-endpoints.js"
 import { makeCloudInbox } from "./cloud-inbox.js"
 
 const dirs: string[] = []
@@ -112,7 +112,6 @@ describe("cloud disconnect", () => {
 })
 
 const advertiseApi = (credentialsPath: string) => {
-  resetCloudEndpointHealth()
   writeFileSync(
     cloudEndpointsPath(credentialsPath),
     JSON.stringify({
@@ -143,21 +142,18 @@ describe("a machine whose cloud advertises an api address", () => {
     ])
   })
 
-  it("falls back to the server for the catalog when the api address can't be reached", async () => {
-    const { control, credentialsPath, calls } = storedControl((url) =>
-      url.startsWith("https://api.")
-        ? Promise.reject(new TypeError("fetch failed"))
-        : Promise.resolve(Response.json({ servers: [] }))
+  it("keeps its catalog when the api address can't be reached, without asking the server", async () => {
+    const { control, credentialsPath, calls } = storedControl(() =>
+      Promise.reject(new TypeError("fetch failed"))
     )
     advertiseApi(credentialsPath)
     const catalog = catalogThrough(control)
+    const before = catalog.entries()
 
     await catalog.refreshPublished("https://cloud.example")
 
-    expect(calls.map((call) => call.url)).toEqual([
-      "https://api.example/v0/servers",
-      "https://cloud.example/v0/servers"
-    ])
+    expect(catalog.entries()).toEqual(before)
+    expect(calls.map((call) => call.url)).toEqual(["https://api.example/v0/servers"])
   })
 })
 

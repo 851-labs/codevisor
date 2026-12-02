@@ -28,7 +28,6 @@ export interface MachineConnectionOptions {
   }
   socketFactory: SocketFactory
   realtimeUrl?: () => string
-  onUnreachable?: (url: string) => void
   channelHandlers: Record<string, ChannelHandler>
   onStateChange?: (state: MachineConnectionState) => void
   onDisconnect?: (reason: MachineDisconnectReason) => void

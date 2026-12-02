@@ -1,4 +1,3 @@
-import CodevisorClient
 import Foundation
 
 public struct CloudEndpointAddresses: Codable, Equatable, Sendable {
@@ -18,11 +17,9 @@ public enum CloudEndpointKind: Sendable {
 
 public final class CloudEndpointDirectory: @unchecked Sendable {
   public static let shared = CloudEndpointDirectory(defaults: .standard)
-  public static let unreachableInterval: TimeInterval = 5 * 60
 
   private let lock = NSLock()
   private let defaults: UserDefaults
-  private var unreachableUntil: [String: Date] = [:]
   private var checkedAt: [String: Date] = [:]
   public static let refreshInterval: TimeInterval = 10 * 60
 
@@ -55,29 +52,10 @@ public final class CloudEndpointDirectory: @unchecked Sendable {
     return try? JSONDecoder().decode(CloudEndpointAddresses.self, from: data)
   }
 
-  public func baseURL(_ kind: CloudEndpointKind, for server: URL, now: Date = Date()) -> URL {
+  public func baseURL(_ kind: CloudEndpointKind, for server: URL) -> URL {
     guard let addresses = addresses(for: server) else { return server }
-    let advertised = kind == .api ? addresses.api : addresses.realtime
-    let until = lock.withLock { unreachableUntil[Self.origin(advertised)] }
-    if let until, until > now { return server }
-    return advertised
+    return kind == .api ? addresses.api : addresses.realtime
   }
-
-  public func markUnreachable(_ url: URL, now: Date = Date()) {
-    let origin = Self.origin(url)
-    lock.withLock { unreachableUntil[origin] = now.addingTimeInterval(Self.unreachableInterval) }
-    Log.cloud.error("Cloud address \(origin, privacy: .public) is unreachable; using the server address for a while")
-  }
-
-  public static func isUnreachable(_ error: any Error) -> Bool {
-    guard let error = error as? URLError else { return false }
-    return unreachableCodes.contains(error.code)
-  }
-
-  private static let unreachableCodes: Set<URLError.Code> = [
-    .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .timedOut,
-    .networkConnectionLost, .secureConnectionFailed, .cannotLoadFromNetwork,
-  ]
 
   static func origin(_ url: URL) -> String {
     let text = url.absoluteString

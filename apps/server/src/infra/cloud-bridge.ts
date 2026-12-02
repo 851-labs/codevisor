@@ -196,8 +196,7 @@ const makeBridge = async (
   const endpoints = await watchCloudEndpoints(
     options.fetchImpl ?? ((input, init) => fetch(input, init)),
     credentials.serverUrl,
-    options.credentialsPath,
-    options.log
+    options.credentialsPath
   )
   const tunnel = await prepareMachineTunnel({
     credentialsPath: options.credentialsPath,
@@ -216,7 +215,6 @@ const makeBridge = async (
   connection = new CloudMachineConnection({
     credentials,
     realtimeUrl: () => endpoints.url("realtime"),
-    onUnreachable: endpoints.unreachable,
     ...(tunnel === undefined
       ? {}
       : {
@@ -274,7 +272,6 @@ const makeBridge = async (
       } else if (reason.kind === "upgrade-rejected") {
         options.log(`Cloud: relay refused the connection with HTTP ${reason.status}`)
       } else if (reason.kind === "welcome-timeout") {
-        endpoints.unreachable(endpoints.url("realtime"))
         options.log("Cloud: relay handshake timed out; replacing the socket")
       } else if (reason.kind === "heartbeat-timeout") {
         options.log("Cloud: relay heartbeat timed out; replacing the socket")

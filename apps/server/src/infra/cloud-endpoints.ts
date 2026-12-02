@@ -5,8 +5,6 @@ export type EndpointKind = "api" | "realtime"
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
-export const ENDPOINT_DOWN_MS = 5 * 60_000
-
 interface Stored {
   readonly serverUrl: string
   readonly api: string
@@ -67,25 +65,11 @@ export const readCloudEndpoints = async (
     : undefined
 }
 
-const downUntil = new Map<string, number>()
-
-const healthy = (url: string, now: number): boolean => (downUntil.get(url) ?? 0) <= now
-
 export const cloudEndpointUrl = (
   stored: Stored | undefined,
   serverUrl: string,
-  kind: EndpointKind,
-  now = Date.now()
-): string => {
-  const advertised = stored === undefined ? undefined : origin(stored[kind])
-  return advertised !== undefined && healthy(advertised, now) ? advertised : origin(serverUrl)
-}
-
-export const markCloudEndpointDown = (url: string, now = Date.now()): void => {
-  downUntil.set(origin(url), now + ENDPOINT_DOWN_MS)
-}
-
-export const resetCloudEndpointHealth = (): void => downUntil.clear()
+  kind: EndpointKind
+): string => origin(stored === undefined ? serverUrl : stored[kind])
 
 export const apiFetch =
   (base: FetchLike, serverUrl: string, endpoints: () => Promise<Stored | undefined>): FetchLike =>
@@ -95,27 +79,15 @@ export const apiFetch =
       return base(input, init)
     }
     const api = cloudEndpointUrl(await endpoints(), serverUrl, "api")
-    if (api === server) return base(input, init)
-    const attempt = AbortSignal.timeout(ADVERTISED_ATTEMPT_MS)
-    const signal = init?.signal ? AbortSignal.any([init.signal, attempt]) : attempt
-    try {
-      return await base(`${api}${input.slice(server.length)}`, { ...init, signal })
-    } catch (cause) {
-      if (init?.signal?.aborted === true) throw cause
-      markCloudEndpointDown(api)
-      return base(input, init)
-    }
+    return base(`${api}${input.slice(server.length)}`, init)
   }
-
-export const ADVERTISED_ATTEMPT_MS = 10_000
 
 export const ENDPOINT_REFRESH_MS = 10 * 60_000
 
 export const watchCloudEndpoints = async (
   fetchImpl: FetchLike,
   serverUrl: string,
-  credentialsPath: string,
-  log: (line: string) => void
+  credentialsPath: string
 ) => {
   const path = cloudEndpointsPath(credentialsPath)
   let stored = await readCloudEndpoints(path, serverUrl)
@@ -128,11 +100,6 @@ export const watchCloudEndpoints = async (
   timer.unref()
   return {
     url: (kind: EndpointKind) => cloudEndpointUrl(stored, serverUrl, kind),
-    unreachable: (url: string) => {
-      if (origin(url) === origin(serverUrl)) return
-      markCloudEndpointDown(url)
-      log(`Cloud: ${url} is unreachable; using ${serverUrl} for a while`)
-    },
     stop: () => clearInterval(timer)
   }
 }

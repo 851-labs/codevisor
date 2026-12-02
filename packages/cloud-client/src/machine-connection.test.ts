@@ -408,24 +408,14 @@ describe("reconnectDelayMs", () => {
 })
 
 describe("the realtime address", () => {
-  it("connects to the advertised realtime address, and reports it only when it closes before the welcome", () => {
-    const unreachable: string[] = []
-    const h = harness({
-      realtimeUrl: () => "https://realtime.example",
-      onUnreachable: (url) => unreachable.push(url)
-    })
+  it("connects to the realtime address it's given, and reconnects to it after a drop", () => {
+    const h = harness({ realtimeUrl: () => "https://realtime.example" })
 
     h.connection.start()
-    expect(h.urls).toEqual(["wss://realtime.example/connect"])
     h.sockets[0]!.onclose?.(1006)
-    expect(unreachable).toEqual(["https://realtime.example"])
+    h.reconnects[0]!.callback()
 
-    const welcomed = harness({
-      realtimeUrl: () => "https://realtime.example",
-      onUnreachable: (url) => unreachable.push(url)
-    })
-    connect(welcomed).onclose?.(1006)
-    expect(unreachable).toHaveLength(1)
+    expect(h.urls).toEqual(["wss://realtime.example/connect", "wss://realtime.example/connect"])
   })
 
   it("connects to the server when no realtime address is given", () => {

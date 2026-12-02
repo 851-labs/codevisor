@@ -8,7 +8,7 @@ public actor CloudHubConnection {
 
   private let serverURL: URL
   private let endpoints: CloudEndpointDirectory
-  private var attemptBaseURL: URL?
+  private let discoverEndpoints: @Sendable () async -> Void
   private let credentialStore: any CloudCredentialStore
   private let webSocketTransport: any ServerWebSocketTransport
   private let chosenDeviceName: String?
@@ -69,6 +69,7 @@ public actor CloudHubConnection {
     releaseChannel: CloudReleaseChannel = .shared,
     webSocketTransport: any ServerWebSocketTransport = URLSessionWebSocketTransport(),
     endpoints: CloudEndpointDirectory = .shared,
+    discoverEndpoints: (@Sendable () async -> Void)? = nil,
     readyTimeout: Duration = .seconds(15),
     heartbeatInterval: Duration = .seconds(30),
     heartbeatTimeout: Duration = .seconds(10),
@@ -81,6 +82,8 @@ public actor CloudHubConnection {
     self.reconnectDelay = reconnectDelay
     self.serverURL = serverURL
     self.endpoints = endpoints
+    self.discoverEndpoints =
+      discoverEndpoints ?? { _ = try? await CloudAccountClient(baseURL: serverURL, endpoints: endpoints).discover() }
     self.credentialStore = credentialStore
     self.chosenDeviceName = deviceName
     self.deviceOS = deviceOS
@@ -178,8 +181,9 @@ public actor CloudHubConnection {
       do {
         let token = try sessionToken()
         let identity = try appDeviceIdentity()
+        refreshEndpointsIfDue()
         let request = Self.connectRequest(url: try connectURL(token: token), identity: identity)
-        Log.cloud.info("Connecting to cloud hub at \(self.attemptBaseURL?.host() ?? "?", privacy: .public)")
+        Log.cloud.info("Connecting to cloud hub at \(request.url?.host() ?? "?", privacy: .public)")
         let socket = webSocketTransport.connect(
           request,
           maximumMessageSize: Self.maximumMessageSize
@@ -224,9 +228,6 @@ public actor CloudHubConnection {
 
   private func endAttempt() -> Int {
     let closeCode = socket?.closeCode.rawValue ?? 0
-    if !isWelcomed, let attemptBaseURL, attemptBaseURL != serverURL, !Task.isCancelled {
-      endpoints.markUnreachable(attemptBaseURL)
-    }
     resetHeartbeat()
     socket?.cancel(with: .goingAway, reason: nil)
     socket = nil
@@ -294,9 +295,13 @@ public actor CloudHubConnection {
     charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
   )
 
+  private func refreshEndpointsIfDue() {
+    guard endpoints.addresses(for: serverURL) != nil, endpoints.claimRefresh(for: serverURL) else { return }
+    Task { [discoverEndpoints] in await discoverEndpoints() }
+  }
+
   private func connectURL(token: String) throws -> URL {
     let base = endpoints.baseURL(.realtime, for: serverURL)
-    attemptBaseURL = base
     guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
       throw CloudHubConnectionError.disconnected
     }
