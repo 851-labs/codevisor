@@ -38,7 +38,9 @@ export class CloudflareError extends Error {
   }
 }
 
-const cloudflareApi = (access: CloudflareAccess) => {
+export type CloudflareApi = ReturnType<typeof cloudflareApi>
+
+export const cloudflareApi = (access: Omit<CloudflareAccess, "accountId">) => {
   const call = async <T>(
     method: string,
     path: string,
@@ -81,7 +83,9 @@ const cloudflareApi = (access: CloudflareAccess) => {
     return result.data
   }
   return {
-    get: <T>(path: string, schema: z.ZodType<T>) => call("GET", path, schema)
+    get: <T>(path: string, schema: z.ZodType<T>) => call("GET", path, schema),
+    patch: <T>(path: string, schema: z.ZodType<T>, body: unknown) =>
+      call("PATCH", path, schema, body)
   }
 }
 
@@ -119,6 +123,7 @@ const errorsOf = (payload: z.infer<typeof Envelope>): string =>
 const requiredPermissions: ReadonlyArray<readonly [RegExp, string]> = [
   [/\/dns_records/, "Zone → DNS (read)"],
   [/\/workers\/domains/, "Account → Workers Scripts"],
+  [/\/dns_settings/, "Zone → DNS Settings"],
   [/^\/zones\?/, "Zone → Zone (read)"]
 ]
 

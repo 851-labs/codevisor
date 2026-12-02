@@ -2,7 +2,7 @@ import { join } from "node:path"
 
 import { publicKeysOf } from "@codevisor/cloud-realtime"
 
-import { cloudflareEdge } from "./cloudflare.js"
+import { cloudflareApi, cloudflareEdge } from "./cloudflare.js"
 import { baseConfig, realtimeConfig, standInConfig } from "./deploy-config.js"
 import { authoritativeLookup, watchDns } from "./dns-watch.js"
 import { httpsProbe, originsOf, type Origins } from "./fly.js"
@@ -11,11 +11,12 @@ import { FAULTS, PRODUCTION, REHEARSAL, type Fault, type Infra, type Target } fr
 import { run } from "./processes.js"
 import { deployRealtime, measureHop, preflight, rollback, served } from "./realtime.js"
 import { wranglerWorkers } from "./workers.js"
+import { askAuthoritative, authoritativeNameservers, setNegativeTtl } from "./zone-soa.js"
 
 type Environment = Readonly<Record<string, string | undefined>>
 
 export const USAGE =
-  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown"
+  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|zone-negative-ttl --seconds <n>"
 
 const directory = join(import.meta.dirname, "..")
 
@@ -61,6 +62,23 @@ export const runOps = async (
       return 0
     case "rehearsal-setup":
       await rehearsalSetup(context.infra(), context.resolvesHost)
+      return 0
+    case "zone-negative-ttl":
+      await setNegativeTtl(
+        {
+          api: cloudflareApi({
+            token: context.token(),
+            ...(environment.CLOUDFLARE_API_BASE ? { apiBase: environment.CLOUDFLARE_API_BASE } : {})
+          }),
+          zone: context.target.zone,
+          nameservers: () => authoritativeNameservers(context.target.zone),
+          ask: askAuthoritative,
+          log: (line) => console.log(line),
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          now: () => Date.now()
+        },
+        Number(option("seconds"))
+      )
       return 0
     case "rehearsal-teardown":
       await rehearsalTeardown(context.infra(), context.token())
