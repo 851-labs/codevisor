@@ -18,10 +18,13 @@ describe("realtime paths", () => {
     expect(unclaimed).toEqual([])
   })
 
-  it("takes all of cloud.codevisor.dev as the custom domain it already has, and forwards the rest to Fly", () => {
+  it("takes all of cloud.codevisor.dev and realtime.codevisor.dev as custom domains, and forwards the rest to Fly", () => {
     const config = DeployedConfig.parse(JSON.parse(wranglerConfig))
 
-    expect(config.routes).toEqual([{ pattern: "cloud.codevisor.dev", custom_domain: true }])
+    expect(config.routes).toEqual([
+      { pattern: "cloud.codevisor.dev", custom_domain: true },
+      { pattern: "realtime.codevisor.dev", custom_domain: true }
+    ])
     expect(config.workers_dev).toBe(false)
     expect(config.vars.FORWARD_UNMATCHED_TO).toBe("https://codevisor-cloud.fly.dev")
     expect(config.triggers.crons).toEqual(["*/15 * * * *"])
