@@ -56,7 +56,7 @@ describe("the realtime ops script as the workflows run it", () => {
     const deployed = cloud.state.versions.get(cloud.state.deployed)!
     expect(deployed.config).toMatchObject({
       name: "codevisor-cloud",
-      routes: [{ pattern: "cloud.codevisor.dev", custom_domain: true }],
+      routes: expect.arrayContaining([{ pattern: "cloud.codevisor.dev", custom_domain: true }]),
       vars: { FORWARD_UNMATCHED_TO: "https://codevisor-cloud.fly.dev" }
     })
     expect(deployed.secrets).toEqual({ FORWARD_SECRET })

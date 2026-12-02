@@ -25,8 +25,15 @@ on:
           - rehearsal-teardown
           - zone-negative-ttl
           - exercise
+          - add-api-host
+          - remove-api-host
+          - detach-hostname
       rollback_to:
         description: "Version id to roll back to (rollback only)"
+        required: false
+        type: string
+      hostname:
+        description: "detach-hostname only: the secondary custom domain to detach (never the main one, never an advertised one)"
         required: false
         type: string
       negative_ttl_seconds:
@@ -106,17 +113,21 @@ jobs:
             REALTIME_SIGNING_KEY="$(bun --conditions=@codevisor/source -e 'import { DEV_REALTIME_SIGNING_KEY } from "@codevisor/cloud-realtime"; process.stdout.write(DEV_REALTIME_SIGNING_KEY)')"
             RELAY_MAP="[]"
             FORWARD_SECRET="$REHEARSAL_FORWARD_SECRET"
+            FLY_API_TOKEN="$REHEARSAL_FLY_API_TOKEN"
           else
             RELAY_MAP="$(node ../relay/relay-map.mjs)"
             FORWARD_SECRET="$PRODUCTION_FORWARD_SECRET"
+            FLY_API_TOKEN="$PRODUCTION_FLY_API_TOKEN"
           fi
-          unset REHEARSAL_FORWARD_SECRET PRODUCTION_FORWARD_SECRET
-          export REALTIME_SIGNING_KEY RELAY_MAP FORWARD_SECRET
+          unset REHEARSAL_FORWARD_SECRET PRODUCTION_FORWARD_SECRET REHEARSAL_FLY_API_TOKEN PRODUCTION_FLY_API_TOKEN
+          export REALTIME_SIGNING_KEY RELAY_MAP FORWARD_SECRET FLY_API_TOKEN
           bun run --silent realtime-ops --target "$TARGET" watch-dns > "$RUNNER_TEMP/dns-watch.log" 2>&1 &
           watcher=$!
           trap 'kill -TERM "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null; echo "--- authoritative DNS during this step"; cat "$RUNNER_TEMP/dns-watch.log"' EXIT
           if [ "$ACTION" = zone-negative-ttl ]; then
             bun run --silent realtime-ops zone-negative-ttl --seconds "$NEGATIVE_TTL_SECONDS"
+          elif [ "$ACTION" = detach-hostname ]; then
+            bun run --silent realtime-ops --target "$TARGET" detach-hostname --host "$DETACH_HOSTNAME"
           elif [ "$ACTION" = rollback ]; then
             bun run --silent realtime-ops --target "$TARGET" rollback --to "$ROLLBACK_TO"
           elif [ "$ACTION" = preflight ]; then
@@ -128,6 +139,7 @@ jobs:
           TARGET: ${{ inputs.target }}
           ACTION: ${{ inputs.action }}
           ROLLBACK_TO: ${{ inputs.rollback_to }}
+          DETACH_HOSTNAME: ${{ inputs.hostname }}
           NEGATIVE_TTL_SECONDS: ${{ inputs.negative_ttl_seconds }}
           OPS_INJECT_FAILURE: ${{ inputs.inject_failure }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -135,6 +147,8 @@ jobs:
           REALTIME_SIGNING_KEY: ${{ inputs.target == 'production' && secrets.REALTIME_SIGNING_KEY || '' }}
           PRODUCTION_FORWARD_SECRET: ${{ secrets.CLOUD_FORWARD_SECRET }}
           REHEARSAL_FORWARD_SECRET: ${{ secrets.REHEARSAL_FORWARD_SECRET }}
+          PRODUCTION_FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          REHEARSAL_FLY_API_TOKEN: ${{ secrets.FLY_REHEARSAL_API_TOKEN }}
           RELAY_AUTHORIZE_TOKEN: ${{ inputs.target == 'production' && secrets.RELAY_AUTHORIZE_TOKEN || '' }}
           LINEAR_WEBHOOK_SECRET: ${{ inputs.target == 'production' && secrets.LINEAR_WEBHOOK_SECRET || '' }}
           SENTRY_WEBHOOK_SECRET: ${{ inputs.target == 'production' && secrets.SENTRY_WEBHOOK_SECRET || '' }}

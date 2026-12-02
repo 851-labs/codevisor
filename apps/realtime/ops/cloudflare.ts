@@ -17,15 +17,23 @@ export const cloudflareEdge = (access: CloudflareAccess, target: Target): Edge =
     return zones[0].id
   })
   return {
-    customDomainService: async () => {
+    customDomainService: async (host = target.host) => {
       const attached = await api.get(
-        `/accounts/${access.accountId}/workers/domains?hostname=${target.host}`,
+        `/accounts/${access.accountId}/workers/domains?hostname=${host}`,
         z.array(WorkerDomain)
       )
-      return attached[0]?.service
+      return attached.find((domain) => domain.hostname === host)?.service
     },
-    hostRecords: async () =>
-      api.get(`/zones/${await zone()}/dns_records?name=${target.host}`, z.array(Record))
+    attachedDomains: async () =>
+      (
+        await api.get(
+          `/accounts/${access.accountId}/workers/domains?service=${target.script}`,
+          z.array(WorkerDomain)
+        )
+      ).filter((domain) => domain.service === target.script),
+    detachDomain: async (id) => api.delete(`/accounts/${access.accountId}/workers/domains/${id}`),
+    hostRecords: async (host = target.host) =>
+      api.get(`/zones/${await zone()}/dns_records?name=${host}`, z.array(Record))
   }
 }
 
@@ -84,8 +92,12 @@ export const cloudflareApi = (access: Omit<CloudflareAccess, "accountId">) => {
   }
   return {
     get: <T>(path: string, schema: z.ZodType<T>) => call("GET", path, schema),
+    post: <T>(path: string, schema: z.ZodType<T>, body: unknown) =>
+      call("POST", path, schema, body),
+    put: <T>(path: string, schema: z.ZodType<T>, body: unknown) => call("PUT", path, schema, body),
     patch: <T>(path: string, schema: z.ZodType<T>, body: unknown) =>
-      call("PATCH", path, schema, body)
+      call("PATCH", path, schema, body),
+    delete: async (path: string) => void (await call("DELETE", path, z.unknown()))
   }
 }
 
@@ -124,6 +136,7 @@ const requiredPermissions: ReadonlyArray<readonly [RegExp, string]> = [
   [/\/dns_records/, "Zone → DNS (read)"],
   [/\/workers\/domains/, "Account → Workers Scripts"],
   [/\/dns_settings/, "Zone → DNS Settings"],
+  [/\/rulesets/, "Zone → Transform Rules"],
   [/^\/zones\?/, "Zone → Zone (read)"]
 ]
 
@@ -134,7 +147,7 @@ const permissionHint = (status: number, path: string): string => {
 }
 
 const Identified = z.object({ id: z.string() })
-const WorkerDomain = z.object({ id: z.string(), service: z.string() })
+const WorkerDomain = z.object({ id: z.string(), service: z.string(), hostname: z.string() })
 
 const Record = z
   .object({

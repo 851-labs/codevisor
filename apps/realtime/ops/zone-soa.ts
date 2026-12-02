@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto"
-import { Resolver } from "node:dns/promises"
 
 import { z } from "zod"
 
 import type { CloudflareApi } from "./cloudflare.js"
-import { askNameserver, NXDOMAIN, RECORD_TYPE, type DnsReply } from "./dns-query.js"
-
-export interface Nameserver {
-  readonly name: string
-  readonly address: string
-}
+import {
+  askNameserver,
+  NXDOMAIN,
+  RECORD_TYPE,
+  type DnsReply,
+  type Nameserver
+} from "./dns-query.js"
 
 export interface NegativeTtlIo {
   readonly api: CloudflareApi
@@ -113,15 +113,6 @@ const nameserverState = async (
     line: `zone SOA minimum ${zoneSoa?.minimum ?? "none"}; missing name ${rcode}, SOA minimum ${authority?.minimum ?? "none"}, SOA TTL ${authority?.ttl ?? "none"}`,
     done: zoneSoa?.minimum === seconds && reply.rcode === NXDOMAIN && authority?.minimum === seconds
   }
-}
-
-export const authoritativeNameservers = async (zone: string): Promise<Nameserver[]> => {
-  const system = new Resolver()
-  const names = await system.resolveNs(zone)
-  const servers = await Promise.all(
-    names.map(async (name) => ({ name, address: (await system.resolve4(name))[0]! }))
-  )
-  return servers.toSorted((first, second) => first.name.localeCompare(second.name))
 }
 
 const withoutSoa = (settings: Settings): Record<string, unknown> =>

@@ -34,6 +34,12 @@ export const REAL_ANSWERS: ReadonlyArray<RealAnswer> = [
     path: /^\/zones\/[^/]+\/dns_records$/,
     status: 200,
     seen: "every cutover preflight"
+  },
+  {
+    method: "GET",
+    path: /^\/zones\/[^/]+\/rulesets\/phases\/[^/]+\/entrypoint$/,
+    status: 200,
+    seen: "cutover preflight --strict"
   }
 ]
 
@@ -125,11 +131,25 @@ const answerCloudflare = (
 const cloudflareResult = (cloud: SimulatedCloud, path: string, search: URLSearchParams) => {
   if (path === "/zones") return [{ id: "zone" }]
   if (path.endsWith("/workers/domains")) {
-    const service = cloud.state.domainService
-    return service === undefined || search.get("hostname") !== cloud.target.host
-      ? []
-      : [{ id: "domain", hostname: cloud.target.host, service }]
+    const attached = [
+      ...(cloud.state.domainService === undefined
+        ? []
+        : [{ id: "domain", hostname: cloud.target.host, service: cloud.state.domainService }]),
+      ...[...cloud.state.otherDomains].map(([hostname, service]) => ({
+        id: `domain-${hostname}`,
+        hostname,
+        service
+      }))
+    ]
+    const hostname = search.get("hostname")
+    const service = search.get("service")
+    return attached.filter(
+      (domain) =>
+        (hostname === null || domain.hostname === hostname) &&
+        (service === null || domain.service === service)
+    )
   }
+  if (path.endsWith("/entrypoint")) return { id: "rs", rules: [] }
   return search.get("name") === cloud.target.host ? cloud.state.records : []
 }
 
@@ -138,7 +158,7 @@ const CommandBody = z.object({ tool: z.string(), args: z.array(z.string()) })
 const DeployedConfig = z.looseObject({
   name: z.string(),
   main: z.string().optional(),
-  routes: z.array(z.object({ pattern: z.string(), custom_domain: z.literal(true) })).length(1)
+  routes: z.array(z.object({ pattern: z.string(), custom_domain: z.literal(true) })).min(1)
 })
 
 const answerCommand = async (
@@ -149,8 +169,9 @@ const answerCommand = async (
 ) => {
   const { tool, args } = CommandBody.parse(JSON.parse(body))
   try {
-    if (tool !== "wrangler") throw new Error(`the simulation doesn't know ${tool}`)
-    const stdout = await wrangler(cloud, deployedFiles, args)
+    let stdout = ""
+    if (tool === "flyctl") stdout = flyctl(cloud, args)
+    else stdout = await wrangler(cloud, deployedFiles, args)
     response.end(JSON.stringify({ code: 0, stdout }))
   } catch (cause) {
     response.end(
@@ -204,6 +225,14 @@ const wrangler = async (
   throw new Error(`the simulation doesn't know wrangler ${args.join(" ")}`)
 }
 
+const flyctl = (cloud: SimulatedCloud, args: string[]): string => {
+  if (args[0] === "certs" && args[1] === "remove" && args[2] === cloud.target.apiHost) {
+    cloud.events.push(`remove certificate ${cloud.target.apiHost}`)
+    return ""
+  }
+  throw new Error(`the simulation doesn't know flyctl ${args.join(" ")}`)
+}
+
 const writeShims = async (directory: string, controlUrl: string) => {
   const shim = (tool: string, skip: number) => `#!/usr/bin/env node
 const response = await fetch(${JSON.stringify(`${controlUrl}/__command`)}, {
@@ -216,6 +245,8 @@ if (result.stderr) process.stderr.write(result.stderr)
 process.exit(result.code)
 `
   await writeFile(join(directory, "bunx"), shim("wrangler", 1))
+  await writeFile(join(directory, "flyctl"), shim("flyctl", 0))
+  await chmod(join(directory, "flyctl"), 0o755)
   await chmod(join(directory, "bunx"), 0o755)
 }
 

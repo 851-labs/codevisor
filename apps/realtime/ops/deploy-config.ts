@@ -6,6 +6,7 @@ import { z } from "zod"
 import { PRODUCTION, type Target } from "./model.js"
 
 const BaseConfig = z.looseObject({
+  routes: z.array(z.object({ pattern: z.string(), custom_domain: z.literal(true) })).min(1),
   compatibility_date: z.string(),
   compatibility_flags: z.array(z.string()),
   migrations: z.array(z.unknown()),
@@ -25,16 +26,30 @@ export const realtimeConfig = (
   onlyFor(target, {
     ...base,
     name: target.script,
-    routes: [{ pattern: target.host, custom_domain: true }],
+    routes: customDomains(base, target).map((pattern) => ({ pattern, custom_domain: true })),
     workers_dev: false,
     vars: {
-      ...base.vars,
+      ...Object.fromEntries(
+        Object.entries(base.vars).map(([name, value]) => [name, onTarget(value, target)])
+      ),
       ...vars,
       FORWARD_UNMATCHED_TO: `https://${target.flyOrigin}`,
-      CLOUD_URL: `https://${target.flyOrigin}`,
-      HOOKS_BASE_URL: `https://${target.host}/hooks`
+      CLOUD_URL: `https://${target.flyOrigin}`
     }
   })
+
+export const customDomains = (base: BaseConfig, target: Target): string[] =>
+  base.routes.map((route) => {
+    const host = target.hostnames[route.pattern]
+    if (host === undefined) throw new Error(`No ${target.host} counterpart for ${route.pattern}`)
+    return host
+  })
+
+const onTarget = (value: string, target: Target): string =>
+  Object.entries(target.hostnames).reduce(
+    (text, [production, mapped]) => text.replaceAll(`//${production}`, `//${mapped}`),
+    value
+  )
 
 export const standInConfig = (
   base: BaseConfig,
@@ -69,7 +84,13 @@ export const standInConfig = (
 const onlyFor = (target: Target, config: Record<string, unknown>): Record<string, unknown> => {
   const text = JSON.stringify(config)
   if (target.host !== PRODUCTION.host) {
-    for (const name of [PRODUCTION.host, `"${PRODUCTION.script}"`, PRODUCTION.flyOrigin]) {
+    const production = [
+      ...Object.keys(PRODUCTION.hostnames),
+      PRODUCTION.apiHost,
+      `"${PRODUCTION.script}"`,
+      PRODUCTION.flyOrigin
+    ]
+    for (const name of production) {
       if (text.includes(name)) {
         throw new Error(`The ${target.host} deploy config mentions production's ${name}; refusing`)
       }

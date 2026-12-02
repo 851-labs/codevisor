@@ -1,7 +1,8 @@
 import { randomInt } from "node:crypto"
 import { createSocket } from "node:dgram"
+import { Resolver } from "node:dns/promises"
 
-export const RECORD_TYPE = { A: 1, SOA: 6 } as const
+export const RECORD_TYPE = { A: 1, SOA: 6, AAAA: 28 } as const
 
 export interface SoaRecord {
   readonly section: "answer" | "authority"
@@ -12,6 +13,12 @@ export interface SoaRecord {
 export interface DnsReply {
   readonly rcode: number
   readonly soa: ReadonlyArray<SoaRecord>
+  readonly addresses: ReadonlyArray<string>
+}
+
+export interface Nameserver {
+  readonly name: string
+  readonly address: string
 }
 
 export const NXDOMAIN = 3
@@ -38,6 +45,7 @@ export const parseReply = (message: Buffer): DnsReply => {
   let offset = 12
   for (let index = 0; index < questions; index += 1) offset = skipName(message, offset) + 4
   const soa: SoaRecord[] = []
+  const addresses: string[] = []
   for (let index = 0; index < answers + authorities; index += 1) {
     offset = skipName(message, offset)
     const type = message.readUInt16BE(offset)
@@ -52,9 +60,19 @@ export const parseReply = (message: Buffer): DnsReply => {
         minimum: message.readUInt32BE(numbers + 16)
       })
     }
+    if (index < answers && type === RECORD_TYPE.A && length === 4) {
+      addresses.push([...message.subarray(data, data + 4)].join("."))
+    }
+    if (index < answers && type === RECORD_TYPE.AAAA && length === 16) {
+      const groups: string[] = []
+      for (let group = 0; group < 8; group += 1) {
+        groups.push(message.readUInt16BE(data + group * 2).toString(16))
+      }
+      addresses.push(groups.join(":"))
+    }
     offset = data + length
   }
-  return { rcode, soa }
+  return { rcode, soa, addresses }
 }
 
 const skipName = (message: Buffer, start: number): number => {
@@ -93,3 +111,41 @@ export const askNameserver = (
     })
     socket.send(dnsQuery(name, type, id), 53, server)
   })
+
+export const authoritativeNameservers = async (zone: string): Promise<Nameserver[]> => {
+  const system = new Resolver()
+  const names = await system.resolveNs(zone)
+  const servers = await Promise.all(
+    names.map(async (name) => ({ name, address: (await system.resolve4(name))[0]! }))
+  )
+  return servers.toSorted((first, second) => first.name.localeCompare(second.name))
+}
+
+export const NOT_ON_EVERY_NAMESERVER = "NOT_ON_EVERY_NAMESERVER"
+
+export const authoritativeLookup = async (
+  host: string,
+  zone: string,
+  ask: (server: string, name: string, type: number) => Promise<DnsReply> = askNameserver
+): Promise<() => Promise<ReadonlyArray<string>>> => {
+  const nameservers = await authoritativeNameservers(zone)
+  return async () => {
+    const replies = await Promise.all(
+      nameservers.map(async (server) => {
+        const [ipv4, ipv6] = await Promise.all([
+          ask(server.address, host, RECORD_TYPE.A),
+          ask(server.address, host, RECORD_TYPE.AAAA)
+        ])
+        return { server, rcode: ipv4.rcode, addresses: [...ipv4.addresses, ...ipv6.addresses] }
+      })
+    )
+    const missing = replies.filter((reply) => reply.addresses.length === 0)
+    if (missing.length > 0) {
+      const which = missing
+        .map((reply) => `${reply.server.name} ${reply.rcode === NXDOMAIN ? "NXDOMAIN" : "empty"}`)
+        .join(", ")
+      throw Object.assign(new Error(`not on every nameserver: ${which}`), { code: which })
+    }
+    return [...new Set(replies.flatMap((reply) => reply.addresses))]
+  }
+}

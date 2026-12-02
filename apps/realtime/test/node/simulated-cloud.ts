@@ -21,6 +21,9 @@ export interface SimulatedCloud {
     propagationProbes: number
     domainService: string | undefined
     records: DnsRecord[]
+    otherDomains: Map<string, string>
+    otherRecords: Map<string, DnsRecord[]>
+    unpublished: Map<string, number>
     flyForwardSecret: string | undefined
     flyHealthy: boolean
     flyFailsOnDeploy: boolean
@@ -46,6 +49,9 @@ export const simulatedCloud = (target: Target = PRODUCTION): SimulatedCloud => {
     propagationProbes: 2,
     domainService: target.script,
     records: [{ id: "managed", type: "AAAA", content: "100::", proxied: true }],
+    otherDomains: new Map(),
+    otherRecords: new Map(),
+    unpublished: new Map(),
     flyForwardSecret: FORWARD_SECRET,
     flyHealthy: true,
     flyFailsOnDeploy: false,
@@ -103,7 +109,21 @@ export const simulatedCloud = (target: Target = PRODUCTION): SimulatedCloud => {
     )
     return { ...forwarded, timing: 12 }
   }
+  const attachDomains = (config: Readonly<Record<string, unknown>>) => {
+    const routes: unknown = config.routes
+    for (const route of Array.isArray(routes) ? routes : []) {
+      const name: unknown = Reflect.get(Object(route), "pattern")
+      if (typeof name !== "string" || name === target.host || state.otherDomains.has(name)) continue
+      state.otherDomains.set(name, target.script)
+      state.otherRecords.set(name, [
+        { id: `managed-${name}`, type: "AAAA", content: "100::", proxied: true }
+      ])
+      state.unpublished.set(name, 2)
+      events.push(`attach ${name}`)
+    }
+  }
   const deploy = (version: Version): string => {
+    attachDomains(version.config)
     const id = crypto.randomUUID()
     state.versions.set(id, version)
     events.push(`deploy ${id}`)
@@ -120,10 +140,32 @@ export const simulatedCloud = (target: Target = PRODUCTION): SimulatedCloud => {
 
   const infra: Infra = {
     target,
+    published: async (name) => {
+      if (!state.otherDomains.has(name) && name !== target.host) return false
+      const remaining = state.unpublished.get(name) ?? 0
+      state.unpublished.set(name, remaining - 1)
+      return remaining <= 0
+    },
     fault: undefined,
     edge: {
-      customDomainService: async () => state.domainService,
-      hostRecords: async () => [...state.records]
+      customDomainService: async (name = target.host) =>
+        name === target.host ? state.domainService : state.otherDomains.get(name),
+      attachedDomains: async () => [
+        ...(state.domainService === target.script
+          ? [{ id: "primary", hostname: target.host }]
+          : []),
+        ...[...state.otherDomains]
+          .filter(([, service]) => service === target.script)
+          .map(([hostname]) => ({ id: `domain-${hostname}`, hostname }))
+      ],
+      detachDomain: async (id) => {
+        const hostname = id.replace(/^domain-/, "")
+        state.otherDomains.delete(hostname)
+        state.otherRecords.delete(hostname)
+        events.push(`detach ${hostname}`)
+      },
+      hostRecords: async (name = target.host) =>
+        name === target.host ? [...state.records] : [...(state.otherRecords.get(name) ?? [])]
     },
     workers: {
       active: async () => [state.deployed],
