@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto"
 import { BlockList, isIPv6 } from "node:net"
 
-import { EDGE_TRUSTED_HEADER } from "../edge-trust.js"
+import { EDGE_TRUSTED_HEADER, EDGE_VIA_HEADER } from "../edge-trust.js"
 
 export type TrustedProxy = "cloudflare" | "none"
 
@@ -13,9 +13,19 @@ export interface PeerAddresses {
 export interface EdgeTrust {
   readonly proxy: TrustedProxy
   readonly edgeSecret: string | undefined
+  readonly forwardSecret: string | undefined
 }
 
 export const EDGE_SECRET_HEADER = "x-codevisor-edge"
+export const FORWARD_SECRET_HEADER = "x-codevisor-forward"
+
+export const FORWARDED_CLIENT_HEADERS = {
+  "x-codevisor-client-ip": "cf-connecting-ip",
+  "x-codevisor-client-country": "cf-ipcountry",
+  "x-codevisor-client-continent": "cf-ipcontinent",
+  "x-codevisor-client-latitude": "cf-iplatitude",
+  "x-codevisor-client-longitude": "cf-iplongitude"
+} as const
 
 export const withTrustedEdgeHeaders = (
   request: Request,
@@ -23,17 +33,38 @@ export const withTrustedEdgeHeaders = (
   peer: PeerAddresses
 ): Request => {
   const connecting = connectingAddress(request, peer)
-  const fromEdge = cameThroughEdge(request, trust, connecting)
+  const viaWorker = forwardedByOurWorker(request, trust)
+  const fromEdge = !viaWorker && cameThroughEdge(request, trust, connecting)
   const headers = new Headers(request.headers)
-  headers.delete(EDGE_SECRET_HEADER)
-  headers.delete(EDGE_TRUSTED_HEADER)
-  if (fromEdge) headers.set(EDGE_TRUSTED_HEADER, "1")
-  if (!fromEdge) {
+  for (const name of [
+    EDGE_SECRET_HEADER,
+    FORWARD_SECRET_HEADER,
+    EDGE_TRUSTED_HEADER,
+    EDGE_VIA_HEADER
+  ])
+    headers.delete(name)
+  if (viaWorker) {
+    for (const name of edgeHeaders) headers.delete(name)
+    for (const [forwarded, cloudflare] of Object.entries(FORWARDED_CLIENT_HEADERS)) {
+      const value = request.headers.get(forwarded)
+      if (value !== null) headers.set(cloudflare, value)
+    }
+  }
+  for (const name of Object.keys(FORWARDED_CLIENT_HEADERS)) headers.delete(name)
+  if (viaWorker || fromEdge) {
+    headers.set(EDGE_TRUSTED_HEADER, "1")
+    headers.set(EDGE_VIA_HEADER, viaWorker ? "worker" : "edge")
+  } else {
     for (const name of edgeHeaders) headers.delete(name)
     if (connecting !== undefined) headers.set("cf-connecting-ip", connecting)
   }
   return new Request(request, { headers })
 }
+
+const forwardedByOurWorker = (request: Request, trust: EdgeTrust): boolean =>
+  trust.forwardSecret !== undefined &&
+  request.headers.has("x-codevisor-client-ip") &&
+  sameSecret(request.headers.get(FORWARD_SECRET_HEADER), trust.forwardSecret)
 
 export const isCloudflare = (address: string): boolean =>
   cloudflareRanges.check(address, isIPv6(address) ? "ipv6" : "ipv4")

@@ -13,9 +13,9 @@ sockets: cloud signs connect tickets and internal tokens
 (`@codevisor/cloud-realtime`), and calls realtime's internal API whenever a
 device needs to hear about something.
 
-Cloud runs on Node (`src/server.ts`) on Fly, behind `cloud.codevisor.dev`
-through Cloudflare's proxy. The realtime Worker takes realtime's paths on the
-same hostname ([cutover runbook](../realtime/CUTOVER.md)). The tests run the
+Cloud runs on Node (`src/server.ts`) on Fly. On `cloud.codevisor.dev` the
+realtime Worker serves realtime's paths and forwards the rest to Fly, with the
+client's address ([go-live runbook](../realtime/GO-LIVE.md)). The tests run the
 same `src/app.ts` and the real realtime Worker together in workerd
 (`test/harness/`), plus Node tests for the server itself (`test/node/`).
 
@@ -105,7 +105,7 @@ takes a Postgres advisory lock, so only one machine runs it at a time.
 
 `fly.toml` deploys it as `codevisor-cloud` in `iad`, next to PlanetScale:
 2 machines with 4 connections each. PlanetScale allows 25 connections and
-Hyperdrive holds up to 15 until the cutover removes it.
+Hyperdrive holds up to 15 until it's deleted after go-live.
 `deploy-cloud.yml` deploys it once the Fly app holds its secrets; Fly is
 where they live, not Actions.
 

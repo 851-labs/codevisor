@@ -1,3 +1,3 @@
-import { runCutover } from "./cli.js"
+import { runOps } from "./cli.js"
 
-process.exitCode = await runCutover(process.argv.slice(2), process.env)
+process.exitCode = await runOps(process.argv.slice(2), process.env)

@@ -11,7 +11,7 @@ APPLE_NATIVE_CLIENT_ID = "com.dylanplayer.codevisor.ios"
 REALTIME_URL = "https://cloud.codevisor.dev"
 TRUSTED_PROXY = "cloudflare"
 DATABASE_POOL_MAX = "4"
-SCHEDULED_WORK = "off"
+SCHEDULED_WORK = "on"
 
 [http_service]
 internal_port = 8080

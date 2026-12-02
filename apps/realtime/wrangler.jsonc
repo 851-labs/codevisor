@@ -4,15 +4,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-07-13",
   "compatibility_flags": ["nodejs_compat"],
-  "routes": [
-    { "pattern": "cloud.codevisor.dev/connect*", "zone_name": "codevisor.dev" },
-    { "pattern": "cloud.codevisor.dev/i/*", "zone_name": "codevisor.dev" },
-    { "pattern": "cloud.codevisor.dev/hooks/*", "zone_name": "codevisor.dev" },
-    { "pattern": "cloud.codevisor.dev/push/*", "zone_name": "codevisor.dev" },
-    { "pattern": "cloud.codevisor.dev/api/relay/authorize*", "zone_name": "codevisor.dev" },
-    { "pattern": "cloud.codevisor.dev/internal/*", "zone_name": "codevisor.dev" }
-  ],
-  "triggers": { "crons": [] },
+  "routes": [{ "pattern": "cloud.codevisor.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "triggers": { "crons": ["*/15 * * * *"] },
   "observability": {
     "enabled": true
   },
@@ -30,6 +24,7 @@
   ],
   "vars": {
     "HOOKS_BASE_URL": "https://cloud.codevisor.dev/hooks",
-    "CLOUD_URL": "https://codevisor-cloud.fly.dev"
+    "CLOUD_URL": "https://codevisor-cloud.fly.dev",
+    "FORWARD_UNMATCHED_TO": "https://codevisor-cloud.fly.dev"
   }
 }
