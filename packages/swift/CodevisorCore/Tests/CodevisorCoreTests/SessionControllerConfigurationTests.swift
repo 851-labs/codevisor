@@ -244,22 +244,25 @@ struct SessionControllerConfigurationTests {
     #expect(snapshot.projectId == remoteProject.id)
   }
 
-  @Test("A project placeholder cannot send or materialize a chat")
-  func placeholderCannotSend() async {
+  @Test(
+    "A No project send with no server to make its folder still opens the chat, with the message Not Delivered",
+    .timeLimit(.minutes(1)))
+  func noProjectSendWithoutAServerIsNotDelivered() async throws {
     let controller = SessionController(
       project: .runTargetPlaceholder(serverId: "fresh-vnc"),
       configCache: ConfigOptionCache(store: InMemoryStore())
     )
-    controller.composerText = "keep this draft while I choose a project"
+    controller.composerText = "keep this message"
     var didMaterialize = false
     controller.onFirstSend = { _ in didMaterialize = true }
 
-    #expect(!controller.canSend)
     await controller.send()
+    let message = try #require(controller.transcriptProjectionInput.pendingUserMessage)
+    await awaitObserved { controller.transcriptProjectionInput.deliveries[message.id]?.isFailed == true }
 
-    #expect(!didMaterialize)
-    #expect(controller.composerText == "keep this draft while I choose a project")
-    #expect(!controller.hasSentFirst)
+    #expect(didMaterialize)
+    #expect(message.text == "keep this message")
+    #expect(controller.project.awaitsScratchFolder)
   }
 
   @Test("First send materializes with the submitted text after clearing the composer")

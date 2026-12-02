@@ -39,7 +39,7 @@ extension SessionController {
   private var codevisorSkillsScope: ConfigOptionCache.CodevisorSkillsScope {
     ConfigOptionCache.CodevisorSkillsScope(
       serverId: project.serverId,
-      projectId: project.isRunTargetPlaceholder ? nil : project.id,
+      projectId: project.lacksFolder ? nil : project.id,
       sessionId: serverSession?.id
     )
   }

@@ -145,6 +145,7 @@ public struct TranscriptRowContentView: View {
     case let .delivery(id, delivery):
       TranscriptDeliveryRow(
         delivery: delivery,
+        sendingSince: controller.sendAttemptStartedAt(id),
         retry: { Task { await controller.retryUnsentMessage(id: id) } },
         delete: {
           if delivery == .awaitingStep {

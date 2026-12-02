@@ -1,4 +1,5 @@
 import ACPKit
+import CodevisorTestSupport
 import Foundation
 import Testing
 
@@ -8,19 +9,16 @@ import Testing
 @Suite("Composer server availability")
 struct ComposerServerAvailabilityTests {
   @Test(
-    "An unavailable target keeps its draft and rejects prompt and goal submission",
-    arguments: [ServerAvailability.waiting(.connecting), .failed("Offline"), .waiting(.restarting)])
-  func unavailableTargetPreservesDraft(availability: ServerAvailability) async {
+    "A goal for a machine that can't take it keeps its draft and isn't submitted",
+    arguments: Obstacle.allCases)
+  func blockedGoalKeepsItsDraft(obstacle: Obstacle) async {
     let fixture = Fixture()
     let controller = fixture.controller
-    fixture.machines.connection(for: "macbook").availability = availability
-    fixture.machines.markReady(for: "studio")
+    fixture.block(with: obstacle)
     controller.composerText = "Continue my work"
     var accepted = false
     controller.onFirstSend = { _ in accepted = true }
 
-    #expect(!controller.canSend)
-    await controller.send()
     controller.isGoalComposerArmed = true
     await controller.submitGoalFromComposer()
 
@@ -28,35 +26,40 @@ struct ComposerServerAvailabilityTests {
     #expect(controller.composerText == "Continue my work")
     #expect(controller.isGoalComposerArmed)
     #expect(!controller.hasAcceptedFirstSend)
-    #expect(controller.pendingUserMessage == nil)
   }
 
-  @Test("A server paused for an update keeps the draft and rejects prompts and goals until it resumes")
-  func pausedForUpdateKeepsDraft() async {
-    let fixture = Fixture()
+  @Test(
+    "A No project message for a machine that can't take it opens its chat at once and is Not Delivered after 30 seconds",
+    .timeLimit(.minutes(1)), arguments: Obstacle.allCases)
+  func blockedMessageOpensItsChat(obstacle: Obstacle) async throws {
+    let clock = TestClock()
+    let fixture = Fixture(sendClock: clock)
     let controller = fixture.controller
-    fixture.machines.markReady(for: "macbook")
-    fixture.machines.connection(for: "macbook").restartDrain = ServerRestartDrainState(
-      state: "drained", remaining: 0, pausedSessionIds: [])
+    fixture.block(with: obstacle)
     controller.composerText = "Continue my work"
     var accepted = false
     controller.onFirstSend = { _ in accepted = true }
 
-    #expect(controller.isPausedForUpdate)
-    #expect(!controller.canSend)
+    try #require(controller.canSend)
     await controller.send()
-    controller.isGoalComposerArmed = true
-    await controller.submitGoalFromComposer()
-    #expect(!accepted)
-    #expect(controller.composerText == "Continue my work")
-    #expect(controller.isGoalComposerArmed)
+    await awaitObserved { controller.hasAcceptedFirstSend }
+    let message = try #require(controller.pendingUserMessage)
 
-    fixture.machines.connection(for: "macbook").restartDrain = ServerRestartDrainState(
-      state: "idle", remaining: 0, pausedSessionIds: [])
-    #expect(controller.canSend)
+    #expect(accepted)
+    #expect(message.text == "Continue my work")
+    #expect(controller.composerText.isEmpty)
+    #expect(controller.project.awaitsScratchFolder)
+
+    await clock.waitForSleep(UnreachableSend.limit)
+    clock.advance(by: UnreachableSend.limit)
+    await awaitObserved {
+      controller.transcriptProjectionInput.deliveries[message.id] == .failed(reason: UnreachableSend.reason)
+    }
+    #expect(controller.hasTranscriptToShow)
+    fixture.unblock()
   }
 
-  @Test("Switching to a ready machine enables the same draft while the old machine stays offline")
+  @Test("Switching to a ready machine readies the same draft while the old machine stays offline")
   func switchToReadyMachine() async {
     let fixture = Fixture()
     fixture.machines.markFailed(for: "macbook", message: "Offline")
@@ -68,15 +71,15 @@ struct ComposerServerAvailabilityTests {
       serverClient: fixture.client
     )
 
-    #expect(fixture.controller.canSend)
+    #expect(fixture.controller.isServerReady)
     #expect(fixture.controller.composerText == "Use the Studio")
     #expect(fixture.controller.project.serverId == "studio")
     fixture.machines.beginWaiting(for: "macbook", reason: .connecting)
-    #expect(fixture.controller.canSend)
+    #expect(fixture.controller.isServerReady)
     fixture.machines.beginWaiting(for: "studio", reason: .connecting)
-    #expect(!fixture.controller.canSend)
+    #expect(!fixture.controller.isServerReady)
     fixture.machines.markReady(for: "studio")
-    #expect(fixture.controller.canSend)
+    #expect(fixture.controller.isServerReady)
   }
 
   @Test("A cached target is unavailable until its connection has been prepared")
@@ -84,7 +87,7 @@ struct ComposerServerAvailabilityTests {
     let fixture = Fixture()
     fixture.controller.composerText = "Wait for discovery"
     #expect(fixture.controller.selectedHarness != nil)
-    #expect(!fixture.controller.canSend)
+    #expect(!fixture.controller.isServerReady)
     #expect(fixture.controller.serverAvailability == .waiting(.connecting))
   }
 
@@ -132,7 +135,7 @@ struct ComposerServerAvailabilityTests {
     await controller.retarget(
       to: .runTargetPlaceholder(serverId: "studio"), serverClient: fixture.client
     )
-    #expect(controller.canSend)
+    #expect(controller.isServerReady)
     #expect(controller.selectedHarnessId == "codex")
     await gate.release()
     await preparation.value
@@ -140,7 +143,7 @@ struct ComposerServerAvailabilityTests {
     #expect(controller.project.serverId == "studio")
     #expect(controller.selectedHarnessId == "codex")
     #expect(controller.composerText == "Keep this draft")
-    #expect(controller.canSend)
+    #expect(controller.isServerReady)
   }
 
   @Test("An offline draft can prepare when its own machine recovers")
@@ -154,14 +157,13 @@ struct ComposerServerAvailabilityTests {
       return ServerCapabilities(harnesses: [])
     }
     await fixture.controller.prepare()
-    #expect(!fixture.controller.canSend)
+    #expect(fixture.controller.selectedHarnessId == nil)
 
     let capability = Self.capability()
     fixture.client.capabilitiesHandler = { _ in ServerCapabilities(harnesses: [capability]) }
     fixture.machines.markReady(for: "macbook")
     await fixture.controller.prepare()
 
-    #expect(fixture.controller.canSend)
     #expect(fixture.controller.selectedHarnessId == "codex")
     #expect(fixture.controller.composerText == "Resume when connected")
   }
@@ -177,13 +179,37 @@ struct ComposerServerAvailabilityTests {
     )
   }
 
+  enum Obstacle: CaseIterable, Sendable {
+    case connecting
+    case offline
+    case restarting
+    case pausedForUpdate
+  }
+
   @MainActor
   private struct Fixture {
     let client: SyncFakeServerClient
     let machines: MachineController
     let controller: SessionController
 
-    init() {
+    func block(with obstacle: Obstacle) {
+      switch obstacle {
+      case .connecting: machines.connection(for: "macbook").availability = .waiting(.connecting)
+      case .offline: machines.connection(for: "macbook").availability = .failed("Offline")
+      case .restarting: machines.connection(for: "macbook").availability = .waiting(.restarting)
+      case .pausedForUpdate:
+        machines.markReady(for: "macbook")
+        machines.connection(for: "macbook").restartDrain = ServerRestartDrainState(
+          state: "drained", remaining: 0, pausedSessionIds: [])
+      }
+    }
+
+    func unblock() {
+      machines.connection(for: "macbook").restartDrain = nil
+      machines.markReady(for: "macbook")
+    }
+
+    init(sendClock: any Clock<Duration> = ContinuousClock()) {
       client = SyncFakeServerClient(projects: [], sessions: [])
       let capability = ComposerServerAvailabilityTests.capability()
       client.capabilitiesHandler = { _ in ServerCapabilities(harnesses: [capability]) }
@@ -197,7 +223,8 @@ struct ComposerServerAvailabilityTests {
         project: .runTargetPlaceholder(serverId: "macbook"),
         configCache: ConfigOptionCache(store: InMemoryStore()),
         serverClient: client,
-        machines: machines
+        machines: machines,
+        sendClock: sendClock
       )
       controller.harnesses = [capability.harness]
       controller.selectedHarnessId = capability.harness.id

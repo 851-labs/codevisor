@@ -77,6 +77,7 @@ public final class ProjectListModel {
       worktreeName: worktreeName,
       cwd: cwd
     )
+    if project.awaitsScratchFolder { enqueue(.expectProject(project), serverId: project.serverId) }
     enqueue(
       syncToServer ? .upsertSession(session, workspaceId: nil) : .expectSession(session), serverId: session.serverId)
     return session

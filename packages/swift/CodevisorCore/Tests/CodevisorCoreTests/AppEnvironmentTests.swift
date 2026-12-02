@@ -190,6 +190,24 @@ struct AppEnvironmentTests {
       })
   }
 
+  @Test("A No project chat lists its project before the machine has made the folder, and adopts the folder once made")
+  func noProjectChatListsItsExpectedProject() {
+    let environment = AppEnvironment.preview(seedProjects: [], seedSessions: [])
+    let expected = Project.scratchAwaitingFolder(serverId: "local")
+    let session = environment.projectList.newSession(in: expected, title: "Fix the build", syncToServer: false)
+    func listed() -> Project? { environment.projectList.projects.first { $0.id == expected.id } }
+
+    #expect(listed()?.awaitsScratchFolder == true)
+    #expect(expected.initialWorkspaceName(startedBy: session) == "Fix the build")
+
+    var made = Project.fromFolder(URL(fileURLWithPath: "/tmp/workspaces/burrito"), id: expected.id)
+    made.isScratch = true
+    environment.projectList.registerServerProject(made)
+
+    #expect(listed()?.folderURL.path == "/tmp/workspaces/burrito")
+    #expect(made.initialWorkspaceName(startedBy: session) == "burrito")
+  }
+
   @Test("Archiving a chat whose setup never reached the machine keeps it gone")
   func archivingUnstartedChatStaysArchived() {
     let project = Project.fromFolder(URL(fileURLWithPath: "/tmp/unstarted-chat"))

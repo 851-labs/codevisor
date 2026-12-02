@@ -6,17 +6,20 @@ public struct TranscriptDeliveryRow: View {
   static let awaitingStepSymbol = "hourglass.circle.fill"
 
   let delivery: TranscriptDelivery
+  let sendingSince: Date?
   let retry: () -> Void
   let delete: () -> Void
   let sendNow: () -> Void
 
   public init(
     delivery: TranscriptDelivery,
+    sendingSince: Date?,
     retry: @escaping () -> Void,
     delete: @escaping () -> Void,
     sendNow: @escaping () -> Void
   ) {
     self.delivery = delivery
+    self.sendingSince = sendingSince
     self.retry = retry
     self.delete = delete
     self.sendNow = sendNow
@@ -29,7 +32,7 @@ public struct TranscriptDeliveryRow: View {
         notDeliveredLabel.hidden()
         switch delivery {
         case .sending:
-          TranscriptSendProgressBar()
+          TranscriptSendProgressBar(sendingSince: sendingSince)
         case .failed:
           TranscriptDeliveryMenu {
             Button("Try Again", systemImage: "arrow.clockwise", action: retry)

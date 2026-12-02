@@ -14,9 +14,7 @@ struct ComposerSendAvailability {
   var help: String {
     if isAppUpdateInProgress { return "Updating… you can send once the update finishes." }
     if let sandboxHelp { return sandboxHelp }
-    guard controller.isGoalComposerArmed else {
-      return controller.canSend || !hasDraft ? "Send (↩)" : "Connecting… you can send once the machine is ready."
-    }
+    guard controller.isGoalComposerArmed else { return "Send (↩)" }
     if controller.isPausedForUpdate { return "\(controller.updatingName) is updating" }
     if hasSubmittableContent && controller.isConnectingToHarness { return "Connecting to harness…" }
     if controller.isConnecting { return "Connecting… you can send once the agent is ready." }

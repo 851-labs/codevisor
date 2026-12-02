@@ -99,6 +99,32 @@ struct SessionControllerFirstSendTests {
     fixture.controller.model?.shutdown()
   }
 
+  @Test("A send keeps one start time from the moment it is sent until the machine takes it")
+  func sendKeepsItsStartThroughHandOff() async throws {
+    let fixture = try Fixture()
+    let (sessionGate, releaseSession) = AsyncStream.makeStream(of: Void.self)
+    let (promptGate, releasePrompt) = AsyncStream.makeStream(of: Void.self)
+    fixture.client.openSessionGate = sessionGate
+    fixture.client.holdPrompts(until: promptGate)
+    defer {
+      releaseSession.finish()
+      releasePrompt.finish()
+    }
+
+    let send = Task { await fixture.controller.send() }
+    await fixture.client.openSessionRequests.wait()
+    let message = try #require(fixture.controller.pendingUserMessage)
+    let whileConnecting = try #require(fixture.controller.sendAttemptStartedAt(message.id))
+
+    releaseSession.finish()
+    await fixture.client.promptRequests.wait()
+
+    #expect(fixture.controller.sendAttemptStartedAt(message.id) == whileConnecting)
+    releasePrompt.finish()
+    await send.value
+    fixture.controller.model?.shutdown()
+  }
+
   @Test("A send the server refuses stays in the chat as Not Delivered with its attachments")
   func failedSubmissionRemainsInChat() async throws {
     let fixture = try Fixture()
@@ -202,6 +228,59 @@ struct SessionControllerFirstSendTests {
     await fixture.controller.retryUnsentMessage(id: message.id)
     await fixture.client.promptRequests.wait()
 
+    #expect(fixture.client.promptedMessageIds == [message.id.uuidString.lowercased()])
+    #expect(fixture.promotions == 1)
+    fixture.controller.model?.shutdown()
+  }
+
+  @Test("A No project send opens its chat before the machine has made the folder, then makes that folder for it")
+  func noProjectSendOpensBeforeItsFolderExists() async throws {
+    let fixture = try Fixture(project: .runTargetPlaceholder(serverId: "local"))
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    fixture.client.setupRequests.scratchProjectGate = gate
+    defer { release.finish() }
+
+    await fixture.controller.send()
+    await fixture.client.setupRequests.scratchProjectStarts.wait()
+    let opened = fixture.controller.project
+
+    #expect(fixture.promotions == 1)
+    #expect(opened.awaitsScratchFolder)
+    #expect(fixture.controller.awaitsOwnCheckout)
+    #expect(fixture.controller.pendingUserMessage?.text == "Send this message")
+    #expect(fixture.client.setupRequests.scratchProjectIds == [opened.id])
+
+    release.finish()
+    await fixture.client.promptRequests.wait()
+
+    #expect(fixture.controller.project.id == opened.id)
+    #expect(!fixture.controller.project.awaitsScratchFolder)
+    #expect(fixture.promotions == 1)
+    fixture.controller.model?.shutdown()
+  }
+
+  @Test(
+    "A folder the machine can't make keeps the No project chat with its message Not Delivered, and Try Again makes it",
+    .timeLimit(.minutes(1)))
+  func folderFailureKeepsTheChat() async throws {
+    let fixture = try Fixture(project: .runTargetPlaceholder(serverId: "local"))
+    fixture.client.setupRequests.scratchProjectFailure = .httpStatus(503, "Disk full")
+
+    await fixture.controller.send()
+    let message = try #require(fixture.controller.transcriptProjectionInput.pendingUserMessage)
+    await awaitObserved { fixture.controller.transcriptProjectionInput.deliveries[message.id]?.isFailed == true }
+    let opened = fixture.controller.project
+
+    #expect(fixture.promotions == 1)
+    #expect(!fixture.controller.shouldShowNewChatComposer)
+    #expect(fixture.controller.composerText.isEmpty)
+    #expect(fixture.client.promptedTexts.isEmpty)
+
+    fixture.client.setupRequests.scratchProjectFailure = nil
+    await fixture.controller.retryUnsentMessage(id: message.id)
+    await fixture.client.promptRequests.wait()
+
+    #expect(fixture.client.setupRequests.scratchProjectIds == [opened.id, opened.id])
     #expect(fixture.client.promptedMessageIds == [message.id.uuidString.lowercased()])
     #expect(fixture.promotions == 1)
     fixture.controller.model?.shutdown()
@@ -324,8 +403,10 @@ struct SessionControllerFirstSendTests {
     let controller: SessionController
     var promotions = 0
 
-    init(sendClock: any Clock<Duration> = ContinuousClock()) throws {
-      let project = Project.fromFolder(URL(fileURLWithPath: "/fixture/project"))
+    init(
+      project: Project = .fromFolder(URL(fileURLWithPath: "/fixture/project")),
+      sendClock: any Clock<Duration> = ContinuousClock()
+    ) throws {
       client = FakeSessionServerClient(sessionId: sessionID)
       client.echoOnPrompt = false
       client.openSessionResponse = try JSONDecoder().decode(
@@ -362,7 +443,7 @@ struct SessionControllerFirstSendTests {
         #expect((controller.pendingUserMessage?.text ?? botMessage?.text) == text)
         #expect(controller.userSendAnimationRequest != nil)
         controller.serverSession = ChatSession(
-          id: sessionID, projectId: project.id, serverId: project.serverId,
+          id: sessionID, projectId: controller.project.id, serverId: project.serverId,
           harnessId: "codex", title: text, createdAt: Date(timeIntervalSince1970: 0)
         )
       }

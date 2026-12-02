@@ -116,7 +116,9 @@ final class NavigationOutbox {
   func retireListedProjects(machineId: String, listed: Set<UUID>) -> Bool {
     let before = entries.count
     entries.removeAll { entry in
-      guard entry.machineId == machineId, case .awaiting = entry.state else { return false }
+      guard entry.machineId == machineId else { return false }
+      if entry.intent.expectedProjectId.map(listed.contains) == true { return true }
+      guard case .awaiting = entry.state else { return false }
       return entry.intent.upsertedProjectId.map(listed.contains) == true
     }
     guard entries.count != before else { return false }

@@ -52,6 +52,7 @@ final class SendQueue {
     let attachmentIDs: [UUID]
     let route: Route
     let queuedAt = Date()
+    var attemptStartedAt = Date()
     var stage = Stage.preparing
     var showsProgress = false
     var attempt = 0
@@ -105,6 +106,10 @@ final class SendQueue {
     index(of: id).map { entries[$0].route }
   }
 
+  func attemptStartedAt(of id: UUID) -> Date? {
+    index(of: id).map { entries[$0].attemptStartedAt }
+  }
+
   func retry(_ id: UUID) {
     guard holdsFailure(id), let index = index(of: id) else { return }
 
@@ -112,6 +117,7 @@ final class SendQueue {
     entries[index].stage = .preparing
     entries[index].showsProgress = false
     entries[index].attempt += 1
+    entries[index].attemptStartedAt = Date()
     giveUp(on: id, attempt: entries[index].attempt)
     startWorker()
   }

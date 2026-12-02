@@ -69,6 +69,7 @@ extension SessionController {
     }
     guard model == nil || model === cachedTranscriptModel, !isConnecting, let serverSession else { return }
     guard !wantsNewWorktree || sessionCwdOverride != nil, sandboxTarget == nil else { return }
+    guard !project.awaitsScratchFolder else { return }
     let persistedHarnessId = serverSession.harnessId
     let harnessId = persistedHarnessId.isEmpty ? selectedHarness?.id : persistedHarnessId
     guard let harnessId, !harnessId.isEmpty else { return }

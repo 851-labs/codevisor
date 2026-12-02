@@ -3,7 +3,6 @@ import Foundation
 
 enum SessionPreparation {
   case ready(SessionModel)
-  case notStarted(String)
   case returnsToNewChat(String)
   case failed(String, returnsToNewChat: Bool)
 }
@@ -46,9 +45,7 @@ extension SessionController {
   }
 
   public var acceptsSends: Bool {
-    if let sandboxTargetAvailability, sandboxTargetAvailability != .available { return false }
-    guard !hasSentFirst, project.isRunTargetPlaceholder else { return true }
-    return isServerReady && !isPausedForUpdate && selectedHarness != nil
+    sandboxTargetAvailability.map { $0 == .available } ?? true
   }
 
   var hasPendingSends: Bool {
@@ -57,6 +54,14 @@ extension SessionController {
 
   public var hasUnsentMessages: Bool {
     !sends.unsent.isEmpty || model?.outgoingMessages.isEmpty == false
+  }
+
+  public var hasTranscriptToShow: Bool {
+    model != nil || hasUnsentMessages
+  }
+
+  public func sendAttemptStartedAt(_ id: UUID) -> Date? {
+    sends.attemptStartedAt(of: id) ?? model?.sendAttemptStartedAt(id)
   }
 
   public var unsentQueuedMessages: [UnsentQueuedMessage] {
@@ -120,11 +125,6 @@ extension SessionController {
     case let .ready(model):
       guard !requiresModelSelection else { return .failed(modelSelectionFailure) }
       return .ready(model)
-    case let .notStarted(reason):
-      returnToDraft(message)
-      isSubmitting = false
-      status = .failed(reason)
-      return .withdrawn
     case let .returnsToNewChat(reason):
       returnToNewChat(reason)
       return .withdrawn
@@ -162,11 +162,6 @@ extension SessionController {
       guard let preview = attachment.sentPreviewData else { continue }
       sentAttachmentPreviews.remember(preview, for: attachment.sentFileID)
     }
-  }
-
-  private func returnToDraft(_ message: UserMessage) {
-    restoreComposerPrompt(message.text)
-    cancelUserSendAnimation(for: message.id)
   }
 
   private func returnToNewChat(_ reason: String) {
