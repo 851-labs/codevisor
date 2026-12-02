@@ -77,12 +77,12 @@ jobs:
             -e 's#https://cloud.codevisor.dev#https://realtime-rehearsal.codevisor.dev#g' \
             -e 's/^min_machines_running = .*/min_machines_running = 1/' \
             -e 's/^SCHEDULED_WORK = .*/SCHEDULED_WORK = "off"/' \
-            apps/cloud/fly.toml > "$RUNNER_TEMP/fly.rehearsal.toml"
-          if grep -q 'codevisor-cloud"\|cloud.codevisor.dev' "$RUNNER_TEMP/fly.rehearsal.toml"; then
+            apps/cloud/fly.toml > apps/cloud/fly.rehearsal.toml
+          if grep -q 'codevisor-cloud"\|cloud.codevisor.dev' apps/cloud/fly.rehearsal.toml; then
             echo "::error::the rehearsal Fly config still names production"
             exit 1
           fi
-          flyctl deploy . --app codevisor-realtime-rehearsal --config "$RUNNER_TEMP/fly.rehearsal.toml" \
+          flyctl deploy . --app codevisor-realtime-rehearsal --config apps/cloud/fly.rehearsal.toml \
             --dockerfile apps/cloud/Dockerfile --remote-only --ha=false --env "RELAY_MAP=[]"
           curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
             https://codevisor-realtime-rehearsal.fly.dev/health

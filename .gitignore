@@ -35,3 +35,4 @@ apps/cloud/src/generated/
 /docs/
 
 apps/realtime/wrangler.deploy.*.json
+apps/cloud/fly.rehearsal.toml
