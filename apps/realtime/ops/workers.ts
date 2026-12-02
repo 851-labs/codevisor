@@ -69,8 +69,10 @@ export const taggedVersions = (versions: unknown, tag: string): string[] =>
     .toSorted((first, second) => String(created(first)).localeCompare(String(created(second))))
     .map((version) => String(Reflect.get(Object(version), "id")))
 
-export const versionMessage = (version: unknown): string =>
-  String(annotation(version, "workers/message") ?? "")
+export const versionMessage = (version: unknown): string => {
+  const message = annotation(version, "workers/message")
+  return typeof message === "string" ? message : ""
+}
 
 const annotation = (version: unknown, name: string): unknown =>
   Reflect.get(Object(Reflect.get(Object(version), "annotations")), name)

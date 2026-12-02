@@ -21,10 +21,9 @@ export const preflight = async (infra: Infra, strict: boolean): Promise<Prefligh
     infra.log(`${problem === undefined ? "ok" : "PROBLEM"}: ${what}`)
     if (problem !== undefined) problems.push(problem)
   }
-  await check("Cloudflare token works", async () => void (await infra.edge.verify()))
-  await check(
-    "Cloudflare token can change DNS, routes and Worker domains",
-    async () => void (await infra.edge.checkWrites())
+  await check("Cloudflare token works", () => passes(infra.edge.verify))
+  await check("Cloudflare token can change DNS, routes and Worker domains", () =>
+    passes(infra.edge.checkWrites)
   )
   await check("zone SSL mode is Full or Full (strict)", async () =>
     sslProblem(await infra.edge.sslMode())
@@ -115,6 +114,11 @@ export const rollback = async (
     check: async () => servedByCombinedWorker(await infra.probe.host("/health"))
   })
   infra.log("rolled back to the combined Worker")
+}
+
+const passes = async (run: () => Promise<void>): Promise<undefined> => {
+  await run()
+  return undefined
 }
 
 const isFlyOrigin = (records: ReadonlyArray<{ type: string; content: string; proxied: boolean }>) =>

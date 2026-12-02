@@ -11,13 +11,13 @@ interface Call {
 const fakeCloudflare = (answers: Record<string, unknown>) => {
   const calls: Call[] = []
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input))
+    const url = new URL(urlOf(input))
     const path = `${url.pathname.replace("/client/v4", "")}${url.search}`
     const method = init?.method ?? "GET"
     calls.push({
       method,
       path,
-      body: init?.body === undefined ? undefined : JSON.parse(String(init.body))
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined
     })
     const key = `${method} ${path}`
     if (key in answers && answers[key] === 404) {
@@ -27,6 +27,12 @@ const fakeCloudflare = (answers: Record<string, unknown>) => {
   }
   const edge = cloudflareEdge({ token: "token", accountId: "acct", fetch })
   return { edge, calls: () => calls.filter((call) => !call.path.startsWith("/zones?name=")) }
+}
+
+const urlOf = (input: RequestInfo | URL): string => {
+  if (input instanceof URL) return input.href
+  if (input instanceof Request) return input.url
+  return input
 }
 
 const zone = { "GET /zones?name=codevisor.dev": [{ id: "zone" }] }
