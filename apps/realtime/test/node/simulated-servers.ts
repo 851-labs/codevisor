@@ -1,42 +1,68 @@
-import { spawnSync } from "node:child_process"
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
-import { createServer as createHttpsServer } from "node:https"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { z } from "zod"
 
-import { CUTOVER } from "../../ops/model.js"
-import type { Simulation } from "./simulated-infra.js"
+import type { ProbeResult } from "../../ops/model.js"
+import type { SimulatedCloud } from "./simulated-cloud.js"
 
 export interface SimulatedServers {
   readonly environment: Record<string, string>
+  readonly deployedFiles: string[]
   readonly stop: () => Promise<void>
 }
 
-export const startSimulatedServers = async (sim: Simulation): Promise<SimulatedServers> => {
-  const directory = await mkdtemp(join(tmpdir(), "cutover-e2e-"))
-  const tls = await certificates(directory)
-  const control = createServer((request, response) => void handle(sim, request, response))
-  const fly = createHttpsServer(
-    tls,
-    (request, response) => void answerProbe(response, sim.infra.probe.flyOrigin(pathOf(request)))
+interface RealAnswer {
+  readonly method: string
+  readonly path: RegExp
+  readonly status: 200 | 204
+  readonly seen: string
+}
+
+export const REAL_ANSWERS: ReadonlyArray<RealAnswer> = [
+  { method: "GET", path: /^\/zones$/, status: 200, seen: "every cutover preflight" },
+  {
+    method: "GET",
+    path: /^\/accounts\/[^/]+\/workers\/domains$/,
+    status: 200,
+    seen: "every cutover preflight"
+  },
+  {
+    method: "GET",
+    path: /^\/zones\/[^/]+\/dns_records$/,
+    status: 200,
+    seen: "every cutover preflight"
+  }
+]
+
+export const startSimulatedServers = async (cloud: SimulatedCloud): Promise<SimulatedServers> => {
+  const directory = await mkdtemp(join(tmpdir(), "realtime-ops-e2e-"))
+  const deployedFiles: string[] = []
+  const control = createServer((request, response) => {
+    void handle(cloud, deployedFiles, request, response).catch((cause: unknown) => {
+      response.writeHead(500)
+      response.end(String(cause))
+    })
+  })
+  const fly = createServer((request, response) =>
+    answer(response, () => cloud.fly(pathOf(request), headersOf(request)))
   )
   const controlUrl = `http://127.0.0.1:${await listen(control)}`
-  const flyUrl = `https://127.0.0.1:${await listen(fly)}`
+  const flyUrl = `http://127.0.0.1:${await listen(fly)}`
   await writeShims(directory, controlUrl)
   return {
     environment: {
       PATH: `${directory}:${process.env.PATH ?? ""}`,
-      NODE_EXTRA_CA_CERTS: join(directory, "ca.pem"),
       CLOUDFLARE_API_TOKEN: "simulated-token",
       CLOUDFLARE_ACCOUNT_ID: "acct",
       CLOUDFLARE_API_BASE: `${controlUrl}/client/v4`,
-      CUTOVER_HOST_ORIGIN: controlUrl,
-      CUTOVER_FLY_ORIGIN: flyUrl,
+      OPS_HOST_ORIGIN: controlUrl,
+      OPS_FLY_ORIGIN: flyUrl,
       RELAY_MAP: "[]"
     },
+    deployedFiles,
     stop: async () => {
       await Promise.all([close(control), close(fly)])
       await rm(directory, { recursive: true, force: true })
@@ -44,166 +70,87 @@ export const startSimulatedServers = async (sim: Simulation): Promise<SimulatedS
   }
 }
 
-const handle = async (sim: Simulation, request: IncomingMessage, response: ServerResponse) => {
-  const url = new URL(request.url ?? "/", "http://simulation")
-  const body = await bodyOf(request)
-  if (url.pathname === "/__command") return answerCommand(sim, response, body)
-  if (url.pathname.startsWith("/client/v4/"))
-    return answerCloudflare(sim, request.method ?? "GET", url, body, response)
-  return answerProbe(response, sim.infra.probe.host(url.pathname))
-}
-
-const answerProbe = async (
-  response: ServerResponse,
-  result: Promise<{ status: number; body: unknown }>
-) => {
-  const { status, body } = await result
-  response.writeHead(status, {
-    "content-type": typeof body === "string" ? "text/plain" : "application/json"
-  })
-  response.end(typeof body === "string" ? body : JSON.stringify(body))
-}
-
-const answerCloudflare = async (
-  sim: Simulation,
-  method: string,
-  url: URL,
-  body: string,
+const handle = async (
+  cloud: SimulatedCloud,
+  deployedFiles: string[],
+  request: IncomingMessage,
   response: ServerResponse
 ) => {
+  const url = new URL(request.url ?? "/", "http://simulation")
+  const body = await bodyOf(request)
+  if (url.pathname === "/__command") return answerCommand(cloud, deployedFiles, response, body)
+  if (url.pathname.startsWith("/client/v4/")) {
+    return answerCloudflare(cloud, request.method ?? "GET", url, response)
+  }
+  return answer(response, () => cloud.host(url.pathname))
+}
+
+const answer = (response: ServerResponse, probe: () => ProbeResult) => {
+  try {
+    const { status, body, timing } = probe()
+    response.writeHead(status, {
+      "content-type": typeof body === "string" ? "text/plain" : "application/json",
+      ...(timing === undefined ? {} : { "server-timing": `cloud-forward;dur=${timing}` })
+    })
+    response.end(typeof body === "string" ? body : JSON.stringify(body))
+  } catch {
+    response.destroy()
+  }
+}
+
+const answerCloudflare = (
+  cloud: SimulatedCloud,
+  method: string,
+  url: URL,
+  response: ServerResponse
+) => {
+  const path = url.pathname.replace("/client/v4", "")
+  const real = REAL_ANSWERS.find((entry) => entry.method === method && entry.path.test(path))
   const reply = (status: number, payload: unknown) => {
     response.writeHead(status, { "content-type": "application/json" })
     response.end(JSON.stringify(payload))
   }
-  try {
-    const result = await cloudflare(sim, method, url, body === "" ? undefined : JSON.parse(body))
-    if (result === notFound)
-      return reply(404, {
-        success: false,
-        errors: [{ code: 10007, message: "not found" }],
-        result: null
-      })
-    reply(200, { success: true, errors: null, messages: null, result })
-  } catch (cause) {
-    reply(400, {
+  if (real === undefined) {
+    return reply(400, {
       success: false,
-      errors: [{ code: 1004, message: cause instanceof Error ? cause.message : String(cause) }],
+      errors: [{ code: 1004, message: `no recorded real answer for ${method} ${path}` }],
+      messages: [],
       result: null
     })
   }
+  const result = cloudflareResult(cloud, path, url.searchParams)
+  reply(real.status, { success: true, errors: null, messages: null, result })
 }
 
-const notFound = Symbol("not found")
-
-const cloudflare = async (
-  sim: Simulation,
-  method: string,
-  url: URL,
-  body: unknown
-): Promise<unknown> => {
-  const edge = sim.infra.edge
-  const path = url.pathname.replace("/client/v4", "")
-  const route = `${method} ${path}`
-  if (route === "GET /zones") return [{ id: "zone" }]
-  if (path.endsWith("/tokens/verify")) return { status: "active" }
-  if (route === "GET /zones/zone/settings/ssl") return { value: sim.state.sslMode }
-  if (route === "GET /zones/zone/rulesets") return []
-  if (route === "PATCH /zones/zone/managed_headers") return edge.enableVisitorLocation()
-  if (route === "GET /zones/zone/dns_records")
-    return dnsRecords(sim, url.searchParams.get("name") ?? "")
-  if (route === "POST /zones/zone/dns_records") return createDnsRecord(sim, DnsBody.parse(body))
-  if (method === "DELETE" && path.startsWith("/zones/zone/dns_records/"))
-    return deleteDnsRecord(sim, path)
-  if (route === "GET /zones/zone/workers/routes") return edge.routes()
-  if (route === "POST /zones/zone/workers/routes")
-    return createRoute(sim, RouteBody.parse(body).pattern)
-  if (method === "DELETE" && path.startsWith("/zones/zone/workers/routes/"))
-    return deleteRoute(sim, path)
-  if (route === "GET /accounts/acct/workers/domains")
-    return customDomains(sim, url.searchParams.get("hostname"))
-  if (route === "PUT /accounts/acct/workers/domains") return edge.attachCustomDomain()
-  if (method === "DELETE" && path.startsWith("/accounts/acct/workers/domains/"))
-    return edge.detachCustomDomain(lastSegment(path))
-  if (path === "/zones/zone/rulesets/phases/http_request_late_transform/entrypoint")
-    return edgeRuleset(sim, method, body)
-  if (path.startsWith("/zones/zone/rulesets/rs/rules"))
-    return edge.setEdgeSecretRule(edgeSecretOf(RuleBody.parse(body)))
-  throw new Error(`the simulation doesn't know ${route}`)
-}
-
-const dnsRecords = async (sim: Simulation, name: string) => {
-  if (name === CUTOVER.host) return sim.infra.edge.hostRecords()
-  const target = sim.state.acmeRecords.get(name)
-  return target === undefined
-    ? []
-    : [{ id: `acme-${name}`, type: "CNAME", content: target, proxied: false }]
-}
-
-const createDnsRecord = async (
-  sim: Simulation,
-  body: { type: string; name: string; content: string }
-) => {
-  if (body.type === "TXT") return { id: "preflight-txt" }
-  if (body.name === CUTOVER.host) {
-    await sim.infra.edge.createOriginRecord()
-    return { id: "origin" }
+const cloudflareResult = (cloud: SimulatedCloud, path: string, search: URLSearchParams) => {
+  if (path === "/zones") return [{ id: "zone" }]
+  if (path.endsWith("/workers/domains")) {
+    const service = cloud.state.domainService
+    return service === undefined || search.get("hostname") !== cloud.target.host
+      ? []
+      : [{ id: "domain", hostname: cloud.target.host, service }]
   }
-  await sim.infra.edge.ensureDnsOnlyCname(body.name, body.content)
-  return { id: `acme-${body.name}` }
+  return search.get("name") === cloud.target.host ? cloud.state.records : []
 }
 
-const deleteDnsRecord = async (sim: Simulation, path: string) => {
-  const id = lastSegment(path)
-  if (id === "preflight-txt" || id.startsWith("acme-")) return { id }
-  await sim.infra.edge.deleteRecord(id)
-  return { id }
-}
+const CommandBody = z.object({ tool: z.string(), args: z.array(z.string()) })
 
-const createRoute = async (sim: Simulation, pattern: string) => {
-  if (pattern.includes("__codevisor-cutover-preflight")) return { id: "preflight-route" }
-  await sim.infra.edge.createRoute(pattern)
-  return { id: "route" }
-}
-
-const deleteRoute = async (sim: Simulation, path: string) => {
-  const id = lastSegment(path)
-  if (id !== "preflight-route") await sim.infra.edge.deleteRoute(id)
-  return { id }
-}
-
-const customDomains = async (sim: Simulation, hostname: string | null) => {
-  if (hostname === null) return []
-  const id = await sim.infra.edge.customDomainId()
-  return id === undefined ? [] : [{ id, service: CUTOVER.script, hostname }]
-}
-
-const edgeRuleset = async (sim: Simulation, method: string, body: unknown) => {
-  if (method === "GET") {
-    return sim.state.edgeRuleSecret === undefined
-      ? notFound
-      : { id: "rs", rules: [{ id: "rule", ref: "codevisor_edge_secret" }] }
-  }
-  await sim.infra.edge.setEdgeSecretRule(edgeSecretOf(EntrypointBody.parse(body).rules[0]!))
-  return { id: "rs" }
-}
-
-const RuleBody = z.object({
-  action_parameters: z.object({
-    headers: z.object({ "x-codevisor-edge": z.object({ value: z.string() }) })
-  })
+const DeployedConfig = z.looseObject({
+  name: z.string(),
+  main: z.string().optional(),
+  routes: z.array(z.object({ pattern: z.string(), custom_domain: z.literal(true) })).length(1)
 })
-const EntrypointBody = z.object({ rules: z.array(RuleBody).min(1) })
-const DnsBody = z.object({ type: z.string(), name: z.string(), content: z.string() })
-const RouteBody = z.object({ pattern: z.string() })
-const CommandBody = z.object({ tool: z.string(), args: z.array(z.string()), input: z.string() })
 
-const edgeSecretOf = (rule: z.infer<typeof RuleBody>): string =>
-  rule.action_parameters.headers["x-codevisor-edge"].value
-
-const answerCommand = async (sim: Simulation, response: ServerResponse, body: string) => {
-  const { tool, args, input } = CommandBody.parse(JSON.parse(body))
+const answerCommand = async (
+  cloud: SimulatedCloud,
+  deployedFiles: string[],
+  response: ServerResponse,
+  body: string
+) => {
+  const { tool, args } = CommandBody.parse(JSON.parse(body))
   try {
-    const stdout = await runTool(sim, tool, args, input)
+    if (tool !== "wrangler") throw new Error(`the simulation doesn't know ${tool}`)
+    const stdout = await wrangler(cloud, deployedFiles, args)
     response.end(JSON.stringify({ code: 0, stdout }))
   } catch (cause) {
     response.end(
@@ -212,152 +159,64 @@ const answerCommand = async (sim: Simulation, response: ServerResponse, body: st
   }
 }
 
-const runTool = (sim: Simulation, tool: string, args: string[], input: string): Promise<string> => {
-  if (tool === "wrangler") return wrangler(sim, args)
-  return flyctl(sim, args, input)
-}
-
-const wrangler = async (sim: Simulation, args: string[]): Promise<string> => {
-  const versions = sim.infra.versions
-  const [group, action, first] = args
+const wrangler = async (
+  cloud: SimulatedCloud,
+  deployedFiles: string[],
+  args: string[]
+): Promise<string> => {
   const flag = (name: string) => args[args.indexOf(`--${name}`) + 1] ?? ""
-  if (group === "deployments" && action === "status") {
-    return JSON.stringify({
-      versions: (await versions.active()).map((id) => ({ version_id: id, percentage: 100 }))
-    })
+  const [command, action, first] = args
+  const named = () => {
+    if (flag("name") !== cloud.target.script) throw new Error(`no Worker ${flag("name")}`)
   }
-  if (group === "versions" && action === "list") {
-    return JSON.stringify(
-      [...sim.state.versions].map(([id, version], index) => ({
-        id,
-        metadata: { created_on: new Date(index * 1000).toISOString() },
-        annotations: { "workers/tag": version.tag, "workers/message": version.message }
-      }))
-    )
+  if (command === "deploy") {
+    deployedFiles.push(flag("config"), flag("secrets-file"))
+    const config = DeployedConfig.parse(JSON.parse(await readFile(flag("config"), "utf8")))
+    if (config.name !== cloud.target.script || config.routes[0]?.pattern !== cloud.target.host) {
+      throw new Error(`refusing a deploy aimed at ${config.name} on ${config.routes[0]?.pattern}`)
+    }
+    const secrets = z
+      .record(z.string(), z.string())
+      .parse(JSON.parse(await readFile(flag("secrets-file"), "utf8")))
+    const standIn = config.main === "ops/rehearsal/stand-in.ts"
+    cloud.state.domainService = cloud.target.script
+    cloud.state.deleted = false
+    const id = cloud.deploy({ kind: standIn ? "combined" : "realtime", config, secrets })
+    return `Uploaded ${config.name}\nDeployed ${config.name} triggers\nCurrent Version ID: ${id}\n`
   }
-  if (group === "versions" && action === "view") {
-    return JSON.stringify({
-      id: first,
-      annotations: { "workers/message": await versions.message(first ?? "") }
-    })
+  if (command === "deployments" && action === "status") {
+    named()
+    return JSON.stringify({ versions: [{ version_id: cloud.state.deployed, percentage: 100 }] })
   }
-  if (group === "versions" && action === "upload") {
-    const vars = Object.fromEntries(
-      args.flatMap((value, index) =>
-        args[index - 1] === "--var" ? [value.split(/:(.*)/s).slice(0, 2)] : []
-      )
-    )
-    return `Uploaded codevisor-cloud\nWorker Version ID: ${await versions.upload(vars, flag("message"))}\n`
-  }
-  if (group === "versions" && action === "deploy") {
-    await versions.deploy((first ?? "").replace(/@100%$/, ""), flag("message"))
+  if (command === "versions" && action === "deploy") {
+    named()
+    cloud.activate((first ?? "").replace(/@100%$/, ""))
     return "Deployed\n"
+  }
+  if (command === "delete") {
+    named()
+    cloud.state.deleted = true
+    cloud.state.domainService = undefined
+    cloud.state.records = []
+    cloud.events.push("delete Worker")
+    return "Deleted\n"
   }
   throw new Error(`the simulation doesn't know wrangler ${args.join(" ")}`)
 }
 
-const flyctl = async (sim: Simulation, args: string[], input: string): Promise<string> => {
-  const fly = sim.infra.fly
-  const [group, action] = args
-  if (group === "secrets" && action === "list")
-    return JSON.stringify((await fly.secretNames()).map((name) => ({ name })))
-  if (group === "secrets" && action === "import") {
-    for (const match of input.matchAll(/^([A-Z_]+)="""([\s\S]*?)"""$/gm))
-      await fly.stageSecret(match[1]!, match[2]!)
-    return ""
-  }
-  if (group === "secrets" && action === "deploy") {
-    await fly.applySecrets()
-    return ""
-  }
-  if (group === "certs" && (action === "add" || action === "show")) {
-    return JSON.stringify({
-      hostname: CUTOVER.host,
-      dns_requirements: { acme_challenge: await fly.certificateChallenge() }
-    })
-  }
-  throw new Error(`the simulation doesn't know flyctl ${args.join(" ")}`)
-}
-
 const writeShims = async (directory: string, controlUrl: string) => {
   const shim = (tool: string, skip: number) => `#!/usr/bin/env node
-let input = ""
-process.stdin.on("data", (chunk) => (input += chunk))
-process.stdin.on("end", async () => {
-  const response = await fetch(${JSON.stringify(`${controlUrl}/__command`)}, {
-    method: "POST",
-    body: JSON.stringify({ tool: ${JSON.stringify(tool)}, args: process.argv.slice(${2 + skip}), input })
-  })
-  const result = await response.json()
-  if (result.stdout) process.stdout.write(result.stdout)
-  if (result.stderr) process.stderr.write(result.stderr)
-  process.exit(result.code)
+const response = await fetch(${JSON.stringify(`${controlUrl}/__command`)}, {
+  method: "POST",
+  body: JSON.stringify({ tool: ${JSON.stringify(tool)}, args: process.argv.slice(${2 + skip}) })
 })
-if (process.stdin.isTTY || process.stdin.readableEnded) process.stdin.emit("end")
+const result = await response.json()
+if (result.stdout) process.stdout.write(result.stdout)
+if (result.stderr) process.stderr.write(result.stderr)
+process.exit(result.code)
 `
   await writeFile(join(directory, "bunx"), shim("wrangler", 1))
-  await writeFile(join(directory, "flyctl"), shim("flyctl", 0))
   await chmod(join(directory, "bunx"), 0o755)
-  await chmod(join(directory, "flyctl"), 0o755)
-}
-
-const certificates = async (directory: string) => {
-  const openssl = (args: string[]) => {
-    const result = spawnSync("openssl", args, { cwd: directory, stdio: "ignore" })
-    if (result.status !== 0) throw new Error(`openssl ${args[0]} failed`)
-  }
-  await writeFile(
-    join(directory, "san.ext"),
-    "subjectAltName=DNS:cloud.codevisor.dev,IP:127.0.0.1\n"
-  )
-  openssl([
-    "req",
-    "-x509",
-    "-newkey",
-    "rsa:2048",
-    "-nodes",
-    "-keyout",
-    "ca.key",
-    "-out",
-    "ca.pem",
-    "-days",
-    "1",
-    "-subj",
-    "/CN=cutover-test-ca"
-  ])
-  openssl([
-    "req",
-    "-newkey",
-    "rsa:2048",
-    "-nodes",
-    "-keyout",
-    "leaf.key",
-    "-out",
-    "leaf.csr",
-    "-subj",
-    "/CN=cloud.codevisor.dev"
-  ])
-  openssl([
-    "x509",
-    "-req",
-    "-in",
-    "leaf.csr",
-    "-CA",
-    "ca.pem",
-    "-CAkey",
-    "ca.key",
-    "-CAcreateserial",
-    "-out",
-    "leaf.pem",
-    "-days",
-    "1",
-    "-extfile",
-    "san.ext"
-  ])
-  return {
-    key: await readFile(join(directory, "leaf.key")),
-    cert: await readFile(join(directory, "leaf.pem"))
-  }
 }
 
 const listen = (server: Server): Promise<number> =>
@@ -380,6 +239,11 @@ const bodyOf = (request: IncomingMessage): Promise<string> =>
   })
 
 const pathOf = (request: IncomingMessage): string =>
-  new URL(request.url ?? "/", "https://fly").pathname
+  new URL(request.url ?? "/", "http://fly").pathname
 
-const lastSegment = (path: string): string => path.split("/").at(-1) ?? ""
+const headersOf = (request: IncomingMessage): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(request.headers).flatMap(([name, value]) =>
+      typeof value === "string" ? [[name, value]] : []
+    )
+  )

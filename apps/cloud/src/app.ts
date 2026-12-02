@@ -7,7 +7,7 @@ import { Hono } from "hono"
 import { hasAppleAuth } from "./apple-auth.js"
 import { createAuth } from "./auth.js"
 import { credentialRoutes } from "./credential-routes.js"
-import { EDGE_TRUSTED_HEADER } from "./edge-trust.js"
+import { EDGE_TRUSTED_HEADER, EDGE_VIA_HEADER } from "./edge-trust.js"
 import { hasEmailAuth } from "./email-auth.js"
 import { DEV_USER, isDevAuthEnabled, type CloudEnv } from "./env.js"
 import { inboxRoutes } from "./inbox-routes.js"
@@ -70,7 +70,15 @@ app.get("/health", (c) =>
 )
 
 app.get("/health/edge", (c) =>
-  c.json({ edge: c.req.header(EDGE_TRUSTED_HEADER) === "1" }, 200, { "cache-control": "no-store" })
+  c.json(
+    {
+      edge: c.req.header(EDGE_TRUSTED_HEADER) === "1",
+      via: c.req.header(EDGE_VIA_HEADER) ?? "none",
+      client: c.req.header("cf-connecting-ip") ?? null
+    },
+    200,
+    { "cache-control": "no-store" }
+  )
 )
 
 app.get("/.well-known/mcp-webhook-receiver.json", (c) =>

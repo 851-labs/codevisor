@@ -70,6 +70,9 @@ jobs:
       - name: Deploy the Node cloud to Fly
         if: steps.fly.outputs.deploy == 'true'
         run: |
+          if [ -n "$FORWARD_SECRET" ]; then
+            printf 'FORWARD_SECRET="""%s"""\n' "$FORWARD_SECRET" | flyctl secrets import --stage --app codevisor-cloud
+          fi
           relay_map="$(node apps/relay/relay-map.mjs)"
           flyctl deploy . --app codevisor-cloud --config apps/cloud/fly.toml \
             --dockerfile apps/cloud/Dockerfile --remote-only --env "RELAY_MAP=$relay_map"
@@ -84,56 +87,30 @@ jobs:
           done
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FORWARD_SECRET: ${{ secrets.CLOUD_FORWARD_SECRET }}
       - name: Find how cloud.codevisor.dev is served
-        id: topology
+        id: served
         working-directory: apps/realtime
         run: |
-          topology="$(bun run --silent cutover topology)"
-          echo "topology=$topology" >> "$GITHUB_OUTPUT"
-          case "$topology" in
-            split) echo "cloud.codevisor.dev points at Fly; realtime is deployed on its path routes." ;;
-            combined) echo "::notice::cloud.codevisor.dev is still on the combined Worker, which this repo no longer builds; it changes only through the Cloud cutover workflow." ;;
-            *) echo "::error::cloud.codevisor.dev is half switched ($topology); finish or roll back the Cloud cutover first."; exit 1 ;;
+          served="$(bun run --silent realtime-ops served)"
+          echo "served=$served" >> "$GITHUB_OUTPUT"
+          case "$served" in
+            realtime) echo "Realtime serves cloud.codevisor.dev and forwards the rest to Fly; deploying it." ;;
+            combined) echo "::notice::cloud.codevisor.dev still runs the combined Worker; realtime goes live there only through the Cloud realtime workflow's go-live." ;;
+            *) echo "::error::cloud.codevisor.dev answers as neither the combined Worker nor realtime ($served)."; exit 1 ;;
           esac
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      - name: Sync realtime's secrets
-        if: steps.topology.outputs.topology == 'split'
-        working-directory: apps/realtime
-        run: |
-          printf '%s' "$RELAY_AUTHORIZE_TOKEN" | bunx wrangler secret put RELAY_AUTHORIZE_TOKEN
-          for name in LINEAR_WEBHOOK_SECRET SENTRY_WEBHOOK_SECRET; do
-            value="$(printenv "$name" || true)"
-            if [ -z "$value" ]; then
-              echo "$name isn't set; that webhook stays off."
-              continue
-            fi
-            printf '%s' "$value" | bunx wrangler secret put "$name"
-          done
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          RELAY_AUTHORIZE_TOKEN: ${{ secrets.RELAY_AUTHORIZE_TOKEN }}
-          LINEAR_WEBHOOK_SECRET: ${{ secrets.LINEAR_WEBHOOK_SECRET }}
-          SENTRY_WEBHOOK_SECRET: ${{ secrets.SENTRY_WEBHOOK_SECRET }}
       - name: Deploy realtime to Cloudflare
-        if: steps.topology.outputs.topology == 'split'
+        if: steps.served.outputs.served == 'realtime'
         working-directory: apps/realtime
-        run: |
-          relay_map="$(node ../relay/relay-map.mjs)"
-          public_keys="$(bun --conditions=@codevisor/source -e 'import { publicKeysOf } from "@codevisor/cloud-realtime"; process.stdout.write(publicKeysOf(process.env.REALTIME_SIGNING_KEY ?? ""))')"
-          output="$(bunx wrangler deploy --var "RELAY_MAP:$relay_map" --var "REALTIME_PUBLIC_KEYS:$public_keys")"
-          printf '%s\n' "$output"
-          version="$(printf '%s\n' "$output" | sed -n 's/.*Current Version ID: *\([0-9a-f-]\{36\}\).*/\1/p')"
-          if [ -z "$version" ]; then
-            echo "::error::wrangler deploy didn't report a version id"
-            exit 1
-          fi
-          bun run --silent cutover wait-live --version "$version"
+        run: RELAY_MAP="$(node ../relay/relay-map.mjs)" bun run --silent realtime-ops deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
+          FORWARD_SECRET: ${{ secrets.CLOUD_FORWARD_SECRET }}
+          RELAY_AUTHORIZE_TOKEN: ${{ secrets.RELAY_AUTHORIZE_TOKEN }}
+          LINEAR_WEBHOOK_SECRET: ${{ secrets.LINEAR_WEBHOOK_SECRET }}
+          SENTRY_WEBHOOK_SECRET: ${{ secrets.SENTRY_WEBHOOK_SECRET }}
           WRANGLER_BUILD_CONDITIONS: "@codevisor/source,workerd,worker,browser"
       - name: Import pre-split inboxes and relay endpoints into realtime
         working-directory: apps/cloud

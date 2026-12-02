@@ -1,10 +1,14 @@
-import { CUTOVER, type Versions } from "./model.js"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import type { DeployInput, Target, Workers } from "./model.js"
 import { run } from "./processes.js"
 
-export const wranglerVersions = (realtimeDirectory: string, token: string): Versions => {
+export const wranglerWorkers = (directory: string, token: string, target: Target): Workers => {
   const wrangler = (args: ReadonlyArray<string>) =>
     run("bunx", ["wrangler", ...args], {
-      cwd: realtimeDirectory,
+      cwd: directory,
       env: {
         CLOUDFLARE_API_TOKEN: token,
         WRANGLER_BUILD_CONDITIONS: "@codevisor/source,workerd,worker,browser"
@@ -12,43 +16,46 @@ export const wranglerVersions = (realtimeDirectory: string, token: string): Vers
     })
   return {
     active: async () =>
-      versionIds(await wrangler(["deployments", "status", "--name", CUTOVER.script, "--json"])),
-    latestTagged: async (tag) => {
-      const versions = JSON.parse(
-        await wrangler(["versions", "list", "--name", CUTOVER.script, "--json"])
-      ) as unknown
-      return taggedVersions(versions, tag).at(-1)
+      versionIds(await wrangler(["deployments", "status", "--name", target.script, "--json"])),
+    deploy: async (input) => {
+      const output = await withDeployFiles(directory, target, input, (config, secrets) =>
+        wrangler(["deploy", "--config", config, "--secrets-file", secrets])
+      )
+      const version = /Current Version ID:\s*([0-9a-f-]{36})/i.exec(output)?.[1]
+      if (version === undefined) throw new Error("wrangler deploy didn't report a version id")
+      return version
     },
-    message: async (id) =>
-      versionMessage(
-        JSON.parse(await wrangler(["versions", "view", id, "--name", CUTOVER.script, "--json"]))
-      ),
-    upload: async (vars, message) => {
-      const output = await wrangler([
-        "versions",
-        "upload",
-        "--tag",
-        CUTOVER.versionTag,
-        "--message",
-        message,
-        ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])
-      ])
-      const id = /Version ID:\s*(\S+)/i.exec(output)?.[1]
-      if (id === undefined) throw new Error("wrangler versions upload didn't report a version id")
-      return id
-    },
-    deploy: async (id, message) => {
+    activate: async (version, message) => {
       await wrangler([
         "versions",
         "deploy",
-        `${id}@100%`,
+        `${version}@100%`,
         "--name",
-        CUTOVER.script,
+        target.script,
         "--message",
         message,
         "--yes"
       ])
     }
+  }
+}
+
+const withDeployFiles = async <T>(
+  directory: string,
+  target: Target,
+  input: DeployInput,
+  deploy: (config: string, secrets: string) => Promise<T>
+): Promise<T> => {
+  const secretsDirectory = await mkdtemp(join(tmpdir(), "realtime-secrets-"))
+  const config = join(directory, `wrangler.deploy.${target.script}.json`)
+  const secrets = join(secretsDirectory, "secrets.json")
+  try {
+    await writeFile(config, JSON.stringify(input.config, null, 2))
+    await writeFile(secrets, JSON.stringify(input.secrets), { mode: 0o600 })
+    return await deploy(config, secrets)
+  } finally {
+    await rm(config, { force: true })
+    await rm(secretsDirectory, { recursive: true, force: true })
   }
 }
 
@@ -62,20 +69,3 @@ export const versionIds = (statusJson: string): string[] => {
     )
     .filter((id): id is string => typeof id === "string")
 }
-
-export const taggedVersions = (versions: unknown, tag: string): string[] =>
-  (Array.isArray(versions) ? versions : [])
-    .filter((version) => annotation(version, "workers/tag") === tag)
-    .toSorted((first, second) => String(created(first)).localeCompare(String(created(second))))
-    .map((version) => String(Reflect.get(Object(version), "id")))
-
-export const versionMessage = (version: unknown): string => {
-  const message = annotation(version, "workers/message")
-  return typeof message === "string" ? message : ""
-}
-
-const annotation = (version: unknown, name: string): unknown =>
-  Reflect.get(Object(Reflect.get(Object(version), "annotations")), name)
-
-const created = (version: unknown): unknown =>
-  Reflect.get(Object(Reflect.get(Object(version), "metadata")), "created_on")

@@ -1,50 +1,69 @@
-import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { publicKeysOf } from "@codevisor/cloud-realtime"
-import { z } from "zod"
 
 import { cloudflareEdge } from "./cloudflare.js"
-import { prepare, preflight, rollback, servedTopology, switchOver, topology } from "./cutover.js"
-import { flyctlFly, httpsProbe, productionOrigins, type Origins } from "./fly.js"
-import { servedByRealtime, untilLive } from "./live.js"
-import type { Infra } from "./model.js"
-import { wranglerVersions } from "./workers.js"
+import { baseConfig, realtimeConfig, standInConfig } from "./deploy-config.js"
+import { authoritativeLookup, watchDns } from "./dns-watch.js"
+import { httpsProbe, originsOf, type Origins } from "./fly.js"
+import { servedByCombinedWorker, untilLive } from "./live.js"
+import { FAULTS, PRODUCTION, REHEARSAL, type Fault, type Infra, type Target } from "./model.js"
+import { run } from "./processes.js"
+import { deployRealtime, measureHop, preflight, rollback, served } from "./realtime.js"
+import { wranglerWorkers } from "./workers.js"
 
 type Environment = Readonly<Record<string, string | undefined>>
 
 export const USAGE =
-  "Usage: cutover topology [--api]|preflight [--strict]|prepare|switch|rollback [--to <version>]|wait-live --version <id>"
+  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown"
 
-export const runCutover = async (
+const directory = join(import.meta.dirname, "..")
+
+export const runOps = async (
   argv: ReadonlyArray<string>,
   environment: Environment
 ): Promise<number> => {
-  const [command, ...args] = argv
-  const context = cutoverContext(environment)
   const option = (name: string): string | undefined => {
-    const index = args.indexOf(`--${name}`)
-    return index === -1 ? undefined : args[index + 1]
+    const index = argv.indexOf(`--${name}`)
+    return index === -1 ? undefined : argv[index + 1]
   }
+  const command = argv.find(
+    (arg, index) => !arg.startsWith("--") && !(argv[index - 1]?.startsWith("--") ?? false)
+  )
+  const context = opsContext(environment, option("target") ?? "production")
+  console.error(
+    `target: ${context.target.host} (Worker ${context.target.script}, Fly app ${context.target.flyApp})`
+  )
   switch (command) {
-    case "topology":
-      if (args.includes("--api")) console.log(await topology(context.infra()))
-      else console.log(await servedTopology({ probe: httpsProbe(context.origins) }))
+    case "served":
+      console.log(await served({ probe: httpsProbe(context.origins) }))
       return 0
     case "preflight":
-      await preflight(context.infra(), args.includes("--strict"))
+      await preflight(
+        context.infra(),
+        context.plan(option("expect") === "realtime" ? "realtime" : "combined", true)
+      )
       return 0
-    case "prepare":
-      await prepare(context.infra(), context.realtimeVars())
+    case "go-live":
+      await deployRealtime(context.infra(), context.plan("combined", true))
       return 0
-    case "switch":
-      await switchOver(context.infra(), routePatterns())
+    case "deploy":
+      await deployRealtime(context.infra(), context.plan("realtime", false))
       return 0
     case "rollback":
-      await rollback(context.infra(), routePatterns(), option("to"))
+      await rollback(context.infra(), requiredOption(option("to"), "rollback needs --to <version>"))
       return 0
-    case "wait-live":
-      await waitLive(context.infra(), option("version") ?? "")
+    case "measure":
+      await measureHop(context.infra(), Number(option("samples") ?? "20"))
+      return 0
+    case "watch-dns":
+      await watchHost(context.target, Number(option("seconds") ?? "0"))
+      return 0
+    case "rehearsal-setup":
+      await rehearsalSetup(context.infra())
+      return 0
+    case "rehearsal-teardown":
+      await rehearsalTeardown(context.infra(), context.token())
       return 0
     default:
       console.error(USAGE)
@@ -52,50 +71,128 @@ export const runCutover = async (
   }
 }
 
-const realtimeDirectory = join(import.meta.dirname, "..")
-
-const WranglerRoutes = z.object({ routes: z.array(z.object({ pattern: z.string() })) })
-
-export const routePatterns = (): string[] =>
-  WranglerRoutes.parse(
-    JSON.parse(readFileSync(join(realtimeDirectory, "wrangler.jsonc"), "utf8"))
-  ).routes.map((route) => route.pattern)
-
-const cutoverContext = (environment: Environment) => {
-  const required = (name: string): string => {
-    const value = environment[name]
-    if (value === undefined || value === "") throw new Error(`${name} is not set`)
-    return value
-  }
-  const origins: Origins = {
-    host: environment.CUTOVER_HOST_ORIGIN || productionOrigins.host,
-    flyOrigin: environment.CUTOVER_FLY_ORIGIN || productionOrigins.flyOrigin
-  }
-  const infra = (): Infra => {
-    const token = required("CLOUDFLARE_API_TOKEN")
-    return {
-      edge: cloudflareEdge({
-        token,
-        accountId: required("CLOUDFLARE_ACCOUNT_ID"),
-        ...(environment.CLOUDFLARE_API_BASE ? { apiBase: environment.CLOUDFLARE_API_BASE } : {})
-      }),
-      versions: wranglerVersions(realtimeDirectory, token),
-      fly: flyctlFly(origins),
-      probe: httpsProbe(origins),
-      log: (line) => console.log(line),
-      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      now: () => Date.now()
-    }
-  }
-  const realtimeVars = (): Record<string, string> => ({
-    REALTIME_PUBLIC_KEYS: publicKeysOf(required("REALTIME_SIGNING_KEY")),
-    RELAY_MAP: required("RELAY_MAP")
-  })
-  return { origins, infra, realtimeVars }
+const requiredOption = (value: string | undefined, message: string): string => {
+  if (value === undefined || value === "") throw new Error(message)
+  return value
 }
 
-const waitLive = (infra: Infra, version: string): Promise<void> =>
-  untilLive(infra, {
-    what: `realtime version ${version}`,
-    check: async () => servedByRealtime(version)(await infra.probe.host("/internal/health"))
+const opsContext = (environment: Environment, targetName: string) => {
+  const required = (name: string): string => requiredOption(environment[name], `${name} is not set`)
+  const target = targetOf(targetName)
+  const fault = faultOf(environment, target)
+  const defaults = originsOf(target)
+  const origins: Origins = {
+    host: environment.OPS_HOST_ORIGIN || defaults.host,
+    flyOrigin: environment.OPS_FLY_ORIGIN || defaults.flyOrigin
+  }
+  const token = () => required("CLOUDFLARE_API_TOKEN")
+  const infra = (): Infra => ({
+    target,
+    fault,
+    edge: cloudflareEdge(
+      {
+        token: token(),
+        accountId: required("CLOUDFLARE_ACCOUNT_ID"),
+        ...(environment.CLOUDFLARE_API_BASE ? { apiBase: environment.CLOUDFLARE_API_BASE } : {})
+      },
+      target
+    ),
+    workers: wranglerWorkers(directory, token(), target),
+    probe: httpsProbe(origins),
+    log: (line) => console.log(line),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: () => Date.now()
   })
+  const plan = (expect: "combined" | "realtime", strict: boolean) => ({
+    expect,
+    strict,
+    config: realtimeConfig(baseConfig(directory), target, {
+      RELAY_MAP: required("RELAY_MAP"),
+      REALTIME_PUBLIC_KEYS: publicKeysOf(required("REALTIME_SIGNING_KEY"))
+    }),
+    secrets: present(environment, [
+      "FORWARD_SECRET",
+      "RELAY_AUTHORIZE_TOKEN",
+      "LINEAR_WEBHOOK_SECRET",
+      "SENTRY_WEBHOOK_SECRET"
+    ])
+  })
+  return { target, origins, infra, plan, token }
+}
+
+const targetOf = (name: string): Target => {
+  if (name === "production") return PRODUCTION
+  if (name === "rehearsal") return REHEARSAL
+  throw new Error(`Unknown target ${name}`)
+}
+
+const faultOf = (environment: Environment, target: Target): Fault | undefined => {
+  const requested = environment.OPS_INJECT_FAILURE
+  if (requested === undefined || requested === "" || requested === "none") return undefined
+  const fault = FAULTS.find((candidate) => candidate === requested)
+  if (fault === undefined) throw new Error(`Unknown OPS_INJECT_FAILURE ${requested}`)
+  if (target === PRODUCTION) throw new Error("Failures can't be injected into production")
+  return fault
+}
+
+const present = (environment: Environment, names: ReadonlyArray<string>): Record<string, string> =>
+  Object.fromEntries(
+    names.flatMap((name) => {
+      const value = environment[name]
+      return value === undefined || value === "" ? [] : [[name, value]]
+    })
+  )
+
+const rehearsalOnly = (infra: Infra): void => {
+  if (infra.target !== REHEARSAL) {
+    throw new Error("Only the rehearsal target can be set up or torn down")
+  }
+}
+
+const rehearsalSetup = async (infra: Infra): Promise<void> => {
+  rehearsalOnly(infra)
+  const service = await infra.edge.customDomainService()
+  if (service !== undefined && service !== infra.target.script) {
+    throw new Error(`${infra.target.host} already belongs to ${service}; refusing`)
+  }
+  const version = await infra.workers.deploy({
+    config: standInConfig(baseConfig(directory), infra.target),
+    secrets: {}
+  })
+  await untilLive(infra, {
+    what: `the stand-in combined Worker ${version} on ${infra.target.host}`,
+    check: async () => servedByCombinedWorker(await infra.probe.host("/health")),
+    timeoutMs: 300_000
+  })
+}
+
+const rehearsalTeardown = async (infra: Infra, token: string): Promise<void> => {
+  rehearsalOnly(infra)
+  const service = await infra.edge.customDomainService()
+  if (service !== undefined && service !== infra.target.script) {
+    throw new Error(
+      `${infra.target.host} belongs to ${service}, not the rehearsal Worker; refusing`
+    )
+  }
+  await run("bunx", ["wrangler", "delete", "--name", infra.target.script, "--force"], {
+    cwd: directory,
+    env: { CLOUDFLARE_API_TOKEN: token }
+  })
+  infra.log(`deleted the Worker ${infra.target.script} with its custom domain ${infra.target.host}`)
+}
+
+const watchHost = async (target: Target, seconds: number): Promise<void> => {
+  let stopped = false
+  const stop = () => void (stopped = true)
+  process.once("SIGINT", stop)
+  process.once("SIGTERM", stop)
+  const deadline = seconds > 0 ? Date.now() + seconds * 1_000 : Number.POSITIVE_INFINITY
+  await watchDns({
+    host: target.host,
+    lookup: await authoritativeLookup(target.host, target.zone),
+    log: (line) => console.log(line),
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    running: () => !stopped && Date.now() < deadline
+  })
+}

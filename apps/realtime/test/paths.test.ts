@@ -2,21 +2,11 @@ import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
 import { realtimeApp } from "../src/index.js"
-import { isRealtimePath, REALTIME_PATHS } from "../src/paths.js"
+import { isRealtimePath } from "../src/paths.js"
 import wranglerConfig from "../wrangler.jsonc?raw"
-
-const routePatterns = (): string[] => {
-  const config = WranglerRoutes.parse(JSON.parse(wranglerConfig))
-  return config.routes.map((route) => route.pattern)
-}
 
 const samplePath = (path: string): string =>
   path.replaceAll(/:[A-Za-z]+/g, "sample").replace(/\/\*$/, "/sample")
-
-const matchesRoute = (pattern: string, path: string): boolean => {
-  const routed = pattern.replace(/^cloud\.codevisor\.dev/, "")
-  return routed.endsWith("*") ? path.startsWith(routed.slice(0, -1)) : path === routed
-}
 
 describe("realtime paths", () => {
   it("claims every path the realtime Worker serves", () => {
@@ -28,20 +18,19 @@ describe("realtime paths", () => {
     expect(unclaimed).toEqual([])
   })
 
-  it("routes exactly those paths on cloud.codevisor.dev to the Worker", () => {
-    const patterns = routePatterns()
-    for (const path of REALTIME_PATHS) {
-      expect(
-        patterns.some((pattern) => matchesRoute(pattern, samplePath(path))),
-        path
-      ).toBe(true)
-    }
-    for (const pattern of patterns) {
-      expect(pattern.startsWith("cloud.codevisor.dev/"), pattern).toBe(true)
-    }
-    expect(patterns.some((pattern) => matchesRoute(pattern, "/api/auth/get-session"))).toBe(false)
-    expect(patterns.some((pattern) => matchesRoute(pattern, "/health"))).toBe(false)
+  it("takes all of cloud.codevisor.dev as the custom domain it already has, and forwards the rest to Fly", () => {
+    const config = DeployedConfig.parse(JSON.parse(wranglerConfig))
+
+    expect(config.routes).toEqual([{ pattern: "cloud.codevisor.dev", custom_domain: true }])
+    expect(config.workers_dev).toBe(false)
+    expect(config.vars.FORWARD_UNMATCHED_TO).toBe("https://codevisor-cloud.fly.dev")
+    expect(config.triggers.crons).toEqual(["*/15 * * * *"])
   })
 })
 
-const WranglerRoutes = z.object({ routes: z.array(z.object({ pattern: z.string() })) })
+const DeployedConfig = z.object({
+  routes: z.array(z.object({ pattern: z.string(), custom_domain: z.boolean().optional() })),
+  workers_dev: z.boolean(),
+  vars: z.record(z.string(), z.string()),
+  triggers: z.object({ crons: z.array(z.string()) })
+})

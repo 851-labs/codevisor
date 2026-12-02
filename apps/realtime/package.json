@@ -11,7 +11,7 @@
     "test": "vitest run && vitest run -c vitest.node.config.ts",
     "test:coverage": "bun run test",
     "cf-typegen": "wrangler types",
-    "cutover": "bun --conditions=@codevisor/source ops/main.ts"
+    "realtime-ops": "bun --conditions=@codevisor/source ops/main.ts"
   },
   "dependencies": {
     "@codevisor/api": "workspace:*",

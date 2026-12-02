@@ -13,7 +13,8 @@ export default defineConfig({
           HOOKS_BASE_URL: "http://localhost:8788/hooks",
           RELAY_MAP: JSON.stringify([{ url: "https://relay-test.codevisor.dev", quicPort: 7842 }]),
           RELAY_AUTHORIZE_TOKEN: "relay-secret, relay-next",
-          OAUTH_RESULT_WAIT_MS: "1500"
+          OAUTH_RESULT_WAIT_MS: "1500",
+          FORWARD_UNMATCHED_TO: ""
         }
       }
     })

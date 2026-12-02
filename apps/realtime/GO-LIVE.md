@@ -1,0 +1,65 @@
+# Putting realtime on cloud.codevisor.dev (go-live runbook)
+
+Before: `cloud.codevisor.dev` is the custom domain of the `codevisor-cloud`
+Worker, which runs the combined build (cloud and realtime, Postgres through
+Hyperdrive). Active version `14d120b8-3960-459b-b524-88e1d7763e20`.
+
+After: the same Worker, same custom domain, runs the realtime build. It serves
+realtime's paths itself and forwards everything else to the Node cloud on
+`codevisor-cloud.fly.dev`. **No DNS record or custom domain changes, ever:**
+go-live and rollback are Worker deploys. Durable Objects keep their data,
+because the Worker's name doesn't change.
+
+## How forwarding keeps the client's address
+
+The Worker drops every `cf-*` and `x-codevisor-*` header a request arrives
+with, then adds `x-codevisor-forward: FORWARD_SECRET` and the client's address
+and place from Cloudflare (`x-codevisor-client-ip`, `-country`, `-continent`,
+`-latitude`, `-longitude`). The Node cloud takes those as `cf-connecting-ip`
+and friends only when the secret matches its own `FORWARD_SECRET`; otherwise
+it uses the connecting address. `/health/edge` on Fly reports
+`{ edge, via, client }`, so a check can see exactly what Fly trusted.
+
+Each forwarded response carries `server-timing: cloud-forward;dur=<ms>`, and the
+Worker logs `{"event":"cloud_forward","method","status","ms"}` for every
+forwarded request, so the extra hop is measured in production too.
+
+## Steps (production needs an explicit go for each)
+
+| #   | Do                                                                                       | What changes                                                                                                                                                                                                                                     | Rollback                                                                 |
+| --- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| 1   | Rehearse (below).                                                                        | Throwaway resources only.                                                                                                                                                                                                                        | **rehearsal-teardown**.                                                  |
+| 2   | Add `CLOUD_FORWARD_SECRET` (32 random bytes, hex) to the `cloud-production` environment. | Nothing yet.                                                                                                                                                                                                                                     | Delete it.                                                               |
+| 3   | Merge this PR.                                                                           | **Fly:** deploys with `FORWARD_SECRET` and the plugin-report loop on (reports are claimed before posting, so the combined Worker's cron and Fly never post one twice). **Worker:** CI sees the combined Worker on `/health` and leaves it alone. | Revert the PR.                                                           |
+| 4   | Run **Cloud realtime**, target `production`, action `preflight`.                         | Nothing. Checks the combined Worker serves the host, Fly answers, Fly trusts a forwarded address with this secret, the host is the Worker's custom domain, one version is active; records the DNS records.                                       | —                                                                        |
+| 5   | Run action `go-live`.                                                                    | One `wrangler deploy` of realtime to `codevisor-cloud`, secrets in the same version. Every device reconnects once. All cloud traffic moves from the combined Worker to Fly. If any check fails, it redeploys `14d120b8` by itself.               | Action `rollback`, `rollback_to` `14d120b8-3960-459b-b524-88e1d7763e20`. |
+
+### What go-live checks after the deploy
+
+1. Cloudflare's `/internal/health` on the host reports the new version 3 times in a row.
+2. Through the host: `/health/edge` says `edge: true, via: worker` with a client address, discovery and `get-session` answer 200 from Fly, `/connect` answers 426 from realtime.
+3. The host's DNS records are exactly what preflight recorded.
+4. It times 20 requests to `/.well-known/codevisor` through the host and straight to Fly, and prints p50/p95 of both and of the Worker→Fly leg.
+
+Any failure in 1–2 redeploys the previous version and waits until Cloudflare
+reports it active and the host answers from it.
+
+After go-live, every deploy from main finds realtime on `/health` and runs
+`realtime-ops deploy`: the same deploy and checks, rolling back to the previous
+realtime version on failure. Rolling back to `14d120b8` puts the combined
+Worker back, and CI leaves it alone again.
+
+## Rehearsal (required before step 5)
+
+**Cloud realtime** with target `rehearsal` runs the same commands against
+`realtime-rehearsal.codevisor.dev`, the throwaway Worker
+`codevisor-realtime-rehearsal`, and the throwaway Fly app
+`codevisor-realtime-rehearsal` (the real cloud image with a dead database URL).
+`rehearsal-setup` deploys a stand-in for the combined Worker (same Durable
+Object migrations and cron, `/health` answering `{ ok: true }`) with the
+hostname as its custom domain, and the Fly app. `inject_failure: after-deploy`
+is refused for production. `rehearsal-teardown` deletes the Worker, which
+removes its custom domain and that hostname's record, and the Fly machines.
+
+Every step records the host's authoritative DNS every 250 ms and keeps it as
+the `dns-watch-*` artifact.

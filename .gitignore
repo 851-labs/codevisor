@@ -33,3 +33,5 @@ apps/cloud/src/generated/
 .dev.vars
 
 /docs/
+
+apps/realtime/wrangler.deploy.*.json

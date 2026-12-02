@@ -23,7 +23,8 @@ export const nodeServerConfig = (environment: Environment): NodeServerConfig => 
   hostname: environment.HOST ?? "0.0.0.0",
   edgeTrust: {
     proxy: environment.TRUSTED_PROXY === "cloudflare" ? "cloudflare" : "none",
-    edgeSecret: environment.EDGE_SECRET || undefined
+    edgeSecret: environment.EDGE_SECRET || undefined,
+    forwardSecret: environment.FORWARD_SECRET || undefined
   },
   onFly: environment.FLY_APP_NAME !== undefined,
   scheduledWork: environment.SCHEDULED_WORK !== "off"
