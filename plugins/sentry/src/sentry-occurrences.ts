@@ -2,20 +2,12 @@ import type { EventOccurrence } from "@codevisor/plugin-kit"
 
 import type { SentryActivity, SentryIssue, SentryOrganization, SentryPerson } from "./sentry-api.js"
 import { sentryEvents } from "./sentry-event-catalog.js"
-import { commentPayload, issuePayload, occurrence, personPayload } from "./sentry-payloads.js"
+import { issuePayload, occurrence } from "./sentry-payloads.js"
 
 export interface OrganizationView {
   organization: SentryOrganization
   me: SentryPerson
   teamIds: ReadonlySet<string>
-}
-
-export interface SentryAlert {
-  kind: "issue" | "metric"
-  rule: string
-  status: string
-  key: string
-  timestamp: string
 }
 
 export const createdOccurrences = (
@@ -68,39 +60,7 @@ export const assignedOccurrences = (
     ]
   })
 
-export const commentOccurrences = (
-  view: OrganizationView,
-  issue: SentryIssue,
-  commentId: string
-): Array<EventOccurrence> =>
-  issue.activity
-    .filter((activity) => activity.type === "note" && activity.id === commentId)
-    .map((note) =>
-      activityOccurrence(sentryEvents.commentCreated, view, issue, note, {
-        comment: commentPayload(note),
-        author: personPayload(note.user),
-        byMe: note.user?.id === view.me.id
-      })
-    )
-
-export const alertOccurrences = (
-  view: OrganizationView,
-  alert: SentryAlert,
-  issue: SentryIssue | undefined
-): Array<EventOccurrence> => [
-  occurrence(
-    sentryEvents.alertFired,
-    `${alert.kind}:${alert.key}`,
-    alert.timestamp,
-    view.organization,
-    {
-      alert: { kind: alert.kind, rule: alert.rule, status: alert.status },
-      issue: issue === undefined ? null : issuePayload(issue)
-    }
-  )
-]
-
-const activityOccurrence = (
+export const activityOccurrence = (
   name: string,
   view: OrganizationView,
   issue: SentryIssue,

@@ -2,9 +2,9 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "dev.codevisor/sentry",
   "title": "Sentry",
-  "description": "Find, read and fix Sentry issues and stack traces, and wake bots on new issues and alerts.",
+  "description": "Find, read and fix Sentry issues and stack traces, and wake bots on new issues, regressions and assignments.",
   "version": "1.0.0",
-  "websiteUrl": "https://codevisor.dev",
+  "websiteUrl": "https://codevisor.dev/docs/plugins/sentry",
   "icons": [
     {
       "src": "https://github.com/getsentry.png"
@@ -340,14 +340,6 @@
           {
             "name": "issue.assigned",
             "description": "An issue was assigned to you (toMe) or to one of your teams (toMyTeam). byMe is true when you assigned it."
-          },
-          {
-            "name": "comment.created",
-            "description": "Someone commented on an issue. byMe is true for your own comments. Arrives only from Sentry organizations that installed the Codevisor integration."
-          },
-          {
-            "name": "alert.fired",
-            "description": "An alert that uses \"Send a notification via Codevisor\" fired. alert.kind is \"issue\" or \"metric\"; issue is null for metric alerts. Arrives only from Sentry organizations that installed the Codevisor integration."
           }
         ],
         "skills": [
@@ -357,13 +349,7 @@
           }
         ],
         "panes": [],
-        "ingress": [
-          {
-            "name": "sentry",
-            "title": "Sentry webhooks",
-            "route": "sentry"
-          }
-        ]
+        "ingress": []
       }
     }
   }

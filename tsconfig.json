@@ -83,6 +83,9 @@
       "path": "./plugins/sentry"
     },
     {
+      "path": "./plugins/sentry-integration"
+    },
+    {
       "path": "./plugins/slack"
     },
     {

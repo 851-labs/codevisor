@@ -11,7 +11,7 @@ import type {
   SentryOrganization,
   SentryPerson
 } from "./sentry-api.js"
-import { createSentryServer } from "./sentry-server.js"
+import { createSentryServer, type SentryPlugin, sentryPollingPlugin } from "./sentry-server.js"
 
 export const sentryToken = "sntryu_oauth_test_token"
 export const hosts: SentryHosts = {
@@ -36,6 +36,8 @@ export interface FakeSentry {
   searches: Array<string>
   mcpCalls: Array<{ name: string; arguments: unknown }>
   detailReads: Array<string>
+  deleted: Set<string>
+  mcpDown: boolean
 }
 
 export const fakeIssue = (overrides: Partial<SentryIssue> = {}): SentryIssue => ({
@@ -71,16 +73,19 @@ export const fakeSentry = (): FakeSentry => {
   const searches: Array<string> = []
   const mcpCalls: FakeSentry["mcpCalls"] = []
   const detailReads: Array<string> = []
+  const deleted = new Set<string>()
 
   const rest = (url: URL): Response => {
     const route = restRoutes.find((candidate) => candidate.pattern.test(url.pathname))
     if (route === undefined) return Response.json({ detail: "Not found" }, { status: 404 })
 
-    return route.answer(url, { issues, searches, detailReads })
+    return route.answer(url, { issues, searches, detailReads, deleted })
   }
 
   const fetcher: Fetch = async (url, init) => {
     const request = new Request(url, init)
+    if (url.startsWith(hosts.mcpUrl) && fake.mcpDown)
+      return Response.json({ error: "unavailable" }, { status: 503 })
     if (url.startsWith(hosts.mcpUrl)) return sentryMcp(request, mcpCalls)
     if (request.headers.get("authorization") !== `Bearer ${sentryToken}`)
       return Response.json({ detail: "Invalid token" }, { status: 401 })
@@ -88,17 +93,26 @@ export const fakeSentry = (): FakeSentry => {
     return rest(new URL(url))
   }
 
-  return { fetch: fetcher, issues, searches, mcpCalls, detailReads }
+  const fake: FakeSentry = {
+    fetch: fetcher,
+    issues,
+    searches,
+    mcpCalls,
+    detailReads,
+    deleted,
+    mcpDown: false
+  }
+  return fake
 }
 
 export const accountFor = (accessToken = sentryToken) => ({
   [accountMeta]: { id: "acct-1", label: "Dana", identity: me.email, accessToken, fields: {} }
 })
 
-export const connectSentry = async () => {
+export const connectSentry = async (plugin: SentryPlugin = sentryPollingPlugin) => {
   const sentry = fakeSentry()
   const clock = manualClock(start)
-  const server = createSentryServer({ fetch: sentry.fetch, clock, hosts })
+  const server = createSentryServer({ fetch: sentry.fetch, clock, hosts }, plugin)
   const connected = await connectClient(server)
   onTestFinished(() => connected.client.close())
   return { ...connected, sentry, clock }
@@ -113,6 +127,7 @@ interface Store {
   issues: Map<string, SentryIssue>
   searches: Array<string>
   detailReads: Array<string>
+  deleted: ReadonlySet<string>
 }
 
 interface RestRoute {
@@ -151,7 +166,9 @@ const restRoutes: ReadonlyArray<RestRoute> = [
     answer: (url, store) => {
       const issueId = url.pathname.split("/")[6] ?? ""
       store.detailReads.push(issueId)
-      const found = issuesIn(url, store).find((issue) => issue.id === issueId)
+      const found = issuesIn(url, store).find(
+        (issue) => issue.id === issueId && !store.deleted.has(issueId)
+      )
       return found === undefined
         ? Response.json({ detail: "Not found" }, { status: 404 })
         : Response.json(found)

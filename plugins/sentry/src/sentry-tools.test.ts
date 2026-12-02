@@ -63,6 +63,16 @@ describe("sentry tools", () => {
     expect(sentry.mcpCalls).toEqual([])
   })
 
+  it("reports a failure when Sentry's MCP server is down", async () => {
+    const { client, sentry } = await connectSentry()
+    sentry.mcpDown = true
+
+    const result = await client.callTool({ name: "whoami", _meta: accountFor() })
+
+    expect(result.isError).toBe(true)
+    expect(toolText(result)).toMatch(/^Sentry request failed: /)
+  })
+
   it("refuses tools it doesn't offer, including Sentry's admin tools", async () => {
     const { client, sentry } = await connectSentry()
 

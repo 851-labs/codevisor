@@ -56,4 +56,6 @@ writeFileSync(
   new URL("../src/sentry-mcp-tools.json", import.meta.url),
   `${JSON.stringify(snapshot, null, 2)}\n`
 )
-console.log(`Saved ${snapshot.length} Sentry MCP tools. Update server.json's tool digest to match.`)
+console.log(
+  `Saved ${snapshot.length} Sentry MCP tools. Update the tool digests in plugins/sentry/server.json and plugins/sentry-integration/server.json to match.`
+)
