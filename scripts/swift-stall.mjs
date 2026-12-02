@@ -3,12 +3,15 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { promisify } from "node:util"
 
+import { stopProcessTree } from "../packages/processes/src/index.mjs"
+
 export const quietLimitMs = 5 * 60_000
 
 const pollIntervalMs = 5_000
 const defaultSampleSeconds = 3
 const sampledProcessLimit = 12
 const captureTimeoutMs = 60_000
+const exitLimitMs = 10_000
 
 const pipeCapacityProbe = `
 import os, fcntl, errno
@@ -26,7 +29,7 @@ print(total)
 
 export async function runRetryingStall(command, args, options) {
   const first = await runAttempt(command, args, options, 1)
-  if (!first.stalled) return first
+  if (!first.stalled || first.error) return first
 
   announce(
     "warning",
@@ -53,20 +56,18 @@ export function runWatched(command, args, options) {
     const watch = outputWatch(quietLimit)
     child.stdout.on("data", (chunk) => watch.forward(process.stdout, chunk))
     child.stderr.on("data", (chunk) => watch.forward(process.stderr, chunk))
+    let stopping = Promise.resolve()
     const timer = setInterval(
-      async () => {
+      () => {
         if (!watch.claimStall()) return
-        try {
-          await reportStall({
-            ...stall,
-            pid: child.pid,
-            command,
-            args,
-            quietMs: watch.quietMs()
-          })
-        } finally {
-          killTree(child.pid)
-        }
+        clearInterval(timer)
+        stopping = stopStalled({
+          ...stall,
+          pid: child.pid,
+          command,
+          args,
+          quietMs: watch.quietMs()
+        })
       },
       Math.min(pollIntervalMs, quietLimit / 2)
     )
@@ -76,7 +77,11 @@ export function runWatched(command, args, options) {
     })
     child.once("close", (status, signal) => {
       clearInterval(timer)
-      resolveRun({ status, signal, stalled: watch.stalled() })
+      const result = { status, signal, stalled: watch.stalled() }
+      stopping.then(
+        () => resolveRun(result),
+        (error) => resolveRun({ ...result, error })
+      )
     })
   })
 }
@@ -122,11 +127,13 @@ export async function reportStall(stall) {
   console.error(`\n${summary}\n\nAll diagnostics are in ${diagnostics}`)
 }
 
-export function killTree(pid) {
-  for (const { pid: member } of processTree(pid)) {
-    try {
-      process.kill(member, "SIGKILL")
-    } catch {}
+async function stopStalled(stall) {
+  try {
+    await reportStall(stall)
+  } finally {
+    await stopProcessTree(stall.pid, { graceMs: 0, forceMs: exitLimitMs }).catch((cause) => {
+      throw new Error(`${stall.command} stalled and could not be stopped`, { cause })
+    })
   }
 }
 
