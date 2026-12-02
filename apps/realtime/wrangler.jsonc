@@ -4,7 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-07-13",
   "compatibility_flags": ["nodejs_compat"],
-  "routes": [{ "pattern": "cloud.codevisor.dev", "custom_domain": true }],
+  "routes": [
+    { "pattern": "cloud.codevisor.dev", "custom_domain": true },
+    { "pattern": "realtime.codevisor.dev", "custom_domain": true }
+  ],
   "workers_dev": false,
   "triggers": { "crons": ["*/15 * * * *"] },
   "observability": {
