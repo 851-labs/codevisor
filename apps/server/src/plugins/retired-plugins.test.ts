@@ -1,3 +1,4 @@
+import type { McpServerLifecycleChange } from "@codevisor/mcp"
 import { describe, expect, it } from "vitest"
 
 import { run } from "../test-support.js"
@@ -72,7 +73,7 @@ const withBothGmails = async () => {
 }
 
 describe("retired plugins", () => {
-  it("removes an installed OAuth Gmail with all its data and leaves the app-password Gmail alone", async () => {
+  it("removes an installed OAuth Gmail with all its data, reporting its deleted subscriptions, and leaves the app-password Gmail alone", async () => {
     const fixture = await withBothGmails()
     const { db, store, vault, mcp, platform } = fixture
     const retired = await fixture.install(oauthGmail, ["oauth-account"])
@@ -90,6 +91,8 @@ describe("retired plugins", () => {
     platform.onAccountRemoving(async (serverId, accountId) => {
       signedOut.push([serverId, accountId])
     })
+    const lifecycle: Array<McpServerLifecycleChange> = []
+    mcp.subscribeServerLifecycle((change) => lifecycle.push(change))
 
     await removeRetiredPlugins({
       mcp,
@@ -114,6 +117,13 @@ describe("retired plugins", () => {
     ])
     expect((await run(db.listPluginEventSubscriptions())).map((sub) => sub.id)).toEqual([
       kept.subscription.id
+    ])
+    expect(lifecycle).toEqual([
+      {
+        kind: "removed",
+        server: { id: retired.server.id, name: retired.server.name },
+        subscriptions: [retired.subscription]
+      }
     ])
     expect(await run(db.recentPluginEvents(retired.server.id, "message.received", 10))).toEqual([])
     expect(await run(db.recentPluginEvents(kept.server.id, "message.received", 10))).toHaveLength(1)
