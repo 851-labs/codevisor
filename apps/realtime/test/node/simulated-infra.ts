@@ -80,8 +80,9 @@ export const simulation = (): Simulation => {
         ? { status: 200, body: { ok: true } }
         : { status: 404, body: "404 Not Found" }
     }
-    if (path === "/internal/health")
+    if (path === "/internal/health" || path === "/health") {
       return { status: 200, body: { ok: true, service: "realtime", version: state.served } }
+    }
     return fly(path)
   }
   const routed = (path: string): boolean =>

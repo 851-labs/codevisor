@@ -5,7 +5,7 @@ import { publicKeysOf } from "@codevisor/cloud-realtime"
 import { z } from "zod"
 
 import { cloudflareEdge } from "./cloudflare.js"
-import { prepare, preflight, rollback, switchOver, topology } from "./cutover.js"
+import { prepare, preflight, rollback, servedTopology, switchOver, topology } from "./cutover.js"
 import { flyctlFly, httpsProbe } from "./fly.js"
 import { servedByRealtime, untilLive } from "./live.js"
 import type { Infra } from "./model.js"
@@ -55,7 +55,8 @@ const option = (name: string): string | undefined => {
 
 switch (command) {
   case "topology":
-    console.log(await topology(infra()))
+    if (args.includes("--api")) console.log(await topology(infra()))
+    else console.log(await servedTopology({ probe: httpsProbe() }))
     break
   case "preflight":
     await preflight(infra(), args.includes("--strict"))
@@ -80,7 +81,7 @@ switch (command) {
   }
   default:
     console.error(
-      "Usage: cutover topology|preflight [--strict]|prepare|switch|rollback [--to <version>]|wait-live --version <id>"
+      "Usage: cutover topology [--api]|preflight [--strict]|prepare|switch|rollback [--to <version>]|wait-live --version <id>"
     )
     process.exit(1)
 }

@@ -37,7 +37,7 @@ export const servedByNodeCloud = (result: ProbeResult): boolean =>
 export const servedByCombinedWorker = (result: ProbeResult): boolean =>
   result.status === 200 &&
   field(result.body, "ok") === true &&
-  field(result.body, "runtime") !== "node"
+  field(result.body, "service") === undefined
 
 export const field = (body: unknown, name: string): unknown =>
   typeof body === "object" && body !== null ? Reflect.get(body, name) : undefined
