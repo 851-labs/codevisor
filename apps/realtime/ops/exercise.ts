@@ -84,8 +84,8 @@ export const holdConnection = async (io: ExerciseIo, seconds: number): Promise<v
     const closedAt = await new Promise<number>((resolve) => {
       const stop = setTimeout(
         () => {
-          opened.socket.close()
           resolve(Number.NaN)
+          opened.socket.close()
         },
         Math.max(0, deadline - io.now())
       )
