@@ -29,11 +29,12 @@ public struct MachineRetry {
   }
 
   private func firstWake(after delay: Duration) async -> Bool {
-    await withTaskGroup(of: Bool.self) { [policy, machines, machineId] group in
+    let connects = machines.connectSignal.subscribe(for: machineId)
+    return await withTaskGroup(of: Bool.self) { [policy] group in
       group.addTask { (try? await policy.clock.sleep(for: delay)) != nil }
       group.addTask {
-        await machines.connectSignal.next(for: machineId)
-        return true
+        for await _ in connects { return true }
+        return false
       }
       let woke = await group.next() ?? false
       group.cancelAll()
