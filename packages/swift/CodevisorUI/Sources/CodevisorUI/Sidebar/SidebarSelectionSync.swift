@@ -41,4 +41,10 @@ public enum SidebarSelectionSync {
     let tabRow = SidebarRowID.tab(target.tabID)
     return rowIDs.contains(tabRow) ? tabRow : .workspace(target.workspaceID)
   }
+
+  public static func activeWorkspace(showing target: SidebarSelectionTarget?) -> UUID? {
+    guard let target, !target.isArchived else { return nil }
+
+    return target.workspaceID
+  }
 }

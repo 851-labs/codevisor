@@ -12,12 +12,13 @@ struct WorkspaceRowCommands {
 
   func actions(
     for item: WorkspaceSidebarItem, workspace: Workspace, isPinned: Bool,
-    sectionPlacement: WorkspaceSectionPlacement?
+    sectionPlacement: WorkspaceSectionPlacement?, isActiveWorkspace: Bool
   ) -> WorkspaceRowActions {
     WorkspaceRowActions(
       pin: pin(for: item, workspace: workspace, isPinned: isPinned),
       rename: { rename(workspace) },
       archive: { archive(workspace) },
+      archiveShortcut: isActiveWorkspace ? .archiveWorkspace : nil,
       sectionMenu: sectionPlacement.map { sectionMenu(for: workspace, in: $0) }
     )
   }

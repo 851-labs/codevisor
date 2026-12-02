@@ -18,7 +18,7 @@ struct ShortcutButton: View {
 }
 
 extension View {
-  func shortcut(_ id: ShortcutID) -> some View {
-    keyboardShortcut(ShortcutCatalog.combo(for: id)?.keyboardShortcut)
+  func shortcut(_ id: ShortcutID?) -> some View {
+    keyboardShortcut(id.flatMap(ShortcutCatalog.combo(for:))?.keyboardShortcut)
   }
 }

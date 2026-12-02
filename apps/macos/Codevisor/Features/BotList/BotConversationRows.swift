@@ -76,7 +76,7 @@ struct BotConversationRows: View {
           Label("Archive", systemImage: "archivebox")
             .labelStyle(.titleAndIcon)
         }
-        .shortcut(.archiveWorkspace)
+        .shortcut(bot.id == selectedBotID ? .archiveWorkspace : nil)
       }
       .id(bot.id)
   }

@@ -86,7 +86,8 @@ struct WorkspaceChildAgents {
         commands.actions(
           for: item, workspace: workspace, isPinned: commands.isPinned(workspace),
           sectionPlacement: WorkspaceSectionPlacement(
-            workspace.id, in: listing.tree, membership: environment.workspaceSections.membership)))
+            workspace.id, in: listing.tree, membership: environment.workspaceSections.membership),
+          isActiveWorkspace: false))
     ) {
       open(listItem, showing: chat)
     }

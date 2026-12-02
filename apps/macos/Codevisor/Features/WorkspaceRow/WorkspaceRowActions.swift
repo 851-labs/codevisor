@@ -4,6 +4,7 @@ struct WorkspaceRowActions {
   let pin: WorkspacePin?
   let rename: () -> Void
   let archive: () -> Void
+  var archiveShortcut: ShortcutID? = nil
   var sectionMenu: MoveToSectionMenu? = nil
   var noun = "workspace"
 
@@ -14,6 +15,6 @@ struct WorkspaceRowActions {
         action()
         rename()
       },
-      archive: archive, sectionMenu: sectionMenu, noun: noun)
+      archive: archive, archiveShortcut: archiveShortcut, sectionMenu: sectionMenu, noun: noun)
   }
 }
