@@ -63,13 +63,16 @@ public enum ClientStorageBootstrap {
         migrateRenamedApplicationSupport: true,
         renamedLegacyDirectory: nil
       )
+      LaunchTimeline.shared.mark(.storageOpened)
       let storage = ClientStorage(
         database: opened.database,
         store: opened.store,
         launchSnapshot: ClientLaunchSnapshot.read(from: opened.store, cache: opened.cache),
         cache: opened.cache
       )
-      return (storage, try? opened.database.allPreferences())
+      let preferences = try? opened.database.allPreferences()
+      LaunchTimeline.shared.mark(.stateLoaded)
+      return (storage, preferences)
     }.value
     await MainActor.run {
       ClientPreferences.shared.configure(database: storage.database, preferences: preferences)
