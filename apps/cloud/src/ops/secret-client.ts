@@ -4,7 +4,7 @@ import { z } from "zod"
 
 import { openSecrets, SealedSecretsBody } from "./sealed-secrets.js"
 import { SECRET_CHECK_PATH, type SecretCheck, type SessionSample } from "./secret-check.js"
-import { REQUIRED_CLOUD_SECRETS, type CloudSecrets } from "./secret-names.js"
+import type { CloudSecrets } from "./secret-names.js"
 import type { SecretSink } from "./secret-sinks.js"
 import { SECRET_TRANSFER_PATH } from "./secret-transfer.js"
 
@@ -19,12 +19,12 @@ export const transferCloudSecrets = async (
   sourceUrl: string,
   sinks: ReadonlyArray<SecretSink>
 ): Promise<TransferReport> => {
-  const secrets = await receiveSecrets(signer, sourceUrl)
-  const absent = REQUIRED_CLOUD_SECRETS.filter((name) => secrets.values[name] === undefined)
-  if (absent.length > 0)
-    throw new Error(`The Worker has no ${absent.join(", ")}; nothing was written`)
+  for (const sink of sinks) await checked(sink)
+  await workerIsReady(signer, sourceUrl)
 
-  for (const sink of sinks) await withRetries(() => sink.write(secrets))
+  const secrets = await receiveSecrets(signer, sourceUrl)
+  const failures = await writeEverywhere(sinks, secrets)
+  if (failures.length > 0) throw new Error(failures.join("\n"))
   return {
     transferred: Object.keys(secrets.values),
     missing: secrets.missing,
@@ -62,6 +62,57 @@ export const verified = (report: VerifyReport): boolean =>
   report.onlyAtSource.length === 0 &&
   report.sourceSignatureVerifiesAtTarget &&
   report.targetSignatureVerifiesAtSource
+
+const checked = async (sink: SecretSink): Promise<void> => {
+  try {
+    await sink.check()
+  } catch (cause) {
+    throw new Error(`${sink.name} isn't ready, so the Worker wasn't called: ${messageOf(cause)}`, {
+      cause
+    })
+  }
+}
+
+const workerIsReady = async (signer: RealtimeSigner, sourceUrl: string): Promise<void> => {
+  const token = await signer.opsToken({
+    purpose: "secret-transfer",
+    id: crypto.randomUUID(),
+    receiverKey: unusableReceiverKey
+  })
+  const response = await fetch(`${sourceUrl}${SECRET_TRANSFER_PATH}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` }
+  })
+  if (response.status === 400) return
+  throw new Error(
+    `The Worker isn't ready for the transfer: ${workerRefusals[response.status] ?? `it answered ${response.status}`}`
+  )
+}
+
+const unusableReceiverKey = "preflight"
+
+const workerRefusals: Readonly<Record<number, string>> = {
+  401: "it doesn't accept this REALTIME_SIGNING_KEY",
+  404: "the transfer route is closed or missing",
+  409: "it lacks BETTER_AUTH_SECRET or REALTIME_SIGNING_KEY",
+  410: "its one transfer has already been used"
+}
+
+const writeEverywhere = async (
+  sinks: ReadonlyArray<SecretSink>,
+  secrets: CloudSecrets
+): Promise<string[]> => {
+  const failures: string[] = []
+  for (const sink of sinks) {
+    await withRetries(() => sink.write(secrets)).catch((cause: unknown) => {
+      failures.push(`${sink.name}: ${messageOf(cause)}`)
+    })
+  }
+  return failures
+}
+
+const messageOf = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause)
 
 const receiveSecrets = async (signer: RealtimeSigner, sourceUrl: string): Promise<CloudSecrets> => {
   const receiver = generateDeviceKeyPair()

@@ -25,6 +25,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: cloud-production
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node
