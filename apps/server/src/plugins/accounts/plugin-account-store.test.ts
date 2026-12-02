@@ -62,3 +62,14 @@ it("lists a plugin's accounts oldest first, skipping removed and unreadable sync
   expect(await store.get("older")).toEqual(record("older", "2026-10-27T09:00:00.000Z"))
   expect(await store.get("removed")).toBeUndefined()
 })
+
+it("forgets a saved name that only repeats the account's identity", async () => {
+  const { services } = await makeServices("server-a")
+  const store = makePluginAccountStore(services.db, "server-a")
+  const created = "2026-10-27T09:00:00.000Z"
+  await store.save(record("echo", created, { label: "Me@Gmail.com", identity: "me@gmail.com" }))
+  await store.save(record("named", created, { label: "Work", identity: "me@gmail.com" }))
+
+  expect(await store.get("echo")).toEqual(expect.not.objectContaining({ label: expect.anything() }))
+  expect(await store.get("named")).toMatchObject({ label: "Work", identity: "me@gmail.com" })
+})

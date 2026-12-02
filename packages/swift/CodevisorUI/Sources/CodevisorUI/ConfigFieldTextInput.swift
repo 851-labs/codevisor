@@ -23,9 +23,7 @@ struct ConfigFieldTextInput: View {
   private func input(title: String) -> some View {
     if isSecure {
       SecureField(title, text: $text, prompt: prompt)
-        #if os(iOS)
-          .textContentType(.oneTimeCode)
-        #endif
+        .pluginSecretEntry()
     } else {
       TextField(title, text: $text, prompt: prompt)
         .autocorrectionDisabled()

@@ -215,7 +215,8 @@ export const makePluginAccounts = (deps: PluginAccountsDeps): PluginAccounts => 
     context: async (serverId, accountId) => {
       const accounts = await accountsOf(serverId)
       const chosen = accounts.find(
-        (record) => accountId === undefined || record.id === accountId || record.label === accountId
+        (record) =>
+          accountId === undefined || [record.id, record.label, record.identity].includes(accountId)
       )
       return chosen === undefined ? undefined : contextOf(chosen)
     },
@@ -281,8 +282,8 @@ const fieldsRecord = ({
 }: FieldsAccount): PluginAccountRecord => ({
   id,
   plugin: pluginKeyOf(server),
-  ...labelOf(request.label, previous?.label ?? checked.label, split.values),
-  ...identityOf(checked.identity ?? previous?.identity),
+  ...labelOf(request.label, previous?.label ?? checked.label),
+  ...identityOf(checked.identity ?? previous?.identity ?? urlHost(split.values)),
   method: "fields",
   values: split.values,
   secretsSet: Object.keys(split.secrets).toSorted(),
@@ -293,17 +294,16 @@ const fieldsRecord = ({
 
 const labelOf = (
   requested: string | undefined,
-  previous: string | undefined,
-  values: Readonly<Record<string, string | number | boolean>>
+  previous: string | undefined
 ): { readonly label?: string } => {
-  const label = requested?.trim() || previous || defaultLabel(values)
-  return label === undefined ? {} : { label }
+  const label = requested === undefined ? previous : requested.trim()
+  return label === undefined || label === "" ? {} : { label }
 }
 
 const identityOf = (identity: string | undefined): { readonly identity?: string } =>
   identity === undefined ? {} : { identity }
 
-const defaultLabel = (values: Readonly<Record<string, string | number | boolean>>) => {
+const urlHost = (values: Readonly<Record<string, string | number | boolean>>) => {
   const url = values.url
   if (typeof url !== "string") return undefined
   return new URL(url).host

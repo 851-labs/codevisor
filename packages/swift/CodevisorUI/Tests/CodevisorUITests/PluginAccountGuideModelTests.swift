@@ -111,6 +111,25 @@ struct PluginAccountGuideModelTests {
     #expect(setup.steps.map(\.title) == ["Create the app", "Paste the token"] && setup.stepIndex == 0)
   }
 
+  @Test("A link after the address step opens for the address the user entered")
+  func guidedSetupLinkUsesEarlierField() async throws {
+    let transport = SetupTransport()
+    transport.respond("GET /v1/plugins/mcp-1/accounts/acct-new/guide", with: Self.addressFirstGuide)
+    let spec = try JSONDecoder().decode(ServerPluginAccountSpec.self, from: Data(Self.addressFirstSpec.utf8))
+    let setup = PluginAccountGuideModel(
+      spec: spec, serverId: "mcp-1", client: client(transport), accountId: "acct-new")
+    await setup.load()
+    var opened: [URL] = []
+
+    #expect(!setup.canContinue)
+    setup.setValue(.string(" Dana+work@gmail.com "), for: "email")
+    #expect(await setup.continueSetup { opened.append($0) } == nil)
+    #expect(await setup.continueSetup { opened.append($0) } == nil)
+
+    #expect(opened == [URL(string: "https://myaccount.google.com/apppasswords?authuser=Dana%2Bwork%40gmail.com")!])
+    #expect(setup.stepIndex == 2 && setup.primaryAction == .connect)
+  }
+
   private func client(_ transport: SetupTransport) -> CodevisorServerClient {
     CodevisorServerClient(config: CodevisorServerConfig(requestTransport: transport))
   }
@@ -126,6 +145,20 @@ struct PluginAccountGuideModelTests {
     {"accountId":"acct-new","title":"Connect Grafana","summary":"Make a token.","steps":[\
     {"title":"Create the app","detail":"d","link":{"title":"Open","url":"https://g.example/new?x=1"},"fields":[]},\
     {"title":"Paste the token","detail":"d","fields":["token"]}]}
+    """
+
+  private static let addressFirstSpec = """
+    {"label":"Gmail account","fields":[{"key":"email","label":"Gmail address","type":"email","required":true},\
+    {"key":"appPassword","label":"App password","type":"secret","required":true}],\
+    "guide":{"title":"Connect Gmail","summary":"s","steps":[]}}
+    """
+
+  private static let addressFirstGuide = """
+    {"accountId":"acct-new","title":"Connect Gmail","summary":"s","steps":[\
+    {"title":"Gmail address","detail":"d","fields":["email"]},\
+    {"title":"Create an app password","detail":"d",\
+    "link":{"title":"Create","url":"https://myaccount.google.com/apppasswords?authuser={{fields.email}}"},"fields":[]},\
+    {"title":"App password","detail":"d","fields":["appPassword"]}]}
     """
 
   private static let twoFieldSpec = """

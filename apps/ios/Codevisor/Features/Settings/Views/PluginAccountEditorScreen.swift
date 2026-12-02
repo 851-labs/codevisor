@@ -21,7 +21,7 @@ struct PluginAccountEditorScreen: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", role: .cancel) { dismiss() }
+          Button("Cancel", role: .cancel) { Task { await closeWithoutSaveOffer() } }
         }
         ToolbarItem(placement: .confirmationAction) {
           Button(editing.submitTitle) { Task { await submit() } }
@@ -29,10 +29,18 @@ struct PluginAccountEditorScreen: View {
         }
       }
     }
+    .interactiveDismissDisabled(editing.draft.hasTypedSecret)
+    .background(SheetDismissAttemptObserver { Task { await closeWithoutSaveOffer() } })
   }
 
   private func submit() async {
     guard await model.submit(editing), model.errorMessage == nil else { return }
+    await closeWithoutSaveOffer()
+  }
+
+  private func closeWithoutSaveOffer() async {
+    editing.draft.clearSecretValues()
+    try? await Task.sleep(for: .milliseconds(100))
     dismiss()
   }
 }

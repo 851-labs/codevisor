@@ -55,7 +55,7 @@ describe("plugin account routes", () => {
     expect(account).toEqual({
       id: expect.any(String),
       plugin: "dev.codevisor/grafana",
-      label: "grafana.example.com",
+      identity: "grafana.example.com",
       method: "fields",
       values: { url: "https://grafana.example.com" },
       secretsSet: ["token", "webhookSecret"],
@@ -67,7 +67,7 @@ describe("plugin account routes", () => {
     expect(JSON.stringify([saved.body, listed.body, synced])).not.toContain("glsa_secret")
     expect(await running.platform.accountSource.meta(running.grafana.id)).toEqual({
       id: account.id,
-      label: "grafana.example.com",
+      identity: "grafana.example.com",
       fields: {
         url: "https://grafana.example.com",
         token: "glsa_secret",
@@ -95,6 +95,12 @@ describe("plugin account routes", () => {
       label: "Production"
     })
     await expect(running.vault.token(oldCredential)).rejects.toThrow()
+
+    const cleared = await send(running, "PUT", `${running.accountsPath}/${created.id}`, {
+      label: " ",
+      values: { url: "https://grafana.example.com" }
+    })
+    expect(cleared.body).toEqual(expect.not.objectContaining({ label: expect.anything() }))
   })
 
   it("removes an account and revokes its credential", async () => {

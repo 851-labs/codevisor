@@ -26,7 +26,7 @@ const graphqlSpec = (provider: FakeOAuthProvider): PluginAccountSpec => ({
 })
 
 describe("plugin account OAuth", () => {
-  it("signs in with PKCE and names the account after the provider's identity", async () => {
+  it("signs in with PKCE and identifies the account by the provider's identity, leaving it unnamed", async () => {
     const { accounts, provider, server, changes, signIn } = await oauthFixture(exampleSpec, {
       scope: "mail.read openid",
       expiresIn: 3600
@@ -53,7 +53,6 @@ describe("plugin account OAuth", () => {
       {
         id: expect.any(String),
         plugin: "example.mail",
-        label: "dana@example.com",
         identity: "dana@example.com",
         method: "oauth2",
         values: { clientId: "client-1" },
@@ -75,7 +74,6 @@ describe("plugin account OAuth", () => {
 
     expect(context).toEqual({
       id: expect.any(String),
-      label: "dana@example.com",
       identity: "dana@example.com",
       accessToken: "access-1",
       fields: { clientId: "client-1", clientSecret: "client-secret" }
@@ -158,7 +156,10 @@ describe("plugin account OAuth", () => {
       }
     ])
     expect(await accounts.list(server.id)).toEqual([
-      expect.objectContaining({ label: "dana@acme.com", identity: "dana@acme.com" })
+      expect.objectContaining({ identity: "dana@acme.com" })
+    ])
+    expect(await accounts.list(server.id)).toEqual([
+      expect.not.objectContaining({ label: expect.anything() })
     ])
     expect(await accounts.list(server.id)).toEqual([
       expect.not.objectContaining({ routeKeys: expect.anything() })

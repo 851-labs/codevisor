@@ -41,6 +41,14 @@ public struct ConfigFieldDraft: Equatable, Sendable {
     return values.filter { keys.contains($0.key) && !Self.isBlank($0.value) }
   }
 
+  public var hasTypedSecret: Bool {
+    fields.contains { $0.isSecret && !Self.isBlank(values[$0.key] ?? .string("")) }
+  }
+
+  public mutating func clearSecretValues() {
+    for field in fields where field.isSecret { values[field.key] = nil }
+  }
+
   public func keepsSavedSecret(_ field: ServerConfigField) -> Bool {
     field.isSecret && secretsSet.contains(field.key)
   }

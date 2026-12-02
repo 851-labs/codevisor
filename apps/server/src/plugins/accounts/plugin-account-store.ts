@@ -90,6 +90,15 @@ const liveRecord = (entry: SyncEntryRecord): ReadonlyArray<PluginAccountRecord> 
   if (entry.deleted === true) return []
   const decoded = Schema.decodeUnknownOption(RecordSchema)(entry.value)
   if (decoded._tag === "None" || decoded.value.id !== entry.key) return []
-  const { credential, ...rest } = decoded.value
-  return [{ ...rest, ...(credential === undefined ? {} : { credential }) }]
+  const { credential, label, ...rest } = decoded.value
+  return [
+    {
+      ...rest,
+      ...(namesItself(label, rest.identity) ? {} : { label }),
+      ...(credential === undefined ? {} : { credential })
+    }
+  ]
 }
+
+const namesItself = (label: string | undefined, identity: string | undefined): boolean =>
+  label === undefined || label.toLowerCase() === identity?.toLowerCase()

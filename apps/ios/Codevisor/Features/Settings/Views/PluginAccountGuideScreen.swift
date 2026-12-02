@@ -34,15 +34,25 @@ struct PluginAccountGuideScreen: View {
 
   private var pages: [PluginAccountGuidePage] { PluginAccountGuidePage.pages(in: model) }
 
-  private var fieldSteps: [ServerPluginAccountGuide.Step] {
-    model.steps.filter { !$0.fields.isEmpty && $0.id != model.cloudSignInStep?.id }
+  private var currentPage: PluginAccountGuidePage? { path.last ?? pages.first }
+
+  private func fieldEntries(on page: PluginAccountGuidePage) -> [FieldEntry] {
+    guard case let .form(stepIndices) = page else { return [] }
+    return stepIndices.flatMap { index in
+      let step = model.steps[index]
+      let stepFields = model.fields(in: step)
+      return stepFields.map { field in
+        FieldEntry(field: field, hint: field.key == stepFields.last?.key ? step.hint : nil)
+      }
+    }
   }
 
-  private var fields: [ServerConfigField] { fieldSteps.flatMap(model.fields(in:)) }
-
-  private var firstEmptyField: String? {
-    fields.map(\.key).first { (model.value(for: $0)?.text ?? "").isEmpty }
+  private func firstEmptyField(on page: PluginAccountGuidePage?) -> String? {
+    guard let page else { return nil }
+    return fieldEntries(on: page).map(\.field.key).first { (model.value(for: $0)?.text ?? "").isEmpty }
   }
+
+  private func isLastPage(_ page: PluginAccountGuidePage) -> Bool { page == pages.last }
 
   private func page(_ page: PluginAccountGuidePage) -> some View {
     content(for: page)
@@ -68,19 +78,21 @@ struct PluginAccountGuideScreen: View {
       )
     case let .link(stepIndex):
       linkExplainer(step: model.steps[stepIndex], page: page)
-    case .fields:
+    case .form:
+      let entries = fieldEntries(on: page)
       Form {
-        ForEach(Array(fieldEntries.enumerated()), id: \.element.field.key) { position, entry in
+        ForEach(Array(entries.enumerated()), id: \.element.field.key) { position, entry in
           PluginAccountGuideFieldSection(
             field: entry.field, hint: entry.hint, showsError: entry.field.key == errorFieldKey,
-            isLast: position == fieldEntries.count - 1, model: model, focusedField: $focusedField, onSubmit: submit
+            isLast: position == entries.count - 1 && isLastPage(page), model: model, focusedField: $focusedField,
+            onSubmit: { submit(on: page) }
           )
           .id(entry.field.key)
         }
         loadErrorSection
       }
       .scrollDismissesKeyboard(.interactively)
-      .onAppear { focusedField = firstEmptyField }
+      .onAppear { focusedField = firstEmptyField(on: page) }
     }
   }
 
@@ -107,18 +119,9 @@ struct PluginAccountGuideScreen: View {
     let hint: String?
   }
 
-  private var fieldEntries: [FieldEntry] {
-    fieldSteps.flatMap { step in
-      let stepFields = model.fields(in: step)
-      return stepFields.map { field in
-        FieldEntry(field: field, hint: field.key == stepFields.last?.key ? step.hint : nil)
-      }
-    }
-  }
-
   private var errorFieldKey: String? {
     guard model.errorMessage != nil else { return nil }
-    return model.rejectedFieldKey ?? fields.last?.key
+    return model.rejectedFieldKey ?? pages.last.flatMap { fieldEntries(on: $0).last?.field.key }
   }
 
   private var cloudSignInNote: String {
@@ -137,7 +140,7 @@ struct PluginAccountGuideScreen: View {
   }
 
   private func title(for page: PluginAccountGuidePage) -> String {
-    page == .fields ? model.title : ""
+    page.isForm ? model.title : ""
   }
 
   @ToolbarContentBuilder
@@ -147,7 +150,7 @@ struct PluginAccountGuideScreen: View {
         Button(role: .close, action: close)
       }
     }
-    if page == .fields {
+    if page.isForm, isLastPage(page) {
       ToolbarItem(placement: .confirmationAction) {
         if model.isSaving {
           ProgressView()
@@ -156,6 +159,12 @@ struct PluginAccountGuideScreen: View {
             .buttonStyle(.glassProminent)
             .disabled(!model.canConnect)
         }
+      }
+    } else if page.isForm {
+      ToolbarItem(placement: .confirmationAction) {
+        Button("Next") { next(after: page) }
+          .buttonStyle(.glassProminent)
+          .disabled(firstEmptyField(on: page) != nil || model.guide == nil)
       }
     }
   }
@@ -174,7 +183,7 @@ struct PluginAccountGuideScreen: View {
   }
 
   private func openLink(of step: ServerPluginAccountGuide.Step) {
-    guard let link = step.link, let url = URL(string: link.url) else { return }
+    guard let link = step.link, let url = model.url(of: link) else { return }
     openedLink = true
     openURL(url)
   }
@@ -184,27 +193,42 @@ struct PluginAccountGuideScreen: View {
     if model.needsCloudSignIn { checkCloudSignIn() }
     if openedLink {
       openedLink = false
-      if path.last == .fields { focusedField = firstEmptyField }
+      if currentPage?.isForm == true { focusedField = firstEmptyField(on: currentPage) }
     }
   }
 
-  private func submit() {
-    if let next = firstEmptyField {
+  private func submit(on page: PluginAccountGuidePage) {
+    if let next = firstEmptyField(on: page) {
       focusedField = next
       return
     }
-    connect()
+    if isLastPage(page) {
+      connect()
+    } else {
+      next(after: page)
+    }
   }
 
   private func connect() {
     guard model.canConnect else { return }
     focusedField = nil
     Task {
-      guard await model.connect() != nil else { return }
+      guard await model.connect() != nil else {
+        showRejectedField()
+        return
+      }
 
       await onSaved()
       await closeWithoutSaveOffer()
     }
+  }
+
+  private func showRejectedField() {
+    guard let key = model.rejectedFieldKey,
+      let page = pages.first(where: { page in fieldEntries(on: page).contains { $0.field.key == key } }),
+      page != currentPage, let index = pages.firstIndex(of: page)
+    else { return }
+    path = Array(pages.dropFirst().prefix(index))
   }
 
   private func closeWithoutSaveOffer() async {
