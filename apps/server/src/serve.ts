@@ -328,7 +328,7 @@ export const runServe = (
       initializeOptionalServerFeature("File delivery skill", attachingFilesSkill),
       initializeOptionalServerFeature("Plugin skill", () => pluginAuthoringSkill())
     ].filter((skill) => skill !== undefined)
-    const pluginCatalog = bootPluginCatalog(db, () => cloudControl.serverUrl?.())
+    const pluginCatalog = bootPluginCatalog(db, cloudControl)
     const credentialVault = mcpCredentialVault(dirname(databasePath))
     const pluginPlatform = makePluginPlatform({
       db,

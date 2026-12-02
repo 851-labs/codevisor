@@ -396,6 +396,7 @@ export const makeCloudServerControl = (
       | "machineName"
       | "machines"
       | "requestGateway"
+      | "cloudFetch"
       | "connectWithInvite"
       | "invite"
       | "removePeer"
@@ -449,6 +450,7 @@ export const makeCloudServerControl = (
       removeMachinePeer(fetchImpl(), await storedCredentials(), deviceId),
     machineRequest: async (method, path, body) =>
       machineApiRequest(fetchImpl(), await storedCredentials(), { method, path, body }),
+    cloudFetch: (input, init) => fetchImpl()(input, init),
     close: async () => {
       await current?.stop()
     },
@@ -458,7 +460,7 @@ export const makeCloudServerControl = (
       const stored = await readUsableCredentials(options)
       const removedFromAccount = await removeMachineFromCloudAccount(
         stored?.credentials,
-        options.fetchImpl ?? ((input, init) => fetch(input, init)),
+        fetchImpl(),
         options.log
       )
       await removeCloudCredentials(options.credentialsPath)
