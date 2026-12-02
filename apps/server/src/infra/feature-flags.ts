@@ -19,12 +19,6 @@ export const featureFlagCatalog: ReadonlyArray<FeatureFlagDefinition> = [
       "Adds a Developer section to the command palette with tools such as the debug overlay."
   },
   {
-    id: "sentryPlugin",
-    title: "Sentry Plugin",
-    description:
-      "Shows Sentry in Browse Plugins on all your devices, in place of Sentry's own MCP server. You sign in with Sentry."
-  },
-  {
     id: "sentryIntegrationPlugin",
     title: "Sentry Integration Plugin",
     description:

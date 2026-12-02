@@ -31,8 +31,8 @@ const developerMode = {
   enabled: true
 }
 const sentry = {
-  id: "sentryPlugin",
-  title: "Sentry Plugin",
+  id: "sentryIntegrationPlugin",
+  title: "Sentry Integration Plugin",
   description: "Shows Sentry.",
   enabled: false
 }
@@ -44,8 +44,8 @@ describe("codevisor flags", () => {
     })
     expect(await flagsListCommand(deps)).toBe(0)
     expect(logs).toEqual([
-      "developerMode  on   Adds a Developer section.",
-      "sentryPlugin   off  Shows Sentry."
+      "developerMode            on   Adds a Developer section.",
+      "sentryIntegrationPlugin  off  Shows Sentry."
     ])
   })
 
@@ -67,12 +67,14 @@ describe("codevisor flags", () => {
     const { deps, errors } = world({
       "PUT /v1/feature-flags/robots": {
         status: 404,
-        body: { error: "Unknown feature flag: robots. Known flags: sentryPlugin" }
+        body: {
+          error: "Unknown feature flag: robots. Known flags: developerMode, sentryIntegrationPlugin"
+        }
       }
     })
     expect(await flagsSetCommand(deps, { flag: "robots", enabled: true })).toBe(1)
     expect(errors).toEqual([
-      "Couldn't turn robots on: Unknown feature flag: robots. Known flags: sentryPlugin"
+      "Couldn't turn robots on: Unknown feature flag: robots. Known flags: developerMode, sentryIntegrationPlugin"
     ])
   })
 })

@@ -6,7 +6,7 @@ import { makeServerDiagnostics } from "./server-diagnostics.js"
 
 const settings = (overrides: Partial<TelemetrySettings> = {}): TelemetrySettings => ({
   enabled: async () => true,
-  enabledFlags: async () => new Set(["sentryPlugin", "developerMode"]),
+  enabledFlags: async () => new Set(["sentryIntegrationPlugin", "developerMode"]),
   updateChannel: async () => "alpha",
   ...overrides
 })
@@ -63,9 +63,9 @@ describe("makeServerDiagnostics", () => {
       route: "GET /v1/sessions",
       component: "http",
       update_channel: "alpha",
-      feature_flags: "developerMode,sentryPlugin",
+      feature_flags: "developerMode,sentryIntegrationPlugin",
       flag_developerMode: "true",
-      flag_sentryPlugin: "true"
+      flag_sentryIntegrationPlugin: "true"
     })
     expect(event?.exception.values.map(({ type, value }) => ({ type, value }))).toEqual([
       { type: "TypeError", value: "token=<redacted> rejected" },
