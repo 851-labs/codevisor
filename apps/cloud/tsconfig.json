@@ -27,8 +27,8 @@
     "scripts",
     "test",
     "worker-configuration.d.ts",
-    "drizzle.config.ts",
     "vitest.config.ts",
-    "auth-generate.config.ts"
+    "auth-generate.config.ts",
+    "vitest.node.config.ts"
   ]
 }

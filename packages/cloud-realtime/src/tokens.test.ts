@@ -76,4 +76,29 @@ describe("realtime tokens", () => {
       JSON.parse(DEV_REALTIME_PUBLIC_KEYS)
     )
   })
+
+  it("binds ops tokens to one purpose and carries the receiver key", async () => {
+    const signer = realtimeSigner(DEV_REALTIME_SIGNING_KEY)
+    const verifier = realtimeVerifier(DEV_REALTIME_PUBLIC_KEYS)
+    const transfer = await signer.opsToken({
+      purpose: "secret-transfer",
+      id: "transfer-0000000001",
+      receiverKey: "receiver-key"
+    })
+    const check = await signer.opsToken({ purpose: "secret-check", id: "check-000000000001" })
+
+    expect(await verifier.verifyOpsToken(transfer, "secret-transfer")).toEqual({
+      purpose: "secret-transfer",
+      id: "transfer-0000000001",
+      receiverKey: "receiver-key"
+    })
+    expect(await verifier.verifyOpsToken(check, "secret-check")).toEqual({
+      purpose: "secret-check",
+      id: "check-000000000001"
+    })
+    expect(await verifier.verifyOpsToken(transfer, "secret-check")).toBeUndefined()
+    expect(
+      await verifier.verifyOpsToken(await signer.internalToken(), "secret-check")
+    ).toBeUndefined()
+  })
 })

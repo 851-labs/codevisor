@@ -221,8 +221,15 @@ off by default because its packages add a few seconds to every boot.
   `tmp/.codevisor/logs/server.log`. With `dev:linux`, Dev Cloud's data is
   under `tmp/remote-cloud`, its Linux workspace under `tmp/container`, and
   its server log in `tmp/container/state/server.log`.
-- **Dev cloud:** the banner's `cloud:` address (`wrangler dev`, its Durable
-  Objects in `tmp/.wrangler`). Its Postgres keeps its data in `tmp/postgres`
+- **Dev cloud:** two processes behind the banner's `cloud:` address, laid out
+  like production. The local realtime Worker (`wrangler dev` in
+  `apps/realtime`, its Durable Objects in `tmp/.wrangler`) listens on that
+  address, serves the realtime paths (`/connect`, inboxes, pushes, relay
+  authorization, `/internal/*`), and forwards everything else to the Node
+  cloud (`apps/cloud/dist/server.mjs`, rebuilt by `bun build --watch` and
+  restarted by `node --watch`) on a second port derived from the worktree
+  (12000-19999). Both log into the runner's output and stop with the runner.
+  Its Postgres keeps its data in `tmp/postgres`
   and logs to `tmp/runtime/postgres.log`; the port is derived from the worktree
   path (22000-29999, the next free one when taken). Delete `tmp/postgres` with
   the runner stopped to start the dev cloud from an empty database.
@@ -276,11 +283,12 @@ manual cleanup:
 - The Dev Cloud container stops itself when the worktree's `tmp/` is
   deleted, even if no runner is left to remove it, and `--rm` then deletes
   its disk.
-- The dev cloud's Postgres runs inside the runner's process tree, so it
-  stops with the runner, also when the runner is killed. If one is ever left
+- The dev cloud's Postgres, realtime Worker and Node cloud run inside the
+  runner's process tree, so they stop with the runner, also when the runner
+  is killed. If one is ever left
   running, it exits on its own within about 15 seconds of its `tmp/postgres`
   being deleted, and the next runner start in the worktree stops it first.
-  The cloud tests start their own Postgres per run under
+  The cloud tests (workerd and Node) start their own Postgres per run under
   `tmp/cloud-test-postgres` and delete it afterwards; a later test run removes
   folders a killed run left behind.
 - Every dev runner start, in any worktree, cleans up after worktrees that no

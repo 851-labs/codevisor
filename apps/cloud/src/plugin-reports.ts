@@ -6,12 +6,15 @@ import type { CloudEnv } from "./env.js"
 import { pluginPageUrl, pluginPublisher } from "./plugin-ids.js"
 import type { PluginReport } from "./plugin-moderation-store.js"
 
-export const notifyPluginReports = async (env: CloudEnv): Promise<void> => {
+export const notifyPluginReports = async (
+  env: CloudEnv,
+  db: CloudQueries = env.DB
+): Promise<void> => {
   const webhook = reportWebhook(env)
   if (webhook === undefined) return
 
-  const pending = await pendingReports(env.DB)
-  for (const report of pending) await deliverReport(env, webhook, report)
+  const pending = await pendingReports(db)
+  for (const report of pending) await deliverReport(env, db, webhook, report)
 }
 
 type PendingReport = PluginReport
@@ -30,11 +33,17 @@ const reportWebhook = (env: CloudEnv): URL | undefined => {
 const isSlackWebhook = (url: URL): boolean =>
   url.origin === "https://hooks.slack.com" && url.pathname.startsWith("/services/")
 
-const deliverReport = async (env: CloudEnv, webhook: URL, report: PendingReport) => {
+const deliverReport = async (
+  env: CloudEnv,
+  db: CloudQueries,
+  webhook: URL,
+  report: PendingReport
+) => {
   const delivered = await postToSlack(env, webhook, report).catch(() => false)
   if (!delivered) return
 
-  await env.DB.update(pluginReports)
+  await db
+    .update(pluginReports)
     .set({ notifiedAt: Date.now() })
     .where(eq(pluginReports.id, report.id))
 }

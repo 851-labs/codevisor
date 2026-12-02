@@ -10,6 +10,7 @@ export interface RealtimeBindings {
   readonly REALTIME_DIRECTORY: DurableObjectNamespace<RealtimeDirectory>
   readonly CLOUD?: CloudFetcher
   readonly CLOUD_URL?: string
+  readonly FORWARD_UNMATCHED_TO?: string
   readonly REALTIME_PUBLIC_KEYS?: string
   readonly DEV_AUTH?: string
   readonly HOOKS_BASE_URL?: string

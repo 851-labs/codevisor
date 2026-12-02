@@ -1,0 +1,1 @@
+export const SECRET_TRANSFER_CLOSES_AT = Date.parse("2026-12-22T00:00:00Z")

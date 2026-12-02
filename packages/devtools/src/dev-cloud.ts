@@ -2,9 +2,9 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process"
 import { readFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
-import { delay } from "./child-processes.ts"
-import type { CommandRunner } from "./commands.ts"
-import { CLOUD_DATABASE_VARIABLE, type CloudDevDatabase } from "./dev-cloud-database.ts"
+import { delay, waitForExit, type ExitStatus } from "./child-processes.ts"
+import { runCommand, type CommandRunner } from "./commands.ts"
+import type { CloudDevDatabase } from "./dev-cloud-database.ts"
 import type { DevelopmentLayout } from "./dev-layout.ts"
 import { findAvailablePort, isPortAvailable, parsePort } from "./ports.ts"
 
@@ -14,14 +14,22 @@ export interface CloudDevInstance {
   readonly cloudExtraVariables: Array<string>
   readonly cloudPersistPath: string
   readonly cloudPort: number
+  readonly cloudServerPort: number
   readonly cloudUrl: string
+}
+
+export interface CloudDevStack {
+  readonly exited: Promise<ExitStatus>
+  readonly running: () => boolean
+  readonly kill: (signal?: NodeJS.Signals) => void
 }
 
 type Environment = Readonly<Record<string, string | undefined>>
 
 const cloudPortBase = 41_000
 const cloudPortRange = 10_000
-const readinessAttempts = 120
+const cloudServerPorts = { base: 12_000, range: 8_000 }
+const readinessAttempts = 240
 const readinessPollMilliseconds = 250
 
 export function cloudWranglerEnvironment(
@@ -55,13 +63,38 @@ export async function resolveCloudDevInstance(options: {
       .flatMap(([key, value]) => ["--var", `${key}:${value}`]),
     cloudPersistPath: options.layout.wrangler,
     cloudPort,
+    cloudServerPort: await cloudServerPortFor(options.instanceHash, cloudPort),
     cloudUrl: `http://localhost:${cloudPort}`
   }
+}
+
+export async function buildCloudServer(repoRoot: string): Promise<void> {
+  await runCommand("bun", ["run", "--cwd", "apps/cloud", "build:generated"], { cwd: repoRoot })
+  await runCommand("bun", ["run", "--cwd", "apps/cloud", "build:server"], { cwd: repoRoot })
 }
 
 export function spawnCloudDev(options: {
   readonly cloud: CloudDevInstance
   readonly database: CloudDevDatabase | undefined
+  readonly listensBeyondLoopback: boolean
+  readonly repoRoot: string
+  readonly worktreeName: string
+}): CloudDevStack {
+  const processes = [
+    spawnRealtime(options),
+    ...(options.database === undefined ? [] : spawnCloudServer(options, options.database))
+  ]
+  return {
+    exited: Promise.race(processes.map(waitForExit)).catch(failedToStart),
+    running: () => processes.every((child) => child.exitCode === null && child.signalCode === null),
+    kill: (signal = "SIGTERM") => {
+      for (const child of processes) child.kill(signal)
+    }
+  }
+}
+
+function spawnRealtime(options: {
+  readonly cloud: CloudDevInstance
   readonly listensBeyondLoopback: boolean
   readonly repoRoot: string
   readonly worktreeName: string
@@ -81,24 +114,56 @@ export function spawnCloudDev(options: {
       "--var",
       "DEV_AUTH:1",
       "--var",
-      `PUBLIC_BASE_URL:${cloud.cloudUrl}`,
-      "--var",
       `HOOKS_BASE_URL:${cloud.cloudUrl}/hooks`,
       "--var",
-      `INSTANCE_NAME:Codevisor Cloud (${options.worktreeName})`,
+      `CLOUD_URL:${cloudServerUrl(cloud)}`,
+      "--var",
+      `FORWARD_UNMATCHED_TO:${cloudServerUrl(cloud)}`,
       ...cloud.cloudExtraVariables,
       "--show-interactive-dev-session=false"
     ],
     {
-      cwd: join(options.repoRoot, "apps/cloud"),
-      env: { ...cloudWranglerEnvironment(), ...databaseEnvironment(options.database) },
+      cwd: join(options.repoRoot, "apps/realtime"),
+      env: cloudWranglerEnvironment(),
       stdio: "inherit"
     }
   )
 }
 
+function spawnCloudServer(
+  options: {
+    readonly cloud: CloudDevInstance
+    readonly repoRoot: string
+    readonly worktreeName: string
+  },
+  database: CloudDevDatabase
+): Array<ChildProcess> {
+  const { cloud, repoRoot } = options
+  const appDirectory = join(repoRoot, "apps/cloud")
+  const watcher = spawn("bun", ["run", "build:server", "--watch", "--no-clear-screen"], {
+    cwd: appDirectory,
+    stdio: "inherit"
+  })
+  const server = spawn("node", ["--enable-source-maps", "--watch-path=dist", "dist/server.mjs"], {
+    cwd: appDirectory,
+    env: {
+      ...process.env,
+      ...wranglerVariables(cloud.cloudExtraVariables),
+      CLOUD_DATABASE_URL: database.connectionString,
+      PUBLIC_BASE_URL: cloud.cloudUrl,
+      INSTANCE_NAME: `Codevisor Cloud (${options.worktreeName})`,
+      DEV_AUTH: "1",
+      REALTIME_URL: `http://127.0.0.1:${cloud.cloudPort}`,
+      HOST: "127.0.0.1",
+      PORT: String(cloud.cloudServerPort)
+    },
+    stdio: "inherit"
+  })
+  return [watcher, server]
+}
+
 export async function prepareCloudSession(options: {
-  readonly cloudProcess: ChildProcess
+  readonly cloudProcess: CloudDevStack
   readonly cloudUrl: string
   readonly sharedEnvironment: Record<string, string | undefined>
 }): Promise<boolean> {
@@ -166,10 +231,10 @@ async function cloudPortFor(environment: Environment, instanceHash: string): Pro
   return requested
 }
 
-async function waitForCloud(cloudProcess: ChildProcess, cloudUrl: string): Promise<boolean> {
+async function waitForCloud(cloudProcess: CloudDevStack, cloudUrl: string): Promise<boolean> {
   for (let attempt = 0; attempt < readinessAttempts; attempt += 1) {
-    if (cloudProcess.exitCode !== null) return false
-    if (await isHealthy(`${cloudUrl}/health`)) return true
+    if (!cloudProcess.running()) return false
+    if (await isHealthy(`${cloudUrl}/.well-known/codevisor`)) return true
 
     await delay(readinessPollMilliseconds)
   }
@@ -199,6 +264,28 @@ function hasToken(body: unknown): body is { token: string } {
   )
 }
 
-function databaseEnvironment(database: CloudDevDatabase | undefined): Record<string, string> {
-  return database === undefined ? {} : { [CLOUD_DATABASE_VARIABLE]: database.connectionString }
+function cloudServerUrl(cloud: CloudDevInstance): string {
+  return `http://127.0.0.1:${cloud.cloudServerPort}`
+}
+
+async function cloudServerPortFor(instanceHash: string, cloudPort: number): Promise<number> {
+  const preferred =
+    cloudServerPorts.base + (Number.parseInt(instanceHash.slice(0, 8), 16) % cloudServerPorts.range)
+  const port = await findAvailablePort(preferred, cloudServerPorts.base, cloudServerPorts.range)
+  if (port !== cloudPort) return port
+  return findAvailablePort(port + 1, cloudServerPorts.base, cloudServerPorts.range)
+}
+
+const failedToStart = (): ExitStatus => ({ code: 1, signal: null })
+
+export function wranglerVariables(flags: ReadonlyArray<string>): Record<string, string> {
+  const variables: Record<string, string> = {}
+  for (let index = 0; index + 1 < flags.length; index += 2) {
+    const pair = flags[index + 1]!
+    const separator = pair.indexOf(":")
+    if (flags[index] === "--var" && separator > 0) {
+      variables[pair.slice(0, separator)] = pair.slice(separator + 1)
+    }
+  }
+  return variables
 }

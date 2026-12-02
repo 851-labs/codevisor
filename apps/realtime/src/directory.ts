@@ -28,6 +28,13 @@ export class RealtimeDirectory extends DurableObject<RealtimeBindings> {
     return this.ctx.storage.kv.get<DirectoryValue>(recordKey)
   }
 
+  claim(value: DirectoryValue): boolean {
+    if (this.ctx.storage.kv.get(recordKey) !== undefined) return false
+
+    this.ctx.storage.kv.put(recordKey, value)
+    return true
+  }
+
   assign(value: DirectoryValue): void {
     this.ctx.storage.kv.put(recordKey, value)
   }

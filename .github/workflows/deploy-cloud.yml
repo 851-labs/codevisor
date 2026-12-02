@@ -139,3 +139,30 @@ jobs:
           REALTIME_URL: https://cloud.codevisor.dev
       - name: Verify deployed instance
         run: curl --fail --silent --show-error https://cloud.codevisor.dev/health
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
+      - name: Check the Fly cloud app is set up
+        id: fly
+        run: |
+          names="$(flyctl secrets list --app codevisor-cloud --json 2>/dev/null | jq -r '.[] | (.name // .Name)' || true)"
+          missing=""
+          for name in CLOUD_DATABASE_URL BETTER_AUTH_SECRET REALTIME_SIGNING_KEY; do
+            printf '%s\n' "$names" | grep -qx "$name" || missing="$missing $name"
+          done
+          if [ -n "$FLY_API_TOKEN" ] && [ -z "$missing" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The codevisor-cloud Fly app isn't set up yet (missing secrets:$missing); the Node cloud isn't deployed."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - name: Deploy the Node cloud to Fly
+        if: steps.fly.outputs.deploy == 'true'
+        run: |
+          relay_map="$(node apps/relay/relay-map.mjs)"
+          flyctl deploy . --app codevisor-cloud --config apps/cloud/fly.toml \
+            --dockerfile apps/cloud/Dockerfile --remote-only --env "RELAY_MAP=$relay_map"
+          curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
+            https://codevisor-cloud.fly.dev/health
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

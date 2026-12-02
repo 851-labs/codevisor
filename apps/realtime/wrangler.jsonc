@@ -16,6 +16,7 @@
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["UserHub"] },
     { "tag": "v2", "new_sqlite_classes": ["AuthRateLimiter"] },
-    { "tag": "v3", "new_sqlite_classes": ["RealtimeDirectory"] }
+    { "tag": "v3", "new_sqlite_classes": ["RealtimeDirectory"] },
+    { "tag": "v4", "deleted_classes": ["AuthRateLimiter"] }
   ]
 }

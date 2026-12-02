@@ -39,6 +39,8 @@ const copyOrder = [
 
 const retiredTables = new Set(["rate_limit", "d1_migrations", "sqlite_sequence"])
 
+const postgresOnlyTables = new Set(["auth_rate_limit"])
+
 export const copiedTables: ReadonlyArray<CopiedTable> = orderedTables()
 
 export const isRetiredTable = (name: string): boolean =>
@@ -49,7 +51,9 @@ export const tableNamed = (name: string): CopiedTable | undefined =>
 
 function orderedTables(): Array<CopiedTable> {
   const byName = new Map(schemaTables().map((table) => [table.name, table]))
-  const unordered = [...byName.keys()].filter((name) => !copyOrder.includes(name))
+  const unordered = [...byName.keys()].filter(
+    (name) => !copyOrder.includes(name) && !postgresOnlyTables.has(name)
+  )
   if (unordered.length > 0) throw new Error(`Add ${unordered.join(", ")} to the D1 copy order`)
 
   return copyOrder.map((name) => {
