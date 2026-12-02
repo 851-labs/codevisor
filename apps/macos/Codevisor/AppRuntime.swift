@@ -100,6 +100,7 @@ final class AppRuntime {
         storage: storage,
         instanceLease: AppDelegate.current?.appInstanceLease
       )
+      LaunchTimeline.shared.mark(.environmentReady)
       environment = runtime.environment
       screenSharing = ScreenSharingConnections(source: .live(runtime.environment))
       sparkleUpdater = runtime.updater

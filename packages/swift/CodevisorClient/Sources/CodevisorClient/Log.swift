@@ -3,6 +3,7 @@ import os
 public enum Log {
   public static let subsystem = "com.851labs.codevisor"
 
+  public static let launch = Logger(subsystem: subsystem, category: "launch")
   public static let persistence = Logger(subsystem: subsystem, category: "persistence")
   public static let clientCache = Logger(subsystem: subsystem, category: "client-cache")
   public static let server = Logger(subsystem: subsystem, category: "server")

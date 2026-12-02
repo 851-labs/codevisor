@@ -52,7 +52,10 @@ struct LaunchCover<Content: View>: View {
 
   private func settle(on phase: LaunchPhase) {
     gate.note(phase)
-    if phase == .ready { upgrades.clear() }
+    guard phase == .ready else { return }
+
+    upgrades.clear()
+    LaunchTimeline.shared.mark(.firstScreen)
   }
 
   private func tryAgain(after failure: LaunchFailure) {

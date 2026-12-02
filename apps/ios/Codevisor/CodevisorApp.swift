@@ -17,6 +17,7 @@ struct CodevisorApp: App {
     _environment = State(initialValue: nil)
     _startupError = State(initialValue: nil)
     AppDeviceDataTeardown.register()
+    LaunchTimeline.shared.mark(.appStarted)
   }
 
   var body: some Scene {
@@ -47,6 +48,7 @@ struct CodevisorApp: App {
       HomeView(initialRoute: initialRoute)
         .modifier(ThemedRoot())
         .environment(environment)
+        .onAppear { LaunchTimeline.shared.mark(.firstScreen) }
         .task { await bootstrap(environment: environment) }
         .task(id: ObjectIdentifier(environment)) { BotMascotActivities(environment: environment).read() }
         .task(id: environment.machines.sandboxMachineProfilesLoadKey) {
@@ -144,6 +146,7 @@ struct CodevisorApp: App {
       RetiredChildDisclosure.clear()
       let environment = Self.makeEnvironment(storage: storage)
       environment.onDeleteAllData = deleteDeviceData
+      LaunchTimeline.shared.mark(.environmentReady)
       self.environment = environment
       startupError = nil
     } catch {

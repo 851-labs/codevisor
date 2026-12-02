@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
+    LaunchTimeline.shared.mark(.appStarted)
     NSWindow.allowsAutomaticWindowTabbing = false
     CVChromiumView.profilesRoot = CodevisorAppVariant.developmentBrowserProfilesURL?.path
     guard !AppPreview.rendersFixtures else { return }

@@ -18,6 +18,35 @@ final class NavigationCacheStore {
     }
   }
 
+  nonisolated static func loadLaunchPreviews(from clientCache: ClientCache?) -> [String: MachineNavigationCache] {
+    let previews = clientCache?.loadNavigationPreview() ?? [:]
+    return previews.reduce(into: [:]) { caches, entry in
+      caches[entry.key] = MachineNavigationCache(machineId: entry.key, preview: entry.value)
+    }
+  }
+
+  func completeLaunchPreviews() async -> Bool {
+    guard let clientCache, caches.values.contains(where: \.isLaunchPreview) else { return false }
+
+    let complete = await Self.completeCaches(from: clientCache)
+    var completed = false
+    for (machineId, cache) in complete where caches[machineId]?.isLaunchPreview == true {
+      caches[machineId] = cache
+      generations[machineId, default: 0] &+= 1
+      completed = true
+    }
+    return completed
+  }
+
+  @concurrent
+  private nonisolated static func completeCaches(
+    from clientCache: ClientCache
+  ) async -> [String: MachineNavigationCache] {
+    await clientCache.completeNavigation().reduce(into: [:]) { caches, entry in
+      caches[entry.key] = MachineNavigationCache(machineId: entry.key, snapshot: entry.value)
+    }
+  }
+
   func set(_ cache: MachineNavigationCache) {
     caches[cache.machineId] = cache
     generations[cache.machineId, default: 0] &+= 1

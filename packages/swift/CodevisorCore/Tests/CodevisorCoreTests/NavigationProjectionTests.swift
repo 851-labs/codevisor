@@ -1,4 +1,5 @@
 import CodevisorClient
+import CodevisorTestSupport
 import Foundation
 import Testing
 
@@ -29,6 +30,33 @@ struct NavigationProjectionTests {
 
     fixture.store.rebuild()
     #expect(fixture.workspaces.workspace(id: shown.id)?.centerTabs.map(\.id) == shown.centerTabs.map(\.id))
+  }
+
+  @Test("A long list of archived workspaces fills in over several passes, after the open ones")
+  func archivedWorkspacesFillInOverPasses() async {
+    let openChat = ChatSession(projectId: project.id, serverId: "m", title: "Open")
+    let archivedChats = (0..<NavigationProjector.archivedWorkspacesPerPass + 20).map {
+      ChatSession(projectId: project.id, serverId: "m", title: "Archived \($0)")
+    }
+    let archived = archivedChats.map { chat in
+      var workspace = workspace(chat: chat)
+      workspace.isArchived = true
+      return workspace
+    }
+    let open = workspace(chat: openChat)
+    let fixture = NavigationFixture()
+
+    await fixture.install(
+      machineId: "m", projects: [project], sessions: [openChat] + archivedChats, workspaces: archived + [open])
+    let firstPass = fixture.store.projection.workspaces
+    await awaitObserved {
+      _ = fixture.store.revision
+      return fixture.store.projection.workspaces.count == archived.count + 1
+    }
+
+    #expect(firstPass.contains { $0.id == open.id })
+    #expect(firstPass.filter(\.isArchived).count == NavigationProjector.archivedWorkspacesPerPass)
+    #expect(Set(fixture.store.projection.workspaces.map(\.id)) == Set(archived.map(\.id) + [open.id]))
   }
 
   @Test("An event for a machine with nothing cached asks for a snapshot")

@@ -9,7 +9,7 @@ public struct ClientLaunchSnapshot: Sendable {
   static func read(from store: any PersistenceStore, cache: ClientCache?) -> ClientLaunchSnapshot {
     PersistenceEncoding.drain()
     return ClientLaunchSnapshot(
-      navigationCaches: NavigationCacheStore.loadCaches(from: cache),
+      navigationCaches: NavigationCacheStore.loadLaunchPreviews(from: cache),
       configOptions: ConfigOptionCache.loadPersisted(from: store),
       composerDrafts: ComposerDraftStore.loadPersisted(from: store),
       settings: AppSettingsModel.loadSettings(from: store)
