@@ -48,7 +48,7 @@ const fixture = async () => {
     requests,
     request,
     cloud,
-    coordinator: makeCredentialCoordinator({ dataDir, fetch: request }),
+    coordinator: makeCredentialCoordinator({ dataDir, fetch: request, env: {} }),
     account: (v: string) => {
       account = v
     },
@@ -143,4 +143,22 @@ it("retains cloud authority when a deleted account returns an empty tombstone", 
   })
   expect((await deleted(id, { action: "read" })).status).toBe("revoked")
   expect(await deleted.cached(id)).toBeUndefined()
+})
+it("keeps a development server's grants local when its stored cloud isn't its dev cloud", async () => {
+  const f = await fixture()
+  const developmentServer = {
+    CODEVISOR_DEV_INSTANCE_ID: "sardine",
+    CODEVISOR_DEV_CLOUD_URL: "http://localhost:41843"
+  }
+  const coordinator = makeCredentialCoordinator({
+    dataDir: f.dataDir,
+    fetch: f.request,
+    env: developmentServer
+  })
+  await f.cloud({ serverUrl: "https://cloud.codevisor.dev", apiKey: "key", deviceId: "machine" })
+
+  await coordinator(id, { action: "seed", sealed: "ciphertext" })
+
+  expect((await coordinator(id, { action: "read" })).credential?.sealed).toBe("ciphertext")
+  expect(f.request).not.toHaveBeenCalled()
 })

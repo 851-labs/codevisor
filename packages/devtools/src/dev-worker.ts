@@ -345,8 +345,8 @@ export async function runDevelopmentWorker(
   const stop = async (exitCode = 0) => {
     if (stopping) return
     stopping = true
-    terminateExactDevelopmentApp(appExecutable)
-    await terminateIOSDevelopmentApp(iosTarget)
+    await attemptStep("quit the macOS app", () => terminateExactDevelopmentApp(appExecutable))
+    await attemptStep("quit the iOS app", () => terminateIOSDevelopmentApp(iosTarget))
     app?.kill("SIGTERM")
     www.kill("SIGTERM")
     cloud.kill("SIGTERM")
@@ -357,7 +357,7 @@ export async function runDevelopmentWorker(
       [serverPort(), server],
       ...(cloudRemoteServer === undefined ? [] : [[cloudRemotePort, cloudRemoteServer] as const])
     ])
-    await database?.stop()
+    await attemptStep("stop the cloud dev database", () => database?.stop())
     process.exitCode = exitCode
   }
 
@@ -442,6 +442,14 @@ export async function runDevelopmentWorker(
   } catch (error) {
     console.error(error instanceof Error ? error.message : error)
     await stop(1)
+  }
+}
+
+async function attemptStep(step: string, action: () => unknown): Promise<void> {
+  try {
+    await action()
+  } catch (error) {
+    console.error(`Could not ${step} (${error instanceof Error ? error.message : String(error)}).`)
   }
 }
 

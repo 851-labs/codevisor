@@ -46,6 +46,12 @@ it("runs the task outside the launcher's process tree and stops it by closing it
   expect(process.listenerCount("SIGTERM")).toBe(listeners)
 })
 
+it("runs the task from the filesystem root, so deleting the worktree it came from can't strand it", async () => {
+  const reportsRoot = 'process.exit(process.cwd() === "/" ? 0 : 7)'
+
+  expect(await runOwnedTask(await script(reportsRoot), [])).toBe(0)
+})
+
 it("starts a detached task with no stdin, logs its output, and reports its exit", async () => {
   const log = join(await mkdtemp(join(tmpdir(), "codevisor-detached-task-")), "task.log")
   cleanups.push(() => rm(dirname(log), { recursive: true, force: true }))

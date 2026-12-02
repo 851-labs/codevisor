@@ -13,6 +13,7 @@ import {
   makePeerKeyPinStore,
   parsePeerKeyPins,
   createMachineInvite,
+  decodeMachineInviteCode,
   provisionMachine,
   redeemMachineInvite,
   removeMachinePeer,
@@ -35,6 +36,7 @@ import { removeMachineFromCloudAccount } from "./cloud-account-removal.js"
 import { socketFactory } from "./cloud-bridge-socket.js"
 import { byteStreamChannelHandler } from "./cloud-byte-stream.js"
 import { inboxFrameHandler, machineApiRequest, type CloudInbox } from "./cloud-inbox.js"
+import { cloudOriginAllowed, refusalOf, requireAllowedCloudOrigin } from "./cloud-origin-policy.js"
 import {
   gatewayLoopbackHandler,
   httpChannelHandler,
@@ -110,6 +112,17 @@ const readCredentials = async (path: string): Promise<StoredCloudCredentials | u
   } catch {
     return undefined
   }
+}
+
+const readUsableCredentials = async (
+  options: CloudBridgeOptions
+): Promise<StoredCloudCredentials | undefined> => {
+  const stored = await readCredentials(options.credentialsPath)
+  if (stored === undefined) return undefined
+  if (cloudOriginAllowed(stored.credentials.serverUrl, options.env)) return stored
+
+  options.log(`Cloud: ${refusalOf(stored.credentials.serverUrl, options.env)}`)
+  return undefined
 }
 
 const devProvision = async (
@@ -318,7 +331,7 @@ const makeBridge = async (
 export const startCloudBridge = async (
   options: CloudBridgeOptions
 ): Promise<CloudBridge | undefined> => {
-  const stored = await readCredentials(options.credentialsPath)
+  const stored = await readUsableCredentials(options)
   if (stored !== undefined) {
     const credentials = await validateOrReprovision(options, stored.credentials)
     return makeBridge(
@@ -344,6 +357,8 @@ export const connectCloudBridge = async (
     readonly machineName?: string
   }
 ): Promise<CloudBridge> => {
+  const joining = joinedServerUrl(params)
+  if (joining !== undefined) requireAllowedCloudOrigin(joining, options.env)
   const managedBy = params.managedBy ?? "app"
   const bridgeOptions = { ...options, machineName: params.machineName ?? options.machineName }
   const fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init))
@@ -367,6 +382,11 @@ export const connectCloudBridge = async (
     }
   )
   return makeBridge(bridgeOptions, credentials, managedBy, await loadPeerKeyPins(options))
+}
+
+const joinedServerUrl = (grant: CloudJoinGrant): string | undefined => {
+  if (!("inviteCode" in grant)) return grant.serverUrl
+  return decodeMachineInviteCode(grant.inviteCode)?.serverUrl
 }
 
 export const removeCloudCredentials = async (credentialsPath: string): Promise<void> => {
@@ -413,7 +433,7 @@ export const makeCloudServerControl = (
   }
   const storedCredentials = async (): Promise<MachineCredentials> => {
     let stored: StoredCloudCredentials | undefined
-    if (current !== undefined) stored = await readCredentials(options.credentialsPath)
+    if (current !== undefined) stored = await readUsableCredentials(options)
     if (stored === undefined) {
       throw new Error("This machine is not connected to a Codevisor Cloud account")
     }
@@ -440,7 +460,7 @@ export const makeCloudServerControl = (
     disconnect: async () => {
       await current?.stop()
       current = undefined
-      const stored = await readCredentials(options.credentialsPath)
+      const stored = await readUsableCredentials(options)
       const removedFromAccount = await removeMachineFromCloudAccount(
         stored?.credentials,
         options.fetchImpl ?? ((input, init) => fetch(input, init)),

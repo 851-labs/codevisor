@@ -2,11 +2,13 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import type { FetchLike } from "@codevisor/cloud-client"
+import { encodeMachineInviteCode, type FetchLike } from "@codevisor/cloud-client"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
+  connectCloudBridge,
   makeCloudServerControl,
+  startCloudBridge,
   type CloudBridge,
   type CloudBridgeOptions
 } from "./cloud-bridge.js"
@@ -161,5 +163,59 @@ describe("cloud connect", () => {
     const results = await Promise.allSettled([first, second])
     expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"])
     expect(calls).toHaveLength(1)
+  })
+})
+
+describe("a development server", () => {
+  const production = "https://cloud.codevisor.dev"
+  const developmentServer = {
+    CODEVISOR_DEV_INSTANCE_ID: "sardine-1234567890",
+    CODEVISOR_DEV_CLOUD_URL: "http://localhost:41843"
+  }
+  const developmentBridge = (fetchImpl: FetchLike) => {
+    const dir = mkdtempSync(join(tmpdir(), "cloud-bridge-"))
+    dirs.push(dir)
+    const logs: string[] = []
+    const options = bridgeOptions({
+      credentialsPath: join(dir, "cloud.json"),
+      env: developmentServer,
+      log: (line: string) => void logs.push(line),
+      fetchImpl
+    })
+    return { options, logs }
+  }
+  const productionCredentials = {
+    serverUrl: production,
+    deviceId: "device-1",
+    publicKey: "pk",
+    secretKey: "sk",
+    apiKey: "machine-key"
+  }
+
+  it("ignores stored credentials for a cloud other than its dev cloud", async () => {
+    const globalFetch = vi.spyOn(globalThis, "fetch")
+    const { options, logs } = developmentBridge(notUsed)
+    writeFileSync(options.credentialsPath, JSON.stringify(productionCredentials))
+
+    expect(await startCloudBridge(options)).toBeUndefined()
+    expect(globalFetch).not.toHaveBeenCalled()
+    expect(logs).toEqual([
+      `Cloud: This development server only connects to its dev cloud (http://localhost:41843), not ${production}.`
+    ])
+    globalFetch.mockRestore()
+  })
+
+  it("refuses to join any other cloud, by session or by invite", async () => {
+    const fetchImpl = vi.fn(notUsed)
+    const { options } = developmentBridge(fetchImpl)
+    const invite = encodeMachineInviteCode(production, "a".repeat(32))
+
+    await expect(
+      connectCloudBridge(options, { serverUrl: production, sessionToken: "session" })
+    ).rejects.toThrow("only connects to its dev cloud")
+    await expect(connectCloudBridge(options, { inviteCode: invite })).rejects.toThrow(
+      "only connects to its dev cloud"
+    )
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 })
