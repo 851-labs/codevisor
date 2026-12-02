@@ -10,6 +10,7 @@ import {
   post,
   startPluginApp,
   startPluginServer,
+  withoutAccountChecks,
   startWithoutPlugins,
   type PluginServer
 } from "../plugin-test-support.js"
@@ -89,7 +90,7 @@ describe("plugin directory", () => {
   })
 
   it("is ready only once a plugin that needs an account has one", async () => {
-    const running = await startPluginApp()
+    const running = withoutAccountChecks(await startPluginApp())
     const grafana = await savePluginRow(running.services.db, "Grafana", {
       catalogId: "dev.codevisor/grafana",
       enabled: false

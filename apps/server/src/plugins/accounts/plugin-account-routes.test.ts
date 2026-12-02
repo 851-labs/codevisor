@@ -13,13 +13,14 @@ import {
   post,
   startPluginApp,
   startWithoutPlugins,
+  withoutAccountChecks,
   type PluginServicesOptions
 } from "../plugin-test-support.js"
 import { PLUGIN_ACCOUNTS_NAMESPACE, makePluginAccountStore } from "./plugin-account-store.js"
 import { fakeOAuthProvider, routeGoogleTo } from "./plugin-oauth-test-support.js"
 
 const grafanaApp = async (options: PluginServicesOptions = {}) => {
-  const running = await startPluginApp(options)
+  const running = withoutAccountChecks(await startPluginApp(options))
   const grafana = await savePluginRow(running.services.db, "Grafana", {
     catalogId: "dev.codevisor/grafana",
     enabled: false
@@ -166,7 +167,7 @@ describe("plugin account routes", () => {
 })
 
 const gmailApp = async (options: PluginServicesOptions = {}) => {
-  const running = await startPluginApp(options)
+  const running = withoutAccountChecks(await startPluginApp(options))
   const gmail = await savePluginRow(running.services.db, "Gmail", {
     catalogId: "dev.codevisor/gmail",
     enabled: false

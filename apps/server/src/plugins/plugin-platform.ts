@@ -77,7 +77,7 @@ export const makePluginPlatform = (deps: PluginPlatformDeps): PluginPlatform => 
       deps.secretKey === undefined ? undefined : sealedPendingOAuthStorage(deps.db, deps.secretKey),
     installedClients: deps.installedClients,
     check: (found, account) =>
-      checkPluginAccount((id) => requireMcp(mcp).pluginConnection(id), found.id, account),
+      checkPluginAccount((id) => requireMcp(mcp).pluginConnection(id), found, account),
     beforeRemove: async (serverId, accountId) => {
       await Promise.allSettled([...removing].map((listener) => listener(serverId, accountId)))
     },

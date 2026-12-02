@@ -3,19 +3,19 @@ import SwiftUI
 
 struct PluginAccountGuideField: View {
   let field: ServerConfigField
-  @Binding var value: ServerConfigFieldValue?
+  let model: PluginAccountGuideModel
   let focusesOnAppear: Bool
   let onSubmit: () -> Void
   @FocusState private var isFocused: Bool
 
   var body: some View {
     input
-      .textFieldStyle(.roundedBorder)
-      .controlSize(.large)
       .labelsHidden()
+      .accessibilityLabel(field.label)
       .focused($isFocused)
       .onSubmit(onSubmit)
       .onAppear { isFocused = focusesOnAppear }
+      .modifier(PluginAccountGuideFieldStyle(field: field, isLastStep: model.isLastStep))
   }
 
   @ViewBuilder
@@ -31,8 +31,8 @@ struct PluginAccountGuideField: View {
 
   private var text: Binding<String> {
     Binding(
-      get: { value?.text ?? "" },
-      set: { value = $0.isEmpty ? nil : .string($0) }
+      get: { model.value(for: field.key)?.text ?? "" },
+      set: { model.setValue($0.isEmpty ? nil : .string($0), for: field.key) }
     )
   }
 }

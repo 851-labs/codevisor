@@ -10,6 +10,7 @@ export const ConfigFieldType = Schema.Literals([
   "string",
   "secret",
   "url",
+  "email",
   "number",
   "boolean",
   "choice",

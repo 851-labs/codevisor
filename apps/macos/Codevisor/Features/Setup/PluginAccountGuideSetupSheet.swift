@@ -68,19 +68,8 @@ struct PluginAccountGuideSetupSheet: View {
       signInToCloud()
       return
     }
-    guard model.canContinue else { return }
-
-    if let link = model.currentStep?.link, let url = URL(string: link.url) {
-      openURL(url)
-      model.goForward()
-      return
-    }
-    guard model.isLastStep else {
-      model.goForward()
-      return
-    }
     Task {
-      guard await model.save() != nil else { return }
+      guard await model.continueSetup(opening: { openURL($0) }) != nil else { return }
 
       await onSaved()
       dismiss()
@@ -111,22 +100,17 @@ private struct PluginAccountGuidePrimaryButton: View {
   private var label: some View {
     if model.isSaving || (model.isOnCloudSignInStep && cloud.isCloudSigningIn) {
       ProgressView().controlSize(.small)
-    } else if model.isOnCloudSignInStep {
-      Text(cloud.state.isSignedIn ? "Try Again" : "Sign In")
-    } else if let link = model.currentStep?.link {
-      Label(link.title, systemImage: "arrow.up.forward")
-        .labelStyle(PluginAccountGuideTrailingIconLabelStyle())
     } else {
-      Text(model.isLastStep ? "Connect" : "Continue")
-    }
-  }
-}
-
-private struct PluginAccountGuideTrailingIconLabelStyle: LabelStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    HStack(spacing: 6) {
-      configuration.title
-      configuration.icon.imageScale(.small)
+      switch model.primaryAction {
+      case .signInToCloud:
+        Text(cloud.state.isSignedIn ? "Try Again" : "Sign In")
+      case let .openLink(title, _):
+        Label(title, systemImage: "arrow.up.right.square")
+      case .next:
+        Text("Continue")
+      case .connect:
+        Text("Connect")
+      }
     }
   }
 }

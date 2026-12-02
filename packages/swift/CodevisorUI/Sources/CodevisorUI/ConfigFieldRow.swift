@@ -29,9 +29,9 @@ struct ConfigFieldRow: View {
     case .secret:
       ConfigFieldTextInput(label: field.label, text: text, prompt: prompt, isSecure: true)
     case .number:
-      ConfigFieldTextInput(label: field.label, text: number, prompt: prompt, isSecure: false)
-    case .string, .url, .machine:
-      ConfigFieldTextInput(label: field.label, text: text, prompt: prompt, isSecure: false)
+      ConfigFieldTextInput(label: field.label, text: number, prompt: prompt, isSecure: false, fieldType: .number)
+    case .string, .url, .email, .machine:
+      ConfigFieldTextInput(label: field.label, text: text, prompt: prompt, isSecure: false, fieldType: field.type)
     }
   }
 

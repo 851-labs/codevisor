@@ -45,6 +45,8 @@ const resolvedStep = (
 ): ResolvedPluginAccountGuideStep => ({
   title: step.title,
   detail: step.detail,
+  ...(step.hint === undefined ? {} : { hint: step.hint }),
+  ...(step.symbol === undefined ? {} : { symbol: step.symbol }),
   ...(step.link === undefined ? {} : { link: resolvedLink(step.link, values) }),
   fields: [...(step.fields ?? [])]
 })

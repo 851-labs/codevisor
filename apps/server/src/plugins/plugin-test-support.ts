@@ -129,6 +129,21 @@ export const createChat = async (running: PluginServer, title: string): Promise<
       .body
   ).id
 
+const methodNotFound = Object.assign(new Error("Method not found"), { code: -32601 })
+
+export const withoutAccountChecks = <Running extends { readonly mcp: object }>(
+  running: Running
+): Running => {
+  Object.assign(running.mcp, {
+    pluginConnection: async () => ({
+      request: async () => {
+        throw methodNotFound
+      }
+    })
+  })
+  return running
+}
+
 export const installTestEvents = async (running: PluginServer): Promise<McpServer> => {
   const installed = decode(McpServer)(
     (await post(running, `/v1/plugins/catalog/${encodeURIComponent(testEventsId)}/install`)).body

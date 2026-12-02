@@ -4,7 +4,13 @@ struct PluginAccountGuideStepMarker: View {
   let number: Int
   let progress: PluginAccountGuideStepProgress
 
-  static let side: CGFloat = 22
+  #if os(macOS)
+    static let side: CGFloat = 22
+    private static let numeralSize: CGFloat = 12
+  #else
+    static let side: CGFloat = 24
+    private static let numeralSize: CGFloat = 13
+  #endif
 
   var body: some View {
     ZStack {
@@ -26,6 +32,6 @@ struct PluginAccountGuideStepMarker: View {
   }
 
   private var numeral: some View {
-    Text("\(number)").font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit()
+    Text("\(number)").font(.system(size: Self.numeralSize, weight: .semibold, design: .rounded)).monospacedDigit()
   }
 }

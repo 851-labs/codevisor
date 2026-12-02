@@ -4,113 +4,231 @@ import SwiftUI
 
 struct PluginAccountGuideScreen: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.openURL) private var openURL
+  @Environment(\.scenePhase) private var scenePhase
   @Bindable var model: PluginAccountGuideModel
   let onSaved: () async -> Void
+  @State private var path: [PluginAccountGuidePage] = []
+  @State private var isCheckingCloud = false
+  @State private var openedLink = false
+  @State private var confirmsDiscard = false
+  @FocusState private var focusedField: String?
 
   var body: some View {
-    NavigationStack {
-      Form {
-        if let step = model.currentStep {
-          Section {
-          } header: {
-            Text(step.detail)
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-              .textCase(nil)
-          }
-          PluginAccountGuideStepSection(step: step, model: model)
-        }
-        if model.isOnCloudSignInStep {
-          Section {
-            Button("Try Again") { Task { await model.load() } }
-          } footer: {
-            Text("Sign in to Codevisor Cloud on this machine, then try again.")
-          }
-        }
-        if let loadError = model.loadError {
-          Section {
-            Text(loadError).foregroundStyle(.secondary)
-            Button("Try Again") { Task { await model.load() } }
-          }
-        }
+    NavigationStack(path: $path) {
+      if let first = pages.first {
+        page(first)
+          .navigationDestination(for: PluginAccountGuidePage.self) { page($0) }
       }
-      .navigationTitle(model.title)
+    }
+    .interactiveDismissDisabled(model.hasProgress || model.isSaving)
+    .background(SheetDismissAttemptObserver { confirmsDiscard = true })
+    .confirmationDialog("Discard this account?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+      Button("Discard Changes", role: .destructive) { Task { await closeWithoutSaveOffer() } }
+      Button("Keep Editing", role: .cancel) {}
+    }
+    .task { await model.load() }
+    .task(id: model.needsCloudSignIn) { await waitForCloudSignIn() }
+    .onChange(of: scenePhase) { _, phase in returned(to: phase) }
+  }
+
+  private var pages: [PluginAccountGuidePage] { PluginAccountGuidePage.pages(in: model) }
+
+  private var fieldSteps: [ServerPluginAccountGuide.Step] {
+    model.steps.filter { !$0.fields.isEmpty && $0.id != model.cloudSignInStep?.id }
+  }
+
+  private var fields: [ServerConfigField] { fieldSteps.flatMap(model.fields(in:)) }
+
+  private var firstEmptyField: String? {
+    fields.map(\.key).first { (model.value(for: $0)?.text ?? "").isEmpty }
+  }
+
+  private func page(_ page: PluginAccountGuidePage) -> some View {
+    content(for: page)
+      .navigationTitle(title(for: page))
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          if model.isFirstStep {
-            Button("Cancel", role: .cancel) { dismiss() }
-          } else {
-            Button("Back") { model.goBack() }
-          }
+      .toolbar { toolbar(for: page) }
+  }
+
+  @ViewBuilder
+  private func content(for page: PluginAccountGuidePage) -> some View {
+    switch page {
+    case .cloud:
+      PluginAccountGuideExplainer(
+        symbol: "cloud",
+        title: model.cloudSignInStep?.title ?? "Sign in to Codevisor Cloud",
+        message: "\(model.cloudSignInStep?.detail ?? "") \(cloudSignInNote)",
+        primaryTitle: "Check Again",
+        isPrimaryEnabled: true,
+        isWorking: isCheckingCloud,
+        secondaryTitle: nil,
+        onPrimary: checkCloudSignIn,
+        onSecondary: {}
+      )
+    case let .link(stepIndex):
+      linkExplainer(step: model.steps[stepIndex], page: page)
+    case .fields:
+      Form {
+        ForEach(Array(fieldEntries.enumerated()), id: \.element.field.key) { position, entry in
+          PluginAccountGuideFieldSection(
+            field: entry.field, hint: entry.hint, showsError: entry.field.key == errorFieldKey,
+            isLast: position == fieldEntries.count - 1, model: model, focusedField: $focusedField, onSubmit: submit
+          )
+          .id(entry.field.key)
         }
-        ToolbarItem(placement: .confirmationAction) {
-          Button(model.isLastStep ? "Connect" : "Next") { Task { await primaryAction() } }
-            .disabled(!model.canContinue)
-        }
+        loadErrorSection
       }
-      .animation(.snappy(duration: 0.2), value: model.stepIndex)
-      .task { await model.load() }
+      .scrollDismissesKeyboard(.interactively)
+      .onAppear { focusedField = firstEmptyField }
     }
   }
 
-  private func primaryAction() async {
-    guard model.isLastStep else {
-      model.goForward()
-      return
-    }
-    guard await model.save() != nil else { return }
-
-    await onSaved()
-    dismiss()
-  }
-}
-
-private struct PluginAccountGuideStepSection: View {
-  @Environment(\.openURL) private var openURL
-  let step: ServerPluginAccountGuide.Step
-  @Bindable var model: PluginAccountGuideModel
-
-  var body: some View {
-    Section {
-      if let link = step.link, let url = URL(string: link.url) {
-        Button(link.title) {
-          openURL(url)
-          model.goForward()
-        }
-        .disabled(!model.canContinue)
-      }
-      ForEach(model.fields(in: step)) { field in
-        PluginAccountGuideFieldInput(field: field, text: text(for: field))
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
-      }
-    } footer: {
-      if let errorMessage = model.errorMessage {
-        Text(errorMessage).foregroundStyle(.red)
-      }
-    }
-  }
-
-  private func text(for field: ServerConfigField) -> Binding<String> {
-    Binding(
-      get: { model.draft.values[field.key]?.text ?? "" },
-      set: { model.draft.values[field.key] = $0.isEmpty ? nil : .string($0) }
+  private func linkExplainer(step: ServerPluginAccountGuide.Step, page: PluginAccountGuidePage) -> some View {
+    PluginAccountGuideExplainer(
+      symbol: step.symbol ?? "safari",
+      title: step.title,
+      message: step.hint ?? step.detail,
+      primaryTitle: step.link?.title ?? step.title,
+      primarySymbol: "arrow.up.right.square",
+      isPrimaryEnabled: model.guide != nil,
+      isWorking: false,
+      secondaryTitle: "I've Already Done This",
+      onPrimary: {
+        openLink(of: step)
+        next(after: page)
+      },
+      onSecondary: { next(after: page) }
     )
   }
-}
 
-private struct PluginAccountGuideFieldInput: View {
-  let field: ServerConfigField
-  let text: Binding<String>
+  private struct FieldEntry {
+    let field: ServerConfigField
+    let hint: String?
+  }
 
-  var body: some View {
-    if field.isSecret {
-      SecureField(field.label, text: text, prompt: prompt)
-    } else {
-      TextField(field.label, text: text, prompt: prompt)
+  private var fieldEntries: [FieldEntry] {
+    fieldSteps.flatMap { step in
+      let stepFields = model.fields(in: step)
+      return stepFields.map { field in
+        FieldEntry(field: field, hint: field.key == stepFields.last?.key ? step.hint : nil)
+      }
     }
   }
 
-  private var prompt: Text { Text(field.placeholder ?? field.label) }
+  private var errorFieldKey: String? {
+    guard model.errorMessage != nil else { return nil }
+    return model.rejectedFieldKey ?? fields.last?.key
+  }
+
+  private var cloudSignInNote: String {
+    "Sign in on the computer this plugin runs on. Setup continues here once it's signed in."
+  }
+
+  @ViewBuilder
+  private var loadErrorSection: some View {
+    if let loadError = model.loadError {
+      Section {
+        Button("Try Again") { Task { await model.load() } }
+      } footer: {
+        Text(loadError)
+      }
+    }
+  }
+
+  private func title(for page: PluginAccountGuidePage) -> String {
+    page == .fields ? model.title : ""
+  }
+
+  @ToolbarContentBuilder
+  private func toolbar(for page: PluginAccountGuidePage) -> some ToolbarContent {
+    if page == pages.first {
+      ToolbarItem(placement: .cancellationAction) {
+        Button(role: .close, action: close)
+      }
+    }
+    if page == .fields {
+      ToolbarItem(placement: .confirmationAction) {
+        if model.isSaving {
+          ProgressView()
+        } else {
+          Button("Connect", action: connect)
+            .buttonStyle(.glassProminent)
+            .disabled(!model.canConnect)
+        }
+      }
+    }
+  }
+
+  private func next(after page: PluginAccountGuidePage) {
+    guard let index = pages.firstIndex(of: page), pages.indices.contains(index + 1) else { return }
+    path.append(pages[index + 1])
+  }
+
+  private func close() {
+    guard model.hasProgress else {
+      dismiss()
+      return
+    }
+    confirmsDiscard = true
+  }
+
+  private func openLink(of step: ServerPluginAccountGuide.Step) {
+    guard let link = step.link, let url = URL(string: link.url) else { return }
+    openedLink = true
+    openURL(url)
+  }
+
+  private func returned(to phase: ScenePhase) {
+    guard phase == .active else { return }
+    if model.needsCloudSignIn { checkCloudSignIn() }
+    if openedLink {
+      openedLink = false
+      if path.last == .fields { focusedField = firstEmptyField }
+    }
+  }
+
+  private func submit() {
+    if let next = firstEmptyField {
+      focusedField = next
+      return
+    }
+    connect()
+  }
+
+  private func connect() {
+    guard model.canConnect else { return }
+    focusedField = nil
+    Task {
+      guard await model.connect() != nil else { return }
+
+      await onSaved()
+      await closeWithoutSaveOffer()
+    }
+  }
+
+  private func closeWithoutSaveOffer() async {
+    focusedField = nil
+    model.clearSecretValues()
+    try? await Task.sleep(for: .milliseconds(100))
+    dismiss()
+  }
+
+  private func checkCloudSignIn() {
+    guard !isCheckingCloud else { return }
+    isCheckingCloud = true
+    Task {
+      await model.load()
+      isCheckingCloud = false
+    }
+  }
+
+  private func waitForCloudSignIn() async {
+    while model.needsCloudSignIn, !Task.isCancelled {
+      try? await Task.sleep(for: cloudCheckInterval)
+      if scenePhase == .active, !isCheckingCloud { await model.load() }
+    }
+  }
+
+  private let cloudCheckInterval = Duration.seconds(3)
 }
