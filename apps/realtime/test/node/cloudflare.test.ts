@@ -23,7 +23,23 @@ const fakeCloudflare = (answers: Record<string, unknown>) => {
     if (key in answers && answers[key] === 404) {
       return Response.json({ success: false, errors: [{ message: "not found" }] }, { status: 404 })
     }
-    return Response.json({ success: true, result: answers[key] ?? { id: "new" } })
+    if (key in answers && answers[key] === 403) {
+      return Response.json(
+        {
+          success: false,
+          errors: [{ code: 10000, message: "Authentication error" }],
+          messages: [],
+          result: null
+        },
+        { status: 403 }
+      )
+    }
+    return Response.json({
+      success: true,
+      errors: null,
+      messages: null,
+      result: answers[key] ?? { id: "new" }
+    })
   }
   const edge = cloudflareEdge({ token: "token", accountId: "acct", fetch })
   return { edge, calls: () => calls.filter((call) => !call.path.startsWith("/zones?name=")) }
@@ -115,5 +131,20 @@ describe("Cloudflare edge", () => {
       ]
     })
     expect(await mine.edge.customDomainId()).toBe("ours")
+  })
+
+  it("reads Cloudflare's null errors on success and names the permission a refusal needs", async () => {
+    const refused = fakeCloudflare({
+      ...zone,
+      "GET /accounts/acct/workers/domains?hostname=cloud.codevisor.dev": [
+        { id: "ours", service: "codevisor-cloud" }
+      ],
+      "GET /zones/zone/dns_records?name=cloud.codevisor.dev": 403
+    })
+
+    expect(await refused.edge.customDomainId()).toBe("ours")
+    await expect(refused.edge.hostRecords()).rejects.toThrow(
+      "GET /zones/zone/dns_records failed (403): 10000 Authentication error (the token needs Zone → DNS)"
+    )
   })
 })

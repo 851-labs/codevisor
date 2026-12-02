@@ -71,8 +71,8 @@ the way production's path routes do.
 
 ## Deploying
 
-`deploy-cloud.yml` asks Cloudflare how `cloud.codevisor.dev` is served
-(`bun run cutover topology`). Once it points at Fly, CI deploys this Worker with
+`deploy-cloud.yml` reads who answers `https://cloud.codevisor.dev/health`
+(`bun run cutover topology`, no Cloudflare token needed). Once it points at Fly, CI deploys this Worker with
 its path routes and waits until `/internal/health` reports the new version.
 While the custom domain is still attached to the old combined Worker, CI leaves
 the Worker alone: only the **Cloud cutover** workflow changes it

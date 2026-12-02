@@ -271,7 +271,7 @@ not configure Apple's optional server-to-server account-change notifications.
 2. Typechecks and tests cloud, realtime and their shared packages.
 3. Runs `bun run db:migrate`.
 4. Deploys the Node cloud to Fly once Fly holds its secrets, and checks its health.
-5. Asks Cloudflare how `cloud.codevisor.dev` is served. Once it's split, it
+5. Reads who answers `cloud.codevisor.dev/health` (no Cloudflare token needed). Once it's split, it
    syncs realtime's secrets, deploys the realtime Worker with its path routes,
    and waits until `/internal/health` reports the new version (see
    [apps/realtime](../realtime/README.md)).

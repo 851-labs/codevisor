@@ -171,9 +171,16 @@ const cloudflareApi = (access: CloudflareAccess) => {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
     })
-    const payload = Envelope.safeParse(await response.json().catch(() => ({}))).data ?? {}
+    const parsed = Envelope.safeParse(await response.json().catch(() => undefined))
+    if (!parsed.success) {
+      throw new CloudflareError(
+        response.status,
+        `${method} ${path.split("?")[0]} answered ${response.status} with an unexpected body`
+      )
+    }
+    const payload = parsed.data
     if (!response.ok || payload.success === false) {
-      const reason = payload.errors?.map((error) => error.message).join("; ") ?? response.statusText
+      const reason = `${errorsOf(payload)}${permissionHint(response.status, path)}`
       throw new CloudflareError(
         response.status,
         `${method} ${path.split("?")[0]} failed (${response.status}): ${reason}`
@@ -193,10 +200,29 @@ const cloudflareApi = (access: CloudflareAccess) => {
 }
 
 const Envelope = z.object({
-  success: z.boolean().optional(),
+  success: z.boolean().nullish(),
   result: z.unknown().optional(),
-  errors: z.array(z.object({ message: z.string() })).optional()
+  errors: z.array(z.object({ code: z.number().optional(), message: z.string() })).nullish()
 })
+
+const errorsOf = (payload: z.infer<typeof Envelope>): string =>
+  (payload.errors ?? []).map((error) => `${error.code ?? ""} ${error.message}`.trim()).join("; ")
+
+const requiredPermissions: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\/dns_records/, "Zone → DNS"],
+  [/\/workers\/routes/, "Zone → Workers Routes"],
+  [/\/workers\/domains/, "Account → Workers Scripts"],
+  [/\/rulesets/, "Zone → Transform Rules"],
+  [/\/managed_headers/, "Zone → Transform Rules (managed transforms)"],
+  [/\/settings\//, "Zone → Zone Settings"],
+  [/^\/zones\?/, "Zone → Zone (read)"]
+]
+
+const permissionHint = (status: number, path: string): string => {
+  if (status !== 401 && status !== 403) return ""
+  const needed = requiredPermissions.find(([pattern]) => pattern.test(path))?.[1]
+  return needed === undefined ? "" : ` (the token needs ${needed})`
+}
 
 const Identified = z.object({ id: z.string() })
 const TokenStatus = z.object({ status: z.string() })

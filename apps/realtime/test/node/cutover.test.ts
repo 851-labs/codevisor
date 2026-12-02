@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { prepare, rollback, switchOver, topology } from "../../ops/cutover.js"
+import { prepare, rollback, servedTopology, switchOver, topology } from "../../ops/cutover.js"
 import { ROUTE_PATTERNS, simulation } from "./simulated-infra.js"
 
 const vars = { REALTIME_PUBLIC_KEYS: "[]", RELAY_MAP: "[]" }
@@ -99,5 +99,23 @@ describe("cutover", () => {
     )
     expect(sim.state.customDomain).toBe(true)
     expect(sim.state.routes).toEqual([])
+  })
+
+  it("tells who serves the host from its public health alone, for everyday deploys", async () => {
+    const sim = await prepared()
+    expect(await servedTopology(sim.infra)).toBe("combined")
+
+    await sim.infra.versions.deploy((await sim.infra.versions.latestTagged("cutover"))!, "test")
+    sim.state.served = sim.state.deployed
+    expect(await servedTopology(sim.infra)).toBe("mixed")
+
+    sim.state.customDomain = false
+    sim.state.records.push({
+      id: "r",
+      type: "CNAME",
+      content: "codevisor-cloud.fly.dev",
+      proxied: true
+    })
+    expect(await servedTopology(sim.infra)).toBe("split")
   })
 })

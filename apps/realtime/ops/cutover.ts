@@ -14,6 +14,13 @@ export const topology = async (infra: Infra): Promise<Topology> => {
   return "mixed"
 }
 
+export const servedTopology = async (infra: Pick<Infra, "probe">): Promise<Topology> => {
+  const health = await infra.probe.host("/health")
+  if (servedByNodeCloud(health)) return "split"
+  if (servedByCombinedWorker(health)) return "combined"
+  return "mixed"
+}
+
 export const preflight = async (infra: Infra, strict: boolean): Promise<Preflight> => {
   const problems: string[] = []
   const check = async (what: string, run: () => Promise<string | undefined>) => {
