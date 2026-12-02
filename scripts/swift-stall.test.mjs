@@ -4,16 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 
+import { processIdentity } from "../packages/processes/src/index.mjs"
 import { runRetryingStall, runWatched } from "./swift-stall.mjs"
-
-const isAlive = (pid) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 
 const inGitHubActions = (t) => {
   const previous = process.env.GITHUB_ACTIONS
@@ -51,17 +43,21 @@ test("a command that goes quiet is stopped with every descendant and leaves its 
   const grandchild = `import os, time; os.setpgid(0, 0); open("${pidFile}", "w").write(str(os.getpid())); time.sleep(60)`
   const diagnostics = join(directory, "stall")
 
-  const result = await runWatched("sh", ["-c", `echo started; python3 -c '${grandchild}' & wait`], {
-    cwd: directory,
-    quietLimit: 500,
-    diagnostics,
-    sampleSeconds: 1,
-    lockFiles: [join(directory, ".lock")]
-  })
+  const result = await runWatched(
+    "sh",
+    ["-c", `echo started; python3 -c '${grandchild}' >/dev/null 2>&1 & wait`],
+    {
+      cwd: directory,
+      quietLimit: 500,
+      diagnostics,
+      sampleSeconds: 1,
+      lockFiles: [join(directory, ".lock")]
+    }
+  )
 
   assert.equal(result.stalled, true)
   const stuck = Number(readFileSync(pidFile, "utf8"))
-  assert.equal(isAlive(stuck), false)
+  assert.equal(await processIdentity(stuck), undefined)
   const summary = readFileSync(join(diagnostics, "summary.txt"), "utf8")
   assert.match(summary, /printed nothing for \d+s/)
   assert.match(summary, new RegExp(`\\b${stuck}\\b`))
