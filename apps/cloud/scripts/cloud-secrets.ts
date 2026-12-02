@@ -23,7 +23,7 @@ const sinks = (): SecretSink[] => {
             `Codevisor Cloud secrets (${new Date().toISOString().slice(0, 10)})`
           )
         ]
-  return [...backup, flySink(required("FLY_APP"), process.env.FLYCTL ?? "flyctl")]
+  return [flySink(required("FLY_APP"), process.env.FLYCTL ?? "flyctl"), ...backup]
 }
 
 const signer = realtimeSigner(required("REALTIME_SIGNING_KEY"))

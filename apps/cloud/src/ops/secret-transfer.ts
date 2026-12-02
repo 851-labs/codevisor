@@ -27,10 +27,13 @@ export const transferSecrets = async (
   const absent = REQUIRED_CLOUD_SECRETS.filter((name) => secrets.values[name] === undefined)
   if (absent.length > 0) return refuse(409, `this Worker has no ${absent.join(", ")}`)
 
+  const slot = bindings.REALTIME_DIRECTORY.getByName(claimName)
+  if ((await slot.record()) !== undefined) return refuse(410, "the secret transfer has already run")
+
   const envelope = sealedFor(token.receiverKey, token.id, secrets)
   if (envelope === undefined) return refuse(400, "invalid receiver key")
 
-  const claimed = await bindings.REALTIME_DIRECTORY.getByName(claimName).claim({
+  const claimed = await slot.claim({
     transferId: token.id,
     claimedAt: new Date(now).toISOString()
   })
@@ -39,7 +42,7 @@ export const transferSecrets = async (
   return Response.json(envelope, { headers: { "cache-control": "no-store" } })
 }
 
-const claimName = "ops:secret-transfer"
+const claimName = "ops:secret-transfer:2"
 
 const sealedFor = (receiverKey: string, transferId: string, secrets: CloudSecrets) => {
   try {
