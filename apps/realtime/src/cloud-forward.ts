@@ -1,5 +1,6 @@
 import type { Context } from "hono"
 
+import { CloudBreaker } from "./cloud-breaker.js"
 import type { RealtimeBindings } from "./env.js"
 
 export interface ClientPlace {
@@ -9,29 +10,44 @@ export interface ClientPlace {
   readonly longitude?: unknown
 }
 
+export type ForwardOutcome = "ok" | "timeout" | "error" | "breaker"
+
 export interface ForwardLog {
   readonly event: "cloud_forward"
   readonly method: string
   readonly status: number
   readonly ms: number
+  readonly outcome: ForwardOutcome
+  readonly attempts: number
 }
+
+export interface ForwardDependencies {
+  readonly place: ClientPlace
+  readonly fetch: (request: Request, signal: AbortSignal) => Promise<Response>
+  readonly now: () => number
+  readonly log: (entry: ForwardLog) => void
+  readonly breaker: CloudBreaker
+  readonly timeoutMs: (path: string) => number
+}
+
+export const RETRY_AFTER_SECONDS = 5
+
+export const headerTimeoutMs = (path: string): number =>
+  path.startsWith("/api/auth/") ? 15_000 : 3_000
+
+const isolateBreaker = new CloudBreaker()
 
 export const forwardUnmatchedToCloud = (
   c: Context<{ Bindings: RealtimeBindings }>
 ): Promise<Response> =>
   forwardToCloud(c.req.raw, c.env, {
     place: clientPlace(c.req.raw),
-    fetch: (request) => fetch(request),
+    fetch: (request, signal) => fetch(request, { signal }),
     now: () => Date.now(),
-    log: (entry) => console.log(JSON.stringify(entry))
+    log: (entry) => console.log(JSON.stringify(entry)),
+    breaker: isolateBreaker,
+    timeoutMs: headerTimeoutMs
   })
-
-export interface ForwardDependencies {
-  readonly place: ClientPlace
-  readonly fetch: (request: Request) => Promise<Response>
-  readonly now: () => number
-  readonly log: (entry: ForwardLog) => void
-}
 
 export const forwardToCloud = async (
   incoming: Request,
@@ -42,23 +58,90 @@ export const forwardToCloud = async (
   if (origin === "") return new Response("404 Not Found", { status: 404 })
 
   const started = dependencies.now()
-  const outcome = await dependencies
-    .fetch(forwardedRequest(incoming, origin, env.FORWARD_SECRET, dependencies.place))
-    .catch(() => undefined)
-  const ms = dependencies.now() - started
-  dependencies.log({
-    event: "cloud_forward",
-    method: incoming.method,
-    status: outcome?.status ?? 502,
-    ms
-  })
-  if (outcome === undefined) {
-    return Response.json({ error: "cloud unavailable" }, { status: 502 })
+  const idempotent = incoming.method === "GET" || incoming.method === "HEAD"
+  const finish = (status: number, outcome: ForwardOutcome, attempts: number) =>
+    dependencies.log({
+      event: "cloud_forward",
+      method: incoming.method,
+      status,
+      ms: dependencies.now() - started,
+      outcome,
+      attempts
+    })
+
+  if (!dependencies.breaker.admits(started)) {
+    finish(503, "breaker", 0)
+    return unavailable(incoming, true)
   }
-  const response = new Response(outcome.body, outcome)
-  response.headers.append("server-timing", `cloud-forward;dur=${ms}`)
+  const attempt = () =>
+    attemptForward(
+      forwardedRequest(incoming, origin, env.FORWARD_SECRET, dependencies.place),
+      dependencies.fetch,
+      dependencies.timeoutMs(new URL(incoming.url).pathname)
+    )
+  let result = await attempt()
+  let attempts = 1
+  if (result.failure === "error" && idempotent) {
+    result = await attempt()
+    attempts = 2
+  }
+  if (result.response === undefined) {
+    dependencies.breaker.failed(dependencies.now())
+    finish(503, result.failure, attempts)
+    return unavailable(incoming, idempotent)
+  }
+  dependencies.breaker.succeeded()
+  finish(result.response.status, "ok", attempts)
+  const response = new Response(result.response.body, result.response)
+  response.headers.append("server-timing", `cloud-forward;dur=${dependencies.now() - started}`)
   return response
 }
+
+type Attempt =
+  | { readonly response: Response; readonly failure?: undefined }
+  | { readonly response?: undefined; readonly failure: "timeout" | "error" }
+
+const attemptForward = async (
+  request: Request,
+  send: ForwardDependencies["fetch"],
+  timeoutMs: number
+): Promise<Attempt> => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return { response: await send(request, controller.signal) }
+  } catch {
+    return { failure: controller.signal.aborted ? "timeout" : "error" }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const unavailableMessage = "Codevisor Cloud is temporarily unavailable. Try again in a moment."
+
+const unavailable = (incoming: Request, retryable: boolean): Response => {
+  const headers = { "retry-after": String(RETRY_AFTER_SECONDS), "cache-control": "no-store" }
+  const wantsPage =
+    incoming.method === "GET" && (incoming.headers.get("accept") ?? "").includes("text/html")
+  if (wantsPage) {
+    return new Response(unavailablePage, {
+      status: 503,
+      headers: { ...headers, "content-type": "text/html; charset=utf-8" }
+    })
+  }
+  return Response.json(
+    { error: unavailableMessage, code: "cloud_unavailable", retryable },
+    { status: 503, headers }
+  )
+}
+
+const unavailablePage = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="refresh" content="${RETRY_AFTER_SECONDS}"><title>Codevisor Cloud</title></head>
+<body style="font-family: system-ui, sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1rem">
+<h1 style="font-size: 1.25rem">Codevisor Cloud is temporarily unavailable</h1>
+<p>This page will try again in a few seconds.</p>
+</body></html>`
 
 export const forwardedRequest = (
   incoming: Request,

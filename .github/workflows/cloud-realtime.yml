@@ -24,6 +24,7 @@ on:
           - rehearsal-setup
           - rehearsal-teardown
           - zone-negative-ttl
+          - exercise
       rollback_to:
         description: "Version id to roll back to (rollback only)"
         required: false
@@ -78,6 +79,9 @@ jobs:
             printf 'BETTER_AUTH_SECRET="""%s"""\n' "$(openssl rand -hex 32)"
             printf 'REALTIME_SIGNING_KEY="""%s"""\n' "$signing_key"
             printf 'FORWARD_SECRET="""%s"""\n' "$FORWARD_SECRET"
+            printf 'DEV_AUTH="""1"""\n'
+            printf 'GITHUB_CLIENT_ID="""rehearsal-dummy-client"""\n'
+            printf 'GITHUB_CLIENT_SECRET="""rehearsal-dummy-secret"""\n'
           } | flyctl secrets import --stage --app codevisor-realtime-rehearsal
           sed -e 's/^app = .*/app = "codevisor-realtime-rehearsal"/' \
             -e 's#https://cloud.codevisor.dev#https://realtime-rehearsal.codevisor.dev#g' \

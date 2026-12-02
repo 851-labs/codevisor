@@ -24,6 +24,20 @@ Each forwarded response carries `server-timing: cloud-forward;dur=<ms>`, and the
 Worker logs `{"event":"cloud_forward","method","status","ms"}` for every
 forwarded request, so the extra hop is measured in production too.
 
+## When Fly is down or slow
+
+The Worker waits at most 3 s for Fly's response headers (15 s on
+`/api/auth/*`, where the cloud waits on Apple and email), so a long download
+isn't cut off. A GET or HEAD whose connection fails is retried once. A
+timed-out request is never retried, and neither is any other method. On
+failure the client gets `503` with `Retry-After: 5` and
+`{"error","code":"cloud_unavailable","retryable"}`. `retryable` is false only
+for a failed non-GET, which may have reached Fly. Browsers asking for a page get
+one that reloads itself. After a failure each Worker copy answers that `503`
+straight away for 10 s, letting one request a second through to test Fly. A
+request that gets an answer from Fly closes it again. The forward logs record
+`outcome` (`ok`, `timeout`, `error`, `breaker`) and `attempts`.
+
 ## Steps (production needs an explicit go for each)
 
 | #   | Do                                                                                       | What changes                                                                                                                                                                                                                                     | Rollback                                                                 |
@@ -60,6 +74,11 @@ Object migrations and cron, `/health` answering `{ ok: true }`) with the
 hostname as its custom domain, and the Fly app. `inject_failure: after-deploy`
 is refused for production. `rehearsal-teardown` deletes the Worker, which
 removes its custom domain and that hostname's record, and the Fly machines.
+The stand-in runs the real hub classes and serves realtime's paths like the
+combined Worker did (not `/internal/*`). `exercise` (rehearsal only) signs in
+with dev auth and checks the session, an old client's `/connect`, the catalog
+download, a 1 MB upload and the start of GitHub sign-in through the forward.
+`exercise --hold <seconds>` keeps a device connected across a deploy.
 
 Every step records the host's authoritative DNS every 250 ms and keeps it as
 the `dns-watch-*` artifact.

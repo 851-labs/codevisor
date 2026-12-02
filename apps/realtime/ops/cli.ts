@@ -5,6 +5,7 @@ import { publicKeysOf } from "@codevisor/cloud-realtime"
 import { cloudflareApi, cloudflareEdge } from "./cloudflare.js"
 import { baseConfig, realtimeConfig, standInConfig } from "./deploy-config.js"
 import { authoritativeLookup, watchDns } from "./dns-watch.js"
+import { exercise, holdConnection } from "./exercise.js"
 import { httpsProbe, originsOf, type Origins } from "./fly.js"
 import { servedByCombinedWorker, untilLive } from "./live.js"
 import { FAULTS, PRODUCTION, REHEARSAL, type Fault, type Infra, type Target } from "./model.js"
@@ -16,7 +17,7 @@ import { askAuthoritative, authoritativeNameservers, setNegativeTtl } from "./zo
 type Environment = Readonly<Record<string, string | undefined>>
 
 export const USAGE =
-  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|zone-negative-ttl --seconds <n>"
+  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]"
 
 const directory = join(import.meta.dirname, "..")
 
@@ -61,7 +62,7 @@ export const runOps = async (
       await watchHost(context.target, Number(option("seconds") ?? "0"))
       return 0
     case "rehearsal-setup":
-      await rehearsalSetup(context.infra(), context.resolvesHost)
+      await rehearsalSetup(context.infra(), context.resolvesHost, context.realtimeVars())
       return 0
     case "zone-negative-ttl":
       await setNegativeTtl(
@@ -80,6 +81,20 @@ export const runOps = async (
         Number(option("seconds"))
       )
       return 0
+    case "exercise": {
+      if (context.target !== REHEARSAL)
+        throw new Error("exercise signs in with dev auth; rehearsal only")
+      const io = {
+        origins: context.origins,
+        log: (line: string) => console.log(line),
+        now: () => Date.now(),
+        sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+      }
+      const hold = option("hold")
+      if (hold === undefined) await exercise(io)
+      else await holdConnection(io, Number(hold))
+      return 0
+    }
     case "rehearsal-teardown":
       await rehearsalTeardown(context.infra(), context.token())
       return 0
@@ -121,13 +136,14 @@ const opsContext = (environment: Environment, targetName: string) => {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now()
   })
+  const realtimeVars = () => ({
+    RELAY_MAP: required("RELAY_MAP"),
+    REALTIME_PUBLIC_KEYS: publicKeysOf(required("REALTIME_SIGNING_KEY"))
+  })
   const plan = (expect: "combined" | "realtime", strict: boolean) => ({
     expect,
     strict,
-    config: realtimeConfig(baseConfig(directory), target, {
-      RELAY_MAP: required("RELAY_MAP"),
-      REALTIME_PUBLIC_KEYS: publicKeysOf(required("REALTIME_SIGNING_KEY"))
-    }),
+    config: realtimeConfig(baseConfig(directory), target, realtimeVars()),
     secrets: present(environment, [
       "FORWARD_SECRET",
       "RELAY_AUTHORIZE_TOKEN",
@@ -136,7 +152,7 @@ const opsContext = (environment: Environment, targetName: string) => {
     ])
   })
   const resolvesHost = !environment.OPS_HOST_ORIGIN
-  return { target, origins, infra, plan, token, resolvesHost }
+  return { target, origins, infra, plan, token, resolvesHost, realtimeVars }
 }
 
 const targetOf = (name: string): Target => {
@@ -168,14 +184,18 @@ const rehearsalOnly = (infra: Infra): void => {
   }
 }
 
-const rehearsalSetup = async (infra: Infra, resolvesHost: boolean): Promise<void> => {
+const rehearsalSetup = async (
+  infra: Infra,
+  resolvesHost: boolean,
+  vars: Readonly<Record<string, string>>
+): Promise<void> => {
   rehearsalOnly(infra)
   const service = await infra.edge.customDomainService()
   if (service !== undefined && service !== infra.target.script) {
     throw new Error(`${infra.target.host} already belongs to ${service}; refusing`)
   }
   const version = await infra.workers.deploy({
-    config: standInConfig(baseConfig(directory), infra.target),
+    config: standInConfig(baseConfig(directory), infra.target, vars),
     secrets: {}
   })
   if (resolvesHost) {
