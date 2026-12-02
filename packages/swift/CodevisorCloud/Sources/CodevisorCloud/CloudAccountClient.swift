@@ -294,14 +294,19 @@ public final class CloudAccountClient: CloudAccountClienting, Sendable {
   }
 
   private static let discoveryPath = "/.well-known/codevisor"
+  private static let advertisedAttemptTimeout: TimeInterval = 10
 
   private func sendFallingBack(
     _ request: URLRequest,
     base: URL,
     path: String
   ) async throws -> (Data, URLResponse) {
+    var attempt = request
+    if base != baseURL {
+      attempt.timeoutInterval = min(request.timeoutInterval, Self.advertisedAttemptTimeout)
+    }
     do {
-      return try await send(request)
+      return try await send(attempt)
     } catch  where base != baseURL && CloudEndpointDirectory.isUnreachable(error) {
       endpoints.markUnreachable(base)
       var retry = request

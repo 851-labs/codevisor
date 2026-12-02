@@ -274,6 +274,7 @@ const makeBridge = async (
       } else if (reason.kind === "upgrade-rejected") {
         options.log(`Cloud: relay refused the connection with HTTP ${reason.status}`)
       } else if (reason.kind === "welcome-timeout") {
+        endpoints.unreachable(endpoints.url("realtime"))
         options.log("Cloud: relay handshake timed out; replacing the socket")
       } else if (reason.kind === "heartbeat-timeout") {
         options.log("Cloud: relay heartbeat timed out; replacing the socket")

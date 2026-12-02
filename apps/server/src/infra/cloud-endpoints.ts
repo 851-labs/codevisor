@@ -96,17 +96,18 @@ export const apiFetch =
     }
     const api = cloudEndpointUrl(await endpoints(), serverUrl, "api")
     if (api === server) return base(input, init)
+    const attempt = AbortSignal.timeout(ADVERTISED_ATTEMPT_MS)
+    const signal = init?.signal ? AbortSignal.any([init.signal, attempt]) : attempt
     try {
-      return await base(`${api}${input.slice(server.length)}`, init)
+      return await base(`${api}${input.slice(server.length)}`, { ...init, signal })
     } catch (cause) {
-      if (init?.signal?.aborted === true && !isTimeout(init.signal)) throw cause
+      if (init?.signal?.aborted === true) throw cause
       markCloudEndpointDown(api)
       return base(input, init)
     }
   }
 
-const isTimeout = (signal: AbortSignal): boolean =>
-  Reflect.get(Object(signal.reason), "name") === "TimeoutError"
+export const ADVERTISED_ATTEMPT_MS = 10_000
 
 export const ENDPOINT_REFRESH_MS = 10 * 60_000
 

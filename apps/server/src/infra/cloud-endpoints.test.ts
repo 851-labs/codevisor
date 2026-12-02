@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   apiFetch,
@@ -96,5 +96,33 @@ describe("the machine's cloud endpoints", () => {
       "https://realtime.codevisor.dev"
     )
     expect(cloudEndpointUrl(undefined, server, "realtime")).toBe(server)
+  })
+})
+
+describe("a slow api address", () => {
+  it("gives up on it after a short wait and retries on the server without the expired signal", async () => {
+    await refreshCloudEndpoints(discovery(advertised), server, path)
+    const seen: string[] = []
+    const send = apiFetch(
+      async (url, init) => {
+        seen.push(url)
+        if (url.startsWith("https://api.")) {
+          await new Promise((_resolve, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))
+          )
+        }
+        expect(init?.signal?.aborted ?? false).toBe(false)
+        return new Response("ok")
+      },
+      server,
+      () => readCloudEndpoints(path, server)
+    )
+
+    vi.useFakeTimers()
+    const pending = send(`${server}/api/machines`)
+    await vi.advanceTimersByTimeAsync(10_000)
+    vi.useRealTimers()
+    expect(await (await pending).text()).toBe("ok")
+    expect(seen).toEqual(["https://api.codevisor.dev/api/machines", `${server}/api/machines`])
   })
 })
