@@ -54,9 +54,6 @@ struct SidebarView: View {
         }
         .padding(.top, 8)
       }
-      .overlay {
-        if rows.isEmpty { emptyPlaceholder }
-      }
       .contextMenu { sidebarOptionsMenu }
       .onScrollGeometryChange(for: ClosedRange<CGFloat>.self) { geometry in
         geometry.contentInsets
@@ -149,14 +146,6 @@ struct SidebarView: View {
       SidebarNewChatRow(selection: $selection, isHoverEnabled: !isReordering)
     }
     .padding(.horizontal, 10)
-  }
-
-  private var emptyPlaceholder: some View {
-    SidebarPlaceholder(
-      icon: Image(systemName: WorkspaceListEmptyCopy.systemImage), title: WorkspaceListEmptyCopy.title,
-      message: WorkspaceListEmptyCopy.message
-    )
-    .allowsHitTesting(false)
   }
 
   private func workspaceGroupList(_ rows: [SidebarRow]) -> some View {
