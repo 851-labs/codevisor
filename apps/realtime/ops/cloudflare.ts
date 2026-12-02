@@ -5,6 +5,7 @@ import { CUTOVER, type DnsRecord, type Edge, type Route } from "./model.js"
 export interface CloudflareAccess {
   readonly token: string
   readonly accountId: string
+  readonly apiBase?: string
   readonly fetch?: typeof fetch
 }
 
@@ -163,14 +164,17 @@ const cloudflareApi = (access: CloudflareAccess) => {
     schema: z.ZodType<T>,
     body?: unknown
   ): Promise<T> => {
-    const response = await (access.fetch ?? fetch)(`https://api.cloudflare.com/client/v4${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${access.token}`,
-        ...(body === undefined ? {} : { "content-type": "application/json" })
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) })
-    })
+    const response = await (access.fetch ?? fetch)(
+      `${access.apiBase ?? "https://api.cloudflare.com/client/v4"}${path}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${access.token}`,
+          ...(body === undefined ? {} : { "content-type": "application/json" })
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) })
+      }
+    )
     const parsed = Envelope.safeParse(await response.json().catch(() => undefined))
     if (!parsed.success) {
       throw new CloudflareError(

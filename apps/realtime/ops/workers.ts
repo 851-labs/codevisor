@@ -33,7 +33,7 @@ export const wranglerVersions = (realtimeDirectory: string, token: string): Vers
         message,
         ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])
       ])
-      const id = /Version ID:\s*([0-9a-f-]{36})/i.exec(output)?.[1]
+      const id = /Version ID:\s*(\S+)/i.exec(output)?.[1]
       if (id === undefined) throw new Error("wrangler versions upload didn't report a version id")
       return id
     },

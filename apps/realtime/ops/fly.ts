@@ -9,7 +9,17 @@ import { run } from "./processes.js"
 const flyctl = (args: ReadonlyArray<string>, input?: string) =>
   run("flyctl", args, input === undefined ? {} : { input })
 
-export const flyctlFly = (): Fly => {
+export interface Origins {
+  readonly host: string
+  readonly flyOrigin: string
+}
+
+export const productionOrigins: Origins = {
+  host: `https://${CUTOVER.host}`,
+  flyOrigin: `https://${CUTOVER.flyOrigin}`
+}
+
+export const flyctlFly = (origins: Origins = productionOrigins): Fly => {
   return {
     secretNames: async () =>
       secretNames(await flyctl(["secrets", "list", "--app", CUTOVER.flyApp, "--json"])),
@@ -33,13 +43,13 @@ export const flyctlFly = (): Fly => {
       ]).catch(() => flyctl(["certs", "show", CUTOVER.host, "--app", CUTOVER.flyApp, "--json"]))
       return acmeChallenge(added)
     },
-    servesHostCertificate: () => servesValidCertificate(CUTOVER.flyOrigin, CUTOVER.host)
+    servesHostCertificate: () => servesValidCertificate(new URL(origins.flyOrigin), CUTOVER.host)
   }
 }
 
-export const httpsProbe = (): Probe => ({
-  host: (path) => probe(`https://${CUTOVER.host}${path}`),
-  flyOrigin: (path) => probe(`https://${CUTOVER.flyOrigin}${path}`)
+export const httpsProbe = (origins: Origins = productionOrigins): Probe => ({
+  host: (path) => probe(`${origins.host}${path}`),
+  flyOrigin: (path) => probe(`${origins.flyOrigin}${path}`)
 })
 
 export const secretNames = (json: string): string[] => {
@@ -84,12 +94,12 @@ const parsed = (text: string): unknown => {
   }
 }
 
-const servesValidCertificate = async (origin: string, servername: string): Promise<boolean> => {
-  const { address } = await lookup(origin)
+const servesValidCertificate = async (origin: URL, servername: string): Promise<boolean> => {
+  const { address } = await lookup(origin.hostname)
   return new Promise((resolve) => {
     const socket = connect({
       host: address,
-      port: 443,
+      port: Number(origin.port || 443),
       servername,
       rejectUnauthorized: true,
       timeout: 10_000
