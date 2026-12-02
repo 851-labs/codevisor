@@ -52,7 +52,7 @@ const nodeCloudEnv = (config: NodeServerConfig, db: CloudEnv["DB"]): CloudEnv =>
 type NodeBindings = HttpBindings | Http2Bindings
 
 const trusted = (config: NodeServerConfig, request: Request, node: NodeBindings): Request =>
-  withTrustedEdgeHeaders(request, config.trustedProxy, {
+  withTrustedEdgeHeaders(request, config.edgeTrust, {
     socket: node.incoming.socket.remoteAddress,
     onFly: config.onFly
   })

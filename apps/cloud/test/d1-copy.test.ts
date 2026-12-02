@@ -70,7 +70,7 @@ const exported = snapshot({
 let client: Client
 
 beforeEach(async () => {
-  client = new Client({ connectionString: env.HYPERDRIVE.connectionString })
+  client = new Client({ connectionString: env.CLOUD_DATABASE_URL })
   client.on("error", () => undefined)
   await client.connect()
   await client.query(

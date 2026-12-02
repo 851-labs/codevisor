@@ -50,105 +50,6 @@ jobs:
         run: bun run db:migrate
         env:
           CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_MIGRATION_URL }}
-      - name: Sync the realtime signing key
-        working-directory: apps/cloud
-        run: printf '%s' "$REALTIME_SIGNING_KEY" | bunx wrangler secret put REALTIME_SIGNING_KEY
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
-      - name: Sync the relay authorize token
-        working-directory: apps/cloud
-        run: echo "$RELAY_AUTHORIZE_TOKEN" | bunx wrangler secret put RELAY_AUTHORIZE_TOKEN
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          RELAY_AUTHORIZE_TOKEN: ${{ secrets.RELAY_AUTHORIZE_TOKEN }}
-      - name: Sync the plugin report Slack webhook
-        working-directory: apps/cloud
-        run: |
-          if [ -z "$PLUGIN_REPORT_SLACK_WEBHOOK" ]; then
-            echo "PLUGIN_REPORT_SLACK_WEBHOOK isn't set; plugin reports stay stored without Slack."
-            exit 0
-          fi
-          printf '%s' "$PLUGIN_REPORT_SLACK_WEBHOOK" | bunx wrangler secret put PLUGIN_REPORT_SLACK_WEBHOOK
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          PLUGIN_REPORT_SLACK_WEBHOOK: ${{ secrets.PLUGIN_REPORT_SLACK_WEBHOOK }}
-      - name: Sync the GitHub plugin OAuth client
-        working-directory: apps/cloud
-        run: |
-          if [ -z "$MCP_GITHUB_CLIENT_ID" ] || [ -z "$MCP_GITHUB_CLIENT_SECRET" ]; then
-            echo "MCP_GITHUB_CLIENT_ID or MCP_GITHUB_CLIENT_SECRET isn't set; GitHub plugin sign-in stays off."
-            exit 0
-          fi
-          printf '%s' "$MCP_GITHUB_CLIENT_ID" | bunx wrangler secret put MCP_GITHUB_CLIENT_ID
-          printf '%s' "$MCP_GITHUB_CLIENT_SECRET" | bunx wrangler secret put MCP_GITHUB_CLIENT_SECRET
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          MCP_GITHUB_CLIENT_ID: ${{ secrets.MCP_GITHUB_CLIENT_ID }}
-          MCP_GITHUB_CLIENT_SECRET: ${{ secrets.MCP_GITHUB_CLIENT_SECRET }}
-      - name: Sync the Slack plugin OAuth client
-        working-directory: apps/cloud
-        run: |
-          if [ -z "$MCP_SLACK_CLIENT_ID" ]; then
-            echo "MCP_SLACK_CLIENT_ID isn't set; Slack plugin sign-in stays off."
-            exit 0
-          fi
-          printf '%s' "$MCP_SLACK_CLIENT_ID" | bunx wrangler secret put MCP_SLACK_CLIENT_ID
-          if [ -n "$MCP_SLACK_CLIENT_SECRET" ]; then
-            printf '%s' "$MCP_SLACK_CLIENT_SECRET" | bunx wrangler secret put MCP_SLACK_CLIENT_SECRET
-          fi
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          MCP_SLACK_CLIENT_ID: ${{ secrets.MCP_SLACK_CLIENT_ID }}
-          MCP_SLACK_CLIENT_SECRET: ${{ secrets.MCP_SLACK_CLIENT_SECRET }}
-      - name: Sync the Linear webhook secret
-        working-directory: apps/cloud
-        run: |
-          if [ -z "$LINEAR_WEBHOOK_SECRET" ]; then
-            echo "LINEAR_WEBHOOK_SECRET isn't set; Linear webhooks stay off."
-            exit 0
-          fi
-          printf '%s' "$LINEAR_WEBHOOK_SECRET" | bunx wrangler secret put LINEAR_WEBHOOK_SECRET
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          LINEAR_WEBHOOK_SECRET: ${{ secrets.LINEAR_WEBHOOK_SECRET }}
-      - name: Sync the Sentry webhook secret
-        working-directory: apps/cloud
-        run: |
-          if [ -z "$SENTRY_WEBHOOK_SECRET" ]; then
-            echo "SENTRY_WEBHOOK_SECRET isn't set; Sentry webhooks stay off."
-            exit 0
-          fi
-          printf '%s' "$SENTRY_WEBHOOK_SECRET" | bunx wrangler secret put SENTRY_WEBHOOK_SECRET
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          SENTRY_WEBHOOK_SECRET: ${{ secrets.SENTRY_WEBHOOK_SECRET }}
-      - name: Deploy to Cloudflare
-        working-directory: apps/cloud
-        run: |
-          relay_map="$(node ../relay/relay-map.mjs)"
-          bunx wrangler deploy --var "RELAY_MAP:$relay_map"
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          WRANGLER_BUILD_CONDITIONS: "@codevisor/source,workerd,worker,browser"
-      - name: Import pre-split inboxes and relay endpoints into realtime
-        working-directory: apps/cloud
-        run: bun run realtime:import
-        env:
-          CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_MIGRATION_URL }}
-          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
-          REALTIME_URL: https://cloud.codevisor.dev
-      - name: Verify deployed instance
-        run: curl --fail --silent --show-error https://cloud.codevisor.dev/health
-      - name: Confirm the secret transfer routes are gone from the Worker
-        run: |
-          for path in /api/ops/secret-transfer /api/ops/secret-check; do
-            status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "https://cloud.codevisor.dev$path")"
-            if [ "$status" != "404" ]; then
-              echo "::error::$path answered $status on the Worker; it must be gone."
-              exit 1
-            fi
-          done
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
       - name: Check the Fly cloud app is set up
         id: fly
@@ -183,3 +84,71 @@ jobs:
           done
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - name: Find how cloud.codevisor.dev is served
+        id: topology
+        working-directory: apps/realtime
+        run: |
+          topology="$(bun run --silent cutover topology)"
+          echo "topology=$topology" >> "$GITHUB_OUTPUT"
+          case "$topology" in
+            split) echo "cloud.codevisor.dev points at Fly; realtime is deployed on its path routes." ;;
+            combined) echo "::notice::cloud.codevisor.dev is still on the combined Worker, which this repo no longer builds; it changes only through the Cloud cutover workflow." ;;
+            *) echo "::error::cloud.codevisor.dev is half switched ($topology); finish or roll back the Cloud cutover first."; exit 1 ;;
+          esac
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Sync realtime's secrets
+        if: steps.topology.outputs.topology == 'split'
+        working-directory: apps/realtime
+        run: |
+          printf '%s' "$RELAY_AUTHORIZE_TOKEN" | bunx wrangler secret put RELAY_AUTHORIZE_TOKEN
+          for name in LINEAR_WEBHOOK_SECRET SENTRY_WEBHOOK_SECRET; do
+            value="$(printenv "$name" || true)"
+            if [ -z "$value" ]; then
+              echo "$name isn't set; that webhook stays off."
+              continue
+            fi
+            printf '%s' "$value" | bunx wrangler secret put "$name"
+          done
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELAY_AUTHORIZE_TOKEN: ${{ secrets.RELAY_AUTHORIZE_TOKEN }}
+          LINEAR_WEBHOOK_SECRET: ${{ secrets.LINEAR_WEBHOOK_SECRET }}
+          SENTRY_WEBHOOK_SECRET: ${{ secrets.SENTRY_WEBHOOK_SECRET }}
+      - name: Deploy realtime to Cloudflare
+        if: steps.topology.outputs.topology == 'split'
+        working-directory: apps/realtime
+        run: |
+          relay_map="$(node ../relay/relay-map.mjs)"
+          public_keys="$(bun --conditions=@codevisor/source -e 'import { publicKeysOf } from "@codevisor/cloud-realtime"; process.stdout.write(publicKeysOf(process.env.REALTIME_SIGNING_KEY ?? ""))')"
+          output="$(bunx wrangler deploy --var "RELAY_MAP:$relay_map" --var "REALTIME_PUBLIC_KEYS:$public_keys")"
+          printf '%s\n' "$output"
+          version="$(printf '%s\n' "$output" | sed -n 's/.*Current Version ID: *\([0-9a-f-]\{36\}\).*/\1/p')"
+          if [ -z "$version" ]; then
+            echo "::error::wrangler deploy didn't report a version id"
+            exit 1
+          fi
+          bun run --silent cutover wait-live --version "$version"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
+          WRANGLER_BUILD_CONDITIONS: "@codevisor/source,workerd,worker,browser"
+      - name: Import pre-split inboxes and relay endpoints into realtime
+        working-directory: apps/cloud
+        run: bun run realtime:import
+        env:
+          CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_MIGRATION_URL }}
+          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
+          REALTIME_URL: https://cloud.codevisor.dev
+      - name: Verify cloud.codevisor.dev
+        run: |
+          curl --fail --silent --show-error "https://cloud.codevisor.dev/health?deploy=$GITHUB_RUN_ID"
+          for path in /api/ops/secret-transfer /api/ops/secret-check; do
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "https://cloud.codevisor.dev$path")"
+            if [ "$status" != "404" ]; then
+              echo "::error::$path answered $status on cloud.codevisor.dev; it must be gone."
+              exit 1
+            fi
+          done

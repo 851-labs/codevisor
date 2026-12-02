@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
 import { loginURL, validAuthRedirect } from "../src/pages/auth-navigation.js"
-import type { CombinedBindings } from "../src/worker.js"
-import worker from "../src/worker.js"
 import { BASE } from "./cloud-test-support.js"
+import type { CombinedBindings } from "./harness/worker.js"
+import worker from "./harness/worker.js"
 import { parseJson, readJson } from "./json-test-support.js"
 
 const baseEnv: CombinedBindings = {

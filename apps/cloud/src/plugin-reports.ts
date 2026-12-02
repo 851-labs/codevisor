@@ -1,6 +1,6 @@
 import type { CloudQueries } from "@codevisor/cloud-db"
 import { pluginReports } from "@codevisor/cloud-db/schema"
-import { eq, isNull } from "drizzle-orm"
+import { and, eq, isNull } from "drizzle-orm"
 
 import type { CloudEnv } from "./env.js"
 import { pluginPageUrl, pluginPublisher } from "./plugin-ids.js"
@@ -39,13 +39,27 @@ const deliverReport = async (
   webhook: URL,
   report: PendingReport
 ) => {
-  const delivered = await postToSlack(env, webhook, report).catch(() => false)
-  if (!delivered) return
+  const claimedAt = Date.now()
+  if (!(await claimReport(db, report.id, claimedAt))) return
 
+  const delivered = await postToSlack(env, webhook, report).catch(() => false)
+  if (!delivered) await releaseReport(db, report.id, claimedAt)
+}
+
+const claimReport = async (db: CloudQueries, id: string, claimedAt: number): Promise<boolean> => {
+  const claimed = await db
+    .update(pluginReports)
+    .set({ notifiedAt: claimedAt })
+    .where(and(eq(pluginReports.id, id), isNull(pluginReports.notifiedAt)))
+    .returning({ id: pluginReports.id })
+  return claimed.length > 0
+}
+
+const releaseReport = async (db: CloudQueries, id: string, claimedAt: number): Promise<void> => {
   await db
     .update(pluginReports)
-    .set({ notifiedAt: Date.now() })
-    .where(eq(pluginReports.id, report.id))
+    .set({ notifiedAt: null })
+    .where(and(eq(pluginReports.id, id), eq(pluginReports.notifiedAt, claimedAt)))
 }
 
 const postToSlack = async (env: CloudEnv, webhook: URL, report: PendingReport) => {

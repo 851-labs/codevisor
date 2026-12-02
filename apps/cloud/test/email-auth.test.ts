@@ -3,14 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { sendAuthEmail } from "../src/email-auth.js"
-import type { CombinedBindings } from "../src/worker.js"
-import worker from "../src/worker.js"
 import { authed, BASE } from "./cloud-test-support.js"
 import {
   credentialPassword,
   replaceVerificationValue,
   verificationValues
 } from "./database-test-support.js"
+import type { CombinedBindings } from "./harness/worker.js"
+import worker from "./harness/worker.js"
 import { AuthProvidersBody, parseJson, readJson } from "./json-test-support.js"
 
 let email: string

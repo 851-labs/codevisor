@@ -26,7 +26,6 @@
     "src",
     "scripts",
     "test",
-    "worker-configuration.d.ts",
     "vitest.config.ts",
     "auth-generate.config.ts",
     "vitest.node.config.ts"

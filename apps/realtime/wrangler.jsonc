@@ -4,9 +4,18 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-07-13",
   "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    { "pattern": "cloud.codevisor.dev/connect*", "zone_name": "codevisor.dev" },
+    { "pattern": "cloud.codevisor.dev/i/*", "zone_name": "codevisor.dev" },
+    { "pattern": "cloud.codevisor.dev/hooks/*", "zone_name": "codevisor.dev" },
+    { "pattern": "cloud.codevisor.dev/push/*", "zone_name": "codevisor.dev" },
+    { "pattern": "cloud.codevisor.dev/api/relay/authorize*", "zone_name": "codevisor.dev" },
+    { "pattern": "cloud.codevisor.dev/internal/*", "zone_name": "codevisor.dev" }
+  ],
   "observability": {
     "enabled": true
   },
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "durable_objects": {
     "bindings": [
       { "name": "USER_HUB", "class_name": "UserHub" },
@@ -16,7 +25,10 @@
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["UserHub"] },
     { "tag": "v2", "new_sqlite_classes": ["AuthRateLimiter"] },
-    { "tag": "v3", "new_sqlite_classes": ["RealtimeDirectory"] },
-    { "tag": "v4", "deleted_classes": ["AuthRateLimiter"] }
-  ]
+    { "tag": "v3", "new_sqlite_classes": ["RealtimeDirectory"] }
+  ],
+  "vars": {
+    "HOOKS_BASE_URL": "https://cloud.codevisor.dev/hooks",
+    "CLOUD_URL": "https://codevisor-cloud.fly.dev"
+  }
 }

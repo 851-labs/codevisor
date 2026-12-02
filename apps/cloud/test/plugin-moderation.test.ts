@@ -5,22 +5,17 @@ import {
   pluginPublisherBlocks,
   pluginReports
 } from "@codevisor/cloud-db/schema"
-import {
-  createExecutionContext,
-  createScheduledController,
-  env,
-  SELF,
-  waitOnExecutionContext
-} from "cloudflare:test"
+import { createExecutionContext, env, SELF, waitOnExecutionContext } from "cloudflare:test"
 import { eq } from "drizzle-orm"
 import type { PgTable } from "drizzle-orm/pg-core"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { reportsPerHour } from "../src/plugin-moderation.js"
-import worker from "../src/worker.js"
+import { notifyPluginReports } from "../src/plugin-reports.js"
 import { BASE, devLogin } from "./cloud-test-support.js"
-import { testDb } from "./database-test-support.js"
+import { testDb, testEnv } from "./database-test-support.js"
+import worker from "./harness/worker.js"
 import { parseJson } from "./json-test-support.js"
 
 const report = {
@@ -139,13 +134,7 @@ describe("plugin reports", () => {
       }
     ])
 
-    const cron = createExecutionContext()
-    worker.scheduled(
-      createScheduledController(),
-      slackBindings(async () => new Response("ok")),
-      cron
-    )
-    await waitOnExecutionContext(cron)
+    await notifyPluginReports(testEnv(slackBindings(async () => new Response("ok"))))
 
     expect(await reportRow(report.id)).toEqual({
       plugin_id: report.pluginId,
@@ -167,9 +156,7 @@ describe("plugin reports", () => {
       ctx
     )
     await waitOnExecutionContext(ctx)
-    const cron = createExecutionContext()
-    worker.scheduled(createScheduledController(), unconfigured, cron)
-    await waitOnExecutionContext(cron)
+    await notifyPluginReports(testEnv(unconfigured))
 
     expect(created.status).toBe(201)
     expect(await reportRow(report.id)).toEqual({ plugin_id: report.pluginId, notified_at: null })

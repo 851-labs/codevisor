@@ -8,9 +8,10 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit --pretty false",
-    "test": "vitest run",
-    "test:coverage": "vitest run",
-    "cf-typegen": "wrangler types"
+    "test": "vitest run && vitest run -c vitest.node.config.ts",
+    "test:coverage": "bun run test",
+    "cf-typegen": "wrangler types",
+    "cutover": "bun --conditions=@codevisor/source ops/main.ts"
   },
   "dependencies": {
     "@codevisor/api": "workspace:*",

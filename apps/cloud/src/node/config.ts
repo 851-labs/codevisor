@@ -1,6 +1,6 @@
 import type { CloudBindings } from "../env.js"
 import { CLOUD_SECRET_NAMES } from "../ops/secret-names.js"
-import type { TrustedProxy } from "./edge-headers.js"
+import type { EdgeTrust } from "./edge-headers.js"
 
 export interface NodeServerConfig {
   readonly bindings: CloudBindings
@@ -8,7 +8,7 @@ export interface NodeServerConfig {
   readonly poolMax: number
   readonly port: number
   readonly hostname: string
-  readonly trustedProxy: TrustedProxy
+  readonly edgeTrust: EdgeTrust
   readonly onFly: boolean
   readonly scheduledWork: boolean
 }
@@ -21,7 +21,10 @@ export const nodeServerConfig = (environment: Environment): NodeServerConfig => 
   poolMax: positiveInteger(environment.DATABASE_POOL_MAX, defaultPoolMax),
   port: positiveInteger(environment.PORT, defaultPort),
   hostname: environment.HOST ?? "0.0.0.0",
-  trustedProxy: environment.TRUSTED_PROXY === "cloudflare" ? "cloudflare" : "none",
+  edgeTrust: {
+    proxy: environment.TRUSTED_PROXY === "cloudflare" ? "cloudflare" : "none",
+    edgeSecret: environment.EDGE_SECRET || undefined
+  },
   onFly: environment.FLY_APP_NAME !== undefined,
   scheduledWork: environment.SCHEDULED_WORK !== "off"
 })
@@ -40,7 +43,8 @@ const bindingNames = [
 const cloudBindings = (environment: Environment): CloudBindings => {
   const bindings: CloudBindings = {
     PUBLIC_BASE_URL: required(environment, "PUBLIC_BASE_URL"),
-    INSTANCE_NAME: environment.INSTANCE_NAME ?? "Codevisor Cloud"
+    INSTANCE_NAME: environment.INSTANCE_NAME ?? "Codevisor Cloud",
+    CLOUD_RUNTIME: "node"
   }
   for (const name of bindingNames) {
     const value = environment[name]

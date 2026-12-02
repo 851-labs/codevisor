@@ -4,7 +4,6 @@ import { generateKeyPair, jwtVerify, SignJWT } from "jose"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { appleClientSecret } from "../src/apple-auth.js"
-import worker from "../src/worker.js"
 import {
   appleEnv,
   Browser,
@@ -24,6 +23,7 @@ import {
   uniqueViolation,
   userRowCounts
 } from "./database-test-support.js"
+import worker from "./harness/worker.js"
 import { AuthProvidersBody, readJson, SessionUserBody, UrlBody } from "./json-test-support.js"
 
 describe("Apple Cloud authorization", () => {

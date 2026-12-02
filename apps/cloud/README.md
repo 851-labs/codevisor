@@ -13,9 +13,11 @@ sockets: cloud signs connect tickets and internal tokens
 (`@codevisor/cloud-realtime`), and calls realtime's internal API whenever a
 device needs to hear about something.
 
-Until the cutover both run in one Worker: `src/worker.ts` sends realtime's paths
-to `@codevisor/realtime` in-process and everything else to `src/app.ts`, with
-the same internal API between them that they use once deployed apart.
+Cloud runs on Node (`src/server.ts`) on Fly, behind `cloud.codevisor.dev`
+through Cloudflare's proxy. The realtime Worker takes realtime's paths on the
+same hostname ([cutover runbook](../realtime/CUTOVER.md)). The tests run the
+same `src/app.ts` and the real realtime Worker together in workerd
+(`test/harness/`), plus Node tests for the server itself (`test/node/`).
 
 - **Auth**: [Better Auth](https://better-auth.com) on Postgres: Apple and GitHub OAuth for
   apps, RFC 8628 device flow for `codevisor auth login`, long-lived revocable
@@ -119,28 +121,21 @@ an Actions secret, because CI signs with it.
 ## Data
 
 Accounts, sessions, api keys and everything else shared across hubs live in
-Postgres (schema and migrations in [`packages/cloud-db`](../../packages/cloud-db)) (PlanetScale in production), reached through the `HYPERDRIVE`
-binding. Each request and cron run opens its own small connection pool
-(`src/request-scope.ts`) and closes it once the response and any `waitUntil`
-work are done. The schema is `packages/cloud-db/src/schema.ts`; `bun run
-db:generate` there writes a migration into its `drizzle/`, and `bun run
-db:migrate` applies pending ones to
-`CLOUD_DATABASE_URL` in one transaction with a 5 s lock timeout.
+Postgres (PlanetScale us-east-4; schema and migrations in
+[`packages/cloud-db`](../../packages/cloud-db)). The Node cloud keeps a
+long-lived pool per machine (`DATABASE_POOL_MAX`). The schema is
+`packages/cloud-db/src/schema.ts`; `bun run db:generate` there writes a
+migration into its `drizzle/`, and `bun run db:migrate` applies pending ones
+to `CLOUD_DATABASE_URL` in one transaction with a 5 s lock timeout.
 
-The Hyperdrive config must have query caching **disabled**: Hyperdrive does not
-invalidate cached reads on writes, so a revoked api key or session would keep
-working for up to a minute.
-
-Every query from a Worker far from the database pays a full round trip to it
-(measured: about 90 ms from SJC or LHR, 170 ms from Tokyo, 225 ms from Sydney),
-so hot paths stay at one query each. A session lookup reads the session and its
+Hot paths stay at one query each. A session lookup reads the session and its
 user in one joined query (Better Auth `experimental.joins`). Machine api keys are
 checked by `src/machine-keys.ts` with one indexed read and no writes, instead of
 Better Auth's `verifyApiKey`, which writes usage columns twice per check. Auth
-rate limits never touch the database: Better Auth counts them in an
-`AuthRateLimiter` Durable Object per key (`src/auth-rate-limiter.ts`).
+rate limits are one atomic upsert per check in `auth_rate_limit`
+(`src/postgres-rate-limit.ts`).
 
-### Migrations ship before the Worker
+### Migrations ship before the code
 
 `deploy-cloud.yml` migrates the database and only then deploys the Worker, so
 for a moment the old Worker runs against the new schema. Every migration must
@@ -222,22 +217,21 @@ key associated with that primary App ID. For the hosted instance these are:
 - `APPLE_KEY_ID`: `265B2BLJG5`
 
 Store `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, and `APPLE_PRIVATE_KEY`
-as Worker secrets. `APPLE_PRIVATE_KEY` is the complete PKCS#8 `.p8` file; keep it
-out of Git and app bundles. For example, from `apps/cloud`:
+as secrets of the `codevisor-cloud` Fly app, and in 1Password. `APPLE_PRIVATE_KEY`
+is the complete PKCS#8 `.p8` file; keep it out of Git and app bundles. For example:
 
 ```sh
-bunx wrangler secret put APPLE_CLIENT_ID
-bunx wrangler secret put APPLE_TEAM_ID
-bunx wrangler secret put APPLE_KEY_ID
-bunx wrangler secret put APPLE_PRIVATE_KEY < /secure/path/AuthKey_KEYID.p8
+flyctl secrets import --app codevisor-cloud <<'SECRETS'
+APPLE_PRIVATE_KEY="""<contents of AuthKey_KEYID.p8>"""
+SECRETS
 ```
 
 Push the implementation to `main` to run the Cloud deployment workflow. CI applies
-the database migrations and deploys the Worker; do not deploy the hosted instance manually.
+the database migrations and deploys; do not deploy the hosted instance manually.
 
 Client secret JWTs are generated with a five-minute lifetime when needed; they
 do not require scheduled manual rotation. Rotate the private key through Apple
-Developer and update the two corresponding Worker secrets when necessary.
+Developer and update the two corresponding Fly secrets when necessary.
 
 Existing users can add a provider under **Account → Connected Accounts** in either
 native app. Connected providers are listed there. The browser bridge for GitHub
@@ -271,26 +265,25 @@ not configure Apple's optional server-to-server account-change notifications.
 ### Continuous deployment
 
 `.github/workflows/deploy-cloud.yml` deploys continuously from `main`
-(path-filtered): a check that the database secret, Hyperdrive config and
-`REALTIME_SIGNING_KEY` exist → typecheck + tests of cloud, realtime and their
-shared packages → `bun run db:migrate` → Worker secrets synced (including
-`REALTIME_SIGNING_KEY`; realtime derives its public keys from it)
-from the repo's Actions secrets (`PLUGIN_REPORT_SLACK_WEBHOOK`, and
-`MCP_GITHUB_CLIENT_ID` + `MCP_GITHUB_CLIENT_SECRET` for the GitHub plugin,
-`MCP_SLACK_CLIENT_ID` and optional `MCP_SLACK_CLIENT_SECRET` for Slack;
-each step skips when its secrets are empty) → `wrangler deploy` to
-`cloud.codevisor.dev` → health check → `realtime:import`, which copies
-pre-split inboxes, routing keys, iroh endpoints and Sentry installations from
-Postgres into realtime without overwriting newer realtime state. A deploy restarts each hub and drops
-its WebSockets — Durable Object sockets cannot be drained — but clients ride
-that out on their own: they reconnect with jittered backoff and resume their
-sessions inside the hub's grace window, with frames buffered meanwhile
-replayed in order. (An earlier staged canary rollout was removed: session
-resume made the global reconnect blip invisible, and the orchestration wasn't
-worth its complexity.)
+(path-filtered):
+
+1. Checks that the database secret and `REALTIME_SIGNING_KEY` exist.
+2. Typechecks and tests cloud, realtime and their shared packages.
+3. Runs `bun run db:migrate`.
+4. Deploys the Node cloud to Fly once Fly holds its secrets, and checks its health.
+5. Asks Cloudflare how `cloud.codevisor.dev` is served. Once it's split, it
+   syncs realtime's secrets, deploys the realtime Worker with its path routes,
+   and waits until `/internal/health` reports the new version (see
+   [apps/realtime](../realtime/README.md)).
+6. Runs `realtime:import` and checks `cloud.codevisor.dev`.
+
+A realtime deploy restarts each hub and drops its WebSockets (Durable Object
+sockets cannot be drained), but clients ride that out on their own: they
+reconnect with jittered backoff and resume their sessions inside the hub's
+grace window, with frames buffered meanwhile replayed in order.
 
 Schema changes must be **additive-only** (old code briefly runs against the
-new schema during a deploy; see [Migrations ship before the Worker](#migrations-ship-before-the-worker)).
+new schema during a deploy; see [Migrations ship before the code](#migrations-ship-before-the-code)).
 `UserHub`'s internal SQLite migrations live in
 `apps/realtime/src/hub-schema.ts` and are append-only, applied per-hub on wake.
 

@@ -8,13 +8,10 @@ import { defineConfig } from "vitest/config"
 
 const pgRequire = createRequire(createRequire(import.meta.url).resolve("pg"))
 
-process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE ??=
-  "postgres://unused:unused@127.0.0.1:9/unused"
-
 export default defineConfig({
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      wrangler: { configPath: "./test/harness/wrangler.jsonc" },
       miniflare: {
         bindings: {
           DEV_AUTH: "1",
