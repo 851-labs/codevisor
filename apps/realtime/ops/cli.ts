@@ -131,8 +131,13 @@ const opsContext = (environment: Environment, targetName: string) => {
   const token = () => required("CLOUDFLARE_API_TOKEN")
   const infra = (): Infra => ({
     target,
-    published: async (host) =>
-      (await (await authoritativeLookup(host, target.zone))().catch(() => [])).length > 0,
+    published: async (host) => {
+      if (environment.OPS_HOST_ORIGIN) {
+        console.log(`probes use an explicit origin, so ${host}'s publication isn't checked`)
+        return true
+      }
+      return (await (await authoritativeLookup(host, target.zone))().catch(() => [])).length > 0
+    },
     fault,
     edge: cloudflareEdge(
       {
