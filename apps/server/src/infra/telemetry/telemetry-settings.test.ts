@@ -53,15 +53,15 @@ describe("telemetry settings", () => {
     const db = database(
       [{ key: "updateChannel", value: "alpha" }],
       [
-        { key: "sentryPlugin", value: true },
+        { key: "sentryIntegrationPlugin", value: true },
         { key: "slackPlugin", value: true },
         { key: "developerMode", value: true },
-        { key: "sentryPlugin", value: false }
+        { key: "sentryIntegrationPlugin", value: false }
       ]
     )
     expect(await telemetryContext(syncedTelemetrySettings(db, "shareAnalytics"))).toEqual({
       updateChannel: "alpha",
-      flags: ["developerMode", "sentryPlugin"]
+      flags: ["developerMode", "sentryIntegrationPlugin"]
     })
     expect(await telemetryContext(syncedTelemetrySettings(database([]), "shareAnalytics"))).toEqual(
       {

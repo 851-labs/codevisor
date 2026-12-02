@@ -29,27 +29,27 @@ struct FeatureFlagSyncTests {
     let environment = AppEnvironment.preview()
     let preferences = ClientPreferences()
     environment.syncFeatureFlags(preferences: preferences)
-    #expect(!isOn(.sentryPlugin, in: preferences))
+    #expect(!isOn(.sentryIntegrationPlugin, in: preferences))
 
-    receive(environment, .sentryPlugin, true, wallMs: 20_000_000_000_000)
-    #expect(isOn(.sentryPlugin, in: preferences))
+    receive(environment, .sentryIntegrationPlugin, true, wallMs: 20_000_000_000_000)
+    #expect(isOn(.sentryIntegrationPlugin, in: preferences))
 
-    environment.setFeatureFlag(.sentryPlugin, enabled: false)
-    #expect(!isOn(.sentryPlugin, in: preferences))
-    #expect(environment.configSync.value(namespace: FeatureFlagSync.namespace, key: "sentryPlugin") == .bool(false))
+    environment.setFeatureFlag(.sentryIntegrationPlugin, enabled: false)
+    #expect(!isOn(.sentryIntegrationPlugin, in: preferences))
+    #expect(environment.configSync.value(namespace: FeatureFlagSync.namespace, key: "sentryIntegrationPlugin") == .bool(false))
   }
 
   @Test("Flags turned on before syncing carry over, but yield to any real change from another device")
   func flagsFromBeforeSyncCarryOver() {
     let environment = AppEnvironment.preview()
     let preferences = ClientPreferences()
-    preferences.set(true, forKey: FeatureFlag.sentryPlugin.preferenceKey)
+    preferences.set(true, forKey: FeatureFlag.sentryIntegrationPlugin.preferenceKey)
     preferences.set(true, forKey: FeatureFlag.developerMode.preferenceKey)
     environment.syncFeatureFlags(preferences: preferences)
-    #expect(environment.configSync.value(namespace: FeatureFlagSync.namespace, key: "sentryPlugin") == .bool(true))
+    #expect(environment.configSync.value(namespace: FeatureFlagSync.namespace, key: "sentryIntegrationPlugin") == .bool(true))
 
     receive(environment, .developerMode, false, wallMs: 1)
-    #expect(isOn(.sentryPlugin, in: preferences))
+    #expect(isOn(.sentryIntegrationPlugin, in: preferences))
     #expect(!isOn(.developerMode, in: preferences))
   }
 }

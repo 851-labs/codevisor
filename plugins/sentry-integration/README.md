@@ -35,9 +35,7 @@ poll that report the same change produce the same event id, and the event store 
 2. **Flags.** Remove `featureFlag` from this plugin's `server.json` and the `sentryIntegrationPlugin`
    flag (`apps/server/src/infra/feature-flags.ts` and Swift's `FeatureFlag`). Its
    `replaces: dev.codevisor/sentry` then hides the legacy plugin from Browse Plugins for everyone.
-   Replacements are followed through chains, so `io.sentry/mcp`, which the legacy plugin replaces,
-   stays hidden as well. Installed copies of the legacy plugin keep working; `replaces` only affects
-   Browse.
+   Installed copies of the legacy plugin keep working; `replaces` only affects Browse.
 3. **Move existing installs.** This plugin does everything the legacy one does, so moving loses
    nothing. Run it on each machine at startup, the way `retired-plugins.ts` removed the old Gmail.
    For each install of `dev.codevisor/sentry`:
@@ -60,18 +58,3 @@ poll that report the same change produce the same event id, and the event store 
    manifest and entry point (keep the shared code, or move it into this package), add
    `dev.codevisor/sentry` to `retiredPluginIds`, and change this plugin's `replaces` to
    `io.sentry/mcp`.
-
-## Removing the `sentryPlugin` flag
-
-This releases the polling plugin to everyone, independent of the launch above:
-
-- Remove `featureFlag` from `plugins/sentry/server.json` and its expectation in
-  `plugins/sentry/src/server-json.test.ts`.
-- Remove `sentryPlugin` from `apps/server/src/infra/feature-flags.ts` and the Swift `FeatureFlag`
-  enum, and switch the tests that use it as their example flag (the server's feature-flag, telemetry
-  and analytics tests, and `FeatureFlagSyncTests`) to another flag.
-- `replaces: io.sentry/mcp` then hides Sentry's own MCP server from Browse Plugins for everyone.
-  Existing installs of it keep working, since each install stores its own URL. To remove it from
-  the catalog entirely, delete it from `plugins/popular.json` and from the ratings in
-  `apps/cloud/test/plugin-catalog.test.ts`.
-- Update the Preview callout on `/docs/plugins/sentry`.
