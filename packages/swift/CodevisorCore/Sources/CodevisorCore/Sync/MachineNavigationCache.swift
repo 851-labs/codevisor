@@ -6,14 +6,30 @@ struct MachineNavigationCache: Sendable {
   let projects: [Project]
   let sessions: [ChatSession]
   let assignments: [UUID: UUID]
+  let isLaunchPreview: Bool
+  private let omitsArchivedWorkspaces: Bool
 
   var eventCursor: Int { snapshot.eventCursor }
 
-  var isEmpty: Bool { snapshot.workspaces.isEmpty && snapshot.sessions.isEmpty }
+  var isEmpty: Bool { !omitsArchivedWorkspaces && snapshot.workspaces.isEmpty && snapshot.sessions.isEmpty }
+
+  init(machineId: String, preview: NavigationCachePreview) {
+    self.init(
+      machineId: machineId, snapshot: preview.snapshot, isLaunchPreview: true,
+      omitsArchivedWorkspaces: preview.omitsArchivedWorkspaces)
+  }
 
   init(machineId: String, snapshot: ServerNavigationSnapshot) {
+    self.init(machineId: machineId, snapshot: snapshot, isLaunchPreview: false, omitsArchivedWorkspaces: false)
+  }
+
+  private init(
+    machineId: String, snapshot: ServerNavigationSnapshot, isLaunchPreview: Bool, omitsArchivedWorkspaces: Bool
+  ) {
     self.machineId = machineId
     self.snapshot = snapshot
+    self.isLaunchPreview = isLaunchPreview
+    self.omitsArchivedWorkspaces = omitsArchivedWorkspaces
     var projects: [Project] = []
     for record in snapshot.projects {
       do {

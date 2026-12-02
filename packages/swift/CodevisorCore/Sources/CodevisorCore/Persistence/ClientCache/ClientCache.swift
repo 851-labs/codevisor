@@ -118,6 +118,43 @@ public final class ClientCache: Sendable {
     }
   }
 
+  func loadNavigationPreview() -> [String: NavigationCachePreview] {
+    do {
+      return try navigation.previews()
+    } catch {
+      recover(from: error, during: "navigation.preview")
+      return [:]
+    }
+  }
+
+  func completeNavigation() async -> [String: ServerNavigationSnapshot] {
+    let stored = await work.perform { [self] in storedNavigation() }
+    do {
+      let snapshots = try await Self.snapshots(from: stored)
+      await work.perform { [self] in written.adoptStored(snapshots) }
+      return snapshots
+    } catch {
+      recover(from: error, during: "navigation.complete")
+      return [:]
+    }
+  }
+
+  private func storedNavigation() -> [String: StoredNavigation] {
+    do {
+      return try navigation.stored()
+    } catch {
+      recover(from: error, during: "navigation.complete")
+      return [:]
+    }
+  }
+
+  @concurrent
+  private static func snapshots(
+    from stored: [String: StoredNavigation]
+  ) async throws -> [String: ServerNavigationSnapshot] {
+    try stored.mapValues(NavigationCacheTables.snapshot(from:))
+  }
+
   func adoptLegacyNavigation(_ snapshots: [String: ServerNavigationSnapshot]) throws {
     guard try navigation.machineIds().isEmpty else { return }
 

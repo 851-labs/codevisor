@@ -37,6 +37,79 @@ struct NavigationCacheTables: Sendable {
     return snapshots
   }
 
+  func previews() throws -> [String: NavigationCachePreview] {
+    var previews: [String: NavigationCachePreview] = [:]
+    for machineId in try machineIds() {
+      previews[machineId] = try preview(machineId: machineId)
+    }
+    return previews
+  }
+
+  func stored() throws -> [String: StoredNavigation] {
+    var machines: [String: StoredNavigation] = [:]
+    for machineId in try machineIds() {
+      machines[machineId] = try stored(machineId: machineId)
+    }
+    return machines
+  }
+
+  static func snapshot(from stored: StoredNavigation) throws -> ServerNavigationSnapshot {
+    ServerNavigationSnapshot(
+      eventCursor: stored.eventCursor,
+      projects: try projects.decode(stored.projects),
+      sessions: try chats.decode(stored.chats),
+      workspaces: try workspaces.decode(stored.workspaces),
+      panes: try panes.decode(stored.panes),
+      checkouts: try checkouts.decode(stored.checkouts))
+  }
+
+  private func preview(machineId: String) throws -> NavigationCachePreview? {
+    guard let cursor = try eventCursor(machineId: machineId) else { return nil }
+
+    let machine: [ClientDatabase.Binding] = [.text(machineId)]
+    let workspaces = try Self.workspaces.read(Self.openWorkspacesSql, bindings: machine, from: database)
+    let chats = try Self.chats.read(Self.openChatsSql, bindings: machine, from: database)
+    let panes = try Self.panes.read(Self.openPanesSql, bindings: machine, from: database)
+    let checkoutIds =
+      workspaces.compactMap(\.defaultCheckoutId) + chats.compactMap(\.checkoutId)
+      + panes.compactMap(\.checkoutId)
+    let snapshot = ServerNavigationSnapshot(
+      eventCursor: cursor,
+      projects: try Self.projects.read(machineId: machineId, from: database),
+      sessions: chats, workspaces: workspaces, panes: panes,
+      checkouts: try checkouts(Set(checkoutIds.map { $0.lowercased() }), machineId: machineId))
+    return NavigationCachePreview(
+      snapshot: snapshot, omitsArchivedWorkspaces: try holdsArchivedWorkspaces(machineId: machineId))
+  }
+
+  private func stored(machineId: String) throws -> StoredNavigation? {
+    guard let cursor = try eventCursor(machineId: machineId) else { return nil }
+
+    return StoredNavigation(
+      eventCursor: cursor,
+      projects: try Self.projects.payloads(machineId: machineId, from: database),
+      chats: try Self.chats.payloads(machineId: machineId, from: database),
+      workspaces: try Self.workspaces.payloads(machineId: machineId, from: database),
+      panes: try Self.panes.payloads(machineId: machineId, from: database),
+      checkouts: try Self.checkouts.payloads(machineId: machineId, from: database))
+  }
+
+  private func checkouts(_ ids: Set<String>, machineId: String) throws -> [ServerCheckout] {
+    let wanted = ids.sorted()
+    var found: [ServerCheckout] = []
+    for start in stride(from: 0, to: wanted.count, by: Self.checkoutsPerQuery) {
+      let chunk = wanted[start..<min(start + Self.checkoutsPerQuery, wanted.count)]
+      found += try Self.checkouts.read(
+        Self.checkoutsSql(count: chunk.count), bindings: [.text(machineId)] + chunk.map { .text($0) },
+        from: database)
+    }
+    return found
+  }
+
+  private func holdsArchivedWorkspaces(machineId: String) throws -> Bool {
+    try !database.queryRows(Self.archivedWorkspaceSql, bindings: [.text(machineId)]) { _ in true }.isEmpty
+  }
+
   func machineIds() throws -> [String] {
     try database.queryRows(Self.machineIdsSql, bindings: []) { $0.text(0) ?? "" }
   }
@@ -84,6 +157,29 @@ struct NavigationCacheTables: Sendable {
   private static let checkouts = NavigationRecordTable<ServerCheckout>(
     table: "cache_checkouts", columnNames: [], records: \.checkouts, id: \.id, columns: { _ in [] })
 
+  private static let checkoutsPerQuery = 400
+
+  private static func checkoutsSql(count: Int) -> String {
+    let placeholders = Array(repeating: "?", count: count).joined(separator: ", ")
+    return "SELECT payload FROM cache_checkouts WHERE machine_id = ? AND id IN (\(placeholders))"
+  }
+
+  private static let openWorkspacesSql =
+    "SELECT payload FROM cache_workspaces WHERE machine_id = ? AND is_archived = 0"
+  private static let openChatsSql = """
+    SELECT payload FROM cache_chats AS chat WHERE chat.machine_id = ? AND NOT EXISTS (
+        SELECT 1 FROM cache_workspaces AS workspace
+        WHERE workspace.machine_id = chat.machine_id AND workspace.id = chat.workspace_id
+          AND workspace.is_archived = 1)
+    """
+  private static let openPanesSql = """
+    SELECT payload FROM cache_panes AS pane WHERE pane.machine_id = ? AND NOT EXISTS (
+        SELECT 1 FROM cache_workspaces AS workspace
+        WHERE workspace.machine_id = pane.machine_id AND workspace.id = pane.workspace_id
+          AND workspace.is_archived = 1)
+    """
+  private static let archivedWorkspaceSql =
+    "SELECT 1 FROM cache_workspaces WHERE machine_id = ? AND is_archived = 1 LIMIT 1"
   private static let upsertMachineSql = """
     INSERT INTO cache_machines (machine_id, event_cursor, synced_at) VALUES (?, ?, ?)
     ON CONFLICT(machine_id) DO UPDATE SET event_cursor = excluded.event_cursor, synced_at = excluded.synced_at

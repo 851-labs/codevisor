@@ -39,11 +39,22 @@ struct NavigationRecordTable<Record: Codable & Equatable & Sendable>: Sendable {
   }
 
   func read(machineId: String, from database: ClientDatabase) throws -> [Record] {
+    try decode(try payloads(machineId: machineId, from: database))
+  }
+
+  func read(
+    _ sql: String, bindings: [ClientDatabase.Binding], from database: ClientDatabase
+  ) throws -> [Record] {
+    try decode(try database.queryRows(sql, bindings: bindings) { $0.data(0) })
+  }
+
+  func payloads(machineId: String, from database: ClientDatabase) throws -> [Data] {
+    try database.queryRows(selectSql, bindings: [.text(machineId)]) { $0.data(0) }
+  }
+
+  func decode(_ payloads: [Data]) throws -> [Record] {
     let decoder = JSONDecoder()
-    let records = try database.queryRows(selectSql, bindings: [.text(machineId)]) { row in
-      try decoder.decode(Record.self, from: row.data(0))
-    }
-    return NavigationRecordChanges.ordered(records, id: id)
+    return NavigationRecordChanges.ordered(try payloads.map { try decoder.decode(Record.self, from: $0) }, id: id)
   }
 
   private func bindings(_ record: Record, machineId: String) throws -> [ClientDatabase.Binding] {

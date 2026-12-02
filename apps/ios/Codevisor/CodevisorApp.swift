@@ -17,6 +17,7 @@ struct CodevisorApp: App {
     _environment = State(initialValue: nil)
     _startupError = State(initialValue: nil)
     AppDeviceDataTeardown.register()
+    LaunchTimeline.shared.mark(.appStarted)
   }
 
   var body: some Scene {

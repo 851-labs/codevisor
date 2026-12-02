@@ -3,6 +3,7 @@ import os
 
 public final class LaunchTimeline: Sendable {
   public enum Step: String, Sendable {
+    case appStarted = "app_started"
     case storageOpened = "storage_opened"
     case stateLoaded = "state_loaded"
     case environmentReady = "environment_ready"

@@ -18,6 +18,10 @@ public final class NavigationStore {
   @ObservationIgnored private weak var repository: ProjectedWorkspaceRepository?
   @ObservationIgnored private var cacheGenerations: [String: UInt64] = [:]
   @ObservationIgnored private var restoring: [UUID: RestoringWorkspace] = [:]
+  @ObservationIgnored private var nextProjectionPass: Task<Void, Never>?
+  @ObservationIgnored private let clock: any Clock<Duration>
+
+  private static let projectionPassInterval: Duration = .milliseconds(16)
 
   public init(
     store: any PersistenceStore,
@@ -26,6 +30,7 @@ public final class NavigationStore {
     clock: any Clock<Duration> = ContinuousClock(),
     now: @escaping () -> Date = Date.init
   ) {
+    self.clock = clock
     caches = NavigationCacheStore(preloaded: launchSnapshot?.navigationCaches, clientCache: clientCache)
     outbox = NavigationOutbox(store: store)
     layouts = DeviceLayoutStore(store: store)
@@ -37,6 +42,14 @@ public final class NavigationStore {
       self.retire(machineId: machineId, snapshotRequestedAt: nil)
       self.rebuild()
     }
+    Task { [weak self] in await self?.completeLaunchPreviews() }
+  }
+
+  private func completeLaunchPreviews() async {
+    guard await caches.completeLaunchPreviews() else { return }
+
+    rebuild()
+    LaunchTimeline.shared.mark(.sidebarCompleted)
   }
 
   func attach(projectList: ProjectListModel, repository: ProjectedWorkspaceRepository) {
@@ -134,7 +147,7 @@ public final class NavigationStore {
   public func apply(_ delta: ServerNavigationDelta, machineId: String) async -> Bool {
     let generation = cacheGenerations[machineId, default: 0]
     while !Task.isCancelled, cacheGenerations[machineId, default: 0] == generation {
-      guard let current = caches.caches[machineId] else { return false }
+      guard let current = caches.caches[machineId], !current.isLaunchPreview else { return false }
       guard let next = await current.applying(delta) else { return true }
       guard !Task.isCancelled, cacheGenerations[machineId, default: 0] == generation else { return false }
       guard caches.caches[machineId]?.eventCursor == current.eventCursor else { continue }
@@ -228,5 +241,18 @@ public final class NavigationStore {
       projects: result.projection.projects, sessions: result.projection.sessions, origin: origin)
     revision &+= 1
     for machineId in promotedMachineIds { executor.resume(machineId: machineId) }
+    if result.leavesArchivedWorkspacesForLater { scheduleNextProjectionPass() }
+  }
+
+  private func scheduleNextProjectionPass() {
+    guard nextProjectionPass == nil else { return }
+
+    nextProjectionPass = Task { [weak self, clock] in
+      try? await clock.sleep(for: Self.projectionPassInterval)
+      guard let self, !Task.isCancelled else { return }
+
+      self.nextProjectionPass = nil
+      self.rebuild()
+    }
   }
 }

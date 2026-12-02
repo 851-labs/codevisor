@@ -6,7 +6,10 @@ final class NavigationProjector {
     var projection: NavigationProjection
     var changedWorkspaceIds: Set<UUID>
     var removedWorkspaceIds: Set<UUID>
+    var leavesArchivedWorkspacesForLater: Bool
   }
+
+  static let archivedWorkspacesPerPass = 100
 
   private struct MachineInputs: Equatable {
     var cacheGeneration: UInt64?
@@ -21,6 +24,7 @@ final class NavigationProjector {
     var workspaces: [Workspace] = []
     var sessionIndex: [UUID: UUID] = [:]
     var checkouts: [String: Checkout] = [:]
+    var leavesArchivedWorkspacesForLater = false
   }
 
   private struct WorkspaceKey: Equatable {
@@ -33,6 +37,7 @@ final class NavigationProjector {
   private var machines: [String: (inputs: MachineInputs, projection: MachineProjection)] = [:]
   private var fitted: [UUID: (key: WorkspaceKey, workspace: Workspace)] = [:]
   private var previous: [UUID: Workspace] = [:]
+  private var archivedWorkspacesLeftThisPass = 0
   private let ownership = WorkspaceOwnership()
 
   func reset() {
@@ -50,6 +55,8 @@ final class NavigationProjector {
   ) -> Result {
     var projection = NavigationProjection()
     var current: [String: (inputs: MachineInputs, projection: MachineProjection)] = [:]
+    var leavesArchivedWorkspacesForLater = false
+    archivedWorkspacesLeftThisPass = Self.archivedWorkspacesPerPass
     let yielded = ownership.yieldedWorkspaces(machineIds: machineIds, cache: cache, cacheGeneration: cacheGeneration)
     for machineId in machineIds {
       let inputs = MachineInputs(
@@ -61,12 +68,16 @@ final class NavigationProjector {
       } else {
         machine = projectMachine(machineId, cache: cache(machineId), inputs: inputs, layouts: layouts)
       }
-      current[machineId] = (
-        MachineInputs(
-          cacheGeneration: inputs.cacheGeneration, entries: inputs.entries,
-          layoutGeneration: layouts.machineGeneration(machineId), yielded: inputs.yielded),
-        machine
-      )
+      if machine.leavesArchivedWorkspacesForLater {
+        leavesArchivedWorkspacesForLater = true
+      } else {
+        current[machineId] = (
+          MachineInputs(
+            cacheGeneration: inputs.cacheGeneration, entries: inputs.entries,
+            layoutGeneration: layouts.machineGeneration(machineId), yielded: inputs.yielded),
+          machine
+        )
+      }
       projection.projects += machine.projects
       projection.sessions += machine.sessions
       projection.workspaces += machine.workspaces
@@ -86,7 +97,9 @@ final class NavigationProjector {
     let removed = Set(previous.keys).subtracting(byId.keys)
     previous = byId
     fitted = fitted.filter { byId[$0.key] != nil }
-    return Result(projection: projection, changedWorkspaceIds: changed, removedWorkspaceIds: removed)
+    return Result(
+      projection: projection, changedWorkspaceIds: changed, removedWorkspaceIds: removed,
+      leavesArchivedWorkspacesForLater: leavesArchivedWorkspacesForLater)
   }
 
   private func projectMachine(
@@ -112,6 +125,10 @@ final class NavigationProjector {
         serverWorkspaceIds.insert(id)
         continue
       }
+      guard fitsThisPass(record, id: id) else {
+        machine.leavesArchivedWorkspacesForLater = true
+        continue
+      }
       guard let workspace = fit(record, key: key, machineId: machineId, layouts: layouts) else { continue }
       var storedKey = key
       storedKey.layoutGeneration = layouts.workspaceGeneration(id)
@@ -135,6 +152,14 @@ final class NavigationProjector {
       }
     }
     return machine
+  }
+
+  private func fitsThisPass(_ record: ServerWorkspace, id: UUID) -> Bool {
+    guard record.isArchived, fitted[id] == nil else { return true }
+    guard archivedWorkspacesLeftThisPass > 0 else { return false }
+
+    archivedWorkspacesLeftThisPass -= 1
+    return true
   }
 
   private static func worktreeNames(in records: NavigationRecords) -> [UUID: String] {
