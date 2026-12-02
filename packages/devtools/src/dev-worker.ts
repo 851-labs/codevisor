@@ -46,6 +46,7 @@ import {
   launchDevNet,
   prepareDevNet
 } from "./dev-net.ts"
+import { buildBundledPlugins } from "./dev-plugins.ts"
 import { launchDevRemoteServer, type RemoteServerHandle } from "./dev-remote-server.ts"
 import { ensureDevServerArchive } from "./dev-server-archive.ts"
 import { claimedServerPort, shutdownDevServers, waitForHealth } from "./dev-servers.ts"
@@ -130,7 +131,8 @@ export async function runDevelopmentWorker(
   const prepareServers = async () => {
     await Promise.all([
       run("bun", ["run", "--cwd", "apps/server", "build"]),
-      buildCloudServer(repoRoot)
+      buildCloudServer(repoRoot),
+      buildBundledPlugins(repoRoot, process.env)
     ])
     if (!includesLinux) return undefined
     const { engine, name } = await resolveContainerEngine()
