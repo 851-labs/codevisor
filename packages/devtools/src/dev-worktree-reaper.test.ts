@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -113,4 +114,21 @@ it("cleans up after its own worktree only once the worktree is gone", async () =
     `containers ${instanceHash(repoRoot)}`
   ])
   expect(await claimedInstances(instances)).toEqual([])
+})
+
+it("removes what the worktree's processes recreated at its path, and nothing else", async () => {
+  const instances = await scratch()
+  const recreated = join(await scratch(), "archived")
+  const reused = join(await scratch(), "reused")
+  for (const repoRoot of [recreated, reused]) {
+    await mkdir(join(repoRoot, "tmp", ".codevisor", "logs"), { recursive: true })
+    await writeFile(join(repoRoot, "tmp", ".codevisor", "logs", "server.log"), "shutting down")
+  }
+  await writeFile(join(reused, "notes.txt"), "not the runner's")
+
+  await reapOwnWorktreeIfGone(recreated, recordingReaper().reaper, instances)
+  await reapOwnWorktreeIfGone(reused, recordingReaper().reaper, instances)
+
+  expect(existsSync(recreated)).toBe(false)
+  expect(await readdir(reused)).toEqual(["notes.txt"])
 })

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { rm, rmdir } from "node:fs/promises"
 import { sep } from "node:path"
 
 import { purgeDevelopmentAppState } from "./dev-app-state.ts"
@@ -10,6 +11,8 @@ import {
   instanceHash,
   worktreeIsGone
 } from "./dev-instance-roots.ts"
+import { developmentLayout } from "./dev-layout.ts"
+import { isMissing } from "./files.ts"
 
 export interface RunningProcess {
   readonly pid: number
@@ -89,6 +92,7 @@ async function reapResources(
     stopProcessesFrom(instance.repoRoot, reaper),
     reaper.purgeAppState(instance.hash)
   ])
+  await removeRecreatedFolder(instance.repoRoot)
   const failures = steps.flatMap((step) => (step.status === "rejected" ? [step.reason] : []))
   if (failures.length > 0)
     throw new AggregateError(failures, `Could not clean up after ${instance.repoRoot}`)
@@ -100,6 +104,19 @@ async function stopProcessesFrom(repoRoot: string, reaper: WorktreeReaper): Prom
     entry.command.startsWith(prefix)
   )
   if (running.length > 0) await reaper.stopProcesses(running, { graceMs: processGraceMilliseconds })
+}
+
+async function removeRecreatedFolder(repoRoot: string): Promise<void> {
+  await rm(developmentLayout(repoRoot).tmpRoot, { recursive: true, force: true })
+  try {
+    await rmdir(repoRoot)
+  } catch (error) {
+    if (!isMissing(error) && !holdsOtherFiles(error)) throw error
+  }
+}
+
+function holdsOtherFiles(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOTEMPTY"
 }
 
 function messageOf(error: unknown): string {
