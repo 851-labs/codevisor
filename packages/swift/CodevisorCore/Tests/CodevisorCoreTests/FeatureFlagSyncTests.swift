@@ -36,7 +36,9 @@ struct FeatureFlagSyncTests {
 
     environment.setFeatureFlag(.sentryIntegrationPlugin, enabled: false)
     #expect(!isOn(.sentryIntegrationPlugin, in: preferences))
-    #expect(environment.configSync.value(namespace: FeatureFlagSync.namespace, key: "sentryIntegrationPlugin") == .bool(false))
+    #expect(
+      environment.configSync.value(namespace: FeatureFlagSync.namespace, key: "sentryIntegrationPlugin") == .bool(false)
+    )
   }
 
   @Test("Flags turned on before syncing carry over, but yield to any real change from another device")
@@ -46,7 +48,8 @@ struct FeatureFlagSyncTests {
     preferences.set(true, forKey: FeatureFlag.sentryIntegrationPlugin.preferenceKey)
     preferences.set(true, forKey: FeatureFlag.developerMode.preferenceKey)
     environment.syncFeatureFlags(preferences: preferences)
-    #expect(environment.configSync.value(namespace: FeatureFlagSync.namespace, key: "sentryIntegrationPlugin") == .bool(true))
+    #expect(
+      environment.configSync.value(namespace: FeatureFlagSync.namespace, key: "sentryIntegrationPlugin") == .bool(true))
 
     receive(environment, .developerMode, false, wallMs: 1)
     #expect(isOn(.sentryIntegrationPlugin, in: preferences))
