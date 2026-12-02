@@ -38,7 +38,9 @@ const bindingNames = [
   "APPLE_NATIVE_CLIENT_ID",
   "DEV_AUTH",
   "RELAY_MAP",
-  "REALTIME_URL"
+  "REALTIME_URL",
+  "ADVERTISED_API_URL",
+  "ADVERTISED_REALTIME_URL"
 ] as const
 
 const cloudBindings = (environment: Environment): CloudBindings => {

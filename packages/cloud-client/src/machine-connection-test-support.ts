@@ -144,6 +144,8 @@ export const harness = (
     compressPayload?: (bytes: Uint8Array) => Uint8Array | undefined
     decompressPayload?: (bytes: Uint8Array) => Uint8Array
     roles?: MachineRoles
+    realtimeUrl?: () => string
+    onUnreachable?: (url: string) => void
   } = {}
 ): Harness => {
   const sockets: FakeSocket[] = []
@@ -180,6 +182,8 @@ export const harness = (
       ? {}
       : { decompressPayload: overrides.decompressPayload }),
     ...(overrides.roles === undefined ? {} : { roles: overrides.roles }),
+    ...(overrides.realtimeUrl === undefined ? {} : { realtimeUrl: overrides.realtimeUrl }),
+    ...(overrides.onUnreachable === undefined ? {} : { onUnreachable: overrides.onUnreachable }),
     onStateChange: (state) => states.push(state),
     onDisconnect: (reason) => disconnects.push(reason),
     onWelcome: (info) => welcomes.push(info),

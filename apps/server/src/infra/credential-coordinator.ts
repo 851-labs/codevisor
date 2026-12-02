@@ -11,6 +11,7 @@ import { atomicWriteJson, withFileLock, SharedCredentialError } from "@codevisor
 import { Schema } from "effect"
 
 import { errorCode } from "../unknown-values.js"
+import { apiFetch, readCloudEndpoints } from "./cloud-endpoints.js"
 import { cloudOriginAllowed } from "./cloud-origin-policy.js"
 
 const CoordinatedCredential = Schema.Struct({
@@ -62,7 +63,18 @@ export const makeCredentialCoordinator = (options: {
   readonly env?: Readonly<Record<string, string | undefined>>
 }) => {
   const env = options.env ?? process.env
-  const request = options.fetch ?? fetch
+  const baseRequest = options.fetch ?? fetch
+  const request = async (input: string, init?: RequestInit): Promise<Response> => {
+    const cloud = await readCloud()
+    if (cloud.serverUrl === undefined) return baseRequest(input, init)
+    const serverUrl = cloud.serverUrl
+    const endpoints = join(options.dataDir, "cloud-endpoints.json")
+    return apiFetch(
+      (url, requestInit) => baseRequest(url, requestInit),
+      serverUrl,
+      () => readCloudEndpoints(endpoints, serverUrl)
+    )(input, init)
+  }
   const pathFor = (id: string) => {
     if (!/^[a-zA-Z0-9_-]{16,100}$/.test(id)) throw new Error("Invalid credential id")
     return join(options.dataDir, "shared-credentials", `${id}.json`)

@@ -9,6 +9,7 @@ import { createAuth } from "./auth.js"
 import { credentialRoutes } from "./credential-routes.js"
 import { EDGE_TRUSTED_HEADER, EDGE_VIA_HEADER } from "./edge-trust.js"
 import { hasEmailAuth } from "./email-auth.js"
+import { advertisedEndpoints } from "./endpoints.js"
 import { DEV_USER, isDevAuthEnabled, type CloudEnv } from "./env.js"
 import { inboxRoutes } from "./inbox-routes.js"
 import { forgetLegacyTunnelEndpoints } from "./legacy-inboxes.js"
@@ -49,8 +50,9 @@ app.route("/", oauthClientRoutes)
 app.route("/", oauthRelayRoutes)
 app.route("/", roleRoutes)
 
-app.get("/.well-known/codevisor", (c) =>
-  c.json({
+app.get("/.well-known/codevisor", (c) => {
+  const endpoints = advertisedEndpoints(c.env)
+  return c.json({
     service: "codevisor-cloud",
     instance: c.env.INSTANCE_NAME,
     version: CLOUD_VERSION,
@@ -61,9 +63,10 @@ app.get("/.well-known/codevisor", (c) =>
       ...(hasAppleAuth(c.env) ? ["apple"] : []),
       ...(hasEmailAuth(c.env) ? ["email"] : []),
       ...(isDevAuthEnabled(c.env) ? ["dev"] : [])
-    ]
+    ],
+    ...(endpoints === undefined ? {} : { endpoints })
   })
-)
+})
 
 app.get("/health", (c) =>
   c.json({ ok: true, service: "cloud", runtime: c.env.CLOUD_RUNTIME ?? "worker" })

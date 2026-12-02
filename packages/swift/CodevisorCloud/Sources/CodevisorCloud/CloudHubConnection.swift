@@ -7,6 +7,8 @@ public actor CloudHubConnection {
   static let fatalCloseCodes: Set<Int> = [4200, 4201]
 
   private let serverURL: URL
+  private let endpoints: CloudEndpointDirectory
+  private var attemptBaseURL: URL?
   private let credentialStore: any CloudCredentialStore
   private let webSocketTransport: any ServerWebSocketTransport
   private let chosenDeviceName: String?
@@ -66,6 +68,7 @@ public actor CloudHubConnection {
     appVersion: String? = nil,
     releaseChannel: CloudReleaseChannel = .shared,
     webSocketTransport: any ServerWebSocketTransport = URLSessionWebSocketTransport(),
+    endpoints: CloudEndpointDirectory = .shared,
     readyTimeout: Duration = .seconds(15),
     heartbeatInterval: Duration = .seconds(30),
     heartbeatTimeout: Duration = .seconds(10),
@@ -77,6 +80,7 @@ public actor CloudHubConnection {
     self.sleep = sleep
     self.reconnectDelay = reconnectDelay
     self.serverURL = serverURL
+    self.endpoints = endpoints
     self.credentialStore = credentialStore
     self.chosenDeviceName = deviceName
     self.deviceOS = deviceOS
@@ -175,7 +179,7 @@ public actor CloudHubConnection {
         let token = try sessionToken()
         let identity = try appDeviceIdentity()
         let request = Self.connectRequest(url: try connectURL(token: token), identity: identity)
-        Log.cloud.info("Connecting to cloud hub at \(self.serverURL.host() ?? "?", privacy: .public)")
+        Log.cloud.info("Connecting to cloud hub at \(self.attemptBaseURL?.host() ?? "?", privacy: .public)")
         let socket = webSocketTransport.connect(
           request,
           maximumMessageSize: Self.maximumMessageSize
@@ -208,12 +212,7 @@ public actor CloudHubConnection {
           Log.cloud.error("Cloud hub connection failed: \(String(describing: error), privacy: .public)")
         }
       }
-      let closeCode = socket?.closeCode.rawValue ?? 0
-      resetHeartbeat()
-      socket?.cancel(with: .goingAway, reason: nil)
-      socket = nil
-      socketID = nil
-      reportAttemptEnded()
+      let closeCode = endAttempt()
       if Self.fatalCloseCodes.contains(closeCode) {
         becomeFatal(.rejected(closeCode: closeCode))
       }
@@ -221,6 +220,19 @@ public actor CloudHubConnection {
       failures += 1
       try? await sleep(reconnectDelay(failures))
     }
+  }
+
+  private func endAttempt() -> Int {
+    let closeCode = socket?.closeCode.rawValue ?? 0
+    if !isWelcomed, let attemptBaseURL, attemptBaseURL != serverURL, !Task.isCancelled {
+      endpoints.markUnreachable(attemptBaseURL)
+    }
+    resetHeartbeat()
+    socket?.cancel(with: .goingAway, reason: nil)
+    socket = nil
+    socketID = nil
+    reportAttemptEnded()
+    return closeCode
   }
 
   private func reportAttemptEnded() {
@@ -283,7 +295,9 @@ public actor CloudHubConnection {
   )
 
   private func connectURL(token: String) throws -> URL {
-    guard var components = URLComponents(url: serverURL, resolvingAgainstBaseURL: false) else {
+    let base = endpoints.baseURL(.realtime, for: serverURL)
+    attemptBaseURL = base
+    guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
       throw CloudHubConnectionError.disconnected
     }
     components.scheme = components.scheme == "http" ? "ws" : "wss"

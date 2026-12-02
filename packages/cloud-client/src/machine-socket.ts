@@ -122,3 +122,8 @@ export class RelayOutbox {
     return pending
   }
 }
+
+export const RESUME_RETAIN_CAP_BYTES = 256 * 1024
+
+export const hubSocketUrl = (base: string): string =>
+  `${base.replace(/\/+$/, "").replace(/^http/, "ws")}/connect`

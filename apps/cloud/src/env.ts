@@ -32,6 +32,8 @@ export interface CloudBindings {
   RELAY_MAP?: string
   REALTIME_SIGNING_KEY?: string
   REALTIME_URL?: string
+  ADVERTISED_API_URL?: string
+  ADVERTISED_REALTIME_URL?: string
   CLOUD_RUNTIME?: string
 }
 

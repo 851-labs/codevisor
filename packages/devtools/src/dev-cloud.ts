@@ -187,6 +187,7 @@ function spawnCloudServer(
         INSTANCE_NAME: `Codevisor Cloud (${options.worktreeName})`,
         DEV_AUTH: "1",
         REALTIME_URL: `http://127.0.0.1:${cloud.cloudPort}`,
+        ...advertisedEndpoints(process.env, cloud),
         HOST: "127.0.0.1",
         PORT: String(cloud.cloudServerPort)
       },
