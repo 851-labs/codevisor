@@ -146,10 +146,12 @@ jobs:
             echo "::endgroup::"
           done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: failure() || cancelled()
+        if: failure() || cancelled() || hashFiles('tmp/build/swift-stall/**') != ''
         with:
           name: check-logs-${{ github.job }}
-          path: tmp/build/check/*.log
+          path: |
+            tmp/build/check/*.log
+            tmp/build/swift-stall/
           if-no-files-found: ignore
           retention-days: 7
 
