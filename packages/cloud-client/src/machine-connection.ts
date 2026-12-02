@@ -141,7 +141,8 @@ export class CloudMachineConnection {
     if (this.#state !== "revoked") {
       this.#setState(this.#attempt === 0 ? "connecting" : "reconnecting")
     }
-    const url = `${credentials.serverUrl.replace(/^http/, "ws")}/connect`
+    const base = this.options.realtimeUrl?.() ?? credentials.serverUrl
+    const url = `${base.replace(/\/+$/, "").replace(/^http/, "ws")}/connect`
     const tunnelEndpointId = this.options.tunnelEndpointId
     const socket = this.options.socketFactory(url, {
       "x-api-key": credentials.apiKey,

@@ -2,6 +2,7 @@ import { join } from "node:path"
 
 import { publicKeysOf } from "@codevisor/cloud-realtime"
 
+import { advertise, unadvertise, type AdvertiseIo } from "./advertise.js"
 import { addApiHost, removeApiHost, type ApiHostIo } from "./api-host.js"
 import { cloudflareApi, cloudflareEdge } from "./cloudflare.js"
 import { baseConfig, customDomains, realtimeConfig, standInConfig } from "./deploy-config.js"
@@ -26,7 +27,7 @@ import { askAuthoritative, setNegativeTtl } from "./zone-soa.js"
 type Environment = Readonly<Record<string, string | undefined>>
 
 export const USAGE =
-  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|add-api-host|remove-api-host|detach-hostname --host <hostname>|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]"
+  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|add-api-host|remove-api-host|detach-hostname --host <hostname>|advertise|unadvertise|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]"
 
 const directory = join(import.meta.dirname, "..")
 
@@ -78,6 +79,12 @@ export const runOps = async (
         apiHostIo(context),
         requiredOption(environment.CLOUDFLARE_ACCOUNT_ID, "CLOUDFLARE_ACCOUNT_ID is not set")
       )
+      return 0
+    case "advertise":
+      await advertise(advertiseIo(context))
+      return 0
+    case "unadvertise":
+      await unadvertise(advertiseIo(context))
       return 0
     case "detach-hostname": {
       const hostname = requiredOption(option("host"), "detach-hostname needs --host <hostname>")
@@ -311,6 +318,43 @@ const apiHostIo = (context: ReturnType<typeof opsContext>): ApiHostIo => {
     advertised: async () => {
       const discovery = await fetch(`${context.origins.host}/.well-known/codevisor`)
       return (await discovery.text()).includes(`//${target.apiHost}`)
+    },
+    log: (line) => console.log(line),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: () => Date.now()
+  }
+}
+
+const advertiseIo = (context: ReturnType<typeof opsContext>): AdvertiseIo => {
+  const { target } = context
+  return {
+    target,
+    api: cloudflareApi({ token: context.token(), ...context.apiBase }),
+    published: async (host) =>
+      (await (await authoritativeLookup(host, target.zone))().catch(() => [])).length > 0,
+    discovery: async () => {
+      const response = await fetch(
+        `${context.origins.host}/.well-known/codevisor?probe=${Date.now()}`
+      )
+      return response.json()
+    },
+    setFlyEnv: async (values) => {
+      const set = Object.entries(values).filter(([, value]) => value !== undefined)
+      const unset = Object.entries(values).filter(([, value]) => value === undefined)
+      if (set.length > 0) {
+        await run("flyctl", ["secrets", "import", "--app", target.flyApp], {
+          input: set.map(([name, value]) => `${name}="""${value}"""`).join("\n")
+        })
+      }
+      if (unset.length > 0) {
+        await run("flyctl", [
+          "secrets",
+          "unset",
+          ...unset.map(([name]) => name),
+          "--app",
+          target.flyApp
+        ])
+      }
     },
     log: (line) => console.log(line),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

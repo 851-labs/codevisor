@@ -7,19 +7,22 @@ public struct CloudInstanceInfo: Codable, Equatable, Sendable {
   public var version: String?
   public var protocols: [Int]?
   public var authProviders: [String]?
+  public var endpoints: CloudEndpointAddresses?
 
   public init(
     service: String,
     instance: String? = nil,
     version: String? = nil,
     protocols: [Int]? = nil,
-    authProviders: [String]? = nil
+    authProviders: [String]? = nil,
+    endpoints: CloudEndpointAddresses? = nil
   ) {
     self.service = service
     self.instance = instance
     self.version = version
     self.protocols = protocols
     self.authProviders = authProviders
+    self.endpoints = endpoints
   }
 }
 
@@ -132,6 +135,7 @@ public protocol CloudAccountClienting: Sendable {
 
 public final class CloudAccountClient: CloudAccountClienting, Sendable {
   private let baseURL: URL
+  private let endpoints: CloudEndpointDirectory
   private let send: @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
   public static func makeCookieFreeSession() -> URLSession {
@@ -142,21 +146,33 @@ public final class CloudAccountClient: CloudAccountClienting, Sendable {
     return URLSession(configuration: configuration)
   }
 
-  public init(baseURL: URL, urlSession: URLSession = CloudAccountClient.makeCookieFreeSession()) {
+  public init(
+    baseURL: URL,
+    urlSession: URLSession = CloudAccountClient.makeCookieFreeSession(),
+    endpoints: CloudEndpointDirectory = .shared
+  ) {
     self.baseURL = baseURL
+    self.endpoints = endpoints
     self.send = { try await urlSession.data(for: $0) }
   }
 
-  init(baseURL: URL, send: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse)) {
+  init(
+    baseURL: URL,
+    endpoints: CloudEndpointDirectory = .shared,
+    send: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse)
+  ) {
     self.baseURL = baseURL
+    self.endpoints = endpoints
     self.send = send
   }
 
   public func discover() async throws -> CloudInstanceInfo {
-    let (data, _) = try await perform("/.well-known/codevisor")
+    let (data, _) = try await perform(Self.discoveryPath)
     guard let info = try? JSONDecoder().decode(CloudInstanceInfo.self, from: data) else {
       throw CloudAccountClientError.notACloudInstance
     }
+    endpoints.record(info.endpoints, for: baseURL)
+    _ = endpoints.claimRefresh(for: baseURL)
     return info
   }
 
@@ -266,16 +282,18 @@ public final class CloudAccountClient: CloudAccountClienting, Sendable {
       ?? pathComponent
   }
 
-  private func url(for path: String) throws -> URL {
+  private func url(for path: String, base: URL) throws -> URL {
     let trimmedBase =
-      baseURL.absoluteString.hasSuffix("/")
-      ? String(baseURL.absoluteString.dropLast())
-      : baseURL.absoluteString
+      base.absoluteString.hasSuffix("/")
+      ? String(base.absoluteString.dropLast())
+      : base.absoluteString
     guard let url = URL(string: trimmedBase + path) else {
       throw CloudAccountClientError.invalidURL(trimmedBase + path)
     }
     return url
   }
+
+  private static let discoveryPath = "/.well-known/codevisor"
 
   @discardableResult
   func perform(
@@ -284,7 +302,11 @@ public final class CloudAccountClient: CloudAccountClienting, Sendable {
     body: Data? = nil,
     token: String? = nil
   ) async throws -> (Data, HTTPURLResponse) {
-    var request = URLRequest(url: try url(for: path))
+    if path != Self.discoveryPath, endpoints.claimRefresh(for: baseURL) {
+      Task { [self] in _ = try? await discover() }
+    }
+    let base = path == Self.discoveryPath ? baseURL : endpoints.baseURL(.api, for: baseURL)
+    var request = URLRequest(url: try url(for: path, base: base))
     request.httpMethod = method
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     if let token {

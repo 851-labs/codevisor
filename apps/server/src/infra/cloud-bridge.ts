@@ -1,6 +1,5 @@
 import { readFile, rm, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
-import { dirname, join } from "node:path"
 import { deflateRawSync, inflateRawSync } from "node:zlib"
 
 import { GATEWAY_CHANNEL_TYPE, type CloudMachinePresence } from "@codevisor/api"
@@ -10,15 +9,12 @@ import {
   DirectChannelHost,
   GatewayChannelError,
   HTTP_CHANNEL_TYPE,
-  makePeerKeyPinStore,
-  parsePeerKeyPins,
   createMachineInvite,
   decodeMachineInviteCode,
   provisionMachine,
   redeemMachineInvite,
   removeMachinePeer,
   requestOverGatewayChannel,
-  serializePeerKeyPins,
   WS_CHANNEL_TYPE,
   type ChannelPeer,
   type CloudSocket,
@@ -35,8 +31,10 @@ import { field, stringField } from "../unknown-values.js"
 import { removeMachineFromCloudAccount } from "./cloud-account-removal.js"
 import { socketFactory } from "./cloud-bridge-socket.js"
 import { byteStreamChannelHandler } from "./cloud-byte-stream.js"
+import { endpointAwareFetch, watchCloudEndpoints } from "./cloud-endpoints.js"
 import { inboxFrameHandler, machineApiRequest, type CloudInbox } from "./cloud-inbox.js"
 import { cloudOriginAllowed, refusalOf, requireAllowedCloudOrigin } from "./cloud-origin-policy.js"
+import { loadPeerKeyPins, peerPinsPath } from "./cloud-peer-pins.js"
 import {
   gatewayLoopbackHandler,
   httpChannelHandler,
@@ -177,24 +175,6 @@ const validateOrReprovision = async (
   return (await devProvision(options)) ?? credentials
 }
 
-const peerPinsPath = (credentialsPath: string): string =>
-  join(dirname(credentialsPath), "cloud-peers.json")
-
-const loadPeerKeyPins = async (options: CloudBridgeOptions): Promise<PeerKeyPinStore> => {
-  const path = peerPinsPath(options.credentialsPath)
-  const initial = parsePeerKeyPins(await readFile(path, "utf8").catch(() => ""))
-  return makePeerKeyPinStore({
-    initial,
-    persist: (peers) => {
-      writeFile(path, serializePeerKeyPins(peers), { mode: 0o600 }).catch((cause: unknown) => {
-        options.log(
-          `Cloud: failed to persist app key pins: ${cause instanceof Error ? cause.message : String(cause)}`
-        )
-      })
-    }
-  })
-}
-
 const makeBridge = async (
   options: CloudBridgeOptions,
   credentials: MachineCredentials,
@@ -213,6 +193,11 @@ const makeBridge = async (
     [WS_CHANNEL_TYPE]: wsChannelHandler(options.localBaseUrl)
   }
   let connection: CloudMachineConnection | undefined
+  const endpoints = await watchCloudEndpoints(
+    options.fetchImpl ?? ((input, init) => fetch(input, init)),
+    credentials.serverUrl,
+    options.credentialsPath
+  )
   const tunnel = await prepareMachineTunnel({
     credentialsPath: options.credentialsPath,
     deviceId: credentials.deviceId,
@@ -229,6 +214,7 @@ const makeBridge = async (
   const icon = await options.icon
   connection = new CloudMachineConnection({
     credentials,
+    realtimeUrl: () => endpoints.url("realtime"),
     ...(tunnel === undefined
       ? {}
       : {
@@ -268,7 +254,7 @@ const makeBridge = async (
       }
     },
     onStateChange: (state) => {
-      if (state === "connected") options.log(`Cloud: connected to ${credentials.serverUrl}`)
+      if (state === "connected") options.log(`Cloud: connected to ${endpoints.url("realtime")}`)
       if (state === "reconnecting") options.log("Cloud: reconnecting to relay")
       if (state === "revoked") {
         options.log(
@@ -307,6 +293,7 @@ const makeBridge = async (
   const hubConnection = connection
   return {
     stop: async () => {
+      endpoints.stop()
       const closing = tunnel?.stop()
       hubConnection.stop()
       await closing
@@ -406,6 +393,7 @@ export const makeCloudServerControl = (
       | "machineName"
       | "machines"
       | "requestGateway"
+      | "cloudFetch"
       | "connectWithInvite"
       | "invite"
       | "removePeer"
@@ -416,7 +404,12 @@ export const makeCloudServerControl = (
   let current = initial
   let connecting: Promise<string> | undefined
   let directPaths: boolean | undefined
-  const fetchImpl = (): FetchLike => options.fetchImpl ?? ((input, init) => fetch(input, init))
+  const baseFetch = (): FetchLike => options.fetchImpl ?? ((input, init) => fetch(input, init))
+  const fetchImpl = (): FetchLike =>
+    endpointAwareFetch(baseFetch(), options.credentialsPath, async () => {
+      const stored = await readUsableCredentials(options)
+      return stored?.credentials.serverUrl
+    })
   const joinCloud = (
     grant: CloudJoinGrant,
     registration: { readonly managedBy?: CloudBridgeManagedBy; readonly machineName?: string } = {}
@@ -454,6 +447,7 @@ export const makeCloudServerControl = (
       removeMachinePeer(fetchImpl(), await storedCredentials(), deviceId),
     machineRequest: async (method, path, body) =>
       machineApiRequest(fetchImpl(), await storedCredentials(), { method, path, body }),
+    cloudFetch: (input, init) => fetchImpl()(input, init),
     close: async () => {
       await current?.stop()
     },
@@ -463,7 +457,7 @@ export const makeCloudServerControl = (
       const stored = await readUsableCredentials(options)
       const removedFromAccount = await removeMachineFromCloudAccount(
         stored?.credentials,
-        options.fetchImpl ?? ((input, init) => fetch(input, init)),
+        fetchImpl(),
         options.log
       )
       await removeCloudCredentials(options.credentialsPath)

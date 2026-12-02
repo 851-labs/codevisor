@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { encodeMachineInviteCode, type FetchLike } from "@codevisor/cloud-client"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { makePluginCatalog } from "../plugins/plugin-catalog.js"
 import {
   connectCloudBridge,
   makeCloudServerControl,
@@ -12,6 +13,7 @@ import {
   type CloudBridge,
   type CloudBridgeOptions
 } from "./cloud-bridge.js"
+import { cloudEndpointsPath } from "./cloud-endpoints.js"
 import { makeCloudInbox } from "./cloud-inbox.js"
 
 const dirs: string[] = []
@@ -106,6 +108,52 @@ describe("cloud disconnect", () => {
     rmSync(credentialsPath)
     expect(await control.disconnect()).toEqual({ removedFromAccount: true })
     expect(calls).toEqual([])
+  })
+})
+
+const advertiseApi = (credentialsPath: string) => {
+  writeFileSync(
+    cloudEndpointsPath(credentialsPath),
+    JSON.stringify({
+      serverUrl: "https://cloud.example",
+      api: "https://api.example",
+      realtime: "https://realtime.example"
+    })
+  )
+}
+
+const catalogThrough = (control: ReturnType<typeof storedControl>["control"]) =>
+  makePluginCatalog({ dev: false, execPath: process.execPath, fetch: control.cloudFetch })
+
+describe("a machine whose cloud advertises an api address", () => {
+  it("fetches the published plugin catalog and removes itself from its account there", async () => {
+    const { control, credentialsPath, calls } = storedControl(() =>
+      Promise.resolve(Response.json({ servers: [] }))
+    )
+    advertiseApi(credentialsPath)
+    const catalog = catalogThrough(control)
+
+    await catalog.refreshPublished("https://cloud.example")
+    await control.disconnect()
+
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://api.example/v0/servers",
+      "https://api.example/api/machine/self"
+    ])
+  })
+
+  it("keeps its catalog when the api address can't be reached, without asking the server", async () => {
+    const { control, credentialsPath, calls } = storedControl(() =>
+      Promise.reject(new TypeError("fetch failed"))
+    )
+    advertiseApi(credentialsPath)
+    const catalog = catalogThrough(control)
+    const before = catalog.entries()
+
+    await catalog.refreshPublished("https://cloud.example")
+
+    expect(catalog.entries()).toEqual(before)
+    expect(calls.map((call) => call.url)).toEqual(["https://api.example/v0/servers"])
   })
 })
 

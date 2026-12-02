@@ -39,7 +39,7 @@ import {
   startCatalogRefresh,
   type PluginCatalog
 } from "./plugins/plugin-catalog.js"
-import type { VNCDesktops } from "./server-context-types.js"
+import type { CloudServerControl, VNCDesktops } from "./server-context-types.js"
 import { makeSimulators, systemSimulatorEnvironment, type Simulators } from "./simulators.js"
 import type { StartupReporter } from "./startup-progress.js"
 import { field, stringField } from "./unknown-values.js"
@@ -430,10 +430,12 @@ const systemMachineRoles = (): MachineRoles =>
 
 export const bootPluginCatalog = (
   db: CodevisorDatabaseService,
-  cloudUrl: () => string | undefined
+  cloud: Pick<CloudServerControl, "serverUrl" | "cloudFetch">
 ): PluginCatalog => {
+  const cloudUrl = () => cloud.serverUrl?.()
   const catalog = makePluginCatalog({
     dev: isDevInstance(process.env),
+    ...(cloud.cloudFetch === undefined ? {} : { fetch: cloud.cloudFetch }),
     execPath: process.execPath,
     enabledFlags: () => enabledFeatureFlags(db)
   })

@@ -19,7 +19,7 @@ export interface PluginCatalog {
 export interface PluginCatalogOptions {
   readonly dev: boolean
   readonly execPath: string
-  readonly fetch?: typeof fetch
+  readonly fetch?: (input: string, init?: RequestInit) => Promise<Response>
   readonly moduleDirectory?: string
   readonly enabledFlags?: () => Promise<ReadonlySet<string>>
 }
@@ -46,7 +46,9 @@ export const makePluginCatalog = (options: PluginCatalogOptions): PluginCatalog 
     },
     refreshPublished: async (cloudUrl) => {
       if (cloudUrl === undefined) return
-      const servers = registryServersOf(await publishedCatalog(cloudUrl, options.fetch ?? fetch))
+      const servers = registryServersOf(
+        await publishedCatalog(cloudUrl, options.fetch ?? ((input, init) => fetch(input, init)))
+      )
       if (servers.length > 0) source.publish(servers)
     },
     resolver: { launch: source.bundledLaunch, oauthClient: source.oauthClient }
@@ -56,8 +58,11 @@ export const makePluginCatalog = (options: PluginCatalogOptions): PluginCatalog 
 export const isDevInstance = (env: NodeJS.ProcessEnv): boolean =>
   env.CODEVISOR_DEV_INSTANCE_ID !== undefined
 
-const publishedCatalog = async (cloudUrl: string, request: typeof fetch): Promise<unknown> => {
-  const response = await request(new URL("/v0/servers", cloudUrl), {
+const publishedCatalog = async (
+  cloudUrl: string,
+  request: NonNullable<PluginCatalogOptions["fetch"]>
+): Promise<unknown> => {
+  const response = await request(new URL("/v0/servers", cloudUrl).href, {
     headers: { accept: "application/json" },
     signal: AbortSignal.timeout(8_000)
   }).catch(() => undefined)

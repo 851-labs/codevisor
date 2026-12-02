@@ -28,6 +28,8 @@ on:
           - add-api-host
           - remove-api-host
           - detach-hostname
+          - advertise
+          - unadvertise
       rollback_to:
         description: "Version id to roll back to (rollback only)"
         required: false

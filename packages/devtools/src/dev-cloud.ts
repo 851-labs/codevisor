@@ -187,6 +187,7 @@ function spawnCloudServer(
         INSTANCE_NAME: `Codevisor Cloud (${options.worktreeName})`,
         DEV_AUTH: "1",
         REALTIME_URL: `http://127.0.0.1:${cloud.cloudPort}`,
+        ...advertisedEndpoints(process.env, cloud),
         HOST: "127.0.0.1",
         PORT: String(cloud.cloudServerPort)
       },
@@ -321,6 +322,18 @@ async function cloudServerPortFor(instanceHash: string, cloudPort: number): Prom
 }
 
 const failedToStart = (): ExitStatus => ({ code: 1, signal: null })
+
+export function advertisedEndpoints(
+  environment: NodeJS.ProcessEnv,
+  ports: { readonly cloudPort: number; readonly cloudServerPort: number }
+): { ADVERTISED_API_URL: string; ADVERTISED_REALTIME_URL: string } {
+  return {
+    ADVERTISED_API_URL:
+      environment.CODEVISOR_DEV_ADVERTISED_API_URL ?? `http://127.0.0.1:${ports.cloudServerPort}`,
+    ADVERTISED_REALTIME_URL:
+      environment.CODEVISOR_DEV_ADVERTISED_REALTIME_URL ?? `http://127.0.0.1:${ports.cloudPort}`
+  }
+}
 
 export function wranglerVariables(flags: ReadonlyArray<string>): Record<string, string> {
   const variables: Record<string, string> = {}
