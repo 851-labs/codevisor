@@ -1,8 +1,8 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test"
 import { describe, expect, it, vi } from "vitest"
 
-import worker from "../src/worker.js"
 import { BASE, devLogin } from "./cloud-test-support.js"
+import worker from "./harness/worker.js"
 import { machineIdentity } from "./inbox-test-support.js"
 import { jsonRecord, readJson } from "./json-test-support.js"
 

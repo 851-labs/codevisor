@@ -4,9 +4,9 @@ import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { SESSION_LIFETIME_SECONDS } from "../src/auth.js"
-import type { CombinedBindings } from "../src/worker.js"
-import worker from "../src/worker.js"
 import { BASE, devLogin, authed, connectMachine } from "./cloud-test-support.js"
+import type { CombinedBindings } from "./harness/worker.js"
+import worker from "./harness/worker.js"
 import {
   AuthProvidersBody,
   jsonRecord,

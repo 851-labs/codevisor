@@ -1,7 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
 
-import worker from "../src/worker.js"
 import {
   appleEnv,
   Browser,
@@ -14,6 +13,7 @@ import {
 } from "./apple-auth-test-support.js"
 import { authed, BASE, connectMachine, devLogin } from "./cloud-test-support.js"
 import { appleAccountOwners } from "./database-test-support.js"
+import worker from "./harness/worker.js"
 import { readJson } from "./json-test-support.js"
 
 const request = (path: string, body: Record<string, unknown>, token?: string) =>

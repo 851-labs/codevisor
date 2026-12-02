@@ -64,7 +64,9 @@ app.get("/.well-known/codevisor", (c) =>
   })
 )
 
-app.get("/health", (c) => c.json({ ok: true }))
+app.get("/health", (c) =>
+  c.json({ ok: true, service: "cloud", runtime: c.env.CLOUD_RUNTIME ?? "worker" })
+)
 
 app.get("/.well-known/mcp-webhook-receiver.json", (c) =>
   c.json(webhookReceiverDocument, 200, { "cache-control": "public, max-age=3600" })

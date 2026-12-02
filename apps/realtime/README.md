@@ -65,5 +65,15 @@ them.
 ## Development
 
 `bun run --cwd apps/realtime test` runs in workerd (`@cloudflare/vitest-plugin`)
-with no database. Until the cutover, production and `bun run dev` run realtime
-inside the combined Worker in `apps/cloud` (`src/worker.ts`).
+with no database, and the cutover tooling's tests on Node. `bun run dev` runs this
+Worker on the cloud port, forwarding non-realtime paths to the local Node cloud
+the way production's path routes do.
+
+## Deploying
+
+`deploy-cloud.yml` asks Cloudflare how `cloud.codevisor.dev` is served
+(`bun run cutover topology`). Once it points at Fly, CI deploys this Worker with
+its path routes and waits until `/internal/health` reports the new version.
+While the custom domain is still attached to the old combined Worker, CI leaves
+the Worker alone: only the **Cloud cutover** workflow changes it
+([CUTOVER.md](CUTOVER.md)).

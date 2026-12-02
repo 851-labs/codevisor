@@ -20,5 +20,12 @@
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src", "test", "worker-configuration.d.ts", "vitest.config.ts"]
+  "include": [
+    "src",
+    "test",
+    "worker-configuration.d.ts",
+    "vitest.config.ts",
+    "ops",
+    "vitest.node.config.ts"
+  ]
 }

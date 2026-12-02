@@ -9,6 +9,7 @@ export interface RealtimeBindings {
   readonly USER_HUB: DurableObjectNamespace<UserHub>
   readonly REALTIME_DIRECTORY: DurableObjectNamespace<RealtimeDirectory>
   readonly CLOUD?: CloudFetcher
+  readonly CF_VERSION_METADATA?: WorkerVersionMetadata
   readonly CLOUD_URL?: string
   readonly FORWARD_UNMATCHED_TO?: string
   readonly REALTIME_PUBLIC_KEYS?: string

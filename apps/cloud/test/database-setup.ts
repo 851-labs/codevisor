@@ -14,5 +14,5 @@ await admin.query(`CREATE DATABASE "${name}" TEMPLATE "${cloudTestTemplate}"`)
 await admin.end()
 
 const connectionString = adminUrl.replace(/\/postgres$/, `/${name}`)
-Object.assign(env, { HYPERDRIVE: { connectionString } })
+Object.assign(env, { CLOUD_DATABASE_URL: connectionString })
 useTestDatabase(connectionString)

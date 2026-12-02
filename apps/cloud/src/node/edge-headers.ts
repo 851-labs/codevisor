@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto"
 import { BlockList, isIPv6 } from "node:net"
 
 export type TrustedProxy = "cloudflare" | "none"
@@ -7,23 +8,51 @@ export interface PeerAddresses {
   readonly onFly: boolean
 }
 
+export interface EdgeTrust {
+  readonly proxy: TrustedProxy
+  readonly edgeSecret: string | undefined
+}
+
+export const EDGE_SECRET_HEADER = "x-codevisor-edge"
+
 export const withTrustedEdgeHeaders = (
   request: Request,
-  proxy: TrustedProxy,
+  trust: EdgeTrust,
   peer: PeerAddresses
 ): Request => {
   const connecting = connectingAddress(request, peer)
-  if (proxy === "cloudflare" && connecting !== undefined && isCloudflare(connecting)) {
-    return request
-  }
+  const fromEdge = cameThroughEdge(request, trust, connecting)
   const headers = new Headers(request.headers)
-  for (const name of edgeHeaders) headers.delete(name)
-  if (connecting !== undefined) headers.set("cf-connecting-ip", connecting)
+  headers.delete(EDGE_SECRET_HEADER)
+  if (!fromEdge) {
+    for (const name of edgeHeaders) headers.delete(name)
+    if (connecting !== undefined) headers.set("cf-connecting-ip", connecting)
+  }
   return new Request(request, { headers })
 }
 
 export const isCloudflare = (address: string): boolean =>
   cloudflareRanges.check(address, isIPv6(address) ? "ipv6" : "ipv4")
+
+const cameThroughEdge = (
+  request: Request,
+  trust: EdgeTrust,
+  connecting: string | undefined
+): boolean => {
+  if (trust.proxy !== "cloudflare" || connecting === undefined || !isCloudflare(connecting)) {
+    return false
+  }
+  return (
+    trust.edgeSecret === undefined ||
+    sameSecret(request.headers.get(EDGE_SECRET_HEADER), trust.edgeSecret)
+  )
+}
+
+const sameSecret = (presented: string | null, expected: string): boolean => {
+  const given = Buffer.from(presented ?? "")
+  const wanted = Buffer.from(expected)
+  return given.length === wanted.length && timingSafeEqual(given, wanted)
+}
 
 const connectingAddress = (request: Request, peer: PeerAddresses): string | undefined => {
   const forwarded = peer.onFly ? request.headers.get("fly-client-ip") : null

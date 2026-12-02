@@ -23,6 +23,7 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.ts"],
+    exclude: ["test/node/**"],
     maxWorkers: Math.max(2, Math.floor(availableParallelism() / 4))
   }
 })

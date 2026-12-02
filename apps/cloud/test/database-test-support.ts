@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm"
 
 import type { CloudEnv } from "../src/env.js"
 import { cloudRealtimeSigner, realtimeClient } from "../src/realtime.js"
-import worker, { type CombinedBindings } from "../src/worker.js"
+import worker, { type CombinedBindings } from "./harness/worker.js"
 
 let database: CloudDatabase | undefined
 

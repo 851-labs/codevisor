@@ -8,3 +8,8 @@ declare namespace Cloudflare {
     OAUTH_RESULT_WAIT_MS?: string
   }
 }
+
+declare module "*?raw" {
+  const content: string
+  export default content
+}
