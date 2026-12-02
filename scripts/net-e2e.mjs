@@ -1,18 +1,19 @@
 import { spawn } from "node:child_process"
-import { openSync } from "node:fs"
-import { mkdir, rm } from "node:fs/promises"
+import { mkdir, readFile, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { join } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 
 import { delay } from "../packages/devtools/src/child-processes.ts"
-import { cloudWranglerEnvironment } from "../packages/devtools/src/dev-cloud.ts"
+import { startCloudDevDatabase } from "../packages/devtools/src/dev-cloud-database.ts"
 import {
-  devNetCloudVariables,
-  devNetEnvironment,
-  resolveDevNet
-} from "../packages/devtools/src/dev-net.ts"
+  buildCloudServer,
+  resolveCloudDevInstance,
+  signInToDevCloud,
+  spawnCloudDev
+} from "../packages/devtools/src/dev-cloud.ts"
+import { devNetEnvironment, resolveDevNet } from "../packages/devtools/src/dev-net.ts"
 import { ensureDevCertificates } from "../packages/devtools/src/dev-relay-certificates.ts"
 import { startDevRelays, waitForDevRelays } from "../packages/devtools/src/dev-relays.ts"
 import { ensureNodeAddon, ensureRelayBinary } from "../packages/devtools/src/net-artifact.ts"
@@ -20,7 +21,10 @@ import { findAvailablePort } from "../packages/devtools/src/ports.ts"
 
 const repoRoot = join(fileURLToPath(import.meta.url), "..", "..")
 const root = join(repoRoot, "tmp", "net-e2e")
+const cloudLog = join(root, "cloud.log")
+const instanceHash = "e2e0e2e0e2"
 const children = []
+const cleanups = []
 
 const log = (line) => console.log(`[net-e2e] ${line}`)
 
@@ -51,8 +55,9 @@ const waitFor = async (label, predicate, attempts = 160) => {
 async function main() {
   await rm(root, { recursive: true, force: true })
   await mkdir(root, { recursive: true })
-  log("building server and packages")
+  log("building server, cloud and packages")
   await run("npx", ["turbo", "run", "build", "--filter=@codevisor/server"])
+  await buildCloudServer(repoRoot)
   await ensureNodeAddon(repoRoot)
   const relayBinary = await ensureRelayBinary(repoRoot)
 
@@ -62,60 +67,47 @@ async function main() {
   const WebSocket = createRequire(join(repoRoot, "apps/server/package.json"))("ws")
   const net = loadNet()
 
-  const cloudPort = await findAvailablePort(47_000, 47_000, 1_000)
-  const cloudUrl = `http://127.0.0.1:${cloudPort}`
   const devNet = await resolveDevNet({
-    instanceHash: "e2e0e2e0e2",
+    instanceHash,
     netRoot: join(root, "net"),
-    relayHost: "127.0.0.1"
+    relayHost: "127.0.0.1",
+    vmHost: undefined
   })
   await ensureDevCertificates(devNet)
-  const persist = join(root, "wrangler")
-  await run(
-    "bun",
-    [
-      "x",
-      "wrangler",
-      "d1",
-      "migrations",
-      "apply",
-      "codevisor-cloud",
-      "--local",
-      "--persist-to",
-      persist
-    ],
-    { cwd: join(repoRoot, "apps/cloud"), stdio: "ignore" }
-  )
-  start(
-    "bun",
-    [
-      "x",
-      "wrangler",
-      "dev",
-      "--port",
-      String(cloudPort),
-      "--ip",
-      "127.0.0.1",
-      "--persist-to",
-      persist,
-      "--var",
-      "DEV_AUTH:1",
-      "--var",
-      `PUBLIC_BASE_URL:${cloudUrl}`,
-      ...devNetCloudVariables(devNet),
-      "--show-interactive-dev-session=false"
-    ],
-    {
-      cwd: join(repoRoot, "apps/cloud"),
-      env: cloudWranglerEnvironment(),
-      stdio: [
-        "ignore",
-        openSync(join(root, "wrangler.log"), "a"),
-        openSync(join(root, "wrangler.log"), "a")
-      ]
-    }
-  )
-  await waitFor("cloud", async () => (await fetch(`${cloudUrl}/health`)).ok)
+  const cloudLayout = {
+    wrangler: join(root, "wrangler"),
+    postgres: join(root, "postgres"),
+    runtime: { root }
+  }
+  const cloud = await resolveCloudDevInstance({
+    environment: {},
+    instanceHash,
+    layout: cloudLayout,
+    repoRoot
+  })
+  const database = await startCloudDevDatabase({
+    instanceHash,
+    layout: cloudLayout,
+    repoRoot
+  })
+  if (database === undefined) throw new Error("the cloud database did not start")
+  cleanups.push(database.stop)
+  const cloudStack = spawnCloudDev({
+    cloud,
+    database,
+    net: devNet,
+    listensBeyondLoopback: false,
+    repoRoot,
+    worktreeName: "net-e2e",
+    watch: false,
+    logFile: cloudLog
+  })
+  cleanups.push(async () => {
+    cloudStack.kill("SIGTERM")
+    await cloudStack.exited
+  })
+  const { cloudPort, cloudUrl } = cloud
+  const token = await signInToDevCloud(cloudStack, cloudUrl)
   let relays = await startDevRelays({
     net: devNet,
     repoRoot,
@@ -125,7 +117,6 @@ async function main() {
   })
   children.push(...relays)
   if (!(await waitForDevRelays(devNet))) throw new Error("relays unhealthy")
-  const { token } = await (await fetch(`${cloudUrl}/dev/login`, { method: "POST" })).json()
   log(`cloud ${cloudUrl}, relays ${devNet.relays.map((relay) => relay.url).join(" ")}`)
 
   const netEnvironment = await devNetEnvironment(devNet, { inline: true })
@@ -352,11 +343,24 @@ async function main() {
   log("PASS")
 }
 
+const printCloudLog = async () => {
+  const lines = (await readFile(cloudLog, "utf8").catch(() => "")).trimEnd().split("\n")
+  if (lines.length > 1 || lines[0] !== "") {
+    console.error(`[net-e2e] last lines of ${cloudLog}:\n${lines.slice(-80).join("\n")}`)
+  }
+}
+
+const stopEverything = async () => {
+  for (const child of children) child.kill("SIGTERM")
+  for (const cleanup of cleanups.toReversed()) {
+    await cleanup().catch((error) => console.error(`[net-e2e] cleanup failed: ${error}`))
+  }
+}
+
 main()
-  .catch((error) => {
+  .catch(async (error) => {
     console.error(`[net-e2e] FAIL: ${error instanceof Error ? error.stack : error}`)
+    await printCloudLog()
     process.exitCode = 1
   })
-  .finally(() => {
-    for (const child of children) child.kill("SIGTERM")
-  })
+  .finally(stopEverything)

@@ -11,14 +11,16 @@ export interface CloudDevDatabase {
   readonly stop: () => Promise<void>
 }
 
-export const CLOUD_DATABASE_VARIABLE = "CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE"
+export type CloudDevDatabaseLayout = Pick<DevelopmentLayout, "postgres"> & {
+  readonly runtime: Pick<DevelopmentLayout["runtime"], "root">
+}
 
 const databasePorts = { base: 22_000, range: 8_000 }
 const databaseName = "postgres"
 
 export async function startCloudDevDatabase(options: {
   readonly instanceHash: string
-  readonly layout: DevelopmentLayout
+  readonly layout: CloudDevDatabaseLayout
   readonly repoRoot: string
 }): Promise<CloudDevDatabase | undefined> {
   let server: LocalPostgres
@@ -40,7 +42,7 @@ export async function startCloudDevDatabase(options: {
 
 async function startServer(options: {
   readonly instanceHash: string
-  readonly layout: DevelopmentLayout
+  readonly layout: CloudDevDatabaseLayout
   readonly repoRoot: string
 }): Promise<LocalPostgres> {
   return startLocalPostgres({

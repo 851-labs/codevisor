@@ -156,17 +156,20 @@ that reports conflicts instead of overwriting them).
 
 ## Development
 
-`bun run dev` at the repo root starts this Worker automatically (`wrangler
-dev`, Durable Objects persisted under `tmp/.wrangler`) with `DEV_AUTH=1`, against
-the worktree's own Postgres in `tmp/postgres`:
+`bun run dev` at the repo root starts this server automatically with
+`DEV_AUTH=1`, behind the local realtime Worker (`wrangler dev` in
+`apps/realtime`, Durable Objects persisted under `tmp/.wrangler`), against the
+worktree's own Postgres in `tmp/postgres` (`packages/devtools/src/dev-cloud.ts`;
+`bun run net:e2e` starts the same stack under `tmp/net-e2e`):
 
 - No GitHub OAuth app needed — `POST /dev/login` (or the "Continue as Dev
   User" button) signs in a fixed local dev user.
 - The database is migrated on boot.
 - The app receives `CODEVISOR_DEV_CLOUD_URL` / `CODEVISOR_DEV_CLOUD_TOKEN`.
 
-Standalone, `bun run --cwd apps/cloud dev` needs a Postgres in
-`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`. Tests run with
+Standalone, `bun run --cwd apps/cloud build:server` and then `bun run --cwd
+apps/cloud start` need a migrated Postgres in `CLOUD_DATABASE_URL` and a
+`PUBLIC_BASE_URL`. Tests run with
 `bun run --cwd apps/cloud test` in workerd via `@cloudflare/vitest-plugin`: each
 run starts its own Postgres (binaries shared in
 `~/.codevisor-development/artifacts/postgres`, data under
