@@ -24,7 +24,7 @@ struct PluginAccountGuideScreen: View {
     .interactiveDismissDisabled(model.hasProgress || model.isSaving)
     .background(SheetDismissAttemptObserver { confirmsDiscard = true })
     .confirmationDialog("Discard this account?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
-      Button("Discard Changes", role: .destructive) { dismiss() }
+      Button("Discard Changes", role: .destructive) { Task { await closeWithoutSaveOffer() } }
       Button("Keep Editing", role: .cancel) {}
     }
     .task { await model.load() }
@@ -203,8 +203,15 @@ struct PluginAccountGuideScreen: View {
       guard await model.connect() != nil else { return }
 
       await onSaved()
-      dismiss()
+      await closeWithoutSaveOffer()
     }
+  }
+
+  private func closeWithoutSaveOffer() async {
+    focusedField = nil
+    model.clearSecretValues()
+    try? await Task.sleep(for: .milliseconds(100))
+    dismiss()
   }
 
   private func checkCloudSignIn() {

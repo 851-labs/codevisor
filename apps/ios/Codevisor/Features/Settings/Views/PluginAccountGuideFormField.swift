@@ -10,7 +10,7 @@ struct PluginAccountGuideFormField: View {
   var body: some View {
     input
       .keyboardType(keyboard)
-      .textContentType(field.type == .email ? .emailAddress : nil)
+      .textContentType(contentType)
       .textInputAutocapitalization(.never)
       .autocorrectionDisabled()
       .submitLabel(isLast ? .done : .next)
@@ -26,6 +26,11 @@ struct PluginAccountGuideFormField: View {
   }
 
   private var prompt: Text? { field.placeholder.map { Text($0) } }
+
+  private var contentType: UITextContentType? {
+    if field.isSecret { return .oneTimeCode }
+    return field.type == .email ? .emailAddress : nil
+  }
 
   private var keyboard: UIKeyboardType {
     switch field.type {

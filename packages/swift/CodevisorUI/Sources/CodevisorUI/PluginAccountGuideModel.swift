@@ -108,6 +108,10 @@ public final class PluginAccountGuideModel: Identifiable {
 
   public func value(for key: String) -> ServerConfigFieldValue? { draft.values[key] }
 
+  public func clearSecretValues() {
+    for field in draft.fields where field.isSecret { draft.values[field.key] = nil }
+  }
+
   public func setValue(_ value: ServerConfigFieldValue?, for key: String) {
     guard draft.values[key] != value else { return }
     draft.values[key] = value
