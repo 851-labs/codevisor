@@ -256,7 +256,7 @@ const makeBridge = async (
       }
     },
     onStateChange: (state) => {
-      if (state === "connected") options.log(`Cloud: connected to ${credentials.serverUrl}`)
+      if (state === "connected") options.log(`Cloud: connected to ${endpoints.url("realtime")}`)
       if (state === "reconnecting") options.log("Cloud: reconnecting to relay")
       if (state === "revoked") {
         options.log(
