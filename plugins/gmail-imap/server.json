@@ -43,13 +43,19 @@
           "summary": "Connect Gmail with an app password from your Google account. It takes about two minutes.",
           "steps": [
             {
+              "title": "Gmail address",
+              "detail": "The address of the Gmail account to connect. The next steps open its Google account settings.",
+              "hint": "The Gmail account to connect. The next steps open its Google account settings.",
+              "fields": ["email"]
+            },
+            {
               "title": "Turn on 2-Step Verification",
               "detail": "App passwords need 2-Step Verification on your Google account. Open it to turn it on, or to check that it's already on.",
               "hint": "The Gmail plugin needs 2-Step Verification on your Google account. Turn it on, or check that it's already on.",
               "symbol": "lock.shield",
               "link": {
                 "title": "Open 2-Step Verification",
-                "url": "https://myaccount.google.com/signinoptions/twosv"
+                "url": "https://myaccount.google.com/signinoptions/twosv?authuser={{fields.email}}"
               }
             },
             {
@@ -59,14 +65,8 @@
               "symbol": "key.horizontal",
               "link": {
                 "title": "Create App Password",
-                "url": "https://myaccount.google.com/apppasswords"
+                "url": "https://myaccount.google.com/apppasswords?authuser={{fields.email}}"
               }
-            },
-            {
-              "title": "Gmail address",
-              "detail": "The address of the Google account you made the app password in.",
-              "hint": "The address of the Google account you made the app password in.",
-              "fields": ["email"]
             },
             {
               "title": "App password",

@@ -20,6 +20,7 @@ struct PluginAccountGuideFormField: View {
   private var input: some View {
     if field.isSecret {
       SecureField(field.label, text: text, prompt: prompt)
+        .pluginSecretEntry()
     } else {
       TextField(field.label, text: text, prompt: prompt)
     }
@@ -28,8 +29,7 @@ struct PluginAccountGuideFormField: View {
   private var prompt: Text? { field.placeholder.map { Text($0) } }
 
   private var contentType: UITextContentType? {
-    if field.isSecret { return .oneTimeCode }
-    return field.type == .email ? .emailAddress : nil
+    field.type == .email ? .emailAddress : nil
   }
 
   private var keyboard: UIKeyboardType {

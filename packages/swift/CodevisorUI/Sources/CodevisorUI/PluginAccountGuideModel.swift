@@ -62,7 +62,7 @@ public final class PluginAccountGuideModel: Identifiable {
 
   public var primaryAction: PluginAccountGuidePrimaryAction {
     if isOnCloudSignInStep { return .signInToCloud }
-    if let link = currentStep?.link, let url = URL(string: link.url) { return .openLink(title: link.title, url: url) }
+    if let link = currentStep?.link, let url = url(of: link) { return .openLink(title: link.title, url: url) }
     return isLastStep ? .connect : .next
   }
 
@@ -108,9 +108,18 @@ public final class PluginAccountGuideModel: Identifiable {
 
   public func value(for key: String) -> ServerConfigFieldValue? { draft.values[key] }
 
-  public func clearSecretValues() {
-    for field in draft.fields where field.isSecret { draft.values[field.key] = nil }
+  public func url(of link: ServerPluginAccountGuide.Link) -> URL? {
+    let filled = draft.fields.reduce(link.url) { url, field in
+      let text = draft.values[field.key]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let encoded = text.addingPercentEncoding(withAllowedCharacters: Self.queryValueCharacters) ?? ""
+      return url.replacingOccurrences(of: "{{fields.\(field.key)}}", with: encoded)
+    }
+    return URL(string: filled)
   }
+
+  private static let queryValueCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+
+  public func clearSecretValues() { draft.clearSecretValues() }
 
   public func setValue(_ value: ServerConfigFieldValue?, for key: String) {
     guard draft.values[key] != value else { return }

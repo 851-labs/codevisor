@@ -22,6 +22,7 @@ struct PluginAccountGuideField: View {
   private var input: some View {
     if field.isSecret {
       SecureField(field.label, text: text, prompt: prompt)
+        .pluginSecretEntry()
     } else {
       TextField(field.label, text: text, prompt: prompt)
     }

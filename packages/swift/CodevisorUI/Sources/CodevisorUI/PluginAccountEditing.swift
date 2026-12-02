@@ -36,8 +36,5 @@ public struct PluginAccountEditing: Identifiable, Equatable {
 
   public var canSubmit: Bool { draft.isComplete }
 
-  public var trimmedLabel: String? {
-    let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? nil : trimmed
-  }
+  public var trimmedLabel: String { label.trimmingCharacters(in: .whitespacesAndNewlines) }
 }

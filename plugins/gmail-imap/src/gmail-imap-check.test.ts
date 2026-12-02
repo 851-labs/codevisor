@@ -28,10 +28,9 @@ const check = async (fields: Record<string, unknown>) => {
 }
 
 describe("checking a Gmail account before it's saved", () => {
-  it("names the account by its address when Google accepts the app password", async () => {
+  it("identifies the account by its address, leaving its name to the user", async () => {
     await expect(check({ email: " Me@Example.com " })).resolves.toEqual({
-      identity: "me@example.com",
-      label: "me@example.com"
+      identity: "me@example.com"
     })
   })
 

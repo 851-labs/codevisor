@@ -174,13 +174,13 @@ const pendingFlow = (
 })
 
 const flowLabel = (input: OAuthStartInput): { readonly label?: string } => {
-  const label = input.label ?? input.previous?.label
-  return label === undefined ? {} : { label }
+  const label = input.label === undefined ? input.previous?.label : input.label.trim()
+  return label === undefined || label === "" ? {} : { label }
 }
 
 interface SignedInAccount {
   readonly identity: string
-  readonly label: string
+  readonly label?: string
   readonly routeKey?: string
   readonly routeKeys?: ReadonlyArray<string>
 }
@@ -190,10 +190,10 @@ const signedInAccount = (
   found: AccountIdentity,
   checked: AccountCheck
 ): SignedInAccount => {
-  const identity = checked.identity ?? found.identity ?? flow.label ?? "Account"
+  const label = flow.label ?? checked.label
   return {
-    identity,
-    label: flow.label ?? checked.label ?? identity,
+    identity: checked.identity ?? found.identity ?? label ?? "Account",
+    ...(label === undefined ? {} : { label }),
     ...(found.routeKey === undefined ? {} : { routeKey: found.routeKey }),
     ...(checked.routeKeys === undefined ? {} : { routeKeys: checked.routeKeys })
   }

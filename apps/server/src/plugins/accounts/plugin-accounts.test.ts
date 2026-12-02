@@ -179,6 +179,12 @@ const guidedSpec: PluginAccountSpec = {
 
 const guidedAccountId = "6f1c2a8e-4b7d-4c2e-9a1f-3d5e7b9c0a12"
 
+const link = (url: string, query?: Record<string, string>) => ({
+  title: "Open",
+  url,
+  ...(query === undefined ? {} : { query })
+})
+
 const offlineCloud = async () => Promise.reject(new Error("not connected"))
 
 describe("guided account setup", () => {
@@ -239,6 +245,25 @@ describe("guided account setup", () => {
       spec: { ...tokenSpec, guide: { title: "Connect Tokens", summary: "Paste it.", steps } }
     })
     expect((await accounts.guide(server.id, guidedAccountId, offlineCloud)).steps).toHaveLength(1)
+  })
+
+  it("leaves a link's earlier-field placeholders for the app to fill in", async () => {
+    const steps = [
+      { title: "Address", detail: "d", fields: ["token"] },
+      { title: "Plain", detail: "d", link: link("https://g.example/a?authuser={{fields.token}}") },
+      { title: "Query", detail: "d", link: link("https://g.example/b", { u: "{{fields.token}}" }) }
+    ]
+    const { accounts, server } = await accountsFixture({
+      spec: { ...tokenSpec, guide: { title: "Connect", summary: "s", steps } }
+    })
+
+    const guide = await accounts.guide(server.id, guidedAccountId, offlineCloud)
+
+    expect(guide.steps.map((step) => step.link?.url)).toEqual([
+      undefined,
+      "https://g.example/a?authuser={{fields.token}}",
+      "https://g.example/b?u={{fields.token}}"
+    ])
   })
 
   it("only provisions webhook URLs for UUID account ids of plugins with a guide", async () => {

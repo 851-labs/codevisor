@@ -8,7 +8,6 @@ import { imapClient } from "./gmail-imap-session.js"
 export interface CheckedGmailAccount {
   [key: string]: unknown
   identity: string
-  label: string
 }
 
 export const checkGmailAccount = async (
@@ -20,7 +19,7 @@ export const checkGmailAccount = async (
   const appPassword = requireAppPassword(fields.appPassword)
 
   await signIn(host, { id: "", email, appPassword })
-  return { identity: email, label: email }
+  return { identity: email }
 }
 
 const requireEmail = (value: unknown): string => {

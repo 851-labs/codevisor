@@ -61,7 +61,10 @@ const resolvedLink = (link: PluginAccountGuideLink, values: IngressValues) => {
   return { title: link.title, url: url.toString() }
 }
 
-const encoded = (text: string | undefined): string => encodeURIComponent(text ?? "")
+const encoded = (text: string | undefined): string =>
+  encodeURIComponent(text ?? "").replaceAll(encodedEarlierFieldPlaceholder, "{{fields.$1}}")
+
+const encodedEarlierFieldPlaceholder = /%7B%7Bfields\.([\w-]+)%7D%7D/g
 
 const queryValue = (value: unknown, values: IngressValues): string => {
   if (typeof value === "string") return filled(value, values)
