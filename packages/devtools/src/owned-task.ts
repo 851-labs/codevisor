@@ -12,9 +12,11 @@ const statusDescriptor = 3
 const lifelineDescriptor = 4
 const detachedTask = `( "$@" <&${lifelineDescriptor} ${lifelineDescriptor}<&- ${statusDescriptor}>&-; /bin/echo $? >&${statusDescriptor} 2>/dev/null ) &`
 const independentTask = `( "$@" </dev/null ${statusDescriptor}>&-; /bin/echo $? >&${statusDescriptor} 2>/dev/null ) &`
+const outsideEveryWorktree = "/"
 
 export function runOwnedTask(script: string, args: ReadonlyArray<string>): Promise<number> {
   const host = spawn("/bin/sh", ["-c", detachedTask, "sh", process.execPath, script, ...args], {
+    cwd: outsideEveryWorktree,
     detached: true,
     stdio: ["ignore", "inherit", "inherit", "pipe", "pipe"]
   })
@@ -57,7 +59,7 @@ export function startDetachedTask(
     const host = spawn(
       "/bin/sh",
       ["-c", independentTask, "sh", process.execPath, script, ...args],
-      { detached: true, stdio: ["ignore", log, log, "pipe"] }
+      { cwd: outsideEveryWorktree, detached: true, stdio: ["ignore", log, log, "pipe"] }
     )
     const status = host.stdio[statusDescriptor]
     if (!(status instanceof Readable))

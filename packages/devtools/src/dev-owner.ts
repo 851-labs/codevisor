@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { type ChildProcess, spawn } from "node:child_process"
 import { mkdir, rm } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 
@@ -79,6 +79,7 @@ export async function runDevelopmentOwner(
   process.stdin.on("error", requestStop)
   process.stdin.resume()
   let claimed = false
+  let worker: ChildProcess | undefined
   let tree: { readonly stop: (options: { graceMs: number }) => Promise<unknown> } | undefined
   let monitor: NodeJS.Timeout | undefined
   try {
@@ -88,11 +89,11 @@ export async function runDevelopmentOwner(
     await claimInstance(repoRoot)
     await Promise.all([cleanupExternalResources(), reapWorktreesThatAreGone()])
     if (!stopRequested) {
-      const worker = spawn(
-        process.execPath,
-        [join(repoRoot, "scripts", "dev-worker.mjs"), ...args],
-        { cwd: repoRoot, stdio: "inherit", detached: true }
-      )
+      worker = spawn(process.execPath, [join(repoRoot, "scripts", "dev-worker.mjs"), ...args], {
+        cwd: repoRoot,
+        stdio: "inherit",
+        detached: true
+      })
       const exited = waitForExit(worker)
       exited.catch(requestStop)
       if (worker.pid === undefined) throw new Error("The development worker did not start")
@@ -129,6 +130,7 @@ export async function runDevelopmentOwner(
       for (const error of failures) console.error(`Development cleanup failed: ${messageOf(error)}`)
       if (failures.length > 0) process.exitCode = 1
     }
+    worker?.unref()
     process.stdin.destroy()
   }
 

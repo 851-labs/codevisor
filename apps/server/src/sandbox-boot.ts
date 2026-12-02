@@ -312,7 +312,7 @@ const bootstrapSettings = (env: NodeJS.ProcessEnv) => {
 
   return {
     ...developmentInstaller(development.artifactsUrl),
-    serverEnvironment: developmentServerEnvironment(env, development.instance)
+    serverEnvironment: developmentServerEnvironment(env, development)
   }
 }
 
@@ -342,12 +342,14 @@ const developmentInstaller = (artifactsUrl: string | undefined) => {
 
 const developmentServerEnvironment = (
   env: NodeJS.ProcessEnv,
-  instance: string
+  development: DevelopmentSandboxSettings
 ): Record<string, string> => {
   const caFile = env["CODEVISOR_NET_CA_FILE"]
+  const cloudUrl = development.cloudUrl
   return {
     ...(caFile === undefined ? {} : { CODEVISOR_NET_CA_PEM: readFileSync(caFile, "utf8") }),
-    CODEVISOR_DEV_INSTANCE_ID: `${instance}-sandbox`
+    ...(cloudUrl === undefined ? {} : { CODEVISOR_DEV_CLOUD_URL: cloudUrl }),
+    CODEVISOR_DEV_INSTANCE_ID: `${development.instance}-sandbox`
   }
 }
 
