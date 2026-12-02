@@ -134,8 +134,9 @@ const connectOnce = async (
     (event) => (closed = `closed ${event.code} ${event.reason}`)
   )
   await io.sleep(2_000)
+  const outcome = closed
   opened.socket.close()
-  return closed
+  return outcome
 }
 
 type Opened =
