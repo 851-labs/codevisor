@@ -2,11 +2,12 @@ import { join } from "node:path"
 
 import { publicKeysOf } from "@codevisor/cloud-realtime"
 
+import { addApiHost, removeApiHost, type ApiHostIo } from "./api-host.js"
 import { cloudflareApi, cloudflareEdge } from "./cloudflare.js"
-import { baseConfig, realtimeConfig, standInConfig } from "./deploy-config.js"
+import { baseConfig, customDomains, realtimeConfig, standInConfig } from "./deploy-config.js"
 import { authoritativeLookup, watchDns } from "./dns-watch.js"
 import { exercise, holdConnection } from "./exercise.js"
-import { httpsProbe, originsOf, type Origins } from "./fly.js"
+import { flyctlApiHost, httpsProbe, originsOf, pinnedProbe, type Origins } from "./fly.js"
 import { servedByCombinedWorker, untilLive } from "./live.js"
 import { FAULTS, PRODUCTION, REHEARSAL, type Fault, type Infra, type Target } from "./model.js"
 import { run } from "./processes.js"
@@ -17,7 +18,7 @@ import { askAuthoritative, authoritativeNameservers, setNegativeTtl } from "./zo
 type Environment = Readonly<Record<string, string | undefined>>
 
 export const USAGE =
-  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]"
+  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|add-api-host|remove-api-host|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]"
 
 const directory = join(import.meta.dirname, "..")
 
@@ -64,6 +65,15 @@ export const runOps = async (
     case "rehearsal-setup":
       await rehearsalSetup(context.infra(), context.resolvesHost, context.realtimeVars())
       return 0
+    case "add-api-host":
+      await addApiHost(
+        apiHostIo(context),
+        requiredOption(environment.CLOUDFLARE_ACCOUNT_ID, "CLOUDFLARE_ACCOUNT_ID is not set")
+      )
+      return 0
+    case "remove-api-host":
+      await removeApiHost(apiHostIo(context))
+      return 0
     case "zone-negative-ttl":
       await setNegativeTtl(
         {
@@ -96,7 +106,7 @@ export const runOps = async (
       return 0
     }
     case "rehearsal-teardown":
-      await rehearsalTeardown(context.infra(), context.token())
+      await rehearsalTeardown(context.infra(), context.token(), apiHostIo(context))
       return 0
     default:
       console.error(USAGE)
@@ -121,6 +131,8 @@ const opsContext = (environment: Environment, targetName: string) => {
   const token = () => required("CLOUDFLARE_API_TOKEN")
   const infra = (): Infra => ({
     target,
+    published: async (host) =>
+      (await (await authoritativeLookup(host, target.zone))().catch(() => [])).length > 0,
     fault,
     edge: cloudflareEdge(
       {
@@ -144,6 +156,7 @@ const opsContext = (environment: Environment, targetName: string) => {
     expect,
     strict,
     config: realtimeConfig(baseConfig(directory), target, realtimeVars()),
+    hosts: customDomains(baseConfig(directory), target),
     secrets: present(environment, [
       "FORWARD_SECRET",
       "RELAY_AUTHORIZE_TOKEN",
@@ -152,7 +165,10 @@ const opsContext = (environment: Environment, targetName: string) => {
     ])
   })
   const resolvesHost = !environment.OPS_HOST_ORIGIN
-  return { target, origins, infra, plan, token, resolvesHost, realtimeVars }
+  const apiBase = environment.CLOUDFLARE_API_BASE
+    ? { apiBase: environment.CLOUDFLARE_API_BASE }
+    : {}
+  return { target, origins, infra, plan, token, resolvesHost, realtimeVars, apiBase }
 }
 
 const targetOf = (name: string): Target => {
@@ -214,8 +230,13 @@ const rehearsalSetup = async (
   })
 }
 
-const rehearsalTeardown = async (infra: Infra, token: string): Promise<void> => {
+const rehearsalTeardown = async (
+  infra: Infra,
+  token: string,
+  apiHost: ApiHostIo
+): Promise<void> => {
   rehearsalOnly(infra)
+  await removeApiHost(apiHost)
   const service = await infra.edge.customDomainService()
   if (service !== undefined && service !== infra.target.script) {
     throw new Error(
@@ -235,12 +256,43 @@ const watchHost = async (target: Target, seconds: number): Promise<void> => {
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)
   const deadline = seconds > 0 ? Date.now() + seconds * 1_000 : Number.POSITIVE_INFINITY
-  await watchDns({
-    host: target.host,
-    lookup: await authoritativeLookup(target.host, target.zone),
+  const hosts = [...new Set([target.host, ...Object.values(target.hostnames), target.apiHost])]
+  await Promise.all(
+    hosts.map(async (host) =>
+      watchDns({
+        host,
+        lookup: await authoritativeLookup(host, target.zone),
+        log: (line) => console.log(line),
+        now: () => Date.now(),
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        running: () => !stopped && Date.now() < deadline
+      })
+    )
+  )
+}
+
+const apiHostIo = (context: ReturnType<typeof opsContext>): ApiHostIo => {
+  const { target } = context
+  const address = async () => {
+    const answers = await (await authoritativeLookup(target.apiHost, target.zone))()
+    const ipv4 = answers.find((answer) => answer.includes("."))
+    if (ipv4 === undefined)
+      throw new Error(`${target.apiHost} has no address on Cloudflare's nameservers yet`)
+    return ipv4
+  }
+  return {
+    target,
+    api: cloudflareApi({ token: context.token(), ...context.apiBase }),
+    fly: flyctlApiHost(target),
+    published: async (host) =>
+      (await (await authoritativeLookup(host, target.zone))().catch(() => [])).length > 0,
+    pinned: pinnedProbe(target.apiHost, address),
+    advertised: async () => {
+      const discovery = await fetch(`${context.origins.host}/.well-known/codevisor`)
+      return (await discovery.text()).includes(`//${target.apiHost}`)
+    },
     log: (line) => console.log(line),
-    now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    running: () => !stopped && Date.now() < deadline
-  })
+    now: () => Date.now()
+  }
 }

@@ -12,11 +12,13 @@ export interface DeployPlan {
   readonly config: Readonly<Record<string, unknown>>
   readonly secrets: Readonly<Record<string, string>>
   readonly strict: boolean
+  readonly hosts: ReadonlyArray<string>
 }
 
 export interface Snapshot {
   readonly previous: string
   readonly records: ReadonlyArray<DnsRecord> | undefined
+  readonly fresh: ReadonlyArray<string>
 }
 
 export const served = async (infra: Pick<Infra, "probe">): Promise<Served> => {
@@ -60,6 +62,20 @@ export const preflight = async (infra: Infra, plan: DeployPlan): Promise<Snapsho
       return service === target.script ? undefined : `it belongs to ${service ?? "nothing"}`
     })
   }
+  const fresh: string[] = []
+  for (const host of plan.hosts.filter((name) => name !== target.host)) {
+    await check(`${host} is ${target.script}'s or a new name with no DNS records`, async () => {
+      const service = await infra.edge.customDomainService(host)
+      if (service === target.script) return undefined
+      if (service !== undefined) return `it's a custom domain of ${service}`
+      const existing = await infra.edge.hostRecords(host)
+      if (existing.length > 0) {
+        return `it has DNS records (${describeRecords(existing)}) that the deploy would replace`
+      }
+      fresh.push(host)
+      return undefined
+    })
+  }
   const active = await infra.workers.active()
   if (active.length !== 1)
     problems.push(`expected one active Worker version, found ${active.length}`)
@@ -69,7 +85,8 @@ export const preflight = async (infra: Infra, plan: DeployPlan): Promise<Snapsho
   })
   infra.log(`active version: ${active.join(", ")}; DNS: ${describeRecords(records)}`)
   if (problems.length > 0) throw new Error(`Preflight failed:\n- ${problems.join("\n- ")}`)
-  return { previous: active[0]!, records }
+  if (fresh.length > 0) infra.log(`new hostnames this deploy attaches: ${fresh.join(", ")}`)
+  return { previous: active[0]!, records, fresh }
 }
 
 export const deployRealtime = async (infra: Infra, plan: DeployPlan): Promise<string> => {
@@ -90,6 +107,14 @@ export const deployRealtime = async (infra: Infra, plan: DeployPlan): Promise<st
     )
   }
   await confirmDnsUntouched(infra, snapshot)
+  for (const host of snapshot.fresh) {
+    await untilLive(infra, {
+      what: `${host} published by Cloudflare's nameservers (not advertised to any client yet)`,
+      check: () => infra.published(host),
+      timeoutMs: 15 * 60_000,
+      consecutive: 1
+    })
+  }
   await measureHop(infra, 20)
   infra.log(
     `live: realtime version ${version} on ${infra.target.host}; roll back with --to ${snapshot.previous}`

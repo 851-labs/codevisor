@@ -6,7 +6,11 @@ import { FORWARD_SECRET, simulatedCloud } from "./simulated-cloud.js"
 const plan = (servedBy: "combined" | "realtime", secret = FORWARD_SECRET): DeployPlan => ({
   expect: servedBy,
   strict: true,
-  config: { name: "codevisor-cloud" },
+  config: {
+    name: "codevisor-cloud",
+    routes: [{ pattern: "cloud.codevisor.dev", custom_domain: true }]
+  },
+  hosts: ["cloud.codevisor.dev"],
   secrets: { FORWARD_SECRET: secret }
 })
 
@@ -85,5 +89,44 @@ describe("putting realtime on cloud.codevisor.dev with a Worker deploy", () => {
     }
 
     await expect(deployRealtime(infra, plan("combined"))).rejects.toThrow(/DNS changed/)
+  })
+
+  it("attaches a brand-new hostname with the deploy and waits until Cloudflare publishes it", async () => {
+    const cloud = simulatedCloud()
+    const both = {
+      ...plan("combined"),
+      config: {
+        name: "codevisor-cloud",
+        routes: [
+          { pattern: "cloud.codevisor.dev", custom_domain: true },
+          { pattern: "realtime.codevisor.dev", custom_domain: true }
+        ]
+      },
+      hosts: ["cloud.codevisor.dev", "realtime.codevisor.dev"]
+    }
+
+    await deployRealtime(cloud.infra, both)
+
+    expect(cloud.state.otherDomains.get("realtime.codevisor.dev")).toBe("codevisor-cloud")
+    expect(cloud.state.unpublished.get("realtime.codevisor.dev")).toBeLessThan(0)
+  })
+
+  it("refuses to deploy a hostname that already has DNS records or belongs to another Worker", async () => {
+    const hosts = ["cloud.codevisor.dev", "realtime.codevisor.dev"]
+    const taken = simulatedCloud()
+    taken.state.otherRecords.set("realtime.codevisor.dev", [
+      { id: "theirs", type: "CNAME", content: "elsewhere.example", proxied: false }
+    ])
+    await expect(deployRealtime(taken.infra, { ...plan("combined"), hosts })).rejects.toThrow(
+      /realtime\.codevisor\.dev.*has DNS records/
+    )
+    expect(taken.events).toEqual([])
+
+    const other = simulatedCloud()
+    other.state.otherDomains.set("realtime.codevisor.dev", "some-other-worker")
+    await expect(deployRealtime(other.infra, { ...plan("combined"), hosts })).rejects.toThrow(
+      /custom domain of some-other-worker/
+    )
+    expect(other.events).toEqual([])
   })
 })

@@ -1,5 +1,7 @@
 export interface Target {
   readonly host: string
+  readonly hostnames: Readonly<Record<string, string>>
+  readonly apiHost: string
   readonly zone: string
   readonly script: string
   readonly flyApp: string
@@ -8,6 +10,11 @@ export interface Target {
 
 export const PRODUCTION: Target = {
   host: "cloud.codevisor.dev",
+  hostnames: {
+    "cloud.codevisor.dev": "cloud.codevisor.dev",
+    "realtime.codevisor.dev": "realtime.codevisor.dev"
+  },
+  apiHost: "api.codevisor.dev",
   zone: "codevisor.dev",
   script: "codevisor-cloud",
   flyApp: "codevisor-cloud",
@@ -16,6 +23,11 @@ export const PRODUCTION: Target = {
 
 export const REHEARSAL: Target = {
   host: "realtime-rehearsal.codevisor.dev",
+  hostnames: {
+    "cloud.codevisor.dev": "realtime-rehearsal.codevisor.dev",
+    "realtime.codevisor.dev": "rt-rehearsal.codevisor.dev"
+  },
+  apiHost: "api-rehearsal.codevisor.dev",
   zone: "codevisor.dev",
   script: "codevisor-realtime-rehearsal",
   flyApp: "codevisor-realtime-rehearsal",
@@ -36,8 +48,8 @@ export interface DnsRecord {
 }
 
 export interface Edge {
-  readonly customDomainService: () => Promise<string | undefined>
-  readonly hostRecords: () => Promise<DnsRecord[]>
+  readonly customDomainService: (host?: string) => Promise<string | undefined>
+  readonly hostRecords: (host?: string) => Promise<DnsRecord[]>
 }
 
 export interface DeployInput {
@@ -67,6 +79,7 @@ export interface Probe {
 
 export interface Infra {
   readonly target: Target
+  readonly published: (host: string) => Promise<boolean>
   readonly fault: Fault | undefined
   readonly edge: Edge
   readonly workers: Workers

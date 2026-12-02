@@ -2,7 +2,12 @@ import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { baseConfig, realtimeConfig, standInConfig } from "../../ops/deploy-config.js"
+import {
+  baseConfig,
+  customDomains,
+  realtimeConfig,
+  standInConfig
+} from "../../ops/deploy-config.js"
 import { PRODUCTION, REHEARSAL } from "../../ops/model.js"
 
 const base = baseConfig(join(import.meta.dirname, "../.."))
@@ -41,5 +46,34 @@ describe("Worker configs for a deploy", () => {
       migrations: base.migrations,
       triggers: { crons: ["*/15 * * * *"] }
     })
+  })
+
+  it("maps every production custom domain and hostname in vars to the rehearsal's, and refuses unknown ones", () => {
+    const withRealtime = {
+      ...base,
+      routes: [
+        { pattern: "cloud.codevisor.dev", custom_domain: true as const },
+        { pattern: "realtime.codevisor.dev", custom_domain: true as const }
+      ],
+      vars: { ...base.vars, HOOKS_BASE_URL: "https://realtime.codevisor.dev/hooks" }
+    }
+    expect(realtimeConfig(withRealtime, REHEARSAL, vars)).toMatchObject({
+      routes: [
+        { pattern: "realtime-rehearsal.codevisor.dev", custom_domain: true },
+        { pattern: "rt-rehearsal.codevisor.dev", custom_domain: true }
+      ],
+      vars: { HOOKS_BASE_URL: "https://rt-rehearsal.codevisor.dev/hooks" }
+    })
+    expect(customDomains(withRealtime, PRODUCTION)).toEqual([
+      "cloud.codevisor.dev",
+      "realtime.codevisor.dev"
+    ])
+    expect(() =>
+      realtimeConfig(
+        { ...base, routes: [{ pattern: "elsewhere.codevisor.dev", custom_domain: true as const }] },
+        REHEARSAL,
+        vars
+      )
+    ).toThrow(/No realtime-rehearsal\.codevisor\.dev counterpart for elsewhere\.codevisor\.dev/)
   })
 })

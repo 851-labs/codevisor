@@ -73,7 +73,7 @@ export const watchDns = async (watch: DnsWatch): Promise<DnsWatchSummary> => {
   }
   if (gapStart !== undefined) longestGapMs = Math.max(longestGapMs, watch.now() - gapStart)
   watch.log(
-    `dns watch: ${polls} polls, ${emptyPolls} with no record, longest gap ${longestGapMs} ms`
+    `dns watch ${watch.host}: ${polls} polls, ${emptyPolls} with no record, longest gap ${longestGapMs} ms`
   )
   return { polls, emptyPolls, longestGapMs }
 }

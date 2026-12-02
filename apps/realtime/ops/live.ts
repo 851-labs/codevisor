@@ -7,7 +7,10 @@ export interface LiveWait {
   readonly consecutive?: number
 }
 
-export const untilLive = async (infra: Infra, wait: LiveWait): Promise<void> => {
+export const untilLive = async (
+  infra: Pick<Infra, "now" | "sleep" | "log">,
+  wait: LiveWait
+): Promise<void> => {
   const deadline = infra.now() + (wait.timeoutMs ?? defaultTimeoutMs)
   const needed = wait.consecutive ?? defaultConsecutive
   let streak = 0
