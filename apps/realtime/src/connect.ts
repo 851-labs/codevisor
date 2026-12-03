@@ -38,7 +38,7 @@ interface EndpointClaim {
 }
 
 const connectingDeviceId = (ticket: ConnectTicket, endpointId: string | undefined): string =>
-  ticket.kind === "machine" ? ticket.deviceId! : `app:${endpointId ?? ""}`
+  ticket.kind === "app" ? `app:${endpointId ?? ""}` : ticket.deviceId!
 
 const registerEndpoint = async (
   hub: ReturnType<typeof userHub>,
@@ -59,7 +59,7 @@ const hubHeaders = (request: Request, ticket: ConnectTicket): Headers => {
   for (const name of forwardedCredentialHeaders) headers.delete(name)
   headers.set(HUB_KIND_HEADER, ticket.kind)
   headers.set(HUB_ISSUED_AT_HEADER, String(ticket.issuedAtMs))
-  if (ticket.kind === "machine") headers.set(HUB_DEVICE_ID_HEADER, ticket.deviceId!)
+  if (ticket.deviceId !== undefined) headers.set(HUB_DEVICE_ID_HEADER, ticket.deviceId)
   if (ticket.sessionId !== undefined) headers.set(HUB_SESSION_HEADER, ticket.sessionId)
   return headers
 }

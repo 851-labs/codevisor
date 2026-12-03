@@ -2,8 +2,10 @@ import { CONNECT_TICKET_LIFETIME_MS } from "@codevisor/cloud-realtime"
 
 import type { SocketAttachment } from "./hub-schema.js"
 
+export type ConnectionKind = SocketAttachment["kind"]
+
 export interface ConnectingCredential {
-  readonly kind: "app" | "machine"
+  readonly kind: ConnectionKind
   readonly deviceId?: string | undefined
   readonly sessionId?: string | undefined
   readonly issuedAtMs: number
@@ -24,7 +26,7 @@ export class HubRevocations {
     const revokedAt = this.#revokedAt(subjectOf(credential))
     if (revokedAt === undefined) return false
 
-    return credential.kind === "app" || revokedAt >= credential.issuedAtMs
+    return credential.kind !== "machine" || revokedAt >= credential.issuedAtMs
   }
 
   refusesSocket(attachment: SocketAttachment): boolean {
@@ -59,10 +61,10 @@ const sessionSubject = (sessionId: string): string => `session:${sessionId}`
 const deviceSubject = (deviceId: string): string => `device:${deviceId}`
 
 const subjectOf = (credential: ConnectingCredential): string | undefined => {
-  if (credential.kind === "app") {
-    return credential.sessionId === undefined ? undefined : sessionSubject(credential.sessionId)
+  if (credential.kind === "machine") {
+    return credential.deviceId === undefined ? undefined : deviceSubject(credential.deviceId)
   }
-  return credential.deviceId === undefined ? undefined : deviceSubject(credential.deviceId)
+  return credential.sessionId === undefined ? undefined : sessionSubject(credential.sessionId)
 }
 
 interface RevocationRow extends Record<string, SqlStorageValue> {

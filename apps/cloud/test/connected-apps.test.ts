@@ -1,0 +1,175 @@
+import {
+  CLOUD_PROTOCOL_VERSION,
+  CONNECTED_APPS_FEATURE,
+  decodeHubToApp,
+  encodeCloudFrame,
+  MACHINE_PEERS_FEATURE,
+  type HubToApp
+} from "@codevisor/api"
+import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
+import {
+  CONNECTED_APP_TICKET_PATH,
+  CONNECTED_APPS_PATH,
+  ConnectedAppsBody,
+  ConnectedAppTicketBody
+} from "@codevisor/cloud-realtime"
+import { SELF } from "cloudflare:test"
+import { describe, expect, it } from "vitest"
+
+import {
+  BASE,
+  connectMachine,
+  connectSocket,
+  devLogin,
+  hasTag,
+  machineRelayHeader,
+  sendRelay,
+  SocketReader
+} from "./cloud-test-support.js"
+import type { CombinedBindings } from "./harness/worker.js"
+import { readJson } from "./json-test-support.js"
+import {
+  closedEnv,
+  ErrorBody,
+  grant,
+  openEnv,
+  refresh,
+  send,
+  type Browser
+} from "./oauth-test-support.js"
+
+const capable = { features: [MACHINE_PEERS_FEATURE, CONNECTED_APPS_FEATURE] }
+
+const open = (channelId: string) => ({ t: "open", channelId, seq: 0, ephemeralKey: "key" }) as const
+
+const exchange = (bindings: CombinedBindings, accessToken: string) =>
+  send(bindings, CONNECTED_APP_TICKET_PATH, {
+    method: "POST",
+    headers: { authorization: `Bearer ${accessToken}` }
+  })
+
+const ticketFor = async (accessToken: string): Promise<ConnectedAppTicketBody> => {
+  const response = await exchange(openEnv, accessToken)
+  expect(response.status).toBe(200)
+  return readJson(response, ConnectedAppTicketBody)
+}
+
+const joinAs = async (issued: ConnectedAppTicketBody, deviceId = issued.grant.deviceId) => {
+  const socket = await connectSocket({ "x-codevisor-ticket": issued.ticket })
+  const reader = new SocketReader(socket, decodeHubToApp)
+  const closed = new Promise<number>((resolve) => {
+    socket.addEventListener("close", (event) => resolve(event.code))
+  })
+  socket.send(
+    encodeCloudFrame({
+      t: "hello",
+      protocol: CLOUD_PROTOCOL_VERSION,
+      device: {
+        deviceId,
+        kind: "app",
+        name: issued.grant.clientName,
+        publicKey: generateDeviceKeyPair().publicKey
+      }
+    })
+  )
+  return { socket, reader, closed }
+}
+
+const nextOfKind = async <Kind extends HubToApp["t"]>(
+  reader: { next: () => Promise<HubToApp> },
+  kind: Kind
+): Promise<Extract<HubToApp, { t: Kind }>> => {
+  for (;;) {
+    const frame = await reader.next()
+    if (hasTag(frame, kind)) return frame
+  }
+}
+
+const listApps = async (browser: Browser) => {
+  const response = await send(openEnv, CONNECTED_APPS_PATH, { headers: browser })
+  expect(response.status).toBe(200)
+  return (await readJson(response, ConnectedAppsBody)).apps
+}
+
+const revoke = (browser: Browser, clientId: string) =>
+  send(openEnv, `${CONNECTED_APPS_PATH}/${clientId}`, { method: "DELETE", headers: browser })
+
+describe("connected apps", () => {
+  it("joins the account as a device that only reaches machines that accept it", async () => {
+    const token = await devLogin()
+    const machine = await connectMachine(token, "studio", undefined, capable)
+    const legacy = await connectMachine(token, "legacy", undefined, {
+      features: [MACHINE_PEERS_FEATURE]
+    })
+    const { tokens } = await grant(openEnv)
+    const issued = await ticketFor(tokens.access_token)
+    expect(issued.grant.deviceId).toBe(`connected-app:${issued.grant.id}`)
+    expect(issued.grant.clientName).toBe("Claude Code")
+
+    const app = await joinAs(issued)
+    const welcome = await app.reader.nextFrame("welcome")
+    const listed = (deviceId: string) => welcome.machines.find((m) => m.deviceId === deviceId)
+    expect(listed(machine.deviceId)).toMatchObject({ online: true, connectedApps: true })
+    expect(listed(legacy.deviceId)?.connectedApps).toBeUndefined()
+
+    sendRelay(app.socket, { machineId: machine.deviceId, frame: open("g-1") })
+    expect(machineRelayHeader(await machine.reader.nextEnvelope())).toMatchObject({
+      peerKind: "connected-app",
+      peerDeviceId: issued.grant.deviceId
+    })
+
+    sendRelay(app.socket, { machineId: legacy.deviceId, frame: open("g-2") })
+    expect(await nextOfKind(app.reader, "error")).toMatchObject({
+      code: "unknown-machine",
+      machineId: legacy.deviceId,
+      channelId: "g-2"
+    })
+  })
+
+  it("refuses a connected app that claims another device", async () => {
+    const { tokens } = await grant(openEnv)
+    const issued = await ticketFor(tokens.access_token)
+    const app = await joinAs(issued, "some-other-device")
+    expect(await app.closed).toBe(4000)
+  })
+
+  it("issues tickets only for live grants on open accounts", async () => {
+    const { tokens } = await grant(openEnv)
+    expect((await exchange(openEnv, "not-a-token")).status).toBe(401)
+    expect((await send(openEnv, CONNECTED_APP_TICKET_PATH, { method: "POST" })).status).toBe(401)
+    const [header, payload] = tokens.access_token.split(".")
+    const forged = `${header}.${payload}.${"A".repeat(86)}`
+    expect((await exchange(openEnv, forged)).status).toBe(401)
+    expect((await exchange(closedEnv, tokens.access_token)).status).toBe(403)
+  })
+
+  it("lists connected apps and cuts one off at once when revoked", async () => {
+    const { browser, clientId, tokens } = await grant(openEnv)
+    expect(await listApps(browser)).toContainEqual(
+      expect.objectContaining({ clientId, name: "Claude Code" })
+    )
+    const issued = await ticketFor(tokens.access_token)
+    const app = await joinAs(issued)
+    await app.reader.nextFrame("welcome")
+
+    expect((await revoke(browser, clientId)).status).toBe(204)
+    expect(await app.closed).toBe(4201)
+    expect((await exchange(openEnv, tokens.access_token)).status).toBe(401)
+    const rejoin = await SELF.fetch(`${BASE}/connect`, {
+      headers: { Upgrade: "websocket", "x-codevisor-ticket": issued.ticket }
+    })
+    expect(rejoin.status).toBe(401)
+    const refreshed = await refresh(openEnv, clientId, tokens.refresh_token)
+    expect((await readJson(refreshed, ErrorBody)).error).toBe("invalid_grant")
+    expect((await listApps(browser)).map((listedApp) => listedApp.clientId)).not.toContain(clientId)
+    expect((await revoke(browser, clientId)).status).toBe(404)
+  })
+
+  it("keeps each account's connected apps to itself", async () => {
+    const { browser } = await grant(openEnv)
+    const signedOut = await send(openEnv, CONNECTED_APPS_PATH)
+    expect(signedOut.status).toBe(401)
+    expect((await revoke({}, "anything")).status).toBe(401)
+    expect((await revoke(browser, "someone-elses-client")).status).toBe(404)
+  })
+})

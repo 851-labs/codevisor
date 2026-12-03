@@ -1,7 +1,7 @@
+import { HOSTED_MCP_SCOPE, hostedMcpResource as resourceAt } from "@codevisor/cloud-realtime"
+
 import type { CloudBindings } from "./env.js"
 
-export const HOSTED_MCP_PATH = "/mcp"
-export const HOSTED_MCP_SCOPE = "codevisor"
 export const HOSTED_MCP_SCOPES = [HOSTED_MCP_SCOPE, "offline_access"] as const
 
 export const ACCESS_TOKEN_LIFETIME_SECONDS = 60 * 60
@@ -13,7 +13,7 @@ export interface HostedMcpAccount {
 }
 
 export const hostedMcpResource = (env: Pick<CloudBindings, "PUBLIC_BASE_URL">): string =>
-  `${env.PUBLIC_BASE_URL}${HOSTED_MCP_PATH}`
+  resourceAt(env.PUBLIC_BASE_URL)
 
 export const hostedMcpOpenTo = (
   env: Pick<CloudBindings, "HOSTED_MCP_ACCOUNTS">,

@@ -130,7 +130,10 @@ struct SettingsView: View {
       }
     }
     .onChange(of: environment.cloud.state.isSignedIn, initial: true) { _, signedIn in
-      if !signedIn { router.close(.cloudAccount(.connectedAccounts)) }
+      if !signedIn {
+        router.close(.cloudAccount(.connectedAccounts))
+        router.close(.cloudAccount(.connectedApps))
+      }
     }
     .onChange(of: showsVoice) { _, shown in
       if !shown, router.selectedTab == .voice { router.selectedTab = .developer }
