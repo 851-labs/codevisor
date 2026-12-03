@@ -153,19 +153,10 @@ extension MachineController {
     if let injectedClientFactory, let machine = machine(for: machineId) {
       return injectedClientFactory(machine)
     }
-    if let config = relayServerConfig(forMachineId: machineId) {
-      return connectedClient(config, machineId: machineId)
-    }
-    if let deviceId = CodevisorMachine.cloudDeviceId(forMachineId: machineId) {
-      if let config = cloudProvider?.relayServerConfig(forDeviceId: deviceId) {
-        return connectedClient(config, machineId: machineId)
-      }
+    guard let config = routedServerConfig(for: machineId) else {
       return unreachableClient(machineId: machineId)
     }
-    guard let machine = machine(for: machineId) else {
-      return unreachableClient(machineId: machineId)
-    }
-    return connectedClient(machine.serverConfig, machineId: machine.id)
+    return connectedClient(config, machineId: machineId)
   }
 
   public func isThisDevice(_ machineId: String) -> Bool {
@@ -187,10 +178,15 @@ extension MachineController {
   }
 
   public func serverConfig(for machineId: String) -> CodevisorServerConfig {
-    if let config = relayServerConfig(forMachineId: machineId) {
-      return config
+    routedServerConfig(for: machineId) ?? .unreachable(machineId: machineId)
+  }
+
+  private func routedServerConfig(for machineId: String) -> CodevisorServerConfig? {
+    if let config = relayServerConfig(forMachineId: machineId) { return config }
+    if let deviceId = CodevisorMachine.cloudDeviceId(forMachineId: machineId) {
+      return cloudProvider?.relayServerConfig(forDeviceId: deviceId)
     }
-    return machine(for: machineId)?.serverConfig ?? .unreachable(machineId: machineId)
+    return machine(for: machineId)?.serverConfig
   }
 
   private func relayServerConfig(forMachineId machineId: String) -> CodevisorServerConfig? {

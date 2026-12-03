@@ -356,8 +356,8 @@ struct CloudAccountControllerTests {
     #expect(controller.relayServerConfig(for: swapped) != nil)
   }
 
-  @Test("A tunnel transport made before its machine is known starts working once it is")
-  func transportFollowsTheRoster() async throws {
+  @Test("A machine's client made before sign-in reaches it once the account and roster are ready")
+  func clientFollowsSignInAndRoster() async throws {
     let scripted = ScriptedDirectMachine(machine: ScriptedRelayMachine(deviceId: "m1"))
     let script = ProbeScript()
     script.answer("m1", with: scripted)
@@ -366,21 +366,22 @@ struct CloudAccountControllerTests {
     client.sessions["t"] = CloudSessionUser(userId: "u1", email: nil)
     client.machinesResult = .success([])
     let (controller, _, _) = makeController(client: client, directPaths: makePathController(script: script))
-    await controller.completeSignIn(ott: "ott")
 
-    let transport = controller.machineTransport(forDeviceId: "m1")
-    await #expect(throws: MachineUnreachableError.self) {
-      _ = try await transport.openChannel(
-        channelType: "test", params: nil, compressed: false, onMessage: { _ in }, onClosed: { _ in })
-    }
+    let config = try #require(controller.relayServerConfig(forDeviceId: "m1"))
+    let transport = try #require(config.requestTransport)
+    let request = URLRequest(url: config.baseURL.appending(path: "v1/info"))
+    await #expect(throws: MachineUnreachableError.self) { _ = try await transport.data(for: request) }
+
+    await controller.completeSignIn(ott: "ott")
+    await #expect(throws: MachineUnreachableError.self) { _ = try await transport.data(for: request) }
 
     client.machinesResult = .success([
       testMachine("m1", publicKey: scripted.machine.publicKey, tunnelEndpoint: "endpoint")
     ])
     await controller.refreshMachines()
-    let channel = try await transport.openChannel(
-      channelType: "test", params: nil, compressed: false, onMessage: { _ in }, onClosed: { _ in })
-    #expect(await waitUntil { scripted.machine.channel(channel.id)?.openPayload != nil })
+    let pending = Task { try? await transport.data(for: request) }
+    #expect(await waitUntil { scripted.machine.openedChannelCount == 1 })
+    pending.cancel()
   }
 
   @Test("Removing a machine drops its pin, so re-adding is a fresh pairing")

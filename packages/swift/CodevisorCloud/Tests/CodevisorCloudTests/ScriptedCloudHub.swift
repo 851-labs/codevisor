@@ -203,6 +203,10 @@ final class ScriptedRelayMachine: @unchecked Sendable {
     lock.withLock { channels[id] }
   }
 
+  var openedChannelCount: Int {
+    lock.withLock { channels.count }
+  }
+
   @discardableResult
   func receive(
     _ frame: CloudRelayFrame,

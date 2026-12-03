@@ -236,13 +236,6 @@ extension SessionController {
     worktreeName = nil
   }
 
-  public func replaceUnreachableClient(with client: any CodevisorServerClienting) {
-    let isPlaceholder = (serverClient as? CodevisorServerClient)?.isUnreachablePlaceholder ?? false
-    guard serverClient == nil || isPlaceholder else { return }
-
-    serverClient = client
-  }
-
   public func adoptServerClient(_ client: any CodevisorServerClienting, forServer serverId: String) {
     guard project.serverId == serverId else { return }
     serverClient = client
