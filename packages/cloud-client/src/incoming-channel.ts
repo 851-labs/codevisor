@@ -1,9 +1,10 @@
-import type { ChannelCloseReason, RelayFrameHeader } from "@codevisor/api"
+import type { ChannelCloseReason, RelayFrameHeader, RelayPeerKind } from "@codevisor/api"
 import type { ChannelCipher } from "@codevisor/cloud-crypto"
 
 export interface ChannelPeer {
   readonly deviceId?: string
   readonly publicKey: string
+  readonly kind?: RelayPeerKind
 }
 
 export interface IncomingChannel {

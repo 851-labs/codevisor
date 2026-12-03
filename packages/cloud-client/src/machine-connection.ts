@@ -1,7 +1,6 @@
 import {
   CLOUD_PROTOCOL_VERSION,
   encodeCloudFrame,
-  MACHINE_PEERS_FEATURE,
   parseHubToAppRelayHeader,
   parseHubToMachineRelayHeader,
   ROLES_FEATURE,
@@ -13,7 +12,7 @@ import {
 } from "@codevisor/api"
 
 import type { OutgoingChannel } from "./channel-opener.js"
-import { ChannelReceiver } from "./channel-receiver.js"
+import { ChannelReceiver, RECEIVER_FEATURES } from "./channel-receiver.js"
 import {
   decodeRelayBatch,
   tunnelConfigOf,
@@ -187,7 +186,7 @@ export class CloudMachineConnection {
             t: "hello",
             protocol: CLOUD_PROTOCOL_VERSION,
             device,
-            features: [MACHINE_PEERS_FEATURE],
+            features: RECEIVER_FEATURES,
             ...(this.#resumeToken === undefined ? {} : { resume: this.#resumeToken })
           })
         )

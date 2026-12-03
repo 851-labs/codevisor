@@ -1,4 +1,4 @@
-import type { ConnectingCredential, HubRevocations } from "./hub-revocations.js"
+import type { ConnectingCredential, ConnectionKind, HubRevocations } from "./hub-revocations.js"
 import type { SocketAttachment } from "./hub-schema.js"
 
 export const HUB_KIND_HEADER = "X-Codevisor-Kind"
@@ -26,21 +26,30 @@ export const acceptHubSocket = (
 }
 
 const connectingCredential = (request: Request): ConnectingCredential | string => {
-  const kind = request.headers.get(HUB_KIND_HEADER)
-  if ((kind !== "app" && kind !== "machine") || request.headers.get("Upgrade") !== "websocket") {
+  const kind = connectionKind(request.headers.get(HUB_KIND_HEADER))
+  if (kind === undefined || request.headers.get("Upgrade") !== "websocket") {
     return "expected authenticated websocket upgrade"
   }
   const deviceId = request.headers.get(HUB_DEVICE_ID_HEADER) ?? undefined
-  if (kind === "machine" && deviceId === undefined) {
-    return "machine connections require a device id"
+  if (kind !== "app" && deviceId === undefined) {
+    return `${kind} connections require a device id`
+  }
+  const sessionId = request.headers.get(HUB_SESSION_HEADER) ?? undefined
+  if (kind === "connected-app" && sessionId === undefined) {
+    return "connected app connections require a grant"
   }
   return {
     kind,
     deviceId,
-    sessionId: request.headers.get(HUB_SESSION_HEADER) ?? undefined,
+    sessionId,
     issuedAtMs: Number(request.headers.get(HUB_ISSUED_AT_HEADER) ?? Date.now())
   }
 }
+
+const connectionKinds: ReadonlyArray<ConnectionKind> = ["app", "machine", "connected-app"]
+
+const connectionKind = (value: string | null): ConnectionKind | undefined =>
+  connectionKinds.find((kind) => kind === value)
 
 const newAttachment = (credential: ConnectingCredential): SocketAttachment => ({
   kind: credential.kind,
