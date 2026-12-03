@@ -219,9 +219,11 @@ describe("cloud dev", () => {
       cloudPersistPath: join(repoRoot, "tmp/.wrangler"),
       cloudPort: 47123,
       cloudServerPort: expect.any(Number),
+      hostedMcpPort: expect.any(Number),
       cloudUrl: "http://localhost:47123"
     })
     expect(cloud.cloudServerPort).not.toBe(cloud.cloudPort)
+    expect(new Set([cloud.cloudPort, cloud.cloudServerPort, cloud.hostedMcpPort]).size).toBe(3)
     expect(cloudWranglerEnvironment({ A: "1" }).WRANGLER_BUILD_CONDITIONS).toContain(
       "@codevisor/source"
     )
@@ -257,15 +259,26 @@ describe("cloud dev", () => {
     {
       watch: true,
       server: "--enable-source-maps --watch-path=dist dist/server.mjs",
+      hosted: "--enable-source-maps --watch-path=dist dist/server.mjs",
       watcher: true
     },
-    { watch: false, server: "--enable-source-maps dist/server.mjs", watcher: false }
+    {
+      watch: false,
+      server: "--enable-source-maps dist/server.mjs",
+      hosted: "--enable-source-maps dist/server.mjs",
+      watcher: false
+    }
   ])(
     "starts the realtime Worker and the Node cloud, logging to a file (watch: $watch)",
-    async ({ watch, server, watcher }) => {
+    async ({ watch, server, hosted, watcher }) => {
       const repoRoot = await scratch()
       const bin = join(repoRoot, "bin")
-      for (const directory of [bin, join(repoRoot, "apps/cloud"), join(repoRoot, "apps/realtime")])
+      for (const directory of [
+        bin,
+        join(repoRoot, "apps/cloud"),
+        join(repoRoot, "apps/mcp"),
+        join(repoRoot, "apps/realtime")
+      ])
         await mkdir(directory, { recursive: true })
       for (const command of ["bun", "node"]) {
         await writeFile(join(bin, command), `#!/bin/sh\necho "${command} $*"\nexec sleep 60\n`)
@@ -282,6 +295,7 @@ describe("cloud dev", () => {
           cloudPersistPath: join(repoRoot, "wrangler"),
           cloudPort: 41_001,
           cloudServerPort: 12_001,
+          hostedMcpPort: 12_002,
           cloudUrl: "http://localhost:41001"
         },
         database: { connectionString: "postgres://db", stop: async () => {} },
@@ -303,7 +317,7 @@ describe("cloud dev", () => {
         await stack.exited
       })
       const lines = async () => (await readFile(logFile, "utf8")).trim().split("\n")
-      for (let attempt = 0; (await lines()).length < (watcher ? 3 : 2) && attempt < 100; attempt++)
+      for (let attempt = 0; (await lines()).length < (watcher ? 5 : 3) && attempt < 100; attempt++)
         await delay(50)
 
       const log = await lines()
@@ -312,6 +326,10 @@ describe("cloud dev", () => {
         "--var SECRET:value --var RELAY_MAP:"
       )
       expect(log).toContain(`node ${server}`)
+      expect(log).toContain(`node ${hosted}`)
+      expect(log.find((line) => line.startsWith("bun x wrangler"))).toContain(
+        "--var FORWARD_MCP_TO:http://127.0.0.1:12002"
+      )
       expect(log.includes("bun run build:server --watch --no-clear-screen")).toBe(watcher)
       expect(stack.running()).toBe(true)
     }

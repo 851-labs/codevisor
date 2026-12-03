@@ -25,11 +25,11 @@ import {
   type MachineRoles,
   type PeerKeyPinStore
 } from "@codevisor/cloud-client"
+import { nodeSocketFactory } from "@codevisor/cloud-client/node-socket"
 
 import type { CloudServerControl } from "../server-context-types.js"
 import { field, stringField } from "../unknown-values.js"
 import { removeMachineFromCloudAccount } from "./cloud-account-removal.js"
-import { socketFactory } from "./cloud-bridge-socket.js"
 import { byteStreamChannelHandler } from "./cloud-byte-stream.js"
 import { endpointAwareFetch, watchCloudEndpoints } from "./cloud-endpoints.js"
 import { inboxFrameHandler, machineApiRequest, type CloudInbox } from "./cloud-inbox.js"
@@ -242,7 +242,7 @@ const makeBridge = async (
       ...(options.serverId === undefined ? {} : { serverId: options.serverId }),
       ...(options.releaseChannel === undefined ? {} : { releaseChannel: options.releaseChannel })
     },
-    socketFactory,
+    socketFactory: nodeSocketFactory,
     channelHandlers,
     ...(options.roles === undefined ? {} : { roles: options.roles }),
     onInboxItem: inboxFrameHandler(options.inbox, credentials.secretKey, (itemIds, results) =>

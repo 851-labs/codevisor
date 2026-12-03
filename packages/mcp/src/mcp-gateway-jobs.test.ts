@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { CodeExecutionResult } from "@codevisor/automation"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { ExecutionTimers } from "./mcp-gateway-execution.js"
 import { jobOutputDirectory, makeJobOutputFile } from "./mcp-gateway-job-output.js"
@@ -226,11 +226,13 @@ describe("execution jobs", () => {
 })
 
 describe("execution job bookkeeping", () => {
-  it("forgets finished jobs an hour later and answers unknown ids with nothing", async () => {
+  it("forgets finished jobs and their output an hour later and answers unknown ids with nothing", async () => {
     const h = harness()
     const { execution, job } = await detachedJob(h)
+    const announced = h.nextFinish()
     execution.finish(1)
-    await h.jobs.wait(job.jobId, 0)
+    await announced
+    expect(existsSync(job.outputPath)).toBe(true)
     expect(await h.jobs.wait(job.jobId, 0)).toMatchObject({ timedOut: false })
     expect(await h.jobs.cancel(job.jobId)).toMatchObject({ state: "completed", result: 1 })
 
@@ -239,6 +241,7 @@ describe("execution job bookkeeping", () => {
     expect(h.jobs.get(job.jobId)).toBeUndefined()
     expect(await h.jobs.wait(job.jobId, 0)).toBeUndefined()
     expect(await h.jobs.cancel(job.jobId)).toBeUndefined()
+    await vi.waitFor(() => expect(existsSync(job.outputPath)).toBe(false))
   })
 
   it("ends a wait when its caller goes away and keeps only the newest logs", async () => {

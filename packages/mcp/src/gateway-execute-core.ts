@@ -49,6 +49,14 @@ export const runningJobFields = (job: ExecutionJob) => ({
   logs: job.logs
 })
 
+export const pollJobInstructions = (jobId: string): string => {
+  const jobTool = (action: string) => `jobs.${action}({ jobId: "${jobId}" })`
+  return (
+    `Run execute with ${jobTool("wait")} to wait for its result (it waits within that call's budget; call it again to keep waiting) ` +
+    `or ${jobTool("get")} to check it; ${jobTool("cancel")} stops it.`
+  )
+}
+
 export const makeExecuteTool =
   (deps: ExecuteCoreDeps) =>
   (session: ExecuteSession) =>

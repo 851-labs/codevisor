@@ -13,6 +13,7 @@ export interface RealtimeBindings {
   readonly CLOUD_URL?: string
   readonly FORWARD_UNMATCHED_TO?: string
   readonly FORWARD_SECRET?: string
+  readonly FORWARD_MCP_TO?: string
   readonly REALTIME_PUBLIC_KEYS?: string
   readonly DEV_AUTH?: string
   readonly HOOKS_BASE_URL?: string
