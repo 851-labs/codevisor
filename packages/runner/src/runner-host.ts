@@ -1,0 +1,110 @@
+import type { AgentRuntimeService } from "@codevisor/agent-runtime"
+import { Option, Schema } from "effect"
+
+import {
+  ClientMessage,
+  RUNNER_PROTOCOL,
+  type RunnerFault,
+  type RunnerTransport
+} from "./protocol.js"
+import {
+  makeCallbacks,
+  makeUnackedEvents,
+  type Callbacks,
+  type Outbox,
+  type UnackedEvents
+} from "./runner-callbacks.js"
+import type { MethodContext } from "./runner-methods.js"
+import { makeRequests, type Requests } from "./runner-requests.js"
+import { accountFromWire, sessionOptionsFromWire } from "./wire.js"
+
+export interface RunnerHost {
+  readonly launchEnvironment: (env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>
+}
+
+export interface ServedRunner {
+  readonly runtime: AgentRuntimeService
+  readonly closed: Promise<void>
+  readonly fault: (fault: RunnerFault) => void
+}
+
+export const serveRunner = (
+  transport: RunnerTransport,
+  makeRuntime: (host: RunnerHost) => AgentRuntimeService
+): ServedRunner => {
+  const outbox = makeOutbox(transport)
+  const events = makeUnackedEvents(outbox.send)
+  const callbacks = makeCallbacks(outbox)
+  const runtime = makeRuntime({ launchEnvironment: callbacks.launchEnvironment })
+  const requests = makeRequests(runtime, outbox, methodContext(runtime, outbox, events, callbacks))
+
+  transport.onMessage((raw) => {
+    const message = decodeClientMessage(raw)
+    if (Option.isSome(message)) receive(message.value, { requests, events, callbacks })
+  })
+  const closed = new Promise<void>((resolve) => {
+    transport.onClose(() => {
+      outbox.close()
+      events.releaseAll()
+      callbacks.failAll()
+      requests.abortAll()
+      resolve()
+    })
+  })
+  outbox.send({ type: "ready", protocol: RUNNER_PROTOCOL })
+
+  return { runtime, closed, fault: (fault) => outbox.send({ type: "fault", ...fault }) }
+}
+
+interface Inbound {
+  readonly requests: Requests
+  readonly events: UnackedEvents
+  readonly callbacks: Callbacks
+}
+
+const decodeClientMessage = Schema.decodeUnknownOption(ClientMessage)
+
+const receive = (message: ClientMessage, inbound: Inbound): void => {
+  switch (message.type) {
+    case "request":
+      void inbound.requests.handle(message)
+      return
+    case "abort":
+      inbound.requests.abort(message.id)
+      return
+    case "ack":
+      inbound.events.ack(message.seq)
+      return
+    case "reply":
+      inbound.callbacks.reply(message)
+  }
+}
+
+const makeOutbox = (transport: RunnerTransport): Outbox => {
+  let open = true
+  return {
+    send: (message) => {
+      if (open) transport.send(message)
+    },
+    isOpen: () => open,
+    close: () => {
+      open = false
+    }
+  }
+}
+
+const methodContext = (
+  runtime: AgentRuntimeService,
+  outbox: Outbox,
+  events: UnackedEvents,
+  callbacks: Callbacks
+): MethodContext => {
+  const enterStep = (ref: number, step: string) => outbox.send({ type: "step", ref, step })
+  return {
+    runtime,
+    account: (wire) => (wire === undefined ? undefined : accountFromWire(wire, callbacks)),
+    sink: events.sinkFor,
+    sessionOptions: (wire) =>
+      wire === undefined ? undefined : sessionOptionsFromWire(wire, enterStep)
+  }
+}

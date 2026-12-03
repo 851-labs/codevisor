@@ -8,7 +8,8 @@ import { sessionGuardFor } from "./bot-session-guard.js"
 import { harnessCatalog } from "./harness-catalog.js"
 import type { HarnessDefinition } from "./harness-definition-types.js"
 import { inspectHarnessSession } from "./inspect-harness.js"
-import { adapterPromise } from "./types.js"
+import { placeConfigValue } from "./model-selection.js"
+import { adapterPromise, runtimeEffect } from "./types.js"
 import { unavailableUsageLimits } from "./usage-limits.js"
 
 export * from "./types.js"
@@ -111,11 +112,12 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
         if (list === undefined) return []
         return await list(definition, account, options)
       }),
-    reconcileConfigValue: (harnessId, option, value) => {
-      const definition = harnessCatalog.find((candidate) => candidate.id === harnessId)
-      const provider = definition === undefined ? undefined : providers.get(definition.provider)
-      return provider?.reconcileConfigValue?.(option, value)
-    },
+    placeConfigValue: (harnessId, option, value) =>
+      runtimeEffect("placeConfigValue", () => {
+        const definition = harnessCatalog.find((candidate) => candidate.id === harnessId)
+        const provider = definition === undefined ? undefined : providers.get(definition.provider)
+        return placeConfigValue(option, value, provider?.reconcileConfigValue)
+      }),
     readHarnessUsageLimits: (harnessId, cwd, account) =>
       Effect.gen(function* () {
         const definition = harnessCatalog.find((candidate) => candidate.id === harnessId)

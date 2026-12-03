@@ -121,7 +121,7 @@ describe("@codevisor/agent-runtime inspection configuration", () => {
     expect(inspected.unappliedConfigSelections).toBeUndefined()
   })
 
-  it("routes saved-value reconciliation to the harness's provider", () => {
+  it("routes saved-value reconciliation to the harness's provider", async () => {
     const option = {
       category: "model",
       currentValue: "default",
@@ -147,10 +147,12 @@ describe("@codevisor/agent-runtime inspection configuration", () => {
       providers: { claude: custom }
     })
 
-    expect(runtime.reconcileConfigValue("claude-code", option, "pro-legacy")).toBe("pro")
-    expect(runtime.reconcileConfigValue("claude-code", option, "gone")).toBeUndefined()
-    expect(runtime.reconcileConfigValue("codex", option, "pro-legacy")).toBeUndefined()
-    expect(runtime.reconcileConfigValue("not-a-harness", option, "pro-legacy")).toBeUndefined()
+    const place = (harnessId: string, value: string) =>
+      run(runtime.placeConfigValue(harnessId, option, value))
+    await expect(place("claude-code", "pro-legacy")).resolves.toBe("pro")
+    await expect(place("claude-code", "gone")).resolves.toBeUndefined()
+    await expect(place("codex", "pro-legacy")).resolves.toBeUndefined()
+    await expect(place("not-a-harness", "pro-legacy")).resolves.toBeUndefined()
   })
 })
 

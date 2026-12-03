@@ -60,11 +60,11 @@ export interface AgentRuntimeService {
     account?: HarnessAccountContext,
     options?: AgentSessionListOptions
   ) => Effect.Effect<ReadonlyArray<AgentSessionSummary>, AgentRuntimeError>
-  readonly reconcileConfigValue: (
+  readonly placeConfigValue: (
     harnessId: string,
     option: SessionConfigOption,
     value: string
-  ) => string | undefined
+  ) => Effect.Effect<string | undefined, AgentRuntimeError>
   readonly readHarnessUsageLimits: (
     harnessId: string,
     cwd: string,

@@ -73,7 +73,7 @@ export const fakeAgentRuntime = (
   refreshEnvironment: Effect.die(new Error("refreshEnvironment is not stubbed")),
   refreshHarnessVersions: () => Effect.void,
   listAgentSessions: unstubbedEffect("listAgentSessions"),
-  reconcileConfigValue: unstubbed("reconcileConfigValue"),
+  placeConfigValue: unstubbedEffect("placeConfigValue"),
   readHarnessUsageLimits: unstubbedEffect("readHarnessUsageLimits"),
   createAgentSession: unstubbedEffect("createAgentSession"),
   inspectHarness: unstubbedEffect("inspectHarness"),

@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "include": ["src/**/*.ts"],
+  "references": [
+    { "path": "../adapter-acp" },
+    { "path": "../adapter-antigravity" },
+    { "path": "../adapter-claude" },
+    { "path": "../adapter-codex" },
+    { "path": "../adapter-cursor" },
+    { "path": "../adapter-grok-build" },
+    { "path": "../adapter-muse" },
+    { "path": "../adapter-opencode" },
+    { "path": "../adapter-pi" },
+    { "path": "../agent-runtime" },
+    { "path": "../api" }
+  ]
+}
