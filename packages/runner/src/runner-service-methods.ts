@@ -1,14 +1,8 @@
-import { CHECKOUT_METHODS, type CheckoutService } from "@codevisor/worktrees"
-import { Effect } from "effect"
+import type { CheckoutService } from "@codevisor/worktrees"
 
-import {
-  checkoutMethodOf,
-  keyedBy,
-  SERVICE_METHODS,
-  serviceMethodName,
-  type ServiceCall,
-  type ServiceMethod
-} from "./service-protocol.js"
+import type { RuntimeErrorFields } from "./protocol.js"
+import { checkoutMethodOf, SERVICE_METHODS, type ServiceMethod } from "./service-protocol.js"
+import { describeThrown } from "./thrown-errors.js"
 import { decodeValues, encodeResult } from "./wire-values.js"
 
 export interface ServiceMethodContext {
@@ -16,37 +10,31 @@ export interface ServiceMethodContext {
   readonly callback: (ref: number) => (...args: ReadonlyArray<unknown>) => void
 }
 
-export class ServiceFailure extends Error {
-  constructor(
-    readonly operation: string,
-    readonly thrown: unknown
-  ) {
-    super(thrown instanceof Error ? thrown.message : String(thrown))
-    this.name = "ServiceFailure"
-  }
-}
-
-type ServiceHandler = (
-  context: ServiceMethodContext,
-  params: ServiceCall
-) => Effect.Effect<unknown, ServiceFailure>
+export type ServiceAnswer = { readonly result: unknown } | { readonly error: RuntimeErrorFields }
 
 type AnyMethod = (...args: ReadonlyArray<unknown>) => Promise<unknown>
 
-const checkoutHandler =
-  (method: (typeof CHECKOUT_METHODS)[number]): ServiceHandler =>
-  (context, { args }) =>
-    Effect.tryPromise({
-      try: async (signal) => {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-        const run = context.checkouts[method] as AnyMethod
-        const decoded = decodeValues(args, { callback: context.callback, signal: () => signal })
-        return encodeResult(await run(...decoded))
-      },
-      catch: (cause) => new ServiceFailure(serviceMethodName("checkouts", method), cause)
-    })
+const serviceMethodNames: ReadonlySet<string> = new Set(SERVICE_METHODS)
 
-export const serviceMethods: Readonly<Record<ServiceMethod, ServiceHandler>> = keyedBy(
-  SERVICE_METHODS,
-  (method) => checkoutHandler(checkoutMethodOf(method))
-)
+export const isServiceMethod = (method: string): method is ServiceMethod =>
+  serviceMethodNames.has(method)
+
+export const answerService = async (
+  context: ServiceMethodContext,
+  method: ServiceMethod,
+  params: unknown,
+  signal: AbortSignal
+): Promise<ServiceAnswer> => {
+  try {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const run = context.checkouts[checkoutMethodOf(method)] as AnyMethod
+    const args = decodeValues(argsOf(params), { callback: context.callback, signal: () => signal })
+    return { result: encodeResult(await run(...args)) }
+  } catch (cause) {
+    const thrown = describeThrown(cause)
+    return { error: { operation: method, message: thrown.message, thrown } }
+  }
+}
+
+const argsOf = (params: unknown): unknown =>
+  typeof params === "object" && params !== null && "args" in params ? params.args : []

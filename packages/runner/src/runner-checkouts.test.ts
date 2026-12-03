@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
+  CloneError,
   EnvFileError,
   GitReviewError,
   makeLocalCheckouts,
@@ -110,27 +111,32 @@ describe("checkouts run by the runner", () => {
     expect(lines).toEqual(["Receiving objects: 50%"])
   })
 
-  it("stops a checkout's work when the caller gives up on it", async () => {
-    let stopped = false
+  it("lets a cancelled checkout finish with its own failure", async () => {
     const checkouts = runnerCheckouts({
       ...localCheckouts(),
-      recordTurnStartSnapshot: (_cwd, options) =>
-        new Promise((resolve) => {
-          options?.signal?.addEventListener("abort", () => {
-            stopped = true
-            resolve(true)
-          })
+      cloneRepository: (_url, _destination, _onOutput, _env, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () =>
+            reject(new CloneError("Clone cancelled", "cancelled"))
+          )
         })
     })
     const controller = new AbortController()
 
-    const recording = checkouts.recordTurnStartSnapshot(tempFolder(), {
-      signal: controller.signal
-    })
+    const cloning = failureOf(
+      checkouts.cloneRepository(
+        "https://example.test/repo.git",
+        join(tempFolder(), "clone"),
+        undefined,
+        process.env,
+        controller.signal
+      )
+    )
     await new Promise((resolve) => setImmediate(resolve))
     controller.abort()
-    await recording.catch(() => undefined)
+    const failure = await cloning
 
-    expect(stopped).toBe(true)
+    expect(failure).toBeInstanceOf(CloneError)
+    expect(failure).toMatchObject({ code: "cancelled", message: "Clone cancelled" })
   })
 })

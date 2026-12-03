@@ -14,7 +14,7 @@ import type {
   WireAccount,
   WireSessionOptions
 } from "./protocol.js"
-import { serviceMethods, type ServiceMethodContext } from "./runner-service-methods.js"
+import type { ServiceMethodContext } from "./runner-service-methods.js"
 import { terminalMethods, type TerminalMethodContext } from "./runner-terminal-methods.js"
 import { promptInputFromWire } from "./wire.js"
 
@@ -97,4 +97,4 @@ const agentMethods: { readonly [M in AgentMethod]: Method<M> } = {
     context.runtime.logoutHarness(harnessId, context.account(account))
 }
 
-export const runnerMethods = { ...agentMethods, ...terminalMethods, ...serviceMethods }
+export const runnerMethods = { ...agentMethods, ...terminalMethods }

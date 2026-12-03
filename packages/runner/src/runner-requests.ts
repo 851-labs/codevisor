@@ -6,8 +6,7 @@ import type { ClientMessage, RunnerMethod, RuntimeErrorFields } from "./protocol
 import { AGENT_METHODS } from "./protocol.js"
 import type { Outbox } from "./runner-callbacks.js"
 import { runnerMethods, type MethodContext } from "./runner-methods.js"
-import { ServiceFailure } from "./runner-service-methods.js"
-import { describeThrown } from "./thrown-errors.js"
+import { answerService, isServiceMethod } from "./runner-service-methods.js"
 
 export interface Requests {
   readonly handle: (message: Extract<ClientMessage, { type: "request" }>) => Promise<void>
@@ -46,7 +45,7 @@ type UntypedMethod = (
   params: unknown
 ) => Effect.Effect<unknown, MethodFailure>
 
-type MethodFailure = AgentRuntimeError | TerminalError | ServiceFailure
+type MethodFailure = AgentRuntimeError | TerminalError
 
 const agentMethodNames: ReadonlySet<RunnerMethod> = new Set(AGENT_METHODS)
 const agentMethod = (method: RunnerMethod): boolean => agentMethodNames.has(method)
@@ -57,6 +56,8 @@ const answerFor = async (
   params: unknown,
   signal: AbortSignal
 ): Promise<Answer> => {
+  if (isServiceMethod(method)) return answerService(context, method, params, signal)
+
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const run = runnerMethods[method] as UntypedMethod
   try {
@@ -84,12 +85,6 @@ const makeLoadedPublisher = (runtime: AgentRuntimeService, outbox: Outbox) => {
 
 const errorFields = (error: MethodFailure): RuntimeErrorFields => {
   if (error instanceof AgentRuntimeError) return runtimeErrorFields(error)
-  if (error instanceof ServiceFailure)
-    return {
-      operation: error.operation,
-      message: error.message,
-      thrown: describeThrown(error.thrown)
-    }
 
   return { operation: error.operation, message: error.message }
 }
