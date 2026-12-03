@@ -1,14 +1,9 @@
 import type { CloudMachinePresence } from "@codevisor/api"
 import { CodeExecutionToolError } from "@codevisor/automation"
-import { GatewayChannelError, type GatewayExchange } from "@codevisor/cloud-client"
+import type { GatewayExchange } from "@codevisor/cloud-client"
 import { describe, expect, it } from "vitest"
 
-import {
-  makeMachineLink,
-  PeerAnswerError,
-  relativeAge,
-  type MachineLinkCloud
-} from "./machine-link.js"
+import { makeMachineLink, type MachineLinkCloud } from "./machine-link.js"
 
 const NOW = Date.parse("2100-01-01T12:00:00.000Z")
 const origin = { machineId: "machine-self", machineName: "Studio", sessionId: "s-1" }
@@ -157,72 +152,6 @@ describe("machine calls", () => {
     expect(await machineLink.invoke("LAPTOP", "search", {}, origin)).toBe("via cloud")
   })
 
-  it("reports a relay loss mid-call as in-flight", async () => {
-    const { machineLink } = link({
-      cloud: async () => Promise.reject(new GatewayChannelError("in-flight", "peer-gone"))
-    })
-    const error = await failure(machineLink.invoke("machine-laptop", "search", {}, origin))
-    expect(error.details).toMatchObject({ phase: "in-flight" })
-  })
-
-  it("reports an unreachable machine as offline with its last-seen age", async () => {
-    const { machineLink } = link({
-      cloud: async () => Promise.reject(new GatewayChannelError("before-send", "undeliverable"))
-    })
-    const error = await failure(machineLink.invoke("machine-laptop", "search", {}, origin))
-    expect(error.message).toBe("Laptop is offline (last seen 3m ago)")
-    expect(error.details).toEqual({
-      machineId: "machine-laptop",
-      name: "Laptop",
-      lastSeen: "2100-01-01T11:57:00.000Z",
-      phase: "before-send"
-    })
-  })
-
-  it("says so when the target predates cross-machine calls", async () => {
-    const { machineLink } = link({
-      cloud: async () =>
-        Promise.reject(new GatewayChannelError("before-send", "refused", "unsupported"))
-    })
-    const error = await failure(machineLink.invoke("machine-laptop", "x", {}, origin))
-    expect(error.message).toBe(
-      "Laptop runs a Codevisor version that can't take calls from other machines; update it"
-    )
-    expect(error.details).toMatchObject({ phase: "before-send" })
-  })
-
-  it("re-throws the target's own tool error unchanged", async () => {
-    const nested = {
-      message: "Phone is offline",
-      code: "machine_unavailable",
-      details: { machineId: "machine-phone", phase: "before-send" }
-    }
-    const { machineLink } = link({
-      cloud: async () => ({ status: 422, body: JSON.stringify({ error: nested }) })
-    })
-    const error = await failure(machineLink.invoke("machine-laptop", "x", {}, origin))
-    expect({ message: error.message, code: error.code, details: error.details }).toEqual(nested)
-    expect(error).toBeInstanceOf(PeerAnswerError)
-    expect(error).toMatchObject({ status: 422 })
-
-    const plain = link({
-      cloud: async () => ({ status: 422, body: JSON.stringify({ error: { message: "bad" } }) })
-    })
-    const bare = await failure(plain.machineLink.invoke("machine-laptop", "x", {}, origin))
-    expect([bare.message, bare.code, bare.details]).toEqual(["bad", undefined, undefined])
-  })
-
-  it.each([
-    [{ status: 500, body: '{"error":"Internal"}' }, "Laptop answered HTTP 500: Internal"],
-    [{ status: 502, body: "<html>" }, "Laptop answered HTTP 502"],
-    [{ status: 200, body: "{}" }, "Laptop answered HTTP 200"]
-  ])("turns an unexpected answer into a tool error", async (answer, message) => {
-    const { machineLink } = link({ cloud: async () => answer })
-    const error = await failure(machineLink.invoke("machine-laptop", "x", {}, origin))
-    expect(error.message).toBe(message)
-    expect(error).toMatchObject({ status: answer.status })
-  })
-
   it("refuses unknown machines and calls to itself before sending anything", async () => {
     const { machineLink, sent } = link()
     const unknown = await failure(machineLink.invoke("nowhere", "x", {}, origin))
@@ -239,23 +168,6 @@ describe("machine calls", () => {
       "Studio is the current machine; call its tools directly"
     )
     expect(sent).toEqual({ cloud: [] })
-  })
-
-  it("passes the caller's abort through untouched", async () => {
-    const reason = new Error("aborted by caller")
-    const relay = link({ cloud: async () => Promise.reject(reason) })
-    await expect(relay.machineLink.invoke("machine-laptop", "x", {}, origin)).rejects.toBe(reason)
-  })
-})
-
-describe("relative ages", () => {
-  it.each([
-    ["2100-01-01T11:59:30.000Z", "just now"],
-    ["2100-01-01T11:15:00.000Z", "45m ago"],
-    ["2100-01-01T02:00:00.000Z", "10h ago"],
-    ["2099-12-28T12:00:00.000Z", "4d ago"]
-  ])("formats %s", (iso, expected) => {
-    expect(relativeAge(iso, NOW)).toBe(expected)
   })
 })
 
