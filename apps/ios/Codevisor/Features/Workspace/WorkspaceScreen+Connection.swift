@@ -278,7 +278,6 @@ extension WorkspaceScreen {
   }
 
   private func connect(_ controller: SessionController, chatId: UUID) async {
-    controller.replaceUnreachableClient(with: environment.machines.client(for: controller.project.serverId))
     if controller.serverSession?.agentSessionId?.isEmpty != false {
       await controller.prepare()
       controller.applyComposerDefaults()

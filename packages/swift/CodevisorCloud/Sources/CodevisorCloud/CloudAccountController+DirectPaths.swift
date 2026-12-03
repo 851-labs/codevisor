@@ -22,8 +22,7 @@ extension CloudAccountController {
   }
 
   public func relayServerConfig(forDeviceId deviceId: String) -> CodevisorServerConfig? {
-    guard hubConnection() != nil else { return nil }
-    return tunnelServerConfig(deviceId: deviceId, baseURL: CodevisorMachine.cloudPlaceholderBaseURL)
+    tunnelServerConfig(deviceId: deviceId, baseURL: CodevisorMachine.cloudPlaceholderBaseURL)
   }
 
   func tunnelServerConfig(deviceId: String, baseURL: URL) -> CodevisorServerConfig {
