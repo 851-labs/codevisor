@@ -17,6 +17,7 @@
     { "path": "../adapter-opencode" },
     { "path": "../adapter-pi" },
     { "path": "../agent-runtime" },
-    { "path": "../api" }
+    { "path": "../api" },
+    { "path": "../terminal" }
   ]
 }

@@ -16,10 +16,15 @@ const replacedByUpdate = (): AgentRuntimeError =>
       "Codevisor was updated while this server was running. Agents start again once it restarts."
   })
 
-export const forkRunner = (log: (line: string) => void): RunnerTransport => {
+export interface ForkRunnerOptions {
+  readonly dataDir: string
+  readonly log: (line: string) => void
+}
+
+export const forkRunner = ({ dataDir, log }: ForkRunnerOptions): RunnerTransport => {
   if (!bootedRunner.unchanged()) throw replacedByUpdate()
 
-  const child = fork(runnerEntry, [], {
+  const child = fork(runnerEntry, ["--data-dir", dataDir], {
     stdio: ["ignore", "inherit", "inherit", "ipc"],
     serialization: "json",
     execArgv: process.execArgv.filter((argument) => !argument.startsWith("--inspect"))

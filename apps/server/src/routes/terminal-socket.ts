@@ -154,6 +154,7 @@ export const attachTerminalSocket = async (
 ): Promise<void> => {
   let disconnect: (() => void) | undefined
   let deferredResync: number | undefined
+  const lost = (): void => webSocket.terminate()
   const subscribed = (unsubscribe: () => void): void => {
     disconnect = unsubscribe
     if (deferredResync === undefined) return
@@ -170,7 +171,7 @@ export const attachTerminalSocket = async (
     }
     disconnect()
     disconnect = undefined
-    run(terminal.connectTerminal(terminalId, fromSeq, sink)).then(
+    run(terminal.connectTerminal(terminalId, fromSeq, sink, lost)).then(
       subscribed,
       /* v8 ignore next */
       () => webSocket.close()
@@ -189,7 +190,7 @@ export const attachTerminalSocket = async (
   })
   if (options.protocol >= 2) webSocket.send(JSON.stringify({ type: "ready", seq: 0, protocol: 2 }))
   try {
-    subscribed(await run(terminal.connectTerminal(terminalId, options.lastOutputSeq, sink)))
+    subscribed(await run(terminal.connectTerminal(terminalId, options.lastOutputSeq, sink, lost)))
   } catch (cause) {
     sendError(webSocket, cause)
     webSocket.close()

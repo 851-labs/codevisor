@@ -11,7 +11,12 @@ import {
   resolveUserId,
   withDefaultLocale
 } from "./shell.js"
-import type { TerminalManagerConfig, TerminalSpawner, TerminalSpawnRequest } from "./types.js"
+import {
+  TerminalError,
+  type TerminalManagerConfig,
+  type TerminalSpawner,
+  type TerminalSpawnRequest
+} from "./types.js"
 
 interface LaunchDefaults {
   readonly env: NodeJS.ProcessEnv
@@ -90,9 +95,21 @@ export const spawnerWithLaunchEnvironment = (
 
   return {
     spawn: (request, handlers) =>
-      Effect.suspend(() =>
-        spawner.spawn({ ...request, env: launchEnvironment(request.env) }, handlers)
-      )
+      Effect.suspend(() => {
+        const env = launchEnvironment(request.env)
+        const launched = (resolved: NodeJS.ProcessEnv) =>
+          spawner.spawn({ ...request, env: resolved }, handlers)
+        if (!(env instanceof Promise)) return launched(env)
+
+        return Effect.tryPromise({
+          try: () => env,
+          catch: (cause) =>
+            new TerminalError({
+              operation: "spawn",
+              message: cause instanceof Error ? cause.message : String(cause)
+            })
+        }).pipe(Effect.flatMap(launched))
+      })
   }
 }
 

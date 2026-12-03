@@ -108,12 +108,8 @@ export const fakeTerminalManager = (
   closeTerminalForSession: unstubbedEffect("closeTerminalForSession"),
   closeTerminalsForSessionPrefix: unstubbedEffect("closeTerminalsForSessionPrefix"),
   registerExternalTerminal: unstubbed("registerExternalTerminal"),
-  snapshotTerminals: unstubbed("snapshotTerminals"),
-  restoreTerminals: unstubbed("restoreTerminals"),
   readScreen: unstubbedEffect("readScreen"),
-  outputRevision: unstubbed("outputRevision"),
   subscribeTitles: unstubbed("subscribeTitles"),
-  subscribeResumes: unstubbed("subscribeResumes"),
   releaseClient: unstubbed("releaseClient"),
   ...overrides
 })

@@ -20,7 +20,16 @@ import type {
 } from "@codevisor/api"
 import { Schema } from "effect"
 
-export const RUNNER_METHODS = [
+import {
+  ExternalProcessCall,
+  TERMINAL_CALLBACKS,
+  TERMINAL_METHODS,
+  TerminalMessages,
+  type TerminalMethod,
+  type TerminalRequests
+} from "./terminal-protocol.js"
+
+export const AGENT_METHODS = [
   "discoverHarnesses",
   "refreshEnvironment",
   "refreshHarnessVersions",
@@ -51,9 +60,16 @@ export const RUNNER_METHODS = [
   "logoutHarness"
 ] as const
 
-export const RUNNER_PROTOCOL = 1
+export const RUNNER_METHODS = [...AGENT_METHODS, ...TERMINAL_METHODS] as const
 
-export const RUNNER_CALLBACKS = ["beforeTurn", "oauthToken", "launchEnvironment"] as const
+export const RUNNER_PROTOCOL = 2
+
+export const RUNNER_CALLBACKS = [
+  "beforeTurn",
+  "oauthToken",
+  "launchEnvironment",
+  ...TERMINAL_CALLBACKS
+] as const
 
 export interface RunnerTransport {
   readonly send: (message: object) => void
@@ -107,7 +123,7 @@ interface SessionStart extends AccountRequest {
   readonly sessionOptions?: WireSessionOptions
 }
 
-export interface RunnerRequests extends Record<RunnerMethod, Request<unknown, unknown>> {
+export interface AgentRequests extends Record<AgentMethod, Request<unknown, unknown>> {
   readonly discoverHarnesses: Request<object, ReadonlyArray<Harness>>
   readonly refreshEnvironment: Request<object, void>
   readonly refreshHarnessVersions: Request<{ readonly harnessIds: ReadonlyArray<string> }, void>
@@ -171,7 +187,9 @@ export interface RunnerRequests extends Record<RunnerMethod, Request<unknown, un
   readonly logoutHarness: Request<AccountRequest, void>
 }
 
-export type RunnerMethod = (typeof RUNNER_METHODS)[number]
+export type AgentMethod = (typeof AGENT_METHODS)[number]
+export type RunnerMethod = AgentMethod | TerminalMethod
+export type RunnerRequests = AgentRequests & TerminalRequests
 export type ParamsOf<M extends RunnerMethod> = RunnerRequests[M]["params"]
 export type ResultOf<M extends RunnerMethod> = RunnerRequests[M]["result"]
 
@@ -182,6 +200,9 @@ export interface RunnerCallbacks extends Record<RunnerCallback, Request<unknown,
     OAuthToken
   >
   readonly launchEnvironment: Request<{ readonly env: NodeJS.ProcessEnv }, NodeJS.ProcessEnv>
+  readonly terminalEnvironment: Request<{ readonly env: NodeJS.ProcessEnv }, NodeJS.ProcessEnv>
+  readonly desktopResumed: Request<object, void>
+  readonly externalProcess: Request<ExternalProcessCall, void>
 }
 
 export type RunnerCallback = (typeof RUNNER_CALLBACKS)[number]
@@ -201,7 +222,10 @@ export const CallbackParams = {
     account: Schema.Number,
     rejectedAccessToken: Schema.optionalKey(Schema.String)
   }),
-  launchEnvironment: Schema.Struct({ env: LaunchEnvironment })
+  launchEnvironment: Schema.Struct({ env: LaunchEnvironment }),
+  terminalEnvironment: Schema.Struct({ env: LaunchEnvironment }),
+  desktopResumed: Schema.Struct({}),
+  externalProcess: ExternalProcessCall
 }
 
 const RunnerMethodName = Schema.Literals(RUNNER_METHODS)
@@ -268,13 +292,14 @@ export const RunnerMessage = Schema.Union([
     origin: Schema.String,
     message: Schema.String,
     stack: Schema.optionalKey(Schema.String)
-  })
+  }),
+  ...TerminalMessages
 ])
 export type RunnerMessage = typeof RunnerMessage.Type
 
 export type RunnerFault = Omit<Extract<RunnerMessage, { type: "fault" }>, "type">
 
-interface Request<Params, Result> {
+export interface Request<Params, Result> {
   readonly params: Params
   readonly result: Result
 }

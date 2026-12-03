@@ -8,11 +8,15 @@ import {
   type RunnerMessage
 } from "./protocol.js"
 import type { RunnerRefs } from "./runner-refs.js"
+import type { ExternalProcessCall } from "./terminal-protocol.js"
+
+type EnvironmentHook = (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
 
 export interface CallbackOptions {
-  readonly launchEnvironment: (
-    env: NodeJS.ProcessEnv
-  ) => NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
+  readonly launchEnvironment: EnvironmentHook
+  readonly terminalEnvironment: EnvironmentHook
+  readonly desktopResumed: () => Promise<void>
+  readonly externalProcess: (call: ExternalProcessCall) => Promise<void>
 }
 
 type Reply = Extract<ClientMessage, { type: "reply" }>
@@ -58,7 +62,13 @@ const callbackHandlers: { readonly [C in RunnerCallback]: CallbackHandler } = {
     return oauth.token(rejectedAccessToken)
   },
   launchEnvironment: async (_refs, options, params) =>
-    options.launchEnvironment(decodeLaunchEnvironment(params).env)
+    options.launchEnvironment(decodeLaunchEnvironment(params).env),
+  terminalEnvironment: async (_refs, options, params) =>
+    options.terminalEnvironment(decodeLaunchEnvironment(params).env),
+  desktopResumed: async (_refs, options) => {
+    await options.desktopResumed()
+  },
+  externalProcess: (_refs, options, params) => options.externalProcess(decodeExternalCall(params))
 }
 
 const heldAccount = (refs: RunnerRefs, ref: number): HarnessAccountContext => {
@@ -71,3 +81,4 @@ const heldAccount = (refs: RunnerRefs, ref: number): HarnessAccountContext => {
 const decodeBeforeTurn = Schema.decodeUnknownSync(CallbackParams.beforeTurn)
 const decodeOAuthToken = Schema.decodeUnknownSync(CallbackParams.oauthToken)
 const decodeLaunchEnvironment = Schema.decodeUnknownSync(CallbackParams.launchEnvironment)
+const decodeExternalCall = Schema.decodeUnknownSync(CallbackParams.externalProcess)

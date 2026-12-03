@@ -176,29 +176,22 @@ describe("terminal persistence", () => {
     expect(statSync(snapshotPath).mode & 0o777).toBe(0o600)
   })
 
-  it("flushes through the exit hook and exits with conventional signal codes", () => {
+  it("saves one last time when it finishes, and never again after", () => {
     const dataDir = makeDataDir()
     const manager = makeTerminalManager()
     const handle = manager.registerExternalTerminal({ sessionId: "agent:bg:exit" }, noopProcess)
     handle.output("late output")
+    const persistence = makeTerminalPersistence({ dataDir, terminal: manager })
+    const snapshotPath = join(dataDir, "terminal-buffers.json")
 
-    const handlers = new Map<string, () => void>()
-    const exits: Array<number> = []
-    makeTerminalPersistence({
-      dataDir,
-      terminal: manager,
-      processHandle: {
-        on: (event, handler) => handlers.set(event, handler),
-        exit: (code) => exits.push(code)
-      }
-    }).installExitHooks()
+    persistence.finish()
+    expect(existsSync(snapshotPath)).toBe(true)
+    rmSync(snapshotPath)
+    handle.output("after the last save")
+    persistence.flush()
+    persistence.finish()
 
-    handlers.get("SIGTERM")?.()
-    handlers.get("SIGINT")?.()
-    expect(exits).toEqual([143, 130])
-    expect(existsSync(join(dataDir, "terminal-buffers.json"))).toBe(false)
-    handlers.get("exit")?.()
-    expect(existsSync(join(dataDir, "terminal-buffers.json"))).toBe(true)
+    expect(existsSync(snapshotPath)).toBe(false)
   })
 
   it("flushes periodically, but only after new output", () => {

@@ -3,24 +3,45 @@ import {
   harnessCatalog,
   type AgentRuntimeService
 } from "@codevisor/agent-runtime"
+import type { TerminalManagerService } from "@codevisor/terminal"
 import { Effect } from "effect"
 
-import type { RunnerTransport } from "./protocol.js"
-import { openRunnerLink, type RunnerLink, type RunnerLinkOptions } from "./runner-link.js"
+import { makeRunnerLinks, type RunnerLinks, type RunnerLinksOptions } from "./runner-links.js"
 import { runnerSessionMethods, type RunnerCall } from "./runner-session-methods.js"
+import { makeRunnerTerminals } from "./runner-terminals.js"
 
-export interface RunnerRuntimeOptions extends RunnerLinkOptions {
-  readonly connect: () => RunnerTransport
+export interface RunnerOptions extends Omit<
+  RunnerLinksOptions,
+  "onTerminalFrames" | "onTerminalTitle" | "externalProcess" | "onLinkClosed"
+> {
   readonly refreshLocalEnvironment: () => Promise<unknown>
-  readonly log: (line: string) => void
 }
 
-export interface RunnerRuntime extends AgentRuntimeService {
+export interface Runner {
+  readonly agents: AgentRuntimeService
+  readonly terminals: TerminalManagerService
+  readonly started: Promise<void>
+  readonly saveTerminals: () => Promise<void>
   readonly close: () => void
 }
 
-export const makeRunnerRuntime = (options: RunnerRuntimeOptions): RunnerRuntime => {
-  const links = makeLinks(options)
+export const connectRunner = (options: RunnerOptions): Runner => {
+  const terminals = makeRunnerTerminals(() => links)
+  const links = makeRunnerLinks({
+    ...options,
+    ...terminals.linkOptions,
+    onLinkClosed: terminals.linkClosed
+  })
+  return {
+    agents: runnerAgents(links, options),
+    terminals: terminals.service,
+    started: started(links),
+    saveTerminals: terminals.save,
+    close: links.close
+  }
+}
+
+const runnerAgents = (links: RunnerLinks, options: RunnerOptions): AgentRuntimeService => {
   const call: RunnerCall = (method, params) =>
     Effect.tryPromise({
       try: (signal) => links.current().request(method, params, signal),
@@ -37,44 +58,18 @@ export const makeRunnerRuntime = (options: RunnerRuntimeOptions): RunnerRuntime 
     refreshHarnessVersions: (harnessIds) => call("refreshHarnessVersions", () => ({ harnessIds })),
     loadedAgentSessionIds: () => links.loaded().map((session) => session.sessionId),
     loadedAgentSessions: links.loaded,
-    ...runnerSessionMethods(call),
-    close: links.close
+    ...runnerSessionMethods(call)
   }
 }
 
-interface Links {
-  readonly current: () => RunnerLink
-  readonly loaded: () => ReturnType<RunnerLink["loaded"]>
-  readonly close: () => void
+const started = async (links: RunnerLinks): Promise<void> => {
+  const link = links.existing()
+  if (link === undefined) return
+
+  await Promise.race([link.ready, link.closed]).catch(() => undefined)
 }
 
-const makeLinks = (options: RunnerRuntimeOptions): Links => {
-  let link: RunnerLink | undefined
-
-  const open = (): RunnerLink => {
-    const opened = openRunnerLink(options.connect(), options)
-    link = opened
-    void opened.closed.then(() => {
-      if (link !== opened) return
-
-      link = undefined
-      options.log("The runner stopped; the next agent request starts a new one")
-    })
-    return opened
-  }
-
-  return {
-    current: () => (link?.isOpen() === true ? link : open()),
-    loaded: () => link?.loaded() ?? [],
-    close: () => {
-      const closing = link
-      link = undefined
-      closing?.close()
-    }
-  }
-}
-
-const refreshLocal = (options: RunnerRuntimeOptions): Effect.Effect<unknown, AgentRuntimeError> =>
+const refreshLocal = (options: RunnerOptions): Effect.Effect<unknown, AgentRuntimeError> =>
   Effect.tryPromise({
     try: options.refreshLocalEnvironment,
     catch: (cause) => asRuntimeError("refreshEnvironment", cause)

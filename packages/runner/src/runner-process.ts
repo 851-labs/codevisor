@@ -7,21 +7,57 @@ import {
   resolveShellEnv,
   type AgentRuntimeService
 } from "@codevisor/agent-runtime"
+import { makeTerminalManager } from "@codevisor/terminal"
 import { Effect } from "effect"
 
 import type { RunnerTransport } from "./protocol.js"
 import { agentProviderFactories } from "./providers.js"
 import { reportFaults } from "./runner-faults.js"
-import { serveRunner, type RunnerHost } from "./runner-host.js"
+import { serveRunner, type RunnerHost, type RunnerServices } from "./runner-host.js"
+import { makeTerminalPersistence } from "./terminal-persistence.js"
 
-export const runRunnerProcess = async (transport: RunnerTransport): Promise<void> => {
-  const served = serveRunner(transport, machineRuntime)
+export const runRunnerProcess = async (
+  transport: RunnerTransport,
+  dataDir: string
+): Promise<void> => {
+  const served = serveRunner(transport, (host) => machineServices(host, dataDir))
   reportFaults(served, (code) => process.exit(code))
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.on(signal, () => {
+      served.services.saveTerminals()
+      served.close()
+    })
+  }
   await served.closed
-  await closeLoadedSessions(served.runtime)
+  served.services.saveTerminals()
+  served.services.terminals.hangUp()
+  await closeLoadedSessions(served.services.runtime)
 }
 
 const sessionCloseLimitMs = 5_000
+
+const machineServices = (host: RunnerHost, dataDir: string): RunnerServices => {
+  const desktopResumed = host.desktopResumed()
+  desktopResumed.catch(() => undefined)
+  const terminals = makeTerminalManager({
+    launchEnvironment: host.terminalEnvironment,
+    restoreAfter: desktopResumed
+  })
+  const persistence = makeTerminalPersistence({
+    dataDir,
+    terminal: terminals,
+    log: (line) => console.log(`[runner] ${line}`),
+    onRestoreProgress: host.restoringTerminals
+  })
+  persistence.restore()
+  persistence.startPeriodicFlush()
+  persistence.flushOnResumeChange()
+  return {
+    runtime: machineRuntime(host),
+    terminals,
+    saveTerminals: persistence.finish
+  }
+}
 
 const machineRuntime = (host: RunnerHost): AgentRuntimeService => {
   const shellEnv = makeShellEnvCache(() => resolveShellEnv())

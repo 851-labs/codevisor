@@ -11,7 +11,7 @@ import {
   makeTerminalManager,
   TerminalError,
   type SavedResume,
-  type TerminalManagerService,
+  type TerminalManager,
   type TerminalSnapshot,
   type TerminalSpawner
 } from "./index.js"
@@ -46,7 +46,7 @@ const managerWith = (spawner: TerminalSpawner, userId = USER_ID) =>
     userId
   })
 
-const nextResumeChange = (manager: TerminalManagerService): Promise<void> =>
+const nextResumeChange = (manager: TerminalManager): Promise<void> =>
   new Promise((resolve) => {
     const unsubscribe = manager.subscribeResumes(() => {
       unsubscribe()

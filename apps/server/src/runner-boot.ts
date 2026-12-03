@@ -1,22 +1,63 @@
 import {
+  connectRunner,
   forkRunner,
-  makeRunnerRuntime,
+  type Runner,
   type RunnerFault,
-  type RunnerRuntime
+  type RunnerOptions
 } from "@codevisor/runner"
 
 import { reportServerError } from "./infra/diagnostics/server-diagnostics.js"
+import { processShutdown } from "./infra/shutdown-hooks.js"
+import type { StartupReporter } from "./startup-progress.js"
 
-export interface RunnerBootOptions {
+export interface RunnerBoot {
+  readonly dataDir: string
   readonly refreshLocalEnvironment: () => Promise<unknown>
-  readonly launchEnvironment: (env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>
+  readonly desktopResumed: Promise<void>
+  readonly withDesktop: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
+  readonly startup: StartupReporter
 }
 
-export const startRunner = (options: RunnerBootOptions): RunnerRuntime =>
-  makeRunnerRuntime({
-    connect: () => forkRunner(log),
-    refreshLocalEnvironment: options.refreshLocalEnvironment,
-    launchEnvironment: options.launchEnvironment,
+export interface BootedRunner extends Runner {
+  readonly restored: () => Promise<void>
+}
+
+export const bootRunner = (boot: RunnerBoot): BootedRunner => {
+  let restoring = true
+  const runner = startRunner({
+    dataDir: boot.dataDir,
+    refreshLocalEnvironment: boot.refreshLocalEnvironment,
+    launchEnvironment: (env) => boot.desktopResumed.then(() => boot.withDesktop(env)),
+    terminalEnvironment: boot.withDesktop,
+    desktopResumed: () => boot.desktopResumed,
+    onTerminalsRestoring: (completed, total) => {
+      if (!restoring) return
+      boot.startup.work({ id: "terminals", name: "Restoring saved terminals", completed, total })
+    }
+  })
+  processShutdown.add(runner.saveTerminals)
+  return {
+    ...runner,
+    restored: async () => {
+      await runner.started
+      restoring = false
+    }
+  }
+}
+
+export type RunnerBootOptions = Pick<
+  RunnerOptions,
+  | "refreshLocalEnvironment"
+  | "launchEnvironment"
+  | "terminalEnvironment"
+  | "desktopResumed"
+  | "onTerminalsRestoring"
+> & { readonly dataDir: string }
+
+export const startRunner = ({ dataDir, ...options }: RunnerBootOptions): Runner =>
+  connectRunner({
+    ...options,
+    connect: () => forkRunner({ dataDir, log }),
     onFault: reportRunnerFault,
     log
   })

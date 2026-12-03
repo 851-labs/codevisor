@@ -97,6 +97,25 @@ describe("@codevisor/terminal terminal manager shell resolution", () => {
     expect(spawner.requests.map((request) => request.env.DISPLAY)).toEqual([":1", ":4", ":9"])
   })
 
+  it("waits for a launch environment that has to be fetched, and fails the terminal when it can't be", async () => {
+    const spawner = makeSpawner()
+    const manager = makeTerminalManager({
+      env: { SHELL: "/bin/sh" },
+      platform: "linux",
+      spawner,
+      launchEnvironment: (env) =>
+        env.DISPLAY === ":0"
+          ? Promise.reject(new Error("The server disconnected"))
+          : Promise.resolve({ ...env, DISPLAY: ":2" })
+    })
+
+    await run(manager.createTerminal(terminal("fetched")))
+    const failed = run(manager.createTerminal(terminal("unreachable"), { DISPLAY: ":0" }))
+
+    await expect(failed).rejects.toMatchObject({ message: "The server disconnected" })
+    expect(spawner.requests.map((request) => request.env.DISPLAY)).toEqual([":2"])
+  })
+
   it("starts restored terminals once what they wait for is there, with the environment as it is then", async () => {
     const waiting = await restoredWhileWaiting()
     await run(waiting.manager.closeTerminalForSession("closed-while-waiting"))

@@ -10,6 +10,7 @@ import {
   type RunnerCallbacks,
   type RunnerMessage
 } from "./protocol.js"
+import type { ExternalProcessCall } from "./terminal-protocol.js"
 
 export interface Outbox {
   readonly send: (message: RunnerMessage) => void
@@ -27,6 +28,9 @@ export interface Callbacks {
   readonly beforeTurn: (account: number) => Promise<void>
   readonly oauthToken: (account: number, rejectedAccessToken?: string) => Promise<OAuthToken>
   readonly launchEnvironment: (env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>
+  readonly terminalEnvironment: (env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>
+  readonly desktopResumed: () => Promise<void>
+  readonly externalProcess: (call: ExternalProcessCall) => Promise<void>
   readonly reply: (message: Extract<ClientMessage, { type: "reply" }>) => void
   readonly failAll: () => void
 }
@@ -86,6 +90,14 @@ export const makeCallbacks = (outbox: Outbox): Callbacks => {
       ),
     launchEnvironment: async (env) =>
       decodeLaunchEnvironment(await call("launchEnvironment", { env })),
+    terminalEnvironment: async (env) =>
+      decodeLaunchEnvironment(await call("terminalEnvironment", { env })),
+    desktopResumed: async () => {
+      await call("desktopResumed", {})
+    },
+    externalProcess: async (externalCall) => {
+      await call("externalProcess", externalCall)
+    },
     reply: ({ id, result, error }) => {
       if (error === undefined) pending.resolve(id, result)
       else pending.reject(id, new Error(error))

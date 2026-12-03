@@ -8,15 +8,16 @@ import type {
 import { Effect } from "effect"
 
 import type {
+  AgentMethod,
   ParamsOf,
   ResultOf,
-  RunnerMethod,
   WireAccount,
   WireSessionOptions
 } from "./protocol.js"
+import { terminalMethods, type TerminalMethodContext } from "./runner-terminal-methods.js"
 import { promptInputFromWire } from "./wire.js"
 
-export interface MethodContext {
+export interface MethodContext extends TerminalMethodContext {
   readonly runtime: AgentRuntimeService
   readonly account: (wire: WireAccount | undefined) => HarnessAccountContext | undefined
   readonly sink: (sink: number) => RuntimeEventSink
@@ -25,12 +26,12 @@ export interface MethodContext {
   ) => CreateSessionOptions | undefined
 }
 
-type Method<M extends RunnerMethod> = (
+type Method<M extends AgentMethod> = (
   context: MethodContext,
   params: ParamsOf<M>
 ) => Effect.Effect<ResultOf<M>, AgentRuntimeError>
 
-export const runnerMethods: { readonly [M in RunnerMethod]: Method<M> } = {
+const agentMethods: { readonly [M in AgentMethod]: Method<M> } = {
   discoverHarnesses: ({ runtime }) => runtime.discoverHarnesses,
   refreshEnvironment: ({ runtime }) => runtime.refreshEnvironment,
   refreshHarnessVersions: ({ runtime }, { harnessIds }) =>
@@ -94,3 +95,5 @@ export const runnerMethods: { readonly [M in RunnerMethod]: Method<M> } = {
   logoutHarness: (context, { harnessId, account }) =>
     context.runtime.logoutHarness(harnessId, context.account(account))
 }
+
+export const runnerMethods = { ...agentMethods, ...terminalMethods }

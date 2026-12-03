@@ -1,4 +1,5 @@
 import type { AgentRuntimeService } from "@codevisor/agent-runtime"
+import type { TerminalManager } from "@codevisor/terminal"
 import { Option, Schema } from "effect"
 
 import {
@@ -16,27 +17,49 @@ import {
 } from "./runner-callbacks.js"
 import type { MethodContext } from "./runner-methods.js"
 import { makeRequests, type Requests } from "./runner-requests.js"
+import { hostTerminals, type HostedTerminals } from "./runner-terminal-host.js"
 import { accountFromWire, sessionOptionsFromWire } from "./wire.js"
 
 export interface RunnerHost {
   readonly launchEnvironment: (env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>
+  readonly terminalEnvironment: (env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>
+  readonly desktopResumed: () => Promise<void>
+  readonly restoringTerminals: (completed: number, total: number) => void
+}
+
+export interface RunnerServices {
+  readonly runtime: AgentRuntimeService
+  readonly terminals: TerminalManager
+  readonly saveTerminals: () => void
 }
 
 export interface ServedRunner {
-  readonly runtime: AgentRuntimeService
+  readonly services: RunnerServices
   readonly closed: Promise<void>
+  readonly close: () => void
   readonly fault: (fault: RunnerFault) => void
 }
 
 export const serveRunner = (
   transport: RunnerTransport,
-  makeRuntime: (host: RunnerHost) => AgentRuntimeService
+  makeServices: (host: RunnerHost) => RunnerServices
 ): ServedRunner => {
   const outbox = makeOutbox(transport)
   const events = makeUnackedEvents(outbox.send)
   const callbacks = makeCallbacks(outbox)
-  const runtime = makeRuntime({ launchEnvironment: callbacks.launchEnvironment })
-  const requests = makeRequests(runtime, outbox, methodContext(runtime, outbox, events, callbacks))
+  const services = makeServices({
+    launchEnvironment: callbacks.launchEnvironment,
+    terminalEnvironment: callbacks.terminalEnvironment,
+    desktopResumed: callbacks.desktopResumed,
+    restoringTerminals: (completed, total) =>
+      outbox.send({ type: "terminalsRestoring", completed, total })
+  })
+  const terminals = hostTerminals(services.terminals, outbox, callbacks.externalProcess)
+  const requests = makeRequests(
+    services.runtime,
+    outbox,
+    methodContext({ services, outbox, events, callbacks, terminals })
+  )
 
   transport.onMessage((raw) => {
     const message = decodeClientMessage(raw)
@@ -45,6 +68,7 @@ export const serveRunner = (
   const closed = new Promise<void>((resolve) => {
     transport.onClose(() => {
       outbox.close()
+      terminals.close()
       events.releaseAll()
       callbacks.failAll()
       requests.abortAll()
@@ -53,7 +77,12 @@ export const serveRunner = (
   })
   outbox.send({ type: "ready", protocol: RUNNER_PROTOCOL })
 
-  return { runtime, closed, fault: (fault) => outbox.send({ type: "fault", ...fault }) }
+  return {
+    services,
+    closed,
+    close: transport.close,
+    fault: (fault) => outbox.send({ type: "fault", ...fault })
+  }
 }
 
 interface Inbound {
@@ -93,18 +122,31 @@ const makeOutbox = (transport: RunnerTransport): Outbox => {
   }
 }
 
-const methodContext = (
-  runtime: AgentRuntimeService,
-  outbox: Outbox,
-  events: UnackedEvents,
-  callbacks: Callbacks
-): MethodContext => {
+interface ContextParts {
+  readonly services: RunnerServices
+  readonly outbox: Outbox
+  readonly events: UnackedEvents
+  readonly callbacks: Callbacks
+  readonly terminals: HostedTerminals
+}
+
+const methodContext = ({
+  services,
+  outbox,
+  events,
+  callbacks,
+  terminals
+}: ContextParts): MethodContext => {
   const enterStep = (ref: number, step: string) => outbox.send({ type: "step", ref, step })
   return {
-    runtime,
+    runtime: services.runtime,
     account: (wire) => (wire === undefined ? undefined : accountFromWire(wire, callbacks)),
     sink: events.sinkFor,
     sessionOptions: (wire) =>
-      wire === undefined ? undefined : sessionOptionsFromWire(wire, enterStep)
+      wire === undefined ? undefined : sessionOptionsFromWire(wire, enterStep),
+    terminals: services.terminals,
+    connections: terminals.connections,
+    externals: terminals.externals,
+    saveTerminals: services.saveTerminals
   }
 }
