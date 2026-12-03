@@ -9,7 +9,7 @@ struct BotMascotEditorSheet: View {
   private static let swatchSide: CGFloat = 24
   private static let columns = [GridItem(.adaptive(minimum: 76), spacing: 12)]
 
-  let options: ServerBotMascotOptions
+  let options: BotMascotOptions
   let onSave: (ServerBotMascot) -> Void
 
   @Environment(\.dismiss) private var dismiss
@@ -18,7 +18,7 @@ struct BotMascotEditorSheet: View {
 
   init(
     mascot: ServerBotMascot,
-    options: ServerBotMascotOptions,
+    options: BotMascotOptions,
     onSave: @escaping (ServerBotMascot) -> Void
   ) {
     self.options = options

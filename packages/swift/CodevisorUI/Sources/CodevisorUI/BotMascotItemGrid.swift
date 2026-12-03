@@ -4,7 +4,7 @@ import SwiftUI
 struct BotMascotItemGrid: View {
   private static let spacing: CGFloat = 12
 
-  let items: [ServerBotMascotOptions.Choice]
+  let items: [BotMascotOptions.Choice]
   let part: ServerBotMascotPart
   let columns: [GridItem]
   @Binding var mascot: ServerBotMascot
@@ -14,10 +14,10 @@ struct BotMascotItemGrid: View {
       ForEach(items) { item in
         BotMascotItemTile(
           title: item.title,
-          mascot: mascot.wearing(item, on: part),
+          mascot: item.worn(over: mascot, on: part),
           isSelected: mascot[keyPath: part.item] == item.id
         ) {
-          mascot = mascot.wearing(item, on: part)
+          mascot = item.worn(over: mascot, on: part)
         }
       }
     }

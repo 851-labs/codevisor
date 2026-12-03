@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { botMascotChoices } from "../apps/server/src/routes/bot-mascot-choices.ts"
 import { mascotRiveValues } from "../apps/server/src/routes/bot-mascot-rive.ts"
 import { FIGURE_VIEW_BOX, portraitViewBox } from "../packages/bot-mascot/src/index.ts"
 
@@ -13,6 +14,10 @@ const bundled = join(root, "packages/swift/CodevisorUI/Sources/CodevisorUI/Resou
 const fixture = join(
   root,
   "packages/swift/CodevisorUI/Tests/CodevisorUITests/Fixtures/bot-mascot-rive-values.json"
+)
+const bundledOptions = join(
+  root,
+  "packages/swift/CodevisorCore/Sources/CodevisorCore/Bots/Generated/BundledBotMascotOptions.swift"
 )
 const looks = [
   { color: "ruby", hat: "none", hatColor: "auto", eyewear: "none", eyewearColor: "auto" },
@@ -31,7 +36,8 @@ const art = () => {
     "mascot.riv": rive,
     "rive-colors.json": colors,
     version: Buffer.from(`${version}\n`),
-    [fixture]: Buffer.from(`${JSON.stringify(appFixture(), null, 2)}\n`)
+    [fixture]: Buffer.from(`${JSON.stringify(appFixture(), null, 2)}\n`),
+    [bundledOptions]: Buffer.from(swiftOptions(botMascotChoices()))
   }
 }
 
@@ -43,6 +49,44 @@ const appFixture = () => ({
     portraitWithHat: viewBox(portraitViewBox("beanie"))
   }
 })
+
+const swiftOptions = (options) =>
+  [
+    "extension BotMascotOptions {",
+    "  public static let bundled = BotMascotOptions(",
+    `    colors: ${swiftList(options.colors.map(swiftColor))},`,
+    `    hats: ${swiftList(options.hats.map(swiftItem))},`,
+    `    eyewear: ${swiftList(options.eyewear.map(swiftItem))},`,
+    `    colorRotation: ${swiftList(options.colorRotation.map(swiftString))},`,
+    `    defaultColor: ${swiftString(options.defaultColor)}`,
+    "  )",
+    "}",
+    ""
+  ].join("\n")
+
+const swiftColor = (color) =>
+  `ColorChoice(id: ${swiftString(color.id)}, title: ${swiftString(color.title)}, ` +
+  `gradient: [${color.gradient.map(swiftString).join(", ")}], accent: ${swiftString(color.accent)})`
+
+const swiftItem = (item) => {
+  const name = `id: ${swiftString(item.id)}, title: ${swiftString(item.title)}`
+  if (item.swatches === undefined) return `Choice(${name})`
+  const swatches = item.swatches.map((swatch) => `          ${swiftSwatch(swatch)},`)
+  return [
+    `Choice(`,
+    `        ${name}, hasAuto: ${item.hasAuto},`,
+    "        swatches: [",
+    ...swatches,
+    "        ])"
+  ].join("\n")
+}
+
+const swiftSwatch = (swatch) =>
+  `Swatch(id: ${swiftString(swatch.id)}, title: ${swiftString(swatch.title)}, hex: ${swiftString(swatch.hex)})`
+
+const swiftList = (lines) => `[\n${lines.map((line) => `      ${line},`).join("\n")}\n    ]`
+
+const swiftString = (value) => JSON.stringify(value)
 
 const viewBox = (box) => box.split(" ").map(Number)
 

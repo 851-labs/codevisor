@@ -58,15 +58,14 @@ struct BotMascotRiveValuesTests {
     #expect(Self.rect(framing["portraitWithHat"]) == BotMascotFraming.portraitWithHatBox)
   }
 
-  @Test("A look from a newer server draws its parts this app knows and leaves out the rest")
-  func unknownPartsFromNewerServer() async throws {
+  @Test("A look from a newer version draws its parts this app knows and the fallback for the rest")
+  func unknownPartsFromNewerVersion() async throws {
     let colors = try await BotMascotArtwork.shared.colorTable()
     let newer = ServerBotMascot(
       color: "ultraviolet", hat: "jetpack", hatColor: "red", eyewear: "goggles", eyewearColor: "holographic")
+    let fallback = ServerBotMascot(color: "sunny", hat: "none", eyewear: "goggles")
 
-    #expect(
-      colors.drawable(newer)
-        == ServerBotMascot(color: "sunny", hat: "none", hatColor: "auto", eyewear: "goggles", eyewearColor: "auto"))
+    #expect(BotMascotRiveValues(newer, colors: colors) == BotMascotRiveValues(fallback, colors: colors))
   }
 
   private static func fixture() throws -> Fixture {

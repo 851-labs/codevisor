@@ -137,11 +137,18 @@ that isn't bound to a file in a Rive account.
 
 The Mac and iOS apps draw every mascot themselves from a copy of `mascot.riv` and `src/data/rive-colors.json`
 bundled in `CodevisorUI` (`Resources/BotMascotArt`); a bot carries only its look (color, hat, eyewear and
-their colors). After changing either file, run `bun run mascots:export-art` to refresh the copy, its
-`version` (which invalidates the apps' cached stills) and the apps' parity fixture;
-`scripts/export-bot-mascot-art.test.mjs` fails while they differ. An app draws a part it doesn't know, such
-as a hat added after it shipped, as absent until it updates. The server's `/v1/bot-mascots/rive`,
-`/rive-values` and `/image` routes remain for app versions released before this.
+their colors). The mascot editor's options (colors, hats, eyewear, their swatches and the color rotation for
+new bots) ship with the apps too, generated into `CodevisorCore` (`Bots/Generated/BundledBotMascotOptions.swift`).
+After changing the art, the color table or an option list, run `bun run mascots:export-art` to refresh the
+copy, its `version` (which invalidates the apps' cached stills), the options and the apps' parity fixture;
+`scripts/export-bot-mascot-art.test.mjs` fails while they differ.
+
+A look can name a part an app doesn't know, such as a hat a newer app saved. Every app draws it as the
+fallback: no hat or eyewear for an unknown item, Auto for an unknown item color and the default body color
+for an unknown color. The editor opens on that fallback, and saving from it saves the fallback; a look that
+is never edited keeps what was stored and draws in full once the app updates. The server stores any look an
+app sends, and its `/v1/bot-mascots` options and `/rive`, `/rive-values` and `/image` routes remain for app
+versions released before this, drawing the same fallback.
 
 ```bash
 mkdir -p /tmp/rive-cli-1.8.0

@@ -55,23 +55,23 @@ describe("bot mascot routes", () => {
     )
   })
 
-  it.each([
-    ["an item the package doesn't draw", { color: "mint", hat: "fez", eyewear: "none" }],
-    [
-      "a color the hat doesn't offer",
-      { color: "mint", hat: "crown", hatColor: "red", eyewear: "none" }
-    ],
-    ["a color for no eyewear", { color: "mint", hat: "none", eyewear: "none", eyewearColor: "red" }]
-  ])("refuses a mascot with %s", async (_case, mascot) => {
+  it("stores a look with items and colors it doesn't know, for newer apps", async () => {
     const running = await setUp()
     await running.addProject("api-project", "api")
+    const newer = {
+      color: "grapefruit",
+      hat: "fez",
+      hatColor: "plaid",
+      eyewear: "visor",
+      eyewearColor: "auto"
+    }
     const bot = decodeBot((await createBot(running, { projectIds: ["api-project"] })).body)
 
-    expect((await patchBot(running, bot.id, { mascot })).status).toBe(422)
-    expect((await createBot(running, { projectIds: ["api-project"], mascot })).status).toBe(422)
-    expect(
-      decodeBot((await jsonRequest(running.server, `/v1/bots/${bot.id}`)).body).mascot
-    ).toEqual(bot.mascot)
+    const created = await createBot(running, { projectIds: ["api-project"], mascot: newer })
+    const edited = await patchBot(running, bot.id, { mascot: newer })
+
+    expect(decodeBot(created.body).mascot).toEqual(newer)
+    expect(decodeBot(edited.body).mascot).toEqual(newer)
   })
 
   it("draws a mascot as a square PNG", async () => {
@@ -80,7 +80,7 @@ describe("bot mascot routes", () => {
     const image = await fetch(
       `${running.server.url}/v1/bot-mascots/image?color=mint&hat=beanie&eyewear=specs`
     )
-    const missing = await fetch(`${running.server.url}/v1/bot-mascots/image?color=mint&hat=fez`)
+    const unknown = await fetch(`${running.server.url}/v1/bot-mascots/image?color=mint&hat=fez`)
 
     expect(image.headers.get("content-type")).toBe("image/png")
     expect(await sharp(Buffer.from(await image.arrayBuffer())).metadata()).toMatchObject({
@@ -88,7 +88,7 @@ describe("bot mascot routes", () => {
       width: 384,
       height: 384
     })
-    expect(missing.status).toBe(400)
+    expect(unknown.headers.get("content-type")).toBe("image/png")
   })
 
   it("draws a mascot's idle loop as an animated WebP and refuses an unknown loop", async () => {
@@ -123,9 +123,6 @@ describe("bot mascot routes", () => {
       running.server,
       `/v1/bot-mascots/rive-values?${query}&hatColor=teal`
     )
-    const missing = await fetch(
-      `${running.server.url}/v1/bot-mascots/rive-values?color=mint&hat=fez`
-    )
 
     expect(file.headers.get("content-type")).toBe("application/octet-stream")
     expect(file.headers.get("cache-control")).toBe("private, no-cache")
@@ -143,7 +140,6 @@ describe("bot mascot routes", () => {
     })
     expect(teal.body).toMatchObject({ hat: "wizard" })
     expect(teal.body).not.toEqual(values.body)
-    expect(missing.status).toBe(400)
   })
 
   it("draws a color it doesn't know as the default color", async () => {
@@ -156,5 +152,15 @@ describe("bot mascot routes", () => {
     expect(await valuesFor("plaid")).toEqual(await valuesFor("sunny"))
     expect(uncolored.body).toEqual(await valuesFor("sunny"))
     expect(await valuesFor("grape")).not.toEqual(await valuesFor("sunny"))
+  })
+
+  it("draws an item or item color it doesn't know as the fallback", async () => {
+    const running = await setUp()
+    const valuesFor = async (query: string) =>
+      (await jsonRequest(running.server, `/v1/bot-mascots/rive-values?color=mint&${query}`)).body
+
+    expect(await valuesFor("hat=fez&eyewear=visor")).toEqual(await valuesFor("hat=none"))
+    expect(await valuesFor("hat=beanie&hatColor=plaid")).toEqual(await valuesFor("hat=beanie"))
+    expect(await valuesFor("hat=crown&hatColor=red")).toEqual(await valuesFor("hat=crown"))
   })
 })

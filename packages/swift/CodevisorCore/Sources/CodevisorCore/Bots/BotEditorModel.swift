@@ -6,11 +6,11 @@ import Observation
 public final class BotEditorModel {
   public let target: BotEditorTarget
   public var name: String
-  public var mascot: ServerBotMascot?
+  public var mascot: ServerBotMascot
   public var movesAgents = true
   public var serverId: String
   public private(set) var models: BotModelSelection?
-  public private(set) var mascotOptions: ServerBotMascotOptions?
+  public let mascotOptions = BotMascotOptions.bundled
   public private(set) var isSaving = false
   public private(set) var didSave = false
   public private(set) var createdBot: Bot?
@@ -20,26 +20,34 @@ public final class BotEditorModel {
   private var addingProjectIds: [UUID] = []
   @ObservationIgnored private let environment: AppEnvironment
   @ObservationIgnored private let botId = UUID()
-  @ObservationIgnored private let retryPolicy: RetryPolicy
 
-  public init(target: BotEditorTarget, environment: AppEnvironment, retryPolicy: RetryPolicy = .standard) {
+  public init(target: BotEditorTarget, environment: AppEnvironment) {
     self.target = target
     self.environment = environment
-    self.retryPolicy = retryPolicy
     projectSetup = BotProjectSetup(environment: environment)
     switch target {
     case .create:
       name = ""
       serverId = environment.defaultComposerServerId
+      mascot = Self.newMascot(on: environment.defaultComposerServerId, environment: environment)
     case let .edit(bot):
       name = bot.name
-      mascot = bot.mascot
       serverId = bot.serverId
+      mascot = Self.startingMascot(of: bot, environment: environment)
     case let .fork(bot):
       name = "\(bot.name)\(Self.forkSuffix)"
-      mascot = bot.mascot
       serverId = bot.serverId
+      mascot = Self.startingMascot(of: bot, environment: environment)
     }
+  }
+
+  private static func startingMascot(of bot: Bot, environment: AppEnvironment) -> ServerBotMascot {
+    guard let saved = bot.mascot else { return newMascot(on: bot.serverId, environment: environment) }
+    return BotMascotOptions.bundled.drawable(saved)
+  }
+
+  private static func newMascot(on serverId: String, environment: AppEnvironment) -> ServerBotMascot {
+    BotMascotOptions.bundled.nextMascot(afterBotCount: environment.bots.recordsByServer[serverId]?.count ?? 0)
   }
 
   private static let forkSuffix = " (fork)"
@@ -214,28 +222,6 @@ public final class BotEditorModel {
       configCache: environment.configCache,
       composerDefaults: environment.composerDefaults
     )
-  }
-
-  public func loadMascotOptions() async {
-    mascotOptions = nil
-    let options = await fetchMascotOptions()
-    guard !Task.isCancelled, let options else { return }
-
-    mascotOptions = options
-    mascot = mascot ?? options.nextBotMascot
-  }
-
-  private func fetchMascotOptions() async -> ServerBotMascotOptions? {
-    let retry = MachineRetry(machineId: serverId, machines: environment.machines, policy: retryPolicy)
-    var failures = 0
-    while true {
-      do {
-        return try await retry.client().botMascotOptions()
-      } catch {
-        failures += 1
-        guard await retry.shouldRetry(after: error, failures: failures) else { return nil }
-      }
-    }
   }
 
   @discardableResult

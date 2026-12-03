@@ -31,11 +31,4 @@ public struct ServerBotMascot: Codable, Hashable, Sendable {
     eyewear = try container.decode(String.self, forKey: .eyewear)
     eyewearColor = try container.decodeIfPresent(String.self, forKey: .eyewearColor) ?? Self.autoColor
   }
-
-  public func wearing(_ item: ServerBotMascotOptions.Choice, on part: ServerBotMascotPart) -> ServerBotMascot {
-    var next = self
-    next[keyPath: part.item] = item.id
-    if !item.offers(self[keyPath: part.color]) { next[keyPath: part.color] = Self.autoColor }
-    return next
-  }
 }

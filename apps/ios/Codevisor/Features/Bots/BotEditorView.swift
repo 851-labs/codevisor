@@ -79,7 +79,6 @@ struct BotEditorView: View {
       .disabled(editor.isSaving)
       .interactiveDismissDisabled(editor.isSaving)
       .task(id: editor.modelCatalogKey) { await editor.loadModels() }
-      .task(id: editor.serverId) { await editor.loadMascotOptions() }
       .sheet(isPresented: isShowingProjectSetup) {
         if let setup = editor.projectSetup.setup {
           ProjectSetupScreen(setup: setup)
@@ -95,11 +94,8 @@ struct BotEditorView: View {
     }
   }
 
-  @ViewBuilder
   private var mascotEditor: some View {
-    if let mascot = editor.mascot, let options = editor.mascotOptions {
-      BotMascotEditorScreen(mascot: mascot, options: options) { editor.mascot = $0 }
-    }
+    BotMascotEditorScreen(mascot: editor.mascot, options: editor.mascotOptions) { editor.mascot = $0 }
   }
 
   private func archiveSection(_ bot: Bot) -> some View {
