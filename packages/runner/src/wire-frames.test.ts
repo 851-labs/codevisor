@@ -32,6 +32,19 @@ const framed = (frame: Buffer): Buffer => {
   return Buffer.concat([header, frame])
 }
 
+const sameBytes = (actual: unknown, expected: Uint8Array): boolean =>
+  actual instanceof Uint8Array && Buffer.compare(actual, expected) === 0
+
+const decodedChunk = (encoded: Buffer, stream: number, data: Uint8Array): void => {
+  const decoded = decodeMessage(encoded)
+  expect(decoded).toMatchObject({ type: "streamChunk", stream })
+  expect(Object.keys(decoded ?? {}).toSorted()).toEqual(["data", "stream", "type"])
+  expect(isObject(decoded) && sameBytes(decoded.data, data)).toBe(true)
+}
+
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null
+
 const connected = (): readonly [RunnerTransport, Duplex] => {
   const [near, far] = duplexPair()
   return [framedTransport(near), far]
@@ -44,7 +57,7 @@ describe("messages between the server and the runner", () => {
     const encoded = encodeMessage({ type: "streamChunk", stream: 1, data })
 
     expect(encoded.length).toBeLessThan(data.length + 64)
-    expect(decodeMessage(encoded)).toEqual({ type: "streamChunk", stream: 1, data })
+    decodedChunk(encoded, 1, data)
   })
 
   it("write large bytes in the same standard form as small ones", () => {
@@ -54,14 +67,13 @@ describe("messages between the server and the runner", () => {
       const frame = Buffer.concat(encodeFrame({ type: "streamChunk", stream: 2, data }))
 
       expect(frame.readUInt32BE(0)).toBe(frame.length - 4)
-      expect(frame.subarray(4)).toEqual(
-        new Encoder({ useRecords: false, variableMapSize: true }).encode({
-          type: "streamChunk",
-          stream: 2,
-          data
-        })
-      )
-      expect(decodeMessage(frame.subarray(4))).toEqual({ type: "streamChunk", stream: 2, data })
+      const standard = new Encoder({ useRecords: false, variableMapSize: true }).encode({
+        type: "streamChunk",
+        stream: 2,
+        data
+      })
+      expect(sameBytes(frame.subarray(4), standard)).toBe(true)
+      decodedChunk(frame.subarray(4), 2, data)
     }
   })
 
