@@ -2,11 +2,11 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { makeLocalFiles, makeMirrorStore } from "@codevisor/files"
 import { describe, expect, it, onTestFinished } from "vitest"
 
 import { tempDirs } from "../test-support.js"
 import { makeExecTasks } from "./exec-tasks.js"
-import { makeMirrorStore } from "./mirror-store.js"
 import { makeOrphanSweep } from "./orphan-sweep.js"
 import { makeRemoteExecTasks } from "./remote-exec-tasks.js"
 import { makeWorkspaceMirrors, type MirrorTransport } from "./workspace-mirrors.js"
@@ -48,6 +48,7 @@ const sweepRig = () => {
   })
   const removed: string[] = []
   const workspaceMirrors = makeWorkspaceMirrors({
+    files: makeLocalFiles({ previewCache: tmpdir() }),
     directory: tempDir("codevisor-sync-state-"),
     transport: recordingTransport(removed),
     intervalMs: HOUR_MS,

@@ -1,3 +1,4 @@
+import { createReadStream } from "node:fs"
 import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -147,9 +148,12 @@ const requireOffset = async (path: string, offset: number): Promise<void> => {
 }
 
 const indexPendingPack = async (paths: MirrorLayout): Promise<void> => {
-  const pack = await readFile(paths.pendingPack).catch(() => undefined)
-  if (pack === undefined || pack.length === 0) return
-  await gitWithInput(["--git-dir", paths.gitDir, "index-pack", "--stdin", "--fix-thin"], pack)
+  const size = (await stat(paths.pendingPack).catch(() => undefined))?.size ?? 0
+  if (size === 0) return
+  await gitWithInput(
+    ["--git-dir", paths.gitDir, "index-pack", "--stdin", "--fix-thin"],
+    createReadStream(paths.pendingPack)
+  )
   await rm(paths.pendingPack, { force: true })
 }
 

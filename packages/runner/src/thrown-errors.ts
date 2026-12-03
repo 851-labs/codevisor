@@ -1,3 +1,4 @@
+import { FileError, MediaPreviewBusy } from "@codevisor/files"
 import {
   CloneError,
   EnvFileError,
@@ -20,9 +21,11 @@ type ErrorClass = abstract new (...args: never[]) => Error
 const knownErrors: Readonly<Record<string, ErrorClass>> = {
   CloneError,
   EnvFileError,
+  FileError,
   GitError,
   GitMissingError,
   GitReviewError,
+  MediaPreviewBusy,
   PublishError
 }
 

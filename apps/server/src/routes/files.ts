@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { MAX_UPLOAD_BYTES, type FileMetadata } from "@codevisor/api"
 import type { StoredAttachmentObject } from "@codevisor/db"
+import { mediaPreview } from "@codevisor/files"
 
 import {
   attachmentDiskFile,
@@ -124,11 +125,8 @@ const serveAttachmentPreview = async (
   response: ServerResponse,
   file: DownloadableAttachment
 ): Promise<boolean> => {
-  const preview = await servedMediaPreview(
-    file.path,
-    file.metadata.mimeType,
-    services.attachments.root,
-    file.metadata.sha256
+  const preview = await servedMediaPreview(() =>
+    mediaPreview(file.path, file.metadata.mimeType, services.attachments.root, file.metadata.sha256)
   )
   response.writeHead(200, {
     "Content-Type": "image/png",

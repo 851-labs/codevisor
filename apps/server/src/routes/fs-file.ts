@@ -1,8 +1,8 @@
-import { createReadStream, statSync, type Stats } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { homedir } from "node:os"
-import { basename, extname, isAbsolute, join, resolve as resolvePath } from "node:path"
+import { basename, extname, isAbsolute, resolve as resolvePath } from "node:path"
 import { fileURLToPath } from "node:url"
+
+import type { PathInfo } from "@codevisor/files"
 
 import {
   HttpFailure,
@@ -12,6 +12,7 @@ import {
   type CodevisorServerServices
 } from "../server-context.js"
 import { stringField } from "../unknown-values.js"
+import { expandMachineHome } from "./fs-paths.js"
 import { servedMediaPreview } from "./media-preview-response.js"
 
 const filesystemMimeTypes: Readonly<Record<string, string>> = {
@@ -54,16 +55,17 @@ const filesystemMimeTypes: Readonly<Record<string, string>> = {
 export const filesystemMimeType = (path: string): string =>
   filesystemMimeTypes[extname(path).toLowerCase()] ?? "application/octet-stream"
 
-const expandRequestedFilePath = (url: URL): string => {
+const expandRequestedFilePath = async (
+  services: CodevisorServerServices,
+  url: URL
+): Promise<string> => {
   const requested = url.searchParams.get("path")
   if (requested === null || requested.length === 0) {
     throw new HttpFailure(400, "File path is required", "invalid_path")
   }
+  if (!requested.startsWith("file://")) return expandMachineHome(services.files, requested)
   try {
-    if (requested.startsWith("file://")) return fileURLToPath(requested)
-    if (requested === "~") return homedir()
-    if (requested.startsWith("~/")) return join(homedir(), requested.slice(2))
-    return requested
+    return fileURLToPath(requested)
   } catch {
     throw new HttpFailure(400, `Invalid file URL: ${requested}`, "invalid_path")
   }
@@ -88,13 +90,14 @@ const serveFilesystemPreview = async (
   services: CodevisorServerServices,
   response: ServerResponse,
   resolved: string,
-  info: Stats
+  info: PathInfo
 ): Promise<boolean> => {
-  const preview = await servedMediaPreview(
-    resolved,
-    filesystemMimeType(resolved),
-    services.attachments.root,
-    `${resolved}:${info.size}:${info.mtimeMs}`
+  const preview = await servedMediaPreview(() =>
+    services.files.preview(
+      resolved,
+      filesystemMimeType(resolved),
+      `${resolved}:${info.size}:${info.mtimeMs}`
+    )
   )
   response.writeHead(200, {
     "Content-Type": "image/png",
@@ -108,7 +111,7 @@ const serveFilesystemPreview = async (
 const writeFilesystemFileHeaders = (
   response: ServerResponse,
   resolved: string,
-  info: Stats,
+  info: PathInfo,
   range: ByteRange | undefined,
   contentLength: number
 ): void => {
@@ -123,16 +126,17 @@ const writeFilesystemFileHeaders = (
       ? {}
       : { "Content-Range": `bytes ${range.start}-${range.end}/${info.size}` }),
     "Content-Type": filesystemMimeType(resolved),
-    "Last-Modified": info.mtime.toUTCString()
+    "Last-Modified": new Date(info.mtimeMs).toUTCString()
   })
 }
 
-const streamFilesystemFile = (
+const streamFilesystemFile = async (
+  services: CodevisorServerServices,
   request: IncomingMessage,
   response: ServerResponse,
   resolved: string,
-  info: Stats
-): boolean => {
+  info: PathInfo
+): Promise<boolean> => {
   const range = requestedByteRange(request.headers.range, info.size)
   if (range === "invalid") {
     response.writeHead(416, {
@@ -143,16 +147,66 @@ const streamFilesystemFile = (
     return true
   }
   const contentLength = range === undefined ? info.size : range.end - range.start + 1
-  writeFilesystemFileHeaders(response, resolved, info, range, contentLength)
   if (request.method === "HEAD") {
+    writeFilesystemFileHeaders(response, resolved, info, range, contentLength)
     response.end()
     return true
   }
-  const stream = createReadStream(resolved, range === undefined ? {} : range)
+  const bytes = await services.files.readBytes(resolved, range)
+  writeFilesystemFileHeaders(response, resolved, info, range, contentLength)
   /* v8 ignore next */
-  stream.once("error", (cause) => response.destroy(cause))
-  stream.pipe(response)
+  bytes.once("error", (cause) => response.destroy(cause))
+  response.once("close", () => bytes.destroy())
+  bytes.pipe(response)
   return true
+}
+
+const sessionDirectory = async (services: CodevisorServerServices, url: URL): Promise<string> => {
+  const sessionId = url.searchParams.get("sessionId")
+  if (sessionId === null || sessionId.length === 0) {
+    throw new HttpFailure(400, "sessionId is required for a relative file path", "invalid_path")
+  }
+  const session = await run(services.db.getSessionSummary(sessionId.toLowerCase()))
+  /* v8 ignore next */
+  if (session.cwd === undefined) {
+    throw new HttpFailure(409, `Session has no working directory: ${sessionId}`, "missing_cwd")
+  }
+  return session.cwd
+}
+
+interface ResolvedFile {
+  readonly path: string
+  readonly info: PathInfo
+}
+
+const resolveFile = async (
+  services: CodevisorServerServices,
+  path: string
+): Promise<ResolvedFile> => {
+  const fallbacks = [
+    path.replace(/#L\d+(?:-L?\d+)?$/, ""),
+    path.replace(/:\d+(?::\d+)?$/, "")
+  ].filter((candidate, index, values) => candidate !== path && values.indexOf(candidate) === index)
+  let lastError: unknown
+  for (const candidate of [path, ...fallbacks]) {
+    try {
+      const info = await services.files.pathInfo(candidate)
+      if (info.kind === "file") return { path: candidate, info }
+      lastError = Object.assign(new Error(`Not a file: ${candidate}`), { code: "EISDIR" })
+    } catch (cause) {
+      lastError = cause
+    }
+  }
+  return throwFilesystemFileFailure(path, lastError)
+}
+
+const requestBase = async (
+  services: CodevisorServerServices,
+  url: URL,
+  expanded: string
+): Promise<string> => {
+  if (isAbsolute(expanded)) return "/"
+  return sessionDirectory(services, url)
 }
 
 export const serveFilesystemFile = async (
@@ -161,45 +215,13 @@ export const serveFilesystemFile = async (
   response: ServerResponse,
   url: URL
 ): Promise<boolean> => {
-  let expanded = expandRequestedFilePath(url)
-  if (!isAbsolute(expanded)) {
-    const sessionId = url.searchParams.get("sessionId")
-    if (sessionId === null || sessionId.length === 0) {
-      throw new HttpFailure(400, "sessionId is required for a relative file path", "invalid_path")
-    }
-    const session = await run(services.db.getSessionSummary(sessionId.toLowerCase()))
-    /* v8 ignore next */
-    if (session.cwd === undefined) {
-      throw new HttpFailure(409, `Session has no working directory: ${sessionId}`, "missing_cwd")
-    }
-    expanded = resolvePath(session.cwd, expanded)
-  }
-
-  const path = resolvePath(expanded)
-  const fallbacks = [
-    path.replace(/#L\d+(?:-L?\d+)?$/, ""),
-    path.replace(/:\d+(?::\d+)?$/, "")
-  ].filter((candidate, index, values) => candidate !== path && values.indexOf(candidate) === index)
-  let resolved = path
-  const resolveFileInfo = (): Stats => {
-    let lastError: unknown
-    for (const candidate of [path, ...fallbacks]) {
-      try {
-        const candidateInfo = statSync(candidate)
-        if (candidateInfo.isFile()) {
-          resolved = candidate
-          return candidateInfo
-        }
-        lastError = Object.assign(new Error(`Not a file: ${candidate}`), { code: "EISDIR" })
-      } catch (cause) {
-        lastError = cause
-      }
-    }
-    return throwFilesystemFileFailure(path, lastError)
-  }
-  const info = resolveFileInfo()
+  const expanded = await expandRequestedFilePath(services, url)
+  const { path: resolved, info } = await resolveFile(
+    services,
+    resolvePath(await requestBase(services, url, expanded), expanded)
+  )
 
   if (request.method === "GET" && url.searchParams.get("preview") === "1")
     return serveFilesystemPreview(services, response, resolved, info)
-  return streamFilesystemFile(request, response, resolved, info)
+  return streamFilesystemFile(services, request, response, resolved, info)
 }

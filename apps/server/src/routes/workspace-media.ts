@@ -8,8 +8,8 @@ import type {
   WorkspacePhotoPage
 } from "@codevisor/api"
 import type { WorkspaceMediaCursor, WorkspaceMediaRow } from "@codevisor/db"
+import { videoDurationMs } from "@codevisor/files"
 
-import { videoDurationMs } from "../infra/media-previews.js"
 import {
   attachmentDiskFile,
   HttpFailure,

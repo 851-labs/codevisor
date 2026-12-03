@@ -7,10 +7,12 @@ import { Worker } from "node:worker_threads"
 import ffmpeg from "ffmpeg-static"
 import sharp from "sharp"
 
-import { errorCode } from "../unknown-values.js"
+import { errorCode } from "./file-error.js"
 import { trimMediaPreviewCache } from "./media-preview-cache.js"
 
-export class MediaPreviewBusy extends Error {}
+export class MediaPreviewBusy extends Error {
+  override readonly name = "MediaPreviewBusy"
+}
 
 const inFlight = new Map<string, Promise<Buffer>>()
 const waiters: Array<() => void> = []

@@ -8,6 +8,7 @@ import { dirname, join } from "node:path"
 
 import { EventKind, type EventEnvelope } from "@codevisor/api"
 import { canonicalUuid, makeAttachmentStore, makeDatabase } from "@codevisor/db"
+import { makeLocalFiles } from "@codevisor/files"
 import { makeMcpManager, type McpManagerConfig } from "@codevisor/mcp"
 import type {
   TerminalHandlers,
@@ -143,6 +144,7 @@ export const makeServices = async (
       agents,
       attachments: makeAttachmentStore(dir),
       checkouts: testCheckouts(),
+      files: makeLocalFiles({ previewCache: join(dir, "attachments") }),
       db,
       mcp,
       terminal: makeTerminalManager({ defaultShell: "/bin/sh", env: {}, spawner })

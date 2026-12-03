@@ -1,16 +1,7 @@
-import type { MirrorSourceHead, WorkspaceMirrorState, WorkspaceMirrorStatus } from "@codevisor/api"
+import type { Readable } from "node:stream"
 
-import type { PreparedMirror } from "./mirror-store.js"
-import {
-  changedFileCount,
-  commitSnapshot,
-  ensureSnapshotRepo,
-  hasCommit,
-  packSince,
-  takeSnapshot,
-  type SnapshotRepo
-} from "./workspace-snapshot.js"
-import { shareSourceObjects, sourceCheckout } from "./workspace-source-head.js"
+import type { MirrorSourceHead, WorkspaceMirrorState, WorkspaceMirrorStatus } from "@codevisor/api"
+import type { FileService, PreparedMirror, SnapshotRepo } from "@codevisor/files"
 
 export interface MirrorTransport {
   readonly prepare: (machineId: string, mirrorId: string, name: string) => Promise<PreparedMirror>
@@ -38,9 +29,23 @@ export interface WorkspaceMirrorRecord {
   readonly mirrorId: string
 }
 
+export type SnapshotFiles = Pick<
+  FileService,
+  | "changedFileCount"
+  | "commitSnapshot"
+  | "deleteItem"
+  | "ensureSnapshotRepo"
+  | "hasCommit"
+  | "packSince"
+  | "shareSourceObjects"
+  | "sourceCheckout"
+  | "takeSnapshot"
+>
+
 export interface MirrorRunnerOptions {
   readonly record: WorkspaceMirrorRecord
   readonly repo: SnapshotRepo
+  readonly files: SnapshotFiles
   readonly transport: MirrorTransport
   readonly intervalMs: number
   readonly retryMs: number
@@ -122,9 +127,9 @@ export class MirrorRunner {
 
   private async hasPendingChanges(): Promise<boolean> {
     if (this.lastTree === undefined || this.passing !== undefined) return true
-    const snapshot = await this.withRepo(() => takeSnapshot(this.options.repo)).catch(
-      () => undefined
-    )
+    const snapshot = await this.withRepo(() =>
+      this.options.files.takeSnapshot(this.options.repo)
+    ).catch(() => undefined)
     return snapshot === undefined || snapshot.tree !== this.lastTree
   }
 
@@ -178,11 +183,11 @@ export class MirrorRunner {
   }
 
   private async syncOnce(): Promise<void> {
-    const { repo } = this.options
-    await ensureSnapshotRepo(repo)
-    const checkout = await sourceCheckout(this.options.record.root)
-    if (checkout !== undefined) await shareSourceObjects(repo, checkout.objects)
-    const snapshot = await takeSnapshot(repo)
+    const { repo, files } = this.options
+    await files.ensureSnapshotRepo(repo)
+    const checkout = await files.sourceCheckout(this.options.record.root)
+    if (checkout !== undefined) await files.shareSourceObjects(repo, checkout.objects)
+    const snapshot = await files.takeSnapshot(repo)
     this.skipped = snapshot.skipped
     if (this.targetHead === undefined) await this.prepareTarget()
     const unchanged = snapshot.tree === this.lastTree && headKey(checkout?.head) === this.lastHead
@@ -206,13 +211,13 @@ export class MirrorRunner {
   }
 
   private async push(tree: string, head: MirrorSourceHead | undefined): Promise<void> {
-    const { record, repo, transport } = this.options
+    const { record, repo, transport, files } = this.options
     const started = this.options.now().getTime()
     const base = await this.usable(this.targetHead)
-    const commit = await commitSnapshot(repo, tree, base)
+    const commit = await files.commitSnapshot(repo, tree, base)
     const baseHead = await this.usable(this.targetSourceHead)
-    const pack = await packSince(repo, { commit, base, head: head?.commit, baseHead })
-    await this.upload(pack)
+    const pack = await files.packSince(repo, { commit, base, head: head?.commit, baseHead })
+    const bytes = await this.upload(pack)
     const applied = await transport.apply(record.machineId, record.mirrorId, commit, head)
     this.path = applied.path
     this.targetHead = commit
@@ -221,24 +226,43 @@ export class MirrorRunner {
     this.lastHead = headKey(head)
     this.lastSyncedAt = this.options.now().toISOString()
     this.lastSync = {
-      files: await changedFileCount(repo, base, commit),
-      bytes: pack.length,
+      files: await files.changedFileCount(repo, base, commit),
+      bytes,
       ms: this.options.now().getTime() - started
     }
   }
 
   private async usable(commit: string | undefined): Promise<string | undefined> {
     if (commit === undefined) return undefined
-    return (await hasCommit(this.options.repo, commit)) ? commit : undefined
+    return (await this.options.files.hasCommit(this.options.repo, commit)) ? commit : undefined
   }
 
-  private async upload(pack: Buffer): Promise<void> {
+  private async upload(pack: Readable): Promise<number> {
     const { record, transport } = this.options
-    for (let offset = 0; offset < pack.length; offset += MIRROR_CHUNK_BYTES) {
-      const chunk = pack.subarray(offset, offset + MIRROR_CHUNK_BYTES)
+    let offset = 0
+    for await (const chunk of packChunks(pack)) {
       await transport.write(record.machineId, record.mirrorId, offset, chunk)
+      offset += chunk.length
+    }
+    return offset
+  }
+}
+
+const packChunks = async function* (pack: Readable): AsyncGenerator<Buffer> {
+  let pending: Buffer[] = []
+  let size = 0
+  for await (const piece of pack) {
+    const bytes = Buffer.from(piece)
+    pending.push(bytes)
+    size += bytes.length
+    while (size >= MIRROR_CHUNK_BYTES) {
+      const joined = Buffer.concat(pending)
+      yield joined.subarray(0, MIRROR_CHUNK_BYTES)
+      pending = [joined.subarray(MIRROR_CHUNK_BYTES)]
+      size = joined.length - MIRROR_CHUNK_BYTES
     }
   }
+  if (size > 0) yield Buffer.concat(pending)
 }
 
 const headKey = (head: MirrorSourceHead | undefined): string | undefined =>

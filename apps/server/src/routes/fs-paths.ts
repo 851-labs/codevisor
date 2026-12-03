@@ -1,19 +1,39 @@
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
+
+import { FileError, type FileErrorCode, type FileService } from "@codevisor/files"
 
 import { HttpFailure } from "../server-context.js"
 
-const expandHome = (requested: string, home: string): string => {
-  if (requested === "~") return home
-  if (requested.startsWith("~/")) return join(home, requested.slice(2))
+export const expandMachineHome = async (
+  files: Pick<FileService, "homeDirectory">,
+  requested: string
+): Promise<string> => {
+  if (requested === "~") return files.homeDirectory()
+  if (requested.startsWith("~/")) return join(await files.homeDirectory(), requested.slice(2))
   return requested
 }
 
-export const expandFsPath = (requested: string): string => {
-  const home = homedir()
-  const expanded = expandHome(requested, home)
+export const expandFsPath = async (
+  files: Pick<FileService, "homeDirectory">,
+  requested: string
+): Promise<string> => {
+  const expanded = await expandMachineHome(files, requested)
   if (!expanded.startsWith("/")) {
     throw new HttpFailure(400, `Path must be absolute: ${requested}`, "invalid_path")
   }
   return resolve(expanded)
 }
+
+const fileErrorStatus: Readonly<Record<FileErrorCode, number>> = {
+  binary_file: 415,
+  file_conflict: 409,
+  file_too_large: 413,
+  name_taken: 409,
+  not_a_file: 400,
+  permission_denied: 403
+}
+
+export const fileFailure = (cause: unknown): unknown =>
+  cause instanceof FileError
+    ? new HttpFailure(fileErrorStatus[cause.code], cause.message, cause.code)
+    : cause

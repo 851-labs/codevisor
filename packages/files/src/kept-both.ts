@@ -1,7 +1,6 @@
 import { basename, dirname, extname, join } from "node:path"
 
-import { HttpFailure } from "../server-context.js"
-import { stringField } from "../unknown-values.js"
+import { errorCode, FileError } from "./file-error.js"
 
 export type NameShape = "file" | "folder"
 
@@ -15,7 +14,7 @@ export const claimKeptBothPath = async (
   for (const candidate of keptBothCandidates(path, shape)) {
     if (await claimed(candidate, claim)) return candidate
   }
-  throw new HttpFailure(409, `Too many copies of ${path}`, "name_taken")
+  throw new FileError(`Too many copies of ${path}`, "name_taken")
 }
 
 export const keptBothCandidates = function* (path: string, shape: NameShape): Generator<string> {
@@ -34,7 +33,7 @@ const claimed = async (
     await claim(candidate)
     return true
   } catch (cause) {
-    if (stringField(cause, "code") === "EEXIST") return false
+    if (errorCode(cause) === "EEXIST") return false
     throw cause
   }
 }

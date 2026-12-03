@@ -385,6 +385,7 @@ export const runServe = (
         attachments,
         db,
         checkouts: runner.checkouts,
+        files: runner.files,
         gitHosts: makeGitHosts({ toolsDir: join(dirname(databasePath), "tools") }),
         terminal,
         ...(auth === undefined ? {} : { auth }),
@@ -405,10 +406,13 @@ export const runServe = (
         linkPreviews: makeLinkPreviewStore({ dir: join(dirname(databasePath), "link-previews") }),
         machineStats: makeMachineStatsSampler(),
         machines: machineLink,
-        ...makeRemoteWorkServices(dirname(databasePath), machineLink, withDesktop, {
-          id: serverId,
-          name: () => machine.name
-        }),
+        ...makeRemoteWorkServices(
+          dirname(databasePath),
+          machineLink,
+          withDesktop,
+          { id: serverId, name: () => machine.name },
+          runner.files
+        ),
         machineRoles,
         machineEnrollment,
         fleetTickets,

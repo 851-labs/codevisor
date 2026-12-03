@@ -1,10 +1,12 @@
 import { join } from "node:path"
 
+import type { FileService, MirrorStore } from "@codevisor/files"
+
 import type { LaunchEnvironment } from "../desktop/desktop-environment.js"
 import { makeExecTasks, type ExecTasks } from "./exec-tasks.js"
 import { fleetMirrorTransport, type MirrorTransportSelf } from "./fleet-mirror-transport.js"
 import type { MachineLink } from "./machine-link.js"
-import { makeMirrorStore, type MirrorStore } from "./mirror-store.js"
+import { machineMirrorStore } from "./machine-mirror-store.js"
 import { makeOrphanSweep, type OrphanSweep } from "./orphan-sweep.js"
 import { makeRemoteExecTasks, type RemoteExecTasks } from "./remote-exec-tasks.js"
 import { makeWorkspaceMirrors, type WorkspaceMirrors } from "./workspace-mirrors.js"
@@ -21,7 +23,8 @@ export const makeRemoteWorkServices = (
   dataDir: string,
   link: Pick<MachineLink, "invoke" | "isGone">,
   launchEnvironment: LaunchEnvironment,
-  self: MirrorTransportSelf
+  self: MirrorTransportSelf,
+  files: FileService
 ): RemoteWorkServices => {
   const execTasks = makeExecTasks({
     directory: join(dataDir, "exec-tasks"),
@@ -29,9 +32,10 @@ export const makeRemoteWorkServices = (
     env: () => launchEnvironment(process.env)
   })
   const remoteExecTasks = makeRemoteExecTasks({ self, link, local: execTasks })
-  const mirrors = makeMirrorStore(join(dataDir, "mirrors"))
+  const mirrors = machineMirrorStore(files, join(dataDir, "mirrors"))
   const workspaceMirrors = makeWorkspaceMirrors({
     directory: dataDir,
+    files,
     transport: fleetMirrorTransport(link, self)
   })
   const orphanSweep = makeOrphanSweep({

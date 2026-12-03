@@ -70,7 +70,7 @@ const ownerOf = (body: ExecRequest): { readonly owner?: string } => {
 
 const workingDirectory = async (requested: string | undefined): Promise<string> => {
   if (requested === undefined) return homedir()
-  const path = expandFsPath(requested)
+  const path = await expandFsPath({ homeDirectory: async () => homedir() }, requested)
   const info = await stat(path).catch(() => undefined)
   if (info?.isDirectory() !== true) {
     throw new HttpFailure(400, `No such directory: ${path}`, "invalid_cwd")

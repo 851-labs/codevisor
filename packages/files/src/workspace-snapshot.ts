@@ -1,7 +1,8 @@
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { Readable } from "node:stream"
 
-import { git, gitWithInput } from "./sync-git.js"
+import { git, gitOutput } from "./sync-git.js"
 
 export const SYNC_FILE_SIZE_LIMIT = 50 * 1024 * 1024
 
@@ -57,8 +58,8 @@ export interface PackRange {
   readonly baseHead?: string | undefined
 }
 
-export const packSince = (repo: SnapshotRepo, range: PackRange): Promise<Buffer> =>
-  gitWithInput(
+export const packSince = async (repo: SnapshotRepo, range: PackRange): Promise<Readable> =>
+  gitOutput(
     ["--git-dir", repo.gitDir, "pack-objects", "--revs", "--thin", "--stdout", "--quiet"],
     packRevisions(range)
   )

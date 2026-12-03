@@ -11,6 +11,7 @@ import type {
   UpdateInfo
 } from "@codevisor/api"
 import type { AttachmentStore, CodevisorDatabaseService } from "@codevisor/db"
+import type { FileService } from "@codevisor/files"
 import type { GitHosts } from "@codevisor/git-hosts"
 import type { CredentialSource } from "@codevisor/harness-manager"
 import type { HarnessAuthManager } from "@codevisor/harness-manager"
@@ -158,6 +159,7 @@ export interface CodevisorServerServices {
   readonly agents: AgentRuntimeService
   readonly terminal: TerminalManagerService
   readonly checkouts: CheckoutService
+  readonly files: FileService
   readonly turnStartSnapshotDeadline?: () => AbortSignal
   readonly gitHosts?: GitHosts
   readonly auth?: HarnessAuthManager
@@ -181,7 +183,7 @@ export interface CodevisorServerServices {
   readonly usageLimits?: UsageLimitsCache
   readonly execTasks?: import("./infra/exec-tasks.js").ExecTasks
   readonly remoteExecTasks?: import("./infra/remote-exec-tasks.js").RemoteExecTasks
-  readonly mirrors?: import("./infra/mirror-store.js").MirrorStore
+  readonly mirrors?: import("@codevisor/files").MirrorStore
   readonly workspaceMirrors?: import("./infra/workspace-mirrors.js").WorkspaceMirrors
   readonly orphanSweep?: import("./infra/orphan-sweep.js").OrphanSweep
 }

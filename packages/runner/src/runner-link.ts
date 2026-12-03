@@ -3,6 +3,7 @@ import type { TerminalServerFrame } from "@codevisor/api"
 import type { TerminalTitleStatus } from "@codevisor/terminal"
 import { Option, Schema } from "effect"
 
+import { makeByteStreams, type ByteStreams } from "./byte-streams.js"
 import { makePendingCalls } from "./pending-calls.js"
 import {
   RUNNER_PROTOCOL,
@@ -36,6 +37,7 @@ export interface RunnerLink {
     params: (holder: Holder) => ParamsOf<M>,
     signal?: AbortSignal
   ) => Promise<ResultOf<M>>
+  readonly streams: Pick<ByteStreams, "send" | "receive">
   readonly loaded: () => ReadonlyArray<LoadedAgentSessionInfo>
   readonly isOpen: () => boolean
   readonly ready: Promise<void>
@@ -65,6 +67,7 @@ export const openRunnerLink = (
       await state.ready.promise
       return requestOn(state, method, params, signal)
     },
+    streams: { send: state.streams.send, receive: state.streams.receive },
     loaded: () => state.loaded,
     isOpen: () => state.open,
     ready: state.ready.promise,
@@ -81,6 +84,7 @@ interface PendingRequest {
 interface LinkState {
   readonly send: (message: ClientMessage) => void
   readonly refs: RunnerRefs
+  readonly streams: ByteStreams
   readonly requests: ReturnType<typeof makePendingCalls<PendingRequest>>
   readonly ready: PromiseWithResolvers<void>
   loaded: ReadonlyArray<LoadedAgentSessionInfo>
@@ -95,6 +99,7 @@ const makeLinkState = (transport: RunnerTransport): LinkState => {
       if (state.open) transport.send(message)
     },
     refs: makeRunnerRefs(),
+    streams: makeByteStreams((message) => state.send(message)),
     requests: makePendingCalls<PendingRequest>(),
     ready: Promise.withResolvers<void>(),
     loaded: [],
@@ -104,6 +109,7 @@ const makeLinkState = (transport: RunnerTransport): LinkState => {
       state.loaded = []
       state.ready.reject(runnerStopped("connect"))
       state.requests.rejectAll((pending) => runnerStopped(pending.method))
+      state.streams.closeAll(runnerStopped("stream"))
     },
     close: transport.close
   }
@@ -167,6 +173,12 @@ const receive = (message: RunnerMessage, state: LinkState, options: RunnerLinkOp
       return
     case "terminalsRestoring":
       options.onTerminalsRestoring(message.completed, message.total)
+      return
+    case "streamChunk":
+    case "streamEnd":
+    case "streamCredit":
+    case "streamCancel":
+      state.streams.handle(message)
   }
 }
 

@@ -53,6 +53,9 @@
       "path": "./packages/worktrees"
     },
     {
+      "path": "./packages/files"
+    },
+    {
       "path": "./packages/git-hosts"
     },
     {

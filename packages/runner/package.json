@@ -26,6 +26,7 @@
     "@codevisor/adapter-pi": "workspace:*",
     "@codevisor/agent-runtime": "workspace:*",
     "@codevisor/api": "workspace:*",
+    "@codevisor/files": "workspace:*",
     "@codevisor/git-hosts": "workspace:*",
     "@codevisor/processes": "workspace:*",
     "@codevisor/terminal": "workspace:*",

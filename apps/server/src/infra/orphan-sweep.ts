@@ -1,5 +1,6 @@
+import type { MirrorStore } from "@codevisor/files"
+
 import type { ExecTasks } from "./exec-tasks.js"
-import type { MirrorStore } from "./mirror-store.js"
 import type { RemoteExecTasks } from "./remote-exec-tasks.js"
 import type { WorkspaceMirrors } from "./workspace-mirrors.js"
 
