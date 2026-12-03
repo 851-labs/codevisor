@@ -42,6 +42,11 @@ export const makeHostedInvoker = (deps: HostedCallDeps): CodeToolInvoker => ({
       await deps.runtime.ready()
       return await route(deps, call)
     } catch (cause) {
+      if (deps.runtime.revoked()) {
+        throw new CodeExecutionToolError(
+          `${deps.runtime.grant.clientName}'s access to Codevisor was revoked, so this call stopped; anything it already sent to a machine may or may not have completed`
+        )
+      }
       if (cause instanceof AppConnectionError) {
         throw new CodeExecutionToolError(
           `Codevisor Cloud can't reach your machines: ${cause.message}`

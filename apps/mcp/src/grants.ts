@@ -22,6 +22,7 @@ export interface Grant {
 export interface GrantRuntime {
   readonly grant: Grant
   readonly ready: () => Promise<void>
+  readonly revoked: () => boolean
   readonly fleet: Fleet
 }
 
@@ -143,6 +144,7 @@ export const makeGrants = (options: GrantsOptions): Grants => {
         ready: async () => {
           await entry.connection.machines()
         },
+        revoked: () => entry.connection.revoked,
         fleet: entry.fleet
       }
     },
