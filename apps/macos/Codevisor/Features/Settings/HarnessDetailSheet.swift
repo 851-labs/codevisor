@@ -25,7 +25,7 @@ struct HarnessDetailSheet: View {
       }
       .navigationTitle(harness.name)
     }
-    .safeAreaInset(edge: .bottom, spacing: 0) {
+    .sheetFooter {
       SheetFooter {
         Button("Done") { dismiss() }
           .keyboardShortcut(.defaultAction)

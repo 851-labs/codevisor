@@ -14,9 +14,13 @@ struct HarnessSignInSheet: View {
 
   var body: some View {
     NavigationStack {
-      content.navigationTitle(title)
+      if pushesSharedCredentials {
+        content.navigationTitle(title)
+      } else {
+        content.sheetTitle(title)
+      }
     }
-    .safeAreaInset(edge: .bottom, spacing: 0) {
+    .sheetFooter {
       SheetFooter {
         Button("Done") { finish() }
           .keyboardShortcut(.defaultAction)
@@ -34,6 +38,10 @@ struct HarnessSignInSheet: View {
     .onDisappear {
       environment.harnessCatalogDidChange(onServer: serverId)
     }
+  }
+
+  private var pushesSharedCredentials: Bool {
+    HarnessAuthenticationView.sharedCredentialRows(for: harnessId) != nil
   }
 
   private var title: String {

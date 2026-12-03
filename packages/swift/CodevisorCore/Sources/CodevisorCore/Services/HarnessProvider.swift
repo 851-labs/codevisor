@@ -42,7 +42,7 @@ public struct HarnessProviderMethod: Identifiable, Equatable, Sendable {
 
 public struct HarnessProviderPrompt: Identifiable, Equatable, Sendable {
   public enum Kind: Equatable, Sendable {
-    case text, secret, select
+    case text, secret, select, code
 
     init(piPromptType type: String) {
       switch type {
@@ -138,6 +138,10 @@ public struct HarnessProviderSignIn: Identifiable, Equatable, Sendable {
   }
 
   public var isHarnessCodeStep: Bool { harnessName != nil && state == .waiting }
+
+  public var asksForCode: Bool { state == .waiting && (harnessName != nil || prompt?.kind == .code) }
+
+  public var waitsForBrowser: Bool { state.isPending && prompt == nil && (url != nil || userCode != nil) }
 }
 
 @MainActor public protocol HarnessProviderBackend {
@@ -281,7 +285,7 @@ public struct HarnessProviderSignIn: Identifiable, Equatable, Sendable {
     try await store.removeOpenCodeAuthProvider(accountId: accountId, providerId: provider.id)
   }
 
-  static let codePrompt = HarnessProviderPrompt(id: "code", kind: .text, message: "Authorization Code")
+  static let codePrompt = HarnessProviderPrompt(id: "code", kind: .code, message: "Authorization Code")
 
   static func signIn(_ flow: ServerOpenCodeAuthFlow) -> HarnessProviderSignIn {
     HarnessProviderSignIn(

@@ -32,66 +32,58 @@ struct EditMachineSheet: View {
   }
 
   var body: some View {
-    Form {
-      Section {
-        header
-      }
-      Section {
-        TextField("Name", text: $name, prompt: Text("Machine name"))
-        Picker("Icon", selection: Binding(get: { icon }, set: { pickedIcon = $0 })) {
-          ForEach(MachineIcon.choices) { choice in
-            Label(choice.title, systemImage: choice.systemImage)
-              .tag(choice.systemImage)
+    SetupSheetLayout(header: header) {
+      SetupSheetForm {
+        Section {
+          TextField("Name", text: $name, prompt: Text("Machine name"))
+          Picker("Icon", selection: Binding(get: { icon }, set: { pickedIcon = $0 })) {
+            ForEach(MachineIcon.choices) { choice in
+              Label(choice.title, systemImage: choice.systemImage)
+                .tag(choice.systemImage)
+            }
           }
+          .pickerStyle(.menu)
         }
-        .pickerStyle(.menu)
       }
-    }
-    .formStyle(.grouped)
-    .scrollDisabled(true)
-    .toolbar {
+    } footer: {
+      Button("Cancel") { dismiss() }
+        .keyboardShortcut(.cancelAction)
       if let onDisconnect {
-        ToolbarItem(placement: .destructiveAction) {
-          Button("Disconnect…", role: .destructive) {
-            onDisconnect()
-            dismiss()
-          }
-        }
-      }
-      ToolbarItem(placement: .cancellationAction) {
-        Button("Cancel") { dismiss() }
-      }
-      ToolbarItem(placement: .confirmationAction) {
-        Button("Save") {
-          onSave(trimmedName, pickedIcon)
+        Button("Disconnect…", role: .destructive) {
+          onDisconnect()
           dismiss()
         }
-        .disabled(trimmedName.isEmpty)
+        .foregroundStyle(.red)
+      }
+      Spacer()
+      SheetPrimaryButton("Save", isEnabled: !trimmedName.isEmpty) {
+        onSave(trimmedName, pickedIcon)
+        dismiss()
       }
     }
-    .frame(width: 460)
-    .presentationSizing(.form.fitted(horizontal: false, vertical: true))
   }
 
-  private var header: some View {
-    HStack(spacing: 12) {
-      Image(systemName: icon)
-        .font(.system(size: 20))
-        .symbolRenderingMode(.monochrome)
-        .foregroundStyle(.white)
-        .frame(width: 40, height: 40)
-        .background(Color.accentColor.gradient, in: .rect(cornerRadius: 9, style: .continuous))
-        .contentTransition(.symbolEffect(.replace))
-        .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(trimmedName.isEmpty ? "Machine" : trimmedName)
-          .font(.headline)
-          .lineLimit(1)
-        Text(isLocal ? "This Mac" : "Codevisor Cloud")
-          .font(.callout)
-          .foregroundStyle(.secondary)
-      }
-    }
-    .padding(.vertical, 4)
+  private var header: SetupSheetHeader {
+    SetupSheetHeader(
+      symbol: nil,
+      title: trimmedName.isEmpty ? "Machine" : trimmedName,
+      subtitle: isLocal ? "This Mac" : "Codevisor Cloud",
+      icon: AnyView(MachineIconTile(symbol: icon))
+    )
+  }
+}
+
+private struct MachineIconTile: View {
+  let symbol: String
+
+  var body: some View {
+    Image(systemName: symbol)
+      .font(.system(size: 26))
+      .symbolRenderingMode(.monochrome)
+      .foregroundStyle(.white)
+      .frame(width: 52, height: 52)
+      .background(Color.accentColor.gradient, in: .rect(cornerRadius: 12, style: .continuous))
+      .contentTransition(.symbolEffect(.replace))
+      .accessibilityHidden(true)
   }
 }

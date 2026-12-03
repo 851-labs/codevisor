@@ -65,9 +65,6 @@ public struct HarnessAccountsSheet<Editor: View>: View {
   private var descriptor: HarnessDescriptor { HarnessRegistry.descriptor(for: harnessId) }
   private var sharesOAuth: Bool { descriptor.fleetSignInNeedsMachine }
   private var isWorking: Bool { operation != nil }
-  #if os(macOS)
-    private var metrics: SheetMetrics { descriptor.usesProviderBrowser ? .browser : .list }
-  #endif
 
   public init(
     harnessId: String, harnessName: String, startsSignIn: Bool = false, preferredMachineId: String? = nil,
@@ -82,9 +79,7 @@ public struct HarnessAccountsSheet<Editor: View>: View {
 
   public var body: some View {
     NavigationStack {
-      content
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle("\(harnessName) Accounts")
+      titledContent
         #if os(iOS)
           .navigationBarTitleDisplayMode(.inline)
           .toolbar {
@@ -98,14 +93,14 @@ public struct HarnessAccountsSheet<Editor: View>: View {
     .onPreferenceChange(HarnessAccountsWorkingPreference.self) { operation = $0 }
     .interactiveDismissDisabled(isWorking)
     #if os(macOS)
-      .safeAreaInset(edge: .bottom, spacing: 0) {
+      .sheetFooter {
         SheetFooter(status: operation) {
           Button("Done") { dismiss() }
           .keyboardShortcut(.defaultAction)
           .disabled(isWorking)
         }
       }
-      .sheetSize(metrics)
+      .sheetSize(.list)
     #endif
     .task { if sharesOAuth { await loadSharedHost() } }
     .sheet(item: $machineSignIn) { request in
@@ -123,16 +118,40 @@ public struct HarnessAccountsSheet<Editor: View>: View {
       .onPreferenceChange(HarnessAccountsWorkingPreference.self) { pickerOperation = $0 }
       .interactiveDismissDisabled(pickerOperation != nil)
       #if os(macOS)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .sheetFooter {
           SheetFooter(status: pickerOperation) {
             Button("Done") { machineSignIn = nil }
             .keyboardShortcut(.defaultAction)
             .disabled(pickerOperation != nil)
           }
         }
-        .sheetSize(metrics)
+        .sheetSize(.list)
       #endif
     }
+  }
+
+  @ViewBuilder private var titledContent: some View {
+    let root = content.frame(maxWidth: .infinity, maxHeight: .infinity)
+    #if os(macOS)
+      if firstPagePushes {
+        root.navigationTitle(title)
+      } else {
+        root.sheetTitle(title)
+      }
+    #else
+      root.navigationTitle(title)
+    #endif
+  }
+
+  private var title: String { "\(harnessName) Accounts" }
+
+  private var firstPagePushes: Bool {
+    !sharesOAuth && HarnessSharedCredentials(rawValue: harnessId) == .devin && !devinCredentialsEmpty
+  }
+
+  private var devinCredentialsEmpty: Bool {
+    let source = HarnessSharedCredentials.devin
+    return (try? source.credentials(from: source.content(in: environment.configSync)).isEmpty) == true
   }
 
   @ViewBuilder private var content: some View {
@@ -154,7 +173,7 @@ public struct HarnessAccountsSheet<Editor: View>: View {
       }
     } else if let source = HarnessSharedCredentials(rawValue: harnessId) {
       if source == .devin {
-        if (try? source.credentials(from: source.content(in: environment.configSync)).isEmpty) == true {
+        if devinCredentialsEmpty {
           HarnessSignInInvitation(harnessId: harnessId, harnessName: harnessName) {
             HarnessCredentialImportButton(source: source)
           }

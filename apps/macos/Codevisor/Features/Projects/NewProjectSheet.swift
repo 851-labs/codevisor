@@ -157,6 +157,7 @@ struct NewProjectSheet: View {
       .keyboardShortcut(.defaultAction)
       .disabled(selectedRecommendation == nil)
     }
+    .controlSize(.large)
     .disabled(!isTargetReady)
   }
 

@@ -56,7 +56,11 @@ struct SimulatorManagerSheet: View {
   private var navigation: some View {
     NavigationStack {
       list
-        .navigationTitle("Simulators")
+        #if os(macOS)
+          .sheetTitle("Simulators")
+        #else
+          .navigationTitle("Simulators")
+        #endif
         #if os(iOS)
           .navigationBarTitleDisplayMode(.inline)
           .toolbar {

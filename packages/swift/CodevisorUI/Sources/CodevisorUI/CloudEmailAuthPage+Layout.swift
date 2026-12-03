@@ -38,46 +38,37 @@ extension CloudEmailAuthPage {
         }
       }
     #else
-      VStack(spacing: 20) {
-        Text(title).font(.headline)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        if let subtitle {
-          Text(subtitle).font(.callout).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        Form { fields }
-          .formStyle(.columns)
-        if step == .passwordReset { successMessage }
-        if hasStatusMessage {
-          VStack(alignment: .leading, spacing: 8) { statusMessages }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        if hasSecondaryActions {
-          macOSSecondaryActions
-            .buttonStyle(.link)
-            .font(.callout)
-            .disabled(model.isBusy)
-        }
-        if step == .signUp {
-          termsNotice.font(.footnote).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        HStack {
-          if model.isBusy { ProgressView().controlSize(.small) }
-          Spacer()
-          if model.navigationPath.isEmpty {
-            Button("Cancel", action: cancelAction)
-              .keyboardShortcut(.cancelAction)
-          } else {
-            Button("Back") { navigate(Array(model.navigationPath.dropLast())) }
-              .keyboardShortcut(.cancelAction)
+      SetupSheetLayout(header: SetupSheetHeader(symbol: nil, title: title, subtitle: subtitle)) {
+        VStack(spacing: 16) {
+          SetupSheetForm { Section { fields } }
+          if step == .passwordReset { successMessage }
+          if hasStatusMessage {
+            VStack(alignment: .leading, spacing: 8) { statusMessages }
+              .frame(maxWidth: .infinity, alignment: .leading)
           }
-          submitButton.keyboardShortcut(.defaultAction)
+          if hasSecondaryActions {
+            macOSSecondaryActions
+              .buttonStyle(.link)
+              .font(.callout)
+              .disabled(model.isBusy)
+          }
+          if step == .signUp {
+            termsNotice.font(.footnote).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
         }
+      } footer: {
+        Button("Cancel", action: cancelAction)
+          .keyboardShortcut(.cancelAction)
+        Spacer()
+        if model.isBusy { ProgressView().controlSize(.small) }
+        if !model.navigationPath.isEmpty {
+          Button("Back") { navigate(Array(model.navigationPath.dropLast())) }
+        }
+        submitButton
+          .buttonStyle(.borderedProminent)
+          .keyboardShortcut(.defaultAction)
       }
-      .padding(24)
-      .frame(width: 420)
     #endif
   }
 

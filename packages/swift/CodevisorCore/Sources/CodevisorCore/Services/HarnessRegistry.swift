@@ -12,19 +12,16 @@ public struct HarnessDescriptor: Equatable, Sendable {
   public let symbolName: String
   public let accountScope: AccountScope
   public let supportsMultipleAccounts: Bool
-  public let usesProviderBrowser: Bool
 
   public init(
     id: String, displayName: String, symbolName: String = "terminal",
-    accountScope: AccountScope = .machine, supportsMultipleAccounts: Bool = false,
-    usesProviderBrowser: Bool = false
+    accountScope: AccountScope = .machine, supportsMultipleAccounts: Bool = false
   ) {
     self.id = id
     self.displayName = displayName
     self.symbolName = symbolName
     self.accountScope = accountScope
     self.supportsMultipleAccounts = supportsMultipleAccounts
-    self.usesProviderBrowser = usesProviderBrowser
   }
 
   public var sharesFleetAccounts: Bool { accountScope != .machine }
@@ -51,8 +48,7 @@ public enum HarnessRegistry {
     .init(id: "grok-build", displayName: "Grok Build", symbolName: "x.square", accountScope: .fleetAccounts),
     .init(
       id: "opencode", displayName: "OpenCode", symbolName: "curlybraces",
-      accountScope: .fleetCredentials(signInNeedsMachine: true), supportsMultipleAccounts: true,
-      usesProviderBrowser: true),
+      accountScope: .fleetCredentials(signInNeedsMachine: true), supportsMultipleAccounts: true),
     .init(
       id: "pi", displayName: "Pi", symbolName: "function",
       accountScope: .fleetCredentials(signInNeedsMachine: true)),

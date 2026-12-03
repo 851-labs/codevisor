@@ -47,6 +47,40 @@ it("lists a profile's providers from its own OpenCode 2 server, started once per
   }
 })
 
+it("waits for a cold OpenCode server's plugins before listing its providers", async () => {
+  let pluginReads = 0
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/plugin") return { data: ++pluginReads < 3 ? [] : [{ id: "core" }] }
+    return {
+      data:
+        pluginReads < 3
+          ? []
+          : [{ id: "openai", name: "OpenAI", methods: [{ type: "key" }], connections: [] }]
+    }
+  })
+  const server = {
+    url: "http://oc",
+    request,
+    subscribe: vi.fn(),
+    stop: vi.fn(async () => undefined)
+  }
+  const pool = makeOpenCodeServerPool()
+  try {
+    const accounts = makeOpenCode2Accounts({ pool, start: async () => server })
+
+    const providers = await accounts.providers({
+      command: "/bin/opencode",
+      cwd: "/home/me",
+      env: {}
+    })
+
+    expect(providers.map((provider) => provider.id)).toEqual(["openai"])
+    expect(pluginReads).toBe(3)
+  } finally {
+    await pool.close()
+  }
+})
+
 it("replaces only Codevisor's own credentials when syncing a profile", async () => {
   const calls: Array<[string, unknown]> = []
   const request = vi.fn(async (path: string, init?: unknown) => {

@@ -1,5 +1,6 @@
 import CodevisorClient
 import CodevisorCore
+import CodevisorUI
 import SwiftUI
 
 struct FolderAccessSheet: View {
@@ -7,28 +8,29 @@ struct FolderAccessSheet: View {
   let folders: FirstRunFolderAccess
 
   var body: some View {
-    VStack(spacing: 20) {
-      FolderAccessHeader(folder: folder)
-      VStack(spacing: 12) {
-        HStack {
-          Button("Not Now") { answer(allow: false) }
-            .keyboardShortcut(.cancelAction)
-          Spacer()
-          FolderAccessStepDots(folders: folders)
-          Spacer()
-          Button("Allow") { answer(allow: true) }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-        }
-        .controlSize(.large)
-        .disabled(isAnswering)
-        if isAnswering { FolderAccessWaiting() }
+    SetupSheetLayout(header: header) {
+      if isAnswering { FolderAccessWaiting() }
+    } footer: {
+      Group {
+        Button("Not Now") { answer(allow: false) }
+          .keyboardShortcut(.cancelAction)
+        Spacer()
+        FolderAccessStepDots(folders: folders)
+        Spacer()
+        SheetPrimaryButton("Allow") { answer(allow: true) }
       }
+      .disabled(isAnswering)
     }
-    .padding(24)
-    .frame(width: 420)
     .animation(.snappy(duration: 0.2), value: isAnswering)
     .interactiveDismissDisabled()
+  }
+
+  private var header: SetupSheetHeader {
+    SetupSheetHeader(
+      symbol: folder.id.hasPrefix("volume:") ? "externaldrive" : "folder",
+      title: "Add Projects from \(folder.name)?",
+      subtitle: FolderAccessProjectList.question(projects: folder.projects, folderPath: folder.path)
+    )
   }
 
   private var isAnswering: Bool {

@@ -21,6 +21,7 @@ struct HarnessLoginStepSheet: View {
   let submitCode: (String) async -> String?
   let submitApiKey: (ServerHarnessAccount, ServerHarnessAuthMethod, String) async -> String?
   let cancel: () -> Void
+  var instructions: String?
 
   @State private var input = ""
   @State private var isSubmitting = false
@@ -28,8 +29,11 @@ struct HarnessLoginStepSheet: View {
   @State private var copiedCode = false
 
   var body: some View {
-    NavigationStack {
-      VStack(spacing: 16) {
+    SetupSheetLayout(
+      header: SetupSheetHeader(
+        symbol: nil, title: "Sign in to \(harnessName)", subtitle: instructionText)
+    ) {
+      VStack(spacing: 12) {
         content
         if let errorText {
           Text(errorText)
@@ -39,27 +43,23 @@ struct HarnessLoginStepSheet: View {
             .fixedSize(horizontal: false, vertical: true)
         }
       }
-      .padding(20)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-      .navigationTitle("Sign in to \(harnessName)")
+    } footer: {
+      actions
     }
-    .safeAreaInset(edge: .bottom, spacing: 0) {
-      SheetFooter(status: footerStatus) { actions }
-    }
-    .sheetSize(.step)
   }
 
   @ViewBuilder
   private var content: some View {
     switch step {
     case .flow(let flow) where flow.kind == "pasteCode":
-      instruction("Approve the request in your browser, then paste the code it shows you.")
-      TextField("Code", text: $input)
-        .textFieldStyle(.roundedBorder)
-        .onSubmit { submit() }
+      SetupSheetForm {
+        SecureField("Code", text: $input, prompt: Text("Paste code"))
+          .privacySensitive()
+          .autocorrectionDisabled()
+          .onSubmit { submit() }
+      }
 
     case .flow(let flow) where flow.kind == "deviceCode":
-      instruction("Copy this code, then open the sign-in page in your browser.")
       VStack(spacing: 8) {
         Text(flow.userCode ?? "")
           .font(.system(.title2, design: .monospaced, weight: .semibold))
@@ -74,15 +74,33 @@ struct HarnessLoginStepSheet: View {
         }
         .buttonStyle(.bordered)
       }
+      .frame(maxWidth: .infinity)
+      .padding(16)
+      .background(Color.cardBackgroundColor, in: .rect(cornerRadius: 12))
 
     case .flow:
-      instruction("Finish signing in in your browser.")
+      EmptyView()
 
+    case .apiKey:
+      SetupSheetForm {
+        SecureField("API Key", text: $input, prompt: Text("Paste key"))
+          .privacySensitive()
+          .autocorrectionDisabled()
+          .onSubmit { submit() }
+      }
+    }
+  }
+
+  private var instructionText: String {
+    switch step {
+    case .flow(let flow) where flow.kind == "pasteCode":
+      "Approve the request in your browser, then paste the code it shows you."
+    case .flow(let flow) where flow.kind == "deviceCode":
+      instructions ?? "Copy this code, then open the sign-in page in your browser."
+    case .flow:
+      instructions ?? "Finish signing in in your browser."
     case .apiKey(_, let method):
-      instruction(method.description ?? "The key is stored only on this machine.")
-      SecureField("API key", text: $input)
-        .textFieldStyle(.roundedBorder)
-        .onSubmit { submit() }
+      method.description ?? "The key is stored only on this machine."
     }
   }
 
@@ -92,15 +110,24 @@ struct HarnessLoginStepSheet: View {
       .keyboardShortcut(.cancelAction)
       .disabled(isSubmitting)
       .accessibilityLabel("Cancel sign-in")
+    Spacer()
+    if let footerStatus {
+      SheetActivityLabel(footerStatus)
+    }
     if let browserURL {
-      Button("Open Browser") { DefaultBrowser.open(browserURL) }
-        .keyboardShortcut(needsSubmit ? nil : .defaultAction)
+      if needsSubmit {
+        Button("Open Browser") { DefaultBrowser.open(browserURL) }
+      } else {
+        SheetPrimaryButton("Open Browser") { DefaultBrowser.open(browserURL) }
+      }
     }
     if needsSubmit {
-      Button("Continue") { submit() }
-        .keyboardShortcut(.defaultAction)
-        .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting)
+      SheetPrimaryButton("Continue", isEnabled: canSubmit) { submit() }
     }
+  }
+
+  private var canSubmit: Bool {
+    !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSubmitting
   }
 
   private var footerStatus: String? {
@@ -123,14 +150,6 @@ struct HarnessLoginStepSheet: View {
   private var browserURL: URL? {
     guard case .flow(let flow) = step else { return nil }
     return (flow.url ?? flow.verificationUrl).flatMap(URL.init(string:))
-  }
-
-  private func instruction(_ text: String) -> some View {
-    Text(text)
-      .font(.callout)
-      .foregroundStyle(.secondary)
-      .multilineTextAlignment(.center)
-      .fixedSize(horizontal: false, vertical: true)
   }
 
   private func copyCode(_ code: String) {

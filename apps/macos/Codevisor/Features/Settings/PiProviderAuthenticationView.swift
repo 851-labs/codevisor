@@ -19,7 +19,7 @@ struct PiProviderAuthenticationView: View {
     if showsHeader {
       NavigationStack { accounts.navigationTitle("Pi Accounts") }
         .onPreferenceChange(HarnessAccountsWorkingPreference.self) { workingLabel = $0 }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .sheetFooter {
           SheetFooter(status: workingLabel) {
             Button("Done") { dismiss() }
               .keyboardShortcut(.defaultAction)

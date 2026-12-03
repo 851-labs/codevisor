@@ -94,7 +94,7 @@ struct CloudEmailAuthPage: View {
     Group {
       if step == .signIn || step == .signUp || step == .forgotPassword {
         input("Email") {
-          TextField("Email", text: $model.email, prompt: Text("you@example.com"))
+          TextField("Email", text: $model.email, prompt: Text(verbatim: "you@example.com"))
             .textContentType(.emailAddress)
             .focused($focus, equals: .email)
             #if os(iOS)
@@ -148,11 +148,7 @@ struct CloudEmailAuthPage: View {
       content()
         .labelsHidden()
         .accessibilityLabel(label)
-        #if os(iOS)
-          .multilineTextAlignment(.trailing)
-        #else
-          .textFieldStyle(.roundedBorder)
-        #endif
+        .multilineTextAlignment(.trailing)
     }
   }
 

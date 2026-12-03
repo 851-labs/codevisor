@@ -20,35 +20,63 @@ public struct PluginReportSheet: View {
   }
 
   public var body: some View {
-    NavigationStack {
-      Form {
-        if sent {
-          Section {
-            Label("Report sent", systemImage: "checkmark.circle")
-            Text("Thanks. We’ll review it.").foregroundStyle(.secondary)
-          }
-        } else {
-          reportSection
-        }
-        if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
-      }
-      .formStyle(.grouped)
-      .disabled(working)
-      .navigationTitle("Report Plugin")
-      #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-      #endif
-      .toolbar { toolbar }
-    }
     #if os(macOS)
-      .frame(width: 440, height: 320)
+      SetupSheetLayout(
+        header: SetupSheetHeader(symbol: nil, title: "Report Plugin", subtitle: subject.name)
+      ) {
+        SetupSheetForm { sections }
+          .disabled(working)
+      } footer: {
+        macFooter
+      }
+      .interactiveDismissDisabled(working)
+    #else
+      NavigationStack {
+        Form { sections }
+          .formStyle(.grouped)
+          .disabled(working)
+          .navigationTitle("Report Plugin")
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar { toolbar }
+      }
+      .interactiveDismissDisabled(working)
     #endif
-    .interactiveDismissDisabled(working)
   }
+
+  @ViewBuilder
+  private var sections: some View {
+    if sent {
+      Section {
+        Label("Report sent", systemImage: "checkmark.circle")
+        Text("Thanks. We’ll review it.").foregroundStyle(.secondary)
+      }
+    } else {
+      reportSection
+    }
+    if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
+  }
+
+  #if os(macOS)
+    @ViewBuilder
+    private var macFooter: some View {
+      if sent {
+        SheetPrimaryButton("Done", fillsWidth: true) { dismiss() }
+      } else {
+        Button("Cancel") { dismiss() }
+          .keyboardShortcut(.cancelAction)
+          .disabled(working)
+        Spacer()
+        if working { SheetActivityLabel("Sending…") }
+        SheetPrimaryButton("Send", isEnabled: !working) { Task { await send() } }
+      }
+    }
+  #endif
 
   private var reportSection: some View {
     Section {
-      Text(subject.name)
+      #if os(iOS)
+        Text(subject.name)
+      #endif
       Picker("Reason", selection: $reason) {
         ForEach(Self.reasons, id: \.self) { Text($0) }
       }
@@ -60,19 +88,21 @@ public struct PluginReportSheet: View {
     }
   }
 
-  @ToolbarContentBuilder
-  private var toolbar: some ToolbarContent {
-    ToolbarItem(placement: .cancellationAction) {
-      Button(sent ? "Done" : "Cancel") { dismiss() }.disabled(working)
-    }
-    ToolbarItem(placement: .confirmationAction) {
-      if working {
-        ProgressView()
-      } else if !sent {
-        Button("Send") { Task { await send() } }
+  #if os(iOS)
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+      ToolbarItem(placement: .cancellationAction) {
+        Button(sent ? "Done" : "Cancel") { dismiss() }.disabled(working)
+      }
+      ToolbarItem(placement: .confirmationAction) {
+        if working {
+          ProgressView()
+        } else if !sent {
+          Button("Send") { Task { await send() } }
+        }
       }
     }
-  }
+  #endif
 
   private func send() async {
     working = true

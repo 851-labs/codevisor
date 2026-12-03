@@ -26,13 +26,19 @@ struct McpServerEditorSheet: View {
   @State private var errorMessage: String?
 
   var body: some View {
-    VStack(spacing: 0) {
-      Text("Add MCP")
-        .font(.headline)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-      Form {
+    SetupSheet(
+      symbol: nil,
+      title: "Add MCP",
+      primaryTitle: "Add",
+      cancelTitle: "Cancel",
+      canContinue: isValid && !isSaving,
+      status: isSaving ? "Adding…" : nil,
+      onCancel: { dismiss() },
+      onContinue: { Task { await submit() } },
+      stepsInCard: false,
+      width: .wide
+    ) {
+      SetupSheetForm {
         Section("Connection") {
           transportPicker
             .onChange(of: transport) { _, value in
@@ -141,19 +147,7 @@ struct McpServerEditorSheet: View {
           }
         }
       }
-      .formStyle(.grouped)
-      Divider()
-      HStack {
-        Spacer()
-        cancelButton
-        Button("Add") { Task { await submit() } }
-          .buttonStyle(.borderedProminent)
-          .keyboardShortcut(.defaultAction)
-          .disabled(!isValid || isSaving)
-      }
-      .padding()
     }
-    .frame(width: 560, height: 570)
     .task(id: location) { await detectAuthorization() }
   }
 
@@ -191,11 +185,6 @@ struct McpServerEditorSheet: View {
       Text("Authorization")
       if isDetecting { ProgressView().controlSize(.small) }
     }
-  }
-
-  private var cancelButton: some View {
-    Button("Cancel", role: .cancel) { dismiss() }
-      .keyboardShortcut(.cancelAction)
   }
 
   private var automaticAuthorizationLabel: String {

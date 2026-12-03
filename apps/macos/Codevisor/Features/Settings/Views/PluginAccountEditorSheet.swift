@@ -13,29 +13,20 @@ struct PluginAccountEditorSheet: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      Text(editing.title)
-        .font(.headline)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-      Form {
+    SetupSheet(
+      symbol: nil,
+      title: editing.title,
+      primaryTitle: editing.submitTitle,
+      cancelTitle: "Cancel",
+      canContinue: editing.canSubmit && !model.isWorking,
+      onCancel: { dismiss() },
+      onContinue: { Task { await submit() } },
+      stepsInCard: false
+    ) {
+      SetupSheetForm {
         PluginAccountFormSections(editing: $editing, errorMessage: model.errorMessage)
       }
-      .formStyle(.grouped)
-      Divider()
-      HStack {
-        Spacer()
-        Button("Cancel", role: .cancel) { dismiss() }
-          .keyboardShortcut(.cancelAction)
-        Button(editing.submitTitle) { Task { await submit() } }
-          .keyboardShortcut(.defaultAction)
-          .disabled(!editing.canSubmit || model.isWorking)
-      }
-      .padding()
     }
-    .frame(width: 440)
-    .frame(minHeight: 240)
   }
 
   private func submit() async {

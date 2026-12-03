@@ -143,6 +143,7 @@ public struct ScreenSharingMachineSettingsSheet: View {
     }
     .frame(width: 480)
     .fixedSize(horizontal: false, vertical: true)
+    .scrollContentBackground(.hidden)
   }
 
   private var sound: some View {
@@ -220,6 +221,7 @@ public struct ScreenSharingMachineSettingsSheet: View {
       }
       .keyboardShortcut(.defaultAction)
     }
+    .controlSize(.large)
     .padding(.horizontal, 20).padding(.bottom, 20).padding(.top, 4)
   }
 }

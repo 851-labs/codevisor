@@ -1,3 +1,4 @@
+import CodevisorUI
 import SwiftUI
 
 struct KeyboardNavigationSheet: View {
@@ -7,26 +8,17 @@ struct KeyboardNavigationSheet: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    VStack(spacing: 20) {
-      VStack(spacing: 6) {
-        Text("Tab through everything")
-          .font(.title2.weight(.bold))
-        Text("Turn on keyboard navigation for your Mac.")
-          .foregroundStyle(.secondary)
-      }
+    SetupSheetLayout(
+      header: SetupSheetHeader(
+        symbol: nil, title: "Tab through everything", subtitle: "Turn on keyboard navigation for your Mac.")
+    ) {
       KeyboardNavigationFocusDemo()
-      HStack {
-        Button("Not Now", action: notNow)
-          .keyboardShortcut(.cancelAction)
-        Spacer()
-        Button("Turn On", action: turnOn)
-          .buttonStyle(.borderedProminent)
-          .keyboardShortcut(.defaultAction)
-      }
-      .controlSize(.large)
+    } footer: {
+      Button("Not Now", action: notNow)
+        .keyboardShortcut(.cancelAction)
+      Spacer()
+      SheetPrimaryButton("Turn On", action: turnOn)
     }
-    .padding(24)
-    .frame(width: 380)
   }
 
   private func notNow() {

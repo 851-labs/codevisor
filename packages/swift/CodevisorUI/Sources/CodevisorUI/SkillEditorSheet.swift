@@ -35,6 +35,7 @@ public struct SkillEditorSheet: View {
         }
       }
       .frame(width: 560, height: 520)
+      .sheetBackground()
       .task { await reload() }
     #else
       NavigationStack {
@@ -76,6 +77,7 @@ public struct SkillEditorSheet: View {
             .font(.body.monospaced())
             .autocorrectionDisabled()
             .frame(minHeight: 300)
+            .scrollContentBackground(.hidden)
             .accessibilityLabel("Skill content")
         }
       }

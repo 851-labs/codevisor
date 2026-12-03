@@ -40,35 +40,26 @@ public struct NewRemoteFolderSheet: View {
 
   #if os(macOS)
     private var macOSBody: some View {
-      VStack(alignment: .leading, spacing: 14) {
-        Text("New Folder")
-          .font(.headline)
-
-        folderNameField
-
-        if let message = displayedMessage {
-          errorLabel(message)
-        }
-
-        HStack {
-          Spacer()
-          Button("Cancel") { dismiss() }
-            .keyboardShortcut(.cancelAction)
-            .disabled(model.isCreating)
-          Button(action: createFolder) {
-            if model.isCreating {
-              ProgressView()
-                .controlSize(.small)
-            } else {
-              Text("Create")
-            }
+      SetupSheet(
+        symbol: nil,
+        title: "New Folder",
+        subtitle: parentPath,
+        primaryTitle: "Create",
+        cancelTitle: "Cancel",
+        canCancel: !model.isCreating,
+        canContinue: canCreate && !model.isCreating,
+        status: model.isCreating ? "Creating…" : nil,
+        onCancel: { dismiss() },
+        onContinue: createFolder,
+        stepsInCard: false
+      ) {
+        SetupSheetForm {
+          Section { folderNameField }
+          if let message = displayedMessage {
+            Section { errorLabel(message) }
           }
-          .keyboardShortcut(.defaultAction)
-          .disabled(!canCreate || model.isCreating)
         }
       }
-      .padding(20)
-      .frame(width: 360)
       .interactiveDismissDisabled(model.isCreating)
       .task { nameFieldFocused = true }
     }

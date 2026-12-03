@@ -27,14 +27,26 @@ extension OpenCodeProviderAuthenticationView {
     }
   }
 
+  func requestNewProfile() {
+    newProfileName = "Profile \(accounts.filter { $0.profileKind == "managed" }.count + 1)"
+    showingNewProfile = true
+  }
+
   func addProfile() async {
     let label = newProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !label.isEmpty else { return }
     await perform("Adding profile…") {
       let account = try await client.createHarnessAccount(harnessId: "opencode", label: label)
-      accounts.append(account)
+      accounts = try await client.activateHarnessAccount(harnessId: "opencode", accountId: account.id)
       selectedAccountId = account.id
     }
+    await refreshHarness()
+  }
+
+  func select(_ account: ServerHarnessAccount) {
+    selectedAccountId = account.id
+    guard !account.isActive else { return }
+    Task { await activate(account) }
   }
 
   func activate(_ account: ServerHarnessAccount) async {

@@ -27,7 +27,13 @@
     public func sheetSize(_ metrics: SheetMetrics) -> some View {
       frame(
         minWidth: metrics.width.min, idealWidth: metrics.width.ideal, maxWidth: metrics.width.max,
-        minHeight: metrics.height.min, idealHeight: metrics.height.ideal, maxHeight: metrics.height.max)
+        minHeight: metrics.height.min, idealHeight: metrics.height.ideal, maxHeight: metrics.height.max
+      )
+      .sheetBackground()
+    }
+
+    public func sheetBackground() -> some View {
+      scrollContentBackground(.hidden)
     }
   }
 #endif
