@@ -1,6 +1,11 @@
 import type { IncomingMessage } from "node:http"
 
-import { CALLER_AGENT_TICKET_HEADER, FLEET_CALLER_HEADER, type AgentRef } from "@codevisor/api"
+import {
+  CALLER_AGENT_TICKET_HEADER,
+  externalClientSessionKey,
+  FLEET_CALLER_HEADER,
+  type AgentRef
+} from "@codevisor/api"
 import type { ChannelPeer } from "@codevisor/cloud-client"
 import type { GatewayOrigin } from "@codevisor/mcp"
 
@@ -70,10 +75,14 @@ const callerMachineId = (
   return services.machines?.machineIdOf(caller)
 }
 
-const connectedAppOrigin = (caller: ChannelPeer, claimed: GatewayOrigin): GatewayOrigin => ({
-  machineId: caller.deviceId ?? CONNECTED_APP_FALLBACK_ID,
-  machineName: connectedAppName(claimed.machineName)
-})
+const connectedAppOrigin = (caller: ChannelPeer, claimed: GatewayOrigin): GatewayOrigin => {
+  const deviceId = caller.deviceId ?? CONNECTED_APP_FALLBACK_ID
+  return {
+    machineId: deviceId,
+    machineName: connectedAppName(claimed.machineName),
+    sessionId: externalClientSessionKey(deviceId)
+  }
+}
 
 const CONNECTED_APP_FALLBACK_ID = "connected-app"
 const CONNECTED_APP_NAME_LIMIT = 80
