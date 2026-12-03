@@ -1,5 +1,16 @@
 export { executeToolDescription, type ExternalClient } from "./gateway-descriptions.js"
 export {
+  fleetToolError,
+  machineUnavailable,
+  makeFleet,
+  PeerAnswerError,
+  relativeAge,
+  type Fleet,
+  type FleetCloud,
+  type FleetOptions,
+  type FleetPeer
+} from "./gateway-fleet.js"
+export {
   makeExecuteTool,
   runningJobFields,
   type ExecuteArgs,
