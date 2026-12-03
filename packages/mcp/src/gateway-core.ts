@@ -1,4 +1,10 @@
-export { executeToolDescription, type ExternalClient } from "./gateway-descriptions.js"
+export { cloudExecuteSkill, CLOUD_SKILL_NAMES } from "./gateway-cloud-skill.js"
+export {
+  cloudExecuteDescription,
+  executeToolDescription,
+  type ExternalClient
+} from "./gateway-descriptions.js"
+export { gatewayToolError } from "./gateway-tool-error.js"
 export {
   fleetToolError,
   machineUnavailable,
@@ -12,6 +18,7 @@ export {
 } from "./gateway-fleet.js"
 export {
   makeExecuteTool,
+  pollJobInstructions,
   runningJobFields,
   type ExecuteArgs,
   type ExecuteCall,
@@ -38,9 +45,11 @@ export {
   type ExecutionRun,
   type JobWait
 } from "./mcp-gateway-jobs.js"
+export { AUTOMATION_SKILLS, type AutomationSkillName } from "./gateway-skill-catalog.js"
 export {
   DESCRIPTION_GUIDANCE,
   executeSkill,
+  packagedSkill,
   skillEntries,
   skillsToolDescription,
   skillsToolResult,

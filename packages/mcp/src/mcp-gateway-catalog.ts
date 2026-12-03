@@ -6,6 +6,7 @@ import {
 } from "@codevisor/automation"
 import type { Tool } from "@modelcontextprotocol/server"
 
+import { BUILTIN_CAPABILITIES } from "./gateway-descriptions.js"
 import { automationSkills } from "./mcp-automation-builtins.js"
 import {
   executeSkill,
@@ -32,14 +33,6 @@ export interface GatewayCatalogDeps {
   readonly config: McpManagerConfig
   readonly connectUpstream: (id: string) => Promise<UpstreamConnection>
   readonly isSuppressed: (name: string) => boolean
-}
-
-const BUILTIN_CAPABILITIES: Record<string, string> = {
-  browser:
-    "Browser: a real web browser. Open any site, sign in, click, fill in forms, read live pages.",
-  computer: "Desktop: see and control the apps on this Mac, and record the screen.",
-  codevisor:
-    "Codevisor: start other agents, use the user's other machines, control the Codevisor app."
 }
 
 const INTEGRATION_LIMIT = 40

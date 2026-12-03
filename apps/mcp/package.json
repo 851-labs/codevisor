@@ -1,0 +1,31 @@
+{
+  "name": "@codevisor/hosted-mcp",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b tsconfig.json && bun run build:server",
+    "build:server": "bun build ./src/main.ts --target node --format esm --outdir ./dist --entry-naming server.mjs --conditions @codevisor/source --external quickjs-emscripten --external '@jitl/*' --sourcemap=linked",
+    "typecheck": "tsc -p tsconfig.json --noEmit --tsBuildInfoFile tmp/typecheck.tsbuildinfo --pretty false",
+    "test": "vitest run src --passWithNoTests",
+    "test:coverage": "vitest run src --coverage",
+    "start": "node --enable-source-maps dist/server.mjs"
+  },
+  "dependencies": {
+    "@codevisor/api": "workspace:*",
+    "@codevisor/automation": "workspace:*",
+    "@codevisor/cloud-client": "workspace:*",
+    "@codevisor/cloud-realtime": "workspace:*",
+    "@codevisor/mcp": "workspace:*",
+    "@jitl/quickjs-ng-wasmfile-release-sync": "0.32.0",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "jose": "6.2.3",
+    "quickjs-emscripten": "0.32.0"
+  },
+  "devDependencies": {
+    "@codevisor/vitest-config": "workspace:*",
+    "@modelcontextprotocol/client": "2.4.0",
+    "vitest": "4.1.6",
+    "zod": "4.4.3"
+  }
+}

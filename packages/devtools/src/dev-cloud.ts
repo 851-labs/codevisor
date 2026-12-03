@@ -18,6 +18,7 @@ export interface CloudDevInstance {
   readonly cloudPersistPath: string
   readonly cloudPort: number
   readonly cloudServerPort: number
+  readonly hostedMcpPort: number
   readonly cloudUrl: string
 }
 
@@ -60,20 +61,25 @@ export async function resolveCloudDevInstance(options: {
 }): Promise<CloudDevInstance> {
   const variables = await readCloudDevVariables(options.repoRoot)
   const cloudPort = await cloudPortFor(options.environment, options.instanceHash)
+  const cloudServerPort = await cloudServerPortFor(options.instanceHash, cloudPort)
   return {
     cloudExtraVariables: Object.entries(variables)
       .filter(([key]) => !key.startsWith("CODEVISOR_DEV_"))
       .flatMap(([key, value]) => ["--var", `${key}:${value}`]),
     cloudPersistPath: options.layout.wrangler,
     cloudPort,
-    cloudServerPort: await cloudServerPortFor(options.instanceHash, cloudPort),
+    cloudServerPort,
+    hostedMcpPort: await hostedMcpPortFor(cloudPort, cloudServerPort),
     cloudUrl: `http://localhost:${cloudPort}`
   }
 }
 
 export async function buildCloudServer(repoRoot: string): Promise<void> {
   await runCommand("bun", ["run", "--cwd", "apps/cloud", "build:generated"], { cwd: repoRoot })
-  await runCommand("bun", ["run", "--cwd", "apps/cloud", "build:server"], { cwd: repoRoot })
+  await Promise.all([
+    runCommand("bun", ["run", "--cwd", "apps/cloud", "build:server"], { cwd: repoRoot }),
+    runCommand("bun", ["run", "--cwd", "apps/mcp", "build"], { cwd: repoRoot })
+  ])
 }
 
 interface CloudDevOptions {
@@ -151,6 +157,8 @@ function spawnRealtime(options: CloudDevOptions): ChildProcess {
       `CLOUD_URL:${cloudServerUrl(cloud)}`,
       "--var",
       `FORWARD_UNMATCHED_TO:${cloudServerUrl(cloud)}`,
+      "--var",
+      `FORWARD_MCP_TO:${hostedMcpUrl(cloud)}`,
       ...cloud.cloudExtraVariables,
       "--show-interactive-dev-session=false"
     ],
@@ -192,6 +200,37 @@ function spawnCloudServer(
         ...advertisedEndpoints(process.env, cloud),
         HOST: "127.0.0.1",
         PORT: String(cloud.cloudServerPort)
+      },
+      stdio
+    }
+  )
+  return [...watcher, server, ...spawnHostedMcp(options)]
+}
+
+function spawnHostedMcp(options: CloudDevOptions): Array<ChildProcess> {
+  const { cloud, repoRoot, stdio } = options
+  const appDirectory = join(repoRoot, "apps/mcp")
+  const watcher = options.watch
+    ? [
+        spawn("bun", ["run", "build:server", "--watch", "--no-clear-screen"], {
+          cwd: appDirectory,
+          stdio
+        })
+      ]
+    : []
+  const server = spawn(
+    "node",
+    ["--enable-source-maps", ...(options.watch ? ["--watch-path=dist"] : []), "dist/server.mjs"],
+    {
+      cwd: appDirectory,
+      env: {
+        ...process.env,
+        PUBLIC_BASE_URL: cloud.cloudUrl,
+        CLOUD_URL: cloudServerUrl(cloud),
+        REALTIME_URL: `http://127.0.0.1:${cloud.cloudPort}`,
+        DATA_DIR: join(cloud.cloudPersistPath, "hosted-mcp"),
+        HOST: "127.0.0.1",
+        PORT: String(cloud.hostedMcpPort)
       },
       stdio
     }
@@ -315,12 +354,24 @@ function cloudServerUrl(cloud: CloudDevInstance): string {
   return `http://127.0.0.1:${cloud.cloudServerPort}`
 }
 
+function hostedMcpUrl(cloud: CloudDevInstance): string {
+  return `http://127.0.0.1:${cloud.hostedMcpPort}`
+}
+
 async function cloudServerPortFor(instanceHash: string, cloudPort: number): Promise<number> {
   const preferred =
     cloudServerPorts.base + (Number.parseInt(instanceHash.slice(0, 8), 16) % cloudServerPorts.range)
   const port = await findAvailablePort(preferred, cloudServerPorts.base, cloudServerPorts.range)
   if (port !== cloudPort) return port
   return findAvailablePort(port + 1, cloudServerPorts.base, cloudServerPorts.range)
+}
+
+async function hostedMcpPortFor(cloudPort: number, cloudServerPort: number): Promise<number> {
+  let port = cloudServerPort
+  do {
+    port = await findAvailablePort(port + 1, cloudServerPorts.base, cloudServerPorts.range)
+  } while (port === cloudPort || port === cloudServerPort)
+  return port
 }
 
 const failedToStart = (): ExitStatus => ({ code: 1, signal: null })

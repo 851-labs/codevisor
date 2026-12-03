@@ -4,6 +4,7 @@ import { Hono } from "hono"
 import { forwardUnmatchedToCloud } from "./cloud-forward.js"
 import { connectRoutes } from "./connect.js"
 import type { RealtimeBindings } from "./env.js"
+import { hostedMcpForward } from "./hosted-mcp-forward.js"
 import { inboxIngress } from "./inbox-ingress.js"
 import { internalAccounts } from "./internal-accounts.js"
 import { requireCloud } from "./internal-auth.js"
@@ -36,6 +37,7 @@ app.route("/", relayAuthorize)
 app.route("/", inboxIngress)
 app.route("/", linearPush)
 app.route("/", sentryPush)
+app.route("/", hostedMcpForward)
 app.route(REALTIME_INTERNAL_PREFIX, internal)
 app.get("/health", (c) => c.json(health(c.env)))
 app.get("/internal/health", (c) => c.json(health(c.env), 200, { "cache-control": "no-store" }))

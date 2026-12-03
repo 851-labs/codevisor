@@ -9,13 +9,15 @@ import type { McpServerRecord } from "@codevisor/db"
 
 import {
   makeExecuteTool,
+  pollJobInstructions,
   runningJobFields,
   type ExecuteArgs,
   type ExecuteCall,
   type ExecuteSession
 } from "./gateway-execute-core.js"
+import { gatewayToolError } from "./gateway-tool-error.js"
 import { withCallerDefaults } from "./mcp-gateway-agent-start.js"
-import { gatewayToolError, type makeGatewayDispatch } from "./mcp-gateway-dispatch.js"
+import type { makeGatewayDispatch } from "./mcp-gateway-dispatch.js"
 import {
   executionArgsHash,
   makeExecutionRecorder,
@@ -53,13 +55,8 @@ const stillRunningText = (job: ExecutionJob, runtime: GatewayRuntime): string =>
   })
 
 const whenJobFinishes = (job: ExecutionJob, runtime: GatewayRuntime): string => {
+  if (runtime.client !== undefined) return pollJobInstructions(job.jobId)
   const jobTool = (action: string) => `jobs.${action}({ jobId: "${job.jobId}" })`
-  if (runtime.client !== undefined) {
-    return (
-      `Run execute with ${jobTool("wait")} to wait for its result (it waits within that call's budget; call it again to keep waiting) ` +
-      `or ${jobTool("get")} to check it; ${jobTool("cancel")} stops it.`
-    )
-  }
   return (
     `When it finishes, Codevisor sends you a hidden <codevisor-event type="execution.job_finished"> ` +
     "message with its result, so you can end your turn instead of waiting. To check sooner, run " +
