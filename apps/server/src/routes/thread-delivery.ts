@@ -11,13 +11,16 @@ import {
 
 import { fleetLinkFor } from "../infra/fleet-outbox.js"
 import { run, swallowError } from "../server-context.js"
+import { isVoiceAgent, SPOKEN_REPLY_NOTE } from "../voice/voice-agent.js"
 import { drainPromptQueue } from "./prompt-queue.js"
 import type { RouteContext } from "./route-context.js"
 import { attribute } from "./session-event-messages.js"
 import { recordUserPrompt } from "./user-prompts.js"
 
+export type ThreadHost = Pick<RouteContext, "services" | "fanout" | "routeState" | "config">
+
 export const isOnAnotherMachine = (
-  { config }: RouteContext,
+  { config }: ThreadHost,
   participant: ThreadParticipant
 ): boolean => participant.machineId !== undefined && participant.machineId !== config.id
 
@@ -25,11 +28,13 @@ export const sameParticipant = (first: ThreadParticipant, second: ThreadParticip
   first.agentId === second.agentId && first.machineId === second.machineId
 
 export const announceThreadMessage = async (
-  route: RouteContext,
+  route: ThreadHost,
   thread: Thread,
   message: ThreadMessage
 ): Promise<void> => {
   for (const participant of thread.participants) {
+    if (isVoiceAgent(participant)) continue
+
     const wroteIt = sameParticipant(participant, message.from)
     if (isOnAnotherMachine(route, participant)) {
       await sendToMachine(route, participant, thread, message, wroteIt)
@@ -42,7 +47,7 @@ export const announceThreadMessage = async (
 }
 
 export const deliverToChat = async (
-  { services, fanout, routeState, config }: RouteContext,
+  { services, fanout, routeState, config }: ThreadHost,
   sessionId: string,
   text: string
 ): Promise<void> => {
@@ -51,7 +56,7 @@ export const deliverToChat = async (
 }
 
 export const noteSentInChat = async (
-  route: RouteContext,
+  route: ThreadHost,
   thread: Thread,
   message: ThreadMessage
 ): Promise<void> => {
@@ -67,11 +72,11 @@ export const noteSentInChat = async (
   })
 }
 
-export const threadEvent = (route: RouteContext, message: ThreadMessage): string =>
+export const threadEvent = (route: ThreadHost, message: ThreadMessage): string =>
   eventText(route, message, "from", message.from)
 
 const eventText = (
-  { config }: RouteContext,
+  { config }: ThreadHost,
   message: ThreadMessage,
   direction: "from" | "to",
   other: ThreadParticipant
@@ -83,13 +88,20 @@ const eventText = (
   const machine = ` machineId="${attribute(other.machineId ?? config.id)}"`
   return [
     `<codevisor-event type="thread.message" threadId="${attribute(message.threadId)}" ${who}${machine} name="${attribute(other.name)}">`,
+    ...spokenReplyNote(message, direction),
     message.text,
     "</codevisor-event>"
   ].join("\n")
 }
 
+const spokenReplyNote = (
+  message: ThreadMessage,
+  direction: "from" | "to"
+): ReadonlyArray<string> =>
+  direction === "from" && isVoiceAgent(message.from) ? [SPOKEN_REPLY_NOTE, ""] : []
+
 const sendToMachine = async (
-  route: RouteContext,
+  route: ThreadHost,
   to: ThreadParticipant,
   thread: Thread,
   message: ThreadMessage,
@@ -109,7 +121,7 @@ const sendToMachine = async (
 }
 
 const fleetThreadMessage = (
-  { config }: RouteContext,
+  { config }: ThreadHost,
   thread: Thread,
   message: ThreadMessage
 ): FleetThreadMessage => {
@@ -131,7 +143,7 @@ interface Outgoing {
 }
 
 const enqueue = async (
-  { services, config }: RouteContext,
+  { services, config }: ThreadHost,
   to: ThreadParticipant,
   outgoing: Outgoing
 ): Promise<void> => {

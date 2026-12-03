@@ -1,35 +1,29 @@
 import { randomUUID } from "node:crypto"
 
-import {
-  BotMessage,
-  type Bot,
-  type EventEnvelope,
-  type StartVoiceCallRequest,
-  type StartVoicePreviewRequest,
-  type VoiceCall,
-  type VoicePreview
+import type {
+  Bot,
+  StartVoiceCallRequest,
+  StartVoicePreviewRequest,
+  VoiceCall,
+  VoicePreview
 } from "@codevisor/api"
-import { Schema } from "effect"
 
 import { botForChat } from "../routes/bot-turns.js"
-import { HttpFailure, run } from "../server-context.js"
-import { field } from "../unknown-values.js"
+import type { ThreadHost } from "../routes/thread-delivery.js"
+import { HttpFailure } from "../server-context.js"
 import { openAiLiveApi, type LiveApi } from "./live-api.js"
 import { wavFile } from "./voice-audio.js"
 import { isKnownVoice } from "./voice-catalog.js"
 import type { VoiceLine } from "./voice-line.js"
 import { PREVIEW_SAMPLE_RATE, previewSession, recordVoicePreview } from "./voice-preview.js"
-import { sayToBot, type VoiceCallHost } from "./voice-prompt.js"
 import { makeVoiceRelay } from "./voice-relay.js"
-import { HISTORY_MESSAGES, liveSession } from "./voice-session.js"
+import { liveSession } from "./voice-session.js"
 import { storedVoiceSettings } from "./voice-settings.js"
+import { voiceThreadWith } from "./voice-thread.js"
 
 export interface VoiceService {
-  readonly start: (host: VoiceCallHost, request: StartVoiceCallRequest) => Promise<VoiceCall>
-  readonly preview: (
-    host: VoiceCallHost,
-    request: StartVoicePreviewRequest
-  ) => Promise<VoicePreview>
+  readonly start: (host: ThreadHost, request: StartVoiceCallRequest) => Promise<VoiceCall>
+  readonly preview: (host: ThreadHost, request: StartVoicePreviewRequest) => Promise<VoicePreview>
   readonly end: (callId: string) => boolean
 }
 
@@ -61,28 +55,28 @@ export const makeVoiceService = (live: LiveApi): VoiceService => {
   }
 
   const connect = async (
-    host: VoiceCallHost,
+    host: ThreadHost,
     bot: Bot,
     apiKey: string,
     voice: string,
     sdp: string
   ): Promise<VoiceCall> => {
-    const history = await recentMessages(host, bot.sessionId)
-    const session = liveSession(bot, voice, history)
+    const thread = await voiceThreadWith(host, bot)
+    const session = liveSession(bot, voice, thread.earlier)
     const answer = await live.createSession({ apiKey, session, sdp })
     const connection = await live.attach(apiKey, answer.sessionId)
 
     const call = takeOver(chatKey(bot.sessionId), (ended) => {
       const relay = makeVoiceRelay(connection, {
-        sendToBot: (text) => sayToBot(host, bot.sessionId, text),
+        messageBot: thread.messageBot,
         ended: () => {
           stopListening()
           ended()
         }
       })
       const stopListening = host.fanout.subscribe((event) => {
-        const message = botReply(event, bot.sessionId)
-        if (message !== undefined) relay.botSaid(message.text)
+        const reply = thread.botReply(event)
+        if (reply !== undefined) relay.botSaid(`${bot.name} replied: ${reply.text}`)
       })
       return relay
     })
@@ -129,26 +123,11 @@ const recordedPreview = async (
   return { voice, audio: wavFile(spoken, PREVIEW_SAMPLE_RATE).toString("base64") }
 }
 
-const botReply = (event: EventEnvelope, sessionId: string): BotMessage | undefined => {
-  if (event.kind !== "bot.message" || chatKey(event.subjectId) !== chatKey(sessionId)) {
-    return undefined
-  }
-  const message = Schema.decodeUnknownOption(BotMessage)(field(event.payload, "message"))
-  if (message._tag === "None" || message.value.sender === "user") return undefined
-  return message.value
-}
-
 const chatKey = (sessionId: string): string => sessionId.toLowerCase()
 
-const callableBot = async ({ services }: VoiceCallHost, sessionId: string): Promise<Bot> => {
+const callableBot = async ({ services }: ThreadHost, sessionId: string): Promise<Bot> => {
   const bot = await botForChat(services, sessionId)
   if (bot === undefined) throw new HttpFailure(404, "Only a bot's own chat can be called")
   if (bot.isArchived) throw new HttpFailure(409, `${bot.name} is archived`)
   return bot
 }
-
-const recentMessages = async (
-  { services }: VoiceCallHost,
-  sessionId: string
-): Promise<ReadonlyArray<BotMessage>> =>
-  (await run(services.db.listBotMessages(sessionId, undefined, HISTORY_MESSAGES))).messages

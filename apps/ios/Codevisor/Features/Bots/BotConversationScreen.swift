@@ -33,6 +33,7 @@ struct BotConversationScreen: View {
               .frame(height: BotConversationHeader.barHeight, alignment: .top)
           }
         }
+        VoiceCallToolbarItem(bot: bot, placement: .topBarTrailing, duringCall: .showsNothing)
       }
       .navigationDestination(item: presentedThread) { thread in
         if let bot { BotThreadScreen(bot: bot, thread: thread) }

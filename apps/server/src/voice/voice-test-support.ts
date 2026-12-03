@@ -1,3 +1,4 @@
+import { field } from "../unknown-values.js"
 import type {
   LiveApi,
   LiveConnection,
@@ -6,11 +7,13 @@ import type {
   LiveSessionConfig,
   LiveSessionRequest
 } from "./live-api.js"
+import { MESSAGE_BOT_TOOL } from "./voice-session.js"
 
 export interface FakeLiveConnection extends LiveConnection {
   readonly sent: Array<LiveEvent>
   readonly emit: (event: LiveEvent) => void
   readonly isClosed: () => boolean
+  readonly whenSent: (type: string) => Promise<void>
 }
 
 export const makeFakeLiveConnection = (
@@ -19,13 +22,20 @@ export const makeFakeLiveConnection = (
   const sent: Array<LiveEvent> = []
   const eventListeners: Array<(event: LiveEvent) => void> = []
   const closeListeners: Array<() => void> = []
+  const awaited = new Map<string, Array<() => void>>()
   let closed = false
 
   return {
     sent,
     send: (event) => {
       sent.push(event)
+      for (const resume of awaited.get(String(event["type"])) ?? []) resume()
+      awaited.delete(String(event["type"]))
     },
+    whenSent: (type) =>
+      new Promise((resume) => {
+        awaited.set(type, [...(awaited.get(type) ?? []), resume])
+      }),
     onEvent: (listener) => {
       eventListeners.push(listener)
       listenedTo()
@@ -103,15 +113,26 @@ const nextAnswer = (): ((request: LiveSessionRequest) => LiveSessionAnswer) => {
   }
 }
 
-export const heard = (delta: string): LiveEvent => ({
-  type: "session.input_transcript.delta",
-  delta
+export const toolCalled = (
+  callId: string,
+  input: unknown,
+  name: string = MESSAGE_BOT_TOOL
+): LiveEvent => ({
+  type: "response.event",
+  delegation_id: "item_1",
+  event: {
+    type: "response.output_item.done",
+    item: { type: "function_call", call_id: callId, name, arguments: JSON.stringify(input) }
+  }
 })
 
-export const handedOff = (id: string): LiveEvent => ({
-  type: "session.delegation.created",
-  delegation: { id, type: "delegation", target: "client" }
-})
+export const toolOutputs = (
+  connection: FakeLiveConnection
+): ReadonlyArray<readonly [unknown, unknown]> =>
+  connection.sent
+    .filter((event) => event["type"] === "response.item.create")
+    .map((event) => field(event, "item"))
+    .map((item) => [field(item, "call_id"), JSON.parse(String(field(item, "output")))])
 
 export const spoken = (
   connection: FakeLiveConnection

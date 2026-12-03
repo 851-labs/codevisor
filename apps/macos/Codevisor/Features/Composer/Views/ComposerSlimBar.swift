@@ -23,7 +23,6 @@ struct ComposerSlimBar<Field: View>: View {
         .padding(.top, hasChips ? Self.horizontalPadding : Self.verticalPadding)
         .padding(.bottom, Self.verticalPadding)
         .composerGlassSurface(shape: Self.fieldShape, id: .composer, in: glassNamespace)
-      VoiceCallButton(metrics: ComposerSlimLayout.voiceCall)
     }
   }
 }
