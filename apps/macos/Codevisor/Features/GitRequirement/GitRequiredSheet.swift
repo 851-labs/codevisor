@@ -1,27 +1,28 @@
 import CodevisorCore
+import CodevisorUI
 import SwiftUI
 
 struct GitRequiredSheet: View {
   @State private var install = GitInstallProgress.notStarted
 
   var body: some View {
-    VStack(spacing: 20) {
-      GitRequiredHeader()
-      VStack(spacing: 12) {
-        Button("Install", action: openInstaller)
-          .buttonStyle(.borderedProminent)
-          .keyboardShortcut(.defaultAction)
-          .controlSize(.large)
-          .disabled(install == .opening)
-        GitInstallStatus(install: install)
-      }
+    SetupSheetLayout(header: header) {
+      GitInstallStatus(install: install)
+    } footer: {
+      SheetPrimaryButton("Install", isEnabled: install != .opening, fillsWidth: true, action: openInstaller)
     }
-    .padding(24)
-    .frame(width: 420)
     .animation(.snappy(duration: 0.2), value: install)
     .interactiveDismissDisabled()
     .onAppear { captureStep("shown") }
     .onDisappear { captureStep("resolved") }
+  }
+
+  private var header: SetupSheetHeader {
+    SetupSheetHeader(
+      symbol: "hammer",
+      title: "Codevisor Needs Apple's Developer Tools",
+      subtitle: "They include Git, which Codevisor uses to work with your projects."
+    )
   }
 
   private func openInstaller() {

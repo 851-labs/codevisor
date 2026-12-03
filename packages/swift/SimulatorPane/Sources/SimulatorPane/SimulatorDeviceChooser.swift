@@ -111,49 +111,75 @@ struct SimulatorCreateSheet: View {
   }
 
   var body: some View {
-    NavigationStack {
-      Form {
-        TextField("Name", text: $name, prompt: Text(deviceTypes.first { $0.identifier == deviceType }?.name ?? "Name"))
-        Picker("Device", selection: $deviceType) {
-          ForEach(SimulatorFamilies.order, id: \.self) { family in
-            let types = deviceTypes.filter { $0.productFamily == family }
-            if !types.isEmpty {
-              Section(family) {
-                ForEach(types) { Text($0.name).tag($0.identifier) }
-              }
+    form
+      .onAppear {
+        if deviceType.isEmpty {
+          deviceType =
+            model.device?.deviceType.identifier
+            ?? deviceTypes.first { $0.productFamily == "iPhone" }?.identifier ?? deviceTypes.first?.identifier ?? ""
+        }
+      }
+      .onChange(of: deviceType, initial: true) {
+        if !runtimes.contains(where: { $0.identifier == runtime }) { runtime = runtimes.last?.identifier ?? "" }
+      }
+  }
+
+  @ViewBuilder
+  private var form: some View {
+    #if os(macOS)
+      SetupSheet(
+        symbol: nil,
+        title: "New Simulator",
+        primaryTitle: "Create",
+        cancelTitle: "Cancel",
+        canContinue: canCreate,
+        onCancel: done,
+        onContinue: create,
+        stepsInCard: false
+      ) {
+        SetupSheetForm { fields }
+      }
+    #else
+      NavigationStack {
+        Form { fields }
+          .navigationTitle("New Simulator")
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
+            ToolbarItem(placement: .confirmationAction) {
+              Button("Create", action: create).disabled(!canCreate)
             }
           }
-        }
-        Picker("OS Version", selection: $runtime) {
-          ForEach(runtimes) { Text($0.name).tag($0.identifier) }
-        }
-        .disabled(runtimes.isEmpty)
       }
-      .formStyle(.grouped)
-      .navigationTitle("New Simulator")
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Create") {
-            let typeName = deviceTypes.first { $0.identifier == deviceType }?.name ?? "Simulator"
-            let trimmed = name.trimmingCharacters(in: .whitespaces)
-            model.create(name: trimmed.isEmpty ? typeName : trimmed, deviceType: deviceType, runtime: runtime)
-            done()
+    #endif
+  }
+
+  @ViewBuilder
+  private var fields: some View {
+    TextField("Name", text: $name, prompt: Text(deviceTypes.first { $0.identifier == deviceType }?.name ?? "Name"))
+    Picker("Device", selection: $deviceType) {
+      ForEach(SimulatorFamilies.order, id: \.self) { family in
+        let types = deviceTypes.filter { $0.productFamily == family }
+        if !types.isEmpty {
+          Section(family) {
+            ForEach(types) { Text($0.name).tag($0.identifier) }
           }
-          .disabled(deviceType.isEmpty || runtime.isEmpty)
         }
       }
     }
-    .frame(minWidth: 380, minHeight: 260)
-    .onAppear {
-      if deviceType.isEmpty {
-        deviceType =
-          model.device?.deviceType.identifier
-          ?? deviceTypes.first { $0.productFamily == "iPhone" }?.identifier ?? deviceTypes.first?.identifier ?? ""
-      }
+    Picker("OS Version", selection: $runtime) {
+      ForEach(runtimes) { Text($0.name).tag($0.identifier) }
     }
-    .onChange(of: deviceType, initial: true) {
-      if !runtimes.contains(where: { $0.identifier == runtime }) { runtime = runtimes.last?.identifier ?? "" }
-    }
+    .disabled(runtimes.isEmpty)
+  }
+
+  private var canCreate: Bool {
+    !deviceType.isEmpty && !runtime.isEmpty
+  }
+
+  private func create() {
+    let typeName = deviceTypes.first { $0.identifier == deviceType }?.name ?? "Simulator"
+    let trimmed = name.trimmingCharacters(in: .whitespaces)
+    model.create(name: trimmed.isEmpty ? typeName : trimmed, deviceType: deviceType, runtime: runtime)
+    done()
   }
 }

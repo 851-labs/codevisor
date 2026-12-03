@@ -4,7 +4,7 @@ import CodevisorUI
 import SwiftUI
 
 struct BotEditorSheet: View {
-  private static let avatarSize: CGFloat = 64
+  private static let avatarSize: CGFloat = 72
 
   private struct ModelChoice: Hashable {
     let harnessId: String
@@ -31,39 +31,39 @@ struct BotEditorSheet: View {
   private var isCreating: Bool { editor.editedBot == nil }
 
   var body: some View {
-    Form {
-      identitySection
-      if editor.showsProjects {
-        projectsSection
-      }
-      if let bot = editor.editedBot {
-        editedBotModelSection(bot)
-      } else {
-        modelSection
-      }
-      if editor.forkedBot != nil {
-        agentsSection
-      }
-      if let errorMessage = editor.errorMessage {
-        Section {
-          Text(errorMessage)
-            .foregroundStyle(.red)
-            .textSelection(.enabled)
+    SetupSheet(
+      symbol: nil,
+      title: headerTitle,
+      subtitle: isCreating ? nil : subtitle,
+      primaryTitle: confirmTitle,
+      cancelTitle: "Cancel",
+      canCancel: !editor.isSaving,
+      canContinue: editor.canSave && !editor.isSaving,
+      status: editor.isSaving ? "Saving…" : nil,
+      onCancel: { dismiss() },
+      onContinue: { Task { await save() } },
+      stepsInCard: false,
+      icon: AnyView(BotEditableAvatar(editor: editor, size: Self.avatarSize) { editsMascot = true })
+    ) {
+      SetupSheetForm {
+        Section { identityFields }
+        if editor.showsProjects {
+          projectsSection
         }
-      }
-    }
-    .formStyle(.grouped)
-    .toolbar {
-      ToolbarItem(placement: .cancellationAction) {
-        Button("Cancel") { dismiss() }
-          .disabled(editor.isSaving)
-      }
-      ToolbarItem(placement: .confirmationAction) {
-        if isCreating, editor.isSaving {
-          ProgressView().controlSize(.small)
+        if let bot = editor.editedBot {
+          editedBotModelSection(bot)
         } else {
-          Button(confirmTitle) { Task { await save() } }
-            .disabled(!editor.canSave)
+          modelSection
+        }
+        if editor.forkedBot != nil {
+          agentsSection
+        }
+        if let errorMessage = editor.errorMessage {
+          Section {
+            Text(errorMessage)
+              .foregroundStyle(.red)
+              .textSelection(.enabled)
+          }
         }
       }
     }
@@ -81,23 +81,6 @@ struct BotEditorSheet: View {
       .environment(environment)
     }
     .sheet(isPresented: $editsMascot) { mascotEditor }
-    .frame(width: 460)
-    .frame(maxHeight: 640)
-    .presentationSizing(.form.fitted(horizontal: false, vertical: true))
-  }
-
-  @ViewBuilder
-  private var identitySection: some View {
-    if isCreating {
-      Section {
-        identityFields
-      } header: {
-        BotCreateHeader(title: createTitle, editor: editor) { editsMascot = true }
-      }
-    } else {
-      Section { header }
-      Section { identityFields }
-    }
   }
 
   @ViewBuilder
@@ -134,13 +117,9 @@ struct BotEditorSheet: View {
     }
   }
 
-  private var header: some View {
-    SheetHeaderCard(
-      title: editor.trimmedName.isEmpty ? "New Bot" : editor.trimmedName, subtitle: subtitle,
-      isWorking: editor.isSaving
-    ) {
-      BotEditableAvatar(editor: editor, size: Self.avatarSize) { editsMascot = true }
-    }
+  private var headerTitle: String {
+    guard !isCreating else { return createTitle }
+    return editor.trimmedName.isEmpty ? "New Bot" : editor.trimmedName
   }
 
   @ViewBuilder

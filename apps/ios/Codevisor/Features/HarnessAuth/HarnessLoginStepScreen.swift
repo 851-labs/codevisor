@@ -21,6 +21,7 @@ struct HarnessLoginStepScreen: View {
   let submitCode: (String) async -> String?
   let submitApiKey: (ServerHarnessAccount, ServerHarnessAuthMethod, String) async -> String?
   let cancel: () -> Void
+  var instructions: String?
 
   @Environment(\.openURL) private var openURL
   @State private var input = ""
@@ -71,9 +72,10 @@ struct HarnessLoginStepScreen: View {
     switch step {
     case .flow(let flow) where flow.kind == "pasteCode":
       Section {
-        TextField("Code", text: $input)
+        SecureField("Code", text: $input)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
+          .privacySensitive()
           .submitLabel(.continue)
           .onSubmit { submit() }
       } footer: {
@@ -108,12 +110,12 @@ struct HarnessLoginStepScreen: View {
           }
         }
       } footer: {
-        Text("Copy this code, then open the sign-in page in your browser.")
+        Text(instructions ?? "Copy this code, then open the sign-in page in your browser.")
       }
 
     case .flow:
       Section {
-        Label("Finish signing in in your browser.", systemImage: "safari")
+        Label(instructions ?? "Finish signing in in your browser.", systemImage: "safari")
       }
 
     case .apiKey(_, let method):

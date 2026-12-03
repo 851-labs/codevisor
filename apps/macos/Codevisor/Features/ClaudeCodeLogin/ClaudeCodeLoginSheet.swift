@@ -1,5 +1,6 @@
 import CodevisorClient
 import CodevisorCore
+import CodevisorUI
 import SwiftUI
 
 struct ClaudeCodeLoginSheet: View {
@@ -7,27 +8,37 @@ struct ClaudeCodeLoginSheet: View {
   let login: FirstRunClaudeCodeLogin
 
   var body: some View {
-    VStack(spacing: 20) {
-      ClaudeCodeLoginHeader(email: question.email)
-      VStack(spacing: 12) {
-        HStack {
-          Button("Not Now") { answer(.notNow) }
-            .keyboardShortcut(.cancelAction)
-          Spacer()
-          Button("Sign In…") { answer(.signIn) }
-          Button("Transfer") { answer(.transfer) }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-        }
-        .controlSize(.large)
-        .disabled(login.isAnswering)
-        ClaudeCodeLoginStatus(login: login)
+    SetupSheetLayout(header: header) {
+      ClaudeCodeLoginStatus(login: login)
+    } footer: {
+      Group {
+        Button("Not Now") { answer(.notNow) }
+          .keyboardShortcut(.cancelAction)
+        Spacer()
+        Button("Sign In…") { answer(.signIn) }
+        SheetPrimaryButton("Transfer") { answer(.transfer) }
       }
+      .disabled(login.isAnswering)
     }
-    .padding(24)
-    .frame(width: 420)
     .animation(.snappy(duration: 0.2), value: login.isAnswering)
     .interactiveDismissDisabled()
+  }
+
+  private var header: SetupSheetHeader {
+    SetupSheetHeader(
+      symbol: nil,
+      title: "Use Your Claude Code Sign-In?",
+      subtitle: explanation,
+      icon: AnyView(
+        HarnessIcon(harnessId: "claude-code", size: 30, weight: .medium)
+          .foregroundStyle(.secondary)
+          .accessibilityHidden(true))
+    )
+  }
+
+  private var explanation: String {
+    guard let email = question.email else { return "Transferring it signs you out of Claude Code on this Mac." }
+    return "Transferring \(email) signs you out of Claude Code on this Mac."
   }
 
   private func answer(_ choice: ServerFirstRunClaudeCodeLoginAnswer.Choice) {

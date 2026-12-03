@@ -2,6 +2,7 @@ import { Schema } from "effect"
 
 import { OpenCodeIntegration, openCodeProvidersFromIntegrations } from "./integrations.js"
 import { responseList } from "./internal.js"
+import { waitForPlugins } from "./plugins.js"
 import type { makeOpenCodeServerPool } from "./pool.js"
 import { startOpenCodeServer, type OpenCodeServer, type OpenCodeServerOptions } from "./server.js"
 
@@ -72,10 +73,11 @@ export const makeOpenCode2Accounts = (deps: {
           })
       }),
     providers: (profile: OpenCodeProfileRuntime) =>
-      withServer(profile, async (server) =>
-        openCodeProvidersFromIntegrations(
+      withServer(profile, async (server) => {
+        await waitForPlugins(server, profile.cwd)
+        return openCodeProvidersFromIntegrations(
           integrations(await server.request("/api/integration", { location: profile.cwd }))
         )
-      )
+      })
   }
 }

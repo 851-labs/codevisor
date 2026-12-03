@@ -10,13 +10,13 @@ import SwiftUI
 struct HarnessProviderSignInSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
-  @Environment(\.harnessCodeStepView) private var codeStepView
+  @Environment(\.harnessSignInStepView) private var signInStepView
 
   @State private var draft: HarnessProviderSignInDraft
   private let configuredIds: Set<String>
   private let onComplete: () async -> Void
   #if os(macOS)
-    @State private var search = ""
+    @State private var choosing: Bool
   #endif
 
   init(accounts: HarnessProviderAccounts, providerId: String?, onComplete: @escaping () async -> Void) {
@@ -25,17 +25,24 @@ struct HarnessProviderSignInSheet: View {
         providers: accounts.available, providerId: providerId, backend: accounts.backend))
     configuredIds = Set(accounts.configured.map(\.id))
     self.onComplete = onComplete
+    #if os(macOS)
+      _choosing = State(initialValue: providerId == nil)
+    #endif
   }
 
   private var title: String {
-    if draft.signIn != nil { return draft.provider?.name ?? "Sign In" }
-    return draft.isReplacing ? "Replace Credential" : "Add Provider"
+    #if os(macOS)
+      return draft.provider?.name ?? "Add Provider"
+    #else
+      if draft.signIn != nil { return draft.provider?.name ?? "Sign In" }
+      return draft.isReplacing ? "Replace Credential" : "Add Provider"
+    #endif
   }
 
   var body: some View {
     Group {
-      if let codeStep, let codeStepView {
-        codeStepView.make(codeStep)
+      if let signInStep, let signInStepView {
+        signInStepView.make(signInStep)
       } else {
         form
       }
@@ -53,25 +60,65 @@ struct HarnessProviderSignInSheet: View {
     .onDisappear { Task { await draft.dismissed() } }
   }
 
-  private var codeStep: HarnessCodeStep? {
-    guard let signIn = draft.signIn, signIn.isHarnessCodeStep, let harnessName = signIn.harnessName else {
-      return nil
-    }
-    return HarnessCodeStep(
-      id: signIn.id, harnessName: harnessName, url: signIn.url,
+  private var signInStep: HarnessSignInStep? {
+    guard let signIn = draft.signIn, let kind = stepKind(signIn) else { return nil }
+    return HarnessSignInStep(
+      id: signIn.id, title: signIn.harnessName ?? draft.provider?.name ?? "Provider", kind: kind,
+      url: signIn.url, userCode: signIn.userCode, instructions: signIn.instructions,
       submit: { await draft.submitCode($0) },
       cancel: { Task { await draft.cancelSignIn() } })
   }
 
-  private var form: some View {
-    NavigationStack {
-      #if os(macOS)
-        if draft.signIn != nil {
-          content.navigationTitle(title)
-        } else {
-          content
+  private func stepKind(_ signIn: HarnessProviderSignIn) -> HarnessSignInStep.Kind? {
+    if signIn.asksForCode { return .pasteCode }
+    guard signIn.waitsForBrowser else { return nil }
+    return signIn.userCode == nil ? .browser : .deviceCode
+  }
+
+  #if os(macOS)
+    @ViewBuilder
+    private var form: some View {
+      if choosing {
+        HarnessProviderChooser(
+          title: "Add Provider", providers: draft.providers, configuredIds: configuredIds, choose: choose
+        )
+        .sheetFooter { footer }
+        .sheetSize(.list)
+      } else {
+        content
+          .setupSheetFormFitting()
+          .padding(20)
+          .sheetTitle(title)
+          .sheetFooter { footer }
+          .frame(width: SheetMetrics.list.width.ideal)
+      }
+    }
+
+    private var footer: some View {
+      SheetFooter(status: draft.status, back: backAction) {
+        Button("Cancel", role: .cancel) { dismiss() }
+          .keyboardShortcut(.cancelAction)
+          .disabled(draft.isWorking)
+        if !choosing, let actionTitle = draft.actionTitle {
+          Button(actionTitle) { submit() }
+            .keyboardShortcut(.defaultAction)
+            .disabled(!draft.canSubmit)
         }
-      #else
+      }
+    }
+
+    private var backAction: (() -> Void)? {
+      guard !choosing, !draft.isReplacing, draft.signIn == nil, !draft.isWorking else { return nil }
+      return { choosing = true }
+    }
+
+    private func choose(_ providerId: String) {
+      draft.providerId = providerId
+      choosing = false
+    }
+  #else
+    private var form: some View {
+      NavigationStack {
         content.navigationTitle(title)
           .navigationBarTitleDisplayMode(.inline)
           .toolbar {
@@ -84,26 +131,10 @@ struct HarnessProviderSignInSheet: View {
               SheetConfirmToolbarItem(actionTitle, isEnabled: draft.canSubmit) { submit() }
             }
           }
-      #endif
-    }
-    #if os(macOS)
-      .safeAreaInset(edge: .bottom, spacing: 0) {
-        SheetFooter(status: draft.status) {
-          Button("Cancel", role: .cancel) { dismiss() }
-          .keyboardShortcut(.cancelAction)
-          .disabled(draft.isWorking)
-          if let actionTitle = draft.actionTitle {
-            Button(actionTitle) { submit() }
-            .keyboardShortcut(.defaultAction)
-            .disabled(!draft.canSubmit)
-          }
-        }
       }
-      .sheetSize(.list)
-    #else
       .sheetStatus(draft.status)
-    #endif
-  }
+    }
+  #endif
 
   @ViewBuilder
   private var content: some View {
@@ -115,30 +146,17 @@ struct HarnessProviderSignInSheet: View {
       .formStyle(.grouped)
     } else {
       #if os(macOS)
-        VStack(spacing: 0) {
-          List(filteredProviders, selection: providerSelection) { provider in
-            HStack {
-              Text(provider.name)
-              Spacer()
-              if configuredIds.contains(provider.id) {
-                Text("Signed In").foregroundStyle(.secondary)
-              }
-            }
-            .tag(provider.id)
-          }
-          .searchable(text: $search, placement: .toolbar, prompt: "Search providers")
-          if hasPanel {
-            Divider()
-            VStack(alignment: .leading, spacing: 12) {
-              if let error = draft.errorMessage {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-              }
+        Form {
+          errorSection
+          Section {
+            if hasAuthentication {
               authentication
+            } else if let method = draft.method {
+              LabeledContent("Sign In With", value: method.label)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
           }
         }
+        .formStyle(.grouped)
       #else
         Form {
           errorSection
@@ -166,10 +184,6 @@ struct HarnessProviderSignInSheet: View {
     return provider.methods.count > 1 || !draft.visiblePrompts.isEmpty || draft.method?.kind == .apiKey
   }
 
-  private var hasPanel: Bool {
-    hasAuthentication || draft.errorMessage != nil
-  }
-
   @ViewBuilder
   private var errorSection: some View {
     if let error = draft.errorMessage {
@@ -193,9 +207,9 @@ struct HarnessProviderSignInSheet: View {
       field(prompt, text: inputBinding(prompt.id))
     }
     if draft.method?.kind == .apiKey {
-      SecureField("API Key", text: $draft.apiKey)
-        .textContentType(.password)
+      SecureField("API Key", text: $draft.apiKey, prompt: Text("Paste your API key"))
         .privacySensitive()
+        .autocorrectionDisabled()
         .onSubmit { submit() }
     }
   }
@@ -233,9 +247,10 @@ struct HarnessProviderSignInSheet: View {
       #if os(macOS)
         .pickerStyle(.menu)
       #endif
-    case .secret:
+    case .secret, .code:
       SecureField(prompt.placeholder ?? prompt.message, text: text)
         .privacySensitive()
+        .autocorrectionDisabled()
         .onSubmit { submit() }
     case .text:
       TextField(prompt.message, text: text, prompt: prompt.placeholder.map(Text.init))
@@ -264,15 +279,4 @@ struct HarnessProviderSignInSheet: View {
     #endif
   }
 
-  #if os(macOS)
-    private var filteredProviders: [HarnessProvider] {
-      let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !query.isEmpty else { return draft.providers }
-      return draft.providers.filter { $0.name.localizedStandardContains(query) }
-    }
-
-    private var providerSelection: Binding<String?> {
-      Binding(get: { draft.providerId }, set: { if let id = $0 { draft.providerId = id } })
-    }
-  #endif
 }

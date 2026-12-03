@@ -1,7 +1,7 @@
 import CodevisorCore
 import SwiftUI
 
-public struct HarnessProviderAccountsView: View {
+public struct HarnessProviderAccountsView<Header: View>: View {
   @Environment(AppEnvironment.self) private var environment
   @Environment(\.sharedHarnessAccounts) private var isShared
 
@@ -10,17 +10,20 @@ public struct HarnessProviderAccountsView: View {
   private let profile: ServerHarnessAccount?
   private let request: HarnessMachineSignIn?
   private let onChange: () async -> Void
+  private let header: Header
   @State private var accounts: HarnessProviderAccounts?
 
   public init(
     harness: ServerHarness, machineId: String, profile: ServerHarnessAccount? = nil,
-    request: HarnessMachineSignIn? = nil, onChange: @escaping () async -> Void = {}
+    request: HarnessMachineSignIn? = nil, onChange: @escaping () async -> Void = {},
+    @ViewBuilder header: () -> Header
   ) {
     self.harness = harness
     self.machineId = machineId
     self.profile = profile
     self.request = request
     self.onChange = onChange
+    self.header = header()
   }
 
   private var isMachineDefault: Bool { !isShared && (profile == nil || profile?.profileKind == "default") }
@@ -40,7 +43,8 @@ public struct HarnessProviderAccountsView: View {
       if let accounts {
         HarnessProvidersPane(
           accounts: accounts, harness: harness, inherited: inherited, scope: scope, request: request,
-          onChange: onChange)
+          onChange: onChange
+        ) { header }
       } else {
         SheetLoadingView("Loading providers…")
       }
@@ -56,5 +60,16 @@ public struct HarnessProviderAccountsView: View {
         }
       accounts = HarnessProviderAccounts(backend: backend, providerAccountsOnly: isMachineDefault)
     }
+  }
+}
+
+extension HarnessProviderAccountsView where Header == EmptyView {
+  public init(
+    harness: ServerHarness, machineId: String, profile: ServerHarnessAccount? = nil,
+    request: HarnessMachineSignIn? = nil, onChange: @escaping () async -> Void = {}
+  ) {
+    self.init(
+      harness: harness, machineId: machineId, profile: profile, request: request, onChange: onChange
+    ) { EmptyView() }
   }
 }

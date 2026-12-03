@@ -250,6 +250,21 @@ struct HarnessProviderAccountsTests {
     #expect(draft.actionTitle == "Sign In")
   }
 
+  @Test("A sign-in asks for a code only when waiting on one, and waits for the browser only while it has a page")
+  func signInSteps() {
+    let code = HarnessProviderPrompt(id: "code", kind: .code, message: "Authorization Code")
+    let domain = HarnessProviderPrompt(id: "domain", kind: .text, message: "Domain")
+    let page = "https://provider.example/authorize"
+
+    #expect(HarnessProviderSignIn(id: "a", state: .waiting, url: page, prompt: code).asksForCode)
+    #expect(HarnessProviderSignIn(id: "b", state: .waiting, harnessName: "Claude Code").asksForCode)
+    #expect(!HarnessProviderSignIn(id: "c", state: .waiting, prompt: domain).asksForCode)
+    #expect(!HarnessProviderSignIn(id: "c", state: .waiting, prompt: domain).waitsForBrowser)
+    #expect(HarnessProviderSignIn(id: "d", state: .running, url: page).waitsForBrowser)
+    #expect(HarnessProviderSignIn(id: "e", state: .running, userCode: "ABCD-1234").waitsForBrowser)
+    #expect(!HarnessProviderSignIn(id: "f", state: .running, instructions: "Starting…").waitsForBrowser)
+  }
+
   @Test("A harness code step keeps its place on a wrong code, finishes on the right one, and cancels back")
   func harnessCodeStep() async {
     let backend = FakeProviderBackend()

@@ -31,7 +31,7 @@ struct OpenCodeProviderAuthenticationView: View {
   @State var errorMessage: String?
   @State var profilesLoaded = false
   @State var profilesError: String?
-  @State private var showingNewProfile = false
+  @State var showingNewProfile = false
   @State var newProfileName = ""
   @State var profilePendingRename: ServerHarnessAccount?
   @State var profileNameDraft = ""
@@ -49,7 +49,7 @@ struct OpenCodeProviderAuthenticationView: View {
           profiles.navigationTitle("OpenCode Accounts")
         }
         .onPreferenceChange(HarnessAccountsWorkingPreference.self) { providersWorkingLabel = $0 }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .sheetFooter {
           SheetFooter(status: footerStatus) {
             Button("Done") { dismiss() }
               .keyboardShortcut(.defaultAction)
@@ -97,76 +97,20 @@ struct OpenCodeProviderAuthenticationView: View {
     }
   }
 
-  private var profiles: some View {
-    HStack(spacing: 0) {
-      profileSidebar
-      Divider()
-      profileDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-  }
-
-  private var profileSidebar: some View {
-    VStack(spacing: 0) {
-      List(selection: $selectedAccountId) {
-        Section("Profiles") {
-          ForEach(accounts) { account in
-            profileRow(account)
-              .tag(account.id)
-              .contextMenu {
-                if !account.isActive {
-                  Button("Use for New Chats") { Task { await activate(account) } }
-                }
-                if account.profileKind == "managed" {
-                  Divider()
-                  Button("Rename Profile…") { requestProfileRename(account) }
-                  Button("Remove Profile", role: .destructive) {
-                    requestProfileRemoval(account)
-                  }
-                }
-              }
-          }
-        }
-      }
-      .listStyle(.sidebar)
-
-      Divider()
-
-      HStack(spacing: 10) {
-        Button {
-          newProfileName = "Profile \(accounts.filter { $0.profileKind == "managed" }.count + 1)"
-          showingNewProfile = true
-        } label: {
-          Image(systemName: "plus")
-        }
-        .disabled(!profilesLoaded || isWorking)
-        .help("Add Profile")
-        .accessibilityLabel("Add Profile")
-
-        Button {
-          if let account = selectedAccount { requestProfileRemoval(account) }
-        } label: {
-          Image(systemName: "minus")
-        }
-        .disabled(selectedAccount?.profileKind != "managed" || isWorking)
-        .help("Remove Profile")
-        .accessibilityLabel("Remove Profile")
-
-        Spacer()
-      }
-      .buttonStyle(.borderless)
-      .padding(10)
-    }
-    .frame(width: 220)
-  }
-
   @ViewBuilder
-  private var profileDetail: some View {
+  private var profiles: some View {
     if let account = selectedAccount {
       HarnessProviderAccountsView(
         harness: harness, machineId: scopedServerId, profile: account,
-        request: didOpenRequestedProvider ? nil : signInRequest
-      ) { await refreshHarness() }
-      .environment(\.harnessCodeStepView, HarnessCodeStepView { HarnessCodeStepSheet(step: $0) })
+        request: didOpenRequestedProvider ? nil : signInRequest,
+        onChange: { await refreshHarness() }
+      ) {
+        OpenCodeProfilePicker(
+          profiles: accounts, selected: account, isWorking: isWorking, name: profileName,
+          onSelect: select, onNew: requestNewProfile, onRename: requestProfileRename,
+          onRemove: requestProfileRemoval)
+      }
+      .environment(\.harnessSignInStepView, HarnessSignInStepView { HarnessSignInStepSheet(step: $0) })
       .id(account.id)
     } else if let profilesError {
       ContentUnavailableView {
@@ -179,22 +123,7 @@ struct OpenCodeProviderAuthenticationView: View {
     } else if !profilesLoaded {
       SheetLoadingView("Loading profiles…")
     } else {
-      ContentUnavailableView("No Profile Selected", systemImage: "person.crop.circle")
-    }
-  }
-
-  private func profileRow(_ account: ServerHarnessAccount) -> some View {
-    HStack(spacing: 8) {
-      Image(systemName: account.profileKind == "default" ? "desktopcomputer" : "person.crop.circle")
-        .foregroundStyle(.secondary)
-        .frame(width: 18)
-      Text(profileName(account))
-        .lineLimit(1)
-      Spacer()
-      if account.isActive {
-        Image(systemName: "checkmark")
-          .accessibilityLabel("Used for new chats")
-      }
+      ContentUnavailableView("No Profiles", systemImage: "person.crop.circle")
     }
   }
 

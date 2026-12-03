@@ -53,7 +53,7 @@ struct HarnessAuthenticationView: View {
           accountsForm
             .navigationTitle(authenticationTitle)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .sheetFooter {
           SheetFooter(status: model.operation) {
             Button("Done") { dismiss() }
               .keyboardShortcut(.defaultAction)
@@ -113,9 +113,7 @@ struct HarnessAuthenticationView: View {
         }
       }
       Section {
-        if !isShared, !HarnessRegistry.descriptor(for: harness.id).usesFleetAccountRows,
-          let source = HarnessSharedCredentials(rawValue: harness.id)
-        {
+        if !isShared, let source = Self.sharedCredentialRows(for: harness.id) {
           HarnessSharedAccountRows(source: source)
         }
         ForEach(model.accounts) { account in accountRow(account) }
@@ -129,6 +127,13 @@ struct HarnessAuthenticationView: View {
     }
     .formStyle(.grouped)
     .disabled(model.isWorking)
+  }
+
+  static func sharedCredentialRows(for harnessId: String) -> HarnessSharedCredentials? {
+    guard !HarnessRegistry.descriptor(for: harnessId).usesFleetAccountRows,
+      let source = HarnessSharedCredentials(rawValue: harnessId), !source.hasProviders
+    else { return nil }
+    return source
   }
 
   @ViewBuilder

@@ -36,7 +36,6 @@ struct SkillCreateSheet: View {
         }
       }
       .formStyle(.grouped)
-      Divider()
       HStack {
         Spacer()
         Button("Cancel") { dismiss() }
@@ -47,9 +46,11 @@ struct SkillCreateSheet: View {
         .keyboardShortcut(.defaultAction)
         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || isSaving)
       }
+      .controlSize(.large)
       .padding()
     }
     .frame(width: 460, height: 420)
+    .sheetBackground()
   }
 
   private func save() async {
@@ -76,19 +77,9 @@ struct SkillRemoteImportSheet: View {
   @State private var errorMessage: String?
 
   var body: some View {
-    NavigationStack {
-      sheetContent
-        .navigationDestination(
-          isPresented: Binding(
-            get: { candidates != nil },
-            set: { if !$0 { candidates = nil; selection = []; errorMessage = nil } }
-          )
-        ) {
-          sheetContent
-            .navigationBarBackButtonHidden(isWorking)
-        }
-    }
-    .frame(width: 480, height: candidates == nil ? 220 : 420)
+    sheetContent
+      .sheetTitle("Import Skills")
+      .frame(width: 480, height: candidates == nil ? 220 : 420)
   }
 
   private var sheetContent: some View {
@@ -132,7 +123,7 @@ struct SkillRemoteImportSheet: View {
         }
       }
       .formStyle(.grouped)
-      SheetFooter {
+      SheetFooter(back: backAction) {
         Button("Cancel") { dismiss() }
           .keyboardShortcut(.cancelAction)
         if candidates == nil {
@@ -150,7 +141,17 @@ struct SkillRemoteImportSheet: View {
         }
       }
     }
-    .navigationTitle("Import Skills")
+  }
+
+  private var backAction: (() -> Void)? {
+    guard candidates != nil, !isWorking else { return nil }
+    return startOver
+  }
+
+  private func startOver() {
+    candidates = nil
+    selection = []
+    errorMessage = nil
   }
 
   private var importLabel: String {

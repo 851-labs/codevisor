@@ -1,7 +1,7 @@
 import CodevisorCore
 import SwiftUI
 
-public struct HarnessProvidersPane: View {
+public struct HarnessProvidersPane<Header: View>: View {
   @Environment(AppEnvironment.self) private var environment
   @Environment(\.sharedHarnessAccounts) private var isShared
 
@@ -11,17 +11,17 @@ public struct HarnessProvidersPane: View {
   private let scope: String
   private let request: HarnessMachineSignIn?
   private let onChange: () async -> Void
+  private let header: Header
+  private let hasHeader: Bool
 
   @State private var signIn: SignInRequest?
   @State private var pendingRemoval: HarnessProvider?
   @State private var didOpenRequest = false
-  #if os(macOS)
-    @State private var selectedProviderId: String?
-  #endif
 
   public init(
     accounts: HarnessProviderAccounts, harness: ServerHarness, inherited: HarnessSharedCredentials?,
-    scope: String, request: HarnessMachineSignIn? = nil, onChange: @escaping () async -> Void = {}
+    scope: String, request: HarnessMachineSignIn? = nil, onChange: @escaping () async -> Void = {},
+    @ViewBuilder header: () -> Header
   ) {
     self.accounts = accounts
     self.harness = harness
@@ -29,6 +29,8 @@ public struct HarnessProvidersPane: View {
     self.scope = scope
     self.request = request
     self.onChange = onChange
+    self.header = header()
+    hasHeader = Header.self != EmptyView.self
   }
 
   private var hasInherited: Bool {
@@ -38,12 +40,14 @@ public struct HarnessProvidersPane: View {
 
   private var canAdd: Bool { !accounts.available.isEmpty && !accounts.isWorking }
 
+  private var hasNoProviders: Bool { accounts.configured.isEmpty && !hasInherited }
+
   public var body: some View {
     Group {
       switch accounts.load {
-      case .loading:
+      case .loading where !hasHeader:
         SheetLoadingView("Loading providers…")
-      case .failed(let message):
+      case .failed(let message) where !hasHeader:
         ContentUnavailableView {
           Label("Couldn’t Load Providers", systemImage: "exclamationmark.triangle")
         } description: {
@@ -51,15 +55,13 @@ public struct HarnessProvidersPane: View {
         } actions: {
           Button("Retry") { Task { await accounts.reload() } }
         }
-      case .loaded:
-        if accounts.configured.isEmpty && !hasInherited {
-          HarnessSignInInvitation(harnessId: harness.id, harnessName: harness.name, errorMessage: inlineError) {
-            Button("Sign In", systemImage: "plus") { signIn = SignInRequest(providerId: nil) }
-              .disabled(!canAdd)
-          }
-        } else {
-          providerList
+      case .loaded where hasNoProviders && !hasHeader:
+        HarnessSignInInvitation(harnessId: harness.id, harnessName: harness.name, errorMessage: inlineError) {
+          Button("Sign In", systemImage: "plus") { signIn = SignInRequest(providerId: nil) }
+            .disabled(!canAdd)
         }
+      default:
+        providerList
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -113,37 +115,22 @@ public struct HarnessProvidersPane: View {
   @ViewBuilder
   private var providerList: some View {
     #if os(macOS)
-      VStack(spacing: 0) {
-        List(selection: $selectedProviderId) { providerSection }
-          .listStyle(.inset)
-        Divider()
-        HStack(spacing: 10) {
-          Button {
-            signIn = SignInRequest(providerId: nil)
-          } label: {
-            Image(systemName: "plus")
+      Form {
+        header
+        Section {
+          providerRows
+        } header: {
+          Text("Providers")
+        } footer: {
+          HStack {
+            Spacer(minLength: 0)
+            Button("Add Provider…", systemImage: "plus") { signIn = SignInRequest(providerId: nil) }
+              .disabled(!canAdd)
           }
-          .disabled(!canAdd)
-          .help("Add Provider")
-          .accessibilityLabel("Add Provider")
-
-          Button {
-            pendingRemoval = accounts.configured.first { $0.id == selectedProviderId }
-          } label: {
-            Image(systemName: "minus")
-          }
-          .disabled(selectedProviderId == nil || accounts.isWorking)
-          .help("Remove Credential")
-          .accessibilityLabel("Remove Credential")
-
-          Spacer()
+          .font(.body)
         }
-        .buttonStyle(.borderless)
-        .padding(10)
       }
-      .onChange(of: accounts.configured.map(\.id)) { _, ids in
-        if let selectedProviderId, !ids.contains(selectedProviderId) { self.selectedProviderId = nil }
-      }
+      .formStyle(.grouped)
     #else
       List {
         if let inlineError {
@@ -151,19 +138,43 @@ public struct HarnessProvidersPane: View {
             Label(inlineError, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
           }
         }
+        header
         providerSection
       }
     #endif
   }
 
+  #if os(macOS)
+    @ViewBuilder
+    private var providerRows: some View {
+      switch accounts.load {
+      case .loading:
+        SheetActivityLabel("Loading providers…")
+      case .failed(let message):
+        HStack {
+          Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+          Spacer()
+          Button("Retry") { Task { await accounts.reload() } }
+        }
+      case .loaded where hasNoProviders:
+        Text("No Providers").foregroundStyle(.secondary)
+      case .loaded:
+        providerSectionRows
+      }
+    }
+  #endif
+
   private var providerSection: some View {
-    Section("Providers") {
-      if let inherited {
-        HarnessSharedAccountRows(source: inherited, excludingProviderIds: Set(accounts.configured.map(\.id)))
-      }
-      ForEach(accounts.configured) { provider in
-        row(provider)
-      }
+    Section("Providers") { providerSectionRows }
+  }
+
+  @ViewBuilder
+  private var providerSectionRows: some View {
+    if let inherited {
+      HarnessSharedAccountRows(source: inherited, excludingProviderIds: Set(accounts.configured.map(\.id)))
+    }
+    ForEach(accounts.configured) { provider in
+      row(provider)
     }
   }
 
@@ -171,14 +182,21 @@ public struct HarnessProvidersPane: View {
   private func row(_ provider: HarnessProvider) -> some View {
     let replaceable = !provider.methods.isEmpty
     #if os(macOS)
-      HarnessProviderRow(provider: provider)
-        .tag(provider.id)
-        .contextMenu {
-          Button("Replace Credential…") { signIn = SignInRequest(providerId: provider.id) }
-            .disabled(!replaceable || accounts.isWorking)
-          Button("Remove Credential…", role: .destructive) { pendingRemoval = provider }
-            .disabled(accounts.isWorking)
+      HStack(spacing: 10) {
+        HarnessProviderRow(provider: provider)
+        Menu {
+          actions(for: provider, replaceable: replaceable)
+        } label: {
+          Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Provider Actions")
+        .accessibilityLabel("Actions for \(provider.name)")
+      }
+      .contextMenu { actions(for: provider, replaceable: replaceable) }
     #else
       Button {
         signIn = SignInRequest(providerId: provider.id)
@@ -198,6 +216,16 @@ public struct HarnessProvidersPane: View {
     #endif
   }
 
+  #if os(macOS)
+    @ViewBuilder
+    private func actions(for provider: HarnessProvider, replaceable: Bool) -> some View {
+      Button("Replace Credential…") { signIn = SignInRequest(providerId: provider.id) }
+        .disabled(!replaceable || accounts.isWorking)
+      Button("Remove Credential…", role: .destructive) { pendingRemoval = provider }
+        .disabled(accounts.isWorking)
+    }
+  #endif
+
   private var inlineError: String? {
     #if os(iOS)
       accounts.errorMessage
@@ -212,6 +240,18 @@ public struct HarnessProvidersPane: View {
 
   private var removalIsPresented: Binding<Bool> {
     Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } })
+  }
+}
+
+extension HarnessProvidersPane where Header == EmptyView {
+  public init(
+    accounts: HarnessProviderAccounts, harness: ServerHarness, inherited: HarnessSharedCredentials?,
+    scope: String, request: HarnessMachineSignIn? = nil, onChange: @escaping () async -> Void = {}
+  ) {
+    self.init(
+      accounts: accounts, harness: harness, inherited: inherited, scope: scope, request: request,
+      onChange: onChange
+    ) { EmptyView() }
   }
 }
 

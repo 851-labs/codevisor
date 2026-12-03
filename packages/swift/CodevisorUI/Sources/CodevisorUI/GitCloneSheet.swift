@@ -36,12 +36,7 @@ public struct GitCloneSheet: View {
             repositoryFields
           }
           if let errorMessage {
-            Section {
-              Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                .font(.callout)
-                .foregroundStyle(.red)
-                .textSelection(.enabled)
-            }
+            Section { GitCloneError(message: errorMessage) }
           }
         }
         .navigationTitle("Clone Repository")
@@ -71,33 +66,33 @@ public struct GitCloneSheet: View {
       .presentationDetents([.medium, .large])
       .presentationDragIndicator(.visible)
     #else
-      VStack(alignment: .leading, spacing: 12) {
-        Text("Clone Repository")
-          .font(.headline)
-        repositoryFields
-          .textFieldStyle(.roundedBorder)
-        if isCloning || !logLines.isEmpty { cloneLog }
-        if let errorMessage {
-          Text(errorMessage)
-            .font(.callout)
-            .foregroundStyle(.red)
-            .textSelection(.enabled)
-        }
-        HStack {
-          if isCloning {
-            ProgressView().controlSize(.small)
-            Text("Cloning…").foregroundStyle(.secondary)
+      SetupSheet(
+        symbol: nil,
+        title: "Clone Repository",
+        subtitle: "On \(machineName)",
+        primaryTitle: "Clone",
+        cancelTitle: "Cancel",
+        canCancel: !isCloning,
+        canContinue: !isCloning && !trimmedUrl.isEmpty,
+        status: isCloning ? "Cloning…" : nil,
+        onCancel: { dismiss() },
+        onContinue: clone,
+        stepsInCard: false
+      ) {
+        VStack(spacing: 12) {
+          SetupSheetForm {
+            Section { repositoryFields }
+            if let errorMessage {
+              Section { GitCloneError(message: errorMessage) }
+            }
           }
-          Spacer()
-          Button("Cancel") { dismiss() }
-            .disabled(isCloning)
-          Button("Clone") { clone() }
-            .keyboardShortcut(.defaultAction)
-            .disabled(isCloning || trimmedUrl.isEmpty)
+          if isCloning || !logLines.isEmpty {
+            cloneLog
+              .padding(12)
+              .background(Color.cardBackgroundColor, in: .rect(cornerRadius: 12))
+          }
         }
       }
-      .padding(20)
-      .frame(width: 480)
       .interactiveDismissDisabled(isCloning)
     #endif
   }
@@ -115,7 +110,7 @@ public struct GitCloneSheet: View {
       #endif
 
       TextField(
-        "Project Name (Optional)",
+        Self.nameLabel,
         text: Binding(
           get: { name },
           set: {
@@ -123,7 +118,7 @@ public struct GitCloneSheet: View {
             nameWasEdited = true
           }
         ),
-        prompt: Text("Project Name (Optional)")
+        prompt: Text(Self.namePrompt)
       )
       .disabled(isCloning)
     }
@@ -135,7 +130,9 @@ public struct GitCloneSheet: View {
       text: $url,
       prompt: Text(verbatim: "https://github.com/you/project.git")
     )
-    .font(.body.monospaced())
+    #if os(iOS)
+      .font(.body.monospaced())
+    #endif
     .disabled(isCloning)
     .onSubmit { clone() }
     .onChange(of: url) { _, newValue in
@@ -163,6 +160,14 @@ public struct GitCloneSheet: View {
       }
     }
   }
+
+  #if os(macOS)
+    private static let nameLabel = "Project Name"
+    private static let namePrompt = "Optional"
+  #else
+    private static let nameLabel = "Project Name (Optional)"
+    private static let namePrompt = "Project Name (Optional)"
+  #endif
 
   private var trimmedUrl: String {
     url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -286,5 +291,16 @@ public struct GitCloneSheet: View {
     default:
       fallback
     }
+  }
+}
+
+private struct GitCloneError: View {
+  let message: String
+
+  var body: some View {
+    Label(message, systemImage: "exclamationmark.triangle.fill")
+      .font(.callout)
+      .foregroundStyle(.red)
+      .textSelection(.enabled)
   }
 }
