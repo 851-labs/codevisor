@@ -1,18 +1,6 @@
-import {
-  normalizePromptInput,
-  type CreateSessionOptions,
-  type HarnessAccountContext,
-  type PromptAttachmentInput,
-  type PromptInput
-} from "@codevisor/agent-runtime"
+import type { CreateSessionOptions, HarnessAccountContext } from "@codevisor/agent-runtime"
 
-import type {
-  OAuthToken,
-  WireAccount,
-  WireAttachment,
-  WirePromptInput,
-  WireSessionOptions
-} from "./protocol.js"
+import type { OAuthToken, WireAccount, WireSessionOptions } from "./protocol.js"
 
 export interface AccountHooks {
   readonly beforeTurn: (account: number) => Promise<void>
@@ -40,19 +28,6 @@ export const accountFromWire = (wire: WireAccount, hooks: AccountHooks): Harness
     : {})
 })
 
-export const wirePromptInput = (input: string | PromptInput): WirePromptInput => {
-  const { text, attachments } = normalizePromptInput(input)
-  if (attachments === undefined) return { text }
-
-  return { text, attachments: attachments.map(wireAttachment) }
-}
-
-export const promptInputFromWire = (wire: WirePromptInput): PromptInput => {
-  if (wire.attachments === undefined) return { text: wire.text }
-
-  return { text: wire.text, attachments: wire.attachments.map(attachmentFromWire) }
-}
-
 export const wireSessionOptions = (
   options: CreateSessionOptions,
   inspectionSteps: number | undefined
@@ -69,21 +44,4 @@ export const sessionOptionsFromWire = (
   if (inspectionSteps === undefined) return rest
 
   return { ...rest, inspectionSteps: { enter: (step) => enterStep(inspectionSteps, step) } }
-}
-
-const wireAttachment = (attachment: PromptAttachmentInput): WireAttachment => {
-  const { inline, ...rest } = attachment
-  if (inline === undefined) return rest
-
-  return { ...rest, inline: { mimeType: inline.mimeType, base64: inline.data.toString("base64") } }
-}
-
-const attachmentFromWire = (wire: WireAttachment): PromptAttachmentInput => {
-  const { inline, ...rest } = wire
-  if (inline === undefined) return rest
-
-  return {
-    ...rest,
-    inline: { mimeType: inline.mimeType, data: Buffer.from(inline.base64, "base64") }
-  }
 }

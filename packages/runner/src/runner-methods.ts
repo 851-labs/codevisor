@@ -16,7 +16,6 @@ import type {
 } from "./protocol.js"
 import type { ServiceMethodContext } from "./runner-service-methods.js"
 import { terminalMethods, type TerminalMethodContext } from "./runner-terminal-methods.js"
-import { promptInputFromWire } from "./wire.js"
 
 export interface MethodContext extends TerminalMethodContext, ServiceMethodContext {
   readonly runtime: AgentRuntimeService
@@ -64,10 +63,9 @@ const agentMethods: { readonly [M in AgentMethod]: Method<M> } = {
     ),
   inspectHarness: (context, { harnessId, cwd, account, configSelections }) =>
     context.runtime.inspectHarness(harnessId, cwd, context.account(account), configSelections),
-  prompt: ({ runtime }, { sessionId, input }) =>
-    runtime.prompt(sessionId, promptInputFromWire(input)),
+  prompt: ({ runtime }, { sessionId, input }) => runtime.prompt(sessionId, input),
   steer: ({ runtime }, { sessionId, input, steerId }) =>
-    runtime.steer?.(sessionId, promptInputFromWire(input), steerId) ?? Effect.succeed(false),
+    runtime.steer?.(sessionId, input, steerId) ?? Effect.succeed(false),
   cancel: ({ runtime }, { sessionId }) => runtime.cancel(sessionId),
   interruptStep: ({ runtime }, { sessionId }) =>
     runtime.interruptStep?.(sessionId) ?? Effect.succeed(false),
@@ -84,7 +82,7 @@ const agentMethods: { readonly [M in AgentMethod]: Method<M> } = {
   answerQuestion: ({ runtime }, { sessionId, questionId, answer }) =>
     runtime.answerQuestion(sessionId, questionId, answer),
   replyToQuestion: ({ runtime }, { sessionId, questionId, reply }) =>
-    runtime.replyToQuestion(sessionId, questionId, promptInputFromWire(reply)),
+    runtime.replyToQuestion(sessionId, questionId, reply),
   readSessionContext: ({ runtime }, { sessionId }) => runtime.readSessionContext(sessionId),
   stopTask: ({ runtime }, { sessionId, taskId }) => runtime.stopTask(sessionId, taskId),
   readTaskOutput: ({ runtime }, { sessionId, taskId, lineLimit }) =>

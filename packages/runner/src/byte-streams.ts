@@ -11,7 +11,7 @@ export const StreamMessages = [
   Schema.Struct({
     type: Schema.Literal("streamChunk"),
     stream: Schema.Number,
-    data: Schema.String
+    data: Schema.Uint8Array
   }),
   Schema.Struct({
     type: Schema.Literal("streamEnd"),
@@ -41,7 +41,7 @@ interface Sending {
 }
 
 interface Receiving {
-  readonly chunk: (data: Buffer) => void
+  readonly chunk: (data: Uint8Array) => void
   readonly end: (error: Error | undefined) => void
 }
 
@@ -68,7 +68,7 @@ export const makeByteStreams = (post: (message: StreamMessage) => void): ByteStr
     handle: (message) => {
       switch (message.type) {
         case "streamChunk":
-          receiving.get(message.stream)?.chunk(Buffer.from(message.data, "base64"))
+          receiving.get(message.stream)?.chunk(message.data)
           return
         case "streamEnd":
           receiving
@@ -111,8 +111,11 @@ const sendFrom = (
   const forward = (chunk: Buffer | string): void => {
     const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk
     for (let offset = 0; offset < bytes.length; offset += STREAM_CHUNK_BYTES) {
-      const data = bytes.subarray(offset, offset + STREAM_CHUNK_BYTES).toString("base64")
-      post({ type: "streamChunk", stream, data })
+      post({
+        type: "streamChunk",
+        stream,
+        data: bytes.subarray(offset, offset + STREAM_CHUNK_BYTES)
+      })
     }
     credit -= bytes.length
     if (credit <= 0) source.pause()

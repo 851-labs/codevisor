@@ -1,9 +1,12 @@
-import type { AgentRuntimeError, AgentRuntimeService } from "@codevisor/agent-runtime"
+import {
+  normalizePromptInput,
+  type AgentRuntimeError,
+  type AgentRuntimeService
+} from "@codevisor/agent-runtime"
 import type { Effect } from "effect"
 
 import type { ParamsOf, ResultOf, RunnerMethod } from "./protocol.js"
 import type { Holder } from "./runner-refs.js"
-import { wirePromptInput } from "./wire.js"
 
 export type RunnerCall = <M extends RunnerMethod>(
   method: M,
@@ -62,11 +65,11 @@ export const runnerSessionMethods = (call: RunnerCall): SessionMethods => ({
       ...(configSelections === undefined ? {} : { configSelections })
     })),
   prompt: (sessionId, input) =>
-    call("prompt", () => ({ sessionId, input: wirePromptInput(input) })),
+    call("prompt", () => ({ sessionId, input: normalizePromptInput(input) })),
   steer: (sessionId, input, steerId) =>
     call("steer", () => ({
       sessionId,
-      input: wirePromptInput(input),
+      input: normalizePromptInput(input),
       ...(steerId === undefined ? {} : { steerId })
     })),
   cancel: (sessionId) => call("cancel", () => ({ sessionId })),
@@ -82,7 +85,7 @@ export const runnerSessionMethods = (call: RunnerCall): SessionMethods => ({
   answerQuestion: (sessionId, questionId, answer) =>
     call("answerQuestion", () => ({ sessionId, questionId, answer })),
   replyToQuestion: (sessionId, questionId, reply) =>
-    call("replyToQuestion", () => ({ sessionId, questionId, reply: wirePromptInput(reply) })),
+    call("replyToQuestion", () => ({ sessionId, questionId, reply: normalizePromptInput(reply) })),
   readSessionContext: (sessionId) => call("readSessionContext", () => ({ sessionId })),
   stopTask: (sessionId, taskId) => call("stopTask", () => ({ sessionId, taskId })),
   readTaskOutput: (sessionId, taskId, lineLimit) =>

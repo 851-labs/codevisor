@@ -28,6 +28,7 @@ import { onTestFinished } from "vitest"
 import type { RunnerTransport } from "./protocol.js"
 import { serveRunner, type RunnerHost, type RunnerServices } from "./runner-host.js"
 import { connectRunner, type Runner, type RunnerOptions } from "./runner-runtime.js"
+import { decodeMessage, encodeMessage } from "./wire-frames.js"
 
 export interface FakeHarness {
   readonly prompt: (turn: FakeTurn) => Promise<string>
@@ -176,7 +177,7 @@ const memoryEnd = (): MemoryEnd => {
     transport: {
       send: (message) => {
         const peer = end.peer
-        const copy: unknown = JSON.parse(JSON.stringify(message))
+        const copy = decodeMessage(encodeMessage(message))
         queueMicrotask(() => {
           if (end.open && peer?.open === true) for (const listener of peer.listeners) listener(copy)
         })
