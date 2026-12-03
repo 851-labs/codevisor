@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "include": ["src/**/*.ts"],
+  "references": [
+    { "path": "../../packages/api" },
+    { "path": "../../packages/automation" },
+    { "path": "../../packages/cloud-client" },
+    { "path": "../../packages/cloud-realtime" },
+    { "path": "../../packages/mcp" }
+  ]
+}

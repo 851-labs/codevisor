@@ -3,6 +3,15 @@ import { Schema } from "effect"
 export const DEFAULT_EXECUTION_JOB_WAIT_TIMEOUT_MS = 60_000
 export const MAX_EXECUTION_JOB_WAIT_TIMEOUT_MS = 300_000
 
+export const executionJobWaitMs = (requested: number | undefined): number =>
+  Math.min(
+    Math.max(0, requested ?? DEFAULT_EXECUTION_JOB_WAIT_TIMEOUT_MS),
+    MAX_EXECUTION_JOB_WAIT_TIMEOUT_MS
+  )
+
+export const executionJobNotFound = (jobId: string): string =>
+  `Job not found: ${jobId}. Jobs last until an hour after they finish and don't survive a server restart.`
+
 export const ExecutionJobState = Schema.Literals(["running", "completed", "failed", "cancelled"])
 export type ExecutionJobState = typeof ExecutionJobState.Type
 

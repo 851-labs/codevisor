@@ -2,9 +2,9 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 
 import {
   CreateSessionSubscriptionRequest,
-  DEFAULT_EXECUTION_JOB_WAIT_TIMEOUT_MS,
   DEFAULT_SUBSCRIPTION_EVENTS,
-  MAX_EXECUTION_JOB_WAIT_TIMEOUT_MS,
+  executionJobNotFound,
+  executionJobWaitMs,
   WaitForExecutionJobRequest,
   type ExecutionJob
 } from "@codevisor/api"
@@ -99,7 +99,11 @@ const routeJobs = async (
     const payload = await readSchema(request, WaitForExecutionJobRequest)
     const abort = new AbortController()
     response.once("close", () => abort.abort())
-    const waited = await jobsOf(services).wait(waitId, jobWaitMs(payload.timeoutMs), abort.signal)
+    const waited = await jobsOf(services).wait(
+      waitId,
+      executionJobWaitMs(payload.timeoutMs),
+      abort.signal
+    )
     if (waited === undefined) throw unknownJob(waitId)
     writeJson(response, 200, waited)
     return true
@@ -140,14 +144,4 @@ const knownJob = (job: ExecutionJob | undefined, jobId: string): ExecutionJob =>
   return job
 }
 
-const unknownJob = (jobId: string): HttpFailure =>
-  new HttpFailure(
-    404,
-    `Job not found: ${jobId}. Jobs last until an hour after they finish and don't survive a server restart.`
-  )
-
-const jobWaitMs = (requested: number | undefined): number =>
-  Math.min(
-    Math.max(0, requested ?? DEFAULT_EXECUTION_JOB_WAIT_TIMEOUT_MS),
-    MAX_EXECUTION_JOB_WAIT_TIMEOUT_MS
-  )
+const unknownJob = (jobId: string): HttpFailure => new HttpFailure(404, executionJobNotFound(jobId))
