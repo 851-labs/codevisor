@@ -45,6 +45,9 @@ export const nodePtySpawner: TerminalSpawner = {
             void tree.stop().catch(() => child.kill("SIGKILL"))
           },
           stop: () => tree.stop(),
+          hangUp: () => {
+            if (!exited) child.kill("SIGHUP")
+          },
           tree: { member: tree.member, recentlyAlive: tree.recentlyAlive, cwd: processCwd },
           isShellInForeground: () =>
             basename(child.process).replace(/^-/, "") === basename(request.shell)

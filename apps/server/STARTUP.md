@@ -10,9 +10,9 @@ The app shows completed milestones, not estimated elapsed-time percentages:
 | 1 / 7     | Start the process                                           |
 | 2 / 7     | Import the runtime                                          |
 | 3 / 7     | Acquire database ownership, open and migrate data           |
-| 4 / 7     | Restore saved terminal buffers                              |
+| 4 / 7     | Start the runner, which restores saved terminal buffers     |
 | 5 / 7     | Initialize services                                         |
-| 6 / 7     | Start HTTP and verify health                                |
+| 6 / 7     | Wait for the runner's restore, start HTTP and verify health |
 | 7 / 7     | App verified the responding server's boot and bundled build |
 
 Database upgrades and terminal restoration supply their own completed/total counts. Only fresh checkpoints from the current attempt can extend startup; repeated timestamps and backward progress do not count. Keep the stage mappings in `startup-progress.ts` and Swift's `LocalServerStartupProgress` aligned when adding stages.
@@ -23,4 +23,4 @@ ServiceManagement calls have a fifteen-second deadline and cannot overlap an out
 
 The LaunchAgent uses a fixed PATH and starts Node without evaluating user shell startup files. The server resolves the user's shell environment asynchronously with its existing timeout. Sharp loads only when an icon needs normalization. Full foreign-key validation runs after schema migrations, and identity adoption records its completed server ID transactionally so unchanged boots skip those scans.
 
-Use `bun run dev` to inspect checkpoint logs in the isolated development environment. Focused regressions live in `startup-progress.test.ts`, `terminal-persistence.test.ts`, database upgrade tests, and Swift's local-server/ownership tests. Native builds use `bun run build:macos` and `bun run build:ios`.
+Use `bun run dev` to inspect checkpoint logs in the isolated development environment. Focused regressions live in `startup-progress.test.ts`, `packages/runner/src/terminal-persistence.test.ts`, database upgrade tests, and Swift's local-server/ownership tests. Native builds use `bun run build:macos` and `bun run build:ios`.

@@ -28,7 +28,6 @@ import { makeMachineLink } from "./infra/machine-link.js"
 import { machineReleaseChannel } from "./infra/release-channel.js"
 import type { ServerLease } from "./infra/server-lease.js"
 import { processShutdown } from "./infra/shutdown-hooks.js"
-import { makeTerminalPersistence } from "./infra/terminal-persistence.js"
 import {
   installedOAuthClients,
   type InstalledOAuthClients
@@ -41,7 +40,6 @@ import {
 } from "./plugins/plugin-catalog.js"
 import type { CloudServerControl, VNCDesktops } from "./server-context-types.js"
 import { makeSimulators, systemSimulatorEnvironment, type Simulators } from "./simulators.js"
-import type { StartupReporter } from "./startup-progress.js"
 import { field, stringField } from "./unknown-values.js"
 
 export const SERVER_PROCESS_TITLE = "codevisor-server"
@@ -291,31 +289,13 @@ export const bundledBuildMetadata = (): {
   }
 }
 
-export const restoreTerminalPersistence = (
-  dataDir: string,
-  terminal: import("@codevisor/terminal").TerminalManagerService,
-  startup: StartupReporter
-): void => {
-  const persistence = makeTerminalPersistence({
-    dataDir,
-    terminal,
-    processHandle: {
-      on: (event, handler) => process.on(event, handler),
-      exit: (code) => void processShutdown.exit(code)
-    },
-    log: (line) => console.log(line),
-    onRestoreProgress: (completed, total) =>
-      startup.work({
-        id: "terminals",
-        name: "Restoring saved terminals",
-        completed,
-        total
-      })
-  })
-  persistence.restore()
-  persistence.installExitHooks()
-  persistence.startPeriodicFlush()
-  persistence.flushOnResumeChange()
+export const exitOnSignals = (): void => {
+  for (const [signal, code] of [
+    ["SIGTERM", 143],
+    ["SIGINT", 130]
+  ] as const) {
+    process.on(signal, () => void processShutdown.exit(code))
+  }
 }
 
 export const selfUpdateServeArgs = (options: {

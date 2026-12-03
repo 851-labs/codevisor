@@ -2,7 +2,7 @@ import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { TerminalServerFrame } from "@codevisor/api"
-import type { TerminalManagerService } from "@codevisor/terminal"
+import type { TerminalManager } from "@codevisor/terminal"
 import { Schema } from "effect"
 
 const SNAPSHOT_FILE = "terminal-buffers.json"
@@ -46,13 +46,9 @@ const isTerminalSnapshot = Schema.is(TerminalSnapshot)
 
 export interface TerminalPersistenceOptions {
   readonly dataDir: string
-  readonly terminal: TerminalManagerService
+  readonly terminal: TerminalManager
   readonly log?: (line: string) => void
   readonly onRestoreProgress?: (completed: number, total: number) => void
-  readonly processHandle?: {
-    readonly on: (event: "exit" | "SIGTERM" | "SIGINT", handler: () => void) => void
-    readonly exit: (code: number) => void
-  }
   readonly setInterval?: (run: () => void, ms: number) => { unref?: () => void }
   readonly setTimeout?: (run: () => void, ms: number) => { unref?: () => void }
 }
@@ -60,7 +56,7 @@ export interface TerminalPersistenceOptions {
 export interface TerminalPersistence {
   readonly restore: () => void
   readonly flush: () => void
-  readonly installExitHooks: () => void
+  readonly finish: () => void
   readonly startPeriodicFlush: () => void
   readonly flushOnResumeChange: () => void
 }
@@ -103,7 +99,9 @@ export const makeTerminalPersistence = (
     }
   }
 
+  let finished = false
   const flush = (): void => {
+    if (finished) return
     try {
       const snapshot = options.terminal.snapshotTerminals()
       if (snapshot.terminals.length === 0) return
@@ -140,19 +138,10 @@ export const makeTerminalPersistence = (
     })
   }
 
-  const installExitHooks = (): void => {
-    /* v8 ignore next */
-    const processHandle = options.processHandle ?? process
-    processHandle.on("exit", flush)
-    for (const [signal, code] of [
-      ["SIGTERM", 143],
-      ["SIGINT", 130]
-    ] as const) {
-      processHandle.on(signal, () => {
-        processHandle.exit(code)
-      })
-    }
+  const finish = (): void => {
+    flush()
+    finished = true
   }
 
-  return { restore, flush, installExitHooks, startPeriodicFlush, flushOnResumeChange }
+  return { restore, flush, finish, startPeriodicFlush, flushOnResumeChange }
 }

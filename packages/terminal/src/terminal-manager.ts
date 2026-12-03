@@ -29,7 +29,7 @@ import {
   snapshotEntry
 } from "./terminal-snapshot.js"
 import { makeTerminalTitles } from "./terminal-titles.js"
-import type { TerminalManagerConfig, TerminalManagerService } from "./types.js"
+import type { TerminalManager, TerminalManagerConfig } from "./types.js"
 import { TerminalError } from "./types.js"
 import { createVtTerminal } from "./vt/ghostty-vt.js"
 
@@ -49,7 +49,7 @@ const applySize = (terminal: RunningTerminal, size: TerminalSize | undefined): v
 const CLEAR_SCREEN_AND_SCROLLBACK = "\u001b[H\u001b[2J\u001b[3J"
 const CLEAR_SCROLLBACK = "\u001b[3J"
 
-export const makeTerminalManager = (config: TerminalManagerConfig = {}): TerminalManagerService => {
+export const makeTerminalManager = (config: TerminalManagerConfig = {}): TerminalManager => {
   const terminals = new Map<string, RunningTerminal>()
   const terminalsBySession = new Map<string, string>()
   const stopping = new Map<string, Promise<void>>()
@@ -396,8 +396,13 @@ export const makeTerminalManager = (config: TerminalManagerConfig = {}): Termina
         }
       }
     },
+    hangUp: () => {
+      for (const terminal of terminals.values()) {
+        if (!terminal.closed && !terminal.external) terminal.process.hangUp?.()
+      }
+    },
     registerExternalTerminal: (registration, process) => {
-      const terminalId = randomUUID()
+      const terminalId = registration.terminalId ?? randomUUID()
       const terminal: RunningTerminal = {
         terminalId,
         sessionId: registration.sessionId,

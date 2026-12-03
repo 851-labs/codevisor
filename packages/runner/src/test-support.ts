@@ -1,5 +1,6 @@
 import {
   AgentRuntimeError,
+  harnessCatalog,
   makeAgentRuntime,
   type AgentProvider,
   type AgentRuntimeService,
@@ -9,12 +10,20 @@ import {
   type ProviderEnvironment,
   type RuntimeEmit
 } from "@codevisor/agent-runtime"
+import {
+  makeTerminalManager,
+  type TerminalHandlers,
+  type TerminalManager,
+  type TerminalManagerService,
+  type TerminalProcess,
+  type TerminalSpawner
+} from "@codevisor/terminal"
 import { Effect } from "effect"
 import { onTestFinished } from "vitest"
 
 import type { RunnerTransport } from "./protocol.js"
-import { serveRunner, type RunnerHost } from "./runner-host.js"
-import { makeRunnerRuntime, type RunnerRuntime } from "./runner-runtime.js"
+import { serveRunner, type RunnerHost, type RunnerServices } from "./runner-host.js"
+import { connectRunner, type Runner, type RunnerOptions } from "./runner-runtime.js"
 
 export interface FakeHarness {
   readonly prompt: (turn: FakeTurn) => Promise<string>
@@ -34,8 +43,23 @@ export interface FakeSession {
 }
 
 export interface RunnerFixture {
-  readonly runtime: RunnerRuntime
-  readonly runners: ReadonlyArray<{ readonly stop: () => void }>
+  readonly runtime: AgentRuntimeService
+  readonly terminals: TerminalManagerService
+  readonly runner: Runner
+  readonly runners: ReadonlyArray<StartedRunner>
+}
+
+export interface StartedRunner {
+  readonly stop: () => void
+  readonly services: RunnerServices
+}
+
+export interface FixtureOptions extends Partial<
+  Pick<RunnerOptions, "terminalEnvironment" | "desktopResumed" | "onTerminalsRestoring">
+> {
+  readonly launchEnvironment?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
+  readonly makeTerminals?: (host: RunnerHost) => TerminalManager
+  readonly stopTerminals?: () => void
 }
 
 export const runnerFixture = (
@@ -49,28 +73,67 @@ export const runnerFixture = (
         providerFactories: [(environment) => fakeProvider(environment, harness)],
         launchEnvironment: host.launchEnvironment
       }),
-    launchEnvironment
+    { launchEnvironment }
   )
 
 export const connectedRunner = (
   makeRuntime: (host: RunnerHost) => AgentRuntimeService,
-  launchEnvironment: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv = (env) => env
+  options: FixtureOptions = {}
 ): RunnerFixture => {
-  const runners: Array<{ readonly stop: () => void }> = []
-  const runtime = makeRunnerRuntime({
+  const runners: StartedRunner[] = []
+  const runner = connectRunner({
     connect: () => {
-      const [server, runner] = memoryTransportPair()
-      serveRunner(runner, makeRuntime)
-      runners.push({ stop: runner.close })
+      const [server, transport] = memoryTransportPair()
+      const served = serveRunner(transport, (host) => ({
+        runtime: makeRuntime(host),
+        terminals: options.makeTerminals?.(host) ?? makeTerminalManager({ spawner: fakeSpawner() }),
+        stopTerminals: options.stopTerminals ?? (() => undefined)
+      }))
+      runners.push({ stop: transport.close, services: served.services })
       return server
     },
     refreshLocalEnvironment: () => Promise.resolve(),
-    launchEnvironment,
+    launchEnvironment: options.launchEnvironment ?? ((env) => env),
+    terminalEnvironment: options.terminalEnvironment ?? ((env) => env),
+    desktopResumed: options.desktopResumed ?? (() => Promise.resolve()),
+    onTerminalsRestoring: options.onTerminalsRestoring ?? (() => undefined),
     onFault: () => undefined,
     log: () => undefined
   })
-  onTestFinished(() => runtime.close())
-  return { runtime, runners }
+  onTestFinished(() => runner.close())
+  return { runtime: runner.agents, terminals: runner.terminals, runner, runners }
+}
+
+export interface FakeTerminalProcess extends TerminalProcess {
+  readonly writes: string[]
+  readonly resizes: Array<readonly [number, number]>
+  readonly handlers: TerminalHandlers
+}
+
+export interface FakeSpawner extends TerminalSpawner {
+  readonly processes: ReadonlyArray<FakeTerminalProcess>
+}
+
+export const fakeSpawner = (): FakeSpawner => {
+  const processes: FakeTerminalProcess[] = []
+  return {
+    processes,
+    spawn: (_request, handlers) =>
+      Effect.sync(() => {
+        const writes: string[] = []
+        const resizes: Array<readonly [number, number]> = []
+        const process: FakeTerminalProcess = {
+          writes,
+          resizes,
+          handlers,
+          write: (data) => writes.push(data),
+          resize: (cols, rows) => resizes.push([cols, rows]),
+          kill: () => handlers.onExit(undefined)
+        }
+        processes.push(process)
+        return process
+      })
+  }
 }
 
 export const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect)
@@ -164,4 +227,34 @@ const fakeHandle = (
   setMode: () => Effect.void,
   setConfigOption: () => Effect.succeed([]),
   close: Effect.void
+})
+
+export const idleRuntime = (): AgentRuntimeService => ({
+  catalog: harnessCatalog,
+  discoverHarnesses: Effect.succeed([]),
+  refreshEnvironment: Effect.void,
+  refreshHarnessVersions: () => Effect.void,
+  listAgentSessions: () => Effect.succeed([]),
+  placeConfigValue: () => Effect.succeed(undefined),
+  readHarnessUsageLimits: () => Effect.die("unused"),
+  createAgentSession: () => Effect.die("unused"),
+  inspectHarness: () => Effect.die("unused"),
+  loadAgentSession: () => Effect.die("unused"),
+  prompt: () => Effect.die("unused"),
+  cancel: () => Effect.die("unused"),
+  loadedAgentSessionIds: () => [],
+  loadedAgentSessions: () => [],
+  closeAgentSession: () => Effect.void,
+  setMode: () => Effect.void,
+  setConfigOption: () => Effect.succeed([]),
+  setGoal: () => Effect.die("unused"),
+  clearGoal: () => Effect.void,
+  answerQuestion: () => Effect.void,
+  replyToQuestion: () => Effect.succeed(false),
+  readSessionContext: () => Effect.succeed(undefined),
+  stopTask: () => Effect.succeed(false),
+  readTaskOutput: () => Effect.succeed(undefined),
+  probeHarnessAuth: () => Effect.die("unused"),
+  authenticateHarness: () => Effect.void,
+  logoutHarness: () => Effect.void
 })

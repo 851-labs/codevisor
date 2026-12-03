@@ -1,4 +1,6 @@
 import { AgentRuntimeError, type LoadedAgentSessionInfo } from "@codevisor/agent-runtime"
+import type { TerminalServerFrame } from "@codevisor/api"
+import type { TerminalTitleStatus } from "@codevisor/terminal"
 import { Option, Schema } from "effect"
 
 import { makePendingCalls } from "./pending-calls.js"
@@ -17,6 +19,12 @@ import { makeRunnerRefs, type Held, type Holder, type RunnerRefs } from "./runne
 
 export interface RunnerLinkOptions extends CallbackOptions {
   readonly onFault: (fault: RunnerFault) => void
+  readonly onTerminalFrames: (
+    connection: number,
+    frames: ReadonlyArray<TerminalServerFrame>
+  ) => void
+  readonly onTerminalTitle: (sessionId: string, status: TerminalTitleStatus) => void
+  readonly onTerminalsRestoring: (completed: number, total: number) => void
 }
 
 export interface RunnerLink {
@@ -27,6 +35,7 @@ export interface RunnerLink {
   ) => Promise<ResultOf<M>>
   readonly loaded: () => ReadonlyArray<LoadedAgentSessionInfo>
   readonly isOpen: () => boolean
+  readonly ready: Promise<void>
   readonly closed: Promise<void>
   readonly close: () => void
 }
@@ -55,6 +64,7 @@ export const openRunnerLink = (
     },
     loaded: () => state.loaded,
     isOpen: () => state.open,
+    ready: state.ready.promise,
     closed,
     close: transport.close
   }
@@ -140,6 +150,18 @@ const receive = (message: RunnerMessage, state: LinkState, options: RunnerLinkOp
       return
     case "fault":
       options.onFault(message)
+      return
+    case "terminalFrames":
+      options.onTerminalFrames(message.connection, message.frames)
+      return
+    case "terminalTitle":
+      options.onTerminalTitle(message.sessionId, {
+        title: message.title,
+        activity: message.activity
+      })
+      return
+    case "terminalsRestoring":
+      options.onTerminalsRestoring(message.completed, message.total)
   }
 }
 

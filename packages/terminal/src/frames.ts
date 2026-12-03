@@ -68,10 +68,16 @@ export const terminalPromise = <A>(
           })
   })
 
-export const terminalResponse = (terminal: RunningTerminal): TerminalCreateResponse => ({
-  terminalId: terminal.terminalId,
-  websocketPath: `/v1/terminals/${terminal.terminalId}/socket`,
-  nextOutputSeq: terminal.nextOutputSeq
+export const terminalResponse = (terminal: RunningTerminal): TerminalCreateResponse =>
+  terminalCreateResponse(terminal.terminalId, terminal.nextOutputSeq)
+
+export const terminalCreateResponse = (
+  terminalId: string,
+  nextOutputSeq: number
+): TerminalCreateResponse => ({
+  terminalId,
+  websocketPath: `/v1/terminals/${terminalId}/socket`,
+  nextOutputSeq
 })
 
 export type SequencedFrame = Extract<TerminalServerFrame, { type: "output" | "exit" }>

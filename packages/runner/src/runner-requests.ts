@@ -1,9 +1,11 @@
-import type { AgentRuntimeError, AgentRuntimeService } from "@codevisor/agent-runtime"
+import { AgentRuntimeError, type AgentRuntimeService } from "@codevisor/agent-runtime"
+import type { TerminalError } from "@codevisor/terminal"
 import { Effect, Result } from "effect"
 
 import type { ClientMessage, RunnerMethod, RuntimeErrorFields } from "./protocol.js"
 import type { Outbox } from "./runner-callbacks.js"
 import { runnerMethods, type MethodContext } from "./runner-methods.js"
+import { TERMINAL_METHODS } from "./terminal-protocol.js"
 
 export interface Requests {
   readonly handle: (message: Extract<ClientMessage, { type: "request" }>) => Promise<void>
@@ -25,7 +27,7 @@ export const makeRequests = (
       running.set(id, controller)
       const answer = await answerFor(context, method, params, controller.signal)
       running.delete(id)
-      loaded.publishChanges()
+      if (!terminalMethod(method)) loaded.publishChanges()
       outbox.send({ type: "response", id, ...answer })
     },
     abort: (id) => running.get(id)?.abort(),
@@ -40,7 +42,10 @@ type Answer = { readonly result: unknown } | { readonly error: RuntimeErrorField
 type UntypedMethod = (
   context: MethodContext,
   params: unknown
-) => Effect.Effect<unknown, AgentRuntimeError>
+) => Effect.Effect<unknown, AgentRuntimeError | TerminalError>
+
+const terminalMethodNames: ReadonlySet<RunnerMethod> = new Set(TERMINAL_METHODS)
+const terminalMethod = (method: RunnerMethod): boolean => terminalMethodNames.has(method)
 
 const answerFor = async (
   context: MethodContext,
@@ -73,7 +78,12 @@ const makeLoadedPublisher = (runtime: AgentRuntimeService, outbox: Outbox) => {
   }
 }
 
-const errorFields = (error: AgentRuntimeError): RuntimeErrorFields => ({
+const errorFields = (error: AgentRuntimeError | TerminalError): RuntimeErrorFields =>
+  error instanceof AgentRuntimeError
+    ? runtimeErrorFields(error)
+    : { operation: error.operation, message: error.message }
+
+const runtimeErrorFields = (error: AgentRuntimeError): RuntimeErrorFields => ({
   operation: error.operation,
   message: error.message,
   ...(error.authRequired === undefined ? {} : { authRequired: error.authRequired }),

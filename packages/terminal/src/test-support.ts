@@ -53,6 +53,7 @@ export class FakeProcess implements TerminalProcess {
   readonly writes: Array<string> = []
   readonly resizes: Array<readonly [number, number]> = []
   killCount = 0
+  hangUps = 0
   shellInForeground = true
 
   isShellInForeground(): boolean {
@@ -69,6 +70,10 @@ export class FakeProcess implements TerminalProcess {
 
   kill(): void {
     this.killCount += 1
+  }
+
+  hangUp(): void {
+    this.hangUps += 1
   }
 }
 

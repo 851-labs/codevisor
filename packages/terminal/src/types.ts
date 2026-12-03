@@ -19,6 +19,7 @@ export interface TerminalProcess {
   readonly resize: (cols: number, rows: number) => void
   readonly kill: () => void
   readonly stop?: () => Promise<void>
+  readonly hangUp?: () => void
   readonly isShellInForeground?: () => boolean
   readonly tree?: TerminalProcessTree
 }
@@ -64,7 +65,9 @@ export interface TerminalSpawner {
 export interface TerminalManagerConfig {
   readonly defaultShell?: string
   readonly env?: NodeJS.ProcessEnv
-  readonly launchEnvironment?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
+  readonly launchEnvironment?: (
+    env: NodeJS.ProcessEnv
+  ) => NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
   readonly restoreAfter?: Promise<unknown>
   readonly spawner?: TerminalSpawner
   readonly platform?: NodeJS.Platform
@@ -90,6 +93,7 @@ export interface ExternalTerminalHandle {
 }
 
 export interface ExternalTerminalConfig {
+  readonly terminalId?: string
   readonly sessionId: string
   readonly normalizeNewlines?: boolean
 }
@@ -125,7 +129,8 @@ export interface TerminalManagerService {
   readonly connectTerminal: (
     terminalId: string,
     lastOutputSeq: number,
-    sink: (frame: TerminalServerFrame) => void
+    sink: (frame: TerminalServerFrame) => void,
+    lost?: () => void
   ) => Effect.Effect<() => void, TerminalError>
   readonly handleClientFrame: (
     terminalId: string,
@@ -138,14 +143,18 @@ export interface TerminalManagerService {
     config: ExternalTerminalConfig,
     process: TerminalProcess
   ) => ExternalTerminalHandle
-  readonly snapshotTerminals: () => TerminalSnapshot
-  readonly restoreTerminals: (snapshot: TerminalSnapshot) => void
   readonly readScreen: (
     terminalId: string,
     format: TerminalScreenFormat
   ) => Effect.Effect<string, TerminalError>
-  readonly outputRevision: () => number
   readonly subscribeTitles: (listener: TerminalTitleListener) => () => void
-  readonly subscribeResumes: (listener: () => void) => () => void
   readonly releaseClient: (terminalId: string, clientId: string) => void
+}
+
+export interface TerminalManager extends TerminalManagerService {
+  readonly snapshotTerminals: () => TerminalSnapshot
+  readonly restoreTerminals: (snapshot: TerminalSnapshot) => void
+  readonly outputRevision: () => number
+  readonly subscribeResumes: (listener: () => void) => () => void
+  readonly hangUp: () => void
 }

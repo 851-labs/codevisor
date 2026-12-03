@@ -26,7 +26,6 @@ import { makeMcpManager, type NativeMcpManager } from "@codevisor/mcp"
 import { pluginAuthoringSkill } from "@codevisor/plugins"
 import { attachingFilesSkill, makeSkillStore, migrateLegacySkills } from "@codevisor/skills"
 import { makeBlobStore } from "@codevisor/sync"
-import { makeTerminalManager } from "@codevisor/terminal"
 import { useGitEnvironment } from "@codevisor/worktrees"
 import { Effect } from "effect"
 
@@ -52,12 +51,12 @@ import { makeToolIconStore } from "./infra/tool-icons.js"
 import { makeUsageLimitsCache, makeUsageLimitsFileStore } from "./infra/usage-limits-cache.js"
 import { pluginIconSources } from "./plugins/plugin-icon-sources.js"
 import { makePluginPlatform } from "./plugins/plugin-platform.js"
-import { startRunner } from "./runner-boot.js"
+import { bootRunner } from "./runner-boot.js"
 import { startSandboxes } from "./sandbox-boot.js"
 import {
   bootPluginCatalog,
   bootPluginOAuth,
-  restoreTerminalPersistence,
+  exitOnSignals,
   screenSharingProvider,
   canReadFolder,
   simulatorsProvider,
@@ -230,11 +229,22 @@ export const runServe = (
     startup.checkpoint("restoringTerminals")
     const { desktopResumed, ...sharing } = screenSharingProvider(dirname(databasePath))
     const withDesktop = desktopEnvironment({ dataDir: dirname(databasePath) })
-    const terminal = makeTerminalManager({
-      launchEnvironment: withDesktop,
-      restoreAfter: desktopResumed
+    const shellEnv = makeShellEnvCache(() => resolveShellEnv())
+    const directoryEnv = makeDirectoryShellEnvCache((cwd) => resolveShellEnv({ cwd }), {
+      fallback: shellEnv.current
     })
-    restoreTerminalPersistence(dirname(databasePath), terminal, startup)
+    const runner = bootRunner({
+      dataDir: dirname(databasePath),
+      refreshLocalEnvironment: () => {
+        directoryEnv.clear()
+        return shellEnv.refresh()
+      },
+      desktopResumed,
+      withDesktop,
+      startup
+    })
+    exitOnSignals()
+    const { agents, terminals: terminal } = runner
     startup.checkpoint("initializingServices")
     const machineName = args.name ?? hostname()
     const iconGuess = guessMachineIcon()
@@ -258,19 +268,8 @@ export const runServe = (
       })
     )
     const icon = yield* Effect.promise(() => iconGuess)
-    const shellEnv = makeShellEnvCache(() => resolveShellEnv())
     useGitEnvironment(shellEnv.current)
-    const directoryEnv = makeDirectoryShellEnvCache((cwd) => resolveShellEnv({ cwd }), {
-      fallback: shellEnv.current
-    })
     const gitEnvironment = shellEnv.current()
-    const agents = startRunner({
-      refreshLocalEnvironment: () => {
-        directoryEnv.clear()
-        return shellEnv.refresh()
-      },
-      launchEnvironment: (env) => desktopResumed.then(() => withDesktop(env))
-    })
     const sessionActivity = makeActiveWorkSleepInhibitor()
     let sharedAccounts: SharedAccounts | undefined
     const auth = initializeOptionalServerFeature("Harness authentication", () =>
@@ -389,6 +388,7 @@ export const runServe = (
     void lifecycle?.finishPendingSetup().catch(() => undefined)
     void Effect.runPromise(agents.refreshEnvironment).catch(() => undefined)
     void sweepTrashedWorktrees()
+    yield* Effect.promise(runner.restored)
     startup.checkpoint("checkingHealth")
     const server = yield* startCodevisorServer(
       {

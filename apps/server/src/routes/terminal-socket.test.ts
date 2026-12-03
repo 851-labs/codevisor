@@ -411,4 +411,30 @@ describe("terminal socket", () => {
     await Promise.all([current.serverClosed, done.promise])
     expect(released).toEqual([[handle.terminalId, "phone"]])
   })
+
+  it("drops the client's socket when its terminal's connection is lost, as a server restart would", async () => {
+    const manager = makeTerminalManager()
+    const handle = manager.registerExternalTerminal(
+      { sessionId: "socket-4" },
+      { write: () => undefined, resize: () => undefined, kill: () => undefined }
+    )
+    let loseConnection: (() => void) | undefined
+    const losing: TerminalManagerService = {
+      ...manager,
+      connectTerminal: (terminalId, lastOutputSeq, sink, lost) => {
+        loseConnection = lost
+        return manager.connectTerminal(terminalId, lastOutputSeq, sink)
+      }
+    }
+    const { client, received } = await connect((socket) =>
+      attachTerminalSocket(losing, handle.terminalId, { lastOutputSeq: 0, protocol: 2 }, socket)
+    )
+    await received(1)
+    const closed = once(client, "close")
+
+    loseConnection?.()
+
+    const [code] = await closed
+    expect(code).toBe(1006)
+  })
 })

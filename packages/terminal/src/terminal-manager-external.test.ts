@@ -167,4 +167,39 @@ describe("@codevisor/terminal terminal manager external terminals", () => {
     expect(resync).toMatchObject({ type: "output", seq: 40, reset: true })
     expect(resync?.type === "output" && resync.data.startsWith("\u001bc")).toBe(true)
   })
+
+  it("registers an external terminal under the id its owner chose", async () => {
+    const manager = makeTerminalManager({ spawner: makeSpawner() })
+
+    const handle = manager.registerExternalTerminal(
+      { terminalId: "chosen-id", sessionId: "bg-key-5" },
+      new FakeProcess()
+    )
+    handle.output("ready")
+
+    expect(handle.terminalId).toBe("chosen-id")
+    expect(handle.response).toEqual({
+      terminalId: "chosen-id",
+      websocketPath: "/v1/terminals/chosen-id/socket",
+      nextOutputSeq: 1
+    })
+    expect(await run(replayedFrames(manager, "chosen-id"))).toEqual([
+      { type: "output", seq: 1, data: "ready" }
+    ])
+  })
+
+  it("hangs up the shells still running, and leaves exited and external terminals alone", async () => {
+    const spawner = makeSpawner()
+    const manager = makeTerminalManager({ spawner })
+    const external = new FakeProcess()
+    manager.registerExternalTerminal({ sessionId: "bg-key-6" }, external)
+    await run(manager.createTerminal({ sessionId: "live", cwd: "/tmp", cols: 80, rows: 24 }))
+    await run(manager.createTerminal({ sessionId: "exited", cwd: "/tmp", cols: 80, rows: 24 }))
+    spawner.handlers[1]?.onExit(0)
+
+    manager.hangUp()
+
+    expect(spawner.processes.map((process) => process.hangUps)).toEqual([1, 0])
+    expect(external.hangUps).toBe(0)
+  })
 })
