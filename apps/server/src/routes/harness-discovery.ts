@@ -5,7 +5,7 @@ import type { Harness, HarnessCapability } from "@codevisor/api"
 
 import { decorateHarnessSettings } from "../infra/harness-preferences.js"
 import type { CodevisorServerServices } from "../server-context.js"
-import { existingDirectory, run } from "../server-http.js"
+import { existingDirectoryIn, run } from "../server-http.js"
 import {
   inspectionTimedOut,
   makeCapabilityMemory,
@@ -18,7 +18,8 @@ export const discoverCapabilities = async (
   services: CodevisorServerServices,
   url: URL
 ): Promise<{ readonly harnesses: ReadonlyArray<HarnessCapability> }> => {
-  const cwd = existingDirectory(url.searchParams.get("cwd")) ?? tmpdir()
+  const cwd =
+    (await existingDirectoryIn(services.checkouts, url.searchParams.get("cwd"))) ?? tmpdir()
   const requestedHarnessId = url.searchParams.get("harnessId")?.trim() || undefined
   const requestedConfigSelections = capabilityConfigSelections(url)
   const harnesses = await discoverHarnesses(services, false, requestedHarnessId)

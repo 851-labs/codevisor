@@ -1,13 +1,4 @@
-import { existsSync } from "node:fs"
-
 import type { Project } from "@codevisor/api"
-import {
-  deleteSnapshot,
-  listSnapshotRefWorktreeIds,
-  pruneWorktreeRegistrations,
-  releaseBranch,
-  removeArchivedWorktreeFiles
-} from "@codevisor/worktrees"
 
 import { archiveJobs, enqueueWorkspaceArchive } from "./archive-jobs.js"
 import type {
@@ -39,7 +30,8 @@ const finishPendingArchives = async (
   services: CodevisorServerServices,
   serverId: string
 ): Promise<void> => {
-  const environment = await (services.resolveGitEnvironment?.() ?? Promise.resolve(process.env))
+  const { checkouts } = services
+  const environment = await checkouts.gitEnvironment()
   const pending = (
     await Promise.all(
       (await run(services.db.listProjects)).map((project) =>
@@ -58,15 +50,16 @@ const finishPendingArchives = async (
     )
     try {
       if (worktree === undefined) {
-        await pruneWorktreeRegistrations(repoDir, environment)
-        await releaseBranch(repoDir, archived.branch, environment)
+        await checkouts.pruneWorktreeRegistrations(repoDir, environment)
+        await checkouts.releaseBranch(repoDir, archived.branch, environment)
       } else {
-        const trashed = await removeArchivedWorktreeFiles(repoDir, worktree.path, archived.branch, {
-          trashRoot: worktreeTrashRoot(),
-          worktreeId: archived.id,
-          env: environment
-        })
-        archiveJobs(services).track(trashed.purged)
+        const trashed = await checkouts.removeArchivedWorktreeFiles(
+          repoDir,
+          worktree.path,
+          archived.branch,
+          { trashRoot: worktreeTrashRoot(), worktreeId: archived.id, env: environment }
+        )
+        archiveJobs(services).trackPurge(trashed)
       }
       await run(services.db.createArchivedWorktree({ ...archived, state: "complete" }))
       if (worktree !== undefined) await run(services.db.deleteWorktree(worktree.id))
@@ -98,9 +91,14 @@ const dropVanishedWorktrees = async (
     for (const archived of await run(services.db.listArchivedWorktrees(project.id))) {
       archivedIds.add(archived.id.toLowerCase())
     }
-    for (const worktree of await run(services.db.listWorktrees(project.id))) {
-      if (worktree.serverId !== serverId) continue
-      if (existsSync(worktree.path)) continue
+    const worktrees = (await run(services.db.listWorktrees(project.id))).filter(
+      (worktree) => worktree.serverId === serverId
+    )
+    const present = new Set(
+      await services.checkouts.existingPaths(worktrees.map((worktree) => worktree.path))
+    )
+    for (const worktree of worktrees) {
+      if (present.has(worktree.path)) continue
       if (archivedIds.has(worktree.id.toLowerCase())) continue
       await run(services.db.deleteWorktree(worktree.id))
     }
@@ -111,7 +109,8 @@ const pruneOrphanSnapshots = async (
   services: CodevisorServerServices,
   serverId: string
 ): Promise<void> => {
-  const environment = await (services.resolveGitEnvironment?.() ?? Promise.resolve(process.env))
+  const { checkouts } = services
+  const environment = await checkouts.gitEnvironment()
   for (const project of await run(services.db.listProjects)) {
     const repoDir = await repoDirFor(services, serverId, project.id)
     if (repoDir === undefined) continue
@@ -120,10 +119,10 @@ const pruneOrphanSnapshots = async (
         archived.id.toLowerCase()
       )
     )
-    await pruneWorktreeRegistrations(repoDir, environment)
-    for (const worktreeId of await listSnapshotRefWorktreeIds(repoDir, environment)) {
+    await checkouts.pruneWorktreeRegistrations(repoDir, environment)
+    for (const worktreeId of await checkouts.listSnapshotRefWorktreeIds(repoDir, environment)) {
       if (known.has(worktreeId.toLowerCase())) continue
-      await deleteSnapshot(repoDir, worktreeId, environment)
+      await checkouts.deleteSnapshot(repoDir, worktreeId, environment)
     }
   }
 }
@@ -146,22 +145,23 @@ export const discardProjectWorktrees = async (
 ): Promise<void> => {
   const location = project.locations.find((candidate) => candidate.serverId === serverId)
   if (location === undefined) return
-  const environment = await (services.resolveGitEnvironment?.() ?? Promise.resolve(process.env))
+  const { checkouts } = services
+  const environment = await checkouts.gitEnvironment()
   for (const worktree of await run(services.db.listWorktrees(project.id))) {
     if (worktree.serverId !== serverId) continue
     try {
-      const trashed = await removeArchivedWorktreeFiles(
+      const trashed = await checkouts.removeArchivedWorktreeFiles(
         location.folderPath,
         worktree.path,
         worktree.branch,
         { trashRoot: worktreeTrashRoot(), worktreeId: worktree.id, env: environment }
       )
-      archiveJobs(services).track(trashed.purged)
+      archiveJobs(services).trackPurge(trashed)
     } catch {}
   }
   for (const archived of await run(services.db.listArchivedWorktrees(project.id))) {
     if (archived.serverId !== serverId) continue
-    await deleteSnapshot(location.folderPath, archived.id, environment)
+    await checkouts.deleteSnapshot(location.folderPath, archived.id, environment)
   }
-  await pruneWorktreeRegistrations(location.folderPath, environment)
+  await checkouts.pruneWorktreeRegistrations(location.folderPath, environment)
 }

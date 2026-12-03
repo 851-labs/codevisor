@@ -1,6 +1,5 @@
 import type { ArchivedWorktree, Project } from "@codevisor/api"
 import { worktreeNameAt } from "@codevisor/db"
-import { deleteSnapshot } from "@codevisor/worktrees"
 
 import type { CodevisorServerServices } from "./server-context-types.js"
 import { localLocationOrFail, run } from "./server-http.js"
@@ -10,7 +9,7 @@ export const forgetUnrestorableSnapshots = async (
   serverId: string
 ): Promise<void> => {
   const restorable = await restorableWorktrees(services)
-  const environment = await (services.resolveGitEnvironment?.() ?? Promise.resolve(process.env))
+  const environment = await services.checkouts.gitEnvironment()
 
   for (const project of await run(services.db.listProjects)) {
     const repoDir = localRepoDir(project, serverId)
@@ -19,7 +18,7 @@ export const forgetUnrestorableSnapshots = async (
     for (const archived of await run(services.db.listArchivedWorktrees(project.id))) {
       if (!isForgettable(archived, serverId, restorable)) continue
 
-      await deleteSnapshot(repoDir, archived.id, environment)
+      await services.checkouts.deleteSnapshot(repoDir, archived.id, environment)
       await run(services.db.deleteArchivedWorktree(archived.id))
     }
   }

@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest"
+
+import { describeThrown, reviveThrown } from "./thrown-errors.js"
+import {
+  decodeResult,
+  decodeValues,
+  encodeResult,
+  encodeValues,
+  refusingCallbacks,
+  refusingDecodeHooks
+} from "./wire-values.js"
+
+const listener = (line: string): string => line
+
+const overTheWire = (value: unknown): unknown =>
+  decodeResult(JSON.parse(JSON.stringify(encodeResult(value))))
+
+describe("values sent between the server and the runner", () => {
+  it("arrive with the shapes they left with", () => {
+    const sent = {
+      missing: undefined,
+      bytes: new Uint8Array([1, 2, 3]),
+      at: new Date("2026-01-02T03:04:05.000Z"),
+      names: new Set(["a", "b"]),
+      list: [undefined, 1, { nested: "yes" }],
+      nothing: null
+    }
+
+    expect(overTheWire(sent)).toEqual({
+      bytes: Buffer.from([1, 2, 3]),
+      at: new Date("2026-01-02T03:04:05.000Z"),
+      names: new Set(["a", "b"]),
+      list: [undefined, 1, { nested: "yes" }],
+      nothing: null
+    })
+    expect(overTheWire(undefined)).toBeUndefined()
+  })
+
+  it("turn functions and abort signals into handles the other side resolves", () => {
+    const callbacks: Array<(...args: ReadonlyArray<unknown>) => unknown> = []
+    const signals: Array<AbortSignal> = []
+    const signal = new AbortController().signal
+
+    const encoded = encodeValues(["url", listener, { signal }], {
+      callback: (callback) => callbacks.push(callback) - 1,
+      signal: (sent) => signals.push(sent)
+    })
+    const received = new AbortController().signal
+    const answered: Array<ReadonlyArray<unknown>> = []
+    const decoded = decodeValues(JSON.parse(JSON.stringify(encoded)), {
+      callback:
+        (ref) =>
+        (...args) =>
+          answered.push([ref, ...args]),
+      signal: () => received
+    })
+
+    expect(callbacks).toEqual([listener])
+    expect(signals).toEqual([signal])
+    expect(decoded[0]).toBe("url")
+    expect(decoded[2]).toEqual({ signal: received })
+    const forward = decoded[1]
+    if (typeof forward !== "function") throw new Error("Expected a function")
+    forward("stderr", "done")
+    expect(answered).toEqual([[0, "stderr", "done"]])
+  })
+
+  it("refuse functions and signals in a result", () => {
+    expect(() => encodeResult(() => undefined)).toThrow("can't carry a function")
+    expect(() => encodeResult(new AbortController().signal)).toThrow("can't carry an abort")
+    expect(() => refusingCallbacks.signal(new AbortController().signal)).toThrow()
+    expect(() => decodeValues([{ $callback: 1 }], refusingDecodeHooks)).toThrow()
+    expect(() => decodeValues([{ $signal: true }], refusingDecodeHooks)).toThrow()
+    expect(decodeValues("not a list", refusingDecodeHooks)).toEqual([])
+  })
+})
+
+describe("errors thrown on the runner", () => {
+  it("come back as plain errors when their kind isn't known, keeping their fields", () => {
+    const thrown = Object.assign(new Error("Permission denied"), { code: "EACCES", errno: -13 })
+
+    const revived = reviveThrown(describeThrown(thrown))
+
+    expect(revived).toBeInstanceOf(Error)
+    expect(revived).toMatchObject({ message: "Permission denied", code: "EACCES", errno: -13 })
+  })
+
+  it("describe a thrown value that isn't an error", () => {
+    expect(describeThrown("gone")).toEqual({ name: "Error", message: "gone", fields: {} })
+  })
+})

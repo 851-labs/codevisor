@@ -3,10 +3,10 @@ import { dirname, join, relative } from "node:path"
 
 import type { HarnessAccountContext } from "@codevisor/agent-runtime"
 import type { SavedChatResume, SessionSummary } from "@codevisor/api"
+import { isSafeRelativePath } from "@codevisor/worktrees"
 
 import { HttpFailure, type CodevisorServerServices } from "../server-context.js"
 import { writeAt } from "./bot-import-files.js"
-import { isSafeRelativePath } from "./project-setup-source.js"
 
 type AccountEnvironment = Readonly<Record<string, string>> | undefined
 

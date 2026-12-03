@@ -3,9 +3,11 @@ import type { TerminalError } from "@codevisor/terminal"
 import { Effect, Result } from "effect"
 
 import type { ClientMessage, RunnerMethod, RuntimeErrorFields } from "./protocol.js"
+import { AGENT_METHODS } from "./protocol.js"
 import type { Outbox } from "./runner-callbacks.js"
 import { runnerMethods, type MethodContext } from "./runner-methods.js"
-import { TERMINAL_METHODS } from "./terminal-protocol.js"
+import { ServiceFailure } from "./runner-service-methods.js"
+import { describeThrown } from "./thrown-errors.js"
 
 export interface Requests {
   readonly handle: (message: Extract<ClientMessage, { type: "request" }>) => Promise<void>
@@ -27,7 +29,7 @@ export const makeRequests = (
       running.set(id, controller)
       const answer = await answerFor(context, method, params, controller.signal)
       running.delete(id)
-      if (!terminalMethod(method)) loaded.publishChanges()
+      if (agentMethod(method)) loaded.publishChanges()
       outbox.send({ type: "response", id, ...answer })
     },
     abort: (id) => running.get(id)?.abort(),
@@ -42,10 +44,12 @@ type Answer = { readonly result: unknown } | { readonly error: RuntimeErrorField
 type UntypedMethod = (
   context: MethodContext,
   params: unknown
-) => Effect.Effect<unknown, AgentRuntimeError | TerminalError>
+) => Effect.Effect<unknown, MethodFailure>
 
-const terminalMethodNames: ReadonlySet<RunnerMethod> = new Set(TERMINAL_METHODS)
-const terminalMethod = (method: RunnerMethod): boolean => terminalMethodNames.has(method)
+type MethodFailure = AgentRuntimeError | TerminalError | ServiceFailure
+
+const agentMethodNames: ReadonlySet<RunnerMethod> = new Set(AGENT_METHODS)
+const agentMethod = (method: RunnerMethod): boolean => agentMethodNames.has(method)
 
 const answerFor = async (
   context: MethodContext,
@@ -78,10 +82,17 @@ const makeLoadedPublisher = (runtime: AgentRuntimeService, outbox: Outbox) => {
   }
 }
 
-const errorFields = (error: AgentRuntimeError | TerminalError): RuntimeErrorFields =>
-  error instanceof AgentRuntimeError
-    ? runtimeErrorFields(error)
-    : { operation: error.operation, message: error.message }
+const errorFields = (error: MethodFailure): RuntimeErrorFields => {
+  if (error instanceof AgentRuntimeError) return runtimeErrorFields(error)
+  if (error instanceof ServiceFailure)
+    return {
+      operation: error.operation,
+      message: error.message,
+      thrown: describeThrown(error.thrown)
+    }
+
+  return { operation: error.operation, message: error.message }
+}
 
 const runtimeErrorFields = (error: AgentRuntimeError): RuntimeErrorFields => ({
   operation: error.operation,

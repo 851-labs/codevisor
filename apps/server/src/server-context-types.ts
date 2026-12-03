@@ -20,6 +20,7 @@ import type { NativeMcpManager } from "@codevisor/mcp"
 import type { SkillStore } from "@codevisor/skills"
 import type { TerminalManagerService } from "@codevisor/terminal"
 import type { ServerUpdateChannel } from "@codevisor/updater"
+import type { CheckoutService } from "@codevisor/worktrees"
 import { Effect, PubSub, Schema } from "effect"
 
 import type { SessionActivityController } from "./infra/active-work-sleep-inhibitor.js"
@@ -156,7 +157,7 @@ export interface CodevisorServerServices {
   readonly attachments: AttachmentStore
   readonly agents: AgentRuntimeService
   readonly terminal: TerminalManagerService
-  readonly resolveGitEnvironment?: (directory?: string) => Promise<NodeJS.ProcessEnv>
+  readonly checkouts: CheckoutService
   readonly turnStartSnapshotDeadline?: () => AbortSignal
   readonly gitHosts?: GitHosts
   readonly auth?: HarnessAuthManager

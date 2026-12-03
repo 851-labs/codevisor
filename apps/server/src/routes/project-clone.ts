@@ -1,9 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { existsSync, realpathSync } from "node:fs"
-import { mkdir, rm, writeFile } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { homedir } from "node:os"
-import { basename, dirname, join, sep } from "node:path"
+import { basename, dirname } from "node:path"
 
 import type {
   CreateProjectFromGitRequest,
@@ -21,18 +18,21 @@ import {
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import {
   CloneError,
-  cloneRepository,
   cloneUrlHost,
-  gitRemoteUrl,
-  type GitOutputListener,
-  isGitWorkTree,
-  parseCloneProgress
+  ENV_FILE_MAX_BYTES,
+  isEnvFileName,
+  isSafeRelativePath,
+  parseCloneProgress,
+  sameRepository,
+  type CheckoutService,
+  type CloneDestination,
+  type CloneDestinationRequest,
+  type GitOutputListener
 } from "@codevisor/worktrees"
 import { Schema } from "effect"
 
 import {
   appendAndPublish,
-  existingDirectory,
   failureMessage,
   HttpFailure,
   readSchema,
@@ -49,12 +49,7 @@ import { logCloneFailure } from "./project-clone-log.js"
 import { cloneBaseFolder } from "./project-clone-settings.js"
 import { cloneDirectoryName, looksLikeGitUrl } from "./project-git-url.js"
 import { probeProject } from "./project-probe.js"
-import {
-  ENV_FILE_MAX_BYTES,
-  gitEnvironment,
-  isEnvFileName,
-  isSafeRelativePath
-} from "./project-setup-source.js"
+import { asBadRequest, gitEnvironment } from "./project-setup-source.js"
 
 interface ActiveSetup {
   readonly controller: AbortController
@@ -78,7 +73,7 @@ export const routeProjectFromGit = async (
 ): Promise<void> => {
   const payload = await readSchema(request, CreateProjectFromGitRequestSchema)
   const setUp = await setUpProjectFromGit(context, payload)
-  const project = await probeProject(context.serverId, setUp.project)
+  const project = await probeProject(context.services.checkouts, context.serverId, setUp.project)
   writeJson(response, setUp.adopted ? 200 : 201, project)
 }
 
@@ -101,7 +96,7 @@ export const setUpProjectFromGit = async (
   const clone = cloneRequest(payload)
   const environment = await gitEnvironment(context.services)
 
-  const existing = await existingProjectFor(context.services.db, context.serverId, clone.repoUrl)
+  const existing = await existingProjectFor(context.services, context.serverId, clone.repoUrl)
   if (existing !== undefined) return adoptExistingProject(context, clone, existing)
   assertNotSettingUp(clone.repository)
 
@@ -165,7 +160,7 @@ const adoptExistingProject = async (
   existing: ExistingProject
 ): Promise<ProjectSetUp> => {
   const { project, folderPath } = existing
-  await writeEnvFiles(folderPath, clone.envFiles)
+  await writeEnvFiles(context.services.checkouts, folderPath, clone.envFiles)
   const publishSetup = makeProjectSetupPublisher(
     context.services.db,
     context.fanout,
@@ -194,11 +189,12 @@ const cloneNewProject = async (
   clone: CloneRequest,
   environment: NodeJS.ProcessEnv
 ): Promise<ProjectSetUp> => {
+  const { checkouts } = context.services
   const setup = beginSetup(context, clone)
   let createdFolder: string | undefined
   try {
     await setup.publish({ state: "started" })
-    const destination = await chooseDestination({
+    const destination = await chooseDestination(checkouts, {
       name: clone.name,
       repoUrl: clone.repoUrl,
       homeRelativePath: clone.payload.homeRelativePath,
@@ -208,10 +204,16 @@ const cloneNewProject = async (
     let clonedUrl = clone.repoUrl
     if (!destination.adopt) {
       await setup.publish({ state: "progress", progress: { stage: "connecting" } })
-      clonedUrl = await reachableCloneUrl(clone.repoUrl, environment, setup.controller.signal)
-      await mkdir(dirname(destination.path), { recursive: true })
+      clonedUrl = await reachableCloneUrl(
+        checkouts,
+        clone.repoUrl,
+        environment,
+        setup.controller.signal
+      )
+      await checkouts.createDirectory(dirname(destination.path))
       createdFolder = destination.path
       await cloneAndLog(
+        checkouts,
         clonedUrl,
         destination.path,
         cloneOutputPublisher(setup.publish),
@@ -219,7 +221,7 @@ const cloneNewProject = async (
         setup.controller.signal
       )
       if (clone.payload.startsOnNewBranch === true) {
-        await startCloneOnNewBranch(destination.path, {
+        await startCloneOnNewBranch(checkouts, destination.path, {
           worktreeBase: clone.payload.worktreeBase,
           worktreeNameStyle: context.worktreeNameStyle,
           environment
@@ -228,7 +230,7 @@ const cloneNewProject = async (
     }
     if (clone.envFiles.length > 0) {
       await setup.publish({ state: "progress", progress: { stage: "copying" } })
-      await writeEnvFiles(destination.path, clone.envFiles)
+      await writeEnvFiles(checkouts, destination.path, clone.envFiles)
     }
     const created = await run(
       context.services.db.createProject({
@@ -253,7 +255,7 @@ const cloneNewProject = async (
     return { project, adopted: false }
   } catch (cause) {
     await setup.publish(failedUpdate(cause, clone.repoUrl, setup.startedAt))
-    if (createdFolder !== undefined) await rm(createdFolder, { force: true, recursive: true })
+    if (createdFolder !== undefined) await checkouts.removeDirectory(createdFolder)
     throw cause
   } finally {
     activeSetups.delete(setupKey(setup.projectId))
@@ -303,76 +305,58 @@ const failedUpdate = (cause: unknown, repoUrl: string, startedAt: number): Proje
 const hasErrorCode = (cause: unknown): cause is CloneError | HttpFailure =>
   cause instanceof CloneError || cause instanceof HttpFailure
 
-const sameRepository = (left: string | undefined, right: string): boolean =>
-  left !== undefined && (repoIdentityKey(left) ?? left) === (repoIdentityKey(right) ?? right)
-
 const existingProjectFor = async (
-  db: CodevisorDatabaseService,
+  services: CodevisorServerServices,
   serverId: string,
   repoUrl: string
 ): Promise<ExistingProject | undefined> => {
-  for (const project of await run(db.listProjects)) {
+  const candidates = (await run(services.db.listProjects)).filter((project) =>
+    sameRepository(project.repoUrl, repoUrl)
+  )
+  const localPaths = candidates.flatMap((project) =>
+    project.locations
+      .filter((location) => location.serverId === serverId)
+      .map((location) => location.folderPath)
+  )
+  const existing = new Set(await services.checkouts.existingDirectories(localPaths))
+  for (const project of candidates) {
     const folderPath = project.locations
       .filter((location) => location.serverId === serverId)
       .map((location) => location.folderPath)
-      .find((path) => existingDirectory(path) !== undefined)
-    if (folderPath !== undefined && sameRepository(project.repoUrl, repoUrl)) {
-      return { project, folderPath }
-    }
+      .find((path) => existing.has(path))
+    if (folderPath !== undefined) return { project, folderPath }
   }
   return undefined
 }
 
-interface DestinationChoice {
-  readonly path: string
-  readonly adopt: boolean
-}
+const chooseDestination = async (
+  checkouts: CheckoutService,
+  request: CloneDestinationRequest
+): Promise<CloneDestination> => {
+  const destination = await checkouts.chooseCloneDestination(request)
+  if (destination !== undefined) return destination
 
-export const MAX_CLONE_FOLDER_SUFFIX = 50
-
-const chooseDestination = async (options: {
-  readonly name: string
-  readonly repoUrl: string
-  readonly homeRelativePath: string | undefined
-  readonly baseFolder: string
-  readonly env: NodeJS.ProcessEnv
-}): Promise<DestinationChoice> => {
-  const mirrored =
-    options.homeRelativePath !== undefined && isSafeRelativePath(options.homeRelativePath)
-      ? [join(homedir(), options.homeRelativePath)]
-      : []
-  const candidates = [
-    ...mirrored,
-    join(options.baseFolder, options.name),
-    ...Array.from({ length: MAX_CLONE_FOLDER_SUFFIX - 1 }, (_, index) =>
-      join(options.baseFolder, `${options.name}-${String(index + 2)}`)
-    )
-  ]
-  for (const path of candidates) {
-    if (!existsSync(path)) return { path, adopt: false }
-    if (await isCloneOf(path, options.repoUrl, options.env)) return { path, adopt: true }
-  }
   throw new HttpFailure(
     409,
-    `No free folder for ${options.name} in ${options.baseFolder}`,
+    `No free folder for ${request.name} in ${request.baseFolder}`,
     "already_exists"
   )
 }
 
-const isCloneOf = async (path: string, repoUrl: string, env: NodeJS.ProcessEnv): Promise<boolean> =>
-  (await isGitWorkTree(path)) && sameRepository(await gitRemoteUrl(path, env), repoUrl)
-
 const cloneAndLog = (
+  checkouts: CheckoutService,
   url: string,
   destination: string,
   onOutput: GitOutputListener,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal
 ): Promise<void> =>
-  cloneRepository(url, destination, onOutput, env, signal).catch((failure: CloneError) => {
-    logCloneFailure(url, failure)
-    throw failure
-  })
+  checkouts
+    .cloneRepository(url, destination, onOutput, env, signal)
+    .catch((failure: CloneError) => {
+      logCloneFailure(url, failure)
+      throw failure
+    })
 
 const cloneOutputPublisher = (
   publishSetup: ProjectSetupPublisher
@@ -406,20 +390,11 @@ const assertWritableEnvFiles = (files: ReadonlyArray<ProjectEnvFileContent>): vo
   }
 }
 
-const writeEnvFiles = async (
+const writeEnvFiles = (
+  checkouts: CheckoutService,
   root: string,
   files: ReadonlyArray<ProjectEnvFileContent>
-): Promise<void> => {
-  const realRoot = realpathSync(root)
-  for (const file of files) {
-    const target = join(realRoot, file.path)
-    await mkdir(dirname(target), { recursive: true })
-    if (!`${realpathSync(dirname(target))}${sep}`.startsWith(`${realRoot}${sep}`)) {
-      throw new HttpFailure(400, `Env file escapes the project folder: ${file.path}`)
-    }
-    if (!existsSync(target)) await writeFile(target, file.contents, { mode: 0o600 })
-  }
-}
+): Promise<void> => checkouts.writeEnvFiles(root, files).catch(asBadRequest)
 
 const isSetupErrorCode = Schema.is(ProjectSetupErrorCode)
 

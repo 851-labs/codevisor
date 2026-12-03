@@ -21,6 +21,12 @@ import type {
 import { Schema } from "effect"
 
 import {
+  SERVICE_METHODS,
+  ServiceMessages,
+  type ServiceMethod,
+  type ServiceRequests
+} from "./service-protocol.js"
+import {
   ExternalProcessCall,
   TERMINAL_CALLBACKS,
   TERMINAL_METHODS,
@@ -28,6 +34,7 @@ import {
   type TerminalMethod,
   type TerminalRequests
 } from "./terminal-protocol.js"
+import { ThrownError } from "./thrown-errors.js"
 
 export const AGENT_METHODS = [
   "discoverHarnesses",
@@ -60,9 +67,9 @@ export const AGENT_METHODS = [
   "logoutHarness"
 ] as const
 
-export const RUNNER_METHODS = [...AGENT_METHODS, ...TERMINAL_METHODS] as const
+export const RUNNER_METHODS = [...AGENT_METHODS, ...TERMINAL_METHODS, ...SERVICE_METHODS]
 
-export const RUNNER_PROTOCOL = 2
+export const RUNNER_PROTOCOL = 3
 
 export const RUNNER_CALLBACKS = [
   "beforeTurn",
@@ -188,8 +195,8 @@ export interface AgentRequests extends Record<AgentMethod, Request<unknown, unkn
 }
 
 export type AgentMethod = (typeof AGENT_METHODS)[number]
-export type RunnerMethod = AgentMethod | TerminalMethod
-export type RunnerRequests = AgentRequests & TerminalRequests
+export type RunnerMethod = AgentMethod | TerminalMethod | ServiceMethod
+export type RunnerRequests = AgentRequests & TerminalRequests & ServiceRequests
 export type ParamsOf<M extends RunnerMethod> = RunnerRequests[M]["params"]
 export type ResultOf<M extends RunnerMethod> = RunnerRequests[M]["result"]
 
@@ -254,7 +261,8 @@ const RuntimeErrorFields = Schema.Struct({
   message: Schema.String,
   authRequired: Schema.optionalKey(Schema.Boolean),
   conversationMissing: Schema.optionalKey(Schema.Boolean),
-  timedOut: Schema.optionalKey(Schema.Boolean)
+  timedOut: Schema.optionalKey(Schema.Boolean),
+  thrown: Schema.optionalKey(ThrownError)
 })
 export type RuntimeErrorFields = typeof RuntimeErrorFields.Type
 
@@ -293,7 +301,8 @@ export const RunnerMessage = Schema.Union([
     message: Schema.String,
     stack: Schema.optionalKey(Schema.String)
   }),
-  ...TerminalMessages
+  ...TerminalMessages,
+  ...ServiceMessages
 ])
 export type RunnerMessage = typeof RunnerMessage.Type
 

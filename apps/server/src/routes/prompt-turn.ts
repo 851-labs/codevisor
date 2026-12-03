@@ -1,5 +1,3 @@
-import { recordTurnStartSnapshot } from "@codevisor/worktrees"
-
 import {
   run,
   swallowError,
@@ -47,11 +45,11 @@ export const recordTurnStart = async (
   const { cwd } = await run(services.db.getSessionSummary(sessionId))
   /* v8 ignore next */
   if (cwd === undefined) return
-  const env = await (services.resolveGitEnvironment?.() ?? Promise.resolve(process.env))
+  const env = await services.checkouts.gitEnvironment()
   const signal =
     services.turnStartSnapshotDeadline?.() ?? AbortSignal.timeout(turnStartSnapshotBudgetMs)
   const expired = new Promise((resolve) => {
     signal.addEventListener("abort", resolve, { once: true })
   })
-  await Promise.race([recordTurnStartSnapshot(cwd, { env, signal }), expired])
+  await Promise.race([services.checkouts.recordTurnStartSnapshot(cwd, { env, signal }), expired])
 }

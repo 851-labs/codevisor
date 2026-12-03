@@ -15,12 +15,16 @@ export interface Holder {
   readonly sessionOptions: (
     options: CreateSessionOptions | undefined
   ) => WireSessionOptions | undefined
+  readonly callback: (callback: ServiceCallback) => number
 }
+
+export type ServiceCallback = (...args: ReadonlyArray<unknown>) => unknown
 
 export interface Held {
   readonly accounts: ReadonlyArray<number>
   readonly sinks: ReadonlyArray<number>
   readonly steps: ReadonlyArray<number>
+  readonly callbacks: ReadonlyArray<number>
 }
 
 export interface RunnerRefs {
@@ -28,6 +32,7 @@ export interface RunnerRefs {
   readonly account: (ref: number) => HarnessAccountContext | undefined
   readonly sink: (ref: number) => RuntimeEventSink | undefined
   readonly steps: (ref: number) => InspectionSteps | undefined
+  readonly callback: (ref: number) => ServiceCallback | undefined
   readonly release: (held: Held) => void
   readonly adopt: (sessionId: string, held: Held) => void
   readonly keepLoaded: (sessions: ReadonlyArray<LoadedAgentSessionInfo>) => void
@@ -38,6 +43,7 @@ export const makeRunnerRefs = (): RunnerRefs => {
   const accounts = new Map<number, HarnessAccountContext>()
   const sinks = new Map<number, RuntimeEventSink>()
   const steps = new Map<number, InspectionSteps>()
+  const callbacks = new Map<number, ServiceCallback>()
   const sessions = new Map<string, Held>()
 
   const add = <Value>(registry: Map<number, Value>, value: Value, held: number[]): number => {
@@ -51,11 +57,17 @@ export const makeRunnerRefs = (): RunnerRefs => {
     for (const ref of held.accounts) accounts.delete(ref)
     for (const ref of held.sinks) sinks.delete(ref)
     for (const ref of held.steps) steps.delete(ref)
+    for (const ref of held.callbacks) callbacks.delete(ref)
   }
 
   return {
     hold: () => {
-      const held = { accounts: [] as number[], sinks: [] as number[], steps: [] as number[] }
+      const held = {
+        accounts: [] as number[],
+        sinks: [] as number[],
+        steps: [] as number[],
+        callbacks: [] as number[]
+      }
       const holder: Holder = {
         account: (account) =>
           account === undefined
@@ -68,22 +80,26 @@ export const makeRunnerRefs = (): RunnerRefs => {
           const inspection = options.inspectionSteps
           const ref = inspection === undefined ? undefined : add(steps, inspection, held.steps)
           return wireSessionOptions(options, ref)
-        }
+        },
+        callback: (callback) => add(callbacks, callback, held.callbacks)
       }
       return { holder, held: () => held }
     },
     account: (ref) => accounts.get(ref),
     sink: (ref) => sinks.get(ref),
     steps: (ref) => steps.get(ref),
+    callback: (ref) => callbacks.get(ref),
     release,
     adopt: (sessionId, held) => {
-      release({ accounts: [], sinks: [], steps: held.steps })
+      release({ accounts: [], sinks: [], steps: held.steps, callbacks: held.callbacks })
       const previous = sessions.get(sessionId)
-      if (previous !== undefined) release({ accounts: [], sinks: previous.sinks, steps: [] })
+      if (previous !== undefined)
+        release({ accounts: [], sinks: previous.sinks, steps: [], callbacks: [] })
       sessions.set(sessionId, {
         accounts: [...(previous?.accounts ?? []), ...held.accounts],
         sinks: held.sinks,
-        steps: []
+        steps: [],
+        callbacks: []
       })
     },
     keepLoaded: (loaded) => {

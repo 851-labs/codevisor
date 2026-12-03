@@ -4,9 +4,11 @@ import {
   type AgentRuntimeService
 } from "@codevisor/agent-runtime"
 import type { TerminalManagerService } from "@codevisor/terminal"
+import type { CheckoutService } from "@codevisor/worktrees"
 import { Effect } from "effect"
 
 import { makeRunnerLinks, type RunnerLinks, type RunnerLinksOptions } from "./runner-links.js"
+import { runnerCheckouts } from "./runner-services.js"
 import { runnerSessionMethods, type RunnerCall } from "./runner-session-methods.js"
 import { makeRunnerTerminals } from "./runner-terminals.js"
 
@@ -20,6 +22,7 @@ export interface RunnerOptions extends Omit<
 export interface Runner {
   readonly agents: AgentRuntimeService
   readonly terminals: TerminalManagerService
+  readonly checkouts: CheckoutService
   readonly started: Promise<void>
   readonly saveTerminals: () => Promise<void>
   readonly close: () => void
@@ -35,6 +38,7 @@ export const connectRunner = (options: RunnerOptions): Runner => {
   return {
     agents: runnerAgents(links, options),
     terminals: terminals.service,
+    checkouts: runnerCheckouts(() => links),
     started: started(links),
     saveTerminals: terminals.save,
     close: links.close

@@ -1,4 +1,3 @@
-import { gitHostsOf } from "./infra/git-hosts.js"
 import { startWorkspaceGitMonitor, type WorkspaceGitMonitor } from "./infra/workspace-git.js"
 import { workspaceGitCheckout } from "./server-context.js"
 import type {
@@ -17,9 +16,9 @@ export const startWorkspaceGitMonitorIfEnabled = (
     db: services.db,
     fanout,
     checkout: (workspace) => workspaceGitCheckout(services, config.id, workspace),
-    environment: (directory) =>
-      services.resolveGitEnvironment?.(directory) ?? Promise.resolve(process.env),
-    pullRequestOf: gitHostsOf(services).github.findPullRequest
+    environment: (directory) => services.checkouts.gitEnvironment(directory),
+    headOf: services.checkouts.gitHead,
+    pullRequestOf: services.checkouts.findPullRequest
   })
 }
 

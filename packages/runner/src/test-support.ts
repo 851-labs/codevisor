@@ -18,6 +18,7 @@ import {
   type TerminalProcess,
   type TerminalSpawner
 } from "@codevisor/terminal"
+import { makeLocalCheckouts, type CheckoutService } from "@codevisor/worktrees"
 import { Effect } from "effect"
 import { onTestFinished } from "vitest"
 
@@ -60,6 +61,7 @@ export interface FixtureOptions extends Partial<
   readonly launchEnvironment?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
   readonly makeTerminals?: (host: RunnerHost) => TerminalManager
   readonly saveTerminals?: () => void
+  readonly checkouts?: CheckoutService
 }
 
 export const runnerFixture = (
@@ -87,7 +89,13 @@ export const connectedRunner = (
       const served = serveRunner(transport, (host) => ({
         runtime: makeRuntime(host),
         terminals: options.makeTerminals?.(host) ?? makeTerminalManager({ spawner: fakeSpawner() }),
-        saveTerminals: options.saveTerminals ?? (() => undefined)
+        saveTerminals: options.saveTerminals ?? (() => undefined),
+        checkouts:
+          options.checkouts ??
+          makeLocalCheckouts({
+            gitEnvironment: () => Promise.resolve(process.env),
+            findPullRequest: () => Promise.resolve(undefined)
+          })
       }))
       runners.push({ stop: transport.close, services: served.services })
       return server

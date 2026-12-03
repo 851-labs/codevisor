@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs"
+import { join } from "node:path"
 
 import {
   addWorktree,
@@ -37,7 +38,7 @@ export const chooseRestoreName = (
 
 export interface RestoreRequest {
   readonly repoDir: string
-  readonly worktreePathFor: (name: string) => string
+  readonly worktreesDirectory: string
   readonly originalName: string
   readonly parentSha: string
   readonly snapshotRef: string
@@ -53,7 +54,7 @@ export interface RestoreResult {
 }
 
 export const restoreWorktree = async (request: RestoreRequest): Promise<RestoreResult> => {
-  const { repoDir, worktreePathFor, parentSha, snapshotRef, env } = request
+  const { repoDir, parentSha, snapshotRef, env } = request
   const isTaken = await takenNamesFor(request)
 
   const hasSnapshot = await snapshotExists(repoDir, snapshotRef, env)
@@ -65,7 +66,7 @@ export const restoreWorktree = async (request: RestoreRequest): Promise<RestoreR
     name,
     branch: restoredBranch(name),
     restoredFromSnapshot:
-      hasSnapshot && (await applySnapshot(worktreePathFor(name), snapshotRef, parentSha, env))
+      hasSnapshot && (await applySnapshot(worktreePath(request, name), snapshotRef, parentSha, env))
   }
 }
 
@@ -77,7 +78,7 @@ const takenNamesFor = async (request: RestoreRequest): Promise<(name: string) =>
     () => [] as ReadonlyArray<string>
   )
   const taken = new Set([...request.takenNames, ...branchNames])
-  return (name) => taken.has(name) || existsSync(request.worktreePathFor(name))
+  return (name) => taken.has(name) || existsSync(worktreePath(request, name))
 }
 
 const addRestoredWorktree = async (
@@ -107,10 +108,10 @@ const addUnlessBranchCollides = async (
   name: string,
   startPoint: string
 ): Promise<boolean> => {
-  const { repoDir, worktreePathFor, onOutput, env } = request
+  const { repoDir, onOutput, env } = request
   const branch = restoredBranch(name)
   try {
-    await addWorktree(repoDir, worktreePathFor(name), branch, onOutput, startPoint, env)
+    await addWorktree(repoDir, worktreePath(request, name), branch, onOutput, startPoint, env)
     return true
   } catch (cause) {
     if (isWorktreeBranchCollision(cause)) return false
@@ -139,3 +140,6 @@ const applySnapshot = async (
     return false
   }
 }
+
+const worktreePath = (request: RestoreRequest, name: string): string =>
+  join(request.worktreesDirectory, name)

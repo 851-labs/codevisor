@@ -1,3 +1,4 @@
+import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import {
@@ -7,8 +8,10 @@ import {
   resolveShellEnv,
   type AgentRuntimeService
 } from "@codevisor/agent-runtime"
+import { makeGitHosts } from "@codevisor/git-hosts"
 import { ownedProcesses } from "@codevisor/processes"
 import { makeTerminalManager } from "@codevisor/terminal"
+import { makeLocalCheckouts, useGitEnvironment } from "@codevisor/worktrees"
 import { Effect } from "effect"
 
 import type { RunnerTransport } from "./protocol.js"
@@ -57,19 +60,40 @@ const machineServices = (host: RunnerHost, dataDir: string): RunnerServices => {
   persistence.restore()
   persistence.startPeriodicFlush()
   persistence.flushOnResumeChange()
+  const environment = machineEnvironment()
+  useGitEnvironment(environment.shell.current)
   return {
-    runtime: machineRuntime(host),
+    runtime: machineRuntime(host, environment),
     terminals,
-    saveTerminals: persistence.finish
+    saveTerminals: persistence.finish,
+    checkouts: makeLocalCheckouts({
+      gitEnvironment: (directory) =>
+        directory === undefined
+          ? environment.shell.current()
+          : environment.directory.current(directory),
+      findPullRequest: makeGitHosts({ toolsDir: join(dataDir, "tools") }).github.findPullRequest
+    })
   }
 }
 
-const machineRuntime = (host: RunnerHost): AgentRuntimeService => {
-  const shellEnv = makeShellEnvCache(() => resolveShellEnv())
-  const directoryEnv = makeDirectoryShellEnvCache((cwd) => resolveShellEnv({ cwd }), {
-    fallback: shellEnv.current
+interface MachineEnvironment {
+  readonly shell: ReturnType<typeof makeShellEnvCache>
+  readonly directory: ReturnType<typeof makeDirectoryShellEnvCache>
+}
+
+const machineEnvironment = (): MachineEnvironment => {
+  const shell = makeShellEnvCache(() => resolveShellEnv())
+  const directory = makeDirectoryShellEnvCache((cwd) => resolveShellEnv({ cwd }), {
+    fallback: shell.current
   })
-  return makeAgentRuntime({
+  return { shell, directory }
+}
+
+const machineRuntime = (
+  host: RunnerHost,
+  { shell: shellEnv, directory: directoryEnv }: MachineEnvironment
+): AgentRuntimeService =>
+  makeAgentRuntime({
     providerFactories: agentProviderFactories,
     resolveEnv: () => {
       directoryEnv.clear()
@@ -78,7 +102,6 @@ const machineRuntime = (host: RunnerHost): AgentRuntimeService => {
     resolveDirectoryEnv: directoryEnv.current,
     launchEnvironment: host.launchEnvironment
   })
-}
 
 const closeLoadedSessions = async (runtime: AgentRuntimeService): Promise<void> => {
   const closing = runtime

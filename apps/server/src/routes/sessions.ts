@@ -5,7 +5,6 @@ import {
   UpdateSessionRequest as UpdateSessionRequestSchema,
   WaitForSessionsRequest as WaitForSessionsRequestSchema
 } from "@codevisor/api"
-import { gitBranchDiffTotals } from "@codevisor/worktrees"
 
 import {
   appendAndPublish,
@@ -148,7 +147,7 @@ const readBranchDiff = async (
     return true
   }
 
-  writeJson(response, 200, (await gitBranchDiffTotals(directory)) ?? null)
+  writeJson(response, 200, (await services.checkouts.gitBranchDiffTotals(directory)) ?? null)
   return true
 }
 

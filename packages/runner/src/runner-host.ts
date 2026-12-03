@@ -1,5 +1,6 @@
 import type { AgentRuntimeService } from "@codevisor/agent-runtime"
 import type { TerminalManager } from "@codevisor/terminal"
+import type { CheckoutService } from "@codevisor/worktrees"
 import { Option, Schema } from "effect"
 
 import {
@@ -18,6 +19,7 @@ import {
 import type { MethodContext } from "./runner-methods.js"
 import { makeRequests, type Requests } from "./runner-requests.js"
 import { hostTerminals, type HostedTerminals } from "./runner-terminal-host.js"
+import { encodeValues, refusingCallbacks } from "./wire-values.js"
 import { accountFromWire, sessionOptionsFromWire } from "./wire.js"
 
 export interface RunnerHost {
@@ -31,6 +33,7 @@ export interface RunnerServices {
   readonly runtime: AgentRuntimeService
   readonly terminals: TerminalManager
   readonly saveTerminals: () => void
+  readonly checkouts: CheckoutService
 }
 
 export interface ServedRunner {
@@ -147,6 +150,11 @@ const methodContext = ({
     terminals: services.terminals,
     connections: terminals.connections,
     externals: terminals.externals,
-    saveTerminals: services.saveTerminals
+    saveTerminals: services.saveTerminals,
+    checkouts: services.checkouts,
+    callback:
+      (ref) =>
+      (...args) =>
+        outbox.send({ type: "callback", ref, args: encodeValues(args, refusingCallbacks) })
   }
 }

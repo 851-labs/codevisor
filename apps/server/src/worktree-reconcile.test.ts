@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vitest"
 import { defaultServerConfig } from "./server-config.js"
 import { sweepTrashedWorktrees, worktreeTrashRoot } from "./server-workspace-effects.js"
 import { makeEventFanout } from "./server.js"
+import { testCheckouts } from "./test-support-stubs.js"
 import { jsonRequest, run, start, tempDirs } from "./test-support.js"
 import { discardProjectWorktrees, reconcileWorktreeArchives } from "./worktree-reconcile.js"
 
@@ -103,7 +104,7 @@ describe("worktree archive reconciliation", () => {
         mkdirSync(leftover, { recursive: true })
         writeFileSync(join(leftover, "file.txt"), "x")
       }
-      await sweepTrashedWorktrees()
+      await sweepTrashedWorktrees(testCheckouts())
       expect(leftovers.filter((leftover) => existsSync(leftover))).toEqual([])
     })
   })

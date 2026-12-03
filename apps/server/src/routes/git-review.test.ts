@@ -7,6 +7,7 @@ import { decode } from "@codevisor/api"
 import { Schema } from "effect"
 import { describe, expect, it, vi } from "vitest"
 
+import { testCheckouts } from "../test-support-stubs.js"
 import { jsonRequest, makeServices, run, startWithApp, tempDirs, waitFor } from "../test-support.js"
 import { field } from "./response-test-support.js"
 
@@ -125,7 +126,7 @@ describe("git review routes", () => {
     )
     chmodSync(join(bin, "gh"), 0o755)
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }
-    const server = await startWithApp({ ...services, resolveGitEnvironment: async () => env })
+    const server = await startWithApp({ ...services, checkouts: testCheckouts(env) })
     const lookup = () =>
       jsonRequest(server, `/v1/fs/git/pull-request?path=${encodeURIComponent(folder)}`)
 
@@ -173,7 +174,7 @@ describe("git review routes", () => {
     writeFileSync(join(bin, "gh"), `#!/bin/sh\necho call >> '${calls}'\n`)
     chmodSync(join(bin, "gh"), 0o755)
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }
-    const server = await startWithApp({ ...services, resolveGitEnvironment: async () => env })
+    const server = await startWithApp({ ...services, checkouts: testCheckouts(env) })
 
     const lookup = await jsonRequest(
       server,
@@ -197,7 +198,7 @@ describe("git review routes", () => {
     )
     chmodSync(join(bin, "gh"), 0o755)
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }
-    const server = await startWithApp({ ...services, resolveGitEnvironment: async () => env })
+    const server = await startWithApp({ ...services, checkouts: testCheckouts(env) })
     const lookup = () =>
       jsonRequest(server, `/v1/fs/git/pull-request?path=${encodeURIComponent(folder)}`)
 

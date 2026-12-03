@@ -1,0 +1,136 @@
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import {
+  EnvFileError,
+  GitReviewError,
+  makeLocalCheckouts,
+  type CheckoutService
+} from "@codevisor/worktrees"
+import { describe, expect, it, onTestFinished } from "vitest"
+
+import { connectedRunner, idleRuntime } from "./test-support.js"
+
+const localCheckouts = (): CheckoutService =>
+  makeLocalCheckouts({
+    gitEnvironment: () => Promise.resolve(process.env),
+    findPullRequest: () => Promise.resolve(undefined)
+  })
+
+const runnerCheckouts = (checkouts: CheckoutService = localCheckouts()): CheckoutService =>
+  connectedRunner(idleRuntime, { checkouts }).runner.checkouts
+
+const tempFolder = (): string => {
+  const folder = mkdtempSync(join(tmpdir(), "codevisor-runner-checkouts-"))
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+  return folder
+}
+
+const gitRepository = (): string => {
+  const repo = join(tempFolder(), "repo")
+  execFileSync("git", ["init", "-b", "main", repo], { stdio: "ignore" })
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=t@example.test",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init"
+    ],
+    { cwd: repo, stdio: "ignore" }
+  )
+  return repo
+}
+
+const failureOf = async (work: Promise<unknown>): Promise<unknown> =>
+  work.then(
+    () => expect.unreachable("expected the call to fail"),
+    (cause: unknown) => cause
+  )
+
+describe("checkouts run by the runner", () => {
+  it("answers questions about a checkout on the runner's machine", async () => {
+    const checkouts = runnerCheckouts()
+    const repo = gitRepository()
+    const missing = join(repo, "missing")
+
+    expect(await checkouts.isGitWorkTree(repo)).toBe(true)
+    expect(await checkouts.gitHead(repo, process.env)).toMatchObject({ branch: "main" })
+    expect(await checkouts.existingDirectories([repo, missing])).toEqual([repo])
+    expect(await checkouts.directoryNames(missing)).toEqual([])
+  })
+
+  it("carries bytes back from the runner", async () => {
+    const checkouts = runnerCheckouts()
+    const repo = gitRepository()
+
+    const work = await checkouts.saveWork(repo, process.env)
+
+    expect(work.bundle).toBeInstanceOf(Buffer)
+    expect(work.branch).toBe("main")
+  })
+
+  it("fails with the checkout's own error, keeping its fields", async () => {
+    const checkouts = runnerCheckouts()
+    const folder = tempFolder()
+    const repo = gitRepository()
+
+    const review = await failureOf(checkouts.gitDiff(folder, "uncommitted", { env: process.env }))
+    const envFile = await failureOf(checkouts.readEnvFiles(repo, ["notes.txt"], process.env))
+    const missing = await failureOf(checkouts.removeEmptyDirectory(join(folder, "gone")))
+
+    expect(review).toBeInstanceOf(GitReviewError)
+    expect(review).toMatchObject({ code: "not_git_repository" })
+    expect(envFile).toBeInstanceOf(EnvFileError)
+    expect(missing).toMatchObject({ code: "ENOENT" })
+  })
+
+  it("delivers a checkout's output to the caller as it happens", async () => {
+    const lines: Array<string> = []
+    const checkouts = runnerCheckouts({
+      ...localCheckouts(),
+      cloneRepository: (_url, destination, onOutput) => {
+        onOutput?.("stderr", "Receiving objects: 50%")
+        mkdirSync(destination)
+        return Promise.resolve()
+      }
+    })
+    const destination = join(tempFolder(), "clone")
+
+    await checkouts.cloneRepository("https://example.test/repo.git", destination, (_, line) =>
+      lines.push(line)
+    )
+
+    expect(lines).toEqual(["Receiving objects: 50%"])
+  })
+
+  it("stops a checkout's work when the caller gives up on it", async () => {
+    let stopped = false
+    const checkouts = runnerCheckouts({
+      ...localCheckouts(),
+      recordTurnStartSnapshot: (_cwd, options) =>
+        new Promise((resolve) => {
+          options?.signal?.addEventListener("abort", () => {
+            stopped = true
+            resolve(true)
+          })
+        })
+    })
+    const controller = new AbortController()
+
+    const recording = checkouts.recordTurnStartSnapshot(tempFolder(), {
+      signal: controller.signal
+    })
+    await new Promise((resolve) => setImmediate(resolve))
+    controller.abort()
+    await recording.catch(() => undefined)
+
+    expect(stopped).toBe(true)
+  })
+})

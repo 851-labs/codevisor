@@ -1,3 +1,5 @@
+import { dirname } from "node:path"
+
 import type {
   ArchivedWorktree,
   Checkout,
@@ -13,17 +15,11 @@ import {
   worktreeTrashRoot
 } from "@codevisor/db"
 import type { OwnedBranch } from "@codevisor/git-hosts"
-import {
-  deleteSnapshot,
-  removeArchivedWorktreeFiles,
-  restoreWorktree,
-  snapshotWorktree,
-  sweepWorktreeTrash
-} from "@codevisor/worktrees"
+import { type CheckoutService } from "@codevisor/worktrees"
 
 import type { CodevisorServerServices, RouteState } from "./server-context-types.js"
 import {
-  existingDirectory,
+  existingDirectoryIn,
   getProjectOrFail,
   localLocationOrFail,
   run,
@@ -35,10 +31,10 @@ import { withWorktreeLifecycle } from "./worktree-lifecycle.js"
 
 export { worktreeTrashRoot }
 
-export const sweepTrashedWorktrees = async (): Promise<void> => {
+export const sweepTrashedWorktrees = async (checkouts: CheckoutService): Promise<void> => {
   await Promise.all([
-    sweepWorktreeTrash(worktreeTrashRoot()),
-    sweepWorktreeTrash(legacyWorktreeTrashRoot())
+    checkouts.sweepWorktreeTrash(worktreeTrashRoot()),
+    checkouts.sweepWorktreeTrash(legacyWorktreeTrashRoot())
   ])
 }
 
@@ -187,9 +183,9 @@ export const archiveUnusedWorktree = async (
 
   const project = await getProjectOrFail(services.db, projectId)
   const location = localLocationOrFail(serverId, project)
-  const environment = await (services.resolveGitEnvironment?.() ?? Promise.resolve(process.env))
+  const environment = await services.checkouts.gitEnvironment()
 
-  const snapshot = await snapshotWorktree(
+  const snapshot = await services.checkouts.snapshotWorktree(
     location.folderPath,
     worktree.path,
     worktree.id,
@@ -209,7 +205,7 @@ export const archiveUnusedWorktree = async (
       state: "pending"
     })
   )
-  const trashed = await removeArchivedWorktreeFiles(
+  const trashed = await services.checkouts.removeArchivedWorktreeFiles(
     location.folderPath,
     worktree.path,
     worktree.branch,
@@ -229,7 +225,7 @@ export const archiveUnusedWorktree = async (
     })
   )
   await run(services.db.deleteWorktree(worktree.id))
-  return { purged: trashed.purged }
+  return { purged: services.checkouts.waitForPurge(trashed.purge) }
 }
 
 export interface RestoredWorkspace {
@@ -326,16 +322,15 @@ const restoreArchivedWorktree = async (
 
   const project = await getProjectOrFail(services.db, projectId)
   const location = localLocationOrFail(serverId, project)
-  const environment = await (services.resolveGitEnvironment?.(location.folderPath) ??
-    Promise.resolve(process.env))
+  const environment = await services.checkouts.gitEnvironment(location.folderPath)
   const taken = new Set(
     (await run(services.db.listWorktrees(projectId)))
       .filter((candidate) => candidate.serverId === serverId)
       .map((candidate) => candidate.name)
   )
-  const restored = await restoreWorktree({
+  const restored = await services.checkouts.restoreWorktree({
     repoDir: location.folderPath,
-    worktreePathFor: (name) => worktreePathBeside(projectId, path, name),
+    worktreesDirectory: dirname(worktreePathBeside(projectId, path, "restored")),
     originalName: archived.originalName,
     parentSha: archived.parentSha,
     snapshotRef: archived.snapshotRef,
@@ -345,7 +340,7 @@ const restoreArchivedWorktree = async (
   await run(services.db.createWorktree(projectId, restored.name, restored.branch, archived.id))
   await run(services.db.deleteArchivedWorktree(archived.id))
   if (restored.restoredFromSnapshot) {
-    await deleteSnapshot(location.folderPath, archived.id, environment)
+    await services.checkouts.deleteSnapshot(location.folderPath, archived.id, environment)
   }
   if (restored.name === worktreeName) return { restoredFiles: restored.restoredFromSnapshot }
 
@@ -379,7 +374,7 @@ export const workspaceGitCheckout = async (
       branch: archived.branch
     }
   }
-  const directory = existingDirectory(workspace.rootDirectory ?? null)
+  const directory = await existingDirectoryIn(services.checkouts, workspace.rootDirectory ?? null)
   if (directory === undefined) return undefined
 
   const ownedBranch = await workspaceOwnedBranch(services, workspace)

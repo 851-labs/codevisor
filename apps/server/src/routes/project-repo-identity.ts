@@ -1,10 +1,16 @@
-import { stat } from "node:fs/promises"
-
 import type { Project } from "@codevisor/api"
 import { isManagedFolder, type CodevisorDatabaseService } from "@codevisor/db"
-import { gitRemoteUrl, isGitWorkTree } from "@codevisor/worktrees"
+import type { CheckoutService } from "@codevisor/worktrees"
 
-import { appendAndPublish, run, swallowError, type EventFanout } from "../server-context.js"
+import {
+  appendAndPublish,
+  run,
+  swallowError,
+  type CodevisorServerServices,
+  type EventFanout
+} from "../server-context.js"
+
+export type RepoIdentityServices = Pick<CodevisorServerServices, "db" | "checkouts">
 
 const discoveryTtlMs = 60_000
 const discovered = new Map<string, { readonly url: string | undefined; readonly at: number }>()
@@ -14,6 +20,7 @@ export const resetRepoUrlDiscoveryCache = (): void => {
 }
 
 export const discoverRepoUrl = async (
+  checkouts: CheckoutService,
   folderPath: string,
   env?: NodeJS.ProcessEnv
 ): Promise<string | undefined> => {
@@ -22,7 +29,7 @@ export const discoverRepoUrl = async (
   if (cached !== undefined && now - cached.at < discoveryTtlMs) {
     return cached.url
   }
-  const url = await gitRemoteUrl(folderPath, env)
+  const url = await checkouts.gitRemoteUrl(folderPath, env)
   discovered.set(folderPath, { url, at: now })
   return url
 }
@@ -33,7 +40,7 @@ const changedRepoUrl = (url: string | undefined, project: Project): string | und
 }
 
 export const reconcileProjectRepoUrls = async (
-  db: CodevisorDatabaseService,
+  { db, checkouts }: RepoIdentityServices,
   serverId: string,
   projects: ReadonlyArray<Project>,
   env?: NodeJS.ProcessEnv,
@@ -45,10 +52,10 @@ export const reconcileProjectRepoUrls = async (
     if (location === undefined || isManagedFolder(location.folderPath)) {
       return project
     }
-    const exists = (await stat(location.folderPath).catch(() => undefined))?.isDirectory() === true
-    const isGitRepository = exists && (await isGitWorkTree(location.folderPath))
+    const exists = (await checkouts.existingDirectories([location.folderPath])).length > 0
+    const isGitRepository = exists && (await checkouts.isGitWorkTree(location.folderPath))
     let url: string | undefined
-    if (isGitRepository) url = await discoverRepoUrl(location.folderPath, env)
+    if (isGitRepository) url = await discoverRepoUrl(checkouts, location.folderPath, env)
     const locationChanged = isGitRepository !== location.isGitRepository
     const changedUrl = changedRepoUrl(url, project)
     if (!locationChanged && changedUrl === undefined) return project
@@ -87,17 +94,17 @@ export const reconcileProjectRepoUrls = async (
 
 const refreshes = new WeakMap<CodevisorDatabaseService, Promise<void>>()
 export const backfillProjectRepoUrls = async (
-  db: CodevisorDatabaseService,
+  services: RepoIdentityServices,
   serverId: string,
-  fanout: EventFanout,
-  resolveEnvironment?: () => Promise<NodeJS.ProcessEnv>
+  fanout: EventFanout
 ): Promise<void> => {
+  const { db } = services
   const running = refreshes.get(db)
   if (running !== undefined) return running
   const task = (async () => {
     const projects = await run(db.listProjects)
-    const env = await (resolveEnvironment?.() ?? Promise.resolve(process.env))
-    await reconcileProjectRepoUrls(db, serverId, projects, env, fanout)
+    const env = await services.checkouts.gitEnvironment()
+    await reconcileProjectRepoUrls(services, serverId, projects, env, fanout)
   })()
   refreshes.set(db, task)
   try {

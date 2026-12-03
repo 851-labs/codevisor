@@ -36,7 +36,7 @@ import type { RunningCodevisorServer } from "./server.js"
 import type { CodevisorServerConfig, CodevisorServerServices, RouteState } from "./server.js"
 import { run, makeAgents } from "./test-support-agents.js"
 import { databases, mcpManagers, runningServers, tempDirs } from "./test-support-resources.js"
-import { idleRestartCoordinator, idleUpdateRun } from "./test-support-stubs.js"
+import { idleRestartCoordinator, idleUpdateRun, testCheckouts } from "./test-support-stubs.js"
 export * from "./test-support-agents.js"
 export { databases, runningServers, tempDirs } from "./test-support-resources.js"
 export * from "./test-support-stubs.js"
@@ -142,6 +142,7 @@ export const makeServices = async (
     services: {
       agents,
       attachments: makeAttachmentStore(dir),
+      checkouts: testCheckouts(),
       db,
       mcp,
       terminal: makeTerminalManager({ defaultShell: "/bin/sh", env: {}, spawner })

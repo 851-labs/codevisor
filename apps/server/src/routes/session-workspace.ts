@@ -19,7 +19,7 @@ import {
   appendAndPublish,
   archivedChatRefusal,
   assertLocationFolderExists,
-  existingDirectory,
+  existingDirectoryIn,
   getProjectOrFail,
   HttpFailure,
   localLocationOrFail,
@@ -249,7 +249,7 @@ export const resolveSessionCwdOrFail = async (
 ): Promise<string> => {
   const location = localLocationOrFail(serverId, project)
   if (worktreeName === undefined) {
-    assertLocationFolderExists(location)
+    await assertLocationFolderExists(services.checkouts, location)
     return location.folderPath
   }
   const worktree = (await run(services.db.listWorktrees(project.id))).find(
@@ -258,7 +258,7 @@ export const resolveSessionCwdOrFail = async (
   if (worktree === undefined) {
     throw new HttpFailure(400, `Worktree not found for project ${project.id}: ${worktreeName}`)
   }
-  if (existingDirectory(worktree.path) === undefined) {
+  if ((await existingDirectoryIn(services.checkouts, worktree.path)) === undefined) {
     throw new HttpFailure(400, `Worktree folder does not exist: ${worktree.path}`)
   }
   return worktree.path

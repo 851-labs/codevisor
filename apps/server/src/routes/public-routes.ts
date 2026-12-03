@@ -1,8 +1,6 @@
 import type { ServerResponse } from "node:http"
 import { hostname } from "node:os"
 
-import { gitInstallation } from "@codevisor/worktrees"
-
 import { HttpFailure, matchRoute, run, writeJson } from "../server-context.js"
 import type { CodevisorServerConfig } from "../server-context.js"
 import { liveCloudDeviceId } from "./cloud.js"
@@ -105,13 +103,28 @@ const forwardClaudeGateway = ({
   return respondAfter(response, services.sharedAccounts.gateway.handle(request, response, url))
 }
 
-const writeHealth = ({ config, response }: RouteContext): Promise<void> =>
-  respondAfter(response, gitInstallation(), (git) =>
+const gitAnswerLimitMs = 2_000
+
+type GitState = { readonly git?: "ready" | "missing" }
+
+const runnerGitState = async (services: RouteContext["services"]): Promise<GitState> => {
+  const answered = services.checkouts.gitInstallation().then(
+    (git): GitState => ({ git: git.state }),
+    (): GitState => ({})
+  )
+  const limit = new Promise<GitState>((resolve) => {
+    setTimeout(() => resolve({}), gitAnswerLimitMs).unref()
+  })
+  return Promise.race([answered, limit])
+}
+
+const writeHealth = ({ services, config, response }: RouteContext): Promise<void> =>
+  respondAfter(response, runnerGitState(services), (git) =>
     writeJson(response, 200, {
       ok: true,
       version: config.version,
       database: "ready",
-      git: git.state,
+      ...git,
       bootId: config.bootId,
       processId: config.processId,
       appOwned: config.appOwned,

@@ -194,12 +194,7 @@ export const makeCodevisorServerApp = (
   /* v8 ignore next 3 */
   const staleTurnSweep = setInterval(() => {
     void reconcileStaleStreamingTurns(services, fanout, routeState, config.id).catch(swallowError)
-    void backfillProjectRepoUrls(
-      services.db,
-      config.id,
-      fanout,
-      services.resolveGitEnvironment
-    ).catch(swallowError)
+    void backfillProjectRepoUrls(services, config.id, fanout).catch(swallowError)
   }, 60_000)
   staleTurnSweep.unref()
   const stopArchiveRetention = startServerArchiveRetention(services, config, fanout, routeState)

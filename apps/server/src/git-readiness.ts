@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises"
 
-import { gitInstallation, type GitInstallation } from "@codevisor/worktrees"
+import type { GitInstallation } from "@codevisor/worktrees"
 
 import { startFirstRunProjectImport } from "./first-run-project-import.js"
 import { backfillProjectRepoUrls } from "./routes/project-repo-identity.js"
@@ -21,7 +21,7 @@ export const startGitDependentWork = (
   services: CodevisorServerServices,
   fanout: EventFanout,
   config: CodevisorServerConfig,
-  deps: GitReadinessDeps = systemGitReadiness
+  deps: GitReadinessDeps = runnerGitReadiness(services)
 ): (() => void) => {
   const waiting = new AbortController()
   void whenGitReady(waiting.signal, deps).then((isReady) => {
@@ -42,22 +42,18 @@ const whenGitReady = async (signal: AbortSignal, deps: GitReadinessDeps): Promis
   return false
 }
 
-const systemGitReadiness: GitReadinessDeps = {
-  installation: gitInstallation,
+const runnerGitReadiness = (services: CodevisorServerServices): GitReadinessDeps => ({
+  installation: () =>
+    services.checkouts.gitInstallation().catch((): GitInstallation => ({ state: "missing" })),
   sleep: (ms, signal) => delay(ms, undefined, { signal, ref: false }).catch(swallowError)
-}
+})
 
 const startStartupGitWork = (
   services: CodevisorServerServices,
   fanout: EventFanout,
   config: CodevisorServerConfig
 ): void => {
-  void backfillProjectRepoUrls(
-    services.db,
-    config.id,
-    fanout,
-    services.resolveGitEnvironment
-  ).catch(swallowError)
+  void backfillProjectRepoUrls(services, config.id, fanout).catch(swallowError)
   void reconcileWorktreeArchives(services, fanout, config).catch(swallowError)
   void startFirstRunProjectImport(services, fanout, config)
 }

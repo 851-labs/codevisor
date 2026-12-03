@@ -1,7 +1,6 @@
 import type { Checkout, GitHead, GitPullRequest, Workspace } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import type { PullRequestHost } from "@codevisor/git-hosts"
-import { gitHead } from "@codevisor/worktrees"
 
 import { failureMessage, run, type EventFanout } from "../server-context.js"
 import type { WorkspaceGitCheckout } from "../server-workspace-effects.js"
@@ -12,7 +11,7 @@ export interface WorkspaceGitMonitorOptions {
   readonly fanout: EventFanout
   readonly checkout: (workspace: Workspace) => Promise<WorkspaceGitCheckout | undefined>
   readonly environment: (directory: string) => Promise<NodeJS.ProcessEnv>
-  readonly headOf?: (directory: string, env: NodeJS.ProcessEnv) => Promise<GitHead>
+  readonly headOf: (directory: string, env: NodeJS.ProcessEnv) => Promise<GitHead>
   readonly pullRequestOf: PullRequestHost["findPullRequest"]
   readonly branchIntervalMs?: number
   readonly pullRequestIntervalMs?: number
@@ -59,7 +58,7 @@ export const startWorkspaceGitMonitor = ({
   fanout,
   checkout,
   environment,
-  headOf = gitHead,
+  headOf,
   pullRequestOf,
   branchIntervalMs = 30_000,
   pullRequestIntervalMs = 120_000

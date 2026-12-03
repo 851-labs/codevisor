@@ -68,7 +68,7 @@ describe("worktree archive snapshots", () => {
 
     const result = await restoreWorktree({
       repoDir: repo,
-      worktreePathFor: (name) => join(root, name),
+      worktreesDirectory: root,
       originalName: "sushi",
       parentSha: snapshot.parentSha,
       snapshotRef: snapshot.snapshotRef,
@@ -97,7 +97,7 @@ describe("worktree archive snapshots", () => {
 
     const restored = await restoreWorktree({
       repoDir: repo,
-      worktreePathFor: (name) => join(root, name),
+      worktreesDirectory: root,
       originalName: "ramen",
       parentSha: snapshot.parentSha,
       snapshotRef: snapshot.snapshotRef,
@@ -120,7 +120,7 @@ describe("worktree archive snapshots", () => {
 
     const result = await restoreWorktree({
       repoDir: repo,
-      worktreePathFor: (name) => join(root, name),
+      worktreesDirectory: root,
       originalName: "tacos",
       parentSha: snapshot.parentSha,
       snapshotRef: snapshot.snapshotRef,
@@ -147,7 +147,7 @@ describe("worktree archive snapshots", () => {
 
     const result = await restoreWorktree({
       repoDir: repo,
-      worktreePathFor: (name) => join(root, name),
+      worktreesDirectory: root,
       originalName: "churros",
       parentSha: snapshot.parentSha,
       snapshotRef: snapshot.snapshotRef,
@@ -170,7 +170,7 @@ describe("worktree archive snapshots", () => {
     await expect(
       restoreWorktree({
         repoDir: repo,
-        worktreePathFor: (name) => join(notAFolder, name),
+        worktreesDirectory: notAFolder,
         originalName: "mochi",
         parentSha: snapshot.parentSha,
         snapshotRef: snapshot.snapshotRef,
@@ -192,7 +192,7 @@ describe("worktree archive snapshots", () => {
 
     const result = await restoreWorktree({
       repoDir: repo,
-      worktreePathFor: (name) => join(root, name),
+      worktreesDirectory: root,
       originalName: "curry",
       parentSha: snapshot.parentSha,
       snapshotRef: snapshot.snapshotRef,
@@ -226,7 +226,7 @@ describe("worktree archive snapshots", () => {
 
     const result = await restoreWorktree({
       repoDir: repo,
-      worktreePathFor: (name) => join(root, name),
+      worktreesDirectory: root,
       originalName: "noodles",
       parentSha: snapshot.parentSha,
       snapshotRef: snapshot.snapshotRef,
@@ -253,7 +253,7 @@ describe("worktree archive snapshots", () => {
 
     const restoredOne = await restoreWorktree({
       repoDir: first.repo,
-      worktreePathFor: (name) => join(first.root, name),
+      worktreesDirectory: first.root,
       originalName: "udon",
       parentSha: firstSnapshot.parentSha,
       snapshotRef: firstSnapshot.snapshotRef,
@@ -262,7 +262,7 @@ describe("worktree archive snapshots", () => {
     const restoreOne = join(first.root, restoredOne.name)
     const restoredTwo = await restoreWorktree({
       repoDir: second.repo,
-      worktreePathFor: (name) => join(second.root, name),
+      worktreesDirectory: second.root,
       originalName: "udon",
       parentSha: secondSnapshot.parentSha,
       snapshotRef: secondSnapshot.snapshotRef,
@@ -356,7 +356,7 @@ describe("restoreWorktree name exhaustion", () => {
     await expect(
       restoreWorktree({
         repoDir: repo,
-        worktreePathFor: (name) => join(root, name),
+        worktreesDirectory: root,
         originalName: "pizza",
         parentSha: snapshot.parentSha,
         snapshotRef: snapshot.snapshotRef,
@@ -387,7 +387,7 @@ describe("restoreWorktree git environment", () => {
     vi.stubEnv("PATH", "")
     const restored = await restoreWorktree({
       repoDir: repo,
-      worktreePathFor: (name) => join(root, name),
+      worktreesDirectory: root,
       originalName: "ramen",
       parentSha: snapshot.parentSha,
       snapshotRef: snapshot.snapshotRef,
@@ -409,7 +409,7 @@ describe("restoreWorktree git environment", () => {
     vi.stubEnv("PATH", "")
     const fresh = await restoreWorktree({
       repoDir: repo,
-      worktreePathFor: (name) => join(root, name),
+      worktreesDirectory: root,
       originalName: "pho",
       parentSha: snapshot.parentSha,
       snapshotRef: snapshot.snapshotRef,
