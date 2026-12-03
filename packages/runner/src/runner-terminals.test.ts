@@ -200,16 +200,16 @@ describe("terminals in the runner", () => {
     ])
   })
 
-  it("saves and hangs up terminals when the server stops them, without starting a runner", async () => {
-    const stopTerminals = vi.fn()
-    const fixture = fixtureWith({ stopTerminals })
+  it("saves terminals when the server asks, without starting a runner for it", async () => {
+    const saveTerminals = vi.fn()
+    const fixture = fixtureWith({ saveTerminals })
     await fixture.runner.started
 
-    await fixture.runner.stopTerminals()
+    await fixture.runner.saveTerminals()
     fixture.runner.close()
-    await fixture.runner.stopTerminals()
+    await fixture.runner.saveTerminals()
 
-    expect(stopTerminals).toHaveBeenCalledOnce()
+    expect(saveTerminals).toHaveBeenCalledOnce()
     expect(fixture.runners).toHaveLength(1)
   })
 })

@@ -24,7 +24,7 @@ export const TERMINAL_METHODS = [
   "externalTerminalOutput",
   "externalTerminalExit",
   "removeExternalTerminal",
-  "stopTerminals"
+  "saveTerminals"
 ] as const
 
 export type TerminalMethod = (typeof TERMINAL_METHODS)[number]
@@ -69,7 +69,7 @@ export interface TerminalRequests extends Record<TerminalMethod, Request<unknown
   readonly externalTerminalOutput: Request<TerminalRequest & { readonly data: string }, void>
   readonly externalTerminalExit: Request<TerminalRequest & { readonly exitCode?: number }, void>
   readonly removeExternalTerminal: Request<TerminalRequest, void>
-  readonly stopTerminals: Request<object, void>
+  readonly saveTerminals: Request<object, void>
 }
 
 export const ExternalProcessCall = Schema.Union([

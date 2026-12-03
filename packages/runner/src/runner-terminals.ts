@@ -23,7 +23,7 @@ export interface RunnerTerminals {
     "onTerminalFrames" | "onTerminalTitle" | "externalProcess"
   >
   readonly linkClosed: (link: RunnerLink) => void
-  readonly stop: () => Promise<void>
+  readonly save: () => Promise<void>
 }
 
 interface Connection {
@@ -137,9 +137,9 @@ export const makeRunnerTerminals = (links: () => RunnerLinks): RunnerTerminals =
       }
       titles.clear()
     },
-    stop: async () => {
+    save: async () => {
       const link = links().existing()
-      if (link !== undefined) await Effect.runPromise(request("stopTerminals", {}, link))
+      if (link !== undefined) await Effect.runPromise(request("saveTerminals", {}, link))
     }
   }
 }

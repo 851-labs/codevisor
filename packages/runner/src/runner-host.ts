@@ -30,7 +30,7 @@ export interface RunnerHost {
 export interface RunnerServices {
   readonly runtime: AgentRuntimeService
   readonly terminals: TerminalManager
-  readonly stopTerminals: () => void
+  readonly saveTerminals: () => void
 }
 
 export interface ServedRunner {
@@ -147,6 +147,6 @@ const methodContext = ({
     terminals: services.terminals,
     connections: terminals.connections,
     externals: terminals.externals,
-    stopTerminals: services.stopTerminals
+    saveTerminals: services.saveTerminals
   }
 }

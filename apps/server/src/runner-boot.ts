@@ -35,7 +35,7 @@ export const bootRunner = (boot: RunnerBoot): BootedRunner => {
       boot.startup.work({ id: "terminals", name: "Restoring saved terminals", completed, total })
     }
   })
-  processShutdown.add(runner.stopTerminals)
+  processShutdown.add(runner.saveTerminals)
   return {
     ...runner,
     restored: async () => {

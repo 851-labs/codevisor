@@ -59,7 +59,7 @@ export interface FixtureOptions extends Partial<
 > {
   readonly launchEnvironment?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
   readonly makeTerminals?: (host: RunnerHost) => TerminalManager
-  readonly stopTerminals?: () => void
+  readonly saveTerminals?: () => void
 }
 
 export const runnerFixture = (
@@ -87,7 +87,7 @@ export const connectedRunner = (
       const served = serveRunner(transport, (host) => ({
         runtime: makeRuntime(host),
         terminals: options.makeTerminals?.(host) ?? makeTerminalManager({ spawner: fakeSpawner() }),
-        stopTerminals: options.stopTerminals ?? (() => undefined)
+        saveTerminals: options.saveTerminals ?? (() => undefined)
       }))
       runners.push({ stop: transport.close, services: served.services })
       return server

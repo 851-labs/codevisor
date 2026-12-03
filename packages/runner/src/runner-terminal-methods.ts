@@ -8,7 +8,7 @@ export interface TerminalMethodContext {
   readonly terminals: TerminalManager
   readonly connections: TerminalConnections
   readonly externals: ExternalTerminals
-  readonly stopTerminals: () => void
+  readonly saveTerminals: () => void
 }
 
 type TerminalHandler<M extends TerminalMethod> = (
@@ -41,5 +41,5 @@ export const terminalMethods: { readonly [M in TerminalMethod]: TerminalHandler<
     Effect.sync(() => externals.handle(terminalId)?.exit(exitCode)),
   removeExternalTerminal: ({ externals }, { terminalId }) =>
     Effect.sync(() => externals.remove(terminalId)),
-  stopTerminals: ({ stopTerminals }) => Effect.sync(stopTerminals)
+  saveTerminals: ({ saveTerminals }) => Effect.sync(saveTerminals)
 }

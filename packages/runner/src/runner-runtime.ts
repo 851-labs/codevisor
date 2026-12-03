@@ -21,7 +21,7 @@ export interface Runner {
   readonly agents: AgentRuntimeService
   readonly terminals: TerminalManagerService
   readonly started: Promise<void>
-  readonly stopTerminals: () => Promise<void>
+  readonly saveTerminals: () => Promise<void>
   readonly close: () => void
 }
 
@@ -36,7 +36,7 @@ export const connectRunner = (options: RunnerOptions): Runner => {
     agents: runnerAgents(links, options),
     terminals: terminals.service,
     started: started(links),
-    stopTerminals: terminals.stop,
+    saveTerminals: terminals.save,
     close: links.close
   }
 }

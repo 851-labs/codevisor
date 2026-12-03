@@ -24,12 +24,13 @@ export const runRunnerProcess = async (
   reportFaults(served, (code) => process.exit(code))
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.on(signal, () => {
-      served.services.stopTerminals()
+      served.services.saveTerminals()
       served.close()
     })
   }
   await served.closed
-  served.services.stopTerminals()
+  served.services.saveTerminals()
+  served.services.terminals.hangUp()
   await closeLoadedSessions(served.services.runtime)
 }
 
@@ -54,10 +55,7 @@ const machineServices = (host: RunnerHost, dataDir: string): RunnerServices => {
   return {
     runtime: machineRuntime(host),
     terminals,
-    stopTerminals: () => {
-      persistence.finish()
-      terminals.hangUp()
-    }
+    saveTerminals: persistence.finish
   }
 }
 
