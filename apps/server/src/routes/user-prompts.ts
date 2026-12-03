@@ -8,9 +8,10 @@ import {
   type PromptQueueItem
 } from "@codevisor/api"
 
+import { writeEventsTogether, type EventWrites } from "../event-writes.js"
 import type { CodevisorServerServices, EventFanout } from "../server-context.js"
 import { transcriptOrigin } from "./prompt-origin.js"
-import { materializeRuntimeEvent } from "./session-events.js"
+import { writeRuntimeEvent } from "./session-events.js"
 
 export interface RecordedPrompt {
   readonly messageId: string
@@ -29,12 +30,21 @@ export const recordUserPrompt = (
   serverId: string,
   sessionId: string,
   prompt: RecordedPrompt
-): Promise<void> => {
+): Promise<void> =>
+  writeEventsTogether(services.db, fanout, (writes) =>
+    writeUserPrompt(writes, serverId, sessionId, prompt)
+  )
+
+export const writeUserPrompt = (
+  writes: EventWrites,
+  serverId: string,
+  sessionId: string,
+  prompt: RecordedPrompt
+): void => {
   const { messageId, text, startsTurn } = prompt
   const refs = prompt.attachments ?? []
-  return materializeRuntimeEvent(
-    services.db,
-    fanout,
+  writeRuntimeEvent(
+    writes,
     serverId,
     {
       kind: "session.output",

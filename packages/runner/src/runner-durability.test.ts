@@ -15,29 +15,69 @@ import {
   type RunnerFixture
 } from "./test-support.js"
 
-const titleOf = (event: RuntimeEvent): string =>
-  typeof event.payload === "object" && event.payload !== null && "title" in event.payload
-    ? String(event.payload.title)
-    : ""
+const titleOf = (event: RuntimeEvent): string => {
+  if (typeof event.payload !== "object" || event.payload === null) return ""
+  if ("title" in event.payload) return String(event.payload.title)
+  if ("turnState" in event.payload) return `turn ${String(event.payload.turnState)}`
+  return ""
+}
+
+type Step = string | Readonly<Record<string, unknown>> | Promise<void>
 
 const scriptedHarness = (
-  steps: ReadonlyArray<string | Promise<void>>
+  steps: ReadonlyArray<Step>
 ): FakeHarness & { readonly emitted: Array<string> } => {
   const emitted: Array<string> = []
   return {
     emitted,
     prompt: async ({ emit }) => {
       for (const step of steps) {
-        if (typeof step !== "string") {
+        if (step instanceof Promise) {
           await step
           continue
         }
         await emit(step)
-        emitted.push(step)
+        emitted.push(typeof step === "string" ? step : `turn ${String(step.turnState)}`)
       }
       return "end_turn"
     }
   }
+}
+
+const turnUpdate = (
+  turnState: "started" | "ended",
+  initiatedBy: "user" | "agent",
+  turnId: string
+): Readonly<Record<string, unknown>> => ({
+  initiatedBy,
+  turnId,
+  turnState,
+  ...(turnState === "ended" ? { stopReason: "end_turn" } : {})
+})
+
+const stopRunnerWhileSaving = async (steps: ReadonlyArray<Step>) => {
+  const harness = scriptedHarness([...steps, new Promise<void>(() => undefined)])
+  const fixture = runnerFixture(harness, undefined, { journal: journalDirectory() })
+  const log: string[] = []
+  const releaseFirst = Promise.withResolvers<void>()
+  const savingFirst = Promise.withResolvers<void>()
+  let first = true
+
+  const result = startTurn(fixture, (event) => {
+    log.push(titleOf(event))
+    if (!first) return undefined
+    first = false
+    savingFirst.resolve()
+    return releaseFirst.promise
+  }).then((settled) => {
+    log.push("prompt settled")
+    return settled
+  })
+  await savingFirst.promise
+  await vi.waitFor(() => expect(harness.emitted).toHaveLength(steps.length))
+  fixture.runners[0]?.stop()
+  releaseFirst.resolve()
+  return { result: await result, log, fixture }
 }
 
 const journalDirectory = (): (() => EventJournal) => {
@@ -110,32 +150,32 @@ describe("runner events across dropped connections and restarts", () => {
   })
 
   it("delivers a stopped runner's backlog through its replacement before failing the turn", async () => {
-    const harness = scriptedHarness(["one", "two", "three", new Promise<void>(() => undefined)])
-    const fixture = runnerFixture(harness, undefined, { journal: journalDirectory() })
-    const log: string[] = []
-    const releaseOne = Promise.withResolvers<void>()
-    const savingOne = Promise.withResolvers<void>()
+    const { result, log, fixture } = await stopRunnerWhileSaving(["one", "two", "three"])
 
-    const turn = startTurn(fixture, (event) => {
-      log.push(titleOf(event))
-      if (titleOf(event) !== "one") return undefined
-      savingOne.resolve()
-      return releaseOne.promise
-    }).then((result) => {
-      log.push("turn failed")
-      return result
-    })
-    await savingOne.promise
-    await vi.waitFor(() => expect(harness.emitted).toEqual(["one", "two", "three"]))
-    fixture.runners[0]?.stop()
-    releaseOne.resolve()
-
-    await expect(turn).resolves.toMatchObject({
-      failure: { message: "The runner stopped before it answered" }
-    })
-    expect(log).toEqual(["one", "two", "three", "turn failed"])
+    expect(result).toMatchObject({ failure: { message: "The runner stopped before it answered" } })
+    expect(log).toEqual(["one", "two", "three", "prompt settled"])
     expect(fixture.runners).toHaveLength(2)
     expect(fixture.journal().read(0, 10)).toEqual([])
+  })
+
+  it("answers the prompt from its saved turn end when the runner stops before answering", async () => {
+    const { result, log } = await stopRunnerWhileSaving([
+      turnUpdate("started", "user", "t1"),
+      "one",
+      turnUpdate("ended", "user", "t1")
+    ])
+
+    expect(result).toMatchObject({ success: { stopReason: "end_turn" } })
+    expect(log).toEqual(["turn started", "one", "turn ended", "prompt settled"])
+  })
+
+  it("doesn't answer the prompt from an agent's own turn ending", async () => {
+    const { result } = await stopRunnerWhileSaving([
+      turnUpdate("started", "agent", "t0"),
+      turnUpdate("ended", "agent", "t0")
+    ])
+
+    expect(result).toMatchObject({ failure: { message: "The runner stopped before it answered" } })
   })
 
   it("saves a backlog once after the server restarts, skipping what the old server saved", async () => {
@@ -147,8 +187,8 @@ describe("runner events across dropped connections and restarts", () => {
       journal: journals,
       receipts: {
         applied: receipts.applied,
-        record: async (journal, route, seq) => {
-          await receipts.record(journal, route, seq)
+        record: (journal, route, seq) => {
+          receipts.record(journal, route, seq)
           if (seq === 2) firstServer.runners[0]?.stop()
         }
       }

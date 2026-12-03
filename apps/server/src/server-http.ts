@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 
-import type { EventEnvelope, Project, ProjectLocation, SessionSummary } from "@codevisor/api"
+import type { Project, ProjectLocation } from "@codevisor/api"
 import { decode } from "@codevisor/api"
 import { AttachmentStoreError } from "@codevisor/db"
 import type { CodevisorDatabaseService } from "@codevisor/db"
@@ -11,7 +11,6 @@ import { Effect, Schema } from "effect"
 
 import { routeTag } from "./infra/diagnostics/route-tag.js"
 import { reportServerError } from "./infra/diagnostics/server-diagnostics.js"
-import { EventFanout } from "./server-context-types.js"
 import type { CodevisorServerConfig } from "./server-context-types.js"
 
 /* v8 ignore next 3 */
@@ -78,50 +77,7 @@ export const assertLocationFolderExists = async (
   }
 }
 
-export const appendAndPublish = async (
-  db: CodevisorDatabaseService,
-  fanout: EventFanout,
-  kind: EventEnvelope["kind"],
-  subjectId: string,
-  payload: unknown
-): Promise<EventEnvelope> => {
-  const affectsAttention =
-    kind === "session.output" ||
-    kind === "session.updated" ||
-    kind === "session.error" ||
-    kind === "session.queue.updated" ||
-    kind === "session.authRequired" ||
-    kind === "bot.message"
-  let before: SessionSummary | undefined
-  if (affectsAttention) before = await run(db.getSessionSummary(subjectId))
-  const event = await run(db.appendEvent(kind, subjectId, payload))
-  await run(fanout.publish(event))
-  if (before !== undefined) {
-    const after = await run(db.getSessionSummary(subjectId))
-    if (sessionAttentionSignature(before) !== sessionAttentionSignature(after)) {
-      const attentionEvent = await run(
-        db.appendEvent("session.attention.updated", subjectId, after)
-      )
-      await run(fanout.publish(attentionEvent))
-    }
-  }
-  return event
-}
-
-const sessionAttentionSignature = (session: SessionSummary): string =>
-  JSON.stringify([
-    session.latestAttentionSequence,
-    session.lastSeenAttentionSequence,
-    session.unreadCount,
-    session.hasUnreadError,
-    session.actionRequired,
-    session.actionRequiredKind,
-    session.pendingPlanApproval,
-    session.lastTurnFailure,
-    session.latestBotMessage,
-    session.sidebarState,
-    session.sidebarStateChangedAt
-  ])
+export { appendAndPublish } from "./event-writes.js"
 
 export const readSchema = async <S extends Schema.ConstraintDecoder<unknown>>(
   request: IncomingMessage,

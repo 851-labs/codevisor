@@ -1,4 +1,8 @@
-import { AgentRuntimeError, type LoadedAgentSessionInfo } from "@codevisor/agent-runtime"
+import {
+  AgentRuntimeError,
+  type LoadedAgentSessionInfo,
+  type PromptResult
+} from "@codevisor/agent-runtime"
 import type { TerminalServerFrame } from "@codevisor/api"
 import type { TerminalTitleStatus } from "@codevisor/terminal"
 import { Option, Schema } from "effect"
@@ -127,7 +131,13 @@ const makeLinkState = (transport: RunnerTransport, events: LinkEvents): LinkStat
       state.caughtUp.resolve()
       state.streams.closeAll(runnerStopped("stream"))
       void events.afterReplaced().then(() => {
-        state.requests.rejectAll((pending) => runnerStopped(pending.method))
+        state.requests.settleAll((pending) => {
+          const answer = answerOf(events.inbox, pending.held)
+          forgetAnswers(events.inbox, pending.held)
+          return answer === undefined
+            ? { error: runnerStopped(pending.method) }
+            : { result: answer }
+        })
       })
     },
     close: transport.close
@@ -146,7 +156,9 @@ const requestOn = async <M extends RunnerMethod>(
 
   const { holder, held } = state.refs.hold()
   const built = params(holder)
-  const { id, settled } = state.requests.start({ method, held: held() })
+  const pending = { method, held: held() }
+  for (const key of pending.held.answers) state.events.inbox.watchAnswer(key)
+  const { id, settled } = state.requests.start(pending)
   signal?.addEventListener("abort", () => state.send({ type: "abort", id }), { once: true })
   state.send({ type: "request", id, method, params: built })
   return await settled
@@ -230,6 +242,7 @@ const settleResponse = (
   const pending = state.requests.context(id)
   if (pending === undefined) return
 
+  forgetAnswers(state.events.inbox, pending.held)
   const sessionId = error === undefined ? startedSessionId(pending.method, result) : undefined
   if (sessionId === undefined) state.refs.release(pending.held)
   else state.refs.adopt(sessionId, pending.held)
@@ -253,6 +266,18 @@ const failureOf = (error: RuntimeErrorFields): Error => {
 
   const { thrown: _thrown, ...fields } = error
   return new AgentRuntimeError(fields)
+}
+
+const answerOf = (inbox: EventInbox, held: Held): PromptResult | undefined => {
+  for (const key of held.answers) {
+    const answer = inbox.answerFor(key)
+    if (answer !== undefined) return answer
+  }
+  return undefined
+}
+
+const forgetAnswers = (inbox: EventInbox, held: Held): void => {
+  for (const key of held.answers) inbox.forgetAnswer(key)
 }
 
 const runnerStopped = (operation: string): AgentRuntimeError =>

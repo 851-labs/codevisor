@@ -5,14 +5,15 @@ import {
 } from "@codevisor/agent-runtime"
 import type { PromptQueueItem } from "@codevisor/api"
 
+import type { EventWrites } from "../event-writes.js"
 import { run, type CodevisorServerServices, type EventFanout } from "../server-context.js"
 import { botForChat } from "./bot-turns.js"
 import { markAppContextsDelivered } from "./prompt-app-context.js"
 import { promptInput } from "./prompt-input.js"
-import { publishPromptQueue } from "./prompt-queue-publish.js"
+import { publishPromptQueue, writePromptQueue } from "./prompt-queue-publish.js"
 import { answeredPendingQuestion } from "./question-replies.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
-import { recordUserPrompt, queuedPrompt } from "./user-prompts.js"
+import { recordUserPrompt, queuedPrompt, writeUserPrompt } from "./user-prompts.js"
 
 export const steerClaimedPrompt = async (
   services: CodevisorServerServices,
@@ -51,15 +52,25 @@ export const interruptRunningStep = (
 }
 
 export const settleSteeredPrompt = (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
+  writes: EventWrites,
   serverId: string,
   sessionId: string,
   settlement: SteerSettlement
-): Promise<void> => {
-  if (settlement.outcome === "dropped")
-    return releaseDroppedSteer(services, fanout, sessionId, settlement)
-  return recordAbsorbedSteer(services, fanout, serverId, sessionId, settlement)
+): void => {
+  if (settlement.outcome === "dropped") {
+    writes.read(writes.db.releaseSteeredPromptQueueItems(sessionId, settlement.id))
+    writePromptQueue(writes, sessionId)
+    return
+  }
+  const item = writes.read(writes.db.takeSteeredPromptQueueItem(sessionId, settlement.id))
+  if (item === undefined) return
+
+  writePromptQueue(writes, sessionId)
+  writeUserPrompt(writes, serverId, sessionId, {
+    ...queuedPrompt(item),
+    startsTurn: settlement.startsTurn
+  })
+  writes.read(writes.db.completePromptQueueItem(sessionId, item.id))
 }
 
 type SteerTiming = "immediate" | "nextStep" | "interruptsStep"
@@ -112,30 +123,4 @@ const holdUntilAbsorbed = async (
   await run(services.db.markPromptQueueItemSteered(sessionId, item.id))
   await publishPromptQueue(services.db, fanout, sessionId)
   return true
-}
-
-const recordAbsorbedSteer = async (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  serverId: string,
-  sessionId: string,
-  settlement: SteerSettlement
-): Promise<void> => {
-  const item = await run(services.db.takeSteeredPromptQueueItem(sessionId, settlement.id))
-  if (item === undefined) return
-
-  const prompt = { ...queuedPrompt(item), startsTurn: settlement.startsTurn }
-  await publishPromptQueue(services.db, fanout, sessionId)
-  await recordUserPrompt(services, fanout, serverId, sessionId, prompt)
-  await run(services.db.completePromptQueueItem(sessionId, item.id))
-}
-
-const releaseDroppedSteer = async (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  sessionId: string,
-  settlement: SteerSettlement
-): Promise<void> => {
-  await run(services.db.releaseSteeredPromptQueueItems(sessionId, settlement.id))
-  await publishPromptQueue(services.db, fanout, sessionId)
 }

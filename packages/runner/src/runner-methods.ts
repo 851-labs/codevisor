@@ -21,6 +21,7 @@ export interface MethodContext extends TerminalMethodContext, ServiceMethodConte
   readonly runtime: AgentRuntimeService
   readonly account: (wire: WireAccount | undefined) => HarnessAccountContext | undefined
   readonly sink: (route: string) => RuntimeEventSink
+  readonly answering: (agentSessionId: string, answerKey: string) => () => void
   readonly sessionOptions: (
     wire: WireSessionOptions | undefined
   ) => CreateSessionOptions | undefined
@@ -63,7 +64,11 @@ const agentMethods: { readonly [M in AgentMethod]: Method<M> } = {
     ),
   inspectHarness: (context, { harnessId, cwd, account, configSelections }) =>
     context.runtime.inspectHarness(harnessId, cwd, context.account(account), configSelections),
-  prompt: ({ runtime }, { sessionId, input }) => runtime.prompt(sessionId, input),
+  prompt: ({ runtime, answering }, { sessionId, input, answerKey }) => {
+    if (answerKey === undefined) return runtime.prompt(sessionId, input)
+    const stop = answering(sessionId, answerKey)
+    return runtime.prompt(sessionId, input).pipe(Effect.ensuring(Effect.sync(stop)))
+  },
   steer: ({ runtime }, { sessionId, input, steerId }) =>
     runtime.steer?.(sessionId, input, steerId) ?? Effect.succeed(false),
   cancel: ({ runtime }, { sessionId }) => runtime.cancel(sessionId),

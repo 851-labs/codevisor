@@ -22,7 +22,11 @@ import { decodeMessage, encodeMessage } from "./wire-frames.js"
 
 export interface EventJournal {
   readonly id: string
-  readonly append: (route: string, event: JournaledEvent["event"]) => Promise<void>
+  readonly append: (
+    route: string,
+    event: JournaledEvent["event"],
+    answers?: string
+  ) => Promise<void>
   readonly appended: () => number
   readonly durable: () => number
   readonly confirmed: () => number
@@ -187,12 +191,12 @@ export const openEventJournal = (directory: string, options: JournalOptions = {}
 
   return {
     id,
-    append: async (route, event) => {
-      const probe = encodeMessage({ seq: appended + 1, route, event })
+    append: async (route, event, answers) => {
+      const probe = encodeMessage({ seq: appended + 1, route, event, answers })
       await afterSpaceFor(probe.length + RECORD_HEAD_BYTES)
       if (closed) throw new Error("The runner's event journal is closed")
       appended += 1
-      const record = { seq: appended, route, event }
+      const record = { seq: appended, route, event, ...(answers === undefined ? {} : { answers }) }
       const saved = Promise.withResolvers<void>()
       pending.push({ record, frame: recordFrame(encodeMessage(record)), saved })
       queueMicrotask(flush)

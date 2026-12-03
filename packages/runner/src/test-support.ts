@@ -45,7 +45,7 @@ export interface FakeHarness {
 
 export interface FakeTurn {
   readonly input: PromptInput
-  readonly emit: (title: string) => Promise<void>
+  readonly emit: (update: string | Readonly<Record<string, unknown>>) => Promise<void>
   readonly account: HarnessAccountContext | undefined
   readonly signal: AbortSignal
 }
@@ -221,7 +221,6 @@ export const memoryReceipts = (): EventReceipts & {
       const routes = stored.get(journal) ?? new Map<string, number>()
       routes.set(route, seq)
       stored.set(journal, routes)
-      return Promise.resolve()
     }
   }
 }
@@ -333,8 +332,12 @@ const fakeHandle = (
       try: async (signal) => {
         const stopReason = await harness.prompt({
           input: typeof input === "string" ? { text: input } : input,
-          emit: (title) =>
-            emit({ kind: "session.updated", subjectId: "agent-1", payload: { title } }),
+          emit: (update) =>
+            emit({
+              kind: "session.updated",
+              subjectId: "agent-1",
+              payload: typeof update === "string" ? { title: update } : update
+            }),
           account,
           signal
         })

@@ -3,10 +3,12 @@ import type { RuntimeEventSink } from "@codevisor/agent-runtime"
 import type { BacklogMark } from "./event-inbox.js"
 import type { EventJournal } from "./event-journal.js"
 import type { RunnerMessage } from "./protocol.js"
+import { makeTurnAnswers } from "./turn-answers.js"
 
 export interface EventDelivery {
   readonly backlog: () => BacklogMark
   readonly sinkFor: (route: string) => RuntimeEventSink
+  readonly answering: (agentSessionId: string, answerKey: string) => () => void
   readonly attach: (send: (message: RunnerMessage) => void) => EventSender
 }
 
@@ -22,6 +24,7 @@ const READ_BATCH = 256
 
 export const makeEventDelivery = (journal: EventJournal): EventDelivery => {
   let current: { readonly pump: () => void } | undefined
+  const answers = makeTurnAnswers()
   journal.onDurable(() => current?.pump())
 
   return {
@@ -30,7 +33,8 @@ export const makeEventDelivery = (journal: EventJournal): EventDelivery => {
       confirmed: journal.confirmed(),
       backlog: journal.appended()
     }),
-    sinkFor: (route) => (event) => journal.append(route, event),
+    sinkFor: (route) => (event) => journal.append(route, event, answers.keyFor(event)),
+    answering: answers.expect,
     attach: (send) => {
       let sent = journal.confirmed()
       let attached = true

@@ -42,7 +42,6 @@ it("delivers the events a stopped runner left on disk when the next runner start
       applied: () => Promise.resolve(new Map(receipts)),
       record: (_journal, route, seq) => {
         receipts.set(route, seq)
-        return Promise.resolve()
       }
     }
   })

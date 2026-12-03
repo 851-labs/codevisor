@@ -1,6 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises"
 
-import { sessionEventSink } from "./routes/session-events.js"
+import { Effect } from "effect"
+
+import { saveSessionEvent } from "./routes/session-events.js"
 import { run, type CodevisorServerServices, type EventFanout } from "./server-context.js"
 
 export const deliverRunnerEvents = async (
@@ -12,11 +14,12 @@ export const deliverRunnerEvents = async (
   if (events === undefined) return
 
   events.deliverTo({
-    sinkFor: (sessionId) => sessionEventSink(services, fanout, serverId, sessionId),
+    sinkFor: (sessionId) => (event, saveReceipt) =>
+      saveSessionEvent({ services, fanout, serverId, sessionId }, event, saveReceipt),
     receipts: {
       applied: (journal) => run(services.db.readRunnerEventReceipts(journal)),
       record: (journal, sessionId, seq) =>
-        run(services.db.recordRunnerEventReceipt(journal, sessionId, seq))
+        Effect.runSync(services.db.recordRunnerEventReceipt(journal, sessionId, seq))
     }
   })
   await Promise.race([events.delivered(), sleep(BACKLOG_WAIT_MS, undefined, { ref: false })])

@@ -10,6 +10,7 @@ export const JournaledRuntimeEvent = Schema.Struct({
 export const JournaledEvent = Schema.Struct({
   seq: Schema.Number,
   route: Schema.String,
-  event: JournaledRuntimeEvent
+  event: JournaledRuntimeEvent,
+  answers: Schema.optionalKey(Schema.String)
 })
 export type JournaledEvent = typeof JournaledEvent.Type

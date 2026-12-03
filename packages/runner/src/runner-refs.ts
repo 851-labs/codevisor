@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+
 import {
   AgentRuntimeError,
   eventRouteOf,
@@ -14,6 +16,7 @@ import { wireAccount, wireSessionOptions } from "./wire.js"
 export interface Holder {
   readonly account: (account: HarnessAccountContext | undefined) => WireAccount | undefined
   readonly route: (sink: RuntimeEventSink) => string
+  readonly answerKey: () => string
   readonly sessionOptions: (
     options: CreateSessionOptions | undefined
   ) => WireSessionOptions | undefined
@@ -24,6 +27,7 @@ export type ServiceCallback = (...args: ReadonlyArray<unknown>) => unknown
 
 export interface Held {
   readonly accounts: ReadonlyArray<number>
+  readonly answers: ReadonlyArray<string>
   readonly steps: ReadonlyArray<number>
   readonly callbacks: ReadonlyArray<number>
 }
@@ -62,6 +66,7 @@ export const makeRunnerRefs = (): RunnerRefs => {
     hold: () => {
       const held = {
         accounts: [] as number[],
+        answers: [] as string[],
         steps: [] as number[],
         callbacks: [] as number[]
       }
@@ -71,6 +76,11 @@ export const makeRunnerRefs = (): RunnerRefs => {
             ? undefined
             : wireAccount(account, add(accounts, account, held.accounts)),
         route: routeOf,
+        answerKey: () => {
+          const key = randomUUID()
+          held.answers.push(key)
+          return key
+        },
         sessionOptions: (options) => {
           if (options === undefined) return undefined
 
@@ -87,10 +97,11 @@ export const makeRunnerRefs = (): RunnerRefs => {
     callback: (ref) => callbacks.get(ref),
     release,
     adopt: (sessionId, held) => {
-      release({ accounts: [], steps: held.steps, callbacks: held.callbacks })
+      release({ accounts: [], answers: [], steps: held.steps, callbacks: held.callbacks })
       const previous = sessions.get(sessionId)
       sessions.set(sessionId, {
         accounts: [...(previous?.accounts ?? []), ...held.accounts],
+        answers: [],
         steps: [],
         callbacks: []
       })

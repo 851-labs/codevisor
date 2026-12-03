@@ -207,6 +207,7 @@ const methodContext = ({
     runtime: services.runtime,
     account: (wire) => (wire === undefined ? undefined : accountFromWire(wire, callbacks)),
     sink: delivery.sinkFor,
+    answering: delivery.answering,
     sessionOptions: (wire) =>
       wire === undefined ? undefined : sessionOptionsFromWire(wire, enterStep),
     terminals: services.terminals,

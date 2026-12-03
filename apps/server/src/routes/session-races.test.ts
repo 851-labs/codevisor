@@ -48,17 +48,17 @@ it("retirement during a summary lookup cannot release the replacement drain", as
   const finishPrompt = Promise.withResolvers<void>()
   const summary = services.db.getSessionSummary
   let reads = 0
-  vi.spyOn(services.db, "getSessionSummary").mockImplementation((id) =>
-    Effect.andThen(
+  vi.spyOn(services.db, "getSessionSummary").mockImplementation((id) => {
+    reads += 1
+    if (reads !== 1) return summary(id)
+    return Effect.andThen(
       Effect.promise(async () => {
-        if (++reads === 1) {
-          entered.resolve()
-          await release.promise
-        }
+        entered.resolve()
+        await release.promise
       }),
       summary(id)
     )
-  )
+  })
   const prompt = agents.prompt
   vi.spyOn(agents, "prompt").mockImplementation((...args) =>
     Effect.andThen(

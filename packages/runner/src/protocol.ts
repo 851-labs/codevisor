@@ -146,7 +146,10 @@ export interface AgentRequests extends Record<AgentMethod, Request<unknown, unkn
     },
     AgentSessionMetadata
   >
-  readonly prompt: Request<SessionRequest & { readonly input: PromptInput }, PromptResult>
+  readonly prompt: Request<
+    SessionRequest & { readonly input: PromptInput; readonly answerKey?: string },
+    PromptResult
+  >
   readonly steer: Request<
     SessionRequest & { readonly input: PromptInput; readonly steerId?: string },
     boolean
@@ -281,7 +284,8 @@ export const RunnerMessage = Schema.Union([
     journal: Schema.String,
     seq: Schema.Number,
     route: Schema.String,
-    event: JournaledRuntimeEvent
+    event: JournaledRuntimeEvent,
+    answers: Schema.optionalKey(Schema.String)
   }),
   Schema.Struct({
     type: Schema.Literal("call"),

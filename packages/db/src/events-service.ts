@@ -37,6 +37,7 @@ export interface EventLogService {
     subjectId?: string
   ) => Effect.Effect<SyncBatch, DatabaseError>
   readonly latestEventCursor: Effect.Effect<number, DatabaseError>
+  readonly writeTogether: <A>(write: () => A) => Effect.Effect<A, DatabaseError>
 }
 
 export const makeEventsService = (context: ServiceContext): EventLogService => {
@@ -78,7 +79,8 @@ export const makeEventsService = (context: ServiceContext): EventLogService => {
           return batch
         })()
       ),
-    latestEventCursor: attempt("latestEventCursor", () => latestCursor(sqlite))
+    latestEventCursor: attempt("latestEventCursor", () => latestCursor(sqlite)),
+    writeTogether: (write) => attempt("writeTogether", () => sqlite.transaction(write)())
   }
 }
 

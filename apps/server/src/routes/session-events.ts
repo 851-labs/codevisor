@@ -3,24 +3,24 @@ import {
   steerSettlementOf,
   turnUsageOf,
   usageLimitsObservation,
+  type RoutedEventSink,
   type RuntimeEvent,
-  type RuntimeEventSink,
-  type TurnTokens,
   type UsageLimitsObservation
 } from "@codevisor/agent-runtime"
 import type { AttachmentRef } from "@codevisor/api"
-import type { CodevisorDatabaseService } from "@codevisor/db"
+import type { CodevisorDatabaseService, OpenAssistantText } from "@codevisor/db"
 
+import { writeEventsTogether, type EventWrites } from "../event-writes.js"
 import { usageLimitsKey } from "../infra/usage-limits-cache.js"
-import {
-  appendAndPublish,
-  run,
-  swallowError,
-  type CodevisorServerServices,
-  type EventFanout
-} from "../server-context.js"
+import { run, type CodevisorServerServices, type EventFanout } from "../server-context.js"
 import { parksQuestionForUpdate, withUpdatePauseStop } from "../update-pauses.js"
-import { promoteAssistantArtifacts, withClosedTextCapture } from "./assistant-artifacts.js"
+import {
+  captureAssistantTexts,
+  closedTexts,
+  finalizeAssistantMessage,
+  prepareTextRewrites,
+  writeTextRewrites
+} from "./assistant-artifacts.js"
 import { ExecutionAnnotator } from "./execution-annotator.js"
 import { persistGeneratedImage } from "./generated-images.js"
 import { echoesHiddenPrompt } from "./hidden-prompt-titles.js"
@@ -55,123 +55,175 @@ const observeUsageLimits = async (
   )
 }
 
+export interface SessionEventContext {
+  readonly services: CodevisorServerServices
+  readonly fanout: EventFanout
+  readonly serverId: string
+  readonly sessionId: string
+}
+
 export const sessionEventSink = (
   services: CodevisorServerServices,
   fanout: EventFanout,
   serverId: string,
   sessionId: string
-): RuntimeEventSink =>
+): RoutedEventSink =>
   routedEventSink(sessionId, (event) =>
-    saveSessionEvent(services, fanout, serverId, sessionId, event)
+    saveSessionEvent({ services, fanout, serverId, sessionId }, event)
   )
 
-const saveSessionEvent = (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  serverId: string,
-  sessionId: string,
-  event: RuntimeEvent
-): void | Promise<void> => {
-  if (isEchoedUserPrompt(event)) {
-    return undefined
-  }
+type Commit = (writes: EventWrites) => void
+
+export const saveSessionEvent = async (
+  context: SessionEventContext,
+  event: RuntimeEvent,
+  saveReceipt?: () => void
+): Promise<void> => {
+  const { services, fanout, sessionId } = context
   const failure = turnFailureOf(event)
+  const prepared = await prepareSessionEvent(context, event)
+  let closed: ReadonlyArray<OpenAssistantText> = []
+  await writeEventsTogether(
+    services.db,
+    fanout,
+    (writes) => {
+      if (prepared.closesTexts !== true) {
+        prepared.commit(writes)
+        return
+      }
+      const before = writes.read(writes.db.listOpenAssistantTexts(sessionId))
+      prepared.commit(writes)
+      if (before.length === 0) return
+      closed = closedTexts(before, writes.read(writes.db.listOpenAssistantTexts(sessionId)))
+    },
+    saveReceipt
+  )
   if (failure !== undefined) void reportTurnFailure(services.db, sessionId, failure)
+  if (closed.length > 0) {
+    await captureAssistantTexts(services, fanout, context.serverId, sessionId, closed)
+  }
+}
+
+interface PreparedEvent {
+  readonly commit: Commit
+  readonly closesTexts?: boolean
+}
+
+const nothingToWrite: PreparedEvent = { commit: () => undefined }
+
+const prepareSessionEvent = async (
+  context: SessionEventContext,
+  event: RuntimeEvent
+): Promise<PreparedEvent> => {
+  const { services, serverId, sessionId } = context
+  if (isEchoedUserPrompt(event)) return nothingToWrite
   const observation =
     event.kind === "session.updated" ? usageLimitsObservation(event.payload) : undefined
   if (observation !== undefined) {
-    return observeUsageLimits(services, sessionId, observation).catch(() => undefined)
+    await observeUsageLimits(services, sessionId, observation).catch(() => undefined)
+    return nothingToWrite
   }
   const turnTokens = event.kind === "session.updated" ? turnUsageOf(event.payload) : undefined
   if (turnTokens !== undefined) {
-    return recordTurnUsage(services, fanout, serverId, sessionId, event, turnTokens).catch(
-      swallowError
-    )
+    return {
+      commit: (writes) => {
+        const payload = usageAfterTurn(writes, sessionId, turnTokens)
+        writeRuntimeEvent(writes, serverId, { ...event, payload }, sessionId)
+      }
+    }
   }
   const steer = event.kind === "session.updated" ? steerSettlementOf(event.payload) : undefined
   if (steer !== undefined) {
-    return settleSteeredPrompt(services, fanout, serverId, sessionId, steer).catch(swallowError)
+    return { commit: (writes) => settleSteeredPrompt(writes, serverId, sessionId, steer) }
   }
   const payload = objectPayload(event.payload)
   if (event.kind === "session.output" && parksQuestionForUpdate(services, sessionId, payload)) {
-    return undefined
+    return nothingToWrite
   }
-  if (event.kind === "session.output") {
-    return withClosedTextCapture(services, fanout, serverId, sessionId, () =>
-      materializeOutput(services, fanout, serverId, sessionId, event, payload)
-    )
-  }
+  if (event.kind === "session.output") return prepareOutput(context, event, payload)
   if (event.kind === "session.updated" && payload.turnState === "ended") {
-    executionAnnotator(services).endSession(sessionId)
-    return (async () => {
-      await services.mcp?.finishTurn(sessionId).catch((cause: unknown) => {
-        console.error(
-          `Browser tab cleanup failed for ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`
-        )
-      })
-      await promoteAssistantArtifacts(services, fanout, serverId, sessionId).catch(
-        (cause: unknown) => {
-          console.error(
-            `Assistant artifact promotion failed for ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`
-          )
-        }
-      )
-      if (payload.stopKind === "authRequired") {
-        const session = await run(services.db.getSessionSummary(sessionId))
-        if (session.harnessAccountId !== undefined) {
-          await services.auth?.markAccountExpired(
-            session.harnessAccountId,
-            typeof payload.stopDetail === "string" ? payload.stopDetail : undefined
-          )
-        }
-      }
-      const ended = withUpdatePauseStop(services, sessionId, event, payload)
-      await materializeRuntimeEvent(services.db, fanout, serverId, ended, sessionId)
-    })()
+    return prepareTurnEnd(context, event, payload)
   }
-  return materializeRuntimeEvent(services.db, fanout, serverId, event, sessionId)
+  return { commit: (writes) => writeRuntimeEvent(writes, serverId, event, sessionId) }
 }
 
-const recordTurnUsage = async (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  serverId: string,
-  sessionId: string,
-  event: RuntimeEvent,
-  tokens: TurnTokens
-): Promise<void> => {
-  const payload = await usageAfterTurn(services.db, sessionId, tokens)
-  await materializeRuntimeEvent(services.db, fanout, serverId, { ...event, payload }, sessionId)
-}
-
-const materializeOutput = async (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  serverId: string,
-  sessionId: string,
+const prepareOutput = async (
+  { services, serverId, sessionId }: SessionEventContext,
   event: RuntimeEvent,
   payload: Readonly<Record<string, unknown>>
-): Promise<void> => {
+): Promise<PreparedEvent> => {
   if (payload.kind === "image_generation") {
     const persisted = await persistGeneratedImage(services, event)
-    return materializeRuntimeEvent(services.db, fanout, serverId, persisted, sessionId)
+    return {
+      closesTexts: true,
+      commit: (writes) => writeRuntimeEvent(writes, serverId, persisted, sessionId)
+    }
   }
-
-  let output = event
   const images = toolImageCandidates(payload)
+  let output = event
   if (images.size > 0) output = await persistToolImages(services, event, payload, images)
-  for (const next of executionAnnotator(services).annotate(sessionId, output)) {
-    await materializeRuntimeEvent(services.db, fanout, serverId, next, sessionId)
+  const annotated = executionAnnotator(services).annotate(sessionId, output)
+  return {
+    closesTexts: true,
+    commit: (writes) => {
+      for (const next of annotated) writeRuntimeEvent(writes, serverId, next, sessionId)
+    }
   }
 }
 
-export const materializeRuntimeEvent = async (
+const prepareTurnEnd = async (
+  { services, serverId, sessionId }: SessionEventContext,
+  event: RuntimeEvent,
+  payload: Readonly<Record<string, unknown>>
+): Promise<PreparedEvent> => {
+  executionAnnotator(services).endSession(sessionId)
+  await services.mcp?.finishTurn(sessionId).catch((cause: unknown) => {
+    console.error(`Browser tab cleanup failed for ${sessionId}: ${messageOf(cause)}`)
+  })
+  const rewrites = await run(services.db.listOpenAssistantTexts(sessionId))
+    .then((texts) => prepareTextRewrites(services, sessionId, texts))
+    .catch((cause: unknown) => {
+      console.error(`Assistant artifact promotion failed for ${sessionId}: ${messageOf(cause)}`)
+      return []
+    })
+  if (payload.stopKind === "authRequired") {
+    const session = await run(services.db.getSessionSummary(sessionId))
+    if (session.harnessAccountId !== undefined) {
+      await services.auth?.markAccountExpired(
+        session.harnessAccountId,
+        typeof payload.stopDetail === "string" ? payload.stopDetail : undefined
+      )
+    }
+  }
+  const ended = withUpdatePauseStop(services, sessionId, event, payload)
+  return {
+    commit: (writes) => {
+      writeTextRewrites(writes, serverId, sessionId, rewrites)
+      try {
+        finalizeAssistantMessage(writes, serverId, sessionId)
+      } catch (cause) {
+        console.error(`Assistant artifact promotion failed for ${sessionId}: ${messageOf(cause)}`)
+      }
+      writeRuntimeEvent(writes, serverId, ended, sessionId)
+    }
+  }
+}
+
+export const materializeRuntimeEvent = (
   db: CodevisorDatabaseService,
   fanout: EventFanout,
   serverId: string,
   event: RuntimeEvent,
   subjectId: string
-): Promise<void> => {
+): Promise<void> =>
+  writeEventsTogether(db, fanout, (writes) => writeRuntimeEvent(writes, serverId, event, subjectId))
+
+export const writeRuntimeEvent = (
+  writes: EventWrites,
+  serverId: string,
+  event: RuntimeEvent,
+  subjectId: string
+): void => {
   const payload = objectPayload(event.payload)
   const harnessTitle =
     event.kind === "session.updated" &&
@@ -180,18 +232,16 @@ export const materializeRuntimeEvent = async (
       ? payload.title.trim()
       : undefined
   if (harnessTitle !== undefined && harnessTitle.length > 0) {
-    if (await echoesHiddenPrompt(db, subjectId, harnessTitle)) return
-    const updated = await run(db.updateSessionTitleFromHarness(subjectId, harnessTitle))
-    if (updated !== undefined) {
-      await appendAndPublish(db, fanout, "session.updated", subjectId, updated)
-    }
+    if (echoesHiddenPrompt(writes, subjectId, harnessTitle)) return
+    const updated = writes.read(writes.db.updateSessionTitleFromHarness(subjectId, harnessTitle))
+    if (updated !== undefined) writes.append("session.updated", subjectId, updated)
     return
   }
-  await appendAndPublish(db, fanout, event.kind, subjectId, {
-    ...payload,
-    serverId
-  })
+  writes.append(event.kind, subjectId, { ...payload, serverId })
 }
+
+const messageOf = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause)
 
 const conversationRoles = new Set(["user", "assistant", "system"])
 

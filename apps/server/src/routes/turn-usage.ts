@@ -1,8 +1,7 @@
 import type { TurnTokens } from "@codevisor/agent-runtime"
 import type { SessionUsage } from "@codevisor/api"
-import type { CodevisorDatabaseService } from "@codevisor/db"
 
-import { run } from "../server-context.js"
+import type { EventWrites } from "../event-writes.js"
 
 const tokenFields = [
   "inputTokens",
@@ -12,12 +11,12 @@ const tokenFields = [
   "totalTokens"
 ] as const
 
-export const usageAfterTurn = async (
-  db: CodevisorDatabaseService,
+export const usageAfterTurn = (
+  writes: EventWrites,
   sessionId: string,
   tokens: TurnTokens
-): Promise<Readonly<Record<string, unknown>>> => {
-  const session = await run(db.getSessionSummary(sessionId))
+): Readonly<Record<string, unknown>> => {
+  const session = writes.read(writes.db.getSessionSummary(sessionId))
   return { sessionUpdate: "usage_update", ...addedTokens(session.usage, tokens) }
 }
 
