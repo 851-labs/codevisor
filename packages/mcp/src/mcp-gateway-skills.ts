@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 
 import type { ComposerSkill } from "@codevisor/api"
-import { codevisorSandboxSignatures } from "@codevisor/automation"
+import { codevisorSandboxSignatures } from "@codevisor/automation/code-execution"
 import { parseFrontmatter, RESERVED_SKILL_NAMES } from "@codevisor/skills"
 
 import { errorMessage } from "./mcp-support.js"

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 
 import type { ExecutionJob, ExecutionJobState } from "@codevisor/api"
-import type { CodeExecutionResult } from "@codevisor/automation"
+import type { CodeExecutionResult } from "@codevisor/automation/code-execution"
 
 import type { ExecutionTimers } from "./mcp-gateway-execution.js"
 import {

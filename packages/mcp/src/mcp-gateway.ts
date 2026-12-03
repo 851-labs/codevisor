@@ -14,6 +14,7 @@ import { McpServer as McpSdkServer } from "@modelcontextprotocol/server"
 import type { RegisteredTool } from "@modelcontextprotocol/server"
 import { z } from "zod"
 
+import { registerGatewayTools } from "./gateway-tools.js"
 import {
   executeToolDescription,
   type ExternalClient,
@@ -21,18 +22,9 @@ import {
 } from "./mcp-gateway-catalog.js"
 import { makeGatewayDispatch } from "./mcp-gateway-dispatch.js"
 import { makeExecuteHandler } from "./mcp-gateway-execute.js"
-import {
-  EXECUTE_DEFAULT_TIMEOUT_MS,
-  EXECUTE_MAX_TIMEOUT_MS,
-  reportSkillRead
-} from "./mcp-gateway-execution.js"
+import { reportSkillRead } from "./mcp-gateway-execution.js"
 import type { ExecutionJobs } from "./mcp-gateway-jobs.js"
-import {
-  composerSkills,
-  DESCRIPTION_GUIDANCE,
-  skillsToolDescription,
-  skillsToolResult
-} from "./mcp-gateway-skills.js"
+import { composerSkills, skillsToolDescription, skillsToolResult } from "./mcp-gateway-skills.js"
 import type { McpManagerConfig } from "./mcp-manager-types.js"
 import type { PluginAppViewStore } from "./mcp-plugin-app-views.js"
 import { makeRecordingPublisher } from "./mcp-recording-artifacts.js"
@@ -286,47 +278,11 @@ export const makeMcpGateway = (deps: McpGatewayDeps) => {
   const createGatewayConnection = async (runtime: GatewayRuntime): Promise<GatewayConnection> => {
     const { inventory, projectId, sessionId } = runtime
     const sdkServer = new McpSdkServer({ name: "Codevisor Tool Gateway", version: "0.1.0" })
-    const executeTool = sdkServer.registerTool(
-      "execute",
-      {
-        description: executeToolDescription(inventory, runtime.client),
-        inputSchema: z.object({
-          description: z.string().min(1).describe(DESCRIPTION_GUIDANCE),
-          code: z.string().min(1),
-          timeout_ms: z
-            .number()
-            .int()
-            .min(1_000)
-            .max(EXECUTE_MAX_TIMEOUT_MS)
-            .optional()
-            .describe(
-              `How long to wait for the result, in milliseconds; default ${EXECUTE_DEFAULT_TIMEOUT_MS}. Work still running then keeps going in the background and the call returns a job handle instead of failing.`
-            )
-        })
-      },
-      executeHandler(runtime)
-    )
-    const skillsTool = sdkServer.registerTool(
-      "skills",
-      {
-        description: runtime.skillsDescription,
-        annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-        inputSchema: z.object({
-          name: z
-            .string()
-            .optional()
-            .describe(
-              'A skill name from this tool\'s description, e.g. "execute". Omit to list every skill.'
-            ),
-          file: z
-            .string()
-            .optional()
-            .describe(
-              "A supporting file of a plugin skill, by the path its instructions list, e.g. references/checklist.md. Needs name."
-            )
-        })
-      },
-      async ({ name, file }) => {
+    const { executeTool, skillsTool } = registerGatewayTools(sdkServer, {
+      executeDescription: executeToolDescription(inventory, runtime.client),
+      execute: executeHandler(runtime),
+      skillsDescription: runtime.skillsDescription,
+      skills: async ({ name, file }) => {
         const result = await skillsToolResult(await sessionSkills(projectId, sessionId), name, file)
         await reportSkillRead(runtime.sink, sessionId, {
           ...(name === undefined || name.trim() === "" ? {} : { name: name.trim() }),
@@ -337,7 +293,7 @@ export const makeMcpGateway = (deps: McpGatewayDeps) => {
           content: [{ type: "text" as const, text: result.text }]
         }
       }
-    )
+    })
     const transport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: randomUUID,
       onsessioninitialized: (mcpSessionId) => {
