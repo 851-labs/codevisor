@@ -6,6 +6,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./gateway-core": {
+      "types": "./dist/gateway-core.d.ts",
+      "import": "./dist/gateway-core.js"
     }
   },
   "scripts": {
