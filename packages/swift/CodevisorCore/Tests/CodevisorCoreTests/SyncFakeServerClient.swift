@@ -26,6 +26,11 @@ final class SyncFakeServerClient: CodevisorServerClienting, @unchecked Sendable 
   var botForkHandler: (@Sendable (String, ServerForkBotRequest) async throws -> ServerBot)?
   var cloneAccessHandler: (@Sendable (String) -> ServerProjectCloneAccess)?
   var botProjectError: (any Error)?
+  var voiceCallHandler: (@Sendable (ServerStartVoiceCallRequest) async throws -> ServerVoiceCall)?
+  var voicePreviewHandler: (@Sendable (ServerStartVoicePreviewRequest) async throws -> ServerVoicePreview)?
+  var _endedVoiceCalls: [String] = []
+  var _previewedVoices: [String] = []
+  let voiceCallEnded = TestSignal()
   var listedProjects: [ServerProject]?
   var composerSkillsHandler: (@Sendable (UUID?, UUID?) async throws -> [ServerComposerSkill])?
   var uploadFileHandler: (@Sendable (String, String, Data) async throws -> ServerFileMetadata)?

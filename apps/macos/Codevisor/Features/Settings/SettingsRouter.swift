@@ -6,15 +6,21 @@ import Observation
 enum SettingsTab: String, CaseIterable, Identifiable {
   case account, machines, projects, sandboxes
   case general, updates, notifications, shortcuts
-  case agents, plugins, skills
+  case agents, plugins, skills, voice
   case developer
 
-  static let sidebarGroups: [[SettingsTab]] = [
-    [.account, .machines, .projects, .sandboxes],
-    [.general, .updates, .notifications, .shortcuts],
-    [.agents, .plugins, .skills],
-    [.developer],
-  ]
+  static var shown: [SettingsTab] {
+    sidebarGroups(showsVoice: FeatureFlag.voice.isEnabled).flatMap(\.self)
+  }
+
+  static func sidebarGroups(showsVoice: Bool) -> [[SettingsTab]] {
+    [
+      [.account, .machines, .projects, .sandboxes],
+      [.general, .updates, .notifications, .shortcuts],
+      showsVoice ? [.agents, .plugins, .skills, .voice] : [.agents, .plugins, .skills],
+      [.developer],
+    ]
+  }
 
   var id: String { rawValue }
 
@@ -28,6 +34,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case .agents: "Harnesses"
     case .skills: "Skills"
     case .plugins: "Plugins"
+    case .voice: "Voice"
     case .projects: "Projects"
     case .machines: "Machines"
     case .sandboxes: "Sandboxes"
@@ -45,6 +52,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case .agents: .harnesses
     case .skills: .skills
     case .plugins: .plugins
+    case .voice: .voice
     case .projects: .projects
     case .machines: .machines
     case .sandboxes: .sandboxes

@@ -19,6 +19,8 @@
 	</dict>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Codevisor uses window sharing to show which apps Computer Use can see and control.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Codevisor uses the microphone so you can talk to a bot on a call.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Codevisor adds and works with your projects in this folder.</string>
 	<key>NSDocumentsFolderUsageDescription</key>

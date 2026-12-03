@@ -10,6 +10,7 @@ public final class ConfigSync {
     "mcp-overlays", "harness-credentials", "harness-shared-accounts", "harness-readiness",
     ClientPreferenceSync.namespace, FeatureFlagSync.namespace, "sandbox-accounts", "sandbox-profiles",
     "sandbox-records", "plugin-accounts", CustomSectionStore.botNamespace, CustomSectionStore.workspaceNamespace,
+    VoiceSettingsModel.syncNamespace,
   ]
   public static let skillsNamespace = "codevisor-skills"
 

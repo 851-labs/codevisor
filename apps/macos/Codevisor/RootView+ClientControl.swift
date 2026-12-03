@@ -21,7 +21,7 @@ extension RootView {
       workspaceId: workspaceId, isActive: clientWindow.window?.isKeyWindow == true,
       layoutMode: clientLayoutMode
     )
-    context.capabilities = ClientCapabilities(settingsSections: SettingsTab.allCases.map(\.rawValue), compact: false)
+    context.capabilities = ClientCapabilities(settingsSections: SettingsTab.shown.map(\.rawValue), compact: false)
     context.window = clientWindow.context(sidebarVisible: sidebarVisibility.isVisible)
     let settings = SettingsRouter.shared
     context.page = ClientPageContext(
@@ -121,7 +121,7 @@ extension RootView {
       selection = .newChat(target)
       clientWindow.window?.makeKeyAndOrderFront(nil)
     case "settings":
-      guard let tab = SettingsTab(rawValue: request.section ?? "general") else {
+      guard let tab = SettingsTab(rawValue: request.section ?? "general"), SettingsTab.shown.contains(tab) else {
         throw ClientControlError("Settings section is unsupported on this client")
       }
       guard router.controlWindow?.attachedSheet == nil else {

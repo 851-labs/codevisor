@@ -7,6 +7,11 @@ extension ComposerBar {
   private static let botTextLeadingInset: CGFloat = 16
   private static let botFieldCornerRadius: CGFloat = 20
   private static let botAttachDiameter: CGFloat = 40
+  static let botCallMetrics = VoiceCallMetrics(
+    diameter: botAttachDiameter,
+    endWidth: 72,
+    symbol: .system(.body, weight: .semibold)
+  )
   private static let botSendSize = CGSize(width: 38, height: 28)
   private static let botEditorMinHeight: CGFloat = 28
   private static let botEditorMaxHeight: CGFloat = 148
@@ -22,6 +27,7 @@ extension ComposerBar {
     HStack(alignment: .bottom, spacing: 12) {
       botAttachButton
       botField
+      VoiceCallButton(metrics: Self.botCallMetrics)
     }
   }
 

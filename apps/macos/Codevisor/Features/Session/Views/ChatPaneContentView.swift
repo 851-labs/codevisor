@@ -118,6 +118,7 @@ struct ChatPaneContentView: View {
       presentsBotConversation: role == .botConversation
     )
     .environment(\.allowsRemoteComputerUsePreview, true)
+    .environment(\.callableBot, isReadOnly ? nil : threadsBot)
     .id(reusesChatPage ? AnyHashable(WorkspaceDeckSlot.sharedChat) : AnyHashable(chatSession.id))
     .task(id: SessionStore.SessionKey(chatSession)) {
       store.noteAccess(SessionStore.SessionKey(chatSession))

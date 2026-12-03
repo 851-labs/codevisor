@@ -22,6 +22,7 @@ public final class AppEnvironment {
   public let configSync: ConfigSync
   public let bots: BotListModel
   public let botThreads: BotThreadsModel
+  public let voiceCalls: VoiceCallCenter
   public let botSections: CustomSectionStore
   public let workspaceSections: CustomSectionStore
   public let sandboxSettings = SandboxSettingsModel()
@@ -109,6 +110,7 @@ public final class AppEnvironment {
     configSync = ConfigSync(machines: machines)
     bots = BotListModel(machines: machines, navigationStore: navigationStore, store: navigationPersistence)
     botThreads = BotThreadsModel(machines: machines)
+    voiceCalls = VoiceCallCenter(machines: machines)
     botSections = CustomSectionStore(configSync: configSync, namespace: CustomSectionStore.botNamespace)
     workspaceSections = CustomSectionStore(configSync: configSync, namespace: CustomSectionStore.workspaceNamespace)
     self.cloud = CloudAccountController(

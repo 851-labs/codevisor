@@ -64,12 +64,13 @@ struct SettingsView: View {
   @Bindable private var router = SettingsRouter.shared
   @Environment(AppEnvironment.self) private var environment
   @State private var plugins = PluginSettingsModel()
+  @ClientPreference(FeatureFlag.voice.preferenceKey, default: false) private var showsVoice
 
   var body: some View {
     NavigationSplitView {
       ScrollView {
         VStack(spacing: 14) {
-          ForEach(SettingsTab.sidebarGroups, id: \.self) { group in
+          ForEach(SettingsTab.sidebarGroups(showsVoice: showsVoice), id: \.self) { group in
             VStack(spacing: 2) {
               ForEach(group) { tab in
                 SettingsSidebarRow(
@@ -131,6 +132,9 @@ struct SettingsView: View {
     .onChange(of: environment.cloud.state.isSignedIn, initial: true) { _, signedIn in
       if !signedIn { router.close(.cloudAccount(.connectedAccounts)) }
     }
+    .onChange(of: showsVoice) { _, shown in
+      if !shown, router.selectedTab == .voice { router.selectedTab = .developer }
+    }
     .onChange(of: router.currentLocation) { previous, current in
       if let pending = router.pendingAppliedLocation {
         if current == pending { router.pendingAppliedLocation = nil }
@@ -180,6 +184,9 @@ struct SettingsView: View {
     case .plugins:
       McpSettingsView(plugins: plugins)
         .navigationTitle("Plugins")
+    case .voice:
+      VoiceSettingsView()
+        .navigationTitle("Voice")
     case .projects:
       ProjectsSettingsView()
         .navigationTitle("Projects")

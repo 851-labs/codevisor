@@ -52,6 +52,7 @@ export * from "./machines.js"
 export * from "./external-clients.js"
 export * from "./desktop.js"
 export * from "./feature-flags.js"
+export * from "./voice.js"
 export * from "./sandbox-chats.js"
 export * from "./sandboxes.js"
 

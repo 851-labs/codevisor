@@ -1,4 +1,4 @@
-import { FEATURE_FLAGS_NAMESPACE, type FeatureFlagState } from "@codevisor/api"
+import { FEATURE_FLAGS_NAMESPACE, VOICE_FEATURE_FLAG, type FeatureFlagState } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import type { SyncEntryRecord, SyncMergeResult } from "@codevisor/sync"
 import { Effect } from "effect"
@@ -23,6 +23,12 @@ export const featureFlagCatalog: ReadonlyArray<FeatureFlagDefinition> = [
     title: "Sentry Integration Plugin",
     description:
       "Shows the unreleased Sentry plugin that gets instant events from Sentry organizations that installed the Codevisor integration, in place of the Sentry plugin that checks Sentry every 30 seconds."
+  },
+  {
+    id: VOICE_FEATURE_FLAG,
+    title: "Voice",
+    description:
+      "Adds a Voice section to Settings and a call button to bot chats, so you can talk to a bot out loud. Needs your own OpenAI API key."
   }
 ]
 
