@@ -25,6 +25,7 @@ let package = Package(
     .library(name: "CodevisorCore", targets: ["CodevisorCore"]),
     .library(name: "CodevisorCoreMac", targets: ["CodevisorCoreMac"]),
     .library(name: "CodevisorUI", targets: ["CodevisorUI"]),
+    .library(name: "CodevisorVoice", targets: ["CodevisorVoice"]),
     .library(name: "SimulatorPane", targets: ["SimulatorPane"]),
     .library(name: "ScreenSharingPane", targets: ["ScreenSharingPane"]),
     .library(name: "Autocomplete", targets: ["Autocomplete"]),
@@ -137,6 +138,17 @@ let package = Package(
       name: "Sentry",
       url: "https://github.com/getsentry/sentry-cocoa/releases/download/9.23.0/Sentry.xcframework.zip",
       checksum: "e16f1fb6333f572e980be28d2a9e1ea20a08c2c91b7901d612ff6cee2af697cf"
+    ),
+    .binaryTarget(
+      name: "WebRTC",
+      url: "https://github.com/stasel/WebRTC/releases/download/158.0.0/WebRTC-M158.xcframework.zip",
+      checksum: "dd26ba28fb9c8dbc82f4be3085e8d112a4e2a4e654e1786a9977a748c24c4912"
+    ),
+    .target(
+      name: "CodevisorVoice",
+      dependencies: ["CodevisorCore", "WebRTC"],
+      path: "CodevisorVoice/Sources/CodevisorVoice",
+      swiftSettings: strictSwiftSettings
     ),
     .target(
       name: "CodevisorNet",

@@ -2,6 +2,7 @@ import AppKit
 import CodevisorCore
 import CodevisorCoreMac
 import CodevisorUI
+import CodevisorVoice
 import Observation
 import SwiftUI
 
@@ -44,6 +45,7 @@ final class AppRuntime {
     environment.accountMachineCount.follow()
     environment.syncFeatureFlags()
     environment.syncPrivacySettings()
+    environment.voiceCalls.makeAudio = { NativeVoiceCallAudio() }
     if !CodevisorAppVariant.isDevelopment && !StandaloneServerPreference.isEnabled {
       environment.localServer?.configureManagedService(serverAgent.managedService)
     }

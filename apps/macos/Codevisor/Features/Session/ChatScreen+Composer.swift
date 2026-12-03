@@ -57,19 +57,22 @@ extension ChatScreen {
         )
         .id(ObjectIdentifier(controller))
       }
+      VoiceCallBanner()
       composerNoticeRail
-      ComposerCard(
-        controller: controller,
-        onTextViewReady: { textView in
-          focus.composerTextView = textView
-          if let chatId = controller.serverSession?.id {
-            focus.registerComposer(textView, forChat: chatId)
-          }
-        },
-        focus: focus,
-        focusChatId: controller.serverSession?.id,
-        glassNamespace: composerGlassNamespace
-      )
+      VoiceCallComposerArea(metrics: ComposerSlimLayout.voiceCall) {
+        ComposerCard(
+          controller: controller,
+          onTextViewReady: { textView in
+            focus.composerTextView = textView
+            if let chatId = controller.serverSession?.id {
+              focus.registerComposer(textView, forChat: chatId)
+            }
+          },
+          focus: focus,
+          focusChatId: controller.serverSession?.id,
+          glassNamespace: composerGlassNamespace
+        )
+      }
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height
       } action: {

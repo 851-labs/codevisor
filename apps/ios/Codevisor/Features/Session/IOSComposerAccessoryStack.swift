@@ -6,6 +6,7 @@ import SwiftUI
 struct IOSComposerAccessoryStack: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(AppEnvironment.self) private var environment
+  @Environment(\.callableBot) private var callableBot
   @Bindable var controller: SessionController
   let isComposerExpanded: Bool
   let maximumTodoHeight: CGFloat
@@ -21,8 +22,12 @@ struct IOSComposerAccessoryStack: View {
     return controller.model?.goal ?? controller.draftGoal
   }
 
+  private var callFailure: String? {
+    callableBot.flatMap(environment.voiceCalls.failureMessage(with:))
+  }
+
   private var hasCriticalAccessory: Bool {
-    controller.configurationValidationError != nil
+    controller.configurationValidationError != nil || callFailure != nil
   }
 
   private var agents: [ChatSession] {
@@ -139,6 +144,8 @@ struct IOSComposerAccessoryStack: View {
         .transition(.opacity)
       }
 
+      VoiceCallBanner()
+        .transition(.opacity)
     }
     .padding(.bottom, hasVisibleAccessory ? ComposerGlassStyle.clusterSpacing : 0)
     .animation(Motion.quick(reduceMotion: reduceMotion), value: hasAccessoryOtherThanQueue)
@@ -149,6 +156,7 @@ struct IOSComposerAccessoryStack: View {
       Motion.quick(reduceMotion: reduceMotion),
       value: controller.queuedMessagePreviews.map(\.id)
     )
+    .animation(Motion.quick(reduceMotion: reduceMotion), value: callFailure)
     .animation(Motion.quick(reduceMotion: reduceMotion), value: controller.modelFallbackMessage)
     .animation(Motion.quick(reduceMotion: reduceMotion), value: controller.modelUnavailableMessage)
     .animation(

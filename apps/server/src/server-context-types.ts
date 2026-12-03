@@ -184,6 +184,7 @@ export interface CodevisorServerServices {
   readonly mirrors?: import("./infra/mirror-store.js").MirrorStore
   readonly workspaceMirrors?: import("./infra/workspace-mirrors.js").WorkspaceMirrors
   readonly orphanSweep?: import("./infra/orphan-sweep.js").OrphanSweep
+  readonly voice?: import("./voice/voice-service.js").VoiceService
 }
 
 export interface RunningCodevisorServer {

@@ -86,6 +86,7 @@ export {
   parseArgs,
   stabilizeServerWorkingDirectory
 } from "./serve-boot.js"
+import { systemVoiceService } from "./voice/voice-service.js"
 export type { BootScopedDataUpgradeProgress } from "./serve-boot.js"
 
 export const runServe = (
@@ -403,6 +404,7 @@ export const runServe = (
           mcpSources: pluginIconSources(mcp?.iconSources, pluginCatalog)
         }),
         linkPreviews: makeLinkPreviewStore({ dir: join(dirname(databasePath), "link-previews") }),
+        voice: systemVoiceService(),
         machineStats: makeMachineStatsSampler(),
         machines: machineLink,
         ...makeRemoteWorkServices(dirname(databasePath), machineLink, withDesktop, {

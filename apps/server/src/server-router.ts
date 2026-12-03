@@ -47,6 +47,7 @@ import { routeSync } from "./routes/sync.js"
 import { routeTerminals } from "./routes/terminals.js"
 import { routeToolIcons } from "./routes/tool-icons.js"
 import { routeTranscriptStress } from "./routes/transcript-stress.js"
+import { routeVoice } from "./routes/voice.js"
 import { routeWorkspaceExecTasks } from "./routes/workspace-exec-tasks.js"
 import { routeWorkspaceMirrors } from "./routes/workspace-mirrors.js"
 import { routeWorkspaces } from "./routes/workspaces.js"
@@ -155,6 +156,7 @@ const resourceRouteFamilies: ReadonlyArray<RouteFamily> = [
   ({ services, request, response, url }) => routeSkills(services, request, response, url),
   routeSync,
   routeFeatureFlags,
+  routeVoice,
   routeDesktop,
   ({ services, request, response, url }) => routeSessionEvents(services, request, response, url),
   ({ routeState, request, response, url }) => routeAutoResume(routeState, request, response, url),

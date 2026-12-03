@@ -3,7 +3,7 @@ import SwiftUI
 public enum SettingsSectionIcon: Sendable {
   case account, machines, sandboxes, projects
   case general, updates, privacy, notifications, shortcuts
-  case harnesses, skills, plugins
+  case harnesses, skills, plugins, voice
   case developer
 
   public var systemImage: String {
@@ -20,6 +20,7 @@ public enum SettingsSectionIcon: Sendable {
     case .harnesses: "brain.fill"
     case .skills: "book.closed.fill"
     case .plugins: "puzzlepiece.fill"
+    case .voice: "waveform"
     case .developer: "hammer.fill"
     }
   }
@@ -43,6 +44,7 @@ public enum SettingsSectionIcon: Sendable {
     case .harnesses: .pink
     case .skills: .brown
     case .plugins: .purple
+    case .voice: .teal
     case .developer: Color(white: 0.32)
     }
   }

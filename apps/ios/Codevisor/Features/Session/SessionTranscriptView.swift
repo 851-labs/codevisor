@@ -109,9 +109,15 @@ struct SessionTranscriptView: View {
     return environment.bots.bot(forSession: session.id, serverId: session.serverId)
   }
 
+  private var callableBot: Bot? {
+    guard controller.presentsBotConversation, !isReadOnly else { return nil }
+    return openBot
+  }
+
   var body: some View {
     chat
       .modifier(ProjectCloneSheetPresenter(controller: controller))
+      .environment(\.callableBot, callableBot)
       .botMascotOpen(openBot)
       .fileLightboxSheet(lightbox)
       .fileMenuPrompt(presentationSurface.fileMenuPrompt, share: IOSFileTransfers.transfers.share)
@@ -303,42 +309,44 @@ struct SessionTranscriptView: View {
         }
       }
 
-      ComposerBar(
-        controller: controller,
-        maxHeight: composerMaxHeight,
-        collapsedHeight: $composerCardHeight,
-        isExpanded: $composerExpanded,
-        showsRunPickers: showsRunPickers,
-        initialFocusRequest: initialComposerFocusRequest,
-        onInitialFocusRequestFulfilled:
-          onInitialComposerFocusRequestFulfilled,
-        preservesFocusAfterSend: preservesComposerFocusOnSend,
-        textEditorHandoffRole: composerTextEditorHandoffRole,
-        textEditorHandoffID: composerTextEditorHandoffID,
-        sendAnimationsStarted: sendAnimationsStarted,
-        glassNamespace: composerGlassNamespace,
-        onSendSourceFrameChange: { frame in
-          sendAnimationSourceFrame = frame
-        },
-        onWillSend: { text, delivery in
-          if controller.sendLandsInQueue(delivery) {
-            TranscriptSendStaging.shared.cancel(session: ObjectIdentifier(controller))
-            holdsQueueEntrance = keyboardOverlap > 0 && !preservesComposerFocusOnSend
-            return
+      VoiceCallComposerArea(metrics: ComposerBar.botCallMetrics) {
+        ComposerBar(
+          controller: controller,
+          maxHeight: composerMaxHeight,
+          collapsedHeight: $composerCardHeight,
+          isExpanded: $composerExpanded,
+          showsRunPickers: showsRunPickers,
+          initialFocusRequest: initialComposerFocusRequest,
+          onInitialFocusRequestFulfilled:
+            onInitialComposerFocusRequestFulfilled,
+          preservesFocusAfterSend: preservesComposerFocusOnSend,
+          textEditorHandoffRole: composerTextEditorHandoffRole,
+          textEditorHandoffID: composerTextEditorHandoffID,
+          sendAnimationsStarted: sendAnimationsStarted,
+          glassNamespace: composerGlassNamespace,
+          onSendSourceFrameChange: { frame in
+            sendAnimationSourceFrame = frame
+          },
+          onWillSend: { text, delivery in
+            if controller.sendLandsInQueue(delivery) {
+              TranscriptSendStaging.shared.cancel(session: ObjectIdentifier(controller))
+              holdsQueueEntrance = keyboardOverlap > 0 && !preservesComposerFocusOnSend
+              return
+            }
+            if !reduceMotion {
+              SentAttachmentThumbnails.prepare(controller.composerAttachments)
+              ComposerSendStaging.stage(
+                session: ObjectIdentifier(controller),
+                sourceFrame: sendAnimationSourceFrame ?? .zero,
+                style: userBubbleStyle,
+                followsComposer: !preservesComposerFocusOnSend,
+                attachmentIDs: flyingAttachmentIDs
+              )
+            }
+            onComposerWillSend?(text, sendAnimationSourceFrame ?? .zero)
           }
-          if !reduceMotion {
-            SentAttachmentThumbnails.prepare(controller.composerAttachments)
-            ComposerSendStaging.stage(
-              session: ObjectIdentifier(controller),
-              sourceFrame: sendAnimationSourceFrame ?? .zero,
-              style: userBubbleStyle,
-              followsComposer: !preservesComposerFocusOnSend,
-              attachmentIDs: flyingAttachmentIDs
-            )
-          }
-          onComposerWillSend?(text, sendAnimationSourceFrame ?? .zero)
-        }
-      )
+        )
+      }
     }
     .animation(Motion.quick(reduceMotion: reduceMotion), value: composerExpanded)
     .onChange(of: ObjectIdentifier(controller), initial: true) { installQueuedPromptFlight() }

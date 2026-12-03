@@ -47,6 +47,7 @@ repo_root="$(cd "$script_dir/../.." && pwd)"
 derived_data="$repo_root/dist/release/DerivedData"
 runtime_root="$repo_root/dist/release/work/app-server-runtimes"
 node_entitlements="$script_dir/node-entitlements.plist"
+app_entitlements="$script_dir/app-entitlements.plist"
 sign="$script_dir/codesign-with-timestamp-retry.sh"
 host_target="$("$script_dir/detect-target.sh")"
 build_number="${CODEVISOR_BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-1}}"
@@ -218,8 +219,12 @@ sign_sparkle
 sign_browser_and_frameworks
 sign_server_runtime
 
-"$sign" "${sign_args[@]}" "$app_path"
+"$sign" "${sign_args[@]}" --entitlements "$app_entitlements" "$app_path"
 codesign --verify --deep --strict "$app_path"
+if ! codesign -d --entitlements - "$app_path" 2>/dev/null | grep -q "com.apple.security.device.audio-input"; then
+  echo "error: the signed app cannot use the microphone, which voice calls need" >&2
+  exit 1
+fi
 if [[ -n "$identity" ]]; then
   node "$script_dir/macos-browser-artifact.mjs" distribution "$app_path" arm64
 fi

@@ -8,6 +8,12 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to your computers running Codevisor on your local network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Codevisor uses the microphone so you can talk to a bot on a call.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSAppTransportSecurity</key>

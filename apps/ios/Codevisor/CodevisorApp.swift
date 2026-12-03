@@ -1,5 +1,6 @@
 import CodevisorCore
 import CodevisorUI
+import CodevisorVoice
 import ScreenSharingPane
 import SwiftUI
 
@@ -103,6 +104,7 @@ struct CodevisorApp: App {
     )
     ScreenSharingPaneModel.enableEngineV2(environment: environment)
     environment.startNetworkMonitoring()
+    environment.voiceCalls.makeAudio = { NativeVoiceCallAudio() }
     #if DEBUG
       if !HomeSidebarSampleData.isEnabled {
         environment.syncClientPreferences(SidebarPreferenceKey.synced)
