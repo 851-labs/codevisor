@@ -25,8 +25,9 @@ enum HomeSidebarCollectionLayout {
     configuration.showsSeparators = true
     configuration.headerMode = headerMode(for: section, appearance: appearance)
     configuration.itemSeparatorHandler = { [weak controller] indexPath, separators in
-      guard let row = controller?.row(at: indexPath) else { return separators }
-      return hiding(row.hiddenSeparators, isFirst: indexPath.item == 0, in: separators)
+      guard let controller, let row = controller.row(at: indexPath) else { return separators }
+      return hiding(
+        edgesHiddenWithNeighbors(of: row, at: indexPath, in: controller), isFirst: indexPath.item == 0, in: separators)
     }
     return configuration
   }
@@ -53,6 +54,19 @@ enum HomeSidebarCollectionLayout {
     for section: Row.Section, appearance: HomeSidebarCollection.Appearance
   ) -> UICollectionLayoutListConfiguration.HeaderMode {
     section == .archived && appearance.isConversation ? .supplementary : .none
+  }
+
+  private static func edgesHiddenWithNeighbors(
+    of row: Row, at indexPath: IndexPath, in controller: HomeSidebarCollectionController
+  ) -> VerticalEdge.Set {
+    var edges = row.hiddenSeparators
+    let previous = IndexPath(item: indexPath.item - 1, section: indexPath.section)
+    let next = IndexPath(item: indexPath.item + 1, section: indexPath.section)
+    if indexPath.item > 0, controller.row(at: previous)?.hiddenSeparators.contains(.bottom) == true {
+      edges.insert(.top)
+    }
+    if controller.row(at: next)?.hiddenSeparators.contains(.top) == true { edges.insert(.bottom) }
+    return edges
   }
 
   private static func hiding(

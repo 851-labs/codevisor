@@ -47,14 +47,17 @@ struct HomeSidebarOutlineRows {
     let metrics = HomeSidebarHeaderMetrics(isConversation: isConversation, isFirst: index == 0)
     let content = HomeSidebarHeaderRow(
       header: header, isExpanded: expansion(header), isConversation: isConversation, isFirst: index == 0)
+    let hiddenSeparators: VerticalEdge.Set = isConversation ? .bottom : .all
     guard !header.isGroup else {
-      return Row(id: .outline(item.id), outlineIndex: index, menu: newChatMenu(for: header), content: AnyView(content))
+      return Row(
+        id: .outline(item.id), outlineIndex: index, hiddenSeparators: hiddenSeparators,
+        menu: newChatMenu(for: header), content: AnyView(content))
     }
 
     return Row(
       id: .outline(item.id), outlineIndex: index, drag: header.customSection.map(Row.Drag.section),
       startsBlock: header.startsBlock, margins: metrics.insets, background: .clear,
-      hiddenSeparators: isConversation ? .bottom : .all, previewTopInset: metrics.gap, menu: sectionMenu(for: header),
+      hiddenSeparators: hiddenSeparators, previewTopInset: metrics.gap, menu: sectionMenu(for: header),
       content: AnyView(content))
   }
 
