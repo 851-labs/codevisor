@@ -1,10 +1,17 @@
 import { duplexPair, type Duplex } from "node:stream"
 import { setImmediate as nextTurn } from "node:timers/promises"
 
+import { Encoder } from "cbor-x"
 import { describe, expect, it } from "vitest"
 
 import type { RunnerTransport } from "./protocol.js"
-import { decodeMessage, encodeMessage, framedTransport, MAX_FRAME_BYTES } from "./wire-frames.js"
+import {
+  decodeMessage,
+  encodeFrame,
+  encodeMessage,
+  framedTransport,
+  MAX_FRAME_BYTES
+} from "./wire-frames.js"
 
 const received = (transport: RunnerTransport): Array<unknown> => {
   const messages: Array<unknown> = []
@@ -38,6 +45,24 @@ describe("messages between the server and the runner", () => {
 
     expect(encoded.length).toBeLessThan(data.length + 64)
     expect(decodeMessage(encoded)).toEqual({ type: "streamChunk", stream: 1, data })
+  })
+
+  it("write large bytes in the same standard form as small ones", () => {
+    for (const size of [100, 64 * 1024, 70_000]) {
+      const data = Buffer.alloc(size, 9)
+
+      const frame = Buffer.concat(encodeFrame({ type: "streamChunk", stream: 2, data }))
+
+      expect(frame.readUInt32BE(0)).toBe(frame.length - 4)
+      expect(frame.subarray(4)).toEqual(
+        new Encoder({ useRecords: false, variableMapSize: true }).encode({
+          type: "streamChunk",
+          stream: 2,
+          data
+        })
+      )
+      expect(decodeMessage(frame.subarray(4))).toEqual({ type: "streamChunk", stream: 2, data })
+    }
   })
 
   it("leave out fields that have no value, as if they were never set", () => {
