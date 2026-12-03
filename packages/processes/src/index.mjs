@@ -3,7 +3,12 @@ import { readlink } from "node:fs/promises"
 import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
 
-export { stopTreeOnExit, trackProcessTree } from "./tracker.mjs"
+export {
+  ownedProcesses,
+  stopTreeOnExit,
+  trackProcessTree,
+  watchOwnedProcesses
+} from "./tracker.mjs"
 
 const exec = promisify(execFile)
 

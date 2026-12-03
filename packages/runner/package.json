@@ -26,6 +26,7 @@
     "@codevisor/adapter-pi": "workspace:*",
     "@codevisor/agent-runtime": "workspace:*",
     "@codevisor/api": "workspace:*",
+    "@codevisor/processes": "workspace:*",
     "@codevisor/terminal": "workspace:*",
     "effect": "4.0.0-beta.92"
   },
