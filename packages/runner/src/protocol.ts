@@ -5,6 +5,7 @@ import type {
   CancelResult,
   CreateSessionOptions,
   HarnessAuthInspection,
+  PromptInput,
   PromptResult,
   QuestionAnswer,
   SetGoalUpdate,
@@ -70,7 +71,7 @@ export const AGENT_METHODS = [
 
 export const RUNNER_METHODS = [...AGENT_METHODS, ...TERMINAL_METHODS, ...SERVICE_METHODS]
 
-export const RUNNER_PROTOCOL = 4
+export const RUNNER_PROTOCOL = 5
 
 export const RUNNER_CALLBACKS = [
   "beforeTurn",
@@ -94,21 +95,6 @@ export interface WireAccount {
   readonly unsetEnv?: ReadonlyArray<string>
   readonly beforeTurn: boolean
   readonly oauth: boolean
-}
-
-export interface WireAttachment {
-  readonly name: string
-  readonly mimeType: string
-  readonly kind: "image" | "file"
-  readonly sizeBytes: number
-  readonly path: string
-  readonly inline?: { readonly mimeType: string; readonly base64: string }
-  readonly inlineOmitted?: boolean
-}
-
-export interface WirePromptInput {
-  readonly text: string
-  readonly attachments?: ReadonlyArray<WireAttachment>
 }
 
 export type WireSessionOptions = Omit<CreateSessionOptions, "inspectionSteps"> & {
@@ -159,9 +145,9 @@ export interface AgentRequests extends Record<AgentMethod, Request<unknown, unkn
     },
     AgentSessionMetadata
   >
-  readonly prompt: Request<SessionRequest & { readonly input: WirePromptInput }, PromptResult>
+  readonly prompt: Request<SessionRequest & { readonly input: PromptInput }, PromptResult>
   readonly steer: Request<
-    SessionRequest & { readonly input: WirePromptInput; readonly steerId?: string },
+    SessionRequest & { readonly input: PromptInput; readonly steerId?: string },
     boolean
   >
   readonly cancel: Request<SessionRequest, CancelResult>
@@ -181,7 +167,7 @@ export interface AgentRequests extends Record<AgentMethod, Request<unknown, unkn
     void
   >
   readonly replyToQuestion: Request<
-    SessionRequest & { readonly questionId: string; readonly reply: WirePromptInput },
+    SessionRequest & { readonly questionId: string; readonly reply: PromptInput },
     boolean
   >
   readonly readSessionContext: Request<SessionRequest, SessionContext | undefined>

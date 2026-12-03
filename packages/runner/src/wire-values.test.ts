@@ -3,6 +3,7 @@ import { Readable } from "node:stream"
 import { describe, expect, it } from "vitest"
 
 import { describeThrown, reviveThrown } from "./thrown-errors.js"
+import { decodeMessage, encodeMessage } from "./wire-frames.js"
 import {
   decodeResult,
   decodeValues,
@@ -18,8 +19,15 @@ const noStream = (): never => {
   throw new Error("No stream expected")
 }
 
+const acrossTheWire = (value: unknown): unknown => {
+  const decoded = decodeMessage(encodeMessage({ value }))
+  return typeof decoded === "object" && decoded !== null && "value" in decoded
+    ? decoded.value
+    : undefined
+}
+
 const overTheWire = (value: unknown): unknown =>
-  decodeResult(JSON.parse(JSON.stringify(encodeResult(value, noStream))), noStream)
+  decodeResult(acrossTheWire(encodeResult(value, noStream)), noStream)
 
 describe("values sent between the server and the runner", () => {
   it("arrive with the shapes they left with", () => {
@@ -54,7 +62,7 @@ describe("values sent between the server and the runner", () => {
     })
     const received = new AbortController().signal
     const answered: Array<ReadonlyArray<unknown>> = []
-    const decoded = decodeValues(JSON.parse(JSON.stringify(encoded)), {
+    const decoded = decodeValues(acrossTheWire(encoded), {
       callback:
         (ref) =>
         (...args) =>
@@ -78,7 +86,7 @@ describe("values sent between the server and the runner", () => {
     const received = new Readable({ read: () => undefined })
 
     const encoded = encodeResult({ body: sent }, (stream) => (stream === sent ? 7 : 0))
-    const decoded = decodeResult(JSON.parse(JSON.stringify(encoded)), (stream) =>
+    const decoded = decodeResult(acrossTheWire(encoded), (stream) =>
       stream === 7 ? received : sent
     )
 

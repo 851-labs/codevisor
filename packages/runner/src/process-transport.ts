@@ -1,4 +1,5 @@
-import { fork, type ChildProcess } from "node:child_process"
+import { spawn, type ChildProcess } from "node:child_process"
+import { Socket } from "node:net"
 import { fileURLToPath } from "node:url"
 
 import { AgentRuntimeError } from "@codevisor/agent-runtime"
@@ -7,6 +8,7 @@ import type { ProcessIdentity } from "@codevisor/processes"
 import type { RunnerTransport } from "./protocol.js"
 import { pinRunnerFiles } from "./runner-files.js"
 import { ownedProcessesIn, reapRunnerProcesses } from "./runner-reaping.js"
+import { framedTransport } from "./wire-frames.js"
 
 const runnerEntry = fileURLToPath(new URL("./main.js", import.meta.url))
 const bootedRunner = pinRunnerFiles(runnerEntry)
@@ -24,36 +26,74 @@ export interface ForkRunnerOptions {
 }
 
 const RUNNER_EXIT_LIMIT_MS = 15_000
+const RUNNER_CONNECTION_FD = 3
 
 let previousRunner: Promise<void> = Promise.resolve()
 
 export const forkRunner = ({ dataDir, log }: ForkRunnerOptions): RunnerTransport => {
   if (!bootedRunner.unchanged()) throw replacedByUpdate()
 
-  const child = previousRunner.then(() =>
-    fork(runnerEntry, ["--data-dir", dataDir], {
-      detached: true,
-      stdio: ["ignore", "inherit", "inherit", "ipc"],
-      serialization: "json",
-      execArgv: process.execArgv.filter((argument) => !argument.startsWith("--inspect"))
-    })
-  )
-  previousRunner = child.then(
-    (forked) => superviseRunner(forked, log),
+  const connection = previousRunner.then(() => spawnRunner(dataDir))
+  previousRunner = connection.then(
+    (connected) => superviseRunner(connected, log),
     () => undefined
   )
-  return childTransport(child)
+  return pendingTransport(connection)
 }
 
-const superviseRunner = (child: ChildProcess, log: (line: string) => void): Promise<void> => {
+interface RunnerConnection {
+  readonly child: ChildProcess
+  readonly transport: RunnerTransport
+}
+
+const spawnRunner = (dataDir: string): RunnerConnection => {
+  const child = spawn(
+    process.execPath,
+    [
+      ...process.execArgv.filter((argument) => !argument.startsWith("--inspect")),
+      runnerEntry,
+      "--data-dir",
+      dataDir
+    ],
+    { detached: true, stdio: ["ignore", "inherit", "inherit", "pipe"] }
+  )
+  const pipe = child.stdio[3]
+  if (!(pipe instanceof Socket)) {
+    child.kill("SIGKILL")
+    throw new Error("The runner started without its connection")
+  }
+  return { child, transport: closedWithChild(framedTransport(pipe), child) }
+}
+
+const closedWithChild = (transport: RunnerTransport, child: ChildProcess): RunnerTransport => ({
+  ...transport,
+  onClose: (listener) => {
+    let closed = false
+    const once = () => {
+      if (closed) return
+
+      closed = true
+      listener()
+    }
+    transport.onClose(once)
+    child.once("exit", once)
+    child.once("error", once)
+  }
+})
+
+const superviseRunner = (
+  { child, transport }: RunnerConnection,
+  log: (line: string) => void
+): Promise<void> => {
   const pid = child.pid
   if (pid === undefined) return Promise.resolve()
 
   let owned: ReadonlyArray<ProcessIdentity> = []
-  child.on("message", (message) => {
+  transport.onMessage((message) => {
     owned = ownedProcessesIn(message) ?? owned
   })
-  child.once("disconnect", () => {
+  transport.onClose(() => {
+    if (child.exitCode !== null || child.signalCode !== null) return
     const limit = setTimeout(() => child.kill("SIGKILL"), RUNNER_EXIT_LIMIT_MS)
     limit.unref()
     child.once("exit", () => clearTimeout(limit))
@@ -70,52 +110,28 @@ const superviseRunner = (child: ChildProcess, log: (line: string) => void): Prom
   })
 }
 
-export const parentTransport = (): RunnerTransport => ({
-  send: (message) => {
-    if (process.connected) process.send?.(message)
-  },
-  onMessage: (listener) => {
-    process.on("message", listener)
-  },
-  onClose: (listener) => {
-    process.once("disconnect", listener)
-  },
-  close: () => {
-    if (process.connected) process.disconnect?.()
-  }
-})
+export const parentTransport = (): RunnerTransport =>
+  framedTransport(new Socket({ fd: RUNNER_CONNECTION_FD, readable: true, writable: true }))
 
-const childTransport = (child: Promise<ChildProcess>): RunnerTransport => {
-  const withChild = (use: (forked: ChildProcess) => void, failed?: () => void): void => {
-    child.then(use, () => failed?.())
+const pendingTransport = (connection: Promise<RunnerConnection>): RunnerTransport => {
+  const withTransport = (use: (transport: RunnerTransport) => void, failed?: () => void): void => {
+    connection.then(
+      ({ transport }) => use(transport),
+      () => failed?.()
+    )
   }
   return {
     send: (message) => {
-      withChild((forked) => {
-        if (forked.connected) forked.send(message)
-      })
+      withTransport((transport) => transport.send(message))
     },
     onMessage: (listener) => {
-      withChild((forked) => forked.on("message", listener))
+      withTransport((transport) => transport.onMessage(listener))
     },
     onClose: (listener) => {
-      let closed = false
-      const once = () => {
-        if (closed) return
-
-        closed = true
-        listener()
-      }
-      withChild((forked) => {
-        forked.once("disconnect", once)
-        forked.once("exit", once)
-        forked.once("error", once)
-      }, once)
+      withTransport((transport) => transport.onClose(listener), listener)
     },
     close: () => {
-      withChild((forked) => {
-        if (forked.connected) forked.disconnect()
-      })
+      withTransport((transport) => transport.close())
     }
   }
 }
