@@ -1,8 +1,10 @@
 import type { AgentRuntimeService } from "@codevisor/agent-runtime"
+import type { FileService } from "@codevisor/files"
 import type { TerminalManager } from "@codevisor/terminal"
 import type { CheckoutService } from "@codevisor/worktrees"
 import { Option, Schema } from "effect"
 
+import { makeByteStreams, type ByteStreams } from "./byte-streams.js"
 import {
   ClientMessage,
   RUNNER_PROTOCOL,
@@ -34,6 +36,7 @@ export interface RunnerServices {
   readonly terminals: TerminalManager
   readonly saveTerminals: () => void
   readonly checkouts: CheckoutService
+  readonly files: FileService
 }
 
 export interface ServedRunner {
@@ -50,6 +53,7 @@ export const serveRunner = (
   const outbox = makeOutbox(transport)
   const events = makeUnackedEvents(outbox.send)
   const callbacks = makeCallbacks(outbox)
+  const streams = makeByteStreams(outbox.send)
   const services = makeServices({
     launchEnvironment: callbacks.launchEnvironment,
     terminalEnvironment: callbacks.terminalEnvironment,
@@ -61,12 +65,12 @@ export const serveRunner = (
   const requests = makeRequests(
     services.runtime,
     outbox,
-    methodContext({ services, outbox, events, callbacks, terminals })
+    methodContext({ services, outbox, events, callbacks, terminals, streams })
   )
 
   transport.onMessage((raw) => {
     const message = decodeClientMessage(raw)
-    if (Option.isSome(message)) receive(message.value, { requests, events, callbacks })
+    if (Option.isSome(message)) receive(message.value, { requests, events, callbacks, streams })
   })
   const closed = new Promise<void>((resolve) => {
     transport.onClose(() => {
@@ -75,6 +79,7 @@ export const serveRunner = (
       events.releaseAll()
       callbacks.failAll()
       requests.abortAll()
+      streams.closeAll(new Error("The server disconnected from the runner"))
       resolve()
     })
   })
@@ -92,6 +97,7 @@ interface Inbound {
   readonly requests: Requests
   readonly events: UnackedEvents
   readonly callbacks: Callbacks
+  readonly streams: ByteStreams
 }
 
 const decodeClientMessage = Schema.decodeUnknownOption(ClientMessage)
@@ -109,6 +115,12 @@ const receive = (message: ClientMessage, inbound: Inbound): void => {
       return
     case "reply":
       inbound.callbacks.reply(message)
+      return
+    case "streamChunk":
+    case "streamEnd":
+    case "streamCredit":
+    case "streamCancel":
+      inbound.streams.handle(message)
   }
 }
 
@@ -131,6 +143,7 @@ interface ContextParts {
   readonly events: UnackedEvents
   readonly callbacks: Callbacks
   readonly terminals: HostedTerminals
+  readonly streams: ByteStreams
 }
 
 const methodContext = ({
@@ -138,7 +151,8 @@ const methodContext = ({
   outbox,
   events,
   callbacks,
-  terminals
+  terminals,
+  streams
 }: ContextParts): MethodContext => {
   const enterStep = (ref: number, step: string) => outbox.send({ type: "step", ref, step })
   return {
@@ -152,6 +166,8 @@ const methodContext = ({
     externals: terminals.externals,
     saveTerminals: services.saveTerminals,
     checkouts: services.checkouts,
+    files: services.files,
+    streams,
     callback:
       (ref) =>
       (...args) =>

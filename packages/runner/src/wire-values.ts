@@ -1,11 +1,15 @@
+import { Readable } from "node:stream"
+
 export interface EncodeHooks {
   readonly callback: (callback: (...args: ReadonlyArray<unknown>) => unknown) => number
   readonly signal: (signal: AbortSignal) => void
+  readonly stream: (source: Readable) => number
 }
 
 export interface DecodeHooks {
   readonly callback: (ref: number) => (...args: ReadonlyArray<unknown>) => void
   readonly signal: () => AbortSignal
+  readonly stream: (stream: number) => Readable
 }
 
 export const encodeValues = (
@@ -16,14 +20,17 @@ export const encodeValues = (
 export const decodeValues = (values: unknown, hooks: DecodeHooks): ReadonlyArray<unknown> =>
   Array.isArray(values) ? values.map((value) => decodeValue(value, hooks)) : []
 
-export const encodeResult = (value: unknown): unknown => encodeValue(value, refusingCallbacks)
+export const encodeResult = (value: unknown, stream: EncodeHooks["stream"]): unknown =>
+  encodeValue(value, { ...refusingCallbacks, stream })
 
-export const decodeResult = (value: unknown): unknown => decodeValue(value, refusingDecodeHooks)
+export const decodeResult = (value: unknown, stream: DecodeHooks["stream"]): unknown =>
+  decodeValue(value, { ...refusingDecodeHooks, stream })
 
 const encodeValue = (value: unknown, hooks: EncodeHooks): unknown => {
   if (value === undefined) return { $undefined: true }
   if (typeof value === "function") return { $callback: hooks.callback(asCallback(value)) }
   if (value instanceof AbortSignal) return signalMarker(value, hooks)
+  if (value instanceof Readable) return { $stream: hooks.stream(value) }
   if (value instanceof Uint8Array) return { $bytes: Buffer.from(value).toString("base64") }
   if (value instanceof Date) return { $date: value.toISOString() }
   if (value instanceof Set) return { $set: [...value].map((item) => encodeValue(item, hooks)) }
@@ -38,6 +45,7 @@ const decodeValue = (value: unknown, hooks: DecodeHooks): unknown => {
   if (value.$undefined === true) return undefined
   if (typeof value.$callback === "number") return hooks.callback(value.$callback)
   if (value.$signal === true) return hooks.signal()
+  if (typeof value.$stream === "number") return hooks.stream(value.$stream)
   if (typeof value.$bytes === "string") return Buffer.from(value.$bytes, "base64")
   if (typeof value.$date === "string") return new Date(value.$date)
   if (Array.isArray(value.$set)) return new Set(value.$set.map((item) => decodeValue(item, hooks)))
@@ -81,6 +89,9 @@ export const refusingCallbacks: EncodeHooks = {
   },
   signal: () => {
     throw new Error("A runner result can't carry an abort signal")
+  },
+  stream: () => {
+    throw new Error("A runner callback can't carry a stream")
   }
 }
 
@@ -90,5 +101,8 @@ export const refusingDecodeHooks: DecodeHooks = {
   },
   signal: () => {
     throw new Error("A runner result can't carry an abort signal")
+  },
+  stream: () => {
+    throw new Error("A runner callback can't carry a stream")
   }
 }

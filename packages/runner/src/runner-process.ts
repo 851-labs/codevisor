@@ -8,6 +8,7 @@ import {
   resolveShellEnv,
   type AgentRuntimeService
 } from "@codevisor/agent-runtime"
+import { makeLocalFiles } from "@codevisor/files"
 import { makeGitHosts } from "@codevisor/git-hosts"
 import { ownedProcesses } from "@codevisor/processes"
 import { makeTerminalManager } from "@codevisor/terminal"
@@ -72,7 +73,8 @@ const machineServices = (host: RunnerHost, dataDir: string): RunnerServices => {
           ? environment.shell.current()
           : environment.directory.current(directory),
       findPullRequest: makeGitHosts({ toolsDir: join(dataDir, "tools") }).github.findPullRequest
-    })
+    }),
+    files: makeLocalFiles({ previewCache: join(dataDir, "attachments") })
   }
 }
 

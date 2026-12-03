@@ -4,10 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
+import { keptBothCandidates } from "@codevisor/files"
 import { describe, expect, it } from "vitest"
 
 import { jsonRequest, start, tempDirs } from "../test-support.js"
-import { keptBothCandidates } from "./fs-kept-both.js"
 
 const run = promisify(execFile)
 

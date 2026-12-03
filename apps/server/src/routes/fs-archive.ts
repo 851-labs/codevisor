@@ -1,43 +1,27 @@
-import { spawn, type ChildProcessByStdio } from "node:child_process"
-import { stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { basename, dirname } from "node:path"
+import { basename } from "node:path"
 import type { Readable } from "node:stream"
 
-import { HttpFailure } from "../server-context.js"
+import { HttpFailure, type CodevisorServerServices } from "../server-context.js"
 import { stringField } from "../unknown-values.js"
 import { expandFsPath } from "./fs-paths.js"
 
-type TarProcess = ChildProcessByStdio<null, Readable, null>
-
 export const sendFilesystemArchive = async (
+  services: CodevisorServerServices,
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
 ): Promise<boolean> => {
-  const path = expandFsPath(url.searchParams.get("path") ?? "")
-  await requireExisting(path)
+  const path = await expandFsPath(services.files, url.searchParams.get("path") ?? "")
+  const archive = await services.files
+    .archiveItem(path)
+    .catch((cause: unknown) => throwArchiveFailure(path, cause))
 
-  const tar = startTar(path)
   writeArchiveHead(response, path)
-  streamUntilTarExits(tar, response)
-  stopTarWhenClientLeaves(tar, request, response)
+  streamUntilArchived(archive, response)
+  stopArchivingWhenClientLeaves(archive, request, response)
   return true
 }
-
-const requireExisting = async (path: string): Promise<void> => {
-  try {
-    await stat(path)
-  } catch (cause) {
-    throwArchiveFailure(path, cause)
-  }
-}
-
-const startTar = (path: string): TarProcess =>
-  spawn("tar", ["-c", "-f", "-", "-C", dirname(path), `./${basename(path)}`], {
-    env: { ...process.env, COPYFILE_DISABLE: "1" },
-    stdio: ["ignore", "pipe", "ignore"]
-  })
 
 const writeArchiveHead = (response: ServerResponse, path: string): void => {
   response.writeHead(200, {
@@ -47,22 +31,19 @@ const writeArchiveHead = (response: ServerResponse, path: string): void => {
   })
 }
 
-const streamUntilTarExits = (tar: TarProcess, response: ServerResponse): void => {
-  tar.stdout.pipe(response, { end: false })
-  tar.once("error", (cause) => response.destroy(cause))
-  tar.once("close", (code) => {
-    if (code === 0) response.end()
-    else response.destroy(new Error(`tar exited with ${code}`))
-  })
+const streamUntilArchived = (archive: Readable, response: ServerResponse): void => {
+  archive.pipe(response, { end: false })
+  archive.once("error", (cause) => response.destroy(cause))
+  archive.once("end", () => response.end())
 }
 
-const stopTarWhenClientLeaves = (
-  tar: TarProcess,
+const stopArchivingWhenClientLeaves = (
+  archive: Readable,
   request: IncomingMessage,
   response: ServerResponse
 ): void => {
   const stop = (): void => {
-    if (tar.exitCode === null && tar.signalCode === null) tar.kill()
+    if (!archive.readableEnded) archive.destroy()
   }
   request.once("aborted", stop)
   response.once("close", stop)

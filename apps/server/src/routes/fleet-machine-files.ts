@@ -6,8 +6,8 @@ import {
   FleetUploadFilesRequest,
   type ExecTaskEvent as ExecTaskEventType
 } from "@codevisor/api"
+import type { MirrorStore } from "@codevisor/files"
 
-import type { MirrorStore } from "../infra/mirror-store.js"
 import { runExecControl } from "../infra/remote-exec-tasks.js"
 import { HttpFailure, type CodevisorServerServices, type RouteState } from "../server-context.js"
 import type { FleetCall } from "./fleet-calls.js"

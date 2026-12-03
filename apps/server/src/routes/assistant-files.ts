@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto"
-import { createReadStream } from "node:fs"
-import { stat } from "node:fs/promises"
 import { basename } from "node:path"
 
 import type { AttachmentRef, FileMetadata } from "@codevisor/api"
@@ -16,12 +14,14 @@ export const attachmentRef = (file: FileMetadata): AttachmentRef => ({
   kind: file.kind
 })
 
-const storeAttachmentInput = (
+const storeAttachmentInput = async (
   services: CodevisorServerServices,
   input: Parameters<typeof captureAssistantFile>[1]
 ) => {
-  if ("path" in input) return services.attachments.putStream(createReadStream(input.path))
-  return services.attachments.put(input.data)
+  if (!("path" in input)) return services.attachments.put(input.data)
+  if ((await services.files.pathInfo(input.path)).kind !== "file")
+    throw new Error("Attachment path is not a regular file")
+  return services.attachments.putStream(await services.files.readBytes(input.path))
 }
 
 export const captureAssistantFile = async (
@@ -32,8 +32,6 @@ export const captureAssistantFile = async (
   existing: ReadonlyArray<AttachmentRef> = [],
   fileId: string = randomUUID()
 ): Promise<AttachmentRef> => {
-  if ("path" in input && !(await stat(input.path)).isFile())
-    throw new Error("Attachment path is not a regular file")
   const stored = await storeAttachmentInput(services, input)
   for (const ref of existing) {
     const metadata = await run(services.db.getFileMetadata(ref.fileId))

@@ -18,6 +18,7 @@
     { "path": "../adapter-pi" },
     { "path": "../agent-runtime" },
     { "path": "../api" },
+    { "path": "../files" },
     { "path": "../git-hosts" },
     { "path": "../processes" },
     { "path": "../terminal" },

@@ -20,6 +20,7 @@ import type {
 } from "@codevisor/api"
 import { Schema } from "effect"
 
+import { StreamMessages } from "./byte-streams.js"
 import {
   SERVICE_METHODS,
   ServiceMessages,
@@ -69,7 +70,7 @@ export const AGENT_METHODS = [
 
 export const RUNNER_METHODS = [...AGENT_METHODS, ...TERMINAL_METHODS, ...SERVICE_METHODS]
 
-export const RUNNER_PROTOCOL = 3
+export const RUNNER_PROTOCOL = 4
 
 export const RUNNER_CALLBACKS = [
   "beforeTurn",
@@ -252,7 +253,8 @@ export const ClientMessage = Schema.Union([
     id: Schema.Number,
     result: Schema.optionalKey(Schema.Unknown),
     error: Schema.optionalKey(Schema.String)
-  })
+  }),
+  ...StreamMessages
 ])
 export type ClientMessage = typeof ClientMessage.Type
 
@@ -302,7 +304,8 @@ export const RunnerMessage = Schema.Union([
     stack: Schema.optionalKey(Schema.String)
   }),
   ...TerminalMessages,
-  ...ServiceMessages
+  ...ServiceMessages,
+  ...StreamMessages
 ])
 export type RunnerMessage = typeof RunnerMessage.Type
 

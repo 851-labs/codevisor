@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto"
-import { rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import type { WorkspaceMirrorStatus } from "@codevisor/api"
@@ -8,6 +7,7 @@ import { makeWorkspaceMirrorRecords, type PendingRemoval } from "./workspace-mir
 import {
   MirrorRunner,
   type MirrorTransport,
+  type SnapshotFiles,
   type WorkspaceMirrorRecord
 } from "./workspace-mirror-runner.js"
 
@@ -50,6 +50,7 @@ export interface WorkspaceMirrors {
 export interface WorkspaceMirrorsOptions {
   readonly directory: string
   readonly transport: MirrorTransport
+  readonly files: SnapshotFiles
   readonly intervalMs?: number
   readonly retryMs?: number
   readonly removalRetryMs?: number
@@ -66,6 +67,7 @@ export const makeWorkspaceMirrors = (options: WorkspaceMirrorsOptions): Workspac
       record,
       repo: { gitDir: snapshotDir(options.directory, record.mirrorId), workTree: record.root },
       transport: options.transport,
+      files: options.files,
       intervalMs: options.intervalMs ?? DEFAULT_INTERVAL_MS,
       retryMs: options.retryMs ?? DEFAULT_RETRY_MS,
       now
@@ -97,10 +99,7 @@ export const makeWorkspaceMirrors = (options: WorkspaceMirrorsOptions): Workspac
     runners.delete(syncKey(runner.record.workspaceId, runner.record.machineId))
     await runner.stop()
     store.remove(runner.record)
-    await rm(snapshotDir(options.directory, runner.record.mirrorId), {
-      recursive: true,
-      force: true
-    })
+    await options.files.deleteItem(snapshotDir(options.directory, runner.record.mirrorId))
   }
 
   const stop = async (workspaceId: string, machineId: string): Promise<boolean> => {

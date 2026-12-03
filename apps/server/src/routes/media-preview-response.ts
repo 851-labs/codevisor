@@ -1,15 +1,11 @@
-import { MediaPreviewBusy, mediaPreview } from "../infra/media-previews.js"
+import { MediaPreviewBusy } from "@codevisor/files"
+
 import { HttpFailure } from "../server-context.js"
 import { errorCode } from "../unknown-values.js"
 
-export const servedMediaPreview = async (
-  path: string,
-  mimeType: string,
-  cacheRoot: string,
-  version: string
-): Promise<Buffer> => {
+export const servedMediaPreview = async (preview: () => Promise<Buffer>): Promise<Buffer> => {
   try {
-    return await mediaPreview(path, mimeType, cacheRoot, version)
+    return await preview()
   } catch (cause) {
     throw mediaPreviewFailure(cause)
   }

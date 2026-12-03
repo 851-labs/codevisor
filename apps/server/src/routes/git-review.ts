@@ -22,8 +22,12 @@ const failureStatus: Readonly<Record<GitReviewFailureCode, number>> = {
 
 const isGitDiffMode = Schema.is(GitDiffMode)
 
-const requestedDirectory = async (checkouts: CheckoutService, url: URL): Promise<string> => {
-  const path = expandFsPath(url.searchParams.get("path") ?? "")
+const requestedDirectory = async (
+  services: Pick<CodevisorServerServices, "checkouts" | "files">,
+  url: URL
+): Promise<string> => {
+  const { checkouts } = services
+  const path = await expandFsPath(services.files, url.searchParams.get("path") ?? "")
   if ((await checkouts.existingDirectories([path])).length > 0) return path
   if ((await checkouts.existingPaths([path])).length === 0) {
     throw new HttpFailure(404, `No such directory: ${path}`, "not_found")
@@ -84,7 +88,7 @@ export const routeGitReview = async (
   if (request.method !== "GET") return false
   if (!gitReviewPaths.has(url.pathname)) return false
   const { checkouts } = services
-  const directory = await requestedDirectory(checkouts, url)
+  const directory = await requestedDirectory(services, url)
   const env = await checkouts.gitEnvironment()
   try {
     if (url.pathname === "/v1/fs/git/refs") {

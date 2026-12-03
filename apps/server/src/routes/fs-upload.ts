@@ -1,28 +1,28 @@
-import { randomUUID } from "node:crypto"
-import { createWriteStream } from "node:fs"
-import { mkdir, open, rename, rm } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { basename, dirname, join } from "node:path"
-import { pipeline } from "node:stream/promises"
+import { dirname } from "node:path"
+import { PassThrough, type Readable } from "node:stream"
 
-import { HttpFailure, writeJson } from "../server-context.js"
+import type { UploadConflict } from "@codevisor/files"
+
+import { HttpFailure, writeJson, type CodevisorServerServices } from "../server-context.js"
 import { stringField } from "../unknown-values.js"
-import { claimKeptBothPath } from "./fs-kept-both.js"
-import { expandFsPath } from "./fs-paths.js"
-
-type UploadConflict = "keepBoth" | "replace"
+import { expandFsPath, fileFailure } from "./fs-paths.js"
 
 export const receiveFilesystemFile = async (
+  services: CodevisorServerServices,
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
 ): Promise<boolean> => {
-  const target = expandFsPath(url.searchParams.get("path") ?? "")
+  const target = await expandFsPath(services.files, url.searchParams.get("path") ?? "")
   const conflict = uploadConflict(url)
 
-  await createParentFolder(target)
-  const staged = await stageUpload(request, target)
-  const path = await placeStagedUpload(staged, target, conflict)
+  await services.files
+    .makeFolder(dirname(target), false)
+    .catch((cause: unknown) => throwFilesystemWriteFailure(dirname(target), cause))
+  const path = await services.files
+    .receiveFile(target, uploadBody(request), conflict)
+    .catch((cause: unknown) => throwFilesystemWriteFailure(target, cause))
 
   writeJson(response, 201, { path })
   return true
@@ -34,57 +34,16 @@ const uploadConflict = (url: URL): UploadConflict => {
   throw new HttpFailure(400, `Unknown conflict option: ${requested}`, "invalid_conflict")
 }
 
-const createParentFolder = async (target: string): Promise<void> => {
-  try {
-    await mkdir(dirname(target), { recursive: true })
-  } catch (cause) {
-    throwFilesystemWriteFailure(dirname(target), cause)
-  }
+const uploadBody = (request: IncomingMessage): Readable => {
+  const body = new PassThrough()
+  request.pipe(body)
+  request.once("close", () => {
+    if (!request.complete) body.destroy(new Error("The upload stopped before it finished"))
+  })
+  return body
 }
-
-const stageUpload = async (request: IncomingMessage, target: string): Promise<string> => {
-  const staged = join(dirname(target), `.${basename(target)}.${randomUUID()}.codevisor-upload`)
-  try {
-    await pipeline(request, createWriteStream(staged, { flags: "wx" }))
-    return staged
-  } catch (cause) {
-    await discard(staged)
-    return throwFilesystemWriteFailure(target, cause)
-  }
-}
-
-const placeStagedUpload = async (
-  staged: string,
-  target: string,
-  conflict: UploadConflict
-): Promise<string> => {
-  let reserved: string | undefined
-  try {
-    const path = await placement(target, conflict)
-    if (conflict === "keepBoth") reserved = path
-    await rename(staged, path)
-    return path
-  } catch (cause) {
-    await discard(staged)
-    if (reserved !== undefined) await discard(reserved)
-    return throwFilesystemWriteFailure(target, cause)
-  }
-}
-
-const placement = async (target: string, conflict: UploadConflict): Promise<string> => {
-  if (conflict === "replace") return target
-  return claimKeptBothPath(target, "file", reserveEmptyFile)
-}
-
-const reserveEmptyFile = async (candidate: string): Promise<void> => {
-  const handle = await open(candidate, "wx")
-  await handle.close()
-}
-
-const discard = (path: string): Promise<void> => rm(path, { force: true })
 
 const throwFilesystemWriteFailure = (path: string, cause: unknown): never => {
-  if (cause instanceof HttpFailure) throw cause
   const code = stringField(cause, "code") ?? ""
   if (["EACCES", "EPERM", "EROFS"].includes(code)) {
     throw new HttpFailure(403, `Permission denied: ${path}`, "permission_denied")
@@ -95,5 +54,5 @@ const throwFilesystemWriteFailure = (path: string, cause: unknown): never => {
   if (["ENOSPC", "EDQUOT"].includes(code)) {
     throw new HttpFailure(507, `Not enough disk space for ${path}`, "no_space")
   }
-  throw cause
+  throw fileFailure(cause)
 }

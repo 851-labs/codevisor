@@ -1,17 +1,23 @@
-import { CHECKOUT_METHODS, type CheckoutMethod } from "@codevisor/worktrees"
+import { FILE_METHODS } from "@codevisor/files"
+import { CHECKOUT_METHODS } from "@codevisor/worktrees"
 import { Schema } from "effect"
 
 import type { Request } from "./protocol.js"
 
-export const RUNNER_SERVICES = { checkouts: CHECKOUT_METHODS } as const
+export const RUNNER_SERVICES = { checkouts: CHECKOUT_METHODS, files: FILE_METHODS } as const
 
 export type RunnerServiceName = keyof typeof RUNNER_SERVICES
 
-export type ServiceMethod = `checkouts.${CheckoutMethod}`
+type MethodOf<Service extends RunnerServiceName> = (typeof RUNNER_SERVICES)[Service][number]
 
-export const SERVICE_METHODS: ReadonlyArray<ServiceMethod> = CHECKOUT_METHODS.map(
-  (method) => `checkouts.${method}` as const
-)
+export type ServiceMethod = {
+  readonly [Service in RunnerServiceName]: `${Service}.${MethodOf<Service>}`
+}[RunnerServiceName]
+
+export const SERVICE_METHODS: ReadonlyArray<ServiceMethod> = [
+  ...CHECKOUT_METHODS.map((method) => `checkouts.${method}` as const),
+  ...FILE_METHODS.map((method) => `files.${method}` as const)
+]
 
 export interface ServiceCall {
   readonly args: ReadonlyArray<unknown>
@@ -27,18 +33,19 @@ export const ServiceMessages = [
   })
 ] as const
 
-export const checkoutMethodOf = (method: ServiceMethod): CheckoutMethod => {
-  const name = method.slice("checkouts.".length)
-  const found = CHECKOUT_METHODS.find((candidate) => candidate === name)
-  if (found === undefined) throw new Error(`Unknown checkout method ${method}`)
-
-  return found
+export interface ServiceTarget {
+  readonly service: RunnerServiceName
+  readonly method: string
 }
 
-export const serviceMethodName = (
-  service: RunnerServiceName,
-  method: CheckoutMethod
-): ServiceMethod => `${service}.${method}`
+export const serviceTarget = (method: ServiceMethod): ServiceTarget => {
+  const dot = method.indexOf(".")
+  const service = method.slice(0, dot)
+  if (service !== "checkouts" && service !== "files")
+    throw new Error(`Unknown runner service ${method}`)
+
+  return { service, method: method.slice(dot + 1) }
+}
 
 export const keyedBy = <Key extends string, Value>(
   keys: ReadonlyArray<Key>,

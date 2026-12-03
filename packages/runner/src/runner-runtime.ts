@@ -3,12 +3,13 @@ import {
   harnessCatalog,
   type AgentRuntimeService
 } from "@codevisor/agent-runtime"
+import type { FileService } from "@codevisor/files"
 import type { TerminalManagerService } from "@codevisor/terminal"
 import type { CheckoutService } from "@codevisor/worktrees"
 import { Effect } from "effect"
 
 import { makeRunnerLinks, type RunnerLinks, type RunnerLinksOptions } from "./runner-links.js"
-import { runnerCheckouts } from "./runner-services.js"
+import { runnerCheckouts, runnerFiles } from "./runner-services.js"
 import { runnerSessionMethods, type RunnerCall } from "./runner-session-methods.js"
 import { makeRunnerTerminals } from "./runner-terminals.js"
 
@@ -23,6 +24,7 @@ export interface Runner {
   readonly agents: AgentRuntimeService
   readonly terminals: TerminalManagerService
   readonly checkouts: CheckoutService
+  readonly files: FileService
   readonly started: Promise<void>
   readonly saveTerminals: () => Promise<void>
   readonly close: () => void
@@ -39,6 +41,7 @@ export const connectRunner = (options: RunnerOptions): Runner => {
     agents: runnerAgents(links, options),
     terminals: terminals.service,
     checkouts: runnerCheckouts(() => links),
+    files: runnerFiles(() => links),
     started: started(links),
     saveTerminals: terminals.save,
     close: links.close

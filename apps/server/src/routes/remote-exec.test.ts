@@ -3,12 +3,12 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { makeLocalFiles, makeMirrorStore } from "@codevisor/files"
 import { describe, expect, it, onTestFinished } from "vitest"
 
 import { archiveJobs } from "../archive-jobs.js"
 import { makeExecTasks } from "../infra/exec-tasks.js"
 import type { MachineLink } from "../infra/machine-link.js"
-import { makeMirrorStore } from "../infra/mirror-store.js"
 import { makeRemoteExecTasks } from "../infra/remote-exec-tasks.js"
 import { makeWorkspaceMirrors } from "../infra/workspace-mirrors.js"
 import { jsonRequest, makeServices, startWithApp, tempDirs } from "../test-support.js"
@@ -47,6 +47,7 @@ const execServer = async () => {
   })
   const mirrors = makeMirrorStore(tempDir("codevisor-mirrors-"))
   const workspaceMirrors = makeWorkspaceMirrors({
+    files: makeLocalFiles({ previewCache: tmpdir() }),
     directory: tempDir("codevisor-sync-state-"),
     intervalMs: 3_600_000,
     transport: {

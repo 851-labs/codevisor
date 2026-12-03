@@ -11,10 +11,10 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { makeLocalFiles, makeMirrorStore, type MirrorStore } from "@codevisor/files"
 import { describe, expect, it, onTestFinished } from "vitest"
 
 import { tempDirs } from "../test-support.js"
-import { makeMirrorStore, type MirrorStore } from "./mirror-store.js"
 import { makeWorkspaceMirrors, type MirrorTransport } from "./workspace-mirrors.js"
 
 const HOUR_MS = 60 * 60 * 1000
@@ -57,6 +57,7 @@ const project = (): string => {
 const mirrorsWith = (transport: MirrorTransport, directory = tempDir("codevisor-sync-state-")) => {
   const workspaceMirrors = makeWorkspaceMirrors({
     directory,
+    files: makeLocalFiles({ previewCache: directory }),
     transport,
     intervalMs: HOUR_MS,
     retryMs: HOUR_MS

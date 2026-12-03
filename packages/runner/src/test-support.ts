@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os"
+
 import {
   AgentRuntimeError,
   harnessCatalog,
@@ -10,6 +12,7 @@ import {
   type ProviderEnvironment,
   type RuntimeEmit
 } from "@codevisor/agent-runtime"
+import { makeLocalFiles, type FileService } from "@codevisor/files"
 import {
   makeTerminalManager,
   type TerminalHandlers,
@@ -62,6 +65,7 @@ export interface FixtureOptions extends Partial<
   readonly makeTerminals?: (host: RunnerHost) => TerminalManager
   readonly saveTerminals?: () => void
   readonly checkouts?: CheckoutService
+  readonly files?: FileService
 }
 
 export const runnerFixture = (
@@ -95,7 +99,8 @@ export const connectedRunner = (
           makeLocalCheckouts({
             gitEnvironment: () => Promise.resolve(process.env),
             findPullRequest: () => Promise.resolve(undefined)
-          })
+          }),
+        files: options.files ?? makeLocalFiles({ previewCache: tmpdir() })
       }))
       runners.push({ stop: transport.close, services: served.services })
       return server

@@ -18,7 +18,7 @@ const isListedDirectory = (path: string, entry: Dirent, showHidden: boolean): bo
   return symlinkIsDirectory(join(path, entry.name))
 }
 
-export const directoryEntries = (
+export const folderEntries = (
   path: string,
   names: Array<Dirent>,
   showHidden: boolean
