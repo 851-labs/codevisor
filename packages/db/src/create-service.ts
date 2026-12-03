@@ -23,6 +23,7 @@ import { makeHarnessService } from "./harness-service.js"
 import { makeMachineSettingsService } from "./machine-settings-service.js"
 import { makeMcpService } from "./mcp-service.js"
 import { makeNavigationService } from "./navigation-service.js"
+import { makePendingTextCapturesService } from "./pending-text-captures-service.js"
 import { makePluginAppContextsService } from "./plugin-app-contexts-service.js"
 import { makePluginEventSubscriptionsService } from "./plugin-event-subscriptions-service.js"
 import { makePluginEventsService } from "./plugin-events-service.js"
@@ -91,6 +92,7 @@ export const createService = (
     ...makeAutoResumeService(context),
     ...makeFleetOutboxService(context),
     ...makeRunnerEventReceiptsService(context),
+    ...makePendingTextCapturesService(context),
     ...makeFilesService(context),
     ...makeDatabaseSpaceService(context),
     ...makeWorkspaceMediaService(context),

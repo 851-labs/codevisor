@@ -72,12 +72,28 @@ export const captureAssistantTexts = async (
   sessionId: string,
   texts: ReadonlyArray<OpenAssistantText>
 ): Promise<void> => {
-  const rewrites = await prepareTextRewrites(services, sessionId, texts)
-  if (rewrites.length === 0) return
-
-  await writeEventsTogether(services.db, fanout, (writes) =>
+  const rewrites = await prepareTextRewrites(services, sessionId, texts).catch((cause: unknown) => {
+    console.error(
+      `Could not capture assistant files for ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`
+    )
+    return []
+  })
+  await writeEventsTogether(services.db, fanout, (writes) => {
     writeTextRewrites(writes, serverId, sessionId, rewrites)
-  )
+    writes.read(writes.db.clearTextCaptures(texts))
+  })
+}
+
+export const captureLeftoverTexts = async (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  serverId: string
+): Promise<void> => {
+  const pending = await run(services.db.listPendingTextCaptures)
+  const bySession = Map.groupBy(pending, (text) => text.sessionId)
+  for (const [sessionId, texts] of bySession) {
+    await captureAssistantTexts(services, fanout, serverId, sessionId, texts)
+  }
 }
 
 export const closedTexts = (

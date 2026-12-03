@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 
 import { Effect } from "effect"
 
+import { captureLeftoverTexts } from "./routes/assistant-artifacts.js"
 import { saveSessionEvent } from "./routes/session-events.js"
 import { run, type CodevisorServerServices, type EventFanout } from "./server-context.js"
 
@@ -23,6 +24,7 @@ export const deliverRunnerEvents = async (
     }
   })
   await Promise.race([events.delivered(), sleep(BACKLOG_WAIT_MS, undefined, { ref: false })])
+  await captureLeftoverTexts(services, fanout, serverId)
 }
 
 const BACKLOG_WAIT_MS = 30_000

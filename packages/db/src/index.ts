@@ -7,6 +7,7 @@ export {
 } from "./attachment-store.js"
 export { removeUnreferencedAttachments } from "./attachment-sweep.js"
 export type { OpenAssistantText } from "./assistant-texts.js"
+export type { PendingTextCapture } from "./pending-text-captures-service.js"
 
 export * from "./errors.js"
 

@@ -53,6 +53,7 @@ import type { FileStorageService } from "./file-storage-service.js"
 import type { FleetBotsService } from "./fleet-bots-service.js"
 import type { FleetOutboxService } from "./fleet-outbox-service.js"
 import type { McpServerRemovalService } from "./mcp-service.js"
+import type { PendingTextCapturesService } from "./pending-text-captures-service.js"
 import type { PluginDatabaseService } from "./plugin-database-service.js"
 import type {
   HarnessAccountRecord,
@@ -109,6 +110,7 @@ export interface CodevisorDatabaseService
     FleetOutboxService,
     EventLogService,
     RunnerEventReceiptsService,
+    PendingTextCapturesService,
     SteeredPromptQueueService,
     SessionStandingService {
   readonly getNavigationSnapshot: Effect.Effect<NavigationSnapshot, DatabaseError>

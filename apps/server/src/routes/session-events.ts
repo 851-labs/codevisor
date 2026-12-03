@@ -95,6 +95,7 @@ export const saveSessionEvent = async (
       prepared.commit(writes)
       if (before.length === 0) return
       closed = closedTexts(before, writes.read(writes.db.listOpenAssistantTexts(sessionId)))
+      if (closed.length > 0) writes.read(writes.db.markTextCapturesPending(closed))
     },
     saveReceipt
   )
