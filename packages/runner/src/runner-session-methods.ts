@@ -42,7 +42,7 @@ export const runnerSessionMethods = (call: RunnerCall): SessionMethods => ({
     call("createAgentSession", (hold) => ({
       harnessId,
       cwd,
-      sink: hold.sink(sink),
+      events: hold.route(sink),
       ...accountField(hold.account(account)),
       ...(toolGateway === undefined ? {} : { toolGateway }),
       ...sessionOptionsField(hold.sessionOptions(sessionOptions))
@@ -52,7 +52,7 @@ export const runnerSessionMethods = (call: RunnerCall): SessionMethods => ({
       harnessId,
       agentSessionId,
       cwd,
-      sink: hold.sink(sink),
+      events: hold.route(sink),
       ...accountField(hold.account(account)),
       ...(toolGateway === undefined ? {} : { toolGateway }),
       ...sessionOptionsField(hold.sessionOptions(sessionOptions))

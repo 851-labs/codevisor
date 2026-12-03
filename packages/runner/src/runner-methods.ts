@@ -20,7 +20,7 @@ import { terminalMethods, type TerminalMethodContext } from "./runner-terminal-m
 export interface MethodContext extends TerminalMethodContext, ServiceMethodContext {
   readonly runtime: AgentRuntimeService
   readonly account: (wire: WireAccount | undefined) => HarnessAccountContext | undefined
-  readonly sink: (sink: number) => RuntimeEventSink
+  readonly sink: (route: string) => RuntimeEventSink
   readonly sessionOptions: (
     wire: WireSessionOptions | undefined
   ) => CreateSessionOptions | undefined
@@ -46,7 +46,7 @@ const agentMethods: { readonly [M in AgentMethod]: Method<M> } = {
     context.runtime.createAgentSession(
       params.harnessId,
       params.cwd,
-      context.sink(params.sink),
+      context.sink(params.events),
       context.account(params.account),
       params.toolGateway,
       context.sessionOptions(params.sessionOptions)
@@ -56,7 +56,7 @@ const agentMethods: { readonly [M in AgentMethod]: Method<M> } = {
       params.harnessId,
       params.agentSessionId,
       params.cwd,
-      context.sink(params.sink),
+      context.sink(params.events),
       context.account(params.account),
       params.toolGateway,
       context.sessionOptions(params.sessionOptions)

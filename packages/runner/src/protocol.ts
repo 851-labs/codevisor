@@ -11,7 +11,6 @@ import type {
   SetGoalUpdate,
   ToolGatewayConfig
 } from "@codevisor/agent-runtime"
-import { EventKind } from "@codevisor/api"
 import type {
   Harness,
   HarnessUsageLimits,
@@ -22,6 +21,7 @@ import type {
 import { Schema } from "effect"
 
 import { StreamMessages } from "./byte-streams.js"
+import { JournaledRuntimeEvent } from "./journal-records.js"
 import {
   SERVICE_METHODS,
   ServiceMessages,
@@ -71,7 +71,7 @@ export const AGENT_METHODS = [
 
 export const RUNNER_METHODS = [...AGENT_METHODS, ...TERMINAL_METHODS, ...SERVICE_METHODS]
 
-export const RUNNER_PROTOCOL = 5
+export const RUNNER_PROTOCOL = 6
 
 export const RUNNER_CALLBACKS = [
   "beforeTurn",
@@ -84,6 +84,7 @@ export interface RunnerTransport {
   readonly send: (message: object) => void
   readonly onMessage: (listener: (message: unknown) => void) => void
   readonly onClose: (listener: () => void) => void
+  readonly onResumed?: (listener: () => void) => void
   readonly close: () => void
 }
 
@@ -112,7 +113,7 @@ interface AccountRequest {
 
 interface SessionStart extends AccountRequest {
   readonly cwd: string
-  readonly sink: number
+  readonly events: string
   readonly toolGateway?: ToolGatewayConfig
   readonly sessionOptions?: WireSessionOptions
 }
@@ -233,7 +234,7 @@ export const ClientMessage = Schema.Union([
     params: Schema.Unknown
   }),
   Schema.Struct({ type: Schema.Literal("abort"), id: Schema.Number }),
-  Schema.Struct({ type: Schema.Literal("ack"), seq: Schema.Number }),
+  Schema.Struct({ type: Schema.Literal("ack"), journal: Schema.String, seq: Schema.Number }),
   Schema.Struct({
     type: Schema.Literal("reply"),
     id: Schema.Number,
@@ -262,7 +263,13 @@ const LoadedSession = Schema.Struct({
 })
 
 export const RunnerMessage = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("ready"), protocol: Schema.Number }),
+  Schema.Struct({
+    type: Schema.Literal("ready"),
+    protocol: Schema.Number,
+    journal: Schema.String,
+    confirmed: Schema.Number,
+    backlog: Schema.Number
+  }),
   Schema.Struct({
     type: Schema.Literal("response"),
     id: Schema.Number,
@@ -271,9 +278,10 @@ export const RunnerMessage = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("event"),
+    journal: Schema.String,
     seq: Schema.Number,
-    sink: Schema.Number,
-    event: Schema.Struct({ kind: EventKind, subjectId: Schema.String, payload: Schema.Unknown })
+    route: Schema.String,
+    event: JournaledRuntimeEvent
   }),
   Schema.Struct({
     type: Schema.Literal("call"),

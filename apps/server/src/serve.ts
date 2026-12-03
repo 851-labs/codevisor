@@ -387,6 +387,7 @@ export const runServe = (
         db,
         checkouts: runner.checkouts,
         files: runner.files,
+        runnerEvents: runner.events,
         gitHosts: makeGitHosts({ toolsDir: join(dirname(databasePath), "tools") }),
         terminal,
         ...(auth === undefined ? {} : { auth }),

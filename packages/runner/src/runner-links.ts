@@ -1,10 +1,15 @@
+import type { EventInbox } from "./event-inbox.js"
 import type { RunnerTransport } from "./protocol.js"
+import { openClientChannel } from "./resumable-channel.js"
 import { openRunnerLink, type RunnerLink, type RunnerLinkOptions } from "./runner-link.js"
 
 export interface RunnerLinksOptions extends RunnerLinkOptions {
   readonly connect: () => RunnerTransport
+  readonly reconnect?: () => RunnerTransport
+  readonly reconnectDelayMs?: number
   readonly log: (line: string) => void
   readonly onLinkClosed: (link: RunnerLink) => void
+  readonly inbox: EventInbox
 }
 
 export interface RunnerLinks {
@@ -23,9 +28,37 @@ export const makeRunnerLinks = (options: RunnerLinksOptions): RunnerLinks => {
   let closing = false
   let restartDelay = FIRST_RESTART_DELAY_MS
   let restartTimer: ReturnType<typeof setTimeout> | undefined
+  let awaitingReplacement: Array<() => void> = []
+
+  const replaced = (): void => {
+    for (const release of awaitingReplacement.splice(0)) release()
+  }
+
+  const afterReplaced = (): Promise<void> => {
+    if (closing) return Promise.resolve()
+    return new Promise((resolve) => awaitingReplacement.push(resolve))
+  }
 
   const open = (): RunnerLink => {
-    const opened = openRunnerLink(options.connect(), options)
+    const replacing = awaitingReplacement
+    awaitingReplacement = []
+    let opened: RunnerLink
+    try {
+      const channel = openClientChannel({
+        connect: options.connect,
+        ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
+        ...(options.reconnectDelayMs === undefined
+          ? {}
+          : { reconnectDelayMs: options.reconnectDelayMs })
+      })
+      opened = openRunnerLink(channel, options, { inbox: options.inbox, afterReplaced })
+    } catch (cause) {
+      for (const release of replacing) release()
+      throw cause
+    }
+    void Promise.race([opened.caughtUp, opened.closed]).then(() => {
+      for (const release of replacing) release()
+    })
     const openedAt = performance.now()
     link = opened
     void opened.closed.then(() => {
@@ -69,6 +102,7 @@ export const makeRunnerLinks = (options: RunnerLinksOptions): RunnerLinks => {
     close: () => {
       closing = true
       clearTimeout(restartTimer)
+      replaced()
       const closingLink = link
       link = undefined
       closingLink?.close()

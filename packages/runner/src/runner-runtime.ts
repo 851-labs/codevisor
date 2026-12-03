@@ -8,6 +8,7 @@ import type { TerminalManagerService } from "@codevisor/terminal"
 import type { CheckoutService } from "@codevisor/worktrees"
 import { Effect } from "effect"
 
+import { makeEventInbox, type EventDestinations } from "./event-inbox.js"
 import { makeRunnerLinks, type RunnerLinks, type RunnerLinksOptions } from "./runner-links.js"
 import { runnerCheckouts, runnerFiles } from "./runner-services.js"
 import { runnerSessionMethods, type RunnerCall } from "./runner-session-methods.js"
@@ -15,7 +16,7 @@ import { makeRunnerTerminals } from "./runner-terminals.js"
 
 export interface RunnerOptions extends Omit<
   RunnerLinksOptions,
-  "onTerminalFrames" | "onTerminalTitle" | "externalProcess" | "onLinkClosed"
+  "onTerminalFrames" | "onTerminalTitle" | "externalProcess" | "onLinkClosed" | "inbox"
 > {
   readonly refreshLocalEnvironment: () => Promise<unknown>
 }
@@ -27,15 +28,23 @@ export interface Runner {
   readonly files: FileService
   readonly started: Promise<void>
   readonly saveTerminals: () => Promise<void>
+  readonly events: RunnerEvents
   readonly close: () => void
+}
+
+export interface RunnerEvents {
+  readonly deliverTo: (destinations: EventDestinations) => void
+  readonly delivered: () => Promise<void>
 }
 
 export const connectRunner = (options: RunnerOptions): Runner => {
   const terminals = makeRunnerTerminals(() => links)
+  const inbox = makeEventInbox(options.log)
   const links = makeRunnerLinks({
     ...options,
     ...terminals.linkOptions,
-    onLinkClosed: terminals.linkClosed
+    onLinkClosed: terminals.linkClosed,
+    inbox
   })
   return {
     agents: runnerAgents(links, options),
@@ -44,6 +53,7 @@ export const connectRunner = (options: RunnerOptions): Runner => {
     files: runnerFiles(() => links),
     started: started(links),
     saveTerminals: terminals.save,
+    events: { deliverTo: inbox.deliverTo, delivered: () => delivered(links) },
     close: links.close
   }
 }
@@ -74,6 +84,14 @@ const started = async (links: RunnerLinks): Promise<void> => {
   if (link === undefined) return
 
   await Promise.race([link.ready, link.closed]).catch(() => undefined)
+}
+
+const delivered = async (links: RunnerLinks): Promise<void> => {
+  await started(links)
+  const link = links.existing()
+  if (link === undefined) return
+
+  await Promise.race([link.caughtUp, link.closed])
 }
 
 const refreshLocal = (options: RunnerOptions): Effect.Effect<unknown, AgentRuntimeError> =>

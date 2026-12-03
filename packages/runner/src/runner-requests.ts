@@ -11,29 +11,39 @@ import { answerService, isServiceMethod } from "./runner-service-methods.js"
 export interface Requests {
   readonly handle: (message: Extract<ClientMessage, { type: "request" }>) => Promise<void>
   readonly abort: (id: number) => void
-  readonly abortAll: () => void
+  readonly abortConnectionWork: () => void
 }
 
 export const makeRequests = (
   runtime: AgentRuntimeService,
   outbox: Outbox,
-  context: MethodContext
+  context: MethodContext,
+  afterEarlierEvents: (send: () => void) => void
 ): Requests => {
-  const running = new Map<number, AbortController>()
+  const running = new Map<
+    number,
+    { readonly controller: AbortController; readonly agent: boolean }
+  >()
   const loaded = makeLoadedPublisher(runtime, outbox)
 
   return {
     handle: async ({ id, method, params }) => {
       const controller = new AbortController()
-      running.set(id, controller)
+      running.set(id, { controller, agent: agentMethod(method) })
       const answer = await answerFor(context, method, params, controller.signal)
       running.delete(id)
-      if (agentMethod(method)) loaded.publishChanges()
-      outbox.send({ type: "response", id, ...answer })
+      if (!agentMethod(method)) {
+        outbox.send({ type: "response", id, ...answer })
+        return
+      }
+      afterEarlierEvents(() => {
+        loaded.publishChanges()
+        outbox.send({ type: "response", id, ...answer })
+      })
     },
-    abort: (id) => running.get(id)?.abort(),
-    abortAll: () => {
-      for (const controller of running.values()) controller.abort()
+    abort: (id) => running.get(id)?.controller.abort(),
+    abortConnectionWork: () => {
+      for (const { controller, agent } of running.values()) if (!agent) controller.abort()
     }
   }
 }

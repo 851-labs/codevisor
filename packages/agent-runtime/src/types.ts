@@ -35,6 +35,16 @@ export interface RuntimeEvent {
 
 export type RuntimeEventSink = (event: RuntimeEvent) => void | Promise<void>
 
+export interface RoutedEventSink extends RuntimeEventSink {
+  readonly route: string
+}
+
+export const routedEventSink = (route: string, sink: RuntimeEventSink): RoutedEventSink =>
+  Object.assign((event: RuntimeEvent) => sink(event), { route })
+
+export const eventRouteOf = (sink: RuntimeEventSink): string | undefined =>
+  "route" in sink && typeof sink.route === "string" ? sink.route : undefined
+
 export type RuntimeEmit = (event: RuntimeEvent) => Promise<void>
 
 export interface PromptResult {

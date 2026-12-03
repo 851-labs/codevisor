@@ -15,10 +15,13 @@ import { makeTerminalManager } from "@codevisor/terminal"
 import { makeLocalCheckouts, useGitEnvironment } from "@codevisor/worktrees"
 import { Effect } from "effect"
 
+import { openEventJournal } from "./event-journal.js"
 import type { RunnerTransport } from "./protocol.js"
 import { agentProviderFactories } from "./providers.js"
+import { acceptChannels } from "./resumable-channel.js"
+import { makeEventDelivery } from "./runner-events.js"
 import { reportFaults } from "./runner-faults.js"
-import { serveRunner, type RunnerHost, type RunnerServices } from "./runner-host.js"
+import { hostRunner, type RunnerHost, type RunnerServices } from "./runner-host.js"
 import { reapRunnerProcesses, reportOwnedProcesses } from "./runner-reaping.js"
 import { makeTerminalPersistence } from "./terminal-persistence.js"
 
@@ -27,18 +30,33 @@ export const runRunnerProcess = async (
   dataDir: string
 ): Promise<void> => {
   const stopReporting = reportOwnedProcesses(transport.send)
-  const served = serveRunner(transport, (host) => machineServices(host, dataDir))
-  reportFaults(served, (code) => process.exit(code))
+  const journal = openEventJournal(join(dataDir, "runner-events"))
+  const runner = hostRunner((host) => machineServices(host, dataDir), makeEventDelivery(journal))
+  const ended = Promise.withResolvers<void>()
+  const channels = acceptChannels((channel) => {
+    channel.onClose(ended.resolve)
+    runner.serve(channel)
+  })
+  const stop = (): void => {
+    channels.end()
+    ended.resolve()
+  }
+  channels.accept(transport)
+  transport.onClose(stop)
+  reportFaults(runner, (code) => process.exit(code))
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.on(signal, () => {
-      served.services.saveTerminals()
-      served.close()
+      runner.services()?.saveTerminals()
+      stop()
     })
   }
-  await served.closed
-  served.services.saveTerminals()
-  served.services.terminals.hangUp()
-  await closeLoadedSessions(served.services.runtime)
+  await ended.promise
+  const services = runner.services()
+  services?.saveTerminals()
+  services?.terminals.hangUp()
+  if (services !== undefined) await closeLoadedSessions(services.runtime)
+  await Promise.race([journal.saved(), sleep(sessionCloseLimitMs)])
+  journal.close()
   stopReporting()
   await reapRunnerProcesses(process.pid, ownedProcesses()).catch(() => undefined)
 }

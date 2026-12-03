@@ -1,6 +1,6 @@
 import { AgentRuntimeError, type RuntimeEvent } from "@codevisor/agent-runtime"
 import { Effect, Fiber } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { run, runnerFixture, type FakeHarness, type FakeSession } from "./test-support.js"
 
@@ -8,20 +8,18 @@ const createSession = async (
   fixture: ReturnType<typeof runnerFixture>,
   sink: (event: RuntimeEvent) => Promise<void> | void = () => undefined,
   account?: Parameters<ReturnType<typeof runnerFixture>["runtime"]["createAgentSession"]>[3]
-): Promise<string> => run(fixture.runtime.createAgentSession("claude-code", "/work", sink, account))
+): Promise<string> =>
+  run(fixture.runtime.createAgentSession("claude-code", "/work", fixture.routed(sink), account))
 
 const payloads = (events: ReadonlyArray<RuntimeEvent>): ReadonlyArray<unknown> =>
   events.map((event) => event.payload)
 
 describe("agent harnesses in the runner", () => {
-  it("settles a harness's event only after the server's sink has taken it, in order", async () => {
-    const settled: string[] = []
+  it("keeps a turn going while the server is slow, and deletes events only once saved", async () => {
     const harness: FakeHarness = {
       prompt: async ({ emit }) => {
         await emit("one")
-        settled.push("one")
         await emit("two")
-        settled.push("two")
         return "end_turn"
       }
     }
@@ -37,14 +35,24 @@ describe("agent harnesses in the runner", () => {
       return releaseFirst.promise
     })
 
-    const turn = run(fixture.runtime.prompt(sessionId, "go"))
+    await expect(run(fixture.runtime.prompt(sessionId, "go"))).resolves.toEqual({
+      stopReason: "end_turn"
+    })
     await firstArrived.promise
-    expect(settled).toEqual([])
+    expect(payloads(received)).toEqual([{ title: "one" }])
+    expect(
+      payloads(
+        fixture
+          .journal()
+          .read(0, 10)
+          .map((record) => record.event)
+      )
+    ).toEqual([{ title: "one" }, { title: "two" }])
 
     releaseFirst.resolve()
-    await expect(turn).resolves.toEqual({ stopReason: "end_turn" })
-    expect(settled).toEqual(["one", "two"])
+    await vi.waitFor(() => expect(fixture.journal().confirmed()).toBe(2))
     expect(payloads(received)).toEqual([{ title: "one" }, { title: "two" }])
+    expect(fixture.journal().read(0, 10)).toEqual([])
   })
 
   it("runs the server's account hooks and launch environment for the harness", async () => {

@@ -1,4 +1,5 @@
 import {
+  routedEventSink,
   steerSettlementOf,
   turnUsageOf,
   usageLimitsObservation,
@@ -54,73 +55,82 @@ const observeUsageLimits = async (
   )
 }
 
-export const sessionEventSink =
-  (
-    services: CodevisorServerServices,
-    fanout: EventFanout,
-    serverId: string,
-    sessionId: string
-  ): RuntimeEventSink =>
-  (event) => {
-    if (isEchoedUserPrompt(event)) {
-      return undefined
-    }
-    const failure = turnFailureOf(event)
-    if (failure !== undefined) void reportTurnFailure(services.db, sessionId, failure)
-    const observation =
-      event.kind === "session.updated" ? usageLimitsObservation(event.payload) : undefined
-    if (observation !== undefined) {
-      return observeUsageLimits(services, sessionId, observation).catch(() => undefined)
-    }
-    const turnTokens = event.kind === "session.updated" ? turnUsageOf(event.payload) : undefined
-    if (turnTokens !== undefined) {
-      return recordTurnUsage(services, fanout, serverId, sessionId, event, turnTokens).catch(
-        swallowError
-      )
-    }
-    const steer = event.kind === "session.updated" ? steerSettlementOf(event.payload) : undefined
-    if (steer !== undefined) {
-      return settleSteeredPrompt(services, fanout, serverId, sessionId, steer).catch(swallowError)
-    }
-    const payload = objectPayload(event.payload)
-    if (event.kind === "session.output" && parksQuestionForUpdate(services, sessionId, payload)) {
-      return undefined
-    }
-    if (event.kind === "session.output") {
-      return withClosedTextCapture(services, fanout, serverId, sessionId, () =>
-        materializeOutput(services, fanout, serverId, sessionId, event, payload)
-      )
-    }
-    if (event.kind === "session.updated" && payload.turnState === "ended") {
-      executionAnnotator(services).endSession(sessionId)
-      return (async () => {
-        await services.mcp?.finishTurn(sessionId).catch((cause: unknown) => {
-          console.error(
-            `Browser tab cleanup failed for ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`
-          )
-        })
-        await promoteAssistantArtifacts(services, fanout, serverId, sessionId).catch(
-          (cause: unknown) => {
-            console.error(
-              `Assistant artifact promotion failed for ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`
-            )
-          }
-        )
-        if (payload.stopKind === "authRequired") {
-          const session = await run(services.db.getSessionSummary(sessionId))
-          if (session.harnessAccountId !== undefined) {
-            await services.auth?.markAccountExpired(
-              session.harnessAccountId,
-              typeof payload.stopDetail === "string" ? payload.stopDetail : undefined
-            )
-          }
-        }
-        const ended = withUpdatePauseStop(services, sessionId, event, payload)
-        await materializeRuntimeEvent(services.db, fanout, serverId, ended, sessionId)
-      })()
-    }
-    return materializeRuntimeEvent(services.db, fanout, serverId, event, sessionId)
+export const sessionEventSink = (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  serverId: string,
+  sessionId: string
+): RuntimeEventSink =>
+  routedEventSink(sessionId, (event) =>
+    saveSessionEvent(services, fanout, serverId, sessionId, event)
+  )
+
+const saveSessionEvent = (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  serverId: string,
+  sessionId: string,
+  event: RuntimeEvent
+): void | Promise<void> => {
+  if (isEchoedUserPrompt(event)) {
+    return undefined
   }
+  const failure = turnFailureOf(event)
+  if (failure !== undefined) void reportTurnFailure(services.db, sessionId, failure)
+  const observation =
+    event.kind === "session.updated" ? usageLimitsObservation(event.payload) : undefined
+  if (observation !== undefined) {
+    return observeUsageLimits(services, sessionId, observation).catch(() => undefined)
+  }
+  const turnTokens = event.kind === "session.updated" ? turnUsageOf(event.payload) : undefined
+  if (turnTokens !== undefined) {
+    return recordTurnUsage(services, fanout, serverId, sessionId, event, turnTokens).catch(
+      swallowError
+    )
+  }
+  const steer = event.kind === "session.updated" ? steerSettlementOf(event.payload) : undefined
+  if (steer !== undefined) {
+    return settleSteeredPrompt(services, fanout, serverId, sessionId, steer).catch(swallowError)
+  }
+  const payload = objectPayload(event.payload)
+  if (event.kind === "session.output" && parksQuestionForUpdate(services, sessionId, payload)) {
+    return undefined
+  }
+  if (event.kind === "session.output") {
+    return withClosedTextCapture(services, fanout, serverId, sessionId, () =>
+      materializeOutput(services, fanout, serverId, sessionId, event, payload)
+    )
+  }
+  if (event.kind === "session.updated" && payload.turnState === "ended") {
+    executionAnnotator(services).endSession(sessionId)
+    return (async () => {
+      await services.mcp?.finishTurn(sessionId).catch((cause: unknown) => {
+        console.error(
+          `Browser tab cleanup failed for ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`
+        )
+      })
+      await promoteAssistantArtifacts(services, fanout, serverId, sessionId).catch(
+        (cause: unknown) => {
+          console.error(
+            `Assistant artifact promotion failed for ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`
+          )
+        }
+      )
+      if (payload.stopKind === "authRequired") {
+        const session = await run(services.db.getSessionSummary(sessionId))
+        if (session.harnessAccountId !== undefined) {
+          await services.auth?.markAccountExpired(
+            session.harnessAccountId,
+            typeof payload.stopDetail === "string" ? payload.stopDetail : undefined
+          )
+        }
+      }
+      const ended = withUpdatePauseStop(services, sessionId, event, payload)
+      await materializeRuntimeEvent(services.db, fanout, serverId, ended, sessionId)
+    })()
+  }
+  return materializeRuntimeEvent(services.db, fanout, serverId, event, sessionId)
+}
 
 const recordTurnUsage = async (
   services: CodevisorServerServices,
