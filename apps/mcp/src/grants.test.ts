@@ -131,9 +131,11 @@ describe("connected-app grants", () => {
     const { grants, access, sockets, cancelled, answerWith } = setup()
     const runtime = await grants.open(access(), "token-1")
 
+    expect(runtime.revoked()).toBe(false)
     sockets[0]?.onclose?.(4201)
     answerWith(() => Response.json({ error: "invalid_token" }, { status: 401 }))
 
+    expect(runtime.revoked()).toBe(true)
     expect(cancelled).toEqual(["grant-1"])
     await expect(runtime.ready()).rejects.toMatchObject({ reason: "revoked" })
     await expect(grants.open(access(), "token-1")).rejects.toMatchObject({ reason: "revoked" })

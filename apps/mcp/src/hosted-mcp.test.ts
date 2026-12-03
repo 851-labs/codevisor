@@ -123,6 +123,23 @@ describe("the hosted MCP", () => {
     expect(lost.text).toContain("Lost connection to Studio mid-call")
   })
 
+  it("says a call stopped because the app's access was revoked", async () => {
+    const { connect, account } = await hosted()
+    account.answer = () => {
+      account.revoked.add("grant-claude")
+      return Promise.reject(new GatewayChannelError("in-flight", "peer-gone"))
+    }
+    const client = await connect("token-claude")
+
+    const stopped = await execute(
+      client,
+      `async () => (await machines.get("studio")).tools.slow.run()`
+    )
+
+    expect(stopped).toMatchObject({ isError: true })
+    expect(stopped.text).toContain("Claude's access to Codevisor was revoked, so this call stopped")
+  })
+
   it("hands back a job that only its own app can read", async () => {
     const { connect, account } = await hosted()
     const release = Promise.withResolvers<unknown>()

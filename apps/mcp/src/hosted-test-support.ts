@@ -57,6 +57,7 @@ export class FakeAccount {
         }
         if (this.unreachable) throw new AppConnectionError("unreachable", "the cloud relay closed")
       },
+      revoked: () => this.revoked.has(grant.id),
       fleet: makeFleet({
         cloud: {
           machines: () => this.machines,
