@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { deliverToMachine } from "../src/hub-delivery.js"
+import { deliverToMachine, deliverToPeer } from "../src/hub-delivery.js"
 import { ResumeSessions, type ResumeSessionRow } from "../src/resume-sessions.js"
 import {
   closingSocket,
   insertMachine,
   machineRow,
+  openSocket,
   taggedSockets,
   withHubStorage
 } from "./hub-port-test-support.js"
@@ -43,6 +44,23 @@ describe("hub relay delivery fallback", () => {
       expect(send).toHaveBeenCalledWith(socket, message)
       expect(retire).toHaveBeenCalledWith(socket)
       expect(buffer).toHaveBeenCalledWith(session.connection_id, message)
+    })
+  })
+
+  it("hands a machine's answers to the app or connected app that opened the channel", async () => {
+    const message = new Uint8Array([4, 5, 6])
+
+    await withHubStorage((sql) => {
+      const sockets = (["app", "connected-app"] as const).map((kind) =>
+        openSocket({ kind, connectionId: `${kind}-1`, deviceId: `${kind}-device`, helloDone: true })
+      )
+      const net = taggedSockets(new Map(sockets.map((socket) => [socket, []])))
+      const send = vi.spyOn(net, "send").mockReturnValue(true)
+      const port = { net, resume: new ResumeSessions(sql, 60_000), sql, retire: vi.fn() }
+
+      expect(deliverToPeer(port, "app-1", message)).toBe(true)
+      expect(deliverToPeer(port, "connected-app-1", message)).toBe(true)
+      expect(send.mock.calls.map(([socket]) => socket)).toEqual(sockets)
     })
   })
 })
