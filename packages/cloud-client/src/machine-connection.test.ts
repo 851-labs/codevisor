@@ -1,4 +1,9 @@
-import { CLOUD_PROTOCOL_VERSION, MACHINE_PEERS_FEATURE, isRecord } from "@codevisor/api"
+import {
+  CLOUD_PROTOCOL_VERSION,
+  CONNECTED_APPS_FEATURE,
+  MACHINE_PEERS_FEATURE,
+  isRecord
+} from "@codevisor/api"
 import { sealJson } from "@codevisor/cloud-crypto"
 import { describe, expect, it, vi } from "vitest"
 
@@ -30,7 +35,7 @@ describe("connection lifecycle", () => {
         appVersion: "1.0.0",
         publicKey: machineKeys.publicKey
       },
-      features: [MACHINE_PEERS_FEATURE]
+      features: [MACHINE_PEERS_FEATURE, CONNECTED_APPS_FEATURE]
     })
     expect(h.states).toEqual(["connecting", "connected"])
     expect(h.connection.state).toBe("connected")

@@ -1,8 +1,10 @@
 import {
+  CONNECTED_APPS_FEATURE,
   GATEWAY_CHANNEL_TYPE,
+  MACHINE_PEERS_FEATURE,
   type ChannelCloseReason,
-  type CloudDeviceKind,
   type RelayFrameHeader,
+  type RelayPeerKind,
   isRecord
 } from "@codevisor/api"
 import { acceptChannel, openJson, type ChannelCipher } from "@codevisor/cloud-crypto"
@@ -17,6 +19,8 @@ import {
 import type { PeerKeyPinStore } from "./peer-pins.js"
 
 const utf8Decoder = new TextDecoder()
+
+export const RECEIVER_FEATURES = [MACHINE_PEERS_FEATURE, CONNECTED_APPS_FEATURE]
 
 const notifyClosed = (live: LiveChannel, reason: ChannelCloseReason | "peer-gone"): void => {
   try {
@@ -46,7 +50,7 @@ export class ChannelReceiver {
     payload: Uint8Array,
     peerPublicKey: string | undefined,
     peerDeviceId: string | undefined,
-    peerKind?: CloudDeviceKind
+    peerKind?: RelayPeerKind
   ): void {
     const key = `${peerId}/${frame.channelId}`
     if (frame.t === "open") {
@@ -127,13 +131,13 @@ export class ChannelReceiver {
     payload: Uint8Array,
     peerPublicKey: string | undefined,
     peerDeviceId: string | undefined,
-    peerKind: CloudDeviceKind | undefined
+    peerKind: RelayPeerKind | undefined
   ): void {
     if (peerPublicKey === undefined || this.#channels.has(key)) {
       this.#refuse(peerId, frame.channelId, "protocol-error")
       return
     }
-    const pins = this.options.peerKeyPins
+    const pins = peerKind === "connected-app" ? undefined : this.options.peerKeyPins
     if (pins !== undefined && peerDeviceId !== undefined) {
       const pinned = pins.get(peerDeviceId)
       if (pinned !== undefined && pinned !== peerPublicKey) {
@@ -159,7 +163,11 @@ export class ChannelReceiver {
       this.#refuse(peerId, frame.channelId, "protocol-error")
       return
     }
-    if (peerKind === "machine" && openPayload.channelType !== GATEWAY_CHANNEL_TYPE) {
+    if (
+      peerKind !== undefined &&
+      peerKind !== "app" &&
+      openPayload.channelType !== GATEWAY_CHANNEL_TYPE
+    ) {
       this.#refuse(peerId, frame.channelId, "rejected")
       return
     }
@@ -176,7 +184,8 @@ export class ChannelReceiver {
       peerId,
       peer: {
         publicKey: peerPublicKey,
-        ...(peerDeviceId === undefined ? {} : { deviceId: peerDeviceId })
+        ...(peerDeviceId === undefined ? {} : { deviceId: peerDeviceId }),
+        ...(peerKind === undefined ? {} : { kind: peerKind })
       },
       channelType: openPayload.channelType,
       params: openPayload.params,

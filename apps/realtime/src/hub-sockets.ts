@@ -69,7 +69,7 @@ export class HubSockets {
 
   broadcastToApps(frame: HubToApp): void {
     const encoded = encodeCloudFrame(frame)
-    for (const socket of this.byTag("app")) {
+    for (const socket of [...this.byTag("app"), ...this.byTag("connected-app")]) {
       if (this.isRoutable(socket)) this.send(socket, encoded)
     }
   }

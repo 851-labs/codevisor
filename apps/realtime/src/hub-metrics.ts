@@ -29,7 +29,7 @@ export class HubMetrics {
     this.#traffic.set(connectionId, entry)
   }
 
-  hello(kind: "app" | "machine", resumed: boolean, presentedResumeToken: boolean): void {
+  hello(kind: SocketAttachment["kind"], resumed: boolean, presentedResumeToken: boolean): void {
     this.#emit({ evt: "hello", kind, resumed, presented: presentedResumeToken })
   }
 

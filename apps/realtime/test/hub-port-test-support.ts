@@ -34,6 +34,7 @@ export const machineRow = (overrides: Partial<MachineRow> = {}): MachineRow => (
   active_generation: 0,
   server_id: null,
   peer_aware: 0,
+  connected_apps: 0,
   tunnel_endpoint_id: null,
   tunnel_addr: null,
   display_name: null,

@@ -131,6 +131,8 @@ public protocol CloudAccountClienting: Sendable {
   func removeMachine(deviceId: String, token: String) async throws
   func approveDevice(userCode: String, token: String) async throws
   func denyDevice(userCode: String, token: String) async throws
+  func connectedApps(token: String) async throws -> [CloudConnectedApp]
+  func disconnectApp(clientId: String, token: String) async throws
 }
 
 public final class CloudAccountClient: CloudAccountClienting, Sendable {

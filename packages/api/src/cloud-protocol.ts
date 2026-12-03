@@ -27,6 +27,18 @@ export const MAX_RELAY_MESSAGE_BYTES = 2 * 1024 * 1024
 export const CloudDeviceKind = Schema.Literals(["app", "machine"])
 export type CloudDeviceKind = typeof CloudDeviceKind.Type
 
+export type RelayPeerKind = CloudDeviceKind | "connected-app"
+
+const relayPeerKinds: ReadonlySet<unknown> = new Set(["app", "machine", "connected-app"])
+
+const CONNECTED_APP_DEVICE_PREFIX = "connected-app:"
+
+export const connectedAppDeviceId = (grantId: string): string =>
+  `${CONNECTED_APP_DEVICE_PREFIX}${grantId}`
+
+export const isConnectedAppDeviceId = (deviceId: string): boolean =>
+  deviceId.startsWith(CONNECTED_APP_DEVICE_PREFIX)
+
 export const CloudDeviceInfo = Schema.Struct({
   deviceId: Schema.String,
   kind: CloudDeviceKind,
@@ -51,6 +63,7 @@ export const CloudMachinePresence = Schema.Struct({
   publicKey: Schema.String,
   serverId: Schema.optional(Schema.String),
   machinePeers: Schema.optional(Schema.Boolean),
+  connectedApps: Schema.optional(Schema.Boolean),
   tunnel: Schema.optional(CloudTunnelInfo),
   addedBy: Schema.optional(Schema.Struct({ deviceId: Schema.String, name: Schema.String })),
   ephemeral: Schema.optional(SandboxOrigin),
@@ -92,7 +105,7 @@ export interface MachineRelayHeader {
 
 export interface HubToMachineRelayHeader {
   peerId: string
-  peerKind?: CloudDeviceKind
+  peerKind?: RelayPeerKind
   peerPublicKey?: string
   peerDeviceId?: string
   frame: RelayFrameHeader
@@ -210,7 +223,7 @@ const isHubToMachineRelayHeader = (value: unknown): value is HubToMachineRelayHe
   isAddressedHeader(value, "peerId") &&
   isOptionalString(value.peerPublicKey) &&
   isOptionalString(value.peerDeviceId) &&
-  (value.peerKind === undefined || value.peerKind === "app" || value.peerKind === "machine")
+  (value.peerKind === undefined || relayPeerKinds.has(value.peerKind))
 
 export const parseAppRelayHeader = (value: unknown): AppRelayHeader | undefined =>
   isAddressedHeader(value, "machineId") ? value : undefined
@@ -291,6 +304,8 @@ export const HubToApp = Schema.Union([HubWelcome, HubPresence, HubMachineReset, 
 export type HubToApp = typeof HubToApp.Type
 
 export const MACHINE_PEERS_FEATURE = "machine-peers-v1"
+
+export const CONNECTED_APPS_FEATURE = "connected-apps-v1"
 
 export const MachineHello = Schema.Struct({
   t: Schema.Literal("hello"),

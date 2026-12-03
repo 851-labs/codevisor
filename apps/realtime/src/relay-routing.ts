@@ -11,6 +11,7 @@ import {
 export interface RelayHubPort {
   isKnownMachine(machineId: string): boolean
   acceptsMachinePeers(machineId: string): boolean
+  acceptsConnectedApps(machineId: string): boolean
   deliverToMachine(machineId: string, message: Uint8Array): boolean
   deliverToPeer(peerId: string, message: Uint8Array): boolean
   send(socket: WebSocket, message: string | Uint8Array): boolean
@@ -23,6 +24,7 @@ export interface RelayHubPort {
 }
 
 export interface AppRelayOpener {
+  kind?: "app" | "machine" | "connected-app"
   connectionId: string
   publicKey?: string
   deviceId?: string
@@ -43,13 +45,24 @@ const sameDestination = (a: Destination | undefined, b: Destination): boolean =>
 const openerDestination = (
   hub: RelayHubPort,
   machineId: string,
+  opener: AppRelayOpener,
   openerMachineId: string | undefined
 ): Destination | undefined => {
   if (!hub.isKnownMachine(machineId)) return undefined
+  if (opener.kind === "connected-app" && !hub.acceptsConnectedApps(machineId)) return undefined
   if (openerMachineId !== undefined) {
     if (machineId === openerMachineId || !hub.acceptsMachinePeers(machineId)) return undefined
   }
   return { machineId }
+}
+
+const openerPeerKind = (
+  opener: AppRelayOpener,
+  openerMachineId: string | undefined
+): HubToMachineRelayHeader["peerKind"] => {
+  if (openerMachineId !== undefined) return "machine"
+  if (opener.kind === "connected-app") return "connected-app"
+  return undefined
 }
 
 const openerRelayHeader = (
@@ -64,9 +77,8 @@ const openerRelayHeader = (
   if (frame.t === "open" && opener.deviceId !== undefined) {
     header.peerDeviceId = opener.deviceId
   }
-  if (frame.t === "open" && openerMachineId !== undefined) {
-    header.peerKind = "machine"
-  }
+  const peerKind = openerPeerKind(opener, openerMachineId)
+  if (frame.t === "open" && peerKind !== undefined) header.peerKind = peerKind
   return header
 }
 
@@ -117,7 +129,7 @@ const openerRouter = (
     batch = []
   }
   const push = (machineId: string, frame: RelayFrameHeader, payload: Uint8Array): void => {
-    const destination = openerDestination(hub, machineId, openerMachineId)
+    const destination = openerDestination(hub, machineId, opener, openerMachineId)
     if (destination === undefined) {
       hub.error(socket, "unknown-machine", "no such machine on this account", {
         machineId,

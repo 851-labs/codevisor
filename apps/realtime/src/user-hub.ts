@@ -1,5 +1,6 @@
 import {
   CLOUD_PROTOCOL_VERSION,
+  CONNECTED_APPS_FEATURE,
   type CloudRoleStatus,
   type CredentialCommand,
   decodeAppToHub,
@@ -18,6 +19,7 @@ import { deleteHubAccount, storeCredentialCommand } from "./credential-storage.j
 import { directory } from "./directory.js"
 import type { RealtimeBindings } from "./env.js"
 import { acceptHubSocket, sessionTag } from "./hub-accept.js"
+import { appHelloTunnel, claimsGrantedDevice } from "./hub-app-hello.js"
 import { deliverToMachine, deliverToPeer, type HubDeliveryPort } from "./hub-delivery.js"
 import { recordDeparture } from "./hub-departure.js"
 import { HubTunnelEndpoints, type EndpointRegistration } from "./hub-endpoints.js"
@@ -229,10 +231,10 @@ export class UserHub extends DurableObject<RealtimeBindings> {
         return
       }
       this.#metrics.countRelay(attachment.connectionId, message.byteLength)
-      if (attachment.kind === "app") {
-        routeAppRelay(this.#relayPort(), socket, attachment, envelopes)
-      } else {
+      if (attachment.kind === "machine") {
         routeMachineRelay(this.#relayPort(), socket, attachment, envelopes)
+      } else {
+        routeAppRelay(this.#relayPort(), socket, attachment, envelopes)
       }
       return
     }
@@ -241,8 +243,8 @@ export class UserHub extends DurableObject<RealtimeBindings> {
       return
     }
     try {
-      if (attachment.kind === "app") await this.#onAppFrame(socket, attachment, message)
-      else await this.#onMachineFrame(socket, attachment, message)
+      if (attachment.kind === "machine") await this.#onMachineFrame(socket, attachment, message)
+      else await this.#onAppFrame(socket, attachment, message)
     } catch {
       this.#net.error(socket, "invalid-frame", "frame failed to decode")
     }
@@ -266,11 +268,12 @@ export class UserHub extends DurableObject<RealtimeBindings> {
     if (frame.t !== "hello") return
     if (this.#revocations.refusesSocket(attachment)) return socket.close(CLOSE_REVOKED, "revoked")
     if (this.#rejectsProtocol(socket, frame.protocol, APP_UPDATE_HINT)) return
-    const { token, resumed } = await this.#adoptSession(attachment, "app", frame)
+    if (!claimsGrantedDevice(attachment, frame)) return socket.close(CLOSE_INVALID_FRAME, "device")
+    const { token, resumed } = await this.#adoptSession(attachment, attachment.kind, frame)
     if (this.#accountDeleted) return
 
     adoptAppIdentity(attachment, frame)
-    const tunnel = hubTunnel.appHello(this.ctx.storage.sql, this.#net, this.env, frame.device)
+    const tunnel = appHelloTunnel(this.ctx.storage.sql, this.#net, this.env, attachment, frame)
     supersedeStale(
       this.#net,
       this.#net.byConnectionId(attachment.connectionId),
@@ -345,14 +348,13 @@ export class UserHub extends DurableObject<RealtimeBindings> {
     frame: MachineHelloFrame
   ): MachineTunnelScope {
     attachment.peerAware = frame.features?.includes(MACHINE_PEERS_FEATURE) === true
+    const connectedApps = frame.features?.includes(CONNECTED_APPS_FEATURE) === true
     const scope = hubTunnel.machineScope(this.env, frame.device)
     const sql = this.ctx.storage.sql
-    attachment.machineGeneration = registerMachine(
-      sql,
-      deviceId,
-      scope.device,
-      attachment.peerAware
-    )
+    attachment.machineGeneration = registerMachine(sql, deviceId, scope.device, {
+      peerAware: attachment.peerAware,
+      connectedApps
+    })
     attachment.tunnel = scope.tunnelMachine
     attachment.publicKey = frame.device.publicKey
     return scope
@@ -379,7 +381,7 @@ export class UserHub extends DurableObject<RealtimeBindings> {
 
   async #adoptSession(
     attachment: SocketAttachment,
-    kind: "app" | "machine",
+    kind: SocketAttachment["kind"],
     frame: { device: { deviceId: string; publicKey: string }; resume?: string | undefined }
   ): Promise<{ token: string; resumed: boolean }> {
     const adopted = await this.#resume.adoptOrRegister(
@@ -415,6 +417,8 @@ export class UserHub extends DurableObject<RealtimeBindings> {
       isKnownMachine: (machineId) => machineRow(this.ctx.storage.sql, machineId) !== undefined,
       acceptsMachinePeers: (machineId) =>
         machineRow(this.ctx.storage.sql, machineId)?.peer_aware === 1,
+      acceptsConnectedApps: (machineId) =>
+        machineRow(this.ctx.storage.sql, machineId)?.connected_apps === 1,
       deliverToMachine: (machineId, message) =>
         deliverToMachine(this.#deliveryPort(), machineId, message),
       deliverToPeer: (peerId, message) => deliverToPeer(this.#deliveryPort(), peerId, message),

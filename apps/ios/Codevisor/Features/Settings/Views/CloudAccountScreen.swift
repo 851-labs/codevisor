@@ -25,7 +25,7 @@ struct CloudAccountScreen: View {
       CloudAccountPageView(page, cloud: environment.cloud)
     }
     .onChange(of: environment.cloud.state.isSignedIn) { _, signedIn in
-      if !signedIn, openedPage == .connectedAccounts { openedPage = nil }
+      if !signedIn { openedPage = nil }
     }
   }
 }
