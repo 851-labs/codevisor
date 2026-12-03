@@ -1,18 +1,15 @@
-export interface DnsAnswer {
-  readonly at: number
-  readonly addresses: ReadonlyArray<string>
-  readonly error?: string
-}
+import type { NameserverAnswer } from "./dns-query.js"
 
 export interface DnsWatchSummary {
   readonly polls: number
-  readonly emptyPolls: number
+  readonly gapPolls: number
+  readonly unansweredQueries: number
   readonly longestGapMs: number
 }
 
 export interface DnsWatch {
   readonly host: string
-  readonly lookup: () => Promise<ReadonlyArray<string>>
+  readonly lookup: () => Promise<ReadonlyArray<NameserverAnswer>>
   readonly log: (line: string) => void
   readonly now: () => number
   readonly sleep: (ms: number) => Promise<void>
@@ -22,28 +19,26 @@ export interface DnsWatch {
 
 export const watchDns = async (watch: DnsWatch): Promise<DnsWatchSummary> => {
   let polls = 0
-  let emptyPolls = 0
+  let gapPolls = 0
+  let unansweredQueries = 0
   let gapStart: number | undefined
   let longestGapMs = 0
   let last = ""
   while (watch.running()) {
     const at = watch.now()
-    const answer = await watch.lookup().then(
-      (addresses): DnsAnswer => ({ at, addresses }),
-      (cause: unknown): DnsAnswer => ({ at, addresses: [], error: codeOf(cause) })
-    )
+    const answers = await watch.lookup().catch(() => [])
     polls += 1
-    const empty = answer.addresses.length === 0
-    if (empty) {
-      emptyPolls += 1
+    const answered = answers.filter((answer) => answer.outcome !== "unanswered")
+    unansweredQueries += answers.length - answered.length
+    const withoutRecord = answered.filter((answer) => answer.outcome !== "records")
+    if (withoutRecord.length > 0) {
+      gapPolls += 1
       gapStart ??= at
-    } else if (gapStart !== undefined) {
+    } else if (answered.length > 0 && gapStart !== undefined) {
       longestGapMs = Math.max(longestGapMs, at - gapStart)
       gapStart = undefined
     }
-    const described = empty
-      ? `NO RECORD (${answer.error ?? "empty"})`
-      : answer.addresses.toSorted().join(" ")
+    const described = describe(answers)
     if (described !== last) {
       watch.log(`${new Date(at).toISOString()} ${watch.host}: ${described}`)
       last = described
@@ -52,12 +47,25 @@ export const watchDns = async (watch: DnsWatch): Promise<DnsWatchSummary> => {
   }
   if (gapStart !== undefined) longestGapMs = Math.max(longestGapMs, watch.now() - gapStart)
   watch.log(
-    `dns watch ${watch.host}: ${polls} polls, ${emptyPolls} with no record, longest gap ${longestGapMs} ms`
+    `dns watch ${watch.host}: ${polls} polls, ${gapPolls} with a nameserver answering without the record, longest gap ${longestGapMs} ms; ${unansweredQueries} nameserver queries unanswered (not counted as gaps)`
   )
-  return { polls, emptyPolls, longestGapMs }
+  return { polls, gapPolls, unansweredQueries, longestGapMs }
 }
 
-const codeOf = (cause: unknown): string => {
-  const code: unknown = Reflect.get(Object(cause), "code")
-  return typeof code === "string" ? code : String(cause)
+const describe = (answers: ReadonlyArray<NameserverAnswer>): string => {
+  if (answers.length === 0) return "no nameserver reached"
+  const addresses = [...new Set(answers.flatMap((answer) => answer.addresses))].toSorted()
+  const lacking = answers.filter(
+    (answer) => answer.outcome === "nxdomain" || answer.outcome === "empty"
+  )
+  const unanswered = answers.filter((answer) => answer.outcome === "unanswered")
+  const parts = [
+    lacking.length > 0
+      ? `NO RECORD on ${lacking.map((answer) => `${answer.server} (${answer.outcome})`).join(", ")}`
+      : addresses.join(" "),
+    ...(unanswered.length > 0
+      ? [`unanswered: ${unanswered.map((answer) => answer.server).join(", ")}`]
+      : [])
+  ]
+  return parts.join("; ")
 }

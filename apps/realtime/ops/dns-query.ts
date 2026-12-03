@@ -121,31 +121,60 @@ export const authoritativeNameservers = async (zone: string): Promise<Nameserver
   return servers.toSorted((first, second) => first.name.localeCompare(second.name))
 }
 
-export const NOT_ON_EVERY_NAMESERVER = "NOT_ON_EVERY_NAMESERVER"
+export type NameserverOutcome = "records" | "nxdomain" | "empty" | "unanswered"
+
+export interface NameserverAnswer {
+  readonly server: string
+  readonly outcome: NameserverOutcome
+  readonly addresses: ReadonlyArray<string>
+}
+
+type Ask = (server: string, name: string, type: number) => Promise<DnsReply>
+
+export const authoritativeAnswers = async (
+  host: string,
+  zone: string,
+  ask: Ask = askNameserver
+): Promise<() => Promise<ReadonlyArray<NameserverAnswer>>> => {
+  const nameservers = await authoritativeNameservers(zone)
+  return () =>
+    Promise.all(
+      nameservers.map(async (server): Promise<NameserverAnswer> => {
+        const replies = await Promise.allSettled([
+          ask(server.address, host, RECORD_TYPE.A),
+          ask(server.address, host, RECORD_TYPE.AAAA)
+        ])
+        const answered = replies.flatMap((reply) =>
+          reply.status === "fulfilled" ? [reply.value] : []
+        )
+        const addresses = answered.flatMap((reply) => reply.addresses)
+        return { server: server.name, outcome: outcomeOf(answered, addresses), addresses }
+      })
+    )
+}
+
+const outcomeOf = (
+  answered: ReadonlyArray<DnsReply>,
+  addresses: ReadonlyArray<string>
+): NameserverOutcome => {
+  if (addresses.length > 0) return "records"
+  if (answered.length === 0) return "unanswered"
+  return answered.some((reply) => reply.rcode === NXDOMAIN) ? "nxdomain" : "empty"
+}
 
 export const authoritativeLookup = async (
   host: string,
   zone: string,
-  ask: (server: string, name: string, type: number) => Promise<DnsReply> = askNameserver
+  ask: Ask = askNameserver
 ): Promise<() => Promise<ReadonlyArray<string>>> => {
-  const nameservers = await authoritativeNameservers(zone)
+  const answers = await authoritativeAnswers(host, zone, ask)
   return async () => {
-    const replies = await Promise.all(
-      nameservers.map(async (server) => {
-        const [ipv4, ipv6] = await Promise.all([
-          ask(server.address, host, RECORD_TYPE.A),
-          ask(server.address, host, RECORD_TYPE.AAAA)
-        ])
-        return { server, rcode: ipv4.rcode, addresses: [...ipv4.addresses, ...ipv6.addresses] }
-      })
-    )
-    const missing = replies.filter((reply) => reply.addresses.length === 0)
-    if (missing.length > 0) {
-      const which = missing
-        .map((reply) => `${reply.server.name} ${reply.rcode === NXDOMAIN ? "NXDOMAIN" : "empty"}`)
-        .join(", ")
+    const found = await answers()
+    const lacking = found.filter((answer) => answer.outcome !== "records")
+    if (lacking.length > 0) {
+      const which = lacking.map((answer) => `${answer.server} ${answer.outcome}`).join(", ")
       throw Object.assign(new Error(`not on every nameserver: ${which}`), { code: which })
     }
-    return [...new Set(replies.flatMap((reply) => reply.addresses))]
+    return [...new Set(found.flatMap((answer) => answer.addresses))]
   }
 }
