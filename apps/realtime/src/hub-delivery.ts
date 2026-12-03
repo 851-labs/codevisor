@@ -46,7 +46,8 @@ export const deliverToPeer = (
 ): boolean => {
   const sockets = port.net.byConnectionId(peerId).filter((socket) => {
     const attachment = port.net.attachment(socket)
-    return attachment?.helloDone === true && (attachment.kind === "app" || attachment.peerAware)
+    if (attachment?.helloDone !== true) return false
+    return attachment.kind === "app" || attachment.kind === "connected-app" || attachment.peerAware
   })
   for (const socket of sockets) {
     if (port.net.send(socket, message)) return true
