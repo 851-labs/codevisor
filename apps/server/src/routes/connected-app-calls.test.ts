@@ -50,7 +50,7 @@ const startMachine = async () => {
 }
 
 describe("calls from a connected app", () => {
-  it("run as the connected app, whatever origin it claims", async () => {
+  it("run as the connected app, an MCP client outside Codevisor, whatever origin it claims", async () => {
     const machine = await startMachine()
 
     expect(await machine.send("codevisor.agents.list")).toEqual({
@@ -59,7 +59,11 @@ describe("calls from a connected app", () => {
     })
     expect(machine.calls).toEqual([
       {
-        origin: { machineId: connectedApp.deviceId, machineName: "Claude" },
+        origin: {
+          machineId: connectedApp.deviceId,
+          machineName: "Claude",
+          sessionId: "external:connected-app:grant-1"
+        },
         path: "codevisor.agents.list",
         ticketed: false
       }
