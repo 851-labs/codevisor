@@ -17,10 +17,6 @@ public extension CodevisorServerClienting {
     throw CodevisorServerClientError.invalidResponse
   }
 
-  func botMascotOptions() async throws -> ServerBotMascotOptions {
-    throw CodevisorServerClientError.invalidResponse
-  }
-
   func addBotProject(botId: String, projectId: String) async throws -> ServerBot {
     throw CodevisorServerClientError.invalidResponse
   }

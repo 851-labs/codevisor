@@ -5,7 +5,7 @@ struct BotMascotItemPicker: View {
   private static let spacing: CGFloat = 16
 
   let part: ServerBotMascotPart
-  let options: ServerBotMascotOptions
+  let options: BotMascotOptions
   let columns: [GridItem]
   let swatchSide: CGFloat
   @Binding var mascot: ServerBotMascot
@@ -24,7 +24,7 @@ struct BotMascotItemPicker: View {
     }
   }
 
-  private var colorable: ServerBotMascotOptions.Choice? {
+  private var colorable: BotMascotOptions.Choice? {
     let worn = options.items(for: part).first { $0.id == mascot[keyPath: part.item] }
     guard let worn, !worn.swatches.isEmpty else { return nil }
     return worn

@@ -5,7 +5,7 @@ import SwiftUI
 struct BotMascotEditorScreen: View {
   private static let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
 
-  let options: ServerBotMascotOptions
+  let options: BotMascotOptions
   let onSave: (ServerBotMascot) -> Void
 
   @Environment(\.dismiss) private var dismiss
@@ -16,7 +16,7 @@ struct BotMascotEditorScreen: View {
 
   init(
     mascot: ServerBotMascot,
-    options: ServerBotMascotOptions,
+    options: BotMascotOptions,
     onSave: @escaping (ServerBotMascot) -> Void
   ) {
     self.options = options

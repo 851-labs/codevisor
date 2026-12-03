@@ -3,14 +3,14 @@ import SwiftUI
 
 public struct BotMascotCategoryControls: View {
   let category: BotMascotCategory
-  let options: ServerBotMascotOptions
+  let options: BotMascotOptions
   let columns: [GridItem]
   let swatchSide: CGFloat
   @Binding var mascot: ServerBotMascot
 
   public init(
     category: BotMascotCategory,
-    options: ServerBotMascotOptions,
+    options: BotMascotOptions,
     columns: [GridItem],
     swatchSide: CGFloat,
     mascot: Binding<ServerBotMascot>

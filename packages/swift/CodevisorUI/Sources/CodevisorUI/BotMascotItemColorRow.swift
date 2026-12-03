@@ -6,7 +6,7 @@ struct BotMascotItemColorRow: View {
   private static let autoBadge = "wand.and.sparkles"
   private static let autoFallback = "#9198A6"
 
-  let item: ServerBotMascotOptions.Choice
+  let item: BotMascotOptions.Choice
   let accent: String?
   let side: CGFloat
   @Binding var selection: String

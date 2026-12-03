@@ -68,7 +68,6 @@ struct BotEditorSheet: View {
       }
     }
     .task(id: editor.modelCatalogKey) { await editor.loadModels() }
-    .task(id: editor.serverId) { await editor.loadMascotOptions() }
     .sheet(isPresented: isShowingProjectSetup) {
       if let setup = editor.projectSetup.setup {
         ProjectSetupSheet(setup: setup)
@@ -122,11 +121,8 @@ struct BotEditorSheet: View {
     return editor.trimmedName.isEmpty ? "New Bot" : editor.trimmedName
   }
 
-  @ViewBuilder
   private var mascotEditor: some View {
-    if let mascot = editor.mascot, let options = editor.mascotOptions {
-      BotMascotEditorSheet(mascot: mascot, options: options) { editor.mascot = $0 }
-    }
+    BotMascotEditorSheet(mascot: editor.mascot, options: editor.mascotOptions) { editor.mascot = $0 }
   }
 
   private var subtitle: String {

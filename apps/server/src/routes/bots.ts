@@ -19,7 +19,6 @@ import {
 import { createBot } from "./bot-create.js"
 import { forkBot } from "./bot-fork.js"
 import { syncBotInstructions } from "./bot-instructions.js"
-import { assertBotMascot } from "./bot-mascots.js"
 import { routeBotProjects } from "./bot-projects.js"
 import { removeBot, retireBotRuntime } from "./bot-remove.js"
 import { botRosterChanged } from "./bot-roster.js"
@@ -46,7 +45,6 @@ const updateBot = async (
   const current = await getBotOrFail(services, id)
   const name = payload.name?.trim()
   if (name !== undefined && name.length === 0) throw new HttpFailure(422, "A bot needs a name")
-  if (payload.mascot !== undefined) assertBotMascot(payload.mascot)
   await applyConfigSelections(services, config, fanout, current, payload.configSelections ?? {})
   const bot = await run(
     services.db.updateBot(current.id, {

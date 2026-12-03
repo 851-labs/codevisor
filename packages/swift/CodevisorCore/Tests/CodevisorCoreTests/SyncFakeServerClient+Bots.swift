@@ -37,11 +37,6 @@ extension SyncFakeServerClient {
     }
   }
 
-  func botMascotOptions() async throws -> ServerBotMascotOptions {
-    guard let botMascotOptionsResult else { throw CodevisorServerClientError.invalidResponse }
-    return botMascotOptionsResult
-  }
-
   func addBotProject(botId: String, projectId: String) async throws -> ServerBot {
     try changeBot(botId) { bot in
       bot.projects.append(

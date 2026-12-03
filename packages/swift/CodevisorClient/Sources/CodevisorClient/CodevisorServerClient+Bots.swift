@@ -17,10 +17,6 @@ extension CodevisorServerClient {
     try await send("/v1/bots/\(pathComponent(id))/fork", method: "POST", body: request)
   }
 
-  public func botMascotOptions() async throws -> ServerBotMascotOptions {
-    try await get("/v1/bot-mascots")
-  }
-
   public func addBotProject(botId: String, projectId: String) async throws -> ServerBot {
     try await send(
       "/v1/bots/\(pathComponent(botId))/projects",

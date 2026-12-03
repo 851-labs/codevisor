@@ -10,12 +10,9 @@ import Testing
 @Suite("BotEditorModel")
 struct BotEditorModelTests {
   private static let crowned = ServerBotMascot(color: "sky", hat: "crown", eyewear: "none")
-  private static let options = ServerBotMascotOptions(
-    colors: [.init(id: "sky", title: "Sky", gradient: ["#D3EEFF", "#7DC2F5"])],
-    hats: [.init(id: "none", title: "None"), .init(id: "crown", title: "Crown")],
-    eyewear: [.init(id: "none", title: "None")],
-    nextBotMascot: ServerBotMascot(color: "lilac", hat: "none", eyewear: "none")
-  )
+  private static let newer = ServerBotMascot(
+    color: "ultraviolet", hat: "jetpack", hatColor: "red", eyewear: "goggles", eyewearColor: "holographic")
+  private static let newerFallback = ServerBotMascot(color: "sunny", hat: "none", eyewear: "goggles")
 
   @Test("Editing a bot starts from its name and mascot and only needs a name to save")
   func editingNeedsOnlyAName() throws {
@@ -63,42 +60,34 @@ struct BotEditorModelTests {
     }
   }
 
-  @Test("A new bot starts from the machine's next mascot, and an edited bot saves the one picked")
-  func mascotComesFromTheMachine() async throws {
-    let fake = SyncFakeServerClient(projects: [], sessions: [])
-    fake.botMascotOptionsResult = Self.options
-    let creator = BotEditorModel(target: .create, environment: makeEnvironment(fake))
-    let (editor, editedFake) = try await editedBot(projectIds: [], mascot: Self.crowned)
-    editedFake.botMascotOptionsResult = Self.options
+  @Test("A new bot starts from the next color for its machine's bots, with no machine connected")
+  func newBotStartsFromTheNextColor() async throws {
+    let disconnected = BotEditorModel(
+      target: .create, environment: makeEnvironment(SyncFakeServerClient(projects: [], sessions: [])))
+    let second = BotEditorModel(target: .create, environment: await connected(to: [.fixture()]).0)
 
-    await creator.loadMascotOptions()
-    await editor.loadMascotOptions()
-    #expect(creator.mascot == Self.options.nextBotMascot)
-    #expect(editor.mascot == Self.crowned)
-    #expect(editor.mascotOptions == Self.options)
-
-    editor.mascot?.hat = "none"
-    #expect(await editor.save())
-    #expect(try await editedFake.listBots().first?.mascot?.hat == "none")
+    #expect(disconnected.mascot == ServerBotMascot(color: "sunny", hat: "none", eyewear: "none"))
+    #expect(second.mascot == ServerBotMascot(color: "mint", hat: "none", eyewear: "none"))
   }
 
-  @Test("Mascot options keep loading until the machine answers, so Edit Mascot appears after a hiccup")
-  func mascotOptionsRetryUntilTheMachineAnswers() async {
-    let fake = SyncFakeServerClient(projects: [], sessions: [])
-    let clock = TestClock()
-    let editor = BotEditorModel(
-      target: .create, environment: makeEnvironment(fake), retryPolicy: RetryPolicy(clock: clock, jitter: 0))
+  @Test("An edited bot saves the mascot picked")
+  func editedBotSavesThePickedMascot() async throws {
+    let (editor, fake) = try await editedBot(projectIds: [], mascot: Self.crowned)
+    #expect(editor.mascot == Self.crowned)
 
-    let load = Task { await editor.loadMascotOptions() }
-    await clock.waitForSleep(.seconds(1))
-    #expect(editor.mascotOptions == nil)
+    editor.mascot.hat = "none"
+    #expect(await editor.save())
+    #expect(try await fake.listBots().first?.mascot?.hat == "none")
+  }
 
-    fake.botMascotOptionsResult = Self.options
-    clock.advance(by: .seconds(1))
-    await load.value
+  @Test("A look with parts this app doesn't know opens and saves as the fallback this app draws")
+  func unknownPartsOpenAsTheFallback() async throws {
+    let (editor, fake) = try await editedBot(projectIds: [], mascot: Self.newer)
+    #expect(editor.mascot == Self.newerFallback)
 
-    #expect(editor.mascotOptions == Self.options)
-    #expect(editor.mascot == Self.options.nextBotMascot)
+    editor.name = "Renamed"
+    #expect(await editor.save())
+    #expect(try await fake.listBots().first?.mascot == Self.newerFallback)
   }
 
   private func makeEnvironment(_ fake: SyncFakeServerClient) -> AppEnvironment {
@@ -115,13 +104,18 @@ struct BotEditorModelTests {
     projectIds: [UUID],
     mascot: ServerBotMascot? = nil
   ) async throws -> (BotEditorModel, SyncFakeServerClient) {
+    let (environment, fake) = await connected(to: [.fixture(projectIds: projectIds, mascot: mascot)])
+    let bot = try #require(environment.bots.bots.first)
+    return (BotEditorModel(target: .edit(bot), environment: environment), fake)
+  }
+
+  private func connected(to bots: [ServerBot]) async -> (AppEnvironment, SyncFakeServerClient) {
     let fake = SyncFakeServerClient(projects: [], sessions: [])
-    fake.setBots([.fixture(projectIds: projectIds, mascot: mascot)])
+    fake.setBots(bots)
     let environment = makeEnvironment(fake)
     await environment.machines.refreshStatus(for: CodevisorMachine.local.id)
     await environment.bots.refresh(serverId: CodevisorMachine.local.id)
-    let bot = try #require(environment.bots.bots.first)
-    return (BotEditorModel(target: .edit(bot), environment: environment), fake)
+    return (environment, fake)
   }
 
   @Test("Editing a bot adds and removes projects on its machine right away")

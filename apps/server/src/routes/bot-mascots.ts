@@ -1,21 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 
-import type {
-  BotMascot,
-  BotMascotChoice,
-  BotMascotColorChoice,
-  BotMascotOptions,
-  BotMascotSwatch
-} from "@codevisor/api"
+import type { BotMascot, BotMascotOptions } from "@codevisor/api"
 import {
   botMascotColorRotation,
   botMascotColors,
   botMascotEyewear,
   botMascotHats,
-  botMascotSwatches,
   defaultBotMascotConfig,
   type BotMascotConfig,
-  type ColorOption,
   type ItemOption,
   type SwatchChoice
 } from "@codevisor/bot-mascot"
@@ -28,6 +20,7 @@ import {
   renderMascotStill,
   type MascotArt
 } from "./bot-mascot-art.js"
+import { botMascotChoices, noItem } from "./bot-mascot-choices.js"
 import { mascotRiveFile, mascotRiveValues, type RiveFile } from "./bot-mascot-rive.js"
 
 type ArtRenderer = (config: BotMascotConfig, query: URLSearchParams) => Promise<MascotArt>
@@ -37,7 +30,6 @@ interface WornItem<Id extends string> {
   readonly color: SwatchChoice
 }
 
-const none: BotMascotChoice = { id: "none", title: "None" }
 const autoColor = "auto"
 
 export const routeBotMascots = async (
@@ -56,94 +48,45 @@ export const routeBotMascots = async (
     return true
   }
   if (url.pathname === "/v1/bot-mascots/rive-values") {
-    writeJson(response, 200, mascotRiveValues(requiredConfig(url.searchParams)))
+    writeJson(response, 200, mascotRiveValues(drawableConfig(mascotFromQuery(url.searchParams))))
     return true
   }
   const render = artRenderers[url.pathname]
   if (render === undefined) return false
 
-  writeArt(response, await render(requiredConfig(url.searchParams), url.searchParams))
+  writeArt(
+    response,
+    await render(drawableConfig(mascotFromQuery(url.searchParams)), url.searchParams)
+  )
   return true
-}
-
-const requiredConfig = (query: URLSearchParams): BotMascotConfig => {
-  const mascot = withKnownColor(mascotFromQuery(query))
-  const config = mascotConfig(mascot)
-  if (config === undefined) throw unknownMascot(400, mascot)
-  return config
-}
-
-export const assertBotMascot = (mascot: BotMascot): void => {
-  if (mascotConfig(mascot) === undefined) throw unknownMascot(422, mascot)
 }
 
 export const newBotMascot = async (
   services: CodevisorServerServices,
   requested: BotMascot | undefined
-): Promise<BotMascot> => {
-  if (requested === undefined) return nextBotMascot(services)
-
-  assertBotMascot(requested)
-  return requested
-}
+): Promise<BotMascot> => requested ?? nextBotMascot(services)
 
 const nextBotMascot = async (services: CodevisorServerServices): Promise<BotMascot> => {
   const botCount = (await run(services.db.listBots)).length
   return {
     color: botMascotColorRotation[botCount % botMascotColorRotation.length]!,
-    hat: none.id,
+    hat: noItem.id,
     hatColor: autoColor,
-    eyewear: none.id,
+    eyewear: noItem.id,
     eyewearColor: autoColor
   }
 }
 
-const mascotOptions = async (services: CodevisorServerServices): Promise<BotMascotOptions> => ({
-  colors: botMascotColors.map(colorChoice),
-  hats: [none, ...botMascotHats.map(itemChoice)],
-  eyewear: [none, ...botMascotEyewear.map(itemChoice)],
-  nextBotMascot: await nextBotMascot(services)
-})
-
-const colorChoice = (color: ColorOption): BotMascotColorChoice => ({
-  id: color.id,
-  title: color.title,
-  gradient: color.gradient.map(([, hex]) => hex),
-  accent: color.accent
-})
-
-const itemChoice = (item: ItemOption<string>): BotMascotChoice => {
-  if (item.swatches.length === 0) return { id: item.id, title: item.title }
-
-  return {
-    id: item.id,
-    title: item.title,
-    swatches: item.swatches.map(swatchChoice),
-    hasAuto: item.hasAuto
-  }
+const mascotOptions = async (services: CodevisorServerServices): Promise<BotMascotOptions> => {
+  const { colors, hats, eyewear } = botMascotChoices()
+  return { colors, hats, eyewear, nextBotMascot: await nextBotMascot(services) }
 }
 
-const swatchChoice = (id: string): BotMascotSwatch => ({
-  id,
-  title: id.charAt(0).toUpperCase() + id.slice(1),
-  hex: botMascotSwatches.find((swatch) => swatch.id === id)!.hex
-})
-
-const withKnownColor = (mascot: BotMascot): BotMascot => {
-  if (isKnownColor(mascot.color)) return mascot
-  return { ...mascot, color: defaultBotMascotConfig.color }
-}
-
-const isKnownColor = (color: string): boolean =>
-  botMascotColors.some((option) => option.id === color)
-
-const mascotConfig = (mascot: BotMascot): BotMascotConfig | undefined => {
-  const color = botMascotColors.find((option) => option.id === mascot.color)?.id
+const drawableConfig = (mascot: BotMascot): BotMascotConfig => {
   const hat = wornItem(botMascotHats, mascot.hat, mascot.hatColor)
   const eyewear = wornItem(botMascotEyewear, mascot.eyewear, mascot.eyewearColor)
-  if (color === undefined || hat === undefined || eyewear === undefined) return undefined
   return {
-    color,
+    color: knownColor(mascot.color),
     hat: hat.id,
     hatColor: hat.color,
     eyewear: eyewear.id,
@@ -151,34 +94,29 @@ const mascotConfig = (mascot: BotMascot): BotMascotConfig | undefined => {
   }
 }
 
+const knownColor = (color: string): NonNullable<BotMascotConfig["color"]> =>
+  botMascotColors.find((option) => option.id === color)?.id ?? defaultBotMascotConfig.color
+
 const wornItem = <Id extends string>(
   items: ReadonlyArray<ItemOption<Id>>,
   id: string,
   color: string = autoColor
-): WornItem<Id> | undefined => {
-  if (id === none.id) return color === autoColor ? { id: "none", color } : undefined
-
+): WornItem<Id> => {
   const item = items.find((option) => option.id === id)
-  const swatch = item && itemSwatch(item, color)
-  if (item === undefined || swatch === undefined) return undefined
-  return { id: item.id, color: swatch }
+  if (item === undefined) return { id: "none", color: autoColor }
+  return { id: item.id, color: itemSwatch(item, color) }
 }
 
-const itemSwatch = (item: ItemOption<string>, color: string): SwatchChoice | undefined => {
-  if (color === autoColor) return autoColor
-  return item.swatches.find((swatch) => swatch === color)
-}
+const itemSwatch = (item: ItemOption<string>, color: string): SwatchChoice =>
+  item.swatches.find((swatch) => swatch === color) ?? autoColor
 
 const mascotFromQuery = (query: URLSearchParams): BotMascot => ({
   color: query.get("color") ?? "",
-  hat: query.get("hat") ?? none.id,
+  hat: query.get("hat") ?? noItem.id,
   hatColor: query.get("hatColor") ?? autoColor,
-  eyewear: query.get("eyewear") ?? none.id,
+  eyewear: query.get("eyewear") ?? noItem.id,
   eyewearColor: query.get("eyewearColor") ?? autoColor
 })
-
-const unknownMascot = (status: number, mascot: BotMascot): HttpFailure =>
-  new HttpFailure(status, `Unknown bot mascot: ${JSON.stringify(mascot)}`)
 
 const artRenderers: Readonly<Record<string, ArtRenderer>> = {
   "/v1/bot-mascots/image": (config, query) =>

@@ -1,4 +1,5 @@
 import CodevisorClient
+import CodevisorCore
 import Foundation
 @preconcurrency import RiveRuntime
 
@@ -19,7 +20,7 @@ struct BotMascotRiveValues: Sendable, Equatable {
   let entries: [String: Value]
 
   init(_ mascot: ServerBotMascot, colors: BotMascotColorTable) {
-    let look = colors.drawable(mascot)
+    let look = BotMascotOptions.bundled.drawable(mascot)
     var entries = Self.choices(of: look)
     for slot in Self.slots(of: look) {
       let values = colors.colors(of: slot.item, in: slot.category, choice: slot.choice, body: look.color)

@@ -2,7 +2,7 @@ import CodevisorCore
 import SwiftUI
 
 struct BotMascotColorRow: View {
-  let colors: [ServerBotMascotOptions.ColorChoice]
+  let colors: [BotMascotOptions.ColorChoice]
   let side: CGFloat
   @Binding var selection: String
 

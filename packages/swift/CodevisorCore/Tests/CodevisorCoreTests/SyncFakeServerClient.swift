@@ -27,7 +27,6 @@ final class SyncFakeServerClient: CodevisorServerClienting, @unchecked Sendable 
   var cloneAccessHandler: (@Sendable (String) -> ServerProjectCloneAccess)?
   var botProjectError: (any Error)?
   var listedProjects: [ServerProject]?
-  var botMascotOptionsResult: ServerBotMascotOptions?
   var composerSkillsHandler: (@Sendable (UUID?, UUID?) async throws -> [ServerComposerSkill])?
   var uploadFileHandler: (@Sendable (String, String, Data) async throws -> ServerFileMetadata)?
   var workspaceSnapshotHandler: (@Sendable () async throws -> FakeWorkspaceSnapshot)?

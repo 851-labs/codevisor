@@ -1,3 +1,4 @@
+import CodevisorCore
 import CoreGraphics
 import Foundation
 import Metal
@@ -12,7 +13,7 @@ enum BotMascotStillRenderer {
 
   static func render(_ still: BotMascotStill) async throws -> CGImage {
     let artwork = BotMascotArtwork.shared
-    let look = try await artwork.colorTable().drawable(still.mascot)
+    let look = BotMascotOptions.bundled.drawable(still.mascot)
     let rig = try await BotMascotRig.make(
       file: try await artwork.riveFile(), values: try await artwork.values(for: look))
     rig.show(still.pose)
