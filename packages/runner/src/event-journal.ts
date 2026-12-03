@@ -27,6 +27,11 @@ export interface EventJournal {
     event: JournaledEvent["event"],
     answers?: string
   ) => Promise<void>
+  readonly accept: (
+    route: string,
+    event: JournaledEvent["event"],
+    answers?: string
+  ) => Promise<void>
   readonly appended: () => number
   readonly durable: () => number
   readonly confirmed: () => number
@@ -189,18 +194,27 @@ export const openEventJournal = (directory: string, options: JournalOptions = {}
     confirmedWrite.unref()
   }
 
+  const enqueue = async (
+    route: string,
+    event: JournaledEvent["event"],
+    answers: string | undefined
+  ): Promise<{ readonly saved: Promise<void> }> => {
+    const probe = encodeMessage({ seq: appended + 1, route, event, answers })
+    await afterSpaceFor(probe.length + RECORD_HEAD_BYTES)
+    if (closed) throw new Error("The runner's event journal is closed")
+    appended += 1
+    const record = { seq: appended, route, event, ...(answers === undefined ? {} : { answers }) }
+    const saved = Promise.withResolvers<void>()
+    pending.push({ record, frame: recordFrame(encodeMessage(record)), saved })
+    queueMicrotask(flush)
+    return { saved: saved.promise }
+  }
+
   return {
     id,
-    append: async (route, event, answers) => {
-      const probe = encodeMessage({ seq: appended + 1, route, event, answers })
-      await afterSpaceFor(probe.length + RECORD_HEAD_BYTES)
-      if (closed) throw new Error("The runner's event journal is closed")
-      appended += 1
-      const record = { seq: appended, route, event, ...(answers === undefined ? {} : { answers }) }
-      const saved = Promise.withResolvers<void>()
-      pending.push({ record, frame: recordFrame(encodeMessage(record)), saved })
-      queueMicrotask(flush)
-      return saved.promise
+    append: async (route, event, answers) => (await enqueue(route, event, answers)).saved,
+    accept: async (route, event, answers) => {
+      await enqueue(route, event, answers)
     },
     appended: () => appended,
     durable: () => durable,

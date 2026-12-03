@@ -24,9 +24,12 @@ export const compactOnceForIncrementalVacuum = (
   reportCompaction(config, 0)
   try {
     sqlite.pragma("auto_vacuum = INCREMENTAL")
+    sqlite.pragma("temp_store = FILE")
     sqlite.exec(compactSql)
   } catch (cause) {
     console.error(`Could not compact the database: ${String(cause)}`)
+  } finally {
+    sqlite.pragma("temp_store = MEMORY")
   }
   reportCompaction(config, 1)
 }

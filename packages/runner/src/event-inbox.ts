@@ -1,3 +1,5 @@
+import { setImmediate as nextTurn } from "node:timers/promises"
+
 import type { PromptResult, RuntimeEvent } from "@codevisor/agent-runtime"
 
 import type { JournaledEvent } from "./journal-records.js"
@@ -50,6 +52,7 @@ export const makeEventInbox = (log: (line: string) => void): EventInbox => {
   }
 
   const applyOnce = async (journal: string, record: JournaledEvent): Promise<void> => {
+    await nextTurn()
     const destinations = await installed.promise
     const applied = await appliedFor(journal, destinations.receipts)
     if (record.seq <= (applied.get(record.route) ?? 0)) return

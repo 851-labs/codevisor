@@ -33,7 +33,7 @@ export const makeEventDelivery = (journal: EventJournal): EventDelivery => {
       confirmed: journal.confirmed(),
       backlog: journal.appended()
     }),
-    sinkFor: (route) => (event) => journal.append(route, event, answers.keyFor(event)),
+    sinkFor: (route) => (event) => journal.accept(route, event, answers.keyFor(event)),
     answering: answers.expect,
     attach: (send) => {
       let sent = journal.confirmed()

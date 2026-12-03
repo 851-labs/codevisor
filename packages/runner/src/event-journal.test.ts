@@ -181,4 +181,29 @@ describe("the runner's event journal", () => {
     await append
     expect(journal.durable()).toBe(1)
   })
+
+  it("takes events in order without waiting for the disk, and syncs them together", async () => {
+    const syncs: Array<(error: Error | null) => void> = []
+    let synced = 0
+    const journal = open(directory(), {
+      sync: (_fd, done) => {
+        synced += 1
+        syncs.push(done)
+      }
+    })
+
+    for (const text of ["a", "b", "c", "d"]) await journal.accept("chat-1", event(text))
+    expect(journal.appended()).toBe(4)
+    expect(journal.read(0, 10)).toEqual([])
+
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      const done = syncs.shift()
+      if (done === undefined) break
+      done(null)
+    }
+    expect(texts(journal.read(0, 10))).toEqual(["a", "b", "c", "d"])
+    expect(journal.durable()).toBe(4)
+    expect(synced).toBeLessThanOrEqual(2)
+  })
 })
