@@ -149,10 +149,6 @@ struct SessionTranscriptView: View {
         IOSNavigationDiagnostics.record(
           "transcript.isLoadingInitialHistory", "value=\(loading) session=\(diagnosticSessionID)")
       }
-      .onChange(of: showsWatermark) { _, shows in
-        IOSNavigationDiagnostics.record(
-          "transcript.watermark", "shows=\(shows) session=\(diagnosticSessionID)")
-      }
       .onChange(of: controller.settledConversation.count) { old, new in
         IOSNavigationDiagnostics.record(
           "transcript.settledCount", "\(old)->\(new) session=\(diagnosticSessionID)")
@@ -201,7 +197,7 @@ struct SessionTranscriptView: View {
 
   var isLoadingTranscriptContent: Bool {
     (isPreparingTranscript && projectedRows.isEmpty)
-      || (!showsWatermark && !presentationSurface.hasPresentedContent)
+      || (!isSettledEmptyChat && !presentationSurface.hasPresentedContent)
       || (controller.isAwaitingInitialHistory
         && controller.settledConversation.isEmpty
         && !controller.hasActiveItem
@@ -234,7 +230,7 @@ struct SessionTranscriptView: View {
     )
   }
 
-  var showsWatermark: Bool {
+  var isSettledEmptyChat: Bool {
     guard !controller.presentsBotConversation else { return false }
     guard !controller.hasUnsentMessages, controller.setupPhases.isEmpty else { return false }
     guard controller.sessionErrorMessage == nil, controller.sandboxPower == nil else { return false }
@@ -268,14 +264,6 @@ struct SessionTranscriptView: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
       transcriptExtentProbe
-      CodevisorSymbol.codevisorMark.image
-        .font(.system(size: 90))
-        .foregroundStyle(Color.primary.opacity(0.08))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .padding(.bottom, composerHeight + 20)
-        .allowsHitTesting(false)
-        .opacity(showsWatermark ? 1 : 0)
-        .animation(Motion.quick(reduceMotion: reduceMotion), value: showsWatermark)
       transcript
 
       if showsInitialLoadingSpinner, isLoadingTranscriptContent {

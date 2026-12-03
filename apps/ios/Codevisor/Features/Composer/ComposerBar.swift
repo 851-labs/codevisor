@@ -107,7 +107,7 @@ struct ComposerBar: View {
   }
 
   private var collapsedEditorHeight: CGFloat {
-    min(max(measuredTextHeight, Self.minEditorHeight), Self.collapsedMaxEditorHeight)
+    min(max(measuredTextHeight, Self.minEditorHeight), Self.collapsedMaxEditorHeight, maxEditorHeight)
   }
 
   private var maxEditorHeight: CGFloat {
@@ -116,7 +116,7 @@ struct ComposerBar: View {
     let attachmentOverhead =
       controller.hasComposerChips ? attachmentStripHeight + Self.contentSpacing : 0
     return max(
-      Self.collapsedMaxEditorHeight,
+      Self.minEditorHeight,
       maxHeight - cardChromeHeight - pickersOverhead - noticeOverhead - attachmentOverhead
     )
   }
