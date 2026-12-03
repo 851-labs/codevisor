@@ -1,9 +1,24 @@
 import { fork, type ChildProcess } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
+import { AgentRuntimeError } from "@codevisor/agent-runtime"
+
 import type { RunnerTransport } from "./protocol.js"
+import { pinRunnerFiles } from "./runner-files.js"
+
+const runnerEntry = fileURLToPath(new URL("./main.js", import.meta.url))
+const bootedRunner = pinRunnerFiles(runnerEntry)
+
+const replacedByUpdate = (): AgentRuntimeError =>
+  new AgentRuntimeError({
+    operation: "connect",
+    message:
+      "Codevisor was updated while this server was running. Agents start again once it restarts."
+  })
 
 export const forkRunner = (log: (line: string) => void): RunnerTransport => {
+  if (!bootedRunner.unchanged()) throw replacedByUpdate()
+
   const child = fork(runnerEntry, [], {
     stdio: ["ignore", "inherit", "inherit", "ipc"],
     serialization: "json",
@@ -29,8 +44,6 @@ export const parentTransport = (): RunnerTransport => ({
     if (process.connected) process.disconnect?.()
   }
 })
-
-const runnerEntry = fileURLToPath(new URL("./main.js", import.meta.url))
 
 const childTransport = (child: ChildProcess): RunnerTransport => ({
   send: (message) => {
