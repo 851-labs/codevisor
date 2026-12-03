@@ -14,7 +14,24 @@ export const OAUTH_RESUME_PATH = "/oauth/resume"
 export const OAUTH_CONSENT_PATH = "/oauth/consent"
 export const OAUTH_AUTHORIZE_PATH = "/api/auth/oauth2/authorize"
 export const OAUTH_DECIDE_PATH = "/api/auth/oauth2/consent"
-export const OAUTH_SESSION_JWT_PATH = "/token"
+export const OAUTH_UNUSED_PATHS = [
+  "/token",
+  "/oauth2/continue",
+  "/oauth2/create-client",
+  "/oauth2/delete-client",
+  "/oauth2/delete-consent",
+  "/oauth2/end-session",
+  "/oauth2/get-client",
+  "/oauth2/get-clients",
+  "/oauth2/get-consent",
+  "/oauth2/get-consents",
+  "/oauth2/introspect",
+  "/oauth2/public-client",
+  "/oauth2/public-client-prelogin",
+  "/oauth2/update-client",
+  "/oauth2/update-consent",
+  "/oauth2/userinfo"
+]
 
 export const oauthServerPlugins = (env: Pick<CloudBindings, "PUBLIC_BASE_URL">) => [
   jwt({
