@@ -3,6 +3,7 @@ import { createLocalJWKSet, jwtVerify } from "jose"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
+import { OAUTH_UNUSED_PATHS } from "../src/oauth-server.js"
 import { BASE } from "./cloud-test-support.js"
 import type { CombinedBindings } from "./harness/worker.js"
 import worker from "./harness/worker.js"
@@ -200,10 +201,27 @@ describe("hosted MCP OAuth server", () => {
     expect(forged.status).toBe(403)
   })
 
-  it("keeps the session JWT endpoint off", async () => {
+  it.each(OAUTH_UNUSED_PATHS)("keeps %s off", async (path) => {
     const token = await signIn(openEnv)
-    const response = await send(openEnv, "/api/auth/token", { headers: token })
-    expect(response.status).toBe(404)
+    const posted = await send(openEnv, `/api/auth${path}`, {
+      method: "POST",
+      headers: { ...token, origin: BASE, "content-type": "application/json" },
+      body: "{}"
+    })
+    const fetched = await send(openEnv, `/api/auth${path}`, { headers: token })
+    expect([posted.status, fetched.status]).toEqual([404, 404])
+  })
+
+  it("still serves the endpoints MCP clients use", async () => {
+    const token = await signIn(openEnv)
+    const revoked = await send(openEnv, "/api/auth/oauth2/revoke", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "token=unknown"
+    })
+    const jwks = await send(openEnv, "/api/auth/jwks", { headers: token })
+    expect(revoked.status).not.toBe(404)
+    expect(jwks.status).toBe(200)
   })
 
   it("asks for consent with the client's name and where it returns", async () => {
