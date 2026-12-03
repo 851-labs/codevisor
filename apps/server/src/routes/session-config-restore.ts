@@ -1,4 +1,4 @@
-import { placeConfigValue, type AgentSessionMetadata } from "@codevisor/agent-runtime"
+import type { AgentSessionMetadata } from "@codevisor/agent-runtime"
 import type { SessionConfigOption } from "@codevisor/api"
 
 import { run, type CodevisorServerServices, type EventFanout } from "../server-context.js"
@@ -25,8 +25,6 @@ export const restoreSessionConfigSelections = async (
   const summary = await run(services.db.getSessionSummary(sessionId))
   const saved = summary.configSelections ?? {}
   const previouslyUnavailable = summary.unavailableConfigSelections ?? {}
-  const reconcile = (option: SessionConfigOption, value: string): string | undefined =>
-    services.agents.reconcileConfigValue(summary.harnessId, option, value)
   let configOptions = metadata.configOptions
   const migrated: Record<string, string> = {}
   const unavailable: Record<string, string> = Object.fromEntries(
@@ -41,7 +39,7 @@ export const restoreSessionConfigSelections = async (
   for (const [configId, value] of ordered) {
     const option = configOptions.find((candidate) => candidate.id === configId)
     if (option === undefined) continue
-    const restored = placeConfigValue(option, value, reconcile)
+    const restored = await run(services.agents.placeConfigValue(summary.harnessId, option, value))
     if (restored === undefined) {
       console.error(
         `[session-config] ${sessionId}: saved ${configId}=${value} is no longer offered; keeping it as unavailable`

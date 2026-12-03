@@ -1,0 +1,96 @@
+import type {
+  AgentRuntimeError,
+  AgentRuntimeService,
+  CreateSessionOptions,
+  HarnessAccountContext,
+  RuntimeEventSink
+} from "@codevisor/agent-runtime"
+import { Effect } from "effect"
+
+import type {
+  ParamsOf,
+  ResultOf,
+  RunnerMethod,
+  WireAccount,
+  WireSessionOptions
+} from "./protocol.js"
+import { promptInputFromWire } from "./wire.js"
+
+export interface MethodContext {
+  readonly runtime: AgentRuntimeService
+  readonly account: (wire: WireAccount | undefined) => HarnessAccountContext | undefined
+  readonly sink: (sink: number) => RuntimeEventSink
+  readonly sessionOptions: (
+    wire: WireSessionOptions | undefined
+  ) => CreateSessionOptions | undefined
+}
+
+type Method<M extends RunnerMethod> = (
+  context: MethodContext,
+  params: ParamsOf<M>
+) => Effect.Effect<ResultOf<M>, AgentRuntimeError>
+
+export const runnerMethods: { readonly [M in RunnerMethod]: Method<M> } = {
+  discoverHarnesses: ({ runtime }) => runtime.discoverHarnesses,
+  refreshEnvironment: ({ runtime }) => runtime.refreshEnvironment,
+  refreshHarnessVersions: ({ runtime }, { harnessIds }) =>
+    runtime.refreshHarnessVersions(harnessIds),
+  listAgentSessions: (context, { harnessId, account, options }) =>
+    context.runtime.listAgentSessions(harnessId, context.account(account), options),
+  placeConfigValue: ({ runtime }, { harnessId, option, value }) =>
+    runtime.placeConfigValue(harnessId, option, value),
+  readHarnessUsageLimits: (context, { harnessId, cwd, account }) =>
+    context.runtime.readHarnessUsageLimits(harnessId, cwd, context.account(account)),
+  createAgentSession: (context, params) =>
+    context.runtime.createAgentSession(
+      params.harnessId,
+      params.cwd,
+      context.sink(params.sink),
+      context.account(params.account),
+      params.toolGateway,
+      context.sessionOptions(params.sessionOptions)
+    ),
+  loadAgentSession: (context, params) =>
+    context.runtime.loadAgentSession(
+      params.harnessId,
+      params.agentSessionId,
+      params.cwd,
+      context.sink(params.sink),
+      context.account(params.account),
+      params.toolGateway,
+      context.sessionOptions(params.sessionOptions)
+    ),
+  inspectHarness: (context, { harnessId, cwd, account, configSelections }) =>
+    context.runtime.inspectHarness(harnessId, cwd, context.account(account), configSelections),
+  prompt: ({ runtime }, { sessionId, input }) =>
+    runtime.prompt(sessionId, promptInputFromWire(input)),
+  steer: ({ runtime }, { sessionId, input, steerId }) =>
+    runtime.steer?.(sessionId, promptInputFromWire(input), steerId) ?? Effect.succeed(false),
+  cancel: ({ runtime }, { sessionId }) => runtime.cancel(sessionId),
+  interruptStep: ({ runtime }, { sessionId }) =>
+    runtime.interruptStep?.(sessionId) ?? Effect.succeed(false),
+  withdrawSteer: ({ runtime }, { sessionId, steerId }) =>
+    runtime.withdrawSteer?.(sessionId, steerId) ?? Effect.succeed(false),
+  pauseForRestart: ({ runtime }, { sessionId }) =>
+    runtime.pauseForRestart?.(sessionId) ?? runtime.cancel(sessionId),
+  closeAgentSession: ({ runtime }, { sessionId }) => runtime.closeAgentSession(sessionId),
+  setMode: ({ runtime }, { sessionId, modeId }) => runtime.setMode(sessionId, modeId),
+  setConfigOption: ({ runtime }, { sessionId, configId, value }) =>
+    runtime.setConfigOption(sessionId, configId, value),
+  setGoal: ({ runtime }, { sessionId, update }) => runtime.setGoal(sessionId, update),
+  clearGoal: ({ runtime }, { sessionId }) => runtime.clearGoal(sessionId),
+  answerQuestion: ({ runtime }, { sessionId, questionId, answer }) =>
+    runtime.answerQuestion(sessionId, questionId, answer),
+  replyToQuestion: ({ runtime }, { sessionId, questionId, reply }) =>
+    runtime.replyToQuestion(sessionId, questionId, promptInputFromWire(reply)),
+  readSessionContext: ({ runtime }, { sessionId }) => runtime.readSessionContext(sessionId),
+  stopTask: ({ runtime }, { sessionId, taskId }) => runtime.stopTask(sessionId, taskId),
+  readTaskOutput: ({ runtime }, { sessionId, taskId, lineLimit }) =>
+    runtime.readTaskOutput(sessionId, taskId, lineLimit),
+  probeHarnessAuth: (context, { harnessId, account }) =>
+    context.runtime.probeHarnessAuth(harnessId, context.account(account)),
+  authenticateHarness: (context, { harnessId, methodId, account }) =>
+    context.runtime.authenticateHarness(harnessId, methodId, context.account(account)),
+  logoutHarness: (context, { harnessId, account }) =>
+    context.runtime.logoutHarness(harnessId, context.account(account))
+}

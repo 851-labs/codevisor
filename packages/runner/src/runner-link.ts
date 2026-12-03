@@ -1,0 +1,204 @@
+import { AgentRuntimeError, type LoadedAgentSessionInfo } from "@codevisor/agent-runtime"
+import { Option, Schema } from "effect"
+
+import { makePendingCalls } from "./pending-calls.js"
+import {
+  RUNNER_PROTOCOL,
+  RunnerMessage,
+  type ClientMessage,
+  type ParamsOf,
+  type ResultOf,
+  type RunnerFault,
+  type RunnerMethod,
+  type RunnerTransport
+} from "./protocol.js"
+import { answerCallback, type CallbackOptions } from "./runner-link-callbacks.js"
+import { makeRunnerRefs, type Held, type Holder, type RunnerRefs } from "./runner-refs.js"
+
+export interface RunnerLinkOptions extends CallbackOptions {
+  readonly onFault: (fault: RunnerFault) => void
+}
+
+export interface RunnerLink {
+  readonly request: <M extends RunnerMethod>(
+    method: M,
+    params: (holder: Holder) => ParamsOf<M>,
+    signal?: AbortSignal
+  ) => Promise<ResultOf<M>>
+  readonly loaded: () => ReadonlyArray<LoadedAgentSessionInfo>
+  readonly isOpen: () => boolean
+  readonly closed: Promise<void>
+  readonly close: () => void
+}
+
+export const openRunnerLink = (
+  transport: RunnerTransport,
+  options: RunnerLinkOptions
+): RunnerLink => {
+  const state = makeLinkState(transport)
+
+  transport.onMessage((raw) => {
+    const message = decodeRunnerMessage(raw)
+    if (Option.isSome(message)) receive(message.value, state, options)
+  })
+  const closed = new Promise<void>((resolve) => {
+    transport.onClose(() => {
+      state.shutDown()
+      resolve()
+    })
+  })
+
+  return {
+    request: async (method, params, signal) => {
+      await state.ready.promise
+      return requestOn(state, method, params, signal)
+    },
+    loaded: () => state.loaded,
+    isOpen: () => state.open,
+    closed,
+    close: transport.close
+  }
+}
+
+interface PendingRequest {
+  readonly method: RunnerMethod
+  readonly held: Held
+}
+
+interface LinkState {
+  readonly send: (message: ClientMessage) => void
+  readonly refs: RunnerRefs
+  readonly requests: ReturnType<typeof makePendingCalls<PendingRequest>>
+  readonly ready: PromiseWithResolvers<void>
+  loaded: ReadonlyArray<LoadedAgentSessionInfo>
+  open: boolean
+  readonly shutDown: () => void
+  readonly close: () => void
+}
+
+const makeLinkState = (transport: RunnerTransport): LinkState => {
+  const state: LinkState = {
+    send: (message) => {
+      if (state.open) transport.send(message)
+    },
+    refs: makeRunnerRefs(),
+    requests: makePendingCalls<PendingRequest>(),
+    ready: Promise.withResolvers<void>(),
+    loaded: [],
+    open: true,
+    shutDown: () => {
+      state.open = false
+      state.loaded = []
+      state.ready.reject(runnerStopped("connect"))
+      state.requests.rejectAll(() => runnerStopped("request"))
+    },
+    close: transport.close
+  }
+  state.ready.promise.catch(() => undefined)
+  return state
+}
+
+const requestOn = async <M extends RunnerMethod>(
+  state: LinkState,
+  method: M,
+  params: (holder: Holder) => ParamsOf<M>,
+  signal: AbortSignal | undefined
+): Promise<ResultOf<M>> => {
+  if (!state.open) throw runnerStopped(method)
+
+  const { holder, held } = state.refs.hold()
+  const built = params(holder)
+  const { id, settled } = state.requests.start({ method, held: held() })
+  signal?.addEventListener("abort", () => state.send({ type: "abort", id }), { once: true })
+  state.send({ type: "request", id, method, params: built })
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return (await settled) as ResultOf<M>
+}
+
+const decodeRunnerMessage = Schema.decodeUnknownOption(RunnerMessage)
+
+const receive = (message: RunnerMessage, state: LinkState, options: RunnerLinkOptions): void => {
+  switch (message.type) {
+    case "ready":
+      acceptRunner(state, message.protocol, options)
+      return
+    case "response":
+      settleResponse(state, message)
+      return
+    case "event":
+      deliverEvent(state, message)
+      return
+    case "call":
+      void answerCallback(state.refs, options, message).then((reply) => state.send(reply))
+      return
+    case "step":
+      state.refs.steps(message.ref)?.enter(message.step)
+      return
+    case "loaded":
+      state.loaded = message.sessions
+      state.refs.keepLoaded(message.sessions)
+      return
+    case "fault":
+      options.onFault(message)
+  }
+}
+
+const acceptRunner = (state: LinkState, protocol: number, options: RunnerLinkOptions): void => {
+  if (protocol === RUNNER_PROTOCOL) {
+    state.ready.resolve()
+    return
+  }
+
+  options.onFault({
+    origin: "handshake",
+    message: `The runner speaks protocol ${String(protocol)}, but this server speaks ${String(RUNNER_PROTOCOL)}`
+  })
+  state.close()
+}
+
+const settleResponse = (
+  state: LinkState,
+  { id, result, error }: Extract<RunnerMessage, { type: "response" }>
+): void => {
+  const pending = state.requests.context(id)
+  if (pending === undefined) return
+
+  const sessionId = error === undefined ? startedSessionId(pending.method, result) : undefined
+  if (sessionId === undefined) state.refs.release(pending.held)
+  else state.refs.adopt(sessionId, pending.held)
+  if (error === undefined) state.requests.resolve(id, result)
+  else state.requests.reject(id, new AgentRuntimeError(error))
+}
+
+const startedSessionId = (method: RunnerMethod, result: unknown): string | undefined => {
+  if (method === "createAgentSession" && typeof result === "string") return result
+  if (method !== "loadAgentSession") return undefined
+
+  return Option.getOrUndefined(decodeLoadedSessionId(result))?.sessionId
+}
+
+const decodeLoadedSessionId = Schema.decodeUnknownOption(
+  Schema.Struct({ sessionId: Schema.String })
+)
+
+const deliverEvent = (
+  state: LinkState,
+  message: Extract<RunnerMessage, { type: "event" }>
+): void => {
+  const acknowledge = () => state.send({ type: "ack", seq: message.seq })
+  const sink = state.refs.sink(message.sink)
+  if (sink === undefined) {
+    acknowledge()
+    return
+  }
+
+  void Promise.resolve()
+    .then(() => sink(message.event))
+    .then(acknowledge, acknowledge)
+}
+
+const runnerStopped = (operation: string): AgentRuntimeError =>
+  new AgentRuntimeError({
+    operation,
+    message: "The runner stopped before it answered"
+  })

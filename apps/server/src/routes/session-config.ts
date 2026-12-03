@@ -1,4 +1,3 @@
-import { placeConfigValue } from "@codevisor/agent-runtime"
 import type { SessionConfigOption, SetConfigRequest } from "@codevisor/api"
 
 import type { CodevisorServerServices, EventFanout } from "../server-context.js"
@@ -44,12 +43,7 @@ const applySessionConfigPickOwned = async (
     const runtime = await run(services.db.getSessionRuntimeState(sessionId))
     const known = persistedConfigOptions(runtime)
     const option = known.find((candidate) => candidate.id === payload.configId)
-    const value =
-      (option === undefined
-        ? undefined
-        : placeConfigValue(option, payload.value, (candidate, requested) =>
-            services.agents.reconcileConfigValue(harnessId, candidate, requested)
-          )) ?? payload.value
+    const value = await placedValue(services, harnessId, option, payload.value)
     await persistPick(services, fanout, sessionId, { [payload.configId]: value }, [
       payload.configId
     ])
@@ -104,4 +98,15 @@ const persistPick = async (
     )
   )
   await publishSessionSelections(services, fanout, sessionId)
+}
+
+const placedValue = async (
+  services: CodevisorServerServices,
+  harnessId: string,
+  option: SessionConfigOption | undefined,
+  value: string
+): Promise<string> => {
+  if (option === undefined) return value
+
+  return (await run(services.agents.placeConfigValue(harnessId, option, value))) ?? value
 }

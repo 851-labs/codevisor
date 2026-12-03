@@ -89,15 +89,7 @@
         "codevisor-terminal-proxy": "./dist/terminal-proxy.js",
       },
       "dependencies": {
-        "@codevisor/adapter-acp": "workspace:*",
-        "@codevisor/adapter-antigravity": "workspace:*",
-        "@codevisor/adapter-claude": "workspace:*",
-        "@codevisor/adapter-codex": "workspace:*",
-        "@codevisor/adapter-cursor": "workspace:*",
-        "@codevisor/adapter-grok-build": "workspace:*",
-        "@codevisor/adapter-muse": "workspace:*",
         "@codevisor/adapter-opencode": "workspace:*",
-        "@codevisor/adapter-pi": "workspace:*",
         "@codevisor/agent-runtime": "workspace:*",
         "@codevisor/api": "workspace:*",
         "@codevisor/automation": "workspace:*",
@@ -110,6 +102,7 @@
         "@codevisor/net": "workspace:*",
         "@codevisor/plugins": "workspace:*",
         "@codevisor/processes": "workspace:*",
+        "@codevisor/runner": "workspace:*",
         "@codevisor/sandboxes": "workspace:*",
         "@codevisor/skills": "workspace:*",
         "@codevisor/sync": "workspace:*",
@@ -512,6 +505,27 @@
     },
     "packages/processes": {
       "name": "@codevisor/processes",
+      "devDependencies": {
+        "@codevisor/vitest-config": "workspace:*",
+        "vitest": "4.1.6",
+      },
+    },
+    "packages/runner": {
+      "name": "@codevisor/runner",
+      "dependencies": {
+        "@codevisor/adapter-acp": "workspace:*",
+        "@codevisor/adapter-antigravity": "workspace:*",
+        "@codevisor/adapter-claude": "workspace:*",
+        "@codevisor/adapter-codex": "workspace:*",
+        "@codevisor/adapter-cursor": "workspace:*",
+        "@codevisor/adapter-grok-build": "workspace:*",
+        "@codevisor/adapter-muse": "workspace:*",
+        "@codevisor/adapter-opencode": "workspace:*",
+        "@codevisor/adapter-pi": "workspace:*",
+        "@codevisor/agent-runtime": "workspace:*",
+        "@codevisor/api": "workspace:*",
+        "effect": "4.0.0-beta.92",
+      },
       "devDependencies": {
         "@codevisor/vitest-config": "workspace:*",
         "vitest": "4.1.6",
@@ -942,6 +956,8 @@
     "@codevisor/processes": ["@codevisor/processes@workspace:packages/processes"],
 
     "@codevisor/realtime": ["@codevisor/realtime@workspace:apps/realtime"],
+
+    "@codevisor/runner": ["@codevisor/runner@workspace:packages/runner"],
 
     "@codevisor/sandboxes": ["@codevisor/sandboxes@workspace:packages/sandboxes"],
 

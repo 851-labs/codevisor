@@ -1,0 +1,280 @@
+import type {
+  AgentSessionListOptions,
+  AgentSessionMetadata,
+  AgentSessionSummary,
+  CancelResult,
+  CreateSessionOptions,
+  HarnessAuthInspection,
+  PromptResult,
+  QuestionAnswer,
+  SetGoalUpdate,
+  ToolGatewayConfig
+} from "@codevisor/agent-runtime"
+import { EventKind } from "@codevisor/api"
+import type {
+  Harness,
+  HarnessUsageLimits,
+  SessionConfigOption,
+  SessionContext,
+  SessionGoal
+} from "@codevisor/api"
+import { Schema } from "effect"
+
+export const RUNNER_METHODS = [
+  "discoverHarnesses",
+  "refreshEnvironment",
+  "refreshHarnessVersions",
+  "listAgentSessions",
+  "placeConfigValue",
+  "readHarnessUsageLimits",
+  "createAgentSession",
+  "loadAgentSession",
+  "inspectHarness",
+  "prompt",
+  "steer",
+  "cancel",
+  "interruptStep",
+  "withdrawSteer",
+  "pauseForRestart",
+  "closeAgentSession",
+  "setMode",
+  "setConfigOption",
+  "setGoal",
+  "clearGoal",
+  "answerQuestion",
+  "replyToQuestion",
+  "readSessionContext",
+  "stopTask",
+  "readTaskOutput",
+  "probeHarnessAuth",
+  "authenticateHarness",
+  "logoutHarness"
+] as const
+
+export const RUNNER_PROTOCOL = 1
+
+export const RUNNER_CALLBACKS = ["beforeTurn", "oauthToken", "launchEnvironment"] as const
+
+export interface RunnerTransport {
+  readonly send: (message: object) => void
+  readonly onMessage: (listener: (message: unknown) => void) => void
+  readonly onClose: (listener: () => void) => void
+  readonly close: () => void
+}
+
+export interface WireAccount {
+  readonly ref: number
+  readonly id: string
+  readonly profileKind: "default" | "managed"
+  readonly env?: Readonly<Record<string, string>>
+  readonly unsetEnv?: ReadonlyArray<string>
+  readonly beforeTurn: boolean
+  readonly oauth: boolean
+}
+
+export interface WireAttachment {
+  readonly name: string
+  readonly mimeType: string
+  readonly kind: "image" | "file"
+  readonly sizeBytes: number
+  readonly path: string
+  readonly inline?: { readonly mimeType: string; readonly base64: string }
+  readonly inlineOmitted?: boolean
+}
+
+export interface WirePromptInput {
+  readonly text: string
+  readonly attachments?: ReadonlyArray<WireAttachment>
+}
+
+export type WireSessionOptions = Omit<CreateSessionOptions, "inspectionSteps"> & {
+  readonly inspectionSteps?: number
+}
+
+interface SessionRequest {
+  readonly sessionId: string
+}
+
+interface AccountRequest {
+  readonly harnessId: string
+  readonly account?: WireAccount
+}
+
+interface SessionStart extends AccountRequest {
+  readonly cwd: string
+  readonly sink: number
+  readonly toolGateway?: ToolGatewayConfig
+  readonly sessionOptions?: WireSessionOptions
+}
+
+export interface RunnerRequests extends Record<RunnerMethod, Request<unknown, unknown>> {
+  readonly discoverHarnesses: Request<object, ReadonlyArray<Harness>>
+  readonly refreshEnvironment: Request<object, void>
+  readonly refreshHarnessVersions: Request<{ readonly harnessIds: ReadonlyArray<string> }, void>
+  readonly listAgentSessions: Request<
+    AccountRequest & { readonly options?: AgentSessionListOptions },
+    ReadonlyArray<AgentSessionSummary>
+  >
+  readonly placeConfigValue: Request<
+    { readonly harnessId: string; readonly option: SessionConfigOption; readonly value: string },
+    string | undefined
+  >
+  readonly readHarnessUsageLimits: Request<
+    AccountRequest & { readonly cwd: string },
+    HarnessUsageLimits
+  >
+  readonly createAgentSession: Request<SessionStart, string>
+  readonly loadAgentSession: Request<
+    SessionStart & { readonly agentSessionId: string },
+    AgentSessionMetadata
+  >
+  readonly inspectHarness: Request<
+    AccountRequest & {
+      readonly cwd: string
+      readonly configSelections?: Readonly<Record<string, string>>
+    },
+    AgentSessionMetadata
+  >
+  readonly prompt: Request<SessionRequest & { readonly input: WirePromptInput }, PromptResult>
+  readonly steer: Request<
+    SessionRequest & { readonly input: WirePromptInput; readonly steerId?: string },
+    boolean
+  >
+  readonly cancel: Request<SessionRequest, CancelResult>
+  readonly interruptStep: Request<SessionRequest, boolean>
+  readonly withdrawSteer: Request<SessionRequest & { readonly steerId: string }, boolean>
+  readonly pauseForRestart: Request<SessionRequest, CancelResult>
+  readonly closeAgentSession: Request<SessionRequest, void>
+  readonly setMode: Request<SessionRequest & { readonly modeId: string }, void>
+  readonly setConfigOption: Request<
+    SessionRequest & { readonly configId: string; readonly value: string },
+    ReadonlyArray<SessionConfigOption>
+  >
+  readonly setGoal: Request<SessionRequest & { readonly update: SetGoalUpdate }, SessionGoal>
+  readonly clearGoal: Request<SessionRequest, void>
+  readonly answerQuestion: Request<
+    SessionRequest & { readonly questionId: string; readonly answer: QuestionAnswer },
+    void
+  >
+  readonly replyToQuestion: Request<
+    SessionRequest & { readonly questionId: string; readonly reply: WirePromptInput },
+    boolean
+  >
+  readonly readSessionContext: Request<SessionRequest, SessionContext | undefined>
+  readonly stopTask: Request<SessionRequest & { readonly taskId: string }, boolean>
+  readonly readTaskOutput: Request<
+    SessionRequest & { readonly taskId: string; readonly lineLimit: number },
+    ReadonlyArray<string> | undefined
+  >
+  readonly probeHarnessAuth: Request<AccountRequest, HarnessAuthInspection>
+  readonly authenticateHarness: Request<AccountRequest & { readonly methodId: string }, void>
+  readonly logoutHarness: Request<AccountRequest, void>
+}
+
+export type RunnerMethod = (typeof RUNNER_METHODS)[number]
+export type ParamsOf<M extends RunnerMethod> = RunnerRequests[M]["params"]
+export type ResultOf<M extends RunnerMethod> = RunnerRequests[M]["result"]
+
+export interface RunnerCallbacks extends Record<RunnerCallback, Request<unknown, unknown>> {
+  readonly beforeTurn: Request<{ readonly account: number }, void>
+  readonly oauthToken: Request<
+    { readonly account: number; readonly rejectedAccessToken?: string },
+    OAuthToken
+  >
+  readonly launchEnvironment: Request<{ readonly env: NodeJS.ProcessEnv }, NodeJS.ProcessEnv>
+}
+
+export type RunnerCallback = (typeof RUNNER_CALLBACKS)[number]
+
+export const OAuthToken = Schema.Struct({
+  accessToken: Schema.String,
+  accountId: Schema.optionalKey(Schema.String),
+  planType: Schema.optionalKey(Schema.String)
+})
+export type OAuthToken = typeof OAuthToken.Type
+
+export const LaunchEnvironment = Schema.Record(Schema.String, Schema.String)
+
+export const CallbackParams = {
+  beforeTurn: Schema.Struct({ account: Schema.Number }),
+  oauthToken: Schema.Struct({
+    account: Schema.Number,
+    rejectedAccessToken: Schema.optionalKey(Schema.String)
+  }),
+  launchEnvironment: Schema.Struct({ env: LaunchEnvironment })
+}
+
+const RunnerMethodName = Schema.Literals(RUNNER_METHODS)
+const RunnerCallbackName = Schema.Literals(RUNNER_CALLBACKS)
+
+export const ClientMessage = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("request"),
+    id: Schema.Number,
+    method: RunnerMethodName,
+    params: Schema.Unknown
+  }),
+  Schema.Struct({ type: Schema.Literal("abort"), id: Schema.Number }),
+  Schema.Struct({ type: Schema.Literal("ack"), seq: Schema.Number }),
+  Schema.Struct({
+    type: Schema.Literal("reply"),
+    id: Schema.Number,
+    result: Schema.optionalKey(Schema.Unknown),
+    error: Schema.optionalKey(Schema.String)
+  })
+])
+export type ClientMessage = typeof ClientMessage.Type
+
+const RuntimeErrorFields = Schema.Struct({
+  operation: Schema.String,
+  message: Schema.String,
+  authRequired: Schema.optionalKey(Schema.Boolean),
+  conversationMissing: Schema.optionalKey(Schema.Boolean),
+  timedOut: Schema.optionalKey(Schema.Boolean)
+})
+export type RuntimeErrorFields = typeof RuntimeErrorFields.Type
+
+const LoadedSession = Schema.Struct({
+  sessionId: Schema.String,
+  harnessId: Schema.String,
+  harnessAccountId: Schema.optionalKey(Schema.String),
+  resumable: Schema.Boolean
+})
+
+export const RunnerMessage = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("ready"), protocol: Schema.Number }),
+  Schema.Struct({
+    type: Schema.Literal("response"),
+    id: Schema.Number,
+    result: Schema.optionalKey(Schema.Unknown),
+    error: Schema.optionalKey(RuntimeErrorFields)
+  }),
+  Schema.Struct({
+    type: Schema.Literal("event"),
+    seq: Schema.Number,
+    sink: Schema.Number,
+    event: Schema.Struct({ kind: EventKind, subjectId: Schema.String, payload: Schema.Unknown })
+  }),
+  Schema.Struct({
+    type: Schema.Literal("call"),
+    id: Schema.Number,
+    method: RunnerCallbackName,
+    params: Schema.Unknown
+  }),
+  Schema.Struct({ type: Schema.Literal("step"), ref: Schema.Number, step: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("loaded"), sessions: Schema.Array(LoadedSession) }),
+  Schema.Struct({
+    type: Schema.Literal("fault"),
+    origin: Schema.String,
+    message: Schema.String,
+    stack: Schema.optionalKey(Schema.String)
+  })
+])
+export type RunnerMessage = typeof RunnerMessage.Type
+
+export type RunnerFault = Omit<Extract<RunnerMessage, { type: "fault" }>, "type">
+
+interface Request<Params, Result> {
+  readonly params: Params
+  readonly result: Result
+}

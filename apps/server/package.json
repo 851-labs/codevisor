@@ -16,15 +16,7 @@
     "start": "node dist/main.js serve"
   },
   "dependencies": {
-    "@codevisor/adapter-acp": "workspace:*",
-    "@codevisor/adapter-antigravity": "workspace:*",
-    "@codevisor/adapter-claude": "workspace:*",
-    "@codevisor/adapter-codex": "workspace:*",
-    "@codevisor/adapter-cursor": "workspace:*",
-    "@codevisor/adapter-grok-build": "workspace:*",
     "@codevisor/adapter-opencode": "workspace:*",
-    "@codevisor/adapter-muse": "workspace:*",
-    "@codevisor/adapter-pi": "workspace:*",
     "@codevisor/agent-runtime": "workspace:*",
     "@codevisor/api": "workspace:*",
     "@codevisor/automation": "workspace:*",
@@ -38,6 +30,7 @@
     "@codevisor/net": "workspace:*",
     "@codevisor/plugins": "workspace:*",
     "@codevisor/processes": "workspace:*",
+    "@codevisor/runner": "workspace:*",
     "@codevisor/skills": "workspace:*",
     "@codevisor/sync": "workspace:*",
     "@codevisor/terminal": "workspace:*",

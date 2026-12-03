@@ -42,6 +42,7 @@ export default defineTestConfig({
         "src/serve.ts",
         "src/serve-boot.ts",
         "src/sandbox-boot.ts",
+        "src/runner-boot.ts",
         "src/serve-self-updater.ts",
         "src/cli.ts",
         "src/cli/wiring.ts",

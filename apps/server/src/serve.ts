@@ -4,7 +4,6 @@ import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import {
-  makeAgentRuntime,
   makeDirectoryShellEnvCache,
   makeShellEnvCache,
   resolveShellEnv
@@ -31,7 +30,6 @@ import { makeTerminalManager } from "@codevisor/terminal"
 import { useGitEnvironment } from "@codevisor/worktrees"
 import { Effect } from "effect"
 
-import { agentProviderFactories } from "./agent-providers.js"
 import { FAILED_UPGRADE_GRACE_MS, type BootListener } from "./boot-listener.js"
 import { desktopEnvironment } from "./desktop/desktop-environment.js"
 import { makeActiveWorkSleepInhibitor } from "./infra/active-work-sleep-inhibitor.js"
@@ -54,6 +52,7 @@ import { makeToolIconStore } from "./infra/tool-icons.js"
 import { makeUsageLimitsCache, makeUsageLimitsFileStore } from "./infra/usage-limits-cache.js"
 import { pluginIconSources } from "./plugins/plugin-icon-sources.js"
 import { makePluginPlatform } from "./plugins/plugin-platform.js"
+import { startRunner } from "./runner-boot.js"
 import { startSandboxes } from "./sandbox-boot.js"
 import {
   bootPluginCatalog,
@@ -265,13 +264,11 @@ export const runServe = (
       fallback: shellEnv.current
     })
     const gitEnvironment = shellEnv.current()
-    const agents = makeAgentRuntime({
-      providerFactories: agentProviderFactories,
-      resolveEnv: () => {
+    const agents = startRunner({
+      refreshLocalEnvironment: () => {
         directoryEnv.clear()
         return shellEnv.refresh()
       },
-      resolveDirectoryEnv: directoryEnv.current,
       launchEnvironment: (env) => desktopResumed.then(() => withDesktop(env))
     })
     const sessionActivity = makeActiveWorkSleepInhibitor()

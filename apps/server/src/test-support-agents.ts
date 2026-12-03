@@ -1,4 +1,4 @@
-import { AgentRuntimeError, harnessCatalog } from "@codevisor/agent-runtime"
+import { AgentRuntimeError, harnessCatalog, placeConfigValue } from "@codevisor/agent-runtime"
 import type {
   AgentRuntimeService,
   PromptInput,
@@ -130,8 +130,12 @@ export const makeAgents = (): AgentRuntimeService & {
         sessionAccounts.set(sessionId, account?.id)
         return sessionId
       }),
-    reconcileConfigValue: (_harnessId, option, value) =>
-      option.id === "model" && value.endsWith("-legacy") ? value.slice(0, -7) : undefined,
+    placeConfigValue: (_harnessId, option, value) =>
+      Effect.sync(() =>
+        placeConfigValue(option, value, (candidate, saved) =>
+          candidate.id === "model" && saved.endsWith("-legacy") ? saved.slice(0, -7) : undefined
+        )
+      ),
     inspectHarness: stubInspectHarness({ inspections, inspectionConfigs, timingOutInspections }),
     loadAgentSession: (
       harnessId,
