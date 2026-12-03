@@ -3,7 +3,7 @@ export interface PendingCalls<Context> {
   readonly context: (id: number) => Context | undefined
   readonly resolve: (id: number, result: unknown) => Context | undefined
   readonly reject: (id: number, cause: Error) => Context | undefined
-  readonly rejectAll: (cause: () => Error) => void
+  readonly rejectAll: (cause: (context: Context) => Error) => void
 }
 
 export const makePendingCalls = <Context>(): PendingCalls<Context> => {
@@ -32,7 +32,8 @@ export const makePendingCalls = <Context>(): PendingCalls<Context> => {
     resolve: (id, result) => settle(id, (waiting) => waiting.resolve(result)),
     reject: (id, cause) => settle(id, (waiting) => waiting.reject(cause)),
     rejectAll: (cause) => {
-      for (const id of pending.keys()) settle(id, (waiting) => waiting.reject(cause()))
+      for (const id of pending.keys())
+        settle(id, (waiting) => waiting.reject(cause(waiting.context)))
     }
   }
 }

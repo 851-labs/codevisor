@@ -90,7 +90,7 @@ const makeLinkState = (transport: RunnerTransport): LinkState => {
       state.open = false
       state.loaded = []
       state.ready.reject(runnerStopped("connect"))
-      state.requests.rejectAll(() => runnerStopped("request"))
+      state.requests.rejectAll((pending) => runnerStopped(pending.method))
     },
     close: transport.close
   }
