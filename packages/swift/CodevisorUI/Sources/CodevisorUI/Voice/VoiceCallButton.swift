@@ -1,27 +1,19 @@
 import CodevisorCore
 import SwiftUI
 
-public struct VoiceCallButton: View {
-  @Environment(AppEnvironment.self) private var environment
-  @Environment(\.callableBot) private var bot
-  @ClientPreference(FeatureFlag.voice.preferenceKey, default: false) private var isVoiceOn
-  private let metrics: VoiceCallMetrics
+struct VoiceCallButton: View {
+  let bot: Bot
+  let action: () -> Void
 
-  public init(metrics: VoiceCallMetrics) {
-    self.metrics = metrics
+  var body: some View {
+    Button(action: action) {
+      Label(title, systemImage: "phone.fill")
+    }
+    .help(title)
+    .accessibilityIdentifier("voice.call.start")
   }
 
-  public var body: some View {
-    if isVoiceOn, let bot {
-      Button {
-        Task { await environment.voiceCalls.start(with: bot) }
-      } label: {
-        VoiceCallButtonLabel(systemImage: "phone.fill", metrics: metrics)
-      }
-      .buttonStyle(.plain)
-      .glassEffect(.regular.interactive(), in: .circle)
-      .help("Call \(bot.name)")
-      .accessibilityLabel("Call \(bot.name)")
-    }
+  private var title: String {
+    "Call \(bot.name)"
   }
 }

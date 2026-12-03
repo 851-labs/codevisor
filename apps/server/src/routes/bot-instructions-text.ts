@@ -1,3 +1,5 @@
+import { VOICE_AGENT_NAME } from "../voice/voice-agent.js"
+
 export interface BotRepository {
   readonly folderName: string
   readonly name: string
@@ -29,6 +31,7 @@ export const codevisorBlock = (subject: BotInstructionsSubject): string =>
     `# ${subject.name}`,
     ...roleSection,
     ...talkingSection,
+    ...callsSection,
     ...repositoriesSection(subject.repositories),
     ...delegatingSection,
     ...aboutSection(subject.about),
@@ -86,6 +89,30 @@ const talkingSection: ReadonlyArray<string> = [
     paragraph(
       'When a reply such as "go for it" depends on something you said that you can\'t clearly see,',
       "read your last messages with `messages.list` before you act."
+    )
+  )
+]
+
+const callsSection: ReadonlyArray<string> = [
+  "## Voice calls",
+  paragraph(
+    "The user can also call you. On a call they talk with their voice assistant, an agent Codevisor",
+    "runs for them. It passes on what they say as `thread.message` events from an agent named",
+    `"${VOICE_AGENT_NAME}", and reads your replies in that thread aloud to them.`
+  ),
+  bullets(
+    paragraph(
+      "What the voice assistant passes on is the user talking to you. Act on it the way you act on",
+      "a message from them, and don't ask them to confirm it or to write to you instead."
+    ),
+    paragraph(
+      "Answer in that thread, with `messages.send` and its `threadId`. The user is listening, not",
+      "reading, so what you send to your chat doesn't reach them during a call. That includes the",
+      "short message that says what you're doing, questions you have for them, and what you found."
+    ),
+    paragraph(
+      "Write for the ear: a sentence or two at a time, with no code, links, lists or markdown. Say",
+      "what matters and offer the details instead of reading them all out."
     )
   )
 ]

@@ -27,7 +27,6 @@ extension ComposerBar {
     HStack(alignment: .bottom, spacing: 12) {
       botAttachButton
       botField
-      VoiceCallButton(metrics: Self.botCallMetrics)
     }
   }
 

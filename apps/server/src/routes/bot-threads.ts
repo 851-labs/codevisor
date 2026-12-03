@@ -17,9 +17,10 @@ import {
   sessionIsArchived,
   writeJson
 } from "../server-context.js"
+import { isVoiceAgent } from "../voice/voice-agent.js"
 import { botForChat } from "./bot-turns.js"
 import type { RouteContext } from "./route-context.js"
-import { announceThreadMessage, isOnAnotherMachine } from "./thread-delivery.js"
+import { announceThreadMessage, isOnAnotherMachine, type ThreadHost } from "./thread-delivery.js"
 import { refuseOwnBot, requireSender } from "./thread-senders.js"
 
 const DEFAULT_LIMIT = 10
@@ -134,7 +135,7 @@ export const sendThreadMessage = async (
   const thread = await requireThreadOf(route, threadId, me)
   const text = requireText(rawText)
   const other = thread.participants.find((participant) => !isParty(participant, me))!
-  if (!isOnAnotherMachine(route, other) && (await liveChatOf(route, other)) === undefined) {
+  if (!(await canStillRead(route, other))) {
     throw new HttpFailure(409, "The other side of this thread is archived or gone")
   }
   return postThreadMessage(route, thread, me, text)
@@ -151,8 +152,8 @@ export const listedThreadOfBot = async (
   return listedThreadMessages(route, thread, me, route.url.searchParams)
 }
 
-const postThreadMessage = async (
-  route: RouteContext,
+export const postThreadMessage = async (
+  route: ThreadHost,
   thread: Thread,
   from: ThreadParty,
   text: string
@@ -201,6 +202,11 @@ const isParty = (participant: ThreadParticipant, party: ThreadParty): boolean =>
   party.kind === "agent"
     ? participant.botId === undefined && participant.agentId === party.agentId
     : participant.botId === party.botId
+
+const canStillRead = async (route: RouteContext, other: ThreadParticipant): Promise<boolean> => {
+  if (isVoiceAgent(other) || isOnAnotherMachine(route, other)) return true
+  return (await liveChatOf(route, other)) !== undefined
+}
 
 const liveChatOf = async (
   { services }: RouteContext,

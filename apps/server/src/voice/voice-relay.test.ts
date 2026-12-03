@@ -1,23 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { LONGEST_WAIT_FOR_CLOSE_MS } from "./voice-line.js"
-import {
-  LONGEST_WAIT_FOR_WORDS_MS,
-  makeVoiceRelay,
-  NOTHING_HEARD,
-  QUIET_BEFORE_SENDING_MS,
-  SPOKEN_CHUNK_CHARACTERS
-} from "./voice-relay.js"
-import { handedOff, heard, makeFakeLiveConnection, spoken } from "./voice-test-support.js"
+import { makeVoiceRelay, SPOKEN_CHUNK_CHARACTERS } from "./voice-relay.js"
+import { makeFakeLiveConnection, spoken, toolCalled, toolOutputs } from "./voice-test-support.js"
 
-const startRelay = (sendToBot: (text: string) => Promise<void> = () => Promise.resolve()) => {
+const startRelay = (messageBot: (text: string) => Promise<void> = () => Promise.resolve()) => {
   const connection = makeFakeLiveConnection()
   const passedOn: Array<string> = []
   const ended = vi.fn()
   const relay = makeVoiceRelay(connection, {
-    sendToBot: (text) => {
+    messageBot: (text) => {
       passedOn.push(text)
-      return sendToBot(text)
+      return messageBot(text)
     },
     ended
   })
@@ -25,88 +19,52 @@ const startRelay = (sendToBot: (text: string) => Promise<void> = () => Promise.r
 }
 
 describe("voice relay", () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it("passes on what the user said once they go quiet after a hand-off", async () => {
+  it("sends the bot the message the assistant wrote, then lets the assistant carry on", async () => {
     const { connection, passedOn } = startRelay()
-    connection.emit(heard("Did the"))
-    connection.emit(heard(" build pass?"))
-    connection.emit(handedOff("item_1"))
+    const carriedOn = connection.whenSent("response.create")
 
-    await vi.advanceTimersByTimeAsync(QUIET_BEFORE_SENDING_MS - 1)
-    expect(passedOn).toEqual([])
+    connection.emit(toolCalled("call_1", { text: " Did the build pass? " }))
+    await carriedOn
 
-    await vi.advanceTimersByTimeAsync(1)
     expect(passedOn).toEqual(["Did the build pass?"])
-  })
-
-  it("waits for words that arrive after the hand-off, and sends each request once", async () => {
-    const { connection, passedOn } = startRelay()
-    connection.emit(handedOff("item_1"))
-    await vi.advanceTimersByTimeAsync(QUIET_BEFORE_SENDING_MS - 1)
-    connection.emit(heard("Ship it."))
-    await vi.advanceTimersByTimeAsync(QUIET_BEFORE_SENDING_MS - 1)
-    expect(passedOn).toEqual([])
-
-    await vi.advanceTimersByTimeAsync(1)
-    connection.emit(heard(" And then tell me."))
-    connection.emit(handedOff("item_2"))
-    await vi.advanceTimersByTimeAsync(QUIET_BEFORE_SENDING_MS)
-
-    expect(passedOn).toEqual(["Ship it.", "And then tell me."])
-  })
-
-  it("stops waiting for a pause when the user keeps talking", async () => {
-    const { connection, passedOn } = startRelay()
-    connection.emit(handedOff("item_1"))
-    const stillTalking = setInterval(() => connection.emit(heard("and ")), 300)
-
-    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_FOR_WORDS_MS - 1)
-    expect(passedOn).toEqual([])
-
-    await vi.advanceTimersByTimeAsync(1)
-    clearInterval(stillTalking)
-    expect(passedOn.map((text) => text.split(" ").length)).toEqual([13])
-  })
-
-  it("asks for a repeat when a hand-off comes with no words", async () => {
-    const { connection, passedOn } = startRelay()
-    connection.emit(handedOff("item_1"))
-
-    await vi.advanceTimersByTimeAsync(QUIET_BEFORE_SENDING_MS)
-
-    expect(passedOn).toEqual([])
-    expect(spoken(connection)).toEqual([["item_1", NOTHING_HEARD]])
-  })
-
-  it("says why when the user's words don't reach the bot", async () => {
-    const { connection } = startRelay(() => Promise.reject(new Error("Codevisor is updating.")))
-    connection.emit(heard("Hello"))
-    connection.emit(handedOff("item_1"))
-
-    await vi.advanceTimersByTimeAsync(QUIET_BEFORE_SENDING_MS)
-
-    expect(spoken(connection)).toEqual([
-      ["item_1", "That didn't reach the bot. Tell the user: Codevisor is updating."]
+    expect(toolOutputs(connection)).toEqual([["call_1", { sent: true }]])
+    expect(connection.sent.map((event) => event["type"])).toEqual([
+      "response.item.create",
+      "response.create"
     ])
   })
 
-  it("speaks the bot's messages, against the request they answer once there is one", () => {
+  it("tells the assistant why when its message doesn't reach the bot", async () => {
+    const { connection } = startRelay(() => Promise.reject(new Error("Codevisor is updating.")))
+    const carriedOn = connection.whenSent("response.create")
+
+    connection.emit(toolCalled("call_1", { text: "Hello" }))
+    await carriedOn
+
+    expect(toolOutputs(connection)).toEqual([
+      ["call_1", { sent: false, error: "Codevisor is updating." }]
+    ])
+  })
+
+  it("sends nothing for an empty message or a tool it doesn't have, and says so", () => {
+    const { connection, passedOn } = startRelay()
+
+    connection.emit(toolCalled("call_1", { text: "  " }))
+    connection.emit(toolCalled("call_2", { text: "Hi" }, "search_web"))
+
+    expect(passedOn).toEqual([])
+    expect(toolOutputs(connection)).toEqual([
+      ["call_1", { sent: false, error: expect.stringContaining("empty") }],
+      ["call_2", { sent: false, error: expect.stringContaining("search_web") }]
+    ])
+  })
+
+  it("has the assistant say what the bot wrote", () => {
     const { connection, relay } = startRelay()
-    relay.botSaid("An agent finished.")
-    connection.emit(handedOff("item_1"))
+
     relay.botSaid("Yes, it passed.")
 
-    expect(spoken(connection)).toEqual([
-      [null, "An agent finished."],
-      ["item_1", "Yes, it passed."]
-    ])
+    expect(spoken(connection)).toEqual([[null, "Yes, it passed."]])
   })
 
   it("splits a long message at sentence ends so each piece fits one update", () => {
@@ -121,32 +79,38 @@ describe("voice relay", () => {
     expect(pieces.join(" ").split(" ")).toHaveLength(400)
   })
 
-  it("ends once OpenAI confirms the hang-up, and drops what was still waiting", async () => {
-    const { connection, passedOn, ended, relay } = startRelay()
-    connection.emit(heard("Never mind"))
-    connection.emit(handedOff("item_1"))
+  describe("hanging up", () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
 
-    relay.hangUp()
-    expect(connection.sent.at(-1)).toMatchObject({ type: "session.close" })
-    expect(ended).not.toHaveBeenCalled()
+    afterEach(() => {
+      vi.useRealTimers()
+    })
 
-    connection.emit({ type: "session.closed", reason: "close_requested" })
-    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_FOR_WORDS_MS)
+    it("ends once OpenAI confirms the hang-up", () => {
+      const { connection, ended, relay } = startRelay()
 
-    expect(connection.isClosed()).toBe(true)
-    expect(ended).toHaveBeenCalledOnce()
-    expect(passedOn).toEqual([])
-  })
+      relay.hangUp()
+      expect(connection.sent.at(-1)).toMatchObject({ type: "session.close" })
+      expect(ended).not.toHaveBeenCalled()
 
-  it("ends on its own when the hang-up is never confirmed", async () => {
-    const { connection, ended, relay } = startRelay()
-    relay.hangUp()
+      connection.emit({ type: "session.closed", reason: "close_requested" })
 
-    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_FOR_CLOSE_MS - 1)
-    expect(ended).not.toHaveBeenCalled()
+      expect(connection.isClosed()).toBe(true)
+      expect(ended).toHaveBeenCalledOnce()
+    })
 
-    await vi.advanceTimersByTimeAsync(1)
-    expect(connection.isClosed()).toBe(true)
-    expect(ended).toHaveBeenCalledOnce()
+    it("ends on its own when the hang-up is never confirmed", async () => {
+      const { connection, ended, relay } = startRelay()
+      relay.hangUp()
+
+      await vi.advanceTimersByTimeAsync(LONGEST_WAIT_FOR_CLOSE_MS - 1)
+      expect(ended).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(connection.isClosed()).toBe(true)
+      expect(ended).toHaveBeenCalledOnce()
+    })
   })
 })

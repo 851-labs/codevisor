@@ -33,5 +33,6 @@ struct VoiceCallControls: View {
     .glassEffect(.regular.tint(.red).interactive(), in: .capsule)
     .help("End call")
     .accessibilityLabel("End call")
+    .accessibilityIdentifier("voice.call.end")
   }
 }

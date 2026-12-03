@@ -4,9 +4,10 @@ import { failureMessage } from "../server-context.js"
 import { field, stringField } from "../unknown-values.js"
 import type { LiveConnection, LiveEvent } from "./live-api.js"
 import { openVoiceLine, type VoiceLine } from "./voice-line.js"
+import { MESSAGE_BOT_TOOL } from "./voice-session.js"
 
 export interface VoiceRelayHost {
-  readonly sendToBot: (text: string) => Promise<void>
+  readonly messageBot: (text: string) => Promise<void>
   readonly ended: () => void
 }
 
@@ -14,75 +15,95 @@ export interface VoiceRelay extends VoiceLine {
   readonly botSaid: (text: string) => void
 }
 
-export const QUIET_BEFORE_SENDING_MS = 700
-export const LONGEST_WAIT_FOR_WORDS_MS = 4_000
 export const SPOKEN_CHUNK_CHARACTERS = 1_200
 
-export const NOTHING_HEARD = "I didn't catch that. Ask the user to say it again."
-
 export const makeVoiceRelay = (connection: LiveConnection, host: VoiceRelayHost): VoiceRelay => {
-  let heard = ""
-  let delegationId: string | undefined
-  let quiet: NodeJS.Timeout | undefined
-  let deadline: NodeJS.Timeout | undefined
-
   const say = (text: string): void => {
     for (const content of spokenChunks(text)) {
       connection.send({
         type: "session.commentary.append",
         event_id: randomUUID(),
-        delegation_id: delegationId ?? null,
+        delegation_id: null,
         content
       })
     }
   }
 
-  const passOn = (): void => {
-    clearTimeout(quiet)
-    clearTimeout(deadline)
-    deadline = undefined
-    const text = heard.trim()
-    heard = ""
-    if (text.length === 0) return say(NOTHING_HEARD)
-
-    host.sendToBot(text).catch((cause: unknown) => say(notPassedOn(cause)))
+  const answer = (callId: string, output: ToolOutput): void => {
+    connection.send({
+      type: "response.item.create",
+      event_id: randomUUID(),
+      item: { type: "function_call_output", call_id: callId, output: JSON.stringify(output) }
+    })
+    connection.send({ type: "response.create", event_id: randomUUID() })
   }
 
-  const waitForQuiet = (): void => {
-    clearTimeout(quiet)
-    quiet = setTimeout(passOn, QUIET_BEFORE_SENDING_MS)
+  const run = (call: ToolCall): void => {
+    const text = messageIn(call)
+    if (text === undefined) return answer(call.id, notUnderstood(call))
+
+    host.messageBot(text).then(
+      () => answer(call.id, { sent: true }),
+      (cause: unknown) => answer(call.id, { sent: false, error: failureMessage(cause) })
+    )
   }
 
-  const handedOff = (event: LiveEvent): void => {
-    const delegation = field(event, "delegation")
-    if (stringField(delegation, "target") !== "client") return
-
-    delegationId = stringField(delegation, "id")
-    deadline ??= setTimeout(passOn, LONGEST_WAIT_FOR_WORDS_MS)
-    waitForQuiet()
-  }
-
-  const userSpoke = (event: LiveEvent): void => {
-    heard += stringField(event, "delta") ?? ""
-    if (deadline !== undefined) waitForQuiet()
-  }
-
-  const line = openVoiceLine(connection, () => {
-    clearTimeout(quiet)
-    clearTimeout(deadline)
-    host.ended()
-  })
+  const line = openVoiceLine(connection, host.ended)
 
   connection.onEvent((event) => {
-    if (event["type"] === "session.input_transcript.delta") userSpoke(event)
-    if (event["type"] === "session.delegation.created") handedOff(event)
+    const call = finishedToolCall(event)
+    if (call !== undefined) run(call)
   })
 
   return { botSaid: say, hangUp: line.hangUp }
 }
 
-const notPassedOn = (cause: unknown): string =>
-  `That didn't reach the bot. Tell the user: ${failureMessage(cause)}`
+interface ToolCall {
+  readonly id: string
+  readonly name: string | undefined
+  readonly arguments: string | undefined
+}
+
+interface ToolOutput {
+  readonly sent: boolean
+  readonly error?: string
+}
+
+const finishedToolCall = (event: LiveEvent): ToolCall | undefined => {
+  if (event["type"] !== "response.event") return undefined
+
+  const update = field(event, "event")
+  const item = field(update, "item")
+  const id = stringField(item, "call_id")
+  const isFinishedCall =
+    stringField(update, "type") === "response.output_item.done" &&
+    stringField(item, "type") === "function_call"
+  if (!isFinishedCall || id === undefined) return undefined
+  return { id, name: stringField(item, "name"), arguments: stringField(item, "arguments") }
+}
+
+const messageIn = (call: ToolCall): string | undefined => {
+  if (call.name !== MESSAGE_BOT_TOOL) return undefined
+
+  const text = stringField(parsed(call.arguments ?? ""), "text")?.trim()
+  return text === undefined || text.length === 0 ? undefined : text
+}
+
+const notUnderstood = (call: ToolCall): ToolOutput => ({
+  sent: false,
+  error:
+    call.name === MESSAGE_BOT_TOOL
+      ? "The message was empty. Send it again with the text to pass on."
+      : `There is no tool called ${call.name ?? "that"}. Use ${MESSAGE_BOT_TOOL}.`
+})
+
+const parsed = (json: string): unknown => {
+  try {
+    return JSON.parse(json)
+  } catch {
+    return undefined
+  }
+}
 
 const spokenChunks = (text: string): ReadonlyArray<string> => {
   const chunks: Array<string> = []

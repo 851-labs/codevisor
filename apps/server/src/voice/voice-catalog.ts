@@ -2,6 +2,8 @@ import type { VoiceOption } from "@codevisor/api"
 
 export const LIVE_MODEL = "gpt-live-1.1"
 
+export const MESSENGER_MODEL = "gpt-6-luna"
+
 export const DEFAULT_VOICE = "marin"
 
 export const voiceCatalog: ReadonlyArray<VoiceOption> = [

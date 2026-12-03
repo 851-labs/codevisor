@@ -20,7 +20,26 @@ export interface LiveSessionConfig {
   readonly instructions: string
   readonly input: ReadonlyArray<LiveMessage>
   readonly audio: { readonly output: { readonly voice: string } }
-  readonly delegation?: { readonly type: "client" }
+  readonly delegation?: LiveDelegation
+}
+
+export interface LiveDelegation {
+  readonly type: "responses"
+  readonly responses: {
+    readonly model: string
+    readonly instructions: string
+    readonly tools: ReadonlyArray<LiveFunctionTool>
+    readonly tool_choice: "auto"
+    readonly parallel_tool_calls: false
+  }
+}
+
+export interface LiveFunctionTool {
+  readonly type: "function"
+  readonly name: string
+  readonly description: string
+  readonly parameters: Readonly<Record<string, unknown>>
+  readonly strict: true
 }
 
 export interface LiveSessionRequest {

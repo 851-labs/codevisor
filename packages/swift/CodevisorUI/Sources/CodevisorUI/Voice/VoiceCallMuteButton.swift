@@ -16,6 +16,7 @@ struct VoiceCallMuteButton: View {
     .disabled(call.phase == .connecting)
     .help(title)
     .accessibilityLabel(title)
+    .accessibilityIdentifier("voice.call.mute")
   }
 
   private var title: String {

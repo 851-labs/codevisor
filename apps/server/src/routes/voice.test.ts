@@ -1,16 +1,26 @@
-import { BotConversationPage, decode, VoiceCall, VoicePreview, VoiceSettings } from "@codevisor/api"
+import {
+  BotConversationPage,
+  decode,
+  Thread,
+  VoiceCall,
+  VoicePreview,
+  VoiceSettings
+} from "@codevisor/api"
+import { Schema } from "effect"
 import { describe, expect, it } from "vitest"
 
 import { defaultServerConfig, startCodevisorServer } from "../server.js"
 import { jsonRequest, makeServices, run, runningServers, waitFor } from "../test-support.js"
 import { field } from "../unknown-values.js"
+import { SPOKEN_REPLY_NOTE, VOICE_AGENT_NAME } from "../voice/voice-agent.js"
 import { makeVoiceService, MISSING_API_KEY, SILENT_PREVIEW } from "../voice/voice-service.js"
+import { MESSAGE_BOT_TOOL } from "../voice/voice-session.js"
 import {
-  handedOff,
-  heard,
   makeFakeLiveApi,
   sounded,
   spoken,
+  toolCalled,
+  toolOutputs,
   type FakeLiveApi
 } from "../voice/voice-test-support.js"
 import { createBot, decodeBot, endedTurns, setUpWith } from "./bot-test-support.js"
@@ -64,6 +74,14 @@ const startBot = async (running: Running) => {
 
 const botSends = (running: Running, sessionId: string, text: string) =>
   post(running, `/v1/sessions/${sessionId}/messages`, { text })
+
+const botReplies = (running: Running, sessionId: string, threadId: string, text: string) =>
+  post(running, `/v1/sessions/${sessionId}/messages`, { text, threadId })
+
+const threads = async (running: Running, botId: string) =>
+  decode(Schema.Array(Thread))(
+    (await jsonRequest(running.server, `/v1/bots/${botId}/threads`)).body
+  )
 
 const conversation = async (running: Running, sessionId: string) =>
   decode(BotConversationPage)(
@@ -180,13 +198,12 @@ describe("/v1/voice", () => {
     expect(live.sessions).toEqual([])
   })
 
-  it("answers the call as the bot, passes the user's words to it, and speaks its replies", async () => {
+  it("answers the call as the user's voice assistant, which messages the bot in a thread and says the bot's replies", async () => {
     const { running, live } = await setUp()
     const bot = await startBot(running)
     await changeSettings(running, { apiKey: "sk-test", voice: "vesper" })
     await post(running, `/v1/sessions/${bot.sessionId}/prompt`, { text: "hello" })
     await waitFor(() => endedTurns(running, bot.sessionId) === 1)
-    await botSends(running, bot.sessionId, "Hi there")
 
     const started = await call(running, bot.sessionId)
 
@@ -202,40 +219,33 @@ describe("/v1/voice", () => {
       session: {
         model: "gpt-live-1.1",
         audio: { output: { voice: "vesper" } },
-        delegation: { type: "client" }
+        delegation: { type: "responses", responses: { tools: [{ name: MESSAGE_BOT_TOOL }] } }
       }
     })
-    expect(request?.session.instructions).toContain("You are the voice of Release Helper")
-    expect(
-      request?.session.input.map((message) => [message.role, message.content[0]?.text])
-    ).toEqual([
-      ["user", "hello"],
-      ["assistant", "Hi there"],
-      [
-        "developer",
-        "The call just connected. Say a few words of hello as Release Helper, then listen."
-      ]
-    ])
+    expect(request?.session.instructions).toContain("Release Helper is one of the user's bots")
+    expect(await threads(running, bot.id)).toEqual([])
 
-    const [connection] = live.connections
-    connection?.emit(heard("Did the build pass?"))
-    connection?.emit(handedOff("item_1"))
+    const connection = live.connections[0]!
+    const carriedOn = connection.whenSent("response.create")
+    connection.emit(toolCalled("call_1", { text: "Did the build pass?" }))
+    await carriedOn
     await waitFor(() => running.agents.prompts.length === 2)
 
+    expect(toolOutputs(connection)).toEqual([["call_1", { sent: true }]])
     const delivered = promptText(running.agents.prompts[1]![1])
-    expect(delivered).toContain('<codevisor-event type="voice.message">')
+    expect(delivered).toContain('type="thread.message"')
+    expect(delivered).toContain(`name="${VOICE_AGENT_NAME}"`)
+    expect(delivered).toContain(SPOKEN_REPLY_NOTE)
     expect(delivered).toContain("Did the build pass?")
-    expect(await conversation(running, bot.sessionId)).toEqual([
-      ["user", "hello"],
-      ["bot", "Hi there"],
-      ["user", "Did the build pass?"]
-    ])
+    expect(await conversation(running, bot.sessionId)).toEqual([["user", "hello"]])
 
-    await botSends(running, bot.sessionId, "Yes, it passed.")
-    expect(spoken(connection!)).toEqual([["item_1", "Yes, it passed."]])
+    const [thread] = await threads(running, bot.id)
+    await botSends(running, bot.sessionId, "Somewhere else entirely")
+    await botReplies(running, bot.sessionId, thread!.threadId, "Yes, it passed.")
+    expect(spoken(connection)).toEqual([[null, "Release Helper replied: Yes, it passed."]])
   })
 
-  it("moves the call when it is started again, and goes quiet once it ends", async () => {
+  it("moves the call when it is started again, keeps a reply that comes after it ends, and remembers the thread next time", async () => {
     const { running, live } = await setUp()
     const bot = await startBot(running)
     await changeSettings(running, { apiKey: "sk-test" })
@@ -245,9 +255,13 @@ describe("/v1/voice", () => {
 
     expect(first?.sent.at(-1)).toMatchObject({ type: "session.close" })
     first?.emit({ type: "session.closed", reason: "close_requested" })
-    await botSends(running, bot.sessionId, "Still here")
+    const carriedOn = current!.whenSent("response.create")
+    current?.emit(toolCalled("call_1", { text: "Ship it" }))
+    await carriedOn
+    const [thread] = await threads(running, bot.id)
+    await botReplies(running, bot.sessionId, thread!.threadId, "Shipping now")
     expect(spoken(first!)).toEqual([])
-    expect(spoken(current!)).toEqual([[null, "Still here"]])
+    expect(spoken(current!)).toEqual([[null, "Release Helper replied: Shipping now"]])
 
     const ended = await jsonRequest(running.server, `/v1/voice/calls/${second.id}`, {
       method: "DELETE"
@@ -255,7 +269,13 @@ describe("/v1/voice", () => {
     expect(ended.status).toBe(204)
     expect(current?.sent.at(-1)).toMatchObject({ type: "session.close" })
     current?.emit({ type: "session.closed", reason: "close_requested" })
-    await botSends(running, bot.sessionId, "Anyone?")
-    expect(spoken(current!)).toEqual([[null, "Still here"]])
+    const late = await botReplies(running, bot.sessionId, thread!.threadId, "Shipped")
+    expect(late.status).toBe(200)
+    expect(spoken(current!)).toEqual([[null, "Release Helper replied: Shipping now"]])
+
+    await call(running, bot.sessionId)
+    const remembered = live.sessions[2]?.session.input[0]?.content[0]?.text
+    expect(remembered).toContain("You: Ship it")
+    expect(remembered).toContain("Release Helper: Shipped")
   })
 })
