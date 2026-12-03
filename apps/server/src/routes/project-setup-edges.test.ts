@@ -10,10 +10,10 @@ import {
 import { homedir, tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
+import { MAX_CLONE_FOLDER_SUFFIX } from "@codevisor/worktrees"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { jsonRequest, listSubjectEvents, start } from "../test-support.js"
-import { MAX_CLONE_FOLDER_SUFFIX } from "./project-clone.js"
 import {
   fakeCli,
   git,

@@ -1,4 +1,3 @@
-import { rmdirSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { homedir } from "node:os"
 import { isAbsolute, relative, resolve } from "node:path"
@@ -9,7 +8,6 @@ import {
   UpdateProjectRequest as UpdateProjectRequestSchema
 } from "@codevisor/api"
 import { isScratchFolder, worktreesRoot } from "@codevisor/db"
-import { isGitWorkTree, listProjectGitBranches, trashDirectory } from "@codevisor/worktrees"
 
 import {
   appendAndPublish,
@@ -147,9 +145,9 @@ const listProjects = async (
   serverId: string,
   response: ServerResponse
 ): Promise<boolean> => {
-  const environment = await (services.resolveGitEnvironment?.() ?? Promise.resolve(process.env))
+  const environment = await services.checkouts.gitEnvironment()
   const projects = await reconcileProjectRepoUrls(
-    services.db,
+    services,
     serverId,
     await run(services.db.listProjects),
     environment
@@ -157,7 +155,9 @@ const listProjects = async (
   writeJson(
     response,
     200,
-    await Promise.all(projects.map((project) => probeProject(serverId, project)))
+    await Promise.all(
+      projects.map((project) => probeProject(services.checkouts, serverId, project))
+    )
   )
   return true
 }
@@ -174,7 +174,7 @@ const createProject = async (
     fanout,
     await readSchema(request, CreateProjectRequestSchema)
   )
-  writeJson(response, 201, await probeProject(serverId, project))
+  writeJson(response, 201, await probeProject(services.checkouts, serverId, project))
   return true
 }
 
@@ -189,15 +189,14 @@ const updateProject = async (
   const payload = await readSchema(request, UpdateProjectRequestSchema)
   const project = await run(services.db.updateProject(projectId, payload))
   await appendAndPublish(services.db, fanout, "project.updated", project.id, project)
-  writeJson(response, 200, await probeProject(serverId, project))
+  writeJson(response, 200, await probeProject(services.checkouts, serverId, project))
   return true
 }
 
-const retireEmptyScratchFolder = (folderPath: string): void => {
-  try {
-    rmdirSync(folderPath)
-  } catch {}
-}
+const retireEmptyScratchFolder = (
+  services: CodevisorServerServices,
+  folderPath: string
+): Promise<void> => services.checkouts.removeEmptyDirectory(folderPath).catch(() => undefined)
 
 const deleteProjectFolder = async (
   services: CodevisorServerServices,
@@ -214,13 +213,13 @@ const deleteProjectFolder = async (
     url.searchParams.get("deleteFiles") === "true" &&
     isDeletableProjectFolder(folderPath)
   ) {
-    const trashed = await trashDirectory(folderPath, {
+    const trashed = await services.checkouts.trashDirectory(folderPath, {
       trashRoot: worktreeTrashRoot(),
       id: `project-${projectId}`
     })
-    archiveJobs(services).track(trashed.purged)
+    archiveJobs(services).trackPurge(trashed)
   } else if (folderPath !== undefined && isScratchFolder(folderPath)) {
-    retireEmptyScratchFolder(folderPath)
+    await retireEmptyScratchFolder(services, folderPath)
   }
 }
 
@@ -255,12 +254,16 @@ const listProjectBranches = async (
 ): Promise<boolean> => {
   const project = await getProjectOrFail(services.db, branchProjectId)
   const location = localLocationOrFail(serverId, project)
-  assertLocationFolderExists(location)
-  if (!(await isGitWorkTree(location.folderPath))) {
+  await assertLocationFolderExists(services.checkouts, location)
+  if (!(await services.checkouts.isGitWorkTree(location.folderPath))) {
     throw new HttpFailure(422, `Project folder is not a git repository: ${location.folderPath}`)
   }
-  const environment = await (services.resolveGitEnvironment?.() ?? Promise.resolve(process.env))
-  writeJson(response, 200, await listProjectGitBranches(location.folderPath, environment))
+  const environment = await services.checkouts.gitEnvironment()
+  writeJson(
+    response,
+    200,
+    await services.checkouts.listProjectGitBranches(location.folderPath, environment)
+  )
   return true
 }
 

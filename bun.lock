@@ -524,8 +524,10 @@
         "@codevisor/adapter-pi": "workspace:*",
         "@codevisor/agent-runtime": "workspace:*",
         "@codevisor/api": "workspace:*",
+        "@codevisor/git-hosts": "workspace:*",
         "@codevisor/processes": "workspace:*",
         "@codevisor/terminal": "workspace:*",
+        "@codevisor/worktrees": "workspace:*",
         "effect": "4.0.0-beta.92",
       },
       "devDependencies": {
@@ -602,6 +604,7 @@
       "name": "@codevisor/worktrees",
       "dependencies": {
         "@codevisor/api": "workspace:*",
+        "@codevisor/git-hosts": "workspace:*",
       },
       "devDependencies": {
         "@codevisor/vitest-config": "workspace:*",

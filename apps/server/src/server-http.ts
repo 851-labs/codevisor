@@ -1,4 +1,3 @@
-import { statSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import type { EventEnvelope, Project, ProjectLocation, SessionSummary } from "@codevisor/api"
@@ -7,7 +6,7 @@ import { AttachmentStoreError } from "@codevisor/db"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { NativeMcpError } from "@codevisor/mcp"
 import { SkillsError } from "@codevisor/skills"
-import { CloneError, GitError } from "@codevisor/worktrees"
+import { CloneError, GitError, type CheckoutService } from "@codevisor/worktrees"
 import { Effect, Schema } from "effect"
 
 import { routeTag } from "./infra/diagnostics/route-tag.js"
@@ -60,19 +59,21 @@ export const localLocationOrFail = (serverId: string, project: Project): Project
   return location
 }
 
-export const existingDirectory = (folderPath: string | null): string | undefined => {
-  if (folderPath === null || folderPath.length === 0) {
-    return undefined
-  }
-  try {
-    return statSync(folderPath).isDirectory() ? folderPath : undefined
-  } catch {
-    return undefined
-  }
+export const existingDirectoryIn = async (
+  checkouts: CheckoutService,
+  folderPath: string | null
+): Promise<string | undefined> => {
+  if (folderPath === null || folderPath.length === 0) return undefined
+
+  const [found] = await checkouts.existingDirectories([folderPath])
+  return found
 }
 
-export const assertLocationFolderExists = (location: ProjectLocation): void => {
-  if (existingDirectory(location.folderPath) === undefined) {
+export const assertLocationFolderExists = async (
+  checkouts: CheckoutService,
+  location: ProjectLocation
+): Promise<void> => {
+  if ((await existingDirectoryIn(checkouts, location.folderPath)) === undefined) {
     throw new HttpFailure(400, `Project folder does not exist: ${location.folderPath}`)
   }
 }

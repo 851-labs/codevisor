@@ -1,4 +1,5 @@
 import type { SessionSummary, Workspace, WorkspacePane } from "@codevisor/api"
+import type { CheckoutService, TrashHandle } from "@codevisor/worktrees"
 
 import {
   archiveAgentsCreatedBy,
@@ -32,6 +33,7 @@ import { withWorktreeLifecycle } from "./worktree-lifecycle.js"
 
 export interface ArchiveJobs {
   readonly track: (work: Promise<void>) => void
+  readonly trackPurge: (trashed: TrashHandle) => void
   readonly idle: () => Promise<void>
   readonly jobsFinished: () => Promise<void>
 }
@@ -42,7 +44,7 @@ interface ArchiveJobQueue extends ArchiveJobs {
 
 const queues = new WeakMap<CodevisorServerServices, ArchiveJobQueue>()
 
-const makeQueue = (): ArchiveJobQueue => {
+const makeQueue = (checkouts: CheckoutService): ArchiveJobQueue => {
   const outstanding = new Set<Promise<void>>()
   let tail: Promise<void> = Promise.resolve()
   const track = (work: Promise<void>): void => {
@@ -58,6 +60,7 @@ const makeQueue = (): ArchiveJobQueue => {
       return result
     },
     track,
+    trackPurge: (trashed) => track(checkouts.waitForPurge(trashed.purge)),
     jobsFinished: () => tail,
     idle: async () => {
       while (outstanding.size > 0) await Promise.all(outstanding)
@@ -68,7 +71,7 @@ const makeQueue = (): ArchiveJobQueue => {
 const queueFor = (services: CodevisorServerServices): ArchiveJobQueue => {
   let queue = queues.get(services)
   if (queue === undefined) {
-    queue = makeQueue()
+    queue = makeQueue(services.checkouts)
     queues.set(services, queue)
   }
   return queue

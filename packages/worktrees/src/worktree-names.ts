@@ -65,3 +65,19 @@ export const availableProductionWorktreeName = (
   }
   throw new Error("Unable to allocate a unique production worktree name")
 }
+
+export const availableWorktreeName = (base: string, existing: ReadonlySet<string>): string => {
+  if (!existing.has(base)) {
+    return base
+  }
+  for (let number = 2; number <= existing.size + 2; number += 1) {
+    const suffix = `-${number}`
+    const stem = base.slice(0, 64 - suffix.length).replace(/-+$/g, "")
+    const candidate = `${stem}${suffix}`
+    if (!existing.has(candidate)) {
+      return candidate
+    }
+  }
+  /* v8 ignore next */
+  throw new Error("Unable to allocate a unique worktree name")
+}

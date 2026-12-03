@@ -14,10 +14,11 @@ import type {
   WireAccount,
   WireSessionOptions
 } from "./protocol.js"
+import type { ServiceMethodContext } from "./runner-service-methods.js"
 import { terminalMethods, type TerminalMethodContext } from "./runner-terminal-methods.js"
 import { promptInputFromWire } from "./wire.js"
 
-export interface MethodContext extends TerminalMethodContext {
+export interface MethodContext extends TerminalMethodContext, ServiceMethodContext {
   readonly runtime: AgentRuntimeService
   readonly account: (wire: WireAccount | undefined) => HarnessAccountContext | undefined
   readonly sink: (sink: number) => RuntimeEventSink

@@ -1,10 +1,8 @@
-import { readdirSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { basename } from "node:path"
 
 import type { Bot } from "@codevisor/api"
 import { AddBotProjectRequest } from "@codevisor/api"
-import { removeArchivedWorktreeFiles, rollbackFailedWorktree } from "@codevisor/worktrees"
 
 import {
   appendAndPublish,
@@ -70,22 +68,21 @@ export const removeBotCheckout = async (
   /* v8 ignore next */
   if (project === undefined) return
   const repoDir = localLocationOrFail(serverId, project).folderPath
-  const env = await (services.resolveGitEnvironment?.(repoDir) ?? Promise.resolve(process.env))
-  const trashed = await removeArchivedWorktreeFiles(repoDir, checkout.path, checkout.branch, {
-    trashRoot: worktreeTrashRoot(),
-    worktreeId: `bot-${bot.id}-${checkout.folderName}`,
-    env
-  })
-  archiveJobs(services).track(trashed.purged)
+  const env = await services.checkouts.gitEnvironment(repoDir)
+  const trashed = await services.checkouts.removeArchivedWorktreeFiles(
+    repoDir,
+    checkout.path,
+    checkout.branch,
+    { trashRoot: worktreeTrashRoot(), worktreeId: `bot-${bot.id}-${checkout.folderName}`, env }
+  )
+  archiveJobs(services).trackPurge(trashed)
 }
 
-const takenFolders = (bot: Bot): Set<string> => {
-  let entries: ReadonlyArray<string> = []
-  try {
-    entries = readdirSync(bot.rootPath)
-  } catch {}
-  return new Set([...entries, ...bot.projects.map((checkout) => checkout.folderName)])
-}
+const takenFolders = async (services: CodevisorServerServices, bot: Bot): Promise<Set<string>> =>
+  new Set([
+    ...(await services.checkouts.directoryNames(bot.rootPath)),
+    ...bot.projects.map((checkout) => checkout.folderName)
+  ])
 
 const addProject = async (
   services: CodevisorServerServices,
@@ -101,7 +98,7 @@ const addProject = async (
     services,
     basename(current.rootPath),
     source!,
-    takenFolders(current)
+    await takenFolders(services, current)
   )
   const bot = await run(
     services.db.addBotProject(current.id, {
@@ -110,12 +107,9 @@ const addProject = async (
       branch: checkout.branch
     })
   ).catch(async (cause: unknown) => {
-    await rollbackFailedWorktree(
-      checkout.source.repoDir,
-      checkout.path,
-      checkout.branch,
-      checkout.env
-    ).catch(swallowError)
+    await services.checkouts
+      .rollbackFailedWorktree(checkout.source.repoDir, checkout.path, checkout.branch, checkout.env)
+      .catch(swallowError)
     throw cause
   })
   await syncBotInstructions(services, bot).catch(swallowError)

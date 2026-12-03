@@ -8,6 +8,7 @@ import { Schema } from "effect"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { archiveJobs } from "../archive-jobs.js"
+import { testCheckouts } from "../test-support-stubs.js"
 import { jsonRequest, makeServices, startWithApp, tempDirs } from "../test-support.js"
 
 const tempFolder = (prefix: string): string => {
@@ -37,7 +38,7 @@ describe("workspace git routes", () => {
     )
     chmodSync(join(bin, "gh"), 0o755)
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }
-    const appServices = { ...services, resolveGitEnvironment: async () => env }
+    const appServices = { ...services, checkouts: testCheckouts(env) }
     const server = await startWithApp(appServices)
     await jsonRequest(server, "/v1/projects", {
       body: JSON.stringify({ folderPath: repoFolder, id: "git-project" }),
@@ -212,7 +213,7 @@ const sushiProjectWithFakeGh = async () => {
   writeFileSync(join(bin, "gh"), `#!/bin/sh\ncat "${ghAnswer}"\n`)
   chmodSync(join(bin, "gh"), 0o755)
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }
-  const appServices = { ...services, resolveGitEnvironment: async () => env }
+  const appServices = { ...services, checkouts: testCheckouts(env) }
   const server = await startWithApp(appServices)
   await jsonRequest(server, "/v1/projects", {
     body: JSON.stringify({ folderPath: repoFolder, id: "git-project" }),

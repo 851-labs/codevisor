@@ -29,7 +29,7 @@ describe("project repo identity", () => {
     const before = await run(services.db.getNavigationSnapshot)
     expect(before.projects[0]?.locations[0]?.isGitRepository).toBe(false)
     await execFileAsync("git", ["init"], { cwd: folder })
-    const reconciled = await reconcileProjectRepoUrls(services.db, "server-a", [
+    const reconciled = await reconcileProjectRepoUrls(services, "server-a", [
       {
         ...project,
         locations: [
@@ -41,8 +41,8 @@ describe("project repo identity", () => {
     expect(reconciled[0]!.locations[1]!.id).toBe("remote-location")
     const fanout = await run(makeEventFanout)
     await Promise.all([
-      backfillProjectRepoUrls(services.db, "server-a", fanout),
-      backfillProjectRepoUrls(services.db, "server-a", fanout)
+      backfillProjectRepoUrls(services, "server-a", fanout),
+      backfillProjectRepoUrls(services, "server-a", fanout)
     ])
     const after = await run(services.db.getNavigationSnapshot)
     expect(after.projects[0]?.locations[0]?.isGitRepository).toBe(true)
@@ -144,7 +144,7 @@ describe("project repo identity", () => {
       if (event.kind === "project.updated") updates.push(event.subjectId)
     })
     resetRepoUrlDiscoveryCache()
-    await backfillProjectRepoUrls(services.db, "server-a", fanout)
+    await backfillProjectRepoUrls(services, "server-a", fanout)
 
     const projects = new Map(
       (await run(services.db.listProjects)).map((project) => [project.id, project.repoUrl])
@@ -155,7 +155,7 @@ describe("project repo identity", () => {
     expect(updates).toEqual(["legacy-linked"])
 
     resetRepoUrlDiscoveryCache()
-    await backfillProjectRepoUrls(services.db, "server-a", fanout)
+    await backfillProjectRepoUrls(services, "server-a", fanout)
     expect(updates).toEqual(["legacy-linked"])
   })
 

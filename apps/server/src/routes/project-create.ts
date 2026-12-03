@@ -2,7 +2,6 @@ import type { CreateProjectRequest, Project } from "@codevisor/api"
 
 import {
   appendAndPublish,
-  existingDirectory,
   run,
   type CodevisorServerServices,
   type EventFanout
@@ -29,9 +28,6 @@ const folderRepoUrl = async (
   services: CodevisorServerServices,
   folderPath: string
 ): Promise<string | undefined> => {
-  if (existingDirectory(folderPath) === undefined) return undefined
-  return discoverRepoUrl(
-    folderPath,
-    await (services.resolveGitEnvironment?.() ?? Promise.resolve(process.env))
-  )
+  if ((await services.checkouts.existingDirectories([folderPath])).length === 0) return undefined
+  return discoverRepoUrl(services.checkouts, folderPath, await services.checkouts.gitEnvironment())
 }

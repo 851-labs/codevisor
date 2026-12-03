@@ -3,11 +3,7 @@ import { homedir, hostname } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 
-import {
-  makeDirectoryShellEnvCache,
-  makeShellEnvCache,
-  resolveShellEnv
-} from "@codevisor/agent-runtime"
+import { makeShellEnvCache, resolveShellEnv } from "@codevisor/agent-runtime"
 import type { DataUpgradeProgress } from "@codevisor/api"
 import { installServerNativeHost } from "@codevisor/automation"
 import {
@@ -230,15 +226,9 @@ export const runServe = (
     const { desktopResumed, ...sharing } = screenSharingProvider(dirname(databasePath))
     const withDesktop = desktopEnvironment({ dataDir: dirname(databasePath) })
     const shellEnv = makeShellEnvCache(() => resolveShellEnv())
-    const directoryEnv = makeDirectoryShellEnvCache((cwd) => resolveShellEnv({ cwd }), {
-      fallback: shellEnv.current
-    })
     const runner = bootRunner({
       dataDir: dirname(databasePath),
-      refreshLocalEnvironment: () => {
-        directoryEnv.clear()
-        return shellEnv.refresh()
-      },
+      refreshLocalEnvironment: shellEnv.refresh,
       desktopResumed,
       withDesktop,
       startup
@@ -269,7 +259,6 @@ export const runServe = (
     )
     const icon = yield* Effect.promise(() => iconGuess)
     useGitEnvironment(shellEnv.current)
-    const gitEnvironment = shellEnv.current()
     const sessionActivity = makeActiveWorkSleepInhibitor()
     let sharedAccounts: SharedAccounts | undefined
     const auth = initializeOptionalServerFeature("Harness authentication", () =>
@@ -387,7 +376,7 @@ export const runServe = (
     })
     void lifecycle?.finishPendingSetup().catch(() => undefined)
     void Effect.runPromise(agents.refreshEnvironment).catch(() => undefined)
-    void sweepTrashedWorktrees()
+    void sweepTrashedWorktrees(runner.checkouts).catch(() => undefined)
     yield* Effect.promise(runner.restored)
     startup.checkpoint("checkingHealth")
     const server = yield* startCodevisorServer(
@@ -395,10 +384,7 @@ export const runServe = (
         agents,
         attachments,
         db,
-        resolveGitEnvironment: (directory) => {
-          if (directory === undefined) return gitEnvironment
-          return directoryEnv.current(directory)
-        },
+        checkouts: runner.checkouts,
         gitHosts: makeGitHosts({ toolsDir: join(dirname(databasePath), "tools") }),
         terminal,
         ...(auth === undefined ? {} : { auth }),

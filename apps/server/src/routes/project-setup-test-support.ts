@@ -18,6 +18,7 @@ import { promisify } from "node:util"
 import { makeGitHosts, type GitHosts } from "@codevisor/git-hosts"
 import { expect, onTestFinished } from "vitest"
 
+import { testCheckouts } from "../test-support-stubs.js"
 import { jsonRequest, makeServices, startWithApp, tempDirs } from "../test-support.js"
 
 const execFileAsync = promisify(execFile)
@@ -48,7 +49,7 @@ export const startServer = async (env: NodeJS.ProcessEnv = process.env, gitHosts
   const { services } = await makeServices("server-a")
   const server = await startWithApp({
     ...services,
-    resolveGitEnvironment: async () => env,
+    checkouts: testCheckouts(env, gitHosts?.github.findPullRequest),
     ...(gitHosts === undefined ? {} : { gitHosts })
   })
   return { server, services }

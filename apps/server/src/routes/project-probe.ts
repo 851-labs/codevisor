@@ -1,13 +1,22 @@
 import type { Project } from "@codevisor/api"
 import { repoIdentityKey } from "@codevisor/api"
 import { isBotFolder, isScratchFolder } from "@codevisor/db"
-import { isGitWorkTree } from "@codevisor/worktrees"
+import type { CheckoutService } from "@codevisor/worktrees"
 
-import { existingDirectory } from "../server-context.js"
-
-export const probeProject = async (serverId: string, project: Project): Promise<Project> => {
+export const probeProject = async (
+  checkouts: CheckoutService,
+  serverId: string,
+  project: Project
+): Promise<Project> => {
   const isScratch = isScratchProject(project)
   const isBot = isBotProject(project)
+  const local = new Set(
+    await checkouts.existingDirectories(
+      project.locations
+        .filter((location) => location.serverId === serverId)
+        .map((location) => location.folderPath)
+    )
+  )
   return {
     ...project,
     ...(() => {
@@ -16,14 +25,9 @@ export const probeProject = async (serverId: string, project: Project): Promise<
     })(),
     locations: await Promise.all(
       project.locations.map(async (location) => {
-        if (
-          location.serverId !== serverId ||
-          existingDirectory(location.folderPath) === undefined
-        ) {
-          return location
-        }
+        if (location.serverId !== serverId || !local.has(location.folderPath)) return location
         if (isScratch || isBot) return { ...location, isGitRepository: false }
-        return { ...location, isGitRepository: await isGitWorkTree(location.folderPath) }
+        return { ...location, isGitRepository: await checkouts.isGitWorkTree(location.folderPath) }
       })
     ),
     ...(isScratch ? { isScratch: true } : {}),

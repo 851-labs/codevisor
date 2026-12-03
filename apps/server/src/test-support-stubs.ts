@@ -1,6 +1,12 @@
 import type { AgentRuntimeService } from "@codevisor/agent-runtime"
 import type { GoalStatus, Harness, NativeMcpScan, SkillsList } from "@codevisor/api"
+import { makeGitHosts } from "@codevisor/git-hosts"
 import { SkillsError } from "@codevisor/skills"
+import {
+  makeLocalCheckouts,
+  type CheckoutMachine,
+  type CheckoutService
+} from "@codevisor/worktrees"
 import { Effect } from "effect"
 
 import type { RestartCoordinator } from "./restart-drain.js"
@@ -172,3 +178,9 @@ export const withoutTaskControls: Pick<AgentRuntimeService, "stopTask" | "readTa
   stopTask: () => Effect.succeed(false),
   readTaskOutput: () => Effect.succeed(undefined)
 }
+
+export const testCheckouts = (
+  env: NodeJS.ProcessEnv = process.env,
+  findPullRequest: CheckoutMachine["findPullRequest"] = makeGitHosts().github.findPullRequest
+): CheckoutService =>
+  makeLocalCheckouts({ gitEnvironment: () => Promise.resolve(env), findPullRequest })

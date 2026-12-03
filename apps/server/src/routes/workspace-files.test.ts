@@ -194,7 +194,13 @@ describe("workspace files route", () => {
     const failure = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
       const failing = await workspaceFiles(
-        { ...f.services, resolveGitEnvironment: () => Promise.reject(new Error("no git")) },
+        {
+          ...f.services,
+          checkouts: {
+            ...f.services.checkouts,
+            gitEnvironment: () => Promise.reject(new Error("no git"))
+          }
+        },
         "workspace-files",
         throughLink.workspace
       )

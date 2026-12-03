@@ -12,10 +12,13 @@ import {
   type ResultOf,
   type RunnerFault,
   type RunnerMethod,
-  type RunnerTransport
+  type RunnerTransport,
+  type RuntimeErrorFields
 } from "./protocol.js"
 import { answerCallback, type CallbackOptions } from "./runner-link-callbacks.js"
 import { makeRunnerRefs, type Held, type Holder, type RunnerRefs } from "./runner-refs.js"
+import { reviveThrown } from "./thrown-errors.js"
+import { decodeValues, refusingDecodeHooks } from "./wire-values.js"
 
 export interface RunnerLinkOptions extends CallbackOptions {
   readonly onFault: (fault: RunnerFault) => void
@@ -121,8 +124,7 @@ const requestOn = async <M extends RunnerMethod>(
   const { id, settled } = state.requests.start({ method, held: held() })
   signal?.addEventListener("abort", () => state.send({ type: "abort", id }), { once: true })
   state.send({ type: "request", id, method, params: built })
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return (await settled) as ResultOf<M>
+  return await settled
 }
 
 const decodeRunnerMessage = Schema.decodeUnknownOption(RunnerMessage)
@@ -150,6 +152,9 @@ const receive = (message: RunnerMessage, state: LinkState, options: RunnerLinkOp
       return
     case "fault":
       options.onFault(message)
+      return
+    case "callback":
+      state.refs.callback(message.ref)?.(...decodeValues(message.args, refusingDecodeHooks))
       return
     case "terminalFrames":
       options.onTerminalFrames(message.connection, message.frames)
@@ -189,7 +194,7 @@ const settleResponse = (
   if (sessionId === undefined) state.refs.release(pending.held)
   else state.refs.adopt(sessionId, pending.held)
   if (error === undefined) state.requests.resolve(id, result)
-  else state.requests.reject(id, new AgentRuntimeError(error))
+  else state.requests.reject(id, failureOf(error))
 }
 
 const startedSessionId = (method: RunnerMethod, result: unknown): string | undefined => {
@@ -217,6 +222,13 @@ const deliverEvent = (
   void Promise.resolve()
     .then(() => sink(message.event))
     .then(acknowledge, acknowledge)
+}
+
+const failureOf = (error: RuntimeErrorFields): Error => {
+  if (error.thrown !== undefined) return reviveThrown(error.thrown)
+
+  const { thrown: _thrown, ...fields } = error
+  return new AgentRuntimeError(fields)
 }
 
 const runnerStopped = (operation: string): AgentRuntimeError =>

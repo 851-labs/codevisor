@@ -1,11 +1,9 @@
-import { realpathSync } from "node:fs"
-import { stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { isAbsolute, join, normalize, relative } from "node:path"
+import { isAbsolute, normalize, relative } from "node:path"
 
 import type { Workspace, WorkspaceFileChange, WorkspaceFileChanges } from "@codevisor/api"
 import type { WorkspaceFileEdit } from "@codevisor/db"
-import { gitWorkingChanges, type GitWorkingChanges } from "@codevisor/worktrees"
+import type { CheckoutChanges } from "@codevisor/worktrees"
 
 import {
   HttpFailure,
@@ -48,35 +46,23 @@ const workingChanges = async (
   serverId: string,
   workspace: Workspace
 ): Promise<
-  | {
-      readonly directory: string
-      readonly roots: ReadonlyArray<string>
-      readonly changes: GitWorkingChanges
-    }
+  | (CheckoutChanges & { readonly directory: string; readonly roots: ReadonlyArray<string> })
   | undefined
 > => {
   if (workspace.isArchived) return undefined
   const checkout = await workspaceGitCheckout(services, serverId, workspace)
   if (checkout === undefined) return undefined
   try {
-    const env = await (services.resolveGitEnvironment?.(checkout.directory) ??
-      Promise.resolve(process.env))
-    const real = realpathSync(checkout.directory)
+    const env = await services.checkouts.gitEnvironment(checkout.directory)
+    const changes = await services.checkouts.checkoutChanges(checkout.directory, env)
+    const real = changes.realDirectory
     return {
+      ...changes,
       directory: checkout.directory,
-      roots: real === checkout.directory ? [real] : [checkout.directory, real],
-      changes: await gitWorkingChanges(checkout.directory, env)
+      roots: real === checkout.directory ? [real] : [checkout.directory, real]
     }
   } catch (cause) {
     console.error("Could not read workspace changes:", cause)
-    return undefined
-  }
-}
-
-const modifiedAt = async (path: string): Promise<string | undefined> => {
-  try {
-    return (await stat(path)).mtime.toISOString()
-  } catch {
     return undefined
   }
 }
@@ -106,7 +92,7 @@ export const workspaceFiles = async (
   const files: Array<WorkspaceFileChange> = []
   for (const change of working.changes.files) {
     const edit = edits.get(change.path)
-    const changedAt = edit?.changedAt ?? (await modifiedAt(join(working.directory, change.path)))
+    const changedAt = edit?.changedAt ?? working.modifiedAt[change.path]
     files.push({
       path: change.path,
       added: change.added,

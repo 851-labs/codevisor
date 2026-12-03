@@ -15,7 +15,8 @@
     "test:coverage": "vitest run src --coverage"
   },
   "dependencies": {
-    "@codevisor/api": "workspace:*"
+    "@codevisor/api": "workspace:*",
+    "@codevisor/git-hosts": "workspace:*"
   },
   "devDependencies": {
     "@codevisor/vitest-config": "workspace:*",

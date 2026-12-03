@@ -6,7 +6,7 @@ import {
   alternateCloneUrl,
   CloneError,
   moreTellingFailure,
-  probeRemote,
+  type CheckoutService,
   type RemoteProbeResult
 } from "@codevisor/worktrees"
 
@@ -24,16 +24,17 @@ export const routeProjectCloneAccess = async (
   const repoUrl = payload.url.trim()
   if (!looksLikeGitUrl(repoUrl)) return writeJson(response, 200, invalidUrl)
 
-  const probe = await probeCloneUrls(repoUrl, await gitEnvironment(services))
+  const probe = await probeCloneUrls(services.checkouts, repoUrl, await gitEnvironment(services))
   writeJson(response, 200, cloneAccess(probe))
 }
 
 export const reachableCloneUrl = async (
+  checkouts: CheckoutService,
   repoUrl: string,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal
 ): Promise<string> => {
-  const probe = await probeCloneUrls(repoUrl, env, signal)
+  const probe = await probeCloneUrls(checkouts, repoUrl, env, signal)
   if (!probe.ok) throw new CloneError(probe.message, probe.code)
   return probe.url
 }
@@ -45,27 +46,29 @@ interface CloneUrlProbe extends RemoteProbeResult {
 const invalidUrl: ProjectCloneAccess = { ok: false, code: "invalid_url" }
 
 const probeCloneUrls = async (
+  checkouts: CheckoutService,
   repoUrl: string,
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal
 ): Promise<CloneUrlProbe> => {
-  const first = await probeAndLog(repoUrl, env, signal)
+  const first = await probeAndLog(checkouts, repoUrl, env, signal)
   if (first.ok) return { ...first, url: repoUrl }
 
   const alternate = alternateCloneUrl(repoUrl)
   if (alternate === undefined) return { ...first, url: repoUrl }
 
-  const second = await probeAndLog(alternate, env, signal)
+  const second = await probeAndLog(checkouts, alternate, env, signal)
   if (second.ok) return { ...second, url: alternate }
   return { ...moreTellingFailure(first, second), url: repoUrl }
 }
 
 const probeAndLog = async (
+  checkouts: CheckoutService,
   url: string,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal | undefined
 ): Promise<RemoteProbeResult> => {
-  const result = await probeRemote(url, env, signal)
+  const result = await checkouts.probeRemote(url, env, signal)
   if (!result.ok) logCloneFailure(url, result)
   return result
 }

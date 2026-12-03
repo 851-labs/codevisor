@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 
-import { withPriority } from "@codevisor/worktrees"
+import { withPriority } from "./low-priority.js"
 
 export type DirectorySize = (directory: string) => Promise<number | undefined>
 

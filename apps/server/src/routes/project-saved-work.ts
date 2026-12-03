@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { SavedProjectWork } from "@codevisor/api"
-import { restoreSavedWork, saveWork, type SavedWork } from "@codevisor/worktrees"
+import type { SavedWork } from "@codevisor/worktrees"
 
 import {
   getProjectOrFail,
@@ -21,7 +21,7 @@ export const saveProjectWork = async (
   response: ServerResponse
 ): Promise<boolean> => {
   const checkout = await projectCheckout(services, serverId, projectId)
-  const work = await saveWork(checkout.folderPath, checkout.environment)
+  const work = await services.checkouts.saveWork(checkout.folderPath, checkout.environment)
   if (work.bundle.byteLength > SAVED_WORK_MAX_BYTES) {
     throw new HttpFailure(413, tooLargeMessage(work.bundle.byteLength))
   }
@@ -38,7 +38,11 @@ export const restoreProjectWork = async (
 ): Promise<boolean> => {
   const work = await readSchema(request, SavedProjectWork)
   const checkout = await projectCheckout(services, serverId, projectId)
-  await restoreSavedWork(checkout.folderPath, savedWorkOf(work), checkout.environment)
+  await services.checkouts.restoreSavedWork(
+    checkout.folderPath,
+    savedWorkOf(work),
+    checkout.environment
+  )
   writeJson(response, 204, undefined)
   return true
 }
@@ -50,7 +54,7 @@ const projectCheckout = async (
 ) => {
   const project = await getProjectOrFail(services.db, projectId)
   const { folderPath } = localLocationOrFail(serverId, project)
-  return { folderPath, environment: await services.resolveGitEnvironment?.(folderPath) }
+  return { folderPath, environment: await services.checkouts.gitEnvironment(folderPath) }
 }
 
 const savedWorkOf = (work: SavedProjectWork): SavedWork => ({

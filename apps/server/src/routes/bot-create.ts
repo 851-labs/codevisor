@@ -1,19 +1,11 @@
 import { randomUUID } from "node:crypto"
-import { mkdirSync, readdirSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { basename, join } from "node:path"
 
 import type { Bot, BotMascot, Project, SessionSummary } from "@codevisor/api"
 import { CreateBotRequest as CreateBotRequestSchema } from "@codevisor/api"
 import { botPath, botsRoot, legacyBotsRoot } from "@codevisor/db"
-import {
-  addWorktree,
-  isGitWorkTree,
-  listCodevisorWorktreeBranchNames,
-  rollbackFailedWorktree,
-  trashDirectory,
-  worktreeStartPoint
-} from "@codevisor/worktrees"
+import { availableWorktreeName } from "@codevisor/worktrees"
 
 import {
   appendAndPublish,
@@ -37,11 +29,7 @@ import { greetNewBot } from "./bot-greeting.js"
 import { writeInstructions, type BotRepository } from "./bot-instructions.js"
 import { newBotMascot } from "./bot-mascots.js"
 import { isBotProject, isScratchProject } from "./project-probe.js"
-import {
-  availableWorktreeName,
-  slugifyWorktreeName,
-  worktreeBranchName
-} from "./project-worktree-create.js"
+import { slugifyWorktreeName, worktreeBranchName } from "./project-worktree-create.js"
 import { applySessionUpdate, createSessionIfMissing } from "./session-workspace.js"
 
 interface BotSource {
@@ -67,11 +55,11 @@ export const resolveSources = async (
   for (const projectId of unique) {
     const project = await getProjectOrFail(services.db, projectId)
     const location = localLocationOrFail(serverId, project)
-    assertLocationFolderExists(location)
+    await assertLocationFolderExists(services.checkouts, location)
     if (isScratchProject(project) || isBotProject(project)) {
       throw new HttpFailure(422, `${project.name} cannot be added to a bot`)
     }
-    if (!(await isGitWorkTree(location.folderPath))) {
+    if (!(await services.checkouts.isGitWorkTree(location.folderPath))) {
       throw new HttpFailure(422, `Project folder is not a git repository: ${location.folderPath}`)
     }
     sources.push({ project, repoDir: location.folderPath })
@@ -83,29 +71,15 @@ const allocateBotFolder = async (
   services: CodevisorServerServices,
   name: string
 ): Promise<string> => {
-  mkdirSync(botsRoot(), { recursive: true })
-  let legacyFolders: ReadonlyArray<string> = []
-  try {
-    legacyFolders = readdirSync(legacyBotsRoot())
-  } catch {}
-  const taken = new Set([
-    ...readdirSync(botsRoot()),
-    ...legacyFolders,
-    ...(await run(services.db.listBots)).map((bot) => basename(bot.rootPath))
-  ])
-  const base = slugifyWorktreeName(name) ?? "bot"
-  for (;;) {
-    const candidate = availableWorktreeName(base, taken)
-    try {
-      mkdirSync(join(botsRoot(), candidate))
-      return candidate
-    } catch (cause) {
-      /* v8 ignore start */
-      if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST")) throw cause
-      taken.add(candidate)
-      /* v8 ignore stop */
-    }
-  }
+  const slug = await services.checkouts.claimNamedFolder({
+    root: botsRoot(),
+    alsoTakenIn: [legacyBotsRoot()],
+    takenNames: (await run(services.db.listBots)).map((bot) => basename(bot.rootPath)),
+    naming: { base: slugifyWorktreeName(name) ?? "bot" }
+  })
+  /* v8 ignore next */
+  if (slug === undefined) throw new HttpFailure(500, "Could not allocate a bot folder")
+  return slug
 }
 
 export const checkOut = async (
@@ -119,11 +93,10 @@ export const checkOut = async (
     folders
   )
   folders.add(folderName)
-  const env = await (services.resolveGitEnvironment?.(source.repoDir) ??
-    Promise.resolve(process.env))
+  const env = await services.checkouts.gitEnvironment(source.repoDir)
   const branchName = availableWorktreeName(
     `bot-${slug}`,
-    new Set(await listCodevisorWorktreeBranchNames(source.repoDir, env))
+    new Set(await services.checkouts.listCodevisorWorktreeBranchNames(source.repoDir, env))
   )
   const checkout: BotCheckout = {
     source,
@@ -132,13 +105,25 @@ export const checkOut = async (
     branch: worktreeBranchName(branchName),
     env
   }
-  const startPoint = await worktreeStartPoint(source.repoDir, source.project.worktreeBase, env)
+  const { checkouts } = services
+  const startPoint = await checkouts.worktreeStartPoint(
+    source.repoDir,
+    source.project.worktreeBase,
+    env
+  )
   try {
-    await addWorktree(source.repoDir, checkout.path, checkout.branch, undefined, startPoint, env)
-  } catch (cause) {
-    await rollbackFailedWorktree(source.repoDir, checkout.path, checkout.branch, env).catch(
-      swallowError
+    await checkouts.addWorktree(
+      source.repoDir,
+      checkout.path,
+      checkout.branch,
+      undefined,
+      startPoint,
+      env
     )
+  } catch (cause) {
+    await checkouts
+      .rollbackFailedWorktree(source.repoDir, checkout.path, checkout.branch, env)
+      .catch(swallowError)
     throw cause
   }
   return checkout
@@ -182,18 +167,16 @@ const rollBack = async (
     }
   }
   for (const checkout of created.checkouts.toReversed()) {
-    await rollbackFailedWorktree(
-      checkout.source.repoDir,
-      checkout.path,
-      checkout.branch,
-      checkout.env
-    ).catch(swallowError)
+    await services.checkouts
+      .rollbackFailedWorktree(checkout.source.repoDir, checkout.path, checkout.branch, checkout.env)
+      .catch(swallowError)
   }
-  await trashDirectory(botPath(created.slug), {
-    trashRoot: worktreeTrashRoot(),
-    id: `bot-${created.slug}`
-  })
-    .then((trashed) => archiveJobs(services).track(trashed.purged))
+  await services.checkouts
+    .trashDirectory(botPath(created.slug), {
+      trashRoot: worktreeTrashRoot(),
+      id: `bot-${created.slug}`
+    })
+    .then((trashed) => archiveJobs(services).trackPurge(trashed))
     .catch(swallowError)
 }
 

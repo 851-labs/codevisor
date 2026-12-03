@@ -1,4 +1,3 @@
-import { existsSync, mkdirSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { dirname } from "node:path"
 
@@ -12,16 +11,12 @@ import type {
 import { CreateWorktreeRequest as CreateWorktreeRequestSchema } from "@codevisor/api"
 import { DatabaseError, type CodevisorDatabaseService, worktreePath } from "@codevisor/db"
 import {
-  addWorktree,
-  isGitWorkTree,
+  availableDevelopmentWorktreeName,
+  availableProductionWorktreeName,
+  availableWorktreeName,
   isWorktreeBranchCollision,
-  listCodevisorWorktreeBranchNames,
-  listRemoteCodevisorBranchNames,
-  rollbackFailedWorktree,
-  worktreeStartPoint
+  type CheckoutService
 } from "@codevisor/worktrees"
-import { availableDevelopmentWorktreeName } from "@codevisor/worktrees"
-import { availableProductionWorktreeName } from "@codevisor/worktrees"
 
 import {
   appendAndPublish,
@@ -103,17 +98,20 @@ export const planProjectWorktree = async (
   worktreeProjectId: string,
   payload: CreateWorktreeRequest
 ): Promise<WorktreePlan> => {
+  const { checkouts } = services
   const project = await getProjectOrFail(services.db, worktreeProjectId)
-  const location = worktreeableLocation(serverId, project)
-  if (!(await isGitWorkTree(location.folderPath))) throw notAGitRepository(location.folderPath)
+  const location = await worktreeableLocation(checkouts, serverId, project)
+  if (!(await checkouts.isGitWorkTree(location.folderPath))) {
+    throw notAGitRepository(location.folderPath)
+  }
 
   const existing = worktreeNameSet(await run(services.db.listWorktrees(project.id)))
-  addNames(existing, await listCodevisorWorktreeBranchNames(location.folderPath))
-  addNames(existing, await listRemoteCodevisorBranchNames(location.folderPath))
+  addNames(existing, await checkouts.listCodevisorWorktreeBranchNames(location.folderPath))
+  addNames(existing, await checkouts.listRemoteCodevisorBranchNames(location.folderPath))
   const requested = slugifyWorktreeName(payload.name)
 
   const environment = await locationGitEnvironment(services, location)
-  const startPoint = await worktreeStartPoint(
+  const startPoint = await checkouts.worktreeStartPoint(
     location.folderPath,
     project.worktreeBase,
     environment
@@ -138,7 +136,12 @@ const rollBackNewWorktree = async (
   worktree: Worktree,
   environment: NodeJS.ProcessEnv
 ): Promise<void> => {
-  const removed = await rollbackFailedWorktree(repoDir, worktree.path, worktree.branch, environment)
+  const removed = await services.checkouts.rollbackFailedWorktree(
+    repoDir,
+    worktree.path,
+    worktree.branch,
+    environment
+  )
   if (!removed) {
     throw new Error(
       `Left worktree ${worktree.name} in place: its checkout no longer matches the one this start created`
@@ -157,22 +160,6 @@ export const slugifyWorktreeName = (name: string | undefined): string | undefine
   return slug.length > 0 ? slug : undefined
 }
 
-export const availableWorktreeName = (base: string, existing: ReadonlySet<string>): string => {
-  if (!existing.has(base)) {
-    return base
-  }
-  for (let number = 2; number <= existing.size + 2; number += 1) {
-    const suffix = `-${number}`
-    const stem = base.slice(0, 64 - suffix.length).replace(/-+$/g, "")
-    const candidate = `${stem}${suffix}`
-    if (!existing.has(candidate)) {
-      return candidate
-    }
-  }
-  /* v8 ignore next */
-  throw new Error("Unable to allocate a unique worktree name")
-}
-
 interface WorktreeSetup {
   readonly worktree: Worktree
   readonly branch: string
@@ -183,9 +170,13 @@ interface WorktreeSetup {
 const maxWorktreeAttempts = 100
 const lastWorktreeAttempt = maxWorktreeAttempts - 1
 
-const worktreeableLocation = (serverId: string, project: Project): ProjectLocation => {
+const worktreeableLocation = async (
+  checkouts: CheckoutService,
+  serverId: string,
+  project: Project
+): Promise<ProjectLocation> => {
   const location = localLocationOrFail(serverId, project)
-  assertLocationFolderExists(location)
+  await assertLocationFolderExists(checkouts, location)
   if (isScratchProject(project)) {
     throw new HttpFailure(422, "A scratch workspace folder cannot have worktrees")
   }
@@ -207,15 +198,15 @@ const addNames = (names: Set<string>, more: Iterable<string>): void => {
 const locationGitEnvironment = (
   services: CodevisorServerServices,
   location: ProjectLocation
-): Promise<NodeJS.ProcessEnv> =>
-  services.resolveGitEnvironment?.(location.folderPath) ?? Promise.resolve(process.env)
+): Promise<NodeJS.ProcessEnv> => services.checkouts.gitEnvironment(location.folderPath)
 
 export const addPlannedWorktree = async (plan: WorktreePlan): Promise<Worktree> => {
   const { services, config, fanout, payload, project, location, existing } = plan
   const { requested, environment, startPoint } = plan
   for (let attempt = 0; attempt < maxWorktreeAttempts; attempt += 1) {
     const name = nextWorktreeName(config, requested, existing)
-    if (existsSync(worktreePath(project.id, name))) {
+    const path = worktreePath(project.id, name)
+    if ((await services.checkouts.existingPaths([path])).length > 0) {
       existing.add(name)
       continue
     }
@@ -235,8 +226,8 @@ export const addPlannedWorktree = async (plan: WorktreePlan): Promise<Worktree> 
     const setup = beginWorktreeSetup(plan, worktree, branch)
     await setup.publish({ state: "started" })
     try {
-      mkdirSync(dirname(worktree.path), { recursive: true })
-      await addWorktree(
+      await services.checkouts.createDirectory(dirname(worktree.path))
+      await services.checkouts.addWorktree(
         location.folderPath,
         worktree.path,
         branch,
@@ -307,7 +298,7 @@ const abandonWorktree = async (
   cause: unknown
 ): Promise<never> => {
   try {
-    const removed = await rollbackFailedWorktree(
+    const removed = await plan.services.checkouts.rollbackFailedWorktree(
       plan.location.folderPath,
       setup.worktree.path,
       setup.branch,

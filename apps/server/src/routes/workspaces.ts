@@ -11,9 +11,8 @@ import {
   UpdateWorkspaceRequest as UpdateWorkspaceRequestSchema,
   UpsertWorkspaceRequest as UpsertWorkspaceRequestSchema
 } from "@codevisor/api"
-import { gitHead } from "@codevisor/worktrees"
+import type { CheckoutService } from "@codevisor/worktrees"
 
-import { gitHostsOf } from "../infra/git-hosts.js"
 import {
   appendAndPublish,
   applyWorkspaceArchiveEffects,
@@ -202,7 +201,7 @@ const workspaceGit = async (
   }
 
   const env = await gitEnvironment(services, checkout)
-  const head = await checkoutHead(checkout, env)
+  const head = await checkoutHead(services.checkouts, checkout, env)
   const branch = head.branch
   if (!includePullRequest) return head
   if (branch === null) return { ...head, pullRequest: null }
@@ -210,7 +209,7 @@ const workspaceGit = async (
   const owned = checkout.ownedBranch
   return {
     ...head,
-    pullRequest: await cachedPullRequest(gitHostsOf(services), checkout.directory, env, {
+    pullRequest: await cachedPullRequest(services.checkouts, checkout.directory, env, {
       branch,
       owned
     })
@@ -220,11 +219,14 @@ const workspaceGit = async (
 const gitEnvironment = (
   services: CodevisorServerServices,
   checkout: WorkspaceGitCheckout
-): Promise<NodeJS.ProcessEnv> =>
-  services.resolveGitEnvironment?.(checkout.directory) ?? Promise.resolve(process.env)
+): Promise<NodeJS.ProcessEnv> => services.checkouts.gitEnvironment(checkout.directory)
 
-const checkoutHead = (checkout: WorkspaceGitCheckout, env: NodeJS.ProcessEnv): Promise<GitHead> => {
-  if (checkout.branch === undefined) return gitHead(checkout.directory, env)
+const checkoutHead = (
+  checkouts: CheckoutService,
+  checkout: WorkspaceGitCheckout,
+  env: NodeJS.ProcessEnv
+): Promise<GitHead> => {
+  if (checkout.branch === undefined) return checkouts.gitHead(checkout.directory, env)
   return Promise.resolve({ branch: checkout.branch })
 }
 

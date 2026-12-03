@@ -1,5 +1,4 @@
 import type { Bot } from "@codevisor/api"
-import { trashDirectory } from "@codevisor/worktrees"
 
 import {
   appendAndPublish,
@@ -31,11 +30,11 @@ export const removeBot = async (
     id: bot.projectId
   })
   await appendAndPublish(services.db, fanout, "bot.updated", bot.id, { id: bot.id })
-  const trashed = await trashDirectory(bot.rootPath, {
+  const trashed = await services.checkouts.trashDirectory(bot.rootPath, {
     trashRoot: worktreeTrashRoot(),
     id: `bot-${bot.id}`
   })
-  archiveJobs(services).track(trashed.purged)
+  archiveJobs(services).trackPurge(trashed)
 }
 
 export const retireBotRuntime = async (

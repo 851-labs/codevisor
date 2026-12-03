@@ -1,7 +1,6 @@
 import type { Workspace, WorkspaceSize } from "@codevisor/api"
 
-import { directorySize } from "../infra/directory-size.js"
-import { existingDirectory, matchRouteParams, writeJson } from "../server-context.js"
+import { existingDirectoryIn, matchRouteParams, writeJson } from "../server-context.js"
 import type { RouteContext } from "./route-context.js"
 import { routeParam } from "./route-params.js"
 import { findWorkspace, requireWorkspace } from "./workspace-lookups.js"
@@ -18,20 +17,19 @@ const readWorkspaceSize = async (
   workspaceId: string
 ): Promise<boolean> => {
   const workspace = requireWorkspace(await findWorkspace(services, workspaceId), workspaceId)
-  writeJson(response, 200, await workspaceSize(workspace))
+  writeJson(response, 200, await workspaceSize(services, workspace))
   return true
 }
 
-const workspaceSize = async (workspace: Workspace): Promise<WorkspaceSize> => {
-  const directory = checkoutDirectory(workspace)
+const workspaceSize = async (
+  services: RouteContext["services"],
+  workspace: Workspace
+): Promise<WorkspaceSize> => {
+  if (workspace.isArchived) return {}
+  const directory = await existingDirectoryIn(services.checkouts, workspace.rootDirectory ?? null)
   if (directory === undefined) return {}
 
-  const bytes = await directorySize(directory)
+  const bytes = await services.checkouts.directorySize(directory)
   if (bytes === undefined) return {}
   return { bytes }
-}
-
-const checkoutDirectory = (workspace: Workspace): string | undefined => {
-  if (workspace.isArchived) return undefined
-  return existingDirectory(workspace.rootDirectory ?? null)
 }

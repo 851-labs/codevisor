@@ -1,4 +1,3 @@
-import { mkdirSync, readdirSync, rmdirSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import {
@@ -10,10 +9,6 @@ import {
   scratchWorkspacePath,
   scratchWorkspacesRoot
 } from "@codevisor/db"
-import {
-  availableDevelopmentWorktreeName,
-  availableProductionWorktreeName
-} from "@codevisor/worktrees"
 
 import {
   appendAndPublish,
@@ -27,28 +22,19 @@ import {
 } from "../server-context.js"
 import { probeProject } from "./project-probe.js"
 
-const allocateScratchWorkspaceFolder = (config: CodevisorServerConfig): string => {
-  mkdirSync(scratchWorkspacesRoot(), { recursive: true })
-  let legacyFolders: ReadonlyArray<string> = []
-  try {
-    legacyFolders = readdirSync(legacyScratchWorkspacesRoot())
-  } catch {}
-  const taken = new Set([...readdirSync(scratchWorkspacesRoot()), ...legacyFolders])
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const candidate =
-      config.worktreeNameStyle === "development"
-        ? availableDevelopmentWorktreeName(taken)
-        : availableProductionWorktreeName(taken)
-    try {
-      mkdirSync(scratchWorkspacePath(candidate))
-      return candidate
-    } catch {
-      /* v8 ignore next */
-      taken.add(candidate)
-    }
-  }
-  /* v8 ignore next 3 */
-  throw new HttpFailure(500, "Could not allocate a scratch workspace folder")
+const allocateScratchWorkspaceFolder = async (
+  services: CodevisorServerServices,
+  config: CodevisorServerConfig
+): Promise<string> => {
+  const name = await services.checkouts.claimNamedFolder({
+    root: scratchWorkspacesRoot(),
+    alsoTakenIn: [legacyScratchWorkspacesRoot()],
+    naming: { style: config.worktreeNameStyle }
+  })
+  /* v8 ignore next */
+  if (name === undefined)
+    throw new HttpFailure(500, "Could not allocate a scratch workspace folder")
+  return name
 }
 
 const writeExistingScratchProject = async (
@@ -61,7 +47,7 @@ const writeExistingScratchProject = async (
     (candidate) => candidate.id.toLowerCase() === requestedId.toLowerCase()
   )
   if (existing === undefined) return false
-  writeJson(response, 200, await probeProject(serverId, existing))
+  writeJson(response, 200, await probeProject(services.checkouts, serverId, existing))
   return true
 }
 
@@ -92,7 +78,7 @@ export const createScratchProject = async (
   )
     return true
   const { project } = await newScratchProject({ services, config, fanout }, requestedId)
-  writeJson(response, 201, await probeProject(serverId, project))
+  writeJson(response, 201, await probeProject(services.checkouts, serverId, project))
   return true
 }
 
@@ -100,7 +86,7 @@ export const newScratchProject = async (
   { services, config, fanout }: ScratchProjectDeps,
   id?: string
 ): Promise<CreatedScratchProject> => {
-  const name = allocateScratchWorkspaceFolder(config)
+  const name = await allocateScratchWorkspaceFolder(services, config)
   const folderPath = scratchWorkspacePath(name)
   const project = await run(
     services.db.createProject({ ...(id === undefined ? {} : { id }), folderPath, name })
@@ -109,7 +95,7 @@ export const newScratchProject = async (
   const rollBack = async () => {
     await run(services.db.deleteProject(project.id))
     await appendAndPublish(services.db, fanout, "project.deleted", project.id, { id: project.id })
-    rmdirSync(folderPath)
+    await services.checkouts.removeEmptyDirectory(folderPath)
   }
   return { project, rollBack }
 }
