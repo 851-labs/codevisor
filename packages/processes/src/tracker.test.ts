@@ -2,7 +2,13 @@ import { EventEmitter } from "node:events"
 
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest"
 
-import { stopTreeOnExit, trackProcessTree, type ProcessIdentity } from "./index.mjs"
+import {
+  ownedProcesses,
+  stopTreeOnExit,
+  trackProcessTree,
+  watchOwnedProcesses,
+  type ProcessIdentity
+} from "./index.mjs"
 
 const entry = (pid: number, ppid = 1, pgid = pid, startedAt = "first"): ProcessIdentity => ({
   pid,
@@ -229,4 +235,22 @@ it("finds a member that started after the last poll and remembers when it left",
   expect(tree.recentlyAlive(child, 2000)).toBe(true)
   expect(tree.recentlyAlive(child, 1000)).toBe(false)
   expect(tree.recentlyAlive({ ...child, startedAt: "reused" }, 2000)).toBe(false)
+})
+
+it("tells a supervisor what it holds as that changes, until it has stopped it", async () => {
+  const changes = vi.fn(() => ownedProcesses())
+  onTestFinished(watchOwnedProcesses(changes))
+  const f = await fixture([entry(30), entry(31, 30, 31)])
+  expect(changes).toHaveLastReturnedWith([entry(30), entry(31, 30, 31)])
+
+  f.set([entry(30), entry(31, 30, 31)])
+  await vi.advanceTimersByTimeAsync(250)
+  expect(changes).toHaveBeenCalledOnce()
+
+  f.set([entry(30), entry(32, 1, 32)])
+  await vi.advanceTimersByTimeAsync(250)
+  expect(changes).toHaveLastReturnedWith([entry(30)])
+
+  await f.tree.stop()
+  expect(changes).toHaveLastReturnedWith([])
 })

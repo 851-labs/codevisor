@@ -7,6 +7,7 @@ import {
   resolveShellEnv,
   type AgentRuntimeService
 } from "@codevisor/agent-runtime"
+import { ownedProcesses } from "@codevisor/processes"
 import { makeTerminalManager } from "@codevisor/terminal"
 import { Effect } from "effect"
 
@@ -14,12 +15,14 @@ import type { RunnerTransport } from "./protocol.js"
 import { agentProviderFactories } from "./providers.js"
 import { reportFaults } from "./runner-faults.js"
 import { serveRunner, type RunnerHost, type RunnerServices } from "./runner-host.js"
+import { reapRunnerProcesses, reportOwnedProcesses } from "./runner-reaping.js"
 import { makeTerminalPersistence } from "./terminal-persistence.js"
 
 export const runRunnerProcess = async (
   transport: RunnerTransport,
   dataDir: string
 ): Promise<void> => {
+  const stopReporting = reportOwnedProcesses(transport.send)
   const served = serveRunner(transport, (host) => machineServices(host, dataDir))
   reportFaults(served, (code) => process.exit(code))
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
@@ -32,6 +35,8 @@ export const runRunnerProcess = async (
   served.services.saveTerminals()
   served.services.terminals.hangUp()
   await closeLoadedSessions(served.services.runtime)
+  stopReporting()
+  await reapRunnerProcesses(process.pid, ownedProcesses()).catch(() => undefined)
 }
 
 const sessionCloseLimitMs = 5_000

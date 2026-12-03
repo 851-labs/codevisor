@@ -36,6 +36,41 @@ const initialState = (pid, table, detached) => {
   }
 }
 
+/** @type {Set<Map<number, import('./index.mjs').ProcessIdentity>>} */
+const ownedTrees = new Set()
+/** @type {Set<() => void>} */
+const ownershipListeners = new Set()
+
+const ownershipChanged = () => {
+  for (const listener of ownershipListeners) listener()
+}
+
+/** @returns {import('./index.mjs').ProcessIdentity[]}
+ */
+export function ownedProcesses() {
+  const owned = new Map()
+  for (const known of ownedTrees) for (const [pid, entry] of known) owned.set(pid, entry)
+  return [...owned.values()]
+}
+
+/** @param {() => void} listener @returns {() => void} */
+export function watchOwnedProcesses(listener) {
+  ownershipListeners.add(listener)
+  return () => {
+    ownershipListeners.delete(listener)
+  }
+}
+
+/** @param {Iterable<{pid: number, startedAt: string}>} before @param {Map<number, {startedAt: string}>} after */
+const sameMembers = (before, after) => {
+  let count = 0
+  for (const entry of before) {
+    count += 1
+    if (after.get(entry.pid)?.startedAt !== entry.startedAt) return false
+  }
+  return count === after.size
+}
+
 const POLL_MS = 250
 const DEPARTURE_LIMIT = 64
 
@@ -68,6 +103,11 @@ export async function trackProcessTree(pid, options = {}) {
   /** @type {Map<string, number>} */
   const departures = new Map()
   const { owner, known, group } = initialState(pid, await list(), options.detached ?? false)
+  ownedTrees.add(known)
+  if (known.size > 0) ownershipChanged()
+  const release = () => {
+    if (ownedTrees.delete(known) && known.size > 0) ownershipChanged()
+  }
   let trackGroup = group
   let polling = Promise.resolve()
   /** @param {import('./index.mjs').ListOptions} [listOptions] */
@@ -95,13 +135,18 @@ export async function trackProcessTree(pid, options = {}) {
       }
     }
     recordDepartures(departures, before, known, now())
+    if (ownedTrees.has(known) && !sameMembers(before, known)) ownershipChanged()
   }
   let disposed = false
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer
   /** @returns {void} */
   const schedule = () => {
-    if (disposed || (known.size === 0 && !trackGroup)) return
+    if (disposed) return
+    if (known.size === 0 && !trackGroup) {
+      release()
+      return
+    }
     timer = setTimeout(() => {
       polling = capture({ maxAgeMs: POLL_MS })
         .catch(() => undefined)
@@ -109,9 +154,13 @@ export async function trackProcessTree(pid, options = {}) {
     }, POLL_MS)
     timer.unref()
   }
-  const dispose = () => {
+  const stopPolling = () => {
     disposed = true
     clearTimeout(timer)
+  }
+  const dispose = () => {
+    stopPolling()
+    release()
   }
   schedule()
   /** @type {Promise<void> | undefined} */
@@ -120,7 +169,7 @@ export async function trackProcessTree(pid, options = {}) {
     /** @param {{graceMs?: number, includeRoot?: boolean}} [stopOptions] */
     stop: (stopOptions = {}) => {
       stopping ??= (async () => {
-        dispose()
+        stopPolling()
         await polling
         await capture()
         await stop(
@@ -129,6 +178,7 @@ export async function trackProcessTree(pid, options = {}) {
           ),
           stopOptions
         )
+        release()
       })().catch((error) => {
         stopping = undefined
         throw error
