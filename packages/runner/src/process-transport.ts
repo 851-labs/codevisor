@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { AgentRuntimeError } from "@codevisor/agent-runtime"
 import type { ProcessIdentity } from "@codevisor/processes"
 
+import { ensureNotInheritable } from "./connection-inheritance.js"
 import type { RunnerTransport } from "./protocol.js"
 import { pinRunnerFiles } from "./runner-files.js"
 import { ownedProcessesIn, reapRunnerProcesses } from "./runner-reaping.js"
@@ -110,8 +111,10 @@ const superviseRunner = (
   })
 }
 
-export const parentTransport = (): RunnerTransport =>
-  framedTransport(new Socket({ fd: RUNNER_CONNECTION_FD, readable: true, writable: true }))
+export const parentTransport = (): RunnerTransport => {
+  ensureNotInheritable(RUNNER_CONNECTION_FD)
+  return framedTransport(new Socket({ fd: RUNNER_CONNECTION_FD, readable: true, writable: true }))
+}
 
 const pendingTransport = (connection: Promise<RunnerConnection>): RunnerTransport => {
   const withTransport = (use: (transport: RunnerTransport) => void, failed?: () => void): void => {
