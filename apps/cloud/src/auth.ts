@@ -11,6 +11,7 @@ import { appleOptions, hasAppleAuth, revokeAppleAuthorization } from "./apple-au
 import { nativeAppleAuth } from "./apple-native.js"
 import { emailAuthPlugin, hasEmailAuth } from "./email-auth.js"
 import { isDevAuthEnabled, type CloudEnv } from "./env.js"
+import { OAUTH_SESSION_JWT_PATH, oauthServerPlugins } from "./oauth-server.js"
 import { accountRealtime } from "./realtime.js"
 
 export const MACHINE_CLIENT_ID = "codevisor-machine"
@@ -44,7 +45,7 @@ export const createAuth = (env: CloudEnv) => {
         trustedProviders: ["apple", "github"]
       }
     },
-    disabledPaths: ["/unlink-account", "/sign-in/email-otp"],
+    disabledPaths: ["/unlink-account", "/sign-in/email-otp", OAUTH_SESSION_JWT_PATH],
     user: {
       deleteUser: {
         enabled: true,
@@ -94,7 +95,8 @@ export const createAuth = (env: CloudEnv) => {
         validateClient: (clientId: string) => clientId === MACHINE_CLIENT_ID,
         interval: devAuth ? "0s" : "5s"
       }),
-      apiKey({ enableMetadata: true, rateLimit: { enabled: false } })
+      apiKey({ enableMetadata: true, rateLimit: { enabled: false } }),
+      ...oauthServerPlugins(env)
     ]
   })
 }

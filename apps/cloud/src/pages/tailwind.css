@@ -2,6 +2,7 @@
 
 @source "./pages.tsx";
 @source "./login.tsx";
+@source "./oauth-consent.tsx";
 
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -315,6 +316,76 @@
 #auth button:focus-visible {
   outline: 2px solid #d4d4d8;
   outline-offset: 4px;
+}
+.consent-strong {
+  color: #ededf0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.consent-grants {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+  padding: 14px 16px 14px 34px;
+  border: 1px solid #29292e;
+  border-radius: 10px;
+  background: #1c1c1f;
+  list-style: disc;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #d4d4d8;
+}
+.consent-return {
+  margin-bottom: 20px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #a1a1ab;
+}
+.consent-warning {
+  margin-bottom: 20px;
+  background: #e2bf790b;
+  border-color: #e2bf7930;
+  color: #e9cf98;
+}
+#consent > .auth-error {
+  margin-bottom: 20px;
+}
+.consent-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.consent-deny {
+  min-height: 46px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid #3f3f46;
+  border-radius: 8px;
+  background: transparent;
+  color: #d4d4d8;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+.consent-deny:hover {
+  background: #27272a;
+}
+#consent button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+#consent button:focus-visible {
+  outline: 2px solid #d4d4d8;
+  outline-offset: 4px;
+}
+.consent-footnote {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #8a8a94;
 }
 @keyframes auth-spin {
   to {
