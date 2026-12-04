@@ -1,7 +1,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { availableParallelism } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { developmentLayout } from "../packages/devtools/src/dev-layout.ts"
@@ -156,12 +156,8 @@ export async function runTestBundles(packagePath, selection, run = runSwift) {
         ],
         environment
       )
-      process.stdout.write(result.output)
-      if (result.timedOut) {
-        console.error(
-          `swift:test: ${bundle} ran past ${bundleTimeLimitMs / 60_000} min and was stopped`
-        )
-      }
+      await new Promise((written) => process.stdout.write(result.output, written))
+      if (result.timedOut) reportTimedOut(bundle, result.stillRunning)
       if (result.code !== 0 || !/Test run with \d+ tests?/.test(result.output)) {
         console.error(
           `swift:test: ${bundle} failed or did not run (exit ${result.code}${result.signal ? `, signal ${result.signal}` : ""})`
@@ -196,10 +192,38 @@ export function runBundle(helper, bundle, args, env, timeLimitMs = bundleTimeLim
     })
     child.once("close", (code, signal) => {
       clearTimeout(timer)
-      resolveBundle({ code, output, signal, timedOut })
+      resolveBundle({
+        code,
+        output,
+        signal,
+        timedOut,
+        stillRunning: timedOut ? unfinishedTests(output) : []
+      })
     })
   })
 }
+
+function reportTimedOut(bundle, stillRunning) {
+  const running = stillRunning.length > 0 ? stillRunning.join(", ") : "none reported"
+  announce(
+    "error",
+    "swift:test bundle timed out",
+    `${basename(bundle)} ran past ${bundleTimeLimitMs / 60_000} min and was stopped; tests still running: ${running}`
+  )
+}
+
+function unfinishedTests(output) {
+  const finished = new Set(testNames(output, finishedTestLine))
+  return testNames(output, startedTestLine).filter((name) => !finished.has(name))
+}
+
+function testNames(output, line) {
+  return [...output.matchAll(line)].map((match) => match[1]).filter((name) => name !== "run")
+}
+
+const startedTestLine = /^\S+ Test (?!case )(.+) started\.$/gm
+const finishedTestLine =
+  /^\S+ Test (?!case )(.+?)(?: with \d+ test cases?)? (?:passed|failed) after [\d.]+ seconds/gm
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const net = spawnSync("node", ["scripts/net-artifact.mjs", "ensure-swift"], {
