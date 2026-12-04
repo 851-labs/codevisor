@@ -11,13 +11,8 @@ import {
   type RunnerFault,
   type RunnerTransport
 } from "./protocol.js"
-import {
-  makeCallbacks,
-  makeUnackedEvents,
-  type Callbacks,
-  type Outbox,
-  type UnackedEvents
-} from "./runner-callbacks.js"
+import { makeCallbacks, type Callbacks, type Outbox } from "./runner-callbacks.js"
+import type { EventDelivery, EventSender } from "./runner-events.js"
 import type { MethodContext } from "./runner-methods.js"
 import { makeRequests, type Requests } from "./runner-requests.js"
 import { hostTerminals, type HostedTerminals } from "./runner-terminal-host.js"
@@ -46,26 +41,78 @@ export interface ServedRunner {
   readonly fault: (fault: RunnerFault) => void
 }
 
+export interface HostedRunner {
+  readonly serve: (transport: RunnerTransport) => ServedRunner
+  readonly services: () => RunnerServices | undefined
+  readonly fault: (fault: RunnerFault) => void
+}
+
+interface Connected {
+  readonly outbox: Outbox
+  readonly callbacks: Callbacks
+}
+
+export const hostRunner = (
+  makeServices: (host: RunnerHost) => RunnerServices,
+  delivery: EventDelivery
+): HostedRunner => {
+  let connected: Connected | undefined
+  let services: RunnerServices | undefined
+  const viaServer = <A>(use: (callbacks: Callbacks) => Promise<A>): Promise<A> =>
+    connected === undefined ? Promise.reject(serverAway()) : use(connected.callbacks)
+  const host: RunnerHost = {
+    launchEnvironment: (env) => viaServer((callbacks) => callbacks.launchEnvironment(env)),
+    terminalEnvironment: (env) => viaServer((callbacks) => callbacks.terminalEnvironment(env)),
+    desktopResumed: () => viaServer((callbacks) => callbacks.desktopResumed()),
+    restoringTerminals: (completed, total) =>
+      connected?.outbox.send({ type: "terminalsRestoring", completed, total })
+  }
+
+  return {
+    services: () => services,
+    fault: (fault) => connected?.outbox.send({ type: "fault", ...fault }),
+    serve: (transport) => {
+      const outbox = makeOutbox(transport)
+      const callbacks = makeCallbacks(outbox)
+      const current = { outbox, callbacks }
+      connected = current
+      outbox.send({ type: "ready", protocol: RUNNER_PROTOCOL, ...delivery.backlog() })
+      const events = delivery.attach(outbox.send)
+      transport.onResumed?.(events.resend)
+      services ??= makeServices(host)
+      return serveConnection(transport, { services, outbox, callbacks, events, delivery }, () => {
+        if (connected === current) connected = undefined
+      })
+    }
+  }
+}
+
 export const serveRunner = (
   transport: RunnerTransport,
-  makeServices: (host: RunnerHost) => RunnerServices
+  makeServices: (host: RunnerHost) => RunnerServices,
+  delivery: EventDelivery
+): ServedRunner => hostRunner(makeServices, delivery).serve(transport)
+
+interface ConnectionParts {
+  readonly services: RunnerServices
+  readonly outbox: Outbox
+  readonly callbacks: Callbacks
+  readonly events: EventSender
+  readonly delivery: EventDelivery
+}
+
+const serveConnection = (
+  transport: RunnerTransport,
+  { services, outbox, callbacks, events, delivery }: ConnectionParts,
+  disconnected: () => void
 ): ServedRunner => {
-  const outbox = makeOutbox(transport)
-  const events = makeUnackedEvents(outbox.send)
-  const callbacks = makeCallbacks(outbox)
   const streams = makeByteStreams(outbox.send)
-  const services = makeServices({
-    launchEnvironment: callbacks.launchEnvironment,
-    terminalEnvironment: callbacks.terminalEnvironment,
-    desktopResumed: callbacks.desktopResumed,
-    restoringTerminals: (completed, total) =>
-      outbox.send({ type: "terminalsRestoring", completed, total })
-  })
   const terminals = hostTerminals(services.terminals, outbox, callbacks.externalProcess)
   const requests = makeRequests(
     services.runtime,
     outbox,
-    methodContext({ services, outbox, events, callbacks, terminals, streams })
+    methodContext({ services, outbox, delivery, callbacks, terminals, streams }),
+    events.afterEarlierEvents
   )
 
   transport.onMessage((raw) => {
@@ -74,17 +121,16 @@ export const serveRunner = (
   })
   const closed = new Promise<void>((resolve) => {
     transport.onClose(() => {
+      disconnected()
       outbox.close()
       terminals.close()
-      events.releaseAll()
+      events.detach()
       callbacks.failAll()
-      requests.abortAll()
+      requests.abortConnectionWork()
       streams.closeAll(new Error("The server disconnected from the runner"))
       resolve()
     })
   })
-  outbox.send({ type: "ready", protocol: RUNNER_PROTOCOL })
-
   return {
     services,
     closed,
@@ -93,9 +139,11 @@ export const serveRunner = (
   }
 }
 
+const serverAway = (): Error => new Error("The Codevisor server isn't connected to the runner")
+
 interface Inbound {
   readonly requests: Requests
-  readonly events: UnackedEvents
+  readonly events: EventSender
   readonly callbacks: Callbacks
   readonly streams: ByteStreams
 }
@@ -111,7 +159,7 @@ const receive = (message: ClientMessage, inbound: Inbound): void => {
       inbound.requests.abort(message.id)
       return
     case "ack":
-      inbound.events.ack(message.seq)
+      inbound.events.confirm(message.journal, message.seq)
       return
     case "reply":
       inbound.callbacks.reply(message)
@@ -140,7 +188,7 @@ const makeOutbox = (transport: RunnerTransport): Outbox => {
 interface ContextParts {
   readonly services: RunnerServices
   readonly outbox: Outbox
-  readonly events: UnackedEvents
+  readonly delivery: EventDelivery
   readonly callbacks: Callbacks
   readonly terminals: HostedTerminals
   readonly streams: ByteStreams
@@ -149,7 +197,7 @@ interface ContextParts {
 const methodContext = ({
   services,
   outbox,
-  events,
+  delivery,
   callbacks,
   terminals,
   streams
@@ -158,7 +206,8 @@ const methodContext = ({
   return {
     runtime: services.runtime,
     account: (wire) => (wire === undefined ? undefined : accountFromWire(wire, callbacks)),
-    sink: events.sinkFor,
+    sink: delivery.sinkFor,
+    answering: delivery.answering,
     sessionOptions: (wire) =>
       wire === undefined ? undefined : sessionOptionsFromWire(wire, enterStep),
     terminals: services.terminals,

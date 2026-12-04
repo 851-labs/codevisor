@@ -1,4 +1,3 @@
-import type { RuntimeEventSink } from "@codevisor/agent-runtime"
 import { Schema } from "effect"
 
 import { makePendingCalls } from "./pending-calls.js"
@@ -18,12 +17,6 @@ export interface Outbox {
   readonly close: () => void
 }
 
-export interface UnackedEvents {
-  readonly sinkFor: (sink: number) => RuntimeEventSink
-  readonly ack: (seq: number) => void
-  readonly releaseAll: () => void
-}
-
 export interface Callbacks {
   readonly beforeTurn: (account: number) => Promise<void>
   readonly oauthToken: (account: number, rejectedAccessToken?: string) => Promise<OAuthToken>
@@ -33,34 +26,6 @@ export interface Callbacks {
   readonly externalProcess: (call: ExternalProcessCall) => Promise<void>
   readonly reply: (message: Extract<ClientMessage, { type: "reply" }>) => void
   readonly failAll: () => void
-}
-
-export const makeUnackedEvents = (send: Outbox["send"]): UnackedEvents => {
-  let seq = 0
-  let open = true
-  const unacked = new Map<number, () => void>()
-
-  return {
-    sinkFor: (sink) => (event) => {
-      if (!open) return Promise.resolve()
-
-      seq += 1
-      const current = seq
-      return new Promise<void>((resolve) => {
-        unacked.set(current, resolve)
-        send({ type: "event", seq: current, sink, event })
-      })
-    },
-    ack: (acked) => {
-      unacked.get(acked)?.()
-      unacked.delete(acked)
-    },
-    releaseAll: () => {
-      open = false
-      for (const release of unacked.values()) release()
-      unacked.clear()
-    }
-  }
 }
 
 export const makeCallbacks = (outbox: Outbox): Callbacks => {

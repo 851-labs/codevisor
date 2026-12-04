@@ -10,7 +10,6 @@ import type {
   CreateSessionRequest,
   DataUpgradeProgress,
   EventEnvelope,
-  EventKind,
   FileMetadata,
   GitHead,
   GitPullRequest,
@@ -49,10 +48,12 @@ import { configureConnection } from "./connection-settings.js"
 import { createService } from "./create-service.js"
 import type { CreatedAgentsService } from "./created-agents-service.js"
 import { DatabaseError, attempt } from "./errors.js"
+import type { EventLogService } from "./events-service.js"
 import type { FileStorageService } from "./file-storage-service.js"
 import type { FleetBotsService } from "./fleet-bots-service.js"
 import type { FleetOutboxService } from "./fleet-outbox-service.js"
 import type { McpServerRemovalService } from "./mcp-service.js"
+import type { PendingTextCapturesService } from "./pending-text-captures-service.js"
 import type { PluginDatabaseService } from "./plugin-database-service.js"
 import type {
   HarnessAccountRecord,
@@ -65,6 +66,7 @@ import type {
   SaveNativeMcpRemovalRequest,
   UpdateHarnessAccountAuthRequest
 } from "./rows.js"
+import type { RunnerEventReceiptsService } from "./runner-event-receipts-service.js"
 import type { SavedChatService } from "./saved-chat-service.js"
 import type { SessionStandingService } from "./session-archive.js"
 import type { SessionForkService } from "./session-fork-service.js"
@@ -72,7 +74,6 @@ import type { SessionStateService } from "./session-state-types.js"
 import type { SessionSubscriptionsService } from "./session-subscriptions-service.js"
 import type { SteeredPromptQueueService } from "./steered-prompt-queue-types.js"
 import type { ReconcileQuietStreamingSession } from "./streaming-reconciliation-service.js"
-import type { SyncBatch } from "./sync-journal.js"
 import type { FinishedTurn } from "./turn-finish.js"
 import type {
   WorkspaceFileEdit,
@@ -107,6 +108,9 @@ export interface CodevisorDatabaseService
     AutoResumeService,
     FileStorageService,
     FleetOutboxService,
+    EventLogService,
+    RunnerEventReceiptsService,
+    PendingTextCapturesService,
     SteeredPromptQueueService,
     SessionStandingService {
   readonly getNavigationSnapshot: Effect.Effect<NavigationSnapshot, DatabaseError>
@@ -267,16 +271,6 @@ export interface CodevisorDatabaseService
     isGenerating: boolean,
     attachments?: ReadonlyArray<AttachmentRef>
   ) => Effect.Effect<void, DatabaseError>
-  readonly appendEvent: (
-    kind: EventKind,
-    subjectId: string,
-    payload: unknown
-  ) => Effect.Effect<EventEnvelope, DatabaseError>
-  readonly readSyncBatch: (
-    since: number,
-    subjectId?: string
-  ) => Effect.Effect<SyncBatch, DatabaseError>
-  readonly latestEventCursor: Effect.Effect<number, DatabaseError>
   readonly createPromptQueueItem: (
     sessionId: string,
     text: string,

@@ -1,15 +1,13 @@
-import type { CodevisorDatabaseService } from "@codevisor/db"
-
-import { run } from "../server-context.js"
+import type { EventWrites } from "../event-writes.js"
 
 const recentItems = 8
 
-export const echoesHiddenPrompt = async (
-  db: CodevisorDatabaseService,
+export const echoesHiddenPrompt = (
+  writes: EventWrites,
   sessionId: string,
   title: string
-): Promise<boolean> => {
-  const { items } = await run(db.getTranscriptPage(sessionId, undefined, recentItems))
+): boolean => {
+  const { items } = writes.read(writes.db.getTranscriptPage(sessionId, undefined, recentItems))
   const prompt = items.findLast((item) => item.role === "user")
   if (prompt?.origin !== "event") return false
 

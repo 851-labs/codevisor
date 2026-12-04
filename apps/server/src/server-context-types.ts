@@ -160,6 +160,7 @@ export interface CodevisorServerServices {
   readonly terminal: TerminalManagerService
   readonly checkouts: CheckoutService
   readonly files: FileService
+  readonly runnerEvents?: import("@codevisor/runner").RunnerEvents
   readonly turnStartSnapshotDeadline?: () => AbortSignal
   readonly gitHosts?: GitHosts
   readonly auth?: HarnessAuthManager

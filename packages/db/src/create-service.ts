@@ -23,12 +23,14 @@ import { makeHarnessService } from "./harness-service.js"
 import { makeMachineSettingsService } from "./machine-settings-service.js"
 import { makeMcpService } from "./mcp-service.js"
 import { makeNavigationService } from "./navigation-service.js"
+import { makePendingTextCapturesService } from "./pending-text-captures-service.js"
 import { makePluginAppContextsService } from "./plugin-app-contexts-service.js"
 import { makePluginEventSubscriptionsService } from "./plugin-event-subscriptions-service.js"
 import { makePluginEventsService } from "./plugin-events-service.js"
 import { makePluginSetupsService } from "./plugin-setups-service.js"
 import { makeProjectsService } from "./projects-service.js"
 import { makePromptQueueService } from "./prompt-queue-service.js"
+import { makeRunnerEventReceiptsService } from "./runner-event-receipts-service.js"
 import { makeSavedChatService } from "./saved-chat-service.js"
 import { createServiceContext } from "./service-context.js"
 import type { CodevisorDatabaseConfig, CodevisorDatabaseService } from "./service.js"
@@ -89,6 +91,8 @@ export const createService = (
     ...makePluginSetupsService(context),
     ...makeAutoResumeService(context),
     ...makeFleetOutboxService(context),
+    ...makeRunnerEventReceiptsService(context),
+    ...makePendingTextCapturesService(context),
     ...makeFilesService(context),
     ...makeDatabaseSpaceService(context),
     ...makeWorkspaceMediaService(context),

@@ -6,9 +6,10 @@ import { join } from "node:path"
 import type { EventEnvelope } from "@codevisor/api"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { writeEventsTogether } from "../event-writes.js"
 import { makeEventFanout } from "../server.js"
 import { makeServices, run, tempDirs } from "../test-support.js"
-import { promoteAssistantArtifacts } from "./assistant-artifacts.js"
+import { finalizeAssistantMessage } from "./assistant-artifacts.js"
 import { field } from "./response-test-support.js"
 import { sessionEventSink } from "./session-events.js"
 
@@ -124,9 +125,11 @@ describe("assistant artifact promotion", () => {
         content: { type: "text", text: "![x](https://attachments.codevisor.invalid/nope)" }
       }
     })
-    await expect(promoteAssistantArtifacts(services, fanout, "server-c", session.id)).resolves.toBe(
-      false
-    )
+    await expect(
+      writeEventsTogether(services.db, fanout, (writes) =>
+        finalizeAssistantMessage(writes, "server-c", session.id)
+      )
+    ).resolves.toBe(false)
   })
 
   it("still ends the turn when promotion fails", async () => {

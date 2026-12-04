@@ -1,12 +1,8 @@
 import type { AttachmentRef } from "@codevisor/api"
 import type { OpenAssistantText } from "@codevisor/db"
 
-import {
-  appendAndPublish,
-  run,
-  type CodevisorServerServices,
-  type EventFanout
-} from "../server-context.js"
+import { writeEventsTogether, type EventWrites } from "../event-writes.js"
+import { run, type CodevisorServerServices, type EventFanout } from "../server-context.js"
 import { attachmentRef, captureAssistantFile } from "./assistant-files.js"
 import { capturablePath } from "./capture-scope.js"
 import {
@@ -23,20 +19,95 @@ const referencedAttachmentIds = (markdown: string): ReadonlyArray<string> => [
   ...new Set([...markdown.matchAll(referencePattern)].map((match) => match[1]!))
 ]
 
-export const promoteAssistantArtifacts = async (
+export interface TextRewrite {
+  readonly text: OpenAssistantText
+  readonly source: string
+  readonly markdown: string
+  readonly attachments: ReadonlyArray<AttachmentRef>
+}
+
+export const prepareTextRewrites = async (
+  services: CodevisorServerServices,
+  sessionId: string,
+  texts: ReadonlyArray<OpenAssistantText>
+): Promise<ReadonlyArray<TextRewrite>> => {
+  if (texts.length === 0) return []
+
+  const { cwd } = await run(services.db.getSessionSummary(sessionId))
+  const rewrites: Array<TextRewrite> = []
+  for (const text of texts) {
+    const source = await run(services.db.readAssistantText(text.itemId, text.entryKey))
+    const existing = await itemAttachments(services, sessionId, text.itemId)
+    const captured = await captureMarkdownFiles(services, source, cwd, existing)
+    if (captured.markdown === source) continue
+    rewrites.push({ text, source, ...captured })
+  }
+  return rewrites
+}
+
+export const writeTextRewrites = (
+  writes: EventWrites,
+  serverId: string,
+  sessionId: string,
+  rewrites: ReadonlyArray<TextRewrite>
+): void => {
+  for (const { text, source, markdown, attachments } of rewrites) {
+    const current = writes.read(writes.db.readAssistantText(text.itemId, text.entryKey))
+    if (current !== source) continue
+    writes.append("session.output", sessionId, {
+      sessionUpdate: "assistant_text_rewritten",
+      itemId: text.itemId,
+      entryKey: text.entryKey,
+      markdown,
+      attachments: attachments.filter((file) => markdown.includes(file.fileId)),
+      serverId
+    })
+  }
+}
+
+export const captureAssistantTexts = async (
   services: CodevisorServerServices,
   fanout: EventFanout,
   serverId: string,
+  sessionId: string,
+  texts: ReadonlyArray<OpenAssistantText>
+): Promise<void> => {
+  const rewrites = await prepareTextRewrites(services, sessionId, texts).catch((cause: unknown) => {
+    console.error(
+      `Could not capture assistant files for ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`
+    )
+    return []
+  })
+  await writeEventsTogether(services.db, fanout, (writes) => {
+    writeTextRewrites(writes, serverId, sessionId, rewrites)
+    writes.read(writes.db.clearTextCaptures(texts))
+  })
+}
+
+export const captureLeftoverTexts = async (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  serverId: string
+): Promise<void> => {
+  const pending = await run(services.db.listPendingTextCaptures)
+  const bySession = Map.groupBy(pending, (text) => text.sessionId)
+  for (const [sessionId, texts] of bySession) {
+    await captureAssistantTexts(services, fanout, serverId, sessionId, texts)
+  }
+}
+
+export const closedTexts = (
+  before: ReadonlyArray<OpenAssistantText>,
+  after: ReadonlyArray<OpenAssistantText>
+): ReadonlyArray<OpenAssistantText> =>
+  before.filter((text) => !after.some((open) => sameText(open, text)))
+
+export const finalizeAssistantMessage = (
+  writes: EventWrites,
+  serverId: string,
   sessionId: string
-): Promise<boolean> => {
-  await captureAssistantTexts(
-    services,
-    fanout,
-    serverId,
-    sessionId,
-    await run(services.db.listOpenAssistantTexts(sessionId))
-  )
-  const page = await run(services.db.getTranscriptPage(sessionId, undefined, 8))
+): boolean => {
+  const page = writes.read(writes.db.getTranscriptPage(sessionId, undefined, 8))
   const item = [...page.items]
     .toReversed()
     .find((candidate) => candidate.role === "assistant" && candidate.isGenerating)
@@ -46,12 +117,12 @@ export const promoteAssistantArtifacts = async (
   const attachments: Array<AttachmentRef> = [...(item.attachments ?? [])]
   for (const id of ids) {
     if (attachments.some((file) => file.fileId === id)) continue
-    const metadata = await run(services.db.getFileMetadata(id))
+    const metadata = writes.read(writes.db.getFileMetadata(id))
     if (metadata === undefined) continue
     attachments.push(attachmentRef(metadata))
   }
   if (attachments.length === 0) return false
-  await appendAndPublish(services.db, fanout, "session.output", sessionId, {
+  writes.append("session.output", sessionId, {
     sessionUpdate: "assistant_message_finalized",
     markdown: item.text,
     ...(item.messageId === undefined ? {} : { messageId: item.messageId }),
@@ -59,48 +130,6 @@ export const promoteAssistantArtifacts = async (
     serverId
   })
   return true
-}
-
-export const withClosedTextCapture = async (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  serverId: string,
-  sessionId: string,
-  apply: () => Promise<void>
-): Promise<void> => {
-  const before = await run(services.db.listOpenAssistantTexts(sessionId))
-  await apply()
-  if (before.length === 0) return
-
-  const after = await run(services.db.listOpenAssistantTexts(sessionId))
-  const closed = before.filter((text) => !after.some((open) => sameText(open, text)))
-  await captureAssistantTexts(services, fanout, serverId, sessionId, closed)
-}
-
-const captureAssistantTexts = async (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  serverId: string,
-  sessionId: string,
-  texts: ReadonlyArray<OpenAssistantText>
-): Promise<void> => {
-  if (texts.length === 0) return
-
-  const { cwd } = await run(services.db.getSessionSummary(sessionId))
-  for (const text of texts) {
-    const source = await run(services.db.readAssistantText(text.itemId, text.entryKey))
-    const existing = await itemAttachments(services, sessionId, text.itemId)
-    const captured = await captureMarkdownFiles(services, source, cwd, existing)
-    if (captured.markdown === source) continue
-    await appendAndPublish(services.db, fanout, "session.output", sessionId, {
-      sessionUpdate: "assistant_text_rewritten",
-      itemId: text.itemId,
-      entryKey: text.entryKey,
-      markdown: captured.markdown,
-      attachments: captured.attachments.filter((file) => captured.markdown.includes(file.fileId)),
-      serverId
-    })
-  }
 }
 
 const itemAttachments = async (

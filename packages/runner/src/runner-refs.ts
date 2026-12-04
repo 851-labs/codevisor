@@ -1,9 +1,13 @@
-import type {
-  CreateSessionOptions,
-  HarnessAccountContext,
-  InspectionSteps,
-  LoadedAgentSessionInfo,
-  RuntimeEventSink
+import { randomUUID } from "node:crypto"
+
+import {
+  AgentRuntimeError,
+  eventRouteOf,
+  type CreateSessionOptions,
+  type HarnessAccountContext,
+  type InspectionSteps,
+  type LoadedAgentSessionInfo,
+  type RuntimeEventSink
 } from "@codevisor/agent-runtime"
 
 import type { WireAccount, WireSessionOptions } from "./protocol.js"
@@ -11,7 +15,8 @@ import { wireAccount, wireSessionOptions } from "./wire.js"
 
 export interface Holder {
   readonly account: (account: HarnessAccountContext | undefined) => WireAccount | undefined
-  readonly sink: (sink: RuntimeEventSink) => number
+  readonly route: (sink: RuntimeEventSink) => string
+  readonly answerKey: () => string
   readonly sessionOptions: (
     options: CreateSessionOptions | undefined
   ) => WireSessionOptions | undefined
@@ -22,7 +27,7 @@ export type ServiceCallback = (...args: ReadonlyArray<unknown>) => unknown
 
 export interface Held {
   readonly accounts: ReadonlyArray<number>
-  readonly sinks: ReadonlyArray<number>
+  readonly answers: ReadonlyArray<string>
   readonly steps: ReadonlyArray<number>
   readonly callbacks: ReadonlyArray<number>
 }
@@ -30,7 +35,6 @@ export interface Held {
 export interface RunnerRefs {
   readonly hold: () => { readonly holder: Holder; readonly held: () => Held }
   readonly account: (ref: number) => HarnessAccountContext | undefined
-  readonly sink: (ref: number) => RuntimeEventSink | undefined
   readonly steps: (ref: number) => InspectionSteps | undefined
   readonly callback: (ref: number) => ServiceCallback | undefined
   readonly release: (held: Held) => void
@@ -41,7 +45,6 @@ export interface RunnerRefs {
 export const makeRunnerRefs = (): RunnerRefs => {
   let nextRef = 0
   const accounts = new Map<number, HarnessAccountContext>()
-  const sinks = new Map<number, RuntimeEventSink>()
   const steps = new Map<number, InspectionSteps>()
   const callbacks = new Map<number, ServiceCallback>()
   const sessions = new Map<string, Held>()
@@ -55,7 +58,6 @@ export const makeRunnerRefs = (): RunnerRefs => {
 
   const release = (held: Held): void => {
     for (const ref of held.accounts) accounts.delete(ref)
-    for (const ref of held.sinks) sinks.delete(ref)
     for (const ref of held.steps) steps.delete(ref)
     for (const ref of held.callbacks) callbacks.delete(ref)
   }
@@ -64,7 +66,7 @@ export const makeRunnerRefs = (): RunnerRefs => {
     hold: () => {
       const held = {
         accounts: [] as number[],
-        sinks: [] as number[],
+        answers: [] as string[],
         steps: [] as number[],
         callbacks: [] as number[]
       }
@@ -73,7 +75,12 @@ export const makeRunnerRefs = (): RunnerRefs => {
           account === undefined
             ? undefined
             : wireAccount(account, add(accounts, account, held.accounts)),
-        sink: (sink) => add(sinks, sink, held.sinks),
+        route: routeOf,
+        answerKey: () => {
+          const key = randomUUID()
+          held.answers.push(key)
+          return key
+        },
         sessionOptions: (options) => {
           if (options === undefined) return undefined
 
@@ -86,18 +93,15 @@ export const makeRunnerRefs = (): RunnerRefs => {
       return { holder, held: () => held }
     },
     account: (ref) => accounts.get(ref),
-    sink: (ref) => sinks.get(ref),
     steps: (ref) => steps.get(ref),
     callback: (ref) => callbacks.get(ref),
     release,
     adopt: (sessionId, held) => {
-      release({ accounts: [], sinks: [], steps: held.steps, callbacks: held.callbacks })
+      release({ accounts: [], answers: [], steps: held.steps, callbacks: held.callbacks })
       const previous = sessions.get(sessionId)
-      if (previous !== undefined)
-        release({ accounts: [], sinks: previous.sinks, steps: [], callbacks: [] })
       sessions.set(sessionId, {
         accounts: [...(previous?.accounts ?? []), ...held.accounts],
-        sinks: held.sinks,
+        answers: [],
         steps: [],
         callbacks: []
       })
@@ -112,4 +116,14 @@ export const makeRunnerRefs = (): RunnerRefs => {
       }
     }
   }
+}
+
+const routeOf = (sink: RuntimeEventSink): string => {
+  const route = eventRouteOf(sink)
+  if (route !== undefined) return route
+
+  throw new AgentRuntimeError({
+    operation: "createAgentSession",
+    message: "An agent session's events need a route the server can deliver them to"
+  })
 }

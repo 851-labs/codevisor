@@ -1,5 +1,6 @@
 import {
   harnessCatalog,
+  routedEventSink,
   type AgentRuntimeService,
   type HarnessAccountContext
 } from "@codevisor/agent-runtime"
@@ -35,7 +36,7 @@ const goal = {
   updatedAt: "2026-12-02T00:00:00.000Z"
 }
 const gateway = { name: "codevisor", url: "http://127.0.0.1:1/mcp", bearerToken: "t" }
-const sink = () => undefined
+const sink = routedEventSink("chat-1", () => undefined)
 const sentAccount = expect.objectContaining({ id: "account-1", profileKind: "default" })
 
 const cases: ReadonlyArray<

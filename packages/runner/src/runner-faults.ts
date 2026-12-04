@@ -1,9 +1,12 @@
-import type { ServedRunner } from "./runner-host.js"
+import type { HostedRunner } from "./runner-host.js"
 
 const FAULT_BUDGET = 20
 const FAULT_WINDOW_MS = 60_000
 
-export const reportFaults = (served: ServedRunner, exit: (code: number) => void): void => {
+export const reportFaults = (
+  served: Pick<HostedRunner, "fault">,
+  exit: (code: number) => void
+): void => {
   let recent: number[] = []
   process.on("unhandledRejection", (reason) => {
     report(served, "unhandledRejection", reason)
@@ -16,7 +19,7 @@ export const reportFaults = (served: ServedRunner, exit: (code: number) => void)
   })
 }
 
-const report = (served: ServedRunner, origin: string, cause: unknown): void => {
+const report = (served: Pick<HostedRunner, "fault">, origin: string, cause: unknown): void => {
   const error = cause instanceof Error ? cause : new Error(String(cause))
   console.error(`[runner] ${origin} (runner kept running): ${error.stack ?? error.message}`)
   served.fault({

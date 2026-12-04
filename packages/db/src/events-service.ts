@@ -4,7 +4,7 @@ import { Effect } from "effect"
 
 import { chatState } from "./chat-items.js"
 import { cursorRows } from "./common-rows.js"
-import { attempt } from "./errors.js"
+import { attempt, type DatabaseError } from "./errors.js"
 import type { JsonRecord } from "./event-payloads.js"
 import {
   isSessionShellEvent,
@@ -18,7 +18,6 @@ import { canonicalUuid } from "./ids.js"
 import { materializeNavigationDelta } from "./navigation-delta.js"
 import { integer, rowReader } from "./row-reader.js"
 import type { ServiceContext } from "./service-context.js"
-import type { CodevisorDatabaseService } from "./service.js"
 import { projectSessionAttention, projectSessionSidebarState } from "./session-attention.js"
 import { linkSessionFiles } from "./session-files.js"
 import { projectSetupState } from "./setup-state.js"
@@ -27,9 +26,21 @@ import { readToolSnapshot, transcriptTextResource } from "./transcript-bodies.js
 import { splitsWorkedSection } from "./transcript-questions.js"
 import { textPatchForEvent } from "./transcript-state.js"
 
-export const makeEventsService = (
-  context: ServiceContext
-): Pick<CodevisorDatabaseService, "appendEvent" | "latestEventCursor" | "readSyncBatch"> => {
+export interface EventLogService {
+  readonly appendEvent: (
+    kind: EventKind,
+    subjectId: string,
+    payload: unknown
+  ) => Effect.Effect<EventEnvelope, DatabaseError>
+  readonly readSyncBatch: (
+    since: number,
+    subjectId?: string
+  ) => Effect.Effect<SyncBatch, DatabaseError>
+  readonly latestEventCursor: Effect.Effect<number, DatabaseError>
+  readonly writeTogether: <A>(write: () => A) => Effect.Effect<A, DatabaseError>
+}
+
+export const makeEventsService = (context: ServiceContext): EventLogService => {
   const { sqlite, config } = context
 
   const appendEvent = Effect.fn("CodevisorDatabase.appendEvent")(function* (
@@ -68,7 +79,8 @@ export const makeEventsService = (
           return batch
         })()
       ),
-    latestEventCursor: attempt("latestEventCursor", () => latestCursor(sqlite))
+    latestEventCursor: attempt("latestEventCursor", () => latestCursor(sqlite)),
+    writeTogether: (write) => attempt("writeTogether", () => sqlite.transaction(write)())
   }
 }
 

@@ -3,10 +3,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { EventEnvelope } from "@codevisor/api"
+import { Effect } from "effect"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { makeEventFanout } from "../server.js"
 import { makeServices, run, tempDirs } from "../test-support.js"
+import { captureLeftoverTexts } from "./assistant-artifacts.js"
 import { localArtifactPath, markdownFileReferences } from "./markdown-artifacts.js"
 import { sessionEventSink } from "./session-events.js"
 
@@ -41,10 +43,34 @@ const fixture = async () => {
     (await run(services.db.getTranscriptPage(session.id, undefined, 8))).items.find(
       (candidate) => candidate.role === "assistant"
     )!
-  return { services, folder, session, published, output, end, item }
+  return { services, fanout, folder, session, published, output, end, item }
 }
 
 describe("file delivery", () => {
+  it("captures a closed reply's file links on the next start when the server stopped first", async () => {
+    const f = await fixture()
+    writeFileSync(join(f.folder, "demo.mp4"), "recording")
+    await f.output({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "[View recording](./demo.mp4)" }
+    })
+    vi.spyOn(f.services.db, "readAssistantText").mockReturnValueOnce(Effect.never)
+
+    void f.output({ sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Read", kind: "read" })
+    await vi.waitFor(async () =>
+      expect(await run(f.services.db.listPendingTextCaptures)).toHaveLength(1)
+    )
+    expect((await f.item()).text).toBe("[View recording](./demo.mp4)")
+    vi.restoreAllMocks()
+
+    await captureLeftoverTexts(f.services, f.fanout, "file-delivery")
+    expect(await run(f.services.db.listPendingTextCaptures)).toEqual([])
+    await f.end()
+    const item = await f.item()
+    expect(item.text).toMatch(/^\[View recording\]\(https:\/\/attachments\.codevisor\.invalid\//)
+    expect(item.attachments).toMatchObject([{ name: "demo.mp4" }])
+  })
+
   it("keeps existing generated attachments when their canonical link is repeated", async () => {
     const f = await fixture()
     await f.output({

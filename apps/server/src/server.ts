@@ -52,6 +52,7 @@ import {
 import { makeSignInHandoffs } from "./routes/sign-in-handoffs.js"
 import { makeAuthSyncRefreshScheduler, publishMcpChanges } from "./routes/sync-readiness.js"
 import { runBackgroundSyncReconcile } from "./routes/sync-reconcilers.js"
+import { deliverRunnerEvents } from "./runner-event-routes.js"
 import { startServerArchiveRetention } from "./server-archive-retention.js"
 import {
   appendAndPublish,
@@ -411,6 +412,7 @@ export const startCodevisorServer = (
             const port = isAddressInfo(address) ? address.port : config.port
             services.mcp?.setBaseUrl(`http://${config.host}:${port}`)
             try {
+              await deliverRunnerEvents(services, fanout, config.id)
               await reconcileOrphanedSessionTurns(services, fanout, config.id)
             } catch (cause) {
               server.close()

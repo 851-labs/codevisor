@@ -42,7 +42,7 @@ export const runnerSessionMethods = (call: RunnerCall): SessionMethods => ({
     call("createAgentSession", (hold) => ({
       harnessId,
       cwd,
-      sink: hold.sink(sink),
+      events: hold.route(sink),
       ...accountField(hold.account(account)),
       ...(toolGateway === undefined ? {} : { toolGateway }),
       ...sessionOptionsField(hold.sessionOptions(sessionOptions))
@@ -52,7 +52,7 @@ export const runnerSessionMethods = (call: RunnerCall): SessionMethods => ({
       harnessId,
       agentSessionId,
       cwd,
-      sink: hold.sink(sink),
+      events: hold.route(sink),
       ...accountField(hold.account(account)),
       ...(toolGateway === undefined ? {} : { toolGateway }),
       ...sessionOptionsField(hold.sessionOptions(sessionOptions))
@@ -65,7 +65,11 @@ export const runnerSessionMethods = (call: RunnerCall): SessionMethods => ({
       ...(configSelections === undefined ? {} : { configSelections })
     })),
   prompt: (sessionId, input) =>
-    call("prompt", () => ({ sessionId, input: normalizePromptInput(input) })),
+    call("prompt", (hold) => ({
+      sessionId,
+      input: normalizePromptInput(input),
+      answerKey: hold.answerKey()
+    })),
   steer: (sessionId, input, steerId) =>
     call("steer", () => ({
       sessionId,

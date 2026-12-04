@@ -1,4 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import {
   AgentRuntimeError,
@@ -10,7 +12,9 @@ import {
   type HarnessAccountContext,
   type PromptInput,
   type ProviderEnvironment,
-  type RuntimeEmit
+  type RuntimeEmit,
+  type RuntimeEventSink,
+  routedEventSink
 } from "@codevisor/agent-runtime"
 import { makeLocalFiles, type FileService } from "@codevisor/files"
 import {
@@ -25,8 +29,12 @@ import { makeLocalCheckouts, type CheckoutService } from "@codevisor/worktrees"
 import { Effect } from "effect"
 import { onTestFinished } from "vitest"
 
+import type { EventReceipts } from "./event-inbox.js"
+import { openEventJournal, type EventJournal } from "./event-journal.js"
 import type { RunnerTransport } from "./protocol.js"
-import { serveRunner, type RunnerHost, type RunnerServices } from "./runner-host.js"
+import { acceptChannels } from "./resumable-channel.js"
+import { makeEventDelivery } from "./runner-events.js"
+import { hostRunner, type RunnerHost, type RunnerServices } from "./runner-host.js"
 import { connectRunner, type Runner, type RunnerOptions } from "./runner-runtime.js"
 import { decodeMessage, encodeMessage } from "./wire-frames.js"
 
@@ -37,7 +45,7 @@ export interface FakeHarness {
 
 export interface FakeTurn {
   readonly input: PromptInput
-  readonly emit: (title: string) => Promise<void>
+  readonly emit: (update: string | Readonly<Record<string, unknown>>) => Promise<void>
   readonly account: HarnessAccountContext | undefined
   readonly signal: AbortSignal
 }
@@ -52,11 +60,44 @@ export interface RunnerFixture {
   readonly terminals: TerminalManagerService
   readonly runner: Runner
   readonly runners: ReadonlyArray<StartedRunner>
+  readonly journal: () => EventJournal
+  readonly routed: (sink: RuntimeEventSink) => RuntimeEventSink
 }
 
 export interface StartedRunner {
+  readonly accept: (raw: RunnerTransport) => void
+  readonly drop: () => void
   readonly stop: () => void
-  readonly services: RunnerServices
+  readonly stopped: () => boolean
+}
+
+export const startTestRunner = (
+  makeServices: (host: RunnerHost) => RunnerServices,
+  journal: EventJournal
+): StartedRunner => {
+  const host = hostRunner(makeServices, makeEventDelivery(journal))
+  const channels = acceptChannels((channel) => host.serve(channel))
+  const raws: Array<RunnerTransport> = []
+  let stopped = false
+  return {
+    accept: (raw) => {
+      if (stopped) {
+        raw.close()
+        return
+      }
+      raws.push(raw)
+      channels.accept(raw)
+    },
+    drop: () => {
+      for (const raw of raws.splice(0)) raw.close()
+    },
+    stop: () => {
+      stopped = true
+      channels.end()
+      for (const raw of raws.splice(0)) raw.close()
+    },
+    stopped: () => stopped
+  }
 }
 
 export interface FixtureOptions extends Partial<
@@ -67,11 +108,15 @@ export interface FixtureOptions extends Partial<
   readonly saveTerminals?: () => void
   readonly checkouts?: CheckoutService
   readonly files?: FileService
+  readonly journal?: () => EventJournal
+  readonly reconnect?: boolean
+  readonly receipts?: EventReceipts
 }
 
 export const runnerFixture = (
   harness: FakeHarness,
-  launchEnvironment: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv = (env) => env
+  launchEnvironment: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv = (env) => env,
+  options: Pick<FixtureOptions, "journal" | "reconnect" | "receipts"> = {}
 ): RunnerFixture =>
   connectedRunner(
     (host) =>
@@ -80,7 +125,7 @@ export const runnerFixture = (
         providerFactories: [(environment) => fakeProvider(environment, harness)],
         launchEnvironment: host.launchEnvironment
       }),
-    { launchEnvironment }
+    { ...options, launchEnvironment }
   )
 
 export const connectedRunner = (
@@ -88,24 +133,45 @@ export const connectedRunner = (
   options: FixtureOptions = {}
 ): RunnerFixture => {
   const runners: StartedRunner[] = []
+  const sharedJournal = options.journal === undefined ? testJournal() : undefined
+  let latestJournal = sharedJournal
+  const journalFor = (): EventJournal => {
+    latestJournal = options.journal?.() ?? sharedJournal ?? testJournal()
+    return latestJournal
+  }
+  const makeServices = (host: RunnerHost): RunnerServices => ({
+    runtime: makeRuntime(host),
+    terminals: options.makeTerminals?.(host) ?? makeTerminalManager({ spawner: fakeSpawner() }),
+    saveTerminals: options.saveTerminals ?? (() => undefined),
+    checkouts:
+      options.checkouts ??
+      makeLocalCheckouts({
+        gitEnvironment: () => Promise.resolve(process.env),
+        findPullRequest: () => Promise.resolve(undefined)
+      }),
+    files: options.files ?? makeLocalFiles({ previewCache: tmpdir() })
+  })
+  const dial = (instance: StartedRunner): RunnerTransport => {
+    const [server, runnerEnd] = memoryTransportPair()
+    instance.accept(runnerEnd)
+    return server
+  }
   const runner = connectRunner({
     connect: () => {
-      const [server, transport] = memoryTransportPair()
-      const served = serveRunner(transport, (host) => ({
-        runtime: makeRuntime(host),
-        terminals: options.makeTerminals?.(host) ?? makeTerminalManager({ spawner: fakeSpawner() }),
-        saveTerminals: options.saveTerminals ?? (() => undefined),
-        checkouts:
-          options.checkouts ??
-          makeLocalCheckouts({
-            gitEnvironment: () => Promise.resolve(process.env),
-            findPullRequest: () => Promise.resolve(undefined)
-          }),
-        files: options.files ?? makeLocalFiles({ previewCache: tmpdir() })
-      }))
-      runners.push({ stop: transport.close, services: served.services })
-      return server
+      const instance = startTestRunner(makeServices, journalFor())
+      runners.push(instance)
+      return dial(instance)
     },
+    ...(options.reconnect === true
+      ? {
+          reconnect: () => {
+            const latest = runners.at(-1)
+            if (latest === undefined || latest.stopped()) throw new Error("No runner to reach")
+            return dial(latest)
+          },
+          reconnectDelayMs: 5
+        }
+      : {}),
     refreshLocalEnvironment: () => Promise.resolve(),
     launchEnvironment: options.launchEnvironment ?? ((env) => env),
     terminalEnvironment: options.terminalEnvironment ?? ((env) => env),
@@ -115,7 +181,48 @@ export const connectedRunner = (
     log: () => undefined
   })
   onTestFinished(() => runner.close())
-  return { runtime: runner.agents, terminals: runner.terminals, runner, runners }
+  const sinks = new Map<string, RuntimeEventSink>()
+  runner.events.deliverTo({
+    sinkFor: (route) => sinks.get(route),
+    receipts: options.receipts ?? memoryReceipts()
+  })
+  return {
+    runtime: runner.agents,
+    terminals: runner.terminals,
+    runner,
+    runners,
+    journal: () => latestJournal ?? journalFor(),
+    routed: (sink) => {
+      const route = `chat-${String(sinks.size + 1)}`
+      sinks.set(route, sink)
+      return routedEventSink(route, sink)
+    }
+  }
+}
+
+export const testJournal = (): EventJournal => {
+  const directory = mkdtempSync(join(tmpdir(), "runner-journal-"))
+  const journal = openEventJournal(directory, { sync: (_fd, done) => done(null) })
+  onTestFinished(() => {
+    journal.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  return journal
+}
+
+export const memoryReceipts = (): EventReceipts & {
+  readonly stored: Map<string, Map<string, number>>
+} => {
+  const stored = new Map<string, Map<string, number>>()
+  return {
+    stored,
+    applied: (journal) => Promise.resolve(new Map(stored.get(journal))),
+    record: (journal, route, seq) => {
+      const routes = stored.get(journal) ?? new Map<string, number>()
+      routes.set(route, seq)
+      stored.set(journal, routes)
+    }
+  }
 }
 
 export interface FakeTerminalProcess extends TerminalProcess {
@@ -152,7 +259,7 @@ export const fakeSpawner = (): FakeSpawner => {
 
 export const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect)
 
-const memoryTransportPair = (): readonly [RunnerTransport, RunnerTransport] => {
+export const memoryTransportPair = (): readonly [RunnerTransport, RunnerTransport] => {
   const left = memoryEnd()
   const right = memoryEnd()
   left.peer = right
@@ -225,8 +332,12 @@ const fakeHandle = (
       try: async (signal) => {
         const stopReason = await harness.prompt({
           input: typeof input === "string" ? { text: input } : input,
-          emit: (title) =>
-            emit({ kind: "session.updated", subjectId: "agent-1", payload: { title } }),
+          emit: (update) =>
+            emit({
+              kind: "session.updated",
+              subjectId: "agent-1",
+              payload: typeof update === "string" ? { title: update } : update
+            }),
           account,
           signal
         })

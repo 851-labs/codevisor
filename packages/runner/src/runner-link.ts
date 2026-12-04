@@ -1,9 +1,14 @@
-import { AgentRuntimeError, type LoadedAgentSessionInfo } from "@codevisor/agent-runtime"
+import {
+  AgentRuntimeError,
+  type LoadedAgentSessionInfo,
+  type PromptResult
+} from "@codevisor/agent-runtime"
 import type { TerminalServerFrame } from "@codevisor/api"
 import type { TerminalTitleStatus } from "@codevisor/terminal"
 import { Option, Schema } from "effect"
 
 import { makeByteStreams, type ByteStreams } from "./byte-streams.js"
+import type { EventInbox, InboxConnection } from "./event-inbox.js"
 import { makePendingCalls } from "./pending-calls.js"
 import {
   RUNNER_PROTOCOL,
@@ -31,6 +36,11 @@ export interface RunnerLinkOptions extends CallbackOptions {
   readonly onTerminalsRestoring: (completed: number, total: number) => void
 }
 
+export interface LinkEvents {
+  readonly inbox: EventInbox
+  readonly afterReplaced: () => Promise<void>
+}
+
 export interface RunnerLink {
   readonly request: <M extends RunnerMethod>(
     method: M,
@@ -41,15 +51,17 @@ export interface RunnerLink {
   readonly loaded: () => ReadonlyArray<LoadedAgentSessionInfo>
   readonly isOpen: () => boolean
   readonly ready: Promise<void>
+  readonly caughtUp: Promise<void>
   readonly closed: Promise<void>
   readonly close: () => void
 }
 
 export const openRunnerLink = (
   transport: RunnerTransport,
-  options: RunnerLinkOptions
+  options: RunnerLinkOptions,
+  events: LinkEvents
 ): RunnerLink => {
-  const state = makeLinkState(transport)
+  const state = makeLinkState(transport, events)
 
   transport.onMessage((raw) => {
     const message = decodeRunnerMessage(raw)
@@ -71,6 +83,7 @@ export const openRunnerLink = (
     loaded: () => state.loaded,
     isOpen: () => state.open,
     ready: state.ready.promise,
+    caughtUp: state.caughtUp.promise,
     closed,
     close: transport.close
   }
@@ -89,11 +102,14 @@ interface LinkState {
   readonly ready: PromiseWithResolvers<void>
   loaded: ReadonlyArray<LoadedAgentSessionInfo>
   open: boolean
+  inbox: InboxConnection | undefined
+  readonly events: LinkEvents
+  readonly caughtUp: PromiseWithResolvers<void>
   readonly shutDown: () => void
   readonly close: () => void
 }
 
-const makeLinkState = (transport: RunnerTransport): LinkState => {
+const makeLinkState = (transport: RunnerTransport, events: LinkEvents): LinkState => {
   const state: LinkState = {
     send: (message) => {
       if (state.open) transport.send(message)
@@ -104,12 +120,25 @@ const makeLinkState = (transport: RunnerTransport): LinkState => {
     ready: Promise.withResolvers<void>(),
     loaded: [],
     open: true,
+    inbox: undefined,
+    events,
+    caughtUp: Promise.withResolvers<void>(),
     shutDown: () => {
       state.open = false
       state.loaded = []
       state.ready.reject(runnerStopped("connect"))
-      state.requests.rejectAll((pending) => runnerStopped(pending.method))
+      state.inbox?.close()
+      state.caughtUp.resolve()
       state.streams.closeAll(runnerStopped("stream"))
+      void events.afterReplaced().then(() => {
+        state.requests.settleAll((pending) => {
+          const answer = answerOf(events.inbox, pending.held)
+          forgetAnswers(events.inbox, pending.held)
+          return answer === undefined
+            ? { error: runnerStopped(pending.method) }
+            : { result: answer }
+        })
+      })
     },
     close: transport.close
   }
@@ -127,7 +156,9 @@ const requestOn = async <M extends RunnerMethod>(
 
   const { holder, held } = state.refs.hold()
   const built = params(holder)
-  const { id, settled } = state.requests.start({ method, held: held() })
+  const pending = { method, held: held() }
+  for (const key of pending.held.answers) state.events.inbox.watchAnswer(key)
+  const { id, settled } = state.requests.start(pending)
   signal?.addEventListener("abort", () => state.send({ type: "abort", id }), { once: true })
   state.send({ type: "request", id, method, params: built })
   return await settled
@@ -138,13 +169,13 @@ const decodeRunnerMessage = Schema.decodeUnknownOption(RunnerMessage)
 const receive = (message: RunnerMessage, state: LinkState, options: RunnerLinkOptions): void => {
   switch (message.type) {
     case "ready":
-      acceptRunner(state, message.protocol, options)
+      acceptRunner(state, message, options)
       return
     case "response":
       settleResponse(state, message)
       return
     case "event":
-      deliverEvent(state, message)
+      state.inbox?.receive(message)
       return
     case "call":
       void answerCallback(state.refs, options, message).then((reply) => state.send(reply))
@@ -182,8 +213,17 @@ const receive = (message: RunnerMessage, state: LinkState, options: RunnerLinkOp
   }
 }
 
-const acceptRunner = (state: LinkState, protocol: number, options: RunnerLinkOptions): void => {
+const acceptRunner = (
+  state: LinkState,
+  { protocol, ...mark }: Extract<RunnerMessage, { type: "ready" }>,
+  options: RunnerLinkOptions
+): void => {
   if (protocol === RUNNER_PROTOCOL) {
+    const inbox = state.events.inbox.open(mark, (seq) =>
+      state.send({ type: "ack", journal: mark.journal, seq })
+    )
+    state.inbox = inbox
+    void inbox.caughtUp.then(state.caughtUp.resolve)
     state.ready.resolve()
     return
   }
@@ -202,6 +242,7 @@ const settleResponse = (
   const pending = state.requests.context(id)
   if (pending === undefined) return
 
+  forgetAnswers(state.events.inbox, pending.held)
   const sessionId = error === undefined ? startedSessionId(pending.method, result) : undefined
   if (sessionId === undefined) state.refs.release(pending.held)
   else state.refs.adopt(sessionId, pending.held)
@@ -220,27 +261,23 @@ const decodeLoadedSessionId = Schema.decodeUnknownOption(
   Schema.Struct({ sessionId: Schema.String })
 )
 
-const deliverEvent = (
-  state: LinkState,
-  message: Extract<RunnerMessage, { type: "event" }>
-): void => {
-  const acknowledge = () => state.send({ type: "ack", seq: message.seq })
-  const sink = state.refs.sink(message.sink)
-  if (sink === undefined) {
-    acknowledge()
-    return
-  }
-
-  void Promise.resolve()
-    .then(() => sink(message.event))
-    .then(acknowledge, acknowledge)
-}
-
 const failureOf = (error: RuntimeErrorFields): Error => {
   if (error.thrown !== undefined) return reviveThrown(error.thrown)
 
   const { thrown: _thrown, ...fields } = error
   return new AgentRuntimeError(fields)
+}
+
+const answerOf = (inbox: EventInbox, held: Held): PromptResult | undefined => {
+  for (const key of held.answers) {
+    const answer = inbox.answerFor(key)
+    if (answer !== undefined) return answer
+  }
+  return undefined
+}
+
+const forgetAnswers = (inbox: EventInbox, held: Held): void => {
+  for (const key of held.answers) inbox.forgetAnswer(key)
 }
 
 const runnerStopped = (operation: string): AgentRuntimeError =>
