@@ -39,7 +39,14 @@ const copyOrder = [
 
 const retiredTables = new Set(["rate_limit", "d1_migrations", "sqlite_sequence"])
 
-const postgresOnlyTables = new Set(["auth_rate_limit"])
+const postgresOnlyTables = new Set([
+  "auth_rate_limit",
+  "oauth_client",
+  "oauth_refresh_token",
+  "oauth_access_token",
+  "oauth_consent",
+  "jwks"
+])
 
 export const copiedTables: ReadonlyArray<CopiedTable> = orderedTables()
 

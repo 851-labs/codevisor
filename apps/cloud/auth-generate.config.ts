@@ -5,6 +5,8 @@ import { bearer, deviceAuthorization } from "better-auth/plugins"
 import { oneTimeToken } from "better-auth/plugins/one-time-token"
 import { drizzle } from "drizzle-orm/sqlite-proxy"
 
+import { oauthServerPlugins } from "./src/oauth-server.js"
+
 export const auth = betterAuth({
   baseURL: "http://localhost:8787",
   secret: "generator-only-secret-never-used",
@@ -20,6 +22,7 @@ export const auth = betterAuth({
     bearer(),
     oneTimeToken(),
     deviceAuthorization({ verificationUri: "/device" }),
-    apiKey({ enableMetadata: true })
+    apiKey({ enableMetadata: true }),
+    ...oauthServerPlugins({ PUBLIC_BASE_URL: "http://localhost:8787" })
   ]
 })

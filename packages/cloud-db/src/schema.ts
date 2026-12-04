@@ -314,3 +314,5 @@ export const authRateLimit = pgTable(
   },
   (table) => [index("auth_rate_limit_window").on(table.windowStart)]
 )
+
+export * from "./oauth-server-schema.js"
