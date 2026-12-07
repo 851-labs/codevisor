@@ -27,7 +27,7 @@ public struct TranscriptQuoteActions {
   }
 
   public func addImage(at url: URL) {
-    if let file = documentImagePreviewFile(url.relativeString) { return addImage(file) }
+    if let file = markdownImageFile(url.relativeString) { return addImage(file) }
     guard ["http", "https"].contains(url.scheme?.lowercased()) else { return }
     addRemoteImage(url)
   }

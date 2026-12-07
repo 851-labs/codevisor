@@ -7,7 +7,7 @@ public struct TranscriptBotImagePart: View {
 
   private let source: String
   private let alt: String
-  @Environment(\.markdownImageLoader) private var loader
+  @Environment(\.attachmentImages) private var attachmentImages
   @Environment(\.markdownLinkAction) private var linkAction
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var image: MarkdownImage?
@@ -32,7 +32,7 @@ public struct TranscriptBotImagePart: View {
         .accessibilityAction(.default, open)
       Spacer(minLength: TranscriptBubbleMetrics.oppositeSideGap)
     }
-    .task(id: source) { image = await loader.image(for: source) }
+    .task(id: [loader.id, source]) { image = await loader.image(for: source) }
   }
 
   @ViewBuilder private var picture: some View {
@@ -54,6 +54,8 @@ public struct TranscriptBotImagePart: View {
       MarkdownLinkMenuContent(files.menu(url))
     }
   }
+
+  private var loader: MarkdownImageLoader { attachmentImages?.markdownImageLoader ?? .remote }
 
   private var url: URL? { URL(string: source) }
 
