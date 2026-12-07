@@ -134,6 +134,14 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
     })
     expect(world.provider.machines.size).toBe(0)
     expect(world.removed).toEqual(["sandbox-device"])
+    expect(world.calls.find((call) => call.path === "/v1/sandbox-archive")?.body).toMatchObject({
+      sandboxId: sandbox.id,
+      name: sandbox.name,
+      provider: "daytona",
+      workspaceId: "ws-1",
+      remoteProjectId: "remote-project",
+      recipients: [{ deviceId: "mac-1", publicKey: "mac-public-key" }]
+    })
   })
 
   it("keeps a sandbox, and says why, when its package can't be stored", async () => {

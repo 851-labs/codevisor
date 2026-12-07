@@ -68,7 +68,16 @@ const saveFirst = async (deps: ManagerDeps, sandbox: Sandbox): Promise<SavedSand
   const answer = await sandboxReach(provider, providerMachineId).request(
     "POST",
     SANDBOX_ARCHIVE_PATH,
-    { sandboxId: running.id, recipients }
+    {
+      sandboxId: running.id,
+      name: running.name,
+      provider: running.provider,
+      ...(running.workspaceId === undefined ? {} : { workspaceId: running.workspaceId }),
+      ...(running.remoteProjectId === undefined
+        ? {}
+        : { remoteProjectId: running.remoteProjectId }),
+      recipients
+    }
   )
   const stored = await deps.services.store.archive(deps.userId, running.id)
   if (stored === undefined) throw new Error("the sandbox's package never reached Codevisor Cloud")
