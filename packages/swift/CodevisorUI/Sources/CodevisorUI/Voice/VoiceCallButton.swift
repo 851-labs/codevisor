@@ -7,7 +7,7 @@ struct VoiceCallButton: View {
 
   var body: some View {
     Button(action: action) {
-      Label(title, systemImage: "phone.fill")
+      Label(title, systemImage: "phone")
     }
     .help(title)
     .accessibilityIdentifier("voice.call.start")

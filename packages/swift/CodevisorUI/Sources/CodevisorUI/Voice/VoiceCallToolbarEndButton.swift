@@ -5,7 +5,7 @@ struct VoiceCallToolbarEndButton: View {
 
   var body: some View {
     Button(action: action) {
-      Label("End call", systemImage: "phone.down.fill")
+      Label("End call", systemImage: "phone.down")
     }
     .buttonStyle(.borderedProminent)
     .tint(.red)

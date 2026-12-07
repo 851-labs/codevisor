@@ -7,7 +7,7 @@ struct VoiceCallToolbarMuteButton: View {
 
   var body: some View {
     Button(action: action) {
-      Label(title, systemImage: call.isMuted ? "mic.slash.fill" : "mic.fill")
+      Label(title, systemImage: call.isMuted ? "mic.slash" : "mic")
         .foregroundStyle(call.isMuted ? .red : .primary)
     }
     .disabled(call.phase == .connecting)

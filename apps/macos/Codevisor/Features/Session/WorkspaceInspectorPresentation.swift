@@ -113,19 +113,12 @@ struct WorkspaceInspectorPresentation: ViewModifier {
   @ToolbarContentBuilder
   private func inspectorToolbar(isVisible: Bool) -> some ToolbarContent {
     ToolbarSpacer(.flexible)
-    VoiceCallToolbarItem(bot: shownBot, placement: .automatic, duringCall: .showsControls)
-    ToolbarSpacer(.fixed)
     ToolbarItem {
       Button(action: toggleInspector) {
         Label(PanelToggleShortcut.inspector.title(isVisible: isVisible), systemImage: "sidebar.trailing")
       }
       .help(PanelToggleShortcut.inspector.help(isVisible: isVisible))
     }
-  }
-
-  private var shownBot: Bot? {
-    guard case let .bot(serverId, botId) = selection else { return nil }
-    return environment.bots.bot(serverId: serverId, id: botId)
   }
 
   private var opensDrawer: Bool {
