@@ -75,7 +75,7 @@ describe("calls from a connected app", () => {
 
     expect(await machine.send(FLEET_UPLOAD_FILES_PATH)).toEqual({
       status: 403,
-      body: { error: { message: "Connected apps can only call tools" } }
+      body: { error: { message: "Connected agents can only call tools" } }
     })
     expect(machine.calls).toEqual([])
   })

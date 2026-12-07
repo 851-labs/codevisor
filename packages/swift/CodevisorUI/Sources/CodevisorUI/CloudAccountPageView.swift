@@ -13,7 +13,7 @@ public struct CloudAccountPageView: View {
   public var body: some View {
     switch page {
     case .connectedAccounts: CloudConnectedAccountsSettings(cloud: cloud)
-    case .connectedApps: CloudConnectedAppsSettings(cloud: cloud)
+    case .connectedAgents: CloudConnectedAgentsSettings(cloud: cloud)
     }
   }
 }

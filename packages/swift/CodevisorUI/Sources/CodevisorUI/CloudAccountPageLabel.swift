@@ -12,8 +12,8 @@ public struct CloudAccountPageLabel: View {
       switch page {
       case .connectedAccounts:
         Label("Connected Accounts", systemImage: "person.crop.circle.badge.checkmark")
-      case .connectedApps:
-        Label("Connected Apps", systemImage: "app.connected.to.app.below.fill")
+      case .connectedAgents:
+        Label("Connected Agents", systemImage: "app.connected.to.app.below.fill")
       }
       Spacer()
     }

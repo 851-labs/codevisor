@@ -28,7 +28,16 @@ import {
 } from "./cloud-test-support.js"
 import type { CombinedBindings } from "./harness/worker.js"
 import { readJson } from "./json-test-support.js"
-import { ErrorBody, grant, cloud, refresh, send, type Browser } from "./oauth-test-support.js"
+import {
+  ErrorBody,
+  grant,
+  cloud,
+  refresh,
+  RESOURCE,
+  send,
+  signIn,
+  type Browser
+} from "./oauth-test-support.js"
 
 const capable = { features: [MACHINE_PEERS_FEATURE, CONNECTED_APPS_FEATURE] }
 
@@ -77,11 +86,13 @@ const nextOfKind = async <Kind extends HubToApp["t"]>(
   }
 }
 
-const listApps = async (browser: Browser) => {
-  const response = await send(cloud, CONNECTED_APPS_PATH, { headers: browser })
+const listing = async (browser: Browser, bindings: CombinedBindings = cloud) => {
+  const response = await send(bindings, CONNECTED_APPS_PATH, { headers: browser })
   expect(response.status).toBe(200)
-  return (await readJson(response, ConnectedAppsBody)).apps
+  return readJson(response, ConnectedAppsBody)
 }
+
+const listApps = async (browser: Browser) => (await listing(browser)).apps
 
 const revoke = (browser: Browser, clientId: string) =>
   send(cloud, `${CONNECTED_APPS_PATH}/${clientId}`, { method: "DELETE", headers: browser })
@@ -154,6 +165,10 @@ describe("connected apps", () => {
     expect((await readJson(refreshed, ErrorBody)).error).toBe("invalid_grant")
     expect((await listApps(browser)).map((listedApp) => listedApp.clientId)).not.toContain(clientId)
     expect((await revoke(browser, clientId)).status).toBe(404)
+  })
+
+  it("gives every signed-in account the MCP URL", async () => {
+    expect((await listing(await signIn(cloud))).mcpUrl).toBe(RESOURCE)
   })
 
   it("keeps each account's connected apps to itself", async () => {

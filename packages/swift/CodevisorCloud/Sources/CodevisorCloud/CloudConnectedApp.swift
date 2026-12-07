@@ -21,8 +21,23 @@ public struct CloudConnectedApp: Codable, Identifiable, Equatable, Sendable {
   }
 }
 
+public struct CloudConnectedApps: Decodable, Equatable, Sendable {
+  public var apps: [CloudConnectedApp]
+  public var mcpURL: String?
+
+  public init(apps: [CloudConnectedApp], mcpURL: String? = nil) {
+    self.apps = apps
+    self.mcpURL = mcpURL
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case apps
+    case mcpURL = "mcpUrl"
+  }
+}
+
 extension CloudAccountClienting {
-  public func connectedApps(token: String) async throws -> [CloudConnectedApp] {
+  public func connectedApps(token: String) async throws -> CloudConnectedApps {
     throw CloudAccountClientError.invalidResponse
   }
 
@@ -34,11 +49,10 @@ extension CloudAccountClienting {
 extension CloudAccountClient {
   private static let connectedAppsPath = "/api/connected-apps"
 
-  public func connectedApps(token: String) async throws -> [CloudConnectedApp] {
-    struct AppsBody: Decodable { var apps: [CloudConnectedApp] }
+  public func connectedApps(token: String) async throws -> CloudConnectedApps {
     let (data, _) = try await perform(Self.connectedAppsPath, token: token)
     do {
-      return try JSONDecoder().decode(AppsBody.self, from: data).apps
+      return try JSONDecoder().decode(CloudConnectedApps.self, from: data)
     } catch {
       throw CloudAccountClientError.invalidResponse
     }
@@ -51,7 +65,7 @@ extension CloudAccountClient {
 }
 
 extension CloudAccountController {
-  public func connectedApps() async throws -> [CloudConnectedApp] {
+  public func connectedApps() async throws -> CloudConnectedApps {
     guard let token = storedToken else { throw CloudAccountClientError.missingToken }
     return try await client.connectedApps(token: token)
   }

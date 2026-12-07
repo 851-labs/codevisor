@@ -132,7 +132,7 @@ struct SettingsView: View {
     .onChange(of: environment.cloud.state.isSignedIn, initial: true) { _, signedIn in
       if !signedIn {
         router.close(.cloudAccount(.connectedAccounts))
-        router.close(.cloudAccount(.connectedApps))
+        router.close(.cloudAccount(.connectedAgents))
       }
     }
     .onChange(of: showsVoice) { _, shown in

@@ -117,7 +117,7 @@ export const routeGatewayInvoke = async (route: RouteContext): Promise<boolean> 
   const path = body.path
   const call = fleetCall(services, request, origin)
   if (call.fromConnectedApp && isFleetPath(path)) {
-    writeError(response, 403, { message: "Connected apps can only call tools" })
+    writeError(response, 403, { message: "Connected agents can only call tools" })
     return true
   }
   if (path === FLEET_SESSION_EVENT_PATH) {

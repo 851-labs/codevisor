@@ -54,7 +54,10 @@ export const ConnectedApp = z.object({
 })
 export type ConnectedApp = z.infer<typeof ConnectedApp>
 
-export const ConnectedAppsBody = z.object({ apps: z.array(ConnectedApp) })
+export const ConnectedAppsBody = z.object({
+  apps: z.array(ConnectedApp),
+  mcpUrl: z.string().optional()
+})
 export type ConnectedAppsBody = z.infer<typeof ConnectedAppsBody>
 
 const AccessTokenClaims = z.object({

@@ -20,6 +20,7 @@ import {
   type ConnectedAppGrant
 } from "./connected-app-grants.js"
 import type { CloudEnv } from "./env.js"
+import { hostedMcpResource } from "./hosted-mcp.js"
 import { accountRealtime } from "./realtime.js"
 
 type Ctx = Context<{ Bindings: CloudEnv }>
@@ -43,7 +44,10 @@ connectedAppRoutes.get(CONNECTED_APPS_PATH, async (c) => {
   if (userId === undefined) return c.json({ error: "unauthorized" }, 401)
 
   const grants = await listGrants(c.env.DB, userId)
-  return c.json({ apps: grants.map(connectedApp) } satisfies ConnectedAppsBody)
+  return c.json({
+    apps: grants.map(connectedApp),
+    mcpUrl: hostedMcpResource(c.env)
+  } satisfies ConnectedAppsBody)
 })
 
 connectedAppRoutes.delete(`${CONNECTED_APPS_PATH}/:clientId`, async (c) => {

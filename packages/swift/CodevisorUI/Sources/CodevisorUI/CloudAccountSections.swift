@@ -36,7 +36,7 @@ public struct CloudAccountSections<PageLink: View>: View {
         Section {
           pageLink(.connectedAccounts)
             .disabled(cloud.isDeletingAccount)
-          pageLink(.connectedApps)
+          pageLink(.connectedAgents)
             .disabled(cloud.isDeletingAccount)
         }
       }
