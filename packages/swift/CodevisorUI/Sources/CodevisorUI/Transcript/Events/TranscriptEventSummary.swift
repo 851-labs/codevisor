@@ -6,7 +6,7 @@ struct TranscriptEventSummary {
 
   let agentName: String?
   let title: String
-  let icon: TranscriptEventIconKind
+  let icon: TranscriptEventIconKind?
   var namesPartyLast = false
 
   var sentence: String {
@@ -17,6 +17,9 @@ struct TranscriptEventSummary {
   @MainActor
   static func thread(_ marker: TranscriptEventMarker, agents: TranscriptEventAgents) -> TranscriptEventSummary {
     let count = marker.events.count
+    if let last = marker.events.last, isWithVoiceAssistant(last) {
+      return .init(title: count == 1 ? "1 voice message" : "\(count) voice messages", icon: nil)
+    }
     return threadSummary(
       marker.events.last, title: count == 1 ? "1 message with" : "\(count) messages with", agents: agents)
   }
@@ -52,7 +55,7 @@ struct TranscriptEventSummary {
     }
   }
 
-  init(agentName: String? = nil, title: String, icon: TranscriptEventIconKind) {
+  init(agentName: String? = nil, title: String, icon: TranscriptEventIconKind?) {
     self.agentName = agentName
     self.title = title
     self.icon = icon
@@ -82,6 +85,10 @@ struct TranscriptEventSummary {
       icon: event.map(agents.threadPartyIcon) ?? .symbol(TranscriptEventAgents.threadSymbol))
     summary.namesPartyLast = true
     return summary
+  }
+
+  private static func isWithVoiceAssistant(_ event: TranscriptEvent) -> Bool {
+    event[attribute: "botId"] == nil && event[attribute: "agentId"]?.lowercased() == VoiceAssistant.agentId
   }
 
   private static func threadPartyName(_ event: TranscriptEvent) -> String {
