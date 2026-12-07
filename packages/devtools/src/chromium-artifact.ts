@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
 import { withArtifactLock } from "./artifact-lock.ts"
 import { runCommand } from "./commands.ts"
-import { pathExists } from "./files.ts"
+import { pathExists, pointLinkAt, writeIfChanged } from "./files.ts"
 
 type Environment = Readonly<Record<string, string | undefined>>
 
@@ -52,8 +52,12 @@ export async function ensureChromium(
     const cmake = await ensureCmake(cache, repoRoot, environment)
     for (const arch of archs) await ensureSdkAndWrapper(cache, cmake, arch, repoRoot, environment)
   })
+  const signatures: Array<string> = []
   for (const arch of archs)
-    await buildHelpers(repoRoot, join(output, arch), sharedPaths(cache, arch), arch, environment)
+    signatures.push(
+      await buildHelpers(repoRoot, join(output, arch), sharedPaths(cache, arch), arch, environment)
+    )
+  await writeIfChanged(join(output, "artifacts.stamp"), signatures.join("\n"))
 }
 
 interface SharedPaths {
@@ -147,20 +151,24 @@ async function buildHelpers(
   shared: SharedPaths,
   arch: string,
   environment: Environment
-): Promise<void> {
+): Promise<string> {
   await mkdir(destination, { recursive: true })
-  for (const [source, name] of [
-    [shared.sdk, "sdk"],
-    [shared.wrapper, "libcef_dll_wrapper.a"]
-  ] as const) {
-    await rm(join(destination, name), { force: true })
-    await symlink(source, join(destination, name))
-  }
+  await pointLinkAt(join(destination, "sdk"), shared.sdk)
+  await pointLinkAt(join(destination, "libcef_dll_wrapper.a"), shared.wrapper)
 
   const helper = join(destination, "Codevisor Helper")
   const helperSource = join(repoRoot, "apps/macos/ChromiumHelper/main.cc")
   const keychainSource = join(repoRoot, "apps/macos/ChromiumHelper/ChromiumKeychain.mm")
   const storageLibrary = join(destination, "CodevisorBrowserStorage.dylib")
+  const signature = `storage-library-v1${chromiumVersion}${arch}${await digest(helperSource)}${await digest(keychainSource)}`
+  const stamp = join(destination, "helper.stamp")
+  if (
+    (await readFile(stamp, "utf8").catch(() => undefined)) === signature &&
+    (await pathExists(helper)) &&
+    (await pathExists(storageLibrary))
+  )
+    return signature
+
   const compile = ["clang++", "-std=c++20", "-arch", arch, "-mmacosx-version-min=12.0"]
   await runTool(
     "xcrun",
@@ -181,12 +189,6 @@ async function buildHelpers(
     repoRoot,
     environment
   )
-
-  const signature = `storage-library-v1${chromiumVersion}${arch}${await digest(helperSource)}${await digest(keychainSource)}`
-  const stamp = join(destination, "helper.stamp")
-  const current = await readFile(stamp, "utf8").catch(() => undefined)
-  if ((await pathExists(helper)) && current === signature) return
-
   await runTool(
     "xcrun",
     [
@@ -208,6 +210,7 @@ async function buildHelpers(
     environment
   )
   await writeFile(stamp, signature)
+  return signature
 }
 
 function artifactFor(arch: string): { readonly platform: string; readonly sha1: string } {

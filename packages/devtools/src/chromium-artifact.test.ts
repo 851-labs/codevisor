@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -111,17 +111,21 @@ describe("Chromium artifacts", () => {
     expect(await readFile(join(cache, "build-tools/bin/cmake"), "utf8")).toBe("")
   })
 
-  it("links the shared SDK and rebuilds the helper only when its sources change", async () => {
+  it("links the shared SDK and rebuilds the helper and its library only when their sources change", async () => {
     const { repoRoot, environment, sdk, outputs, output } = await fixture()
+    const stamp = join(output, "../artifacts.stamp")
 
     await ensureChromium(repoRoot, environment)
+    const built = await stat(stamp)
     await ensureChromium(repoRoot, environment)
+    expect((await stat(stamp)).mtimeMs).toBe(built.mtimeMs)
     await writeFile(join(repoRoot, "apps/macos/ChromiumHelper/main.cc"), "int main() { return 1; }")
     await ensureChromium(repoRoot, environment, ["arm64", "arm64"])
 
     expect(await readlink(join(output, "sdk"))).toBe(sdk)
     const storage = join(output, "CodevisorBrowserStorage.dylib")
     const helper = join(output, "Codevisor Helper")
-    expect(await outputs()).toEqual([storage, helper, storage, storage, helper])
+    expect(await outputs()).toEqual([storage, helper, storage, helper])
+    expect(await readFile(stamp, "utf8")).toBe(await readFile(join(output, "helper.stamp"), "utf8"))
   })
 })

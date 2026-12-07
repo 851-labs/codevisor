@@ -1,10 +1,11 @@
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
-import { pruneStore, touchStoreEntry } from "./apfs-clone.ts"
+import { ensureStoreEntry, pruneStore, touchStoreEntry } from "./apfs-clone.ts"
 import { withArtifactLock } from "./artifact-lock.ts"
 import { formatElapsed } from "./build-progress.ts"
 import { captureCommand, runCommand } from "./commands.ts"
+import { pathExists } from "./files.ts"
 
 type Environment = Readonly<Record<string, string | undefined>>
 
@@ -21,6 +22,11 @@ export interface SharedNetTask {
   readonly environment: Environment
 }
 
+export interface SharedNetOutput {
+  readonly store: string
+  readonly collect: (staging: string) => Promise<unknown>
+}
+
 interface PlannedBuild {
   readonly hash: string
   readonly cached: boolean
@@ -31,16 +37,45 @@ const waitNoticeMs = 20_000
 
 export async function runSharedNetTask(shared: SharedNetTask): Promise<void> {
   const build = await plannedBuild(shared)
-  const name = `codevisor-net ${shared.task} ${build.hash}`
-  console.log(build.cached ? `${name}: reusing the shared build` : `${name}: no shared build yet`)
+  await buildShared(shared, build, () => runTurbo(shared, ["--output-logs=new-only"]))
+}
 
-  await withArtifactLock(
-    join(shared.cache, `.${build.hash}.lock`),
-    () => runTurbo(shared, ["--output-logs=new-only"]),
-    { retryDelay: waitNotices(name) }
-  )
+export async function ensureSharedNetOutput(
+  shared: SharedNetTask,
+  output: SharedNetOutput
+): Promise<string> {
+  const build = await plannedBuild(shared)
+  const entry = join(output.store, build.hash)
+  if (await pathExists(entry)) {
+    console.log(`${buildName(shared, build)}: reusing the shared build`)
+    await touchStoreEntry(output.store, build.hash)
+    return entry
+  }
+
+  await buildShared(shared, build, async () => {
+    if (await pathExists(entry)) return
+
+    await runTurbo(shared, ["--output-logs=new-only"])
+    await ensureStoreEntry(output.store, build.hash, output.collect)
+  })
+  return entry
+}
+
+async function buildShared(
+  shared: SharedNetTask,
+  build: PlannedBuild,
+  action: () => Promise<void>
+): Promise<void> {
+  const name = buildName(shared, build)
+  console.log(build.cached ? `${name}: reusing the shared build` : `${name}: no shared build yet`)
+  await withArtifactLock(join(shared.cache, `.${build.hash}.lock`), action, {
+    retryDelay: waitNotices(name)
+  })
   await retainBuild(shared.cache, build.hash)
 }
+
+const buildName = (shared: SharedNetTask, build: PlannedBuild): string =>
+  `codevisor-net ${shared.task} ${build.hash}`
 
 async function plannedBuild(shared: SharedNetTask): Promise<PlannedBuild> {
   const { command, args } = turboInvocation(shared, ["--dry=json"])

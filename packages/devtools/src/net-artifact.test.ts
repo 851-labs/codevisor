@@ -8,6 +8,7 @@ import {
   readdir,
   readFile,
   readlink,
+  realpath,
   stat,
   utimes,
   writeFile
@@ -146,6 +147,7 @@ held().then(() => {
   fs.appendFileSync(${JSON.stringify(fake.turboLog)}, (cached ? "reused " : "built ") + task + "\\n")
   const out = ${JSON.stringify(fake.native)} + "/" + (task === "build:swift" ? "apple" : task.slice("build:node:".length))
   fs.mkdirSync(out + "/CodevisorNetFFI.xcframework", { recursive: true })
+  fs.writeFileSync(out + "/CodevisorNetFFI.xcframework/Info.plist", "plist " + sources)
   fs.writeFileSync(out + "/codevisor_net_ffi.swift", "// generated " + sources)
   fs.writeFileSync(out + "/codevisor_net.node", "addon " + sources)
   fs.mkdirSync(cache, { recursive: true })
@@ -222,10 +224,12 @@ test("native artifacts are built through turbo and the Swift framework is linked
   assert.deepEqual(await turboRuns(), [
     `built build:node:${hostTarget()}`,
     `${hostBuiltIt ? "reused" : "built"} ${linuxAddon}`,
-    "built build:swift",
-    "reused build:swift"
+    "built build:swift"
   ])
-  assert.equal(await readlink(link), "../../net/native/apple/CodevisorNetFFI.xcframework")
+  assert.match(
+    await readlink(link),
+    /artifacts\/swift\/[0-9a-f]{16}\/CodevisorNetFFI\.xcframework$/
+  )
   assert.equal(
     await readFile(
       join(
@@ -236,7 +240,32 @@ test("native artifacts are built through turbo and the Swift framework is linked
     ),
     "// generated fn main() {}"
   )
-  assert.deepEqual(await readdir(join(root, "artifacts")), ["turbo-cache"])
+  assert.deepEqual((await readdir(join(root, "artifacts"))).toSorted(), ["swift", "turbo-cache"])
+})
+
+test("worktrees with the same inputs link one shared Swift framework that is never rewritten", async () => {
+  const root = mkdtempSync(join(tmpdir(), "net-artifact-"))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const turboLog = join(root, "turbo.log")
+  const first = await fakeRepo(join(root, "first"), { turboLog })
+  const second = await fakeRepo(join(root, "second"), { turboLog })
+  const changed = await fakeRepo(join(root, "changed"), { turboLog })
+  await writeFile(join(changed.repoRoot, "packages/net/src/lib.rs"), "fn changed() {}")
+  const environment = { ...process.env, CODEVISOR_NET_ARTIFACTS_ROOT: join(root, "artifacts") }
+  vi.spyOn(console, "log").mockImplementation(() => {})
+
+  const framework = await realpath(await ensureSwiftFramework(first.repoRoot, environment))
+  const plist = join(framework, "Info.plist")
+  const built = await stat(plist)
+  await ensureSwiftFramework(first.repoRoot, environment)
+  const shared = await ensureSwiftFramework(second.repoRoot, environment)
+  const other = await ensureSwiftFramework(changed.repoRoot, environment)
+
+  assert.deepEqual(await first.turboRuns(), ["built build:swift", "built build:swift"])
+  assert.equal(await realpath(shared), framework)
+  assert.equal((await stat(plist)).mtimeMs, built.mtimeMs)
+  assert.equal(await readFile(plist, "utf8"), "plist fn main() {}")
+  assert.equal(await readFile(join(other, "Info.plist"), "utf8"), "plist fn changed() {}")
 })
 
 test("worktrees that need the same build share one: the second waits for the first, then reuses it", async () => {
