@@ -52,6 +52,17 @@ struct TranscriptEventSummaryTests {
     #expect(TranscriptEventSummary(event: sent, agents: agents).sentence == "Sent a message to Agent")
   }
 
+  @Test("Messages passed on from a voice call read as a count of voice messages, with no name and no icon")
+  func voiceMessages() throws {
+    let assistant = #"agentId="\#(VoiceAssistant.agentId)" name="Voice assistant""#
+    let one = try #require(marker(with: assistant, "from", "What's next?"))
+    let two = try #require(marker(with: assistant, "from", "What's next?", "to", "The review."))
+
+    #expect(TranscriptEventSummary.thread(one, agents: agents).sentence == "1 voice message")
+    #expect(TranscriptEventSummary.thread(two, agents: agents).sentence == "2 voice messages")
+    #expect(TranscriptEventSummary.thread(two, agents: agents).icon == nil)
+  }
+
   @Test("Every event a bot conversation shows has its own label, never the generic Codevisor event")
   func botConversationEventsHaveTheirOwnLabels() {
     let shown = [
@@ -65,10 +76,13 @@ struct TranscriptEventSummaryTests {
 
   private var generic: String { TranscriptEventSummary.generic.title }
 
-  private func marker(_ parts: String...) -> TranscriptEventMarker? {
+  private func marker(
+    with party: String = #"botId="b1" name="Triage""#, _ parts: String...
+  ) -> TranscriptEventMarker? {
+    let kind = party.hasPrefix("botId") ? "bot" : "agent"
     let events = stride(from: 0, to: parts.count, by: 2).map { index in
       """
-      <codevisor-event type="thread.message" threadId="t1" \(parts[index])="bot" botId="b1" name="Triage">
+      <codevisor-event type="thread.message" threadId="t1" \(parts[index])="\(kind)" \(party)>
       \(parts[index + 1])
       </codevisor-event>
       """

@@ -29,8 +29,10 @@ struct TranscriptEventTitle: View {
     }
   }
 
-  private var icon: some View {
-    TranscriptEventIcon(icon: summary.icon, size: iconSize)
+  @ViewBuilder private var icon: some View {
+    if let icon = summary.icon {
+      TranscriptEventIcon(icon: icon, size: iconSize)
+    }
   }
 
   @ViewBuilder private var name: some View {
