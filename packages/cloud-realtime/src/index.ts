@@ -1,3 +1,4 @@
+export * from "./brand.js"
 export * from "./client.js"
 export * from "./contract.js"
 export * from "./dev-keys.js"

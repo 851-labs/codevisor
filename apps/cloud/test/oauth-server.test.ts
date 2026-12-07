@@ -193,7 +193,10 @@ describe("hosted MCP OAuth server", () => {
       authorization_endpoint: `${BASE}/api/auth/oauth2/authorize`,
       token_endpoint: `${BASE}/api/auth/oauth2/token`,
       registration_endpoint: `${BASE}/api/auth/oauth2/register`,
-      authorization_response_iss_parameter_supported: true
+      authorization_response_iss_parameter_supported: true,
+      service_documentation: "https://codevisor.dev/docs",
+      op_policy_uri: "https://codevisor.dev/privacy",
+      op_tos_uri: "https://codevisor.dev/terms"
     })
     expect(metadata.scopes_supported).toEqual(
       expect.arrayContaining(["codevisor", "offline_access"])

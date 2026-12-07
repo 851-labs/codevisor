@@ -1,5 +1,6 @@
 import { oauthProviderAuthServerMetadata } from "@better-auth/oauth-provider"
 import { oauthClient } from "@codevisor/cloud-db/schema"
+import { CODEVISOR_LINKS } from "@codevisor/cloud-realtime"
 import { eq } from "drizzle-orm"
 import { type Context, Hono } from "hono"
 
@@ -20,9 +21,22 @@ type Ctx = Context<{ Bindings: CloudEnv }>
 
 export const oauthServerRoutes = new Hono<{ Bindings: CloudEnv }>()
 
-oauthServerRoutes.get("/.well-known/oauth-authorization-server", (c) =>
-  oauthProviderAuthServerMetadata(createAuth(c.env))(c.req.raw)
-)
+oauthServerRoutes.get("/.well-known/oauth-authorization-server", async (c) => {
+  const response = await oauthProviderAuthServerMetadata(createAuth(c.env))(c.req.raw)
+  if (!response.ok) return response
+  const metadata: unknown = await response.json()
+  const headers = new Headers(response.headers)
+  headers.delete("content-length")
+  return Response.json(
+    {
+      ...(typeof metadata === "object" && metadata !== null ? metadata : {}),
+      service_documentation: CODEVISOR_LINKS.documentation,
+      op_policy_uri: CODEVISOR_LINKS.privacyPolicy,
+      op_tos_uri: CODEVISOR_LINKS.termsOfService
+    },
+    { headers }
+  )
+})
 
 oauthServerRoutes.get(OAUTH_SIGN_IN_PATH, (c) => c.redirect(loginURL(resumePath(c))))
 
