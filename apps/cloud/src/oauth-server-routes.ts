@@ -100,7 +100,6 @@ const consentRequest = async (
   const redirect = new URL(redirectUri)
   return {
     clientName: client.name?.trim() || "This app",
-    redirectHost: redirect.host || redirect.protocol,
     returnsToThisComputer: returnsToThisComputer(redirect),
     accountEmail: account.email
   }

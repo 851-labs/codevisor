@@ -55,13 +55,17 @@ const ErrorBody = z.looseObject({ error: z.string() })
 
 const JwksBody = z.object({ keys: z.array(z.looseObject({ kid: z.string() })) })
 
-const register = async (bindings: CombinedBindings, name = "Claude Code"): Promise<string> => {
+const register = async (
+  bindings: CombinedBindings,
+  name = "Claude Code",
+  redirectUri = REDIRECT_URI
+): Promise<string> => {
   const response = await send(bindings, "/api/auth/oauth2/register", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       client_name: name,
-      redirect_uris: [REDIRECT_URI],
+      redirect_uris: [redirectUri],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none"
@@ -81,11 +85,11 @@ const pkce = async () => {
   return { verifier, challenge }
 }
 
-const authorizeQuery = (clientId: string, challenge: string) =>
+const authorizeQuery = (clientId: string, challenge: string, redirectUri = REDIRECT_URI) =>
   new URLSearchParams({
     response_type: "code",
     client_id: clientId,
-    redirect_uri: REDIRECT_URI,
+    redirect_uri: redirectUri,
     scope: "codevisor offline_access",
     state: "state-1",
     code_challenge: challenge,
@@ -100,11 +104,16 @@ const location = (response: Response): URL => {
 
 const pathAndQuery = (url: URL) => `${url.pathname}${url.search}`
 
-const consentQuery = async (bindings: CombinedBindings, token: Browser, clientId: string) => {
+const consentQuery = async (
+  bindings: CombinedBindings,
+  token: Browser,
+  clientId: string,
+  redirectUri = REDIRECT_URI
+) => {
   const { verifier, challenge } = await pkce()
   const signedOut = await send(
     bindings,
-    `/api/auth/oauth2/authorize?${authorizeQuery(clientId, challenge).toString()}`
+    `/api/auth/oauth2/authorize?${authorizeQuery(clientId, challenge, redirectUri).toString()}`
   )
   const signInPage = location(signedOut)
   expect(signInPage.pathname).toBe("/oauth/sign-in")
@@ -224,7 +233,7 @@ describe("hosted MCP OAuth server", () => {
     expect(jwks.status).toBe(200)
   })
 
-  it("asks for consent with the client's name and where it returns", async () => {
+  it("asks for consent with the client's name and warns when it returns to this computer", async () => {
     const token = await signIn(openEnv)
     const clientId = await register(openEnv)
     const { consent } = await consentQuery(openEnv, token, clientId)
@@ -233,8 +242,20 @@ describe("hosted MCP OAuth server", () => {
     expect(page.status).toBe(200)
     expect(page.headers.get("cache-control")).toBe("no-store")
     expect(body).toContain("Allow Claude Code to use your Codevisor?")
-    expect(body).toContain("127.0.0.1:33418")
-    expect(body).toContain("This app runs on a computer, not a website.")
+    expect(body).toContain("It can use your machines like a Codevisor agent.")
+    expect(body).toContain("Only allow this if you just started it.")
+    expect(body).not.toContain("127.0.0.1:33418")
+  })
+
+  it("asks a web app for consent without the localhost warning", async () => {
+    const token = await signIn(openEnv)
+    const redirect = "https://claude.ai/api/mcp/auth_callback"
+    const clientId = await register(openEnv, "Claude", redirect)
+    const { consent } = await consentQuery(openEnv, token, clientId, redirect)
+    const body = await (await send(openEnv, pathAndQuery(consent), { headers: token })).text()
+    expect(body).toContain("Allow Claude to use your Codevisor?")
+    expect(body).toContain("It can use your machines like a Codevisor agent.")
+    expect(body).not.toContain("Only allow this if you just started it.")
   })
 
   it("sends a signed-out consent visit back through sign-in", async () => {

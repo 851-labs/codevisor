@@ -8,7 +8,6 @@ type Ctx = Context<{ Bindings: CloudEnv }>
 
 export interface ConsentRequest {
   readonly clientName: string
-  readonly redirectHost: string
   readonly returnsToThisComputer: boolean
   readonly accountEmail: string
 }
@@ -21,25 +20,14 @@ export const consentPage = (c: Ctx, request: ConsentRequest) => {
     <div id="consent">
       <div class="auth-heading">
         <h1 id="consent-title">Allow {request.clientName} to use your Codevisor?</h1>
+        <p>It can use your machines like a Codevisor agent.</p>
         <p>
           Signed in as <span class="consent-strong">{request.accountEmail}</span>
         </p>
       </div>
-      <ul class="consent-grants">
-        <li>See your machines and sandboxes.</li>
-        <li>
-          Do anything an agent in Codevisor can: start chats, run commands, read and change files,
-          and use your plugins, on any of your machines.
-        </li>
-      </ul>
-      <p class="consent-return">
-        After you allow it, you go back to{" "}
-        <span class="consent-strong">{request.redirectHost}</span>.
-      </p>
       {request.returnsToThisComputer ? (
         <p class="auth-message consent-warning" role="note">
-          This app runs on a computer, not a website. Only allow it if you started this sign-in
-          yourself, just now.
+          Only allow this if you just started it.
         </p>
       ) : null}
       <p id="consent-error" class="auth-message auth-error" role="alert" hidden></p>
@@ -52,9 +40,6 @@ export const consentPage = (c: Ctx, request: ConsentRequest) => {
           Deny
         </button>
       </div>
-      <p class="consent-footnote">
-        You can disconnect it at any time in Codevisor, under Account → Connected Apps.
-      </p>
     </div>,
     consentScript
   )
