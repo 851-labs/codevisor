@@ -164,6 +164,7 @@ struct RootView: View {
       .navigationSubtitle(detailSubtitle)
       .toolbar {
         BotComposeToolbarItem(selection: selectionRef, store: store, newBot: openNewBot)
+        BotCallToolbarItem(selection: selectionRef)
       }
     }
     .modifier(WorkspaceInspectorPresentation(store: store, selection: selectionRef))
