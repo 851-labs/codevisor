@@ -8,9 +8,7 @@ public enum TranscriptMarkdownFiles {
     guard let opener else { return nil }
     return MarkdownFileActions(
       openImage: { url in
-        guard let image = markdownImagePreviewFile(url.relativeString) else { return false }
-        opener.open(ViewableFile(image))
-        return true
+        open(url, opener: opener)
       },
       menu: { url in
         guard let file = file(at: url) else { return [] }
@@ -26,8 +24,6 @@ public enum TranscriptMarkdownFiles {
   }
 
   public static func file(at url: URL) -> ViewableFile? {
-    let target = url.relativeString
-    let file = markdownImagePreviewFile(target) ?? markdownLocalFilePath(target).map { PreviewFile(serverPath: $0) }
-    return file.map(ViewableFile.init)
+    markdownImageFile(url.relativeString).map(ViewableFile.init)
   }
 }

@@ -35,7 +35,7 @@ public enum TranscriptFileGroups {
     guard markdown.contains("![") else { return [] }
     let range = NSRange(markdown.startIndex..<markdown.endIndex, in: markdown)
     return imageExpression.matches(in: markdown, range: range).compactMap { match in
-      Range(match.range(at: 1), in: markdown).flatMap { markdownImagePreviewFile(String(markdown[$0])) }
+      Range(match.range(at: 1), in: markdown).flatMap { markdownImageFile(String(markdown[$0])) }
     }
   }
 
