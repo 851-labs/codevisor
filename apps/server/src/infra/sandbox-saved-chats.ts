@@ -25,12 +25,14 @@ export type KeptChats = Pick<Sandbox, "hasSavedChats" | "chatsLost">
 
 type PlacedSandbox = Sandbox & { readonly machineId: string }
 
+export type SavedChatsDeps = Pick<SandboxDeps, "savedChats" | "remoteTools" | "clock" | "log">
+
 const decodeList = Schema.decodeUnknownSync(SavedChatList)
 const decodeItem = Schema.decodeUnknownSync(SavedChatItem)
 const decodeChunk = Schema.decodeUnknownSync(SavedChatFileChunk)
 
 export const keepChats = async (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: PlacedSandbox,
   workspaceId: string
 ): Promise<KeptChats> => {
@@ -51,7 +53,7 @@ export const keptChatsOf = (machine: Sandbox): KeptChats => ({
 })
 
 export const bringBackChats = async (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: PlacedSandbox,
   setup: SandboxSetupProgress
 ): Promise<void> => {
@@ -78,7 +80,7 @@ export const bringBackChats = async (
 }
 
 export const forgetBroughtBackChats = async (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: Sandbox
 ): Promise<void> => {
   if (machine.restoresWorkspace !== true || machine.workspaceId === undefined) return
@@ -87,7 +89,7 @@ export const forgetBroughtBackChats = async (
 }
 
 const saveChats = async (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: PlacedSandbox,
   workspaceId: string
 ): Promise<number> => {
@@ -125,7 +127,7 @@ const saveChats = async (
 }
 
 const keepResume = async (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: PlacedSandbox,
   workspaceId: string,
   { session, resume }: SavedChat,
@@ -154,7 +156,7 @@ const coldLine = (title: string): string =>
   `The agent in the chat ${title} starts a new session with a recap instead of resuming`
 
 const fetchResumeFile = async (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: PlacedSandbox,
   workspaceId: string,
   saved: SavedResumeFile,
@@ -189,7 +191,7 @@ const leftOutLine = (file: FileMetadata, chat: SavedChat, reason: string): strin
   `Left out the attachment ${file.name} (${megabytes(file.sizeBytes)}) from the chat ${chat.session.title}: ${reason}`
 
 const fetchFile = async (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: PlacedSandbox,
   workspaceId: string,
   file: FileMetadata
@@ -207,7 +209,7 @@ const fetchFile = async (
 }
 
 const putBackChat = async (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: PlacedSandbox,
   workspaceId: string,
   manifest: SavedChatsManifest,
@@ -244,7 +246,7 @@ const aboutThisChatFirst = (lines: ReadonlyArray<string>, title: string): Readon
 }
 
 const putBackResume = async (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: PlacedSandbox,
   workspaceId: string,
   { format, leftOut }: SavedChatsManifest,
@@ -275,7 +277,7 @@ const putBackResume = async (
 }
 
 const sendFile = async (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: PlacedSandbox,
   workspaceId: string,
   file: FileMetadata
@@ -293,7 +295,7 @@ const sendFile = async (
 }
 
 const ask = (
-  deps: SandboxDeps,
+  deps: SavedChatsDeps,
   machine: PlacedSandbox,
   action: SandboxChatsAction
 ): Promise<unknown> =>

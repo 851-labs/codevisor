@@ -7,16 +7,22 @@ import {
   WaitForSandboxRequest
 } from "@codevisor/api"
 
+import { SandboxArchiveRequest, type StoredArchive } from "../infra/sandbox-archive.js"
 import type { SandboxCatalogDeps } from "../infra/sandbox-catalog.js"
 import type { SandboxEventPublisher } from "../infra/sandbox-local-workspaces.js"
 import type { SandboxSetupPublisher } from "../infra/sandbox-setup-log.js"
 import type { Sandboxes } from "../infra/sandboxes.js"
 import { appendAndPublish, HttpFailure, readSchema, writeJson } from "../server-context.js"
+import { isLocalhost } from "../server-http.js"
 import { isRoute, methodRouteId, type RouteContext } from "./route-context.js"
 import { routeSandboxSettings } from "./sandbox-settings.js"
 
 export interface SandboxesService {
   readonly sandboxes: Sandboxes
+  readonly storeArchive?: (
+    request: SandboxArchiveRequest,
+    localBase: string
+  ) => Promise<StoredArchive>
   readonly catalog: SandboxCatalogDeps
   readonly bindEvents?: (publish: SandboxEventPublisher) => void
 }
@@ -27,6 +33,7 @@ export const routeSandboxes = async (route: RouteContext): Promise<boolean> => {
   if (service === undefined) throw new HttpFailure(501, "Sandboxes are unavailable here")
 
   if (await routeSandboxSettings(route, service.catalog)) return true
+  if (await routeSandboxArchive(route, service)) return true
   return dispatchSandboxes(route, service.sandboxes)
 }
 
@@ -119,3 +126,18 @@ export const setupPublisher =
   async (log) => {
     await appendAndPublish(route.services.db, route.fanout, "sandbox.setup", log.machineId, log)
   }
+
+const routeSandboxArchive = async (
+  route: RouteContext,
+  service: SandboxesService
+): Promise<boolean> => {
+  const { request, response, url } = route
+  if (!isRoute(url, request, "/v1/sandbox-archive", "POST")) return false
+  if (!isLocalhost(request.socket.remoteAddress) || service.storeArchive === undefined) {
+    throw new HttpFailure(403, "Only Codevisor Cloud, through this sandbox's provider, can do this")
+  }
+  const body = await readSchema(request, SandboxArchiveRequest)
+  const localBase = `http://127.0.0.1:${String(request.socket.localPort)}`
+  writeJson(response, 200, await service.storeArchive(body, localBase))
+  return true
+}

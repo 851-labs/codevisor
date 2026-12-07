@@ -1,0 +1,109 @@
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+
+import { Schema } from "effect"
+
+import { errorCode } from "../unknown-values.js"
+import { apiFetch, readCloudEndpoints, type FetchLike } from "./cloud-endpoints.js"
+import { cloudOriginAllowed } from "./cloud-origin-policy.js"
+
+const StoredCloud = Schema.Struct({
+  serverUrl: Schema.String,
+  deviceId: Schema.String,
+  publicKey: Schema.String,
+  secretKey: Schema.String,
+  apiKey: Schema.String
+})
+export type CloudMachineIdentity = typeof StoredCloud.Type
+const decodeCloud = Schema.decodeUnknownOption(StoredCloud)
+
+export class CloudSandboxError extends Error {
+  override readonly name = "CloudSandboxError"
+
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly code?: string
+  ) {
+    super(message)
+  }
+}
+
+export interface CloudSandboxClient {
+  readonly identity: () => Promise<CloudMachineIdentity | undefined>
+  readonly request: (method: string, path: string, body?: unknown) => Promise<unknown>
+  readonly putText: (path: string, text: string) => Promise<void>
+  readonly putBytes: (path: string, bytes: Uint8Array) => Promise<void>
+}
+
+export const makeCloudSandboxClient = (options: {
+  readonly dataDir: string
+  readonly fetch?: FetchLike
+  readonly env?: Readonly<Record<string, string | undefined>>
+}): CloudSandboxClient => {
+  const env = options.env ?? process.env
+  const base: FetchLike = options.fetch ?? ((input, init) => fetch(input, init))
+  const identity = async (): Promise<CloudMachineIdentity | undefined> => {
+    let raw: string
+    try {
+      raw = await readFile(join(options.dataDir, "cloud.json"), "utf8")
+    } catch (cause) {
+      if (errorCode(cause) === "ENOENT") return undefined
+      throw cause
+    }
+    const stored = decodeCloud(JSON.parse(raw))
+    if (stored._tag === "None" || !cloudOriginAllowed(stored.value.serverUrl, env)) return undefined
+    return stored.value
+  }
+  const send = async (method: string, path: string, body: RequestInit["body"], type?: string) => {
+    const cloud = await identity()
+    if (cloud === undefined)
+      throw new CloudSandboxError(503, "Connect this machine to Codevisor Cloud first")
+    const origin = cloud.serverUrl.replace(/\/+$/, "")
+    const request = apiFetch(base, origin, () =>
+      readCloudEndpoints(join(options.dataDir, "cloud-endpoints.json"), origin)
+    )
+    const response = await request(`${origin}${path}`, {
+      method,
+      headers: {
+        "x-api-key": cloud.apiKey,
+        ...(type === undefined ? {} : { "content-type": type })
+      },
+      ...(body === undefined ? {} : { body }),
+      redirect: "error",
+      signal: AbortSignal.timeout(60_000)
+    })
+    if (!response.ok) throw await failureOf(response)
+    return response
+  }
+  return {
+    identity,
+    request: async (method, path, body) => {
+      const response = await send(
+        method,
+        path,
+        body === undefined ? undefined : JSON.stringify(body),
+        body === undefined ? undefined : "application/json"
+      )
+      const text = await response.text()
+      return text === "" ? undefined : (JSON.parse(text) as unknown)
+    },
+    putText: async (path, text) => {
+      await send("PUT", path, text, "text/plain")
+    },
+    putBytes: async (path, bytes) => {
+      await send("PUT", path, new Blob([Uint8Array.from(bytes)]), "application/octet-stream")
+    }
+  }
+}
+
+const failureOf = async (response: Response): Promise<CloudSandboxError> => {
+  const body: unknown = await response.json().catch(() => undefined)
+  const error = typeof body === "object" && body !== null ? Reflect.get(body, "error") : undefined
+  const code = typeof body === "object" && body !== null ? Reflect.get(body, "code") : undefined
+  return new CloudSandboxError(
+    response.status,
+    typeof error === "string" ? error : `Codevisor Cloud answered ${response.status}`,
+    typeof code === "string" ? code : undefined
+  )
+}

@@ -41,10 +41,12 @@ import {
 import type { BlobStore } from "@codevisor/sync"
 import { machineGitEnvironment } from "@codevisor/worktrees"
 
+import { makeCloudSandboxClient } from "./infra/cloud-sandbox-client.js"
 import { makeSavedGitSignIns } from "./infra/git-sign-ins.js"
 import type { MachineEnrollment } from "./infra/machine-enrollment.js"
 import type { MachineLink } from "./infra/machine-link.js"
 import { FIRST_AGENT_WAIT, pushRemainingAgents } from "./infra/sandbox-agents.js"
+import { localServer, storeSandboxArchive } from "./infra/sandbox-archive.js"
 import type { SandboxCatalogDeps } from "./infra/sandbox-catalog.js"
 import {
   hostsLocally,
@@ -206,8 +208,20 @@ export const startSandboxes = (
     newId: randomUUID,
     now: Date.now
   }
+  const cloudSandboxes = makeCloudSandboxClient({ dataDir: options.dataDir, env: options.env })
   return {
     sandboxes: machines,
+    storeArchive: (request, localBase) =>
+      storeSandboxArchive(
+        {
+          cloud: cloudSandboxes,
+          local: localServer(localBase),
+          serverId: options.serverId,
+          clock: { now: Date.now, sleep: (ms) => delay(ms) },
+          log: (line) => console.log(line)
+        },
+        request
+      ),
     catalog,
     bindEvents: (publish) => {
       events.publish = publish
