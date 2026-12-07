@@ -1,4 +1,12 @@
-import { CreateSandboxRequest, Sandbox, SandboxProfile } from "@codevisor/api"
+import {
+  ChooseSandboxHarnessRequest,
+  ClaimSandboxWorkspaceRequest,
+  CreateSandboxRequest,
+  DEFAULT_SANDBOX_WAIT_TIMEOUT_MS,
+  Sandbox,
+  SandboxProfile,
+  WaitForSandboxRequest
+} from "@codevisor/api"
 import { Schema } from "effect"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -96,6 +104,40 @@ sandboxRoutes.delete("/api/sandboxes/:id", (c) =>
     const { caller, services, context } = await openSandboxRequest(c)
     await requireConsent(services, caller.userId)
     return c.json(await context.manager.destroy(c.req.param("id")), 202)
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/retry", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    return c.json(await context.manager.retry(c.req.param("id")), 202)
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/wait", bodyLimit({ maxSize: 4_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { context } = await openSandboxRequest(c)
+    const { timeoutMs } = await sandboxBody(c, WaitForSandboxRequest)
+    return c.json(
+      await context.manager.wait(c.req.param("id"), timeoutMs ?? DEFAULT_SANDBOX_WAIT_TIMEOUT_MS)
+    )
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/harness", bodyLimit({ maxSize: 4_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { context } = await openSandboxRequest(c)
+    const { harnessId } = await sandboxBody(c, ChooseSandboxHarnessRequest)
+    return c.json(await context.manager.chooseHarness(c.req.param("id"), harnessId))
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/workspace", bodyLimit({ maxSize: 4_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { context } = await openSandboxRequest(c)
+    const { workspaceId } = await sandboxBody(c, ClaimSandboxWorkspaceRequest)
+    return c.json(await context.manager.claimWorkspace(c.req.param("id"), workspaceId))
   })
 )
 

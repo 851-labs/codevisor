@@ -1,4 +1,9 @@
-import type { CreateSandboxRequest, Sandbox, SandboxSetupStage } from "@codevisor/api"
+import type {
+  CreateSandboxRequest,
+  Sandbox,
+  SandboxSetupStage,
+  WaitForSandboxResponse
+} from "@codevisor/api"
 
 import { messageOf, SandboxFailure } from "./errors.js"
 import { connectProfile, isoNow, type ManagerDeps } from "./manager-deps.js"
@@ -15,8 +20,16 @@ export interface SandboxManager {
   readonly start: (id: string) => Promise<Sandbox>
   readonly stop: (id: string) => Promise<Sandbox>
   readonly destroy: (id: string) => Promise<Sandbox>
+  readonly retry: (id: string) => Promise<Sandbox>
+  readonly wait: (id: string, timeoutMs: number) => Promise<WaitForSandboxResponse>
+  readonly chooseHarness: (id: string, harnessId: string) => Promise<Sandbox>
+  readonly claimWorkspace: (id: string, workspaceId: string) => Promise<Sandbox>
   readonly tend: () => Promise<void>
 }
+
+export const MAX_CLOUD_WAIT_MS = 50_000
+const WAIT_POLL_MS = 1000
+const SETTLED: ReadonlySet<Sandbox["state"]> = new Set(["ready", "failed", "archived"])
 
 const busy = new Set<string>()
 
@@ -41,52 +54,54 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     return sandbox
   }
 
+  const create = async (request: CreateSandboxRequest): Promise<Sandbox> => {
+    const profile = await deps.catalog.profile(request.profileId)
+    if (profile === undefined)
+      throw new SandboxFailure(404, `No sandbox profile ${request.profileId}`)
+    const { provider, options } = await connectProfile(deps, profile)
+    const plan = (await provider.plan?.(options)) ?? {
+      stages: provider.provisionStages,
+      preinstalled: false
+    }
+    const id = request.id?.toLowerCase() ?? runtime.newId()
+    if ((await deps.records.get(id)) !== undefined) {
+      throw new SandboxFailure(409, `A sandbox ${id} already exists`)
+    }
+    const stages: ReadonlyArray<SandboxSetupStage> = [
+      ...plan.stages,
+      ...(plan.preinstalled ? [] : ["install" as const]),
+      "signIn",
+      "sync",
+      "clone"
+    ]
+    const sandbox: Sandbox = {
+      id,
+      provider: profile.provider,
+      name: request.name?.trim() || `${profile.name} ${id.slice(0, 8)}`,
+      projectId: request.projectId,
+      ...(request.projectName === undefined ? {} : { projectName: request.projectName }),
+      ...(request.repoUrl === undefined ? {} : { repoUrl: request.repoUrl }),
+      profileId: profile.id,
+      profileName: profile.name,
+      ...(profile.accountId === undefined ? {} : { accountId: profile.accountId }),
+      state: "creating",
+      createdAt: isoNow(deps),
+      createdOn: CLOUD_CREATOR,
+      plan: stages,
+      ...(request.workspaceId === undefined
+        ? {}
+        : { workspaceId: request.workspaceId.toLowerCase() }),
+      ...(request.defersWorkspace === true ? { defersWorkspace: true } : {}),
+      ...(request.harnessId === undefined ? {} : { harnessId: request.harnessId }),
+      ...(request.agent === undefined ? {} : { agent: request.agent })
+    }
+    await deps.records.put(sandbox)
+    exclusively(id, () => provision(deps, sandbox))
+    return sandbox
+  }
+
   return {
-    create: async (request) => {
-      const profile = await deps.catalog.profile(request.profileId)
-      if (profile === undefined)
-        throw new SandboxFailure(404, `No sandbox profile ${request.profileId}`)
-      const { provider, options } = await connectProfile(deps, profile)
-      const plan = (await provider.plan?.(options)) ?? {
-        stages: provider.provisionStages,
-        preinstalled: false
-      }
-      const id = request.id?.toLowerCase() ?? runtime.newId()
-      if ((await deps.records.get(id)) !== undefined) {
-        throw new SandboxFailure(409, `A sandbox ${id} already exists`)
-      }
-      const stages: ReadonlyArray<SandboxSetupStage> = [
-        ...plan.stages,
-        ...(plan.preinstalled ? [] : ["install" as const]),
-        "signIn",
-        "sync",
-        "clone"
-      ]
-      const sandbox: Sandbox = {
-        id,
-        provider: profile.provider,
-        name: request.name?.trim() || `${profile.name} ${id.slice(0, 8)}`,
-        projectId: request.projectId,
-        ...(request.projectName === undefined ? {} : { projectName: request.projectName }),
-        ...(request.repoUrl === undefined ? {} : { repoUrl: request.repoUrl }),
-        profileId: profile.id,
-        profileName: profile.name,
-        ...(profile.accountId === undefined ? {} : { accountId: profile.accountId }),
-        state: "creating",
-        createdAt: isoNow(deps),
-        createdOn: CLOUD_CREATOR,
-        plan: stages,
-        ...(request.workspaceId === undefined
-          ? {}
-          : { workspaceId: request.workspaceId.toLowerCase() }),
-        ...(request.defersWorkspace === true ? { defersWorkspace: true } : {}),
-        ...(request.harnessId === undefined ? {} : { harnessId: request.harnessId }),
-        ...(request.agent === undefined ? {} : { agent: request.agent })
-      }
-      await deps.records.put(sandbox)
-      exclusively(id, () => provision(deps, sandbox))
-      return sandbox
-    },
+    create,
     start: async (id) => {
       const sandbox = await standing(id)
       if (sandbox.power === undefined) return sandbox
@@ -103,6 +118,58 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       const sandbox = await standing(id)
       exclusively(id, () => destroySandbox(deps, sandbox))
       return { ...sandbox, state: "destroying" }
+    },
+    retry: async (id) => {
+      const failed = await standing(id)
+      if (failed.state !== "failed") throw new SandboxFailure(409, `${failed.name} hasn't failed`)
+      if (failed.profileId === undefined) {
+        throw new SandboxFailure(409, `${failed.name} has no profile to start from again`)
+      }
+      await deps.records.remove(id)
+      try {
+        return await create({
+          id: failed.id,
+          profileId: failed.profileId,
+          projectId: failed.projectId,
+          name: failed.name,
+          ...(failed.projectName === undefined ? {} : { projectName: failed.projectName }),
+          ...(failed.repoUrl === undefined ? {} : { repoUrl: failed.repoUrl }),
+          ...(failed.workspaceId === undefined ? {} : { workspaceId: failed.workspaceId }),
+          ...(failed.harnessId === undefined ? {} : { harnessId: failed.harnessId }),
+          ...(failed.agent === undefined ? {} : { agent: failed.agent }),
+          ...(failed.defersWorkspace === true ? { defersWorkspace: true } : {})
+        })
+      } catch (cause) {
+        await deps.records.put(failed)
+        throw cause
+      }
+    },
+    wait: async (id, timeoutMs) => {
+      const deadline = runtime.clock.now() + Math.min(timeoutMs, MAX_CLOUD_WAIT_MS)
+      for (;;) {
+        const sandbox = await deps.records.existing(id)
+        if (SETTLED.has(sandbox.state)) return { ...sandbox, timedOut: false }
+        const left = deadline - runtime.clock.now()
+        if (left <= 0) return { ...sandbox, timedOut: true }
+        await runtime.clock.sleep(Math.min(WAIT_POLL_MS, left))
+      }
+    },
+    chooseHarness: async (id, harnessId) => {
+      const sandbox = await standing(id)
+      const chosen = { ...sandbox, harnessId }
+      await deps.records.put(chosen)
+      return chosen
+    },
+    claimWorkspace: async (id, workspaceId) => {
+      const sandbox = await standing(id)
+      const wanted = workspaceId.toLowerCase()
+      if (sandbox.workspaceId === wanted) return sandbox
+      if (sandbox.state !== "ready" || sandbox.workspaceId !== undefined) {
+        throw new SandboxFailure(409, `${sandbox.name} can't move to another workspace`)
+      }
+      const claimed = { ...sandbox, workspaceId: wanted }
+      await deps.records.put(claimed)
+      return claimed
     },
     tend: async () => {
       for (const sandbox of await deps.records.list()) {

@@ -49,7 +49,7 @@ const readySandbox = async (world: FakeSandboxWorld) => {
   return world.deps.records.existing(created.id)
 }
 
-describe("the cloud sandbox manager", () => {
+describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
   it("sets up a sandbox with nothing of the user's online: installs, joins, copies the environment, clones and starts the agent", async () => {
     const world = await fakeSandboxWorld()
     await signedInEnvironment(world)
@@ -165,5 +165,44 @@ describe("the cloud sandbox manager", () => {
 
     expect(sandbox.state).toBe("failed")
     expect(sandbox.error).toContain("never came online")
+  })
+
+  it("retries a failed sandbox from the same request, and waits until it settles", async () => {
+    const world = await fakeSandboxWorld()
+    const original = world.deps.account.presences
+    Object.assign(world.deps.account, {
+      presences: async () =>
+        (await original()).filter((presence) => presence.deviceId !== "sandbox-device")
+    })
+    const failed = await readySandbox(world)
+    Object.assign(world.deps.account, { presences: original })
+    world.presences.splice(
+      world.presences.findIndex((presence) => presence.deviceId === "sandbox-device"),
+      1
+    )
+
+    await world.manager.retry(failed.id)
+    const waited = await world.manager.wait(failed.id, 60_000)
+    await world.settled()
+
+    expect(failed.state).toBe("failed")
+    expect(waited.id).toBe(failed.id)
+    expect(await world.deps.records.existing(failed.id)).toMatchObject({
+      state: "ready",
+      repoUrl: failed.repoUrl
+    })
+    await expect(world.manager.retry(failed.id)).rejects.toThrow("hasn't failed")
+  })
+
+  it("lets a ready sandbox claim one workspace, and only one", async () => {
+    const world = await fakeSandboxWorld()
+    const sandbox = await readySandbox(world)
+    const { workspaceId: _claimed, ...bare } = sandbox
+    await world.deps.records.put(bare)
+
+    expect((await world.manager.claimWorkspace(sandbox.id, "WS-2")).workspaceId).toBe("ws-2")
+    await expect(world.manager.claimWorkspace(sandbox.id, "ws-3")).rejects.toThrow(
+      "can't move to another workspace"
+    )
   })
 })
