@@ -22,7 +22,8 @@ export default defineConfig({
           RELAY_MAP: JSON.stringify([{ url: "https://relay-test.codevisor.dev", quicPort: 7842 }]),
           RELAY_AUTHORIZE_TOKEN: "relay-secret, relay-next",
           OAUTH_RESULT_WAIT_MS: "1500",
-          REALTIME_SIGNING_KEY: DEV_REALTIME_SIGNING_KEY
+          REALTIME_SIGNING_KEY: DEV_REALTIME_SIGNING_KEY,
+          SANDBOX_SECRETS_KEY: `1:${Buffer.alloc(32, 9).toString("base64url")}`
         }
       }
     })

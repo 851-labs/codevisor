@@ -1,0 +1,148 @@
+import { sandboxConsent, sandboxSecret } from "@codevisor/cloud-db/schema"
+import { SELF } from "cloudflare:test"
+import { eq } from "drizzle-orm"
+import { beforeEach, describe, expect, it } from "vitest"
+import { z } from "zod"
+
+import { authed, BASE, connectMachine, devLogin } from "./cloud-test-support.js"
+import { testDb } from "./database-test-support.js"
+import { readJson, SessionUserBody } from "./json-test-support.js"
+
+const json = (body: unknown, headers: Record<string, string>) => ({
+  headers: { ...headers, "content-type": "application/json" },
+  body: JSON.stringify(body)
+})
+
+const call = (path: string, init: RequestInit & { method?: string } = {}) =>
+  SELF.fetch(`${BASE}${path}`, init)
+
+const agree = (session: string) =>
+  call("/api/sandbox-consent", { method: "PUT", ...json({ statementVersion: 1 }, authed(session)) })
+
+const addProvider = (session: string) =>
+  call("/api/sandbox-accounts", {
+    method: "POST",
+    ...json(
+      { provider: "daytona", label: "Work", values: { apiKey: "dtn_secret_value" } },
+      authed(session)
+    )
+  })
+
+const userIdOf = async (session: string): Promise<string> => {
+  const response = await call("/api/auth/get-session", { headers: authed(session) })
+  return (await readJson(response, SessionUserBody))?.user.id ?? ""
+}
+
+const shell = (entries: number) =>
+  Array.from({ length: entries }, (_, index) => ({
+    key: `entry-${index}`,
+    value: { token: `secret-${index}` },
+    timestamp: { wallMs: index + 1, counter: 0, deviceId: "mac-1" }
+  }))
+
+beforeEach(async () => {
+  await testDb().delete(sandboxSecret)
+  await testDb().delete(sandboxConsent)
+})
+
+describe("sandbox settings in Codevisor Cloud", () => {
+  it("stores nothing until the person agrees, and only a person can agree", async () => {
+    const session = await devLogin()
+    const machine = await connectMachine(session, "mac-studio")
+
+    expect((await addProvider(session)).status).toBe(409)
+    const upload = await call("/api/sandbox-environment/namespaces/settings", {
+      method: "PUT",
+      ...json({ entries: shell(1) }, { "x-api-key": machine.apiKey })
+    })
+    expect(upload.status).toBe(409)
+    const byMachine = await call("/api/sandbox-consent", {
+      method: "PUT",
+      ...json({ statementVersion: 1 }, { "x-api-key": machine.apiKey })
+    })
+    expect(byMachine.status).toBe(403)
+    expect(await testDb().$count(sandboxSecret)).toBe(0)
+
+    expect((await agree(session)).status).toBe(200)
+    expect((await addProvider(session)).status).toBe(201)
+  })
+
+  it("never returns or stores a provider key in the clear", async () => {
+    const session = await devLogin()
+    await agree(session)
+
+    const created = await addProvider(session)
+    const listed = await call("/api/sandbox-accounts", { headers: authed(session) })
+
+    const createdText = await created.text()
+    const listedText = await listed.text()
+    expect(createdText).not.toContain("dtn_secret_value")
+    expect(listedText).not.toContain("dtn_secret_value")
+    expect(JSON.parse(createdText)).toMatchObject({ provider: "daytona", secretsSet: ["apiKey"] })
+    const rows = await testDb().select({ sealed: sandboxSecret.sealed }).from(sandboxSecret)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.sealed).not.toContain("dtn_secret")
+  })
+
+  it("keeps a machine's environment and reports what it holds without any values", async () => {
+    const session = await devLogin()
+    const machine = await connectMachine(session, "mac-studio")
+    await agree(session)
+    const key = { "x-api-key": machine.apiKey }
+
+    await call("/api/sandbox-environment/namespaces/mcps", {
+      method: "PUT",
+      ...json({ entries: shell(2) }, key)
+    })
+    await call("/api/sandbox-environment/git", {
+      method: "PUT",
+      ...json({ signIns: [{ host: "github.com", token: "ghp_secret_value" }] }, key)
+    })
+    const refused = await call("/api/sandbox-environment/namespaces/sandbox-accounts", {
+      method: "PUT",
+      ...json({ entries: shell(1) }, key)
+    })
+    const status = await call("/api/sandbox-environment", { headers: key })
+
+    expect(refused.status).toBe(400)
+    const text = await status.text()
+    expect(text).not.toContain("secret")
+    expect(JSON.parse(text)).toMatchObject({ gitHosts: ["github.com"], missingBlobs: [] })
+    expect(JSON.parse(text).namespaces).toContainEqual({ namespace: "mcps", entries: 2 })
+  })
+
+  it("deletes everything it stored for sandboxes when the last provider is removed", async () => {
+    const session = await devLogin()
+    const machine = await connectMachine(session, "mac-studio")
+    await agree(session)
+    const account = await readJson(await addProvider(session), z.object({ id: z.string() }))
+    await call("/api/sandbox-environment/namespaces/settings", {
+      method: "PUT",
+      ...json({ entries: shell(1) }, { "x-api-key": machine.apiKey })
+    })
+
+    const removed = await call(`/api/sandbox-accounts/${account.id}`, {
+      method: "DELETE",
+      headers: authed(session)
+    })
+    const consent = await call("/api/sandbox-consent", { headers: authed(session) })
+
+    expect(removed.status).toBe(204)
+    expect(await consent.json()).toMatchObject({ agreed: false })
+    const userId = await userIdOf(session)
+    expect(await testDb().$count(sandboxSecret, eq(sandboxSecret.userId, userId))).toBe(0)
+  })
+
+  it("gives sign-in tokens only to a sandbox it manages", async () => {
+    const session = await devLogin()
+    const machine = await connectMachine(session, "mac-studio")
+    await agree(session)
+
+    const response = await call("/api/machine/sandbox-credentials/credential-0123456789/token", {
+      method: "POST",
+      ...json({}, { "x-api-key": machine.apiKey })
+    })
+
+    expect(response.status).toBe(403)
+  })
+})

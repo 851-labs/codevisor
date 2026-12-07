@@ -1,0 +1,49 @@
+import type { SandboxAdapter, SandboxProviderId } from "@codevisor/sandboxes/core"
+
+import type { CloudEnv } from "../env.js"
+import { SandboxFailure } from "./errors.js"
+import { parseMasterKeys, secretBox, type SecretBox } from "./secret-box.js"
+import { sandboxStore, type SandboxStore } from "./store.js"
+import type { SignInCrypto } from "./tokens.js"
+
+export interface SandboxClock {
+  readonly now: () => number
+  readonly sleep: (ms: number) => Promise<void>
+}
+
+export interface SandboxRuntime {
+  readonly adapters: ReadonlyArray<SandboxAdapter>
+  readonly detach: (work: Promise<unknown>) => void
+  readonly clock: SandboxClock
+  readonly newId: () => string
+  readonly signIns?: SignInCrypto
+}
+
+export interface SandboxServices {
+  readonly store: SandboxStore
+  readonly runtime: SandboxRuntime
+  readonly adapter: (id: SandboxProviderId) => SandboxAdapter | undefined
+}
+
+const boxes = new Map<string, SecretBox>()
+
+const boxFor = (configured: string | undefined): SecretBox => {
+  const key = configured ?? ""
+  const cached = boxes.get(key)
+  if (cached !== undefined) return cached
+  const box = secretBox(parseMasterKeys(configured))
+  boxes.set(key, box)
+  return box
+}
+
+export const sandboxServices = (env: CloudEnv): SandboxServices => {
+  const runtime = env.sandboxRuntime
+  if (runtime === undefined) {
+    throw new SandboxFailure(503, "Sandboxes aren't available on this Codevisor Cloud")
+  }
+  return {
+    store: sandboxStore(env.DB, boxFor(env.SANDBOX_SECRETS_KEY), runtime.clock.now),
+    runtime,
+    adapter: (id) => runtime.adapters.find((adapter) => adapter.definition.id === id)
+  }
+}

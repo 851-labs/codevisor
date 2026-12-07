@@ -45,7 +45,13 @@ const postgresOnlyTables = new Set([
   "oauth_refresh_token",
   "oauth_access_token",
   "oauth_consent",
-  "jwks"
+  "jwks",
+  "sandbox_consent",
+  "sandbox_secret",
+  "sandbox_record",
+  "sandbox_profile",
+  "sandbox_archive",
+  "sandbox_setup_log"
 ])
 
 export const copiedTables: ReadonlyArray<CopiedTable> = orderedTables()

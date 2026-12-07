@@ -4,8 +4,14 @@
   "type": "module",
   "exports": {
     ".": {
+      "@codevisor/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./entries": {
+      "@codevisor/source": "./src/entries.ts",
+      "types": "./dist/entries.d.ts",
+      "import": "./dist/entries.js"
     }
   },
   "scripts": {

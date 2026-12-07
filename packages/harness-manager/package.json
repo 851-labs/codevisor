@@ -6,6 +6,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./sign-ins": {
+      "types": "./dist/sign-ins.d.ts",
+      "import": "./dist/sign-ins.js"
     }
   },
   "scripts": {

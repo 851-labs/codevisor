@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm"
 import type { CloudEnv } from "../env.js"
 import { notifyPluginReports } from "../plugin-reports.js"
 import { forgetEndedWindows } from "../postgres-rate-limit.js"
+import { SANDBOX_TEND_INTERVAL_MS, tendAllSandboxes } from "../sandboxes/schedule.js"
 
 export interface Schedule {
   readonly stop: () => Promise<void>
@@ -18,10 +19,18 @@ export const startSchedule = (env: CloudEnv, intervalMs = REPORT_INTERVAL_MS): S
   }
   const timer = setInterval(tick, intervalMs)
   timer.unref()
+  let tending: Promise<void> = Promise.resolve()
+  const tend = () => {
+    tending = tending.then(() => tendAllSandboxes(env)).catch(logFailure)
+  }
+  const sandboxTimer = setInterval(tend, SANDBOX_TEND_INTERVAL_MS)
+  sandboxTimer.unref()
   return {
     stop: async () => {
       clearInterval(timer)
+      clearInterval(sandboxTimer)
       await running
+      await tending
     }
   }
 }

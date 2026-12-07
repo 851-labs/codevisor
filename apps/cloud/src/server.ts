@@ -9,6 +9,7 @@ import { withTrustedEdgeHeaders } from "./node/edge-headers.js"
 import { startSchedule } from "./node/schedule.js"
 import { postgresRateLimitStorage } from "./postgres-rate-limit.js"
 import { cloudRealtimeSigner, realtimeClient } from "./realtime.js"
+import { nodeSandboxRuntime } from "./sandboxes/node-runtime.js"
 
 export interface RunningCloud {
   readonly url: string
@@ -18,7 +19,7 @@ export interface RunningCloud {
 export const startCloudServer = async (config: NodeServerConfig): Promise<RunningCloud> => {
   const database = connectPool(config.databaseUrl, { max: config.poolMax })
   const background = backgroundWork()
-  const env = nodeCloudEnv(config, database.db)
+  const env = nodeCloudEnv(config, database.db, background.context.waitUntil)
   const schedule = config.scheduledWork ? startSchedule(env) : undefined
   const server = serve({
     port: config.port,
@@ -38,14 +39,19 @@ export const startCloudServer = async (config: NodeServerConfig): Promise<Runnin
   }
 }
 
-const nodeCloudEnv = (config: NodeServerConfig, db: CloudEnv["DB"]): CloudEnv => {
+const nodeCloudEnv = (
+  config: NodeServerConfig,
+  db: CloudEnv["DB"],
+  detach: (work: Promise<unknown>) => void
+): CloudEnv => {
   const realtimeSigner = cloudRealtimeSigner(config.bindings)
   return {
     ...config.bindings,
     DB: db,
     realtimeSigner,
     realtime: realtimeClient(config.bindings, realtimeSigner, (request) => fetch(request)),
-    rateLimitStorage: postgresRateLimitStorage(db)
+    rateLimitStorage: postgresRateLimitStorage(db),
+    sandboxRuntime: nodeSandboxRuntime(detach)
   }
 }
 

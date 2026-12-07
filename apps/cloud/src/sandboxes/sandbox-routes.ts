@@ -1,0 +1,165 @@
+import { CreateSandboxRequest, Sandbox, SandboxProfile } from "@codevisor/api"
+import { Schema } from "effect"
+import { Hono } from "hono"
+import { bodyLimit } from "hono/body-limit"
+
+import type { CloudEnv } from "../env.js"
+import { machineCallerOf } from "./caller.js"
+import { SandboxFailure } from "./errors.js"
+import { managerContext } from "./manager-context.js"
+import { CLOUD_CREATOR } from "./manager.js"
+import { sandboxServices } from "./services.js"
+import {
+  openSandboxRequest,
+  requireConsent,
+  sandboxBody,
+  settledSandboxRequest
+} from "./settings-routes.js"
+
+export const sandboxRoutes = new Hono<{ Bindings: CloudEnv }>()
+
+const CLOUD_PROVIDERS: ReadonlySet<string> = new Set(["daytona", "e2b", "vercel", "modal"])
+const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+
+const ImportRequest = Schema.Struct({
+  accounts: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      provider: Schema.String,
+      label: Schema.optional(Schema.String),
+      identity: Schema.optional(Schema.String),
+      values: Schema.Record(Schema.String, Schema.Unknown),
+      createdAt: Schema.String
+    })
+  ),
+  profiles: Schema.Array(SandboxProfile),
+  sandboxes: Schema.Array(Sandbox)
+})
+
+sandboxRoutes.get("/api/sandboxes", (c) =>
+  settledSandboxRequest(c, async () =>
+    c.json((await openSandboxRequest(c)).context.deps.records.list())
+  )
+)
+
+sandboxRoutes.get("/api/sandboxes/:id", (c) =>
+  settledSandboxRequest(c, async () =>
+    c.json(await (await openSandboxRequest(c)).context.deps.records.existing(c.req.param("id")))
+  )
+)
+
+sandboxRoutes.get("/api/sandboxes/:id/log", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    const sandbox = await context.deps.records.existing(c.req.param("id"))
+    const last = Math.min(Math.max(Number(c.req.query("last") ?? 200) || 200, 1), 2000)
+    const stage = sandbox.steps?.at(-1)?.stage ?? "create"
+    const lines = await services.store.log(caller.userId, sandbox.id, last)
+    return c.json({
+      lines: lines.map((entry) => ({
+        machineId: sandbox.id,
+        stage,
+        stream: "stdout",
+        line: entry.line
+      }))
+    })
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes", bodyLimit({ maxSize: 256_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    const request = await sandboxBody(c, CreateSandboxRequest)
+    return c.json(await context.manager.create(request), 201)
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/wake", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    return c.json(await context.manager.start(c.req.param("id")))
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/pause", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    return c.json(await context.manager.stop(c.req.param("id")))
+  })
+)
+
+sandboxRoutes.delete("/api/sandboxes/:id", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    return c.json(await context.manager.destroy(c.req.param("id")), 202)
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/import", bodyLimit({ maxSize: 4_000_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    const request = await sandboxBody(c, ImportRequest)
+    const { store } = services
+    for (const account of request.accounts) {
+      if ((await store.secret(caller.userId, "provider-account", account.id)) === undefined) {
+        await store.putSecret(caller.userId, "provider-account", account.id, account)
+      }
+    }
+    for (const profile of request.profiles) {
+      if ((await store.profile(caller.userId, profile.id)) === undefined) {
+        await store.putProfile(caller.userId, profile.id, profile)
+      }
+    }
+    let adopted = 0
+    for (const sandbox of request.sandboxes) {
+      if (!CLOUD_PROVIDERS.has(sandbox.provider)) continue
+      if ((await context.deps.records.get(sandbox.id)) !== undefined) continue
+      await context.deps.records.put({ ...sandbox, createdOn: CLOUD_CREATOR })
+      adopted += 1
+    }
+    return c.json({ adopted })
+  })
+)
+
+sandboxRoutes.put(
+  "/api/machine/sandbox-archive/:sandboxId",
+  bodyLimit({ maxSize: MAX_ARCHIVE_BYTES }),
+  (c) =>
+    settledSandboxRequest(c, async () => {
+      const machine = await machineCallerOf(c.env, c.req.raw.headers)
+      const services = sandboxServices(c.env)
+      const { deps } = managerContext(c.env, services, machine.userId)
+      const sandbox = await deps.records.existing(c.req.param("sandboxId"))
+      if (sandbox.deviceId !== machine.deviceId) {
+        throw new SandboxFailure(403, "Only the sandbox itself can store its package")
+      }
+      const sealed = await c.req.text()
+      if (sealed.length === 0) throw new SandboxFailure(400, "That package is empty")
+      await services.store.putArchive(machine.userId, sandbox.id, sealed)
+      return c.body(null, 204)
+    })
+)
+
+sandboxRoutes.get("/api/machine/sandbox-archives/:sandboxId", (c) =>
+  settledSandboxRequest(c, async () => {
+    const machine = await machineCallerOf(c.env, c.req.raw.headers)
+    const services = sandboxServices(c.env)
+    const archive = await services.store.archive(machine.userId, c.req.param("sandboxId"))
+    if (archive === undefined) throw new SandboxFailure(404, "No saved package for that sandbox")
+    return c.json(archive)
+  })
+)
+
+sandboxRoutes.delete("/api/machine/sandbox-archives/:sandboxId", (c) =>
+  settledSandboxRequest(c, async () => {
+    const machine = await machineCallerOf(c.env, c.req.raw.headers)
+    const services = sandboxServices(c.env)
+    await services.store.removeArchive(machine.userId, c.req.param("sandboxId"))
+    return c.body(null, 204)
+  })
+)

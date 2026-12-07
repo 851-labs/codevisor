@@ -2,6 +2,8 @@ import type { CloudDatabase } from "@codevisor/cloud-db"
 import type { RealtimeClient, RealtimeSigner } from "@codevisor/cloud-realtime"
 import type { BetterAuthRateLimitOptions } from "better-auth"
 
+import type { SandboxRuntime } from "./sandboxes/services.js"
+
 export type RateLimitStorage = NonNullable<BetterAuthRateLimitOptions["customStorage"]>
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
@@ -35,6 +37,10 @@ export interface CloudBindings {
   ADVERTISED_API_URL?: string
   ADVERTISED_REALTIME_URL?: string
   CLOUD_RUNTIME?: string
+  SANDBOX_SECRETS_KEY?: string
+  SANDBOX_INSTALL_URL?: string
+  SANDBOX_SERVER_ARCHIVE_BASE?: string
+  SANDBOX_DEV_INSTANCE?: string
 }
 
 export interface CloudEnv extends CloudBindings {
@@ -42,6 +48,7 @@ export interface CloudEnv extends CloudBindings {
   readonly realtime: RealtimeClient
   readonly realtimeSigner: RealtimeSigner
   readonly rateLimitStorage: RateLimitStorage | undefined
+  readonly sandboxRuntime?: SandboxRuntime
 }
 
 export const isDevAuthEnabled = (env: Pick<CloudBindings, "DEV_AUTH">): boolean =>

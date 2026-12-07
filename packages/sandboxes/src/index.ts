@@ -1,4 +1,5 @@
 export * from "./provider.js"
+export * from "./lifecycle.js"
 export * from "./options.js"
 export * from "./fields.js"
 export * from "./pausing.js"

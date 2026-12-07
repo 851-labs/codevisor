@@ -8,11 +8,17 @@ import { createAuth } from "./auth.js"
 import type { CloudEnv } from "./env.js"
 import { metadataDeviceId, verifyMachineKey } from "./machine-keys.js"
 import { accountRealtime } from "./realtime.js"
+import { CLOUD_INVITER } from "./sandboxes/invites.js"
 import { sha256Hex } from "./tokens.js"
 
 export const machineInviteRoutes = new Hono<{ Bindings: CloudEnv }>()
 
 export const INVITE_TTL_MS = 10 * 60 * 1000
+
+const inviterStillTrusted = (env: CloudEnv, userId: string, inviter: string): Promise<boolean> =>
+  inviter === CLOUD_INVITER.deviceId
+    ? Promise.resolve(true)
+    : deviceHasCredential(env, userId, inviter)
 
 const deviceHasCredential = async (
   env: CloudEnv,
@@ -86,7 +92,7 @@ machineInviteRoutes.post(
     if (invite === undefined) {
       return c.json({ error: "This invite is invalid, expired, or already used." }, 401)
     }
-    if (!(await deviceHasCredential(c.env, invite.userId, invite.createdByDeviceId))) {
+    if (!(await inviterStillTrusted(c.env, invite.userId, invite.createdByDeviceId))) {
       return c.json({ error: "This invite is no longer valid." }, 401)
     }
     const name = body.name.trim()

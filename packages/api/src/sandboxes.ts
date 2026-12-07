@@ -286,3 +286,15 @@ export const SandboxAvailabilityResponse = Schema.Struct({
   profiles: Schema.Array(SandboxProfileAvailability)
 })
 export type SandboxAvailabilityResponse = typeof SandboxAvailabilityResponse.Type
+
+export const SANDBOX_STATEMENT_VERSION = 1
+
+export const SandboxConsentResponse = Schema.Struct({
+  agreed: Schema.Boolean,
+  statementVersion: Schema.Number,
+  agreedVersion: Schema.optional(Schema.Number)
+})
+export type SandboxConsentResponse = typeof SandboxConsentResponse.Type
+
+export const SandboxConsentRequest = Schema.Struct({ statementVersion: Schema.Number })
+export type SandboxConsentRequest = typeof SandboxConsentRequest.Type
