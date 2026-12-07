@@ -28,6 +28,7 @@
         "@codevisor/cloud-db": "workspace:*",
         "@codevisor/cloud-realtime": "workspace:*",
         "@codevisor/harness-manager": "workspace:*",
+        "@codevisor/mcp": "workspace:*",
         "@codevisor/realtime": "workspace:*",
         "@codevisor/sandboxes": "workspace:*",
         "@codevisor/sync": "workspace:*",

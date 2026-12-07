@@ -8,6 +8,7 @@ import {
   sealSharedCredential,
   type SharedTokenBundle
 } from "@codevisor/harness-manager/sign-ins"
+import { refreshOAuthGrant } from "@codevisor/mcp/oauth-grant"
 import {
   daytonaAdapter,
   daytonaSdkClient,
@@ -31,7 +32,13 @@ const sharedBundle = (bundle: SignInBundle): SharedTokenBundle => {
 const signIns: SignInCrypto = {
   open: (reference, sealed) => openSharedCredential(reference, sealed),
   seal: (reference, bundle) => sealSharedCredential(reference, sharedBundle(bundle)),
-  refresh: (bundle) => refreshSharedOAuth(sharedBundle(bundle))
+  refresh: async (bundle) => {
+    const shared = sharedBundle(bundle)
+    if (shared.harnessId !== "mcp" && shared.harnessId !== "plugin")
+      return refreshSharedOAuth(shared)
+    const refreshed = await refreshOAuthGrant({ ...shared, harnessId: "mcp", ownership: "managed" })
+    return { ...refreshed, harnessId: shared.harnessId }
+  }
 }
 
 export const nodeSandboxRuntime = (detach: (work: Promise<unknown>) => void): SandboxRuntime => ({
