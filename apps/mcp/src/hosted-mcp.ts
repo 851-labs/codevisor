@@ -2,7 +2,12 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 
 import type { CodeExecutor } from "@codevisor/automation/code-execution"
 import { AppConnectionError } from "@codevisor/cloud-client"
-import { HOSTED_MCP_PATH } from "@codevisor/cloud-realtime"
+import {
+  CODEVISOR_LINKS,
+  CODEVISOR_NAME,
+  codevisorIcons,
+  HOSTED_MCP_PATH
+} from "@codevisor/cloud-realtime"
 import {
   cloudExecuteDescription,
   makeExecuteTool,
@@ -30,6 +35,17 @@ import type { GrantRuntime, Grants } from "./grants.js"
 import { CODEVISOR_CLOUD, makeHostedInvoker } from "./hosted-calls.js"
 
 const ROOT_RESOURCE_PATH = "/.well-known/oauth-protected-resource"
+
+export const HOSTED_MCP_VERSION = "1.0.0"
+
+export const hostedServerInfo = (publicBaseUrl: string) => ({
+  name: "codevisor",
+  title: CODEVISOR_NAME,
+  version: HOSTED_MCP_VERSION,
+  description: "Run agents, commands and tools on your Codevisor machines.",
+  websiteUrl: CODEVISOR_LINKS.website,
+  icons: codevisorIcons(publicBaseUrl).map((icon) => ({ ...icon, sizes: [...icon.sizes] }))
+})
 
 export interface HostedMcpOptions {
   readonly publicBaseUrl: string
@@ -66,7 +82,7 @@ export const makeHostedMcp = (options: HostedMcpOptions) => {
     request: IncomingMessage,
     response: ServerResponse
   ): Promise<void> => {
-    const server = new McpServer({ name: "Codevisor", version: "1.0.0" })
+    const server = new McpServer(hostedServerInfo(options.publicBaseUrl))
     registerGatewayTools(server, {
       executeDescription: cloudExecuteDescription({ name: runtime.grant.clientName }),
       execute: executeTool(session(runtime)),

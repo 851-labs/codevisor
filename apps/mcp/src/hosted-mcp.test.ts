@@ -26,7 +26,7 @@ afterEach(async () => {
 })
 
 describe("the hosted MCP", () => {
-  it("offers execute and skills, with Codevisor Cloud as the current machine", async () => {
+  it("introduces itself as Codevisor and offers execute and skills, with Codevisor Cloud as the current machine", async () => {
     const { connect } = await hosted()
     const client = await connect("token-claude")
 
@@ -37,6 +37,18 @@ describe("the hosted MCP", () => {
     )
     const skill = await client.callTool({ name: "skills", arguments: { name: "execute" } })
 
+    expect(client.getServerVersion()).toEqual({
+      name: "codevisor",
+      title: "Codevisor",
+      version: "1.0.0",
+      description: "Run agents, commands and tools on your Codevisor machines.",
+      websiteUrl: "https://codevisor.dev",
+      icons: [32, 64, 128, 256].map((size) => ({
+        src: `${PUBLIC_BASE_URL}/icons/codevisor-${size}.png`,
+        mimeType: "image/png",
+        sizes: [`${size}x${size}`]
+      }))
+    })
     expect(tools.map((tool) => tool.name)).toEqual(["execute", "skills"])
     expect(tools[0]?.description).toContain(
       "You reach Codevisor from Claude through Codevisor Cloud"
@@ -291,7 +303,10 @@ describe("the hosted MCP", () => {
       authorization_servers: [PUBLIC_BASE_URL],
       scopes_supported: ["codevisor", "offline_access"],
       bearer_methods_supported: ["header"],
-      resource_name: "Codevisor"
+      resource_name: "Codevisor",
+      resource_documentation: "https://codevisor.dev/docs",
+      resource_policy_uri: "https://codevisor.dev/privacy",
+      resource_tos_uri: "https://codevisor.dev/terms"
     })
     expect(listen.status).toBe(405)
     expect(elsewhere.status).toBe(404)

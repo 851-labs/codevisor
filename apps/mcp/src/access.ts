@@ -1,4 +1,6 @@
 import {
+  CODEVISOR_LINKS,
+  CODEVISOR_NAME,
   HOSTED_MCP_PATH,
   HOSTED_MCP_SCOPE,
   hostedMcpResource,
@@ -37,7 +39,10 @@ export const protectedResourceMetadata = (publicBaseUrl: string) => ({
   authorization_servers: [publicBaseUrl],
   scopes_supported: [HOSTED_MCP_SCOPE, "offline_access"],
   bearer_methods_supported: ["header"],
-  resource_name: "Codevisor"
+  resource_name: CODEVISOR_NAME,
+  resource_documentation: CODEVISOR_LINKS.documentation,
+  resource_policy_uri: CODEVISOR_LINKS.privacyPolicy,
+  resource_tos_uri: CODEVISOR_LINKS.termsOfService
 })
 
 export const unauthorizedChallenge = (publicBaseUrl: string, error?: "invalid_token"): string =>
