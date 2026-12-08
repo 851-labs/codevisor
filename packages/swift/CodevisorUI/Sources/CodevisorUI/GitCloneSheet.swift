@@ -74,7 +74,7 @@ public struct GitCloneSheet: View {
         cancelTitle: "Cancel",
         canCancel: !isCloning,
         canContinue: !isCloning && !trimmedUrl.isEmpty,
-        status: isCloning ? "Cloning…" : nil,
+        isBusy: isCloning,
         onCancel: { dismiss() },
         onContinue: clone,
         stepsInCard: false
@@ -86,7 +86,7 @@ public struct GitCloneSheet: View {
               Section { GitCloneError(message: errorMessage) }
             }
           }
-          if isCloning || !logLines.isEmpty {
+          if !logLines.isEmpty {
             cloneLog
               .padding(12)
               .background(Color.cardBackgroundColor, in: .rect(cornerRadius: 12))
@@ -153,7 +153,7 @@ public struct GitCloneSheet: View {
           }
         }
       }
-      .frame(minHeight: 100, maxHeight: 180)
+      .frame(maxWidth: .infinity, minHeight: 100, maxHeight: 180)
       .onChange(of: logLines.count) { _, count in
         guard count > 0 else { return }
         proxy.scrollTo(count - 1, anchor: .bottom)

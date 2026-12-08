@@ -17,6 +17,7 @@
       canCancel: Bool = true,
       canContinue: Bool,
       status: String? = nil,
+      isBusy: Bool = false,
       onCancel: @escaping () -> Void,
       onBack: (() -> Void)? = nil,
       onContinue: @escaping () -> Void,
@@ -29,7 +30,7 @@
       header = SetupSheetHeader(symbol: symbol, title: title, subtitle: subtitle, icon: icon)
       buttons = SetupSheetButtons(
         primaryTitle: primaryTitle, cancelTitle: cancelTitle, canCancel: canCancel, canContinue: canContinue,
-        status: status,
+        status: status, isBusy: isBusy,
         onCancel: onCancel, onBack: onBack, onContinue: onContinue, onDelete: onDelete)
       self.width = width
       self.stepsInCard = stepsInCard
@@ -55,6 +56,7 @@
     let canCancel: Bool
     let canContinue: Bool
     let status: String?
+    let isBusy: Bool
     let onCancel: () -> Void
     let onBack: (() -> Void)?
     let onContinue: () -> Void
@@ -77,7 +79,7 @@
         Button("Back", action: onBack)
       }
       if let primaryTitle {
-        SheetPrimaryButton(primaryTitle, isEnabled: canContinue, action: onContinue)
+        SheetPrimaryButton(primaryTitle, isEnabled: canContinue, isBusy: isBusy, action: onContinue)
           .animation(.snappy(duration: 0.2), value: canContinue)
       }
     }
