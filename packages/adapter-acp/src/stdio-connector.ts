@@ -271,6 +271,7 @@ export const makeStdioAcpConnectorWithOptions = (
         promptCapabilities: initialized?.agentCapabilities?.promptCapabilities ?? {},
         steering: advertisesSteering(initialized),
         canLoadSession: initialized?.agentCapabilities?.loadSession === true,
+        canDeleteSession: initialized?.agentCapabilities?.sessionCapabilities?.delete != null,
         questions: { answerQuestion, replyToQuestion, cancelQuestions },
         skills,
         auth: {

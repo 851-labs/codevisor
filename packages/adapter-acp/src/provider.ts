@@ -230,8 +230,18 @@ const acpSessionHandle = (
     : {
         clearGoal: connection.clearGoal(sessionId)
       }),
-  close: connection.close
+  close: connection.close,
+  ...(connection.deleteSession === undefined
+    ? {}
+    : { discard: discardSession(connection, connection.deleteSession, sessionId) })
 })
+
+const discardSession = (
+  connection: AcpAgentConnection,
+  deleteSession: NonNullable<AcpAgentConnection["deleteSession"]>,
+  sessionId: string
+): Effect.Effect<void, AgentRuntimeError> =>
+  deleteSession(sessionId).pipe(Effect.ignoreCause, Effect.andThen(connection.close))
 
 export const makeAcpProvider = (
   environment: ProviderEnvironment,

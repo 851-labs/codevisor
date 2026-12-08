@@ -85,6 +85,7 @@ export interface AcpSdkConnectionOptions {
   readonly promptCapabilities?: AcpPromptCapabilities
   readonly steering?: boolean
   readonly canLoadSession?: boolean
+  readonly canDeleteSession?: boolean
   readonly questions?: AcpQuestionControls
   readonly skills?: AcpSkillTracker
   readonly auth?: AcpAuthControls
@@ -132,6 +133,13 @@ export const sdkConnection = (
   const questions = options.questions
   const auth = options.auth ?? { methods: [], canLogout: false }
   const prompting = new Map<string, number>()
+  const deleteSession = async (sessionId: string): Promise<void> => {
+    await connection.agent.request(acp.methods.agent.session.delete, { sessionId })
+  }
+  const deleteProbe = async (sessionId: string): Promise<void> => {
+    if (options.canDeleteSession !== true) return
+    await deleteSession(sessionId).catch(() => undefined)
+  }
 
   const withSkills = async (
     sessionId: string,
@@ -145,10 +153,20 @@ export const sdkConnection = (
   const base: AcpAgentConnection = {
     exited: () => closed,
     ...(options.canLoadSession === undefined ? {} : { canLoadSession: options.canLoadSession }),
+    ...(options.canDeleteSession === true
+      ? {
+          deleteSession: (sessionId: string) =>
+            adapterPromise("deleteSession", () => deleteSession(sessionId))
+        }
+      : {}),
     probeAuth: (cwd) =>
       adapterPromise("probeAuth", async () => {
         try {
-          await connection.agent.request(acp.methods.agent.session.new, { cwd, mcpServers: [] })
+          const probe = await connection.agent.request(acp.methods.agent.session.new, {
+            cwd,
+            mcpServers: []
+          })
+          await deleteProbe(probe.sessionId)
           return {
             state:
               auth.methods.length === 0 ? ("notRequired" as const) : ("authenticated" as const),

@@ -447,6 +447,10 @@ export const openServerSession = (
       adapterPromise("answerQuestion", async () => questions.answer(questionId, answer)),
     replyToQuestion: (questionId, reply) =>
       adapterPromise("replyToQuestion", async () => questions.reply(questionId, reply)),
+    discard: adapterPromise("discard", async () => {
+      await server.request(path, { method: "DELETE" }).catch(() => undefined)
+      await Effect.runPromise(handle.close)
+    }),
     close: adapterPromise("close", async () => {
       if (closed) return
       closed = true

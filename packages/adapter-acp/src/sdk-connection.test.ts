@@ -136,6 +136,39 @@ const pagedAgent = () => {
   return { cursors, connection: acp.client({ name: "test" }).connect(agent) }
 }
 
+const probeAgent = () => {
+  const deleted: Array<string> = []
+  const agent = acp
+    .agent({ name: "probe-agent" })
+    .onRequest(acp.methods.agent.session.new, () => newSession)
+    .onRequest(acp.methods.agent.session.delete, ({ params }) => {
+      deleted.push(params.sessionId)
+      return {}
+    })
+  return { deleted, connection: acp.client({ name: "test" }).connect(agent) }
+}
+
+describe("sdkConnection.probeAuth", () => {
+  it("deletes the session it opened to check sign-in when the agent can delete sessions", async () => {
+    const agent = probeAgent()
+    const connection = sdkConnection(agent.connection, () => "", { canDeleteSession: true })
+    expect(await Effect.runPromise(connection.probeAuth("/tmp"))).toMatchObject({
+      state: "notRequired"
+    })
+    expect(agent.deleted).toEqual(["s-1"])
+    await Effect.runPromise(connection.close)
+  })
+
+  it("leaves sessions alone when the agent does not advertise deleting them", async () => {
+    const agent = probeAgent()
+    const connection = sdkConnection(agent.connection, () => "")
+    await Effect.runPromise(connection.probeAuth("/tmp"))
+    expect(agent.deleted).toEqual([])
+    expect(connection.deleteSession).toBeUndefined()
+    await Effect.runPromise(connection.close)
+  })
+})
+
 describe("sdkConnection.listSessions", () => {
   it("reads every page when no limit is given", async () => {
     const agent = pagedAgent()

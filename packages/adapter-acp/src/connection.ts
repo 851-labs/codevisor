@@ -38,6 +38,7 @@ export interface AcpPromptResult {
 
 export interface AcpAgentConnection {
   readonly canLoadSession?: boolean
+  readonly deleteSession?: (sessionId: string) => Effect.Effect<void, AgentRuntimeError>
   readonly listSessions?: (
     limit?: number
   ) => Effect.Effect<ReadonlyArray<AgentSessionSummary>, AgentRuntimeError>

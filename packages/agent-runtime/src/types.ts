@@ -210,6 +210,7 @@ export interface AgentSessionHandle {
     lineLimit: number
   ) => Effect.Effect<ReadonlyArray<string> | undefined, AgentRuntimeError>
   readonly close: Effect.Effect<void, AgentRuntimeError>
+  readonly discard?: Effect.Effect<void, AgentRuntimeError>
 }
 
 export interface CreatedAgentSession {

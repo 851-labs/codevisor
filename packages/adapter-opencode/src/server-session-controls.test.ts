@@ -155,6 +155,13 @@ describe("OpenCode server session controls", () => {
     })
   })
 
+  it("discards by deleting the session from OpenCode, then closing it", async () => {
+    const s = setup()
+    await run(s.handle.discard!)
+    expect(s.requests.at(-1)).toMatchObject({ path: PATH, method: "DELETE" })
+    expect(s.released()).toBe(1)
+  })
+
   it("nests subagent output, with its file diffs, under the task call that started it", async () => {
     const s = setup()
     const turn = run(s.handle.prompt("delegate"))
