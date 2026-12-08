@@ -144,11 +144,10 @@ export const makeOpenCodeProvider = (
         return (await fallback.listAgentSessions?.(definition, account, options)) ?? []
       const cwd = process.cwd()
       try {
-        return await sessions.list({
-          command,
-          cwd,
-          env: await launchEnv(definition, cwd, account, undefined)
-        })
+        return await sessions.list(
+          { command, cwd, env: await launchEnv(definition, cwd, account, undefined) },
+          options?.limit
+        )
       } catch {
         return []
       }

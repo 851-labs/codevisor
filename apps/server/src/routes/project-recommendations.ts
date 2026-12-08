@@ -39,7 +39,12 @@ export const listHarnessSessions = async (
     harnesses.map(async (harness) => {
       try {
         const account = await services.auth?.activeAccountContext(harness.id)
-        return await run(services.agents.listAgentSessions(harness.id, account, { titles: false }))
+        return await run(
+          services.agents.listAgentSessions(harness.id, account, {
+            titles: false,
+            limit: sessionScanLimit
+          })
+        )
       } catch {
         return []
       }

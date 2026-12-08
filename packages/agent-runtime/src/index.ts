@@ -4,6 +4,7 @@ import { Effect } from "effect"
 import { makeAgentRuntimeCore } from "./agent-runtime-core.js"
 import { makeAgentSessionOperations } from "./agent-runtime-sessions.js"
 import type { AgentRuntimeConfig, AgentRuntimeService } from "./agent-runtime-types.js"
+import { newestAgentSessions } from "./agent-sessions.js"
 import { sessionGuardFor } from "./bot-session-guard.js"
 import { harnessCatalog } from "./harness-catalog.js"
 import type { HarnessDefinition } from "./harness-definition-types.js"
@@ -110,7 +111,7 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
         }
         const list = provider.listAgentSessions
         if (list === undefined) return []
-        return await list(definition, account, options)
+        return newestAgentSessions(await list(definition, account, options), options?.limit)
       }),
     placeConfigValue: (harnessId, option, value) =>
       runtimeEffect("placeConfigValue", () => {

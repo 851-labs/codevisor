@@ -34,7 +34,7 @@ import { isCodexVersionNewer, readCodexVersion } from "./version.js"
 
 export interface CodexProviderConfig {
   readonly connector?: CodexConnector
-  readonly scanAgentSessions?: () => Promise<ReadonlyArray<AgentSessionSummary>>
+  readonly scanAgentSessions?: (limit?: number) => Promise<ReadonlyArray<AgentSessionSummary>>
   readonly versionReader?: (command: string, env: NodeJS.ProcessEnv) => string | undefined
   readonly configFileReader?: (path: string) => string | undefined
 }
@@ -49,7 +49,9 @@ export const makeCodexProvider = (
   config: CodexProviderConfig = {}
 ): AgentProvider => {
   const connector = config.connector ?? spawnCodexClient
-  const scanAgentSessions = config.scanAgentSessions ?? (() => listCodexAgentSessions())
+  const scanAgentSessions =
+    config.scanAgentSessions ??
+    ((limit) => listCodexAgentSessions(limit === undefined ? {} : { limit }))
   const versionReader = config.versionReader ?? readCodexVersion
   const readConfigFile = config.configFileReader ?? defaultConfigFileReader
 
@@ -225,7 +227,7 @@ export const makeCodexProvider = (
         }
       }),
     listAgentSessions: async (definition, account, options) => {
-      const fallback = await scanAgentSessions()
+      const fallback = await scanAgentSessions(options?.limit)
       if (options?.titles === false) return fallback
       try {
         return preferHarnessSessionTitles(

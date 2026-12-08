@@ -3,6 +3,7 @@ import type { NewSessionResponse } from "@agentclientprotocol/sdk"
 import {
   adapterPromise,
   clampFailureDetail,
+  hasEnoughSessions,
   normalizePromptInput,
   summarizeProcessFailure,
   type AgentSessionMetadata,
@@ -196,28 +197,29 @@ export const sdkConnection = (
               questions.replyToQuestion(sessionId, questionId, reply)
             )
         }),
-    listSessions: adapterPromise("listSessions", async () => {
-      const sessions: AgentSessionSummary[] = []
-      let cursor: string | undefined
-      do {
-        const response = await connection.agent.request(
-          acp.methods.agent.session.list,
-          cursor === undefined ? {} : { cursor }
-        )
-        sessions.push(
-          ...response.sessions.map((session) => ({
-            cwd: session.cwd,
-            sessionId: session.sessionId,
-            ...(session.title == null ? {} : { title: session.title }),
-            ...(session.updatedAt == null ? {} : { updatedAt: session.updatedAt })
-          }))
-        )
-        const next = response.nextCursor ?? undefined
-        if (next === cursor) break
-        cursor = next
-      } while (cursor !== undefined)
-      return sessions
-    }),
+    listSessions: (limit) =>
+      adapterPromise("listSessions", async () => {
+        const sessions: AgentSessionSummary[] = []
+        let cursor: string | undefined
+        do {
+          const response = await connection.agent.request(
+            acp.methods.agent.session.list,
+            cursor === undefined ? {} : { cursor }
+          )
+          sessions.push(
+            ...response.sessions.map((session) => ({
+              cwd: session.cwd,
+              sessionId: session.sessionId,
+              ...(session.title == null ? {} : { title: session.title }),
+              ...(session.updatedAt == null ? {} : { updatedAt: session.updatedAt })
+            }))
+          )
+          const next = response.nextCursor ?? undefined
+          if (next === cursor || hasEnoughSessions(sessions.length, limit)) break
+          cursor = next
+        } while (cursor !== undefined)
+        return sessions
+      }),
     createSession: (cwd, toolGateway, skillListTimeoutMs) =>
       adapterPromise("createSession", async () => {
         const params = { cwd, mcpServers: mcpServers(toolGateway) }

@@ -13,7 +13,19 @@ export interface AgentSessionSummary {
 
 export interface AgentSessionListOptions {
   readonly titles?: boolean
+  readonly limit?: number
 }
+
+export const newestAgentSessions = (
+  sessions: ReadonlyArray<AgentSessionSummary>,
+  limit: number | undefined
+): ReadonlyArray<AgentSessionSummary> => {
+  if (limit === undefined) return sessions
+  return sessions.toSorted(byNewestActivity).slice(0, Math.max(0, limit))
+}
+
+export const hasEnoughSessions = (count: number, limit: number | undefined): boolean =>
+  limit !== undefined && count >= limit
 
 export interface HarnessSessionTitle {
   readonly sessionId: string
@@ -97,6 +109,14 @@ const resolved = (options: AgentSessionScanOptions) => ({
   limit: options.limit ?? 40,
   fs: options.fs ?? defaultAgentSessionFileSystem
 })
+
+const activityTime = (session: AgentSessionSummary): number => {
+  const time = session.updatedAt === undefined ? Number.NaN : Date.parse(session.updatedAt)
+  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time
+}
+
+const byNewestActivity = (left: AgentSessionSummary, right: AgentSessionSummary): number =>
+  activityTime(right) - activityTime(left) || 0
 
 const firstLineOf = (text: string): string => text.split("\n", 1).join("")
 

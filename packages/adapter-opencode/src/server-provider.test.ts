@@ -186,4 +186,18 @@ describe("OpenCode server sessions", () => {
       { sessionId: "ses_b", cwd: "/b" }
     ])
   })
+
+  it("asks for one page of the requested size when given a limit", async () => {
+    const queries: Array<URLSearchParams> = []
+    const s = setup((request) => {
+      if (!request.path.startsWith("/api/session?")) return undefined
+      queries.push(new URLSearchParams(request.path.slice(request.path.indexOf("?") + 1)))
+      return {
+        data: [{ id: "ses_a", location: { directory: "/a" } }],
+        cursor: { next: "page-2" }
+      }
+    })
+    expect(await s.sessions.list(s.launch(), 1)).toEqual([{ sessionId: "ses_a", cwd: "/a" }])
+    expect(queries.map((query) => [query.get("limit"), query.get("cursor")])).toEqual([["1", null]])
+  })
 })
