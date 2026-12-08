@@ -58,6 +58,8 @@ export class FakeConnection implements AcpAgentConnection {
   readonly cancellations: Array<string> = []
   readonly modes: Array<readonly [string, string]> = []
   readonly configs: Array<readonly [string, string, string]> = []
+  readonly deleted: Array<string> = []
+  readonly deleteSession?: (sessionId: string) => Effect.Effect<void, AgentRuntimeError>
   closeCount = 0
   failClose = false
   processExited = false
@@ -76,6 +78,9 @@ export class FakeConnection implements AcpAgentConnection {
     readonly emit: RuntimeEmit
   ) {
     this.failClose = request.cwd.includes("fail-close")
+    if (request.cwd.includes("deletes-sessions")) {
+      this.deleteSession = (sessionId) => Effect.sync(() => void this.deleted.push(sessionId))
+    }
   }
 
   probeAuth(): Effect.Effect<

@@ -100,4 +100,19 @@ describe("inspectHarness", () => {
 
     expect(started.closes()).toBe(1)
   })
+
+  it("discards the session instead of only closing it when the harness can", async () => {
+    const started = sessionThatRecordsClose()
+    const discarded = Promise.withResolvers<void>()
+    const session: CreatedAgentSession = {
+      ...started.session,
+      handle: { ...started.session.handle, discard: Effect.sync(() => discarded.resolve()) }
+    }
+    const runtime = runtimeCreating(Promise.resolve(session))
+
+    expect(await inspect(runtime)).toMatchObject({ sessionId: "inspection" })
+    await discarded.promise
+
+    expect(started.closes()).toBe(0)
+  })
 })

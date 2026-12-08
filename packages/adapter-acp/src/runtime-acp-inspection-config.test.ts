@@ -1,9 +1,28 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 
-import { makeAcpAgentRuntime, run } from "./test-support.js"
+import { makeAcpAgentRuntime, makeConnector, run } from "./test-support.js"
 
 describe("@codevisor/agent-runtime inspection configuration", () => {
+  it("deletes the inspection session from a harness that can delete sessions", async () => {
+    const connector = makeConnector()
+    const runtime = makeAcpAgentRuntime({
+      connector,
+      env: { PATH: "/bin" },
+      executableExists: (name) => name === "gemini",
+      locateExecutable: (name) => `/bin/${name}`
+    })
+
+    await run(runtime.inspectHarness("gemini", "/tmp/deletes-sessions"))
+    await run(runtime.inspectHarness("gemini", "/tmp/project"))
+
+    const [deletes, keeps] = connector.connections
+    expect(deletes?.deleted).toEqual(["agent-gemini-1"])
+    expect(deletes?.closeCount).toBe(1)
+    expect(keeps?.deleted).toEqual([])
+    expect(keeps?.closeCount).toBe(1)
+  })
+
   it("reports selections that are unoffered or rejected instead of dropping them", async () => {
     let closeCount = 0
     const applied: Array<readonly [string, string]> = []

@@ -75,7 +75,8 @@ const createInspectionSession = (
   )
 
 const closeInBackground = (created: CreatedAgentSession): void => {
-  void Effect.runPromise(created.handle.close).catch(() => undefined)
+  const { handle } = created
+  void Effect.runPromise(handle.discard ?? handle.close).catch(() => undefined)
 }
 
 const describeSession = (
