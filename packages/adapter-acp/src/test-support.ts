@@ -68,9 +68,8 @@ export class FakeConnection implements AcpAgentConnection {
     readonly version?: string
     readonly protocolVersion?: number
   }
-  readonly listSessions = Effect.succeed([
-    { cwd: "/repo", sessionId: "native-session", title: "Harness title" }
-  ])
+  readonly listSessions = () =>
+    Effect.succeed([{ cwd: "/repo", sessionId: "native-session", title: "Harness title" }])
 
   constructor(
     readonly request: AcpHarnessLaunchRequest,

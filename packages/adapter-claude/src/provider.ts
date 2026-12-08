@@ -36,7 +36,7 @@ export interface ClaudeProviderConfig {
   readonly queryFn?: ClaudeQueryFn
   readonly getSessionInfo?: typeof sdkGetSessionInfo
   readonly listSdkSessions?: typeof sdkListSessions
-  readonly scanAgentSessions?: () => Promise<ReadonlyArray<AgentSessionSummary>>
+  readonly scanAgentSessions?: (limit?: number) => Promise<ReadonlyArray<AgentSessionSummary>>
   readonly readFile?: (path: string) => string | undefined
   readonly subagentTranscripts?: (configDir: string) => SubagentTranscripts
   readonly checkVersion?: (claudePath: string) => Promise<string>
@@ -50,7 +50,9 @@ export const makeClaudeProvider = (
   const queryFn = config.queryFn ?? ((input) => withQueuedMessageCancel(sdkQuery(input)))
   const getSessionInfo = config.getSessionInfo ?? sdkGetSessionInfo
   const listSdkSessions = config.listSdkSessions ?? sdkListSessions
-  const scanAgentSessions = config.scanAgentSessions ?? (() => listClaudeAgentSessions())
+  const scanAgentSessions =
+    config.scanAgentSessions ??
+    ((limit) => listClaudeAgentSessions(limit === undefined ? {} : { limit }))
   const readFile =
     config.readFile ??
     ((path: string): string | undefined => {
@@ -127,7 +129,7 @@ export const makeClaudeProvider = (
       }),
     id: "claude",
     listAgentSessions: async (_definition, _account, options) => {
-      const fallback = await scanAgentSessions()
+      const fallback = await scanAgentSessions(options?.limit)
       if (options?.titles === false) return fallback
       try {
         const sessions = await listSdkSessions()

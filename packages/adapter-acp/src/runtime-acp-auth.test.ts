@@ -136,6 +136,32 @@ describe("@codevisor/agent-runtime", () => {
     await expect(run(runtime.listAgentSessions("nope"))).rejects.toThrow("Unknown harness: nope")
   })
 
+  it("returns only the newest sessions when a limit is given", async () => {
+    const runtime = makeAcpAgentRuntime({
+      connector: makeConnector(),
+      env: { PATH: "/bin" },
+      executableExists: () => true,
+      providers: {
+        claude: {
+          id: "claude",
+          readiness: () => ({ state: "ready" }),
+          createSession: () => Effect.die("unused"),
+          loadSession: () => Effect.die("unused"),
+          listAgentSessions: () =>
+            Promise.resolve([
+              { sessionId: "undated", cwd: "/repo" },
+              { sessionId: "old", cwd: "/repo", updatedAt: "2026-01-01T00:00:00.000Z" },
+              { sessionId: "new", cwd: "/repo", updatedAt: "2026-03-01T00:00:00.000Z" },
+              { sessionId: "middle", cwd: "/repo", updatedAt: "2026-02-01T00:00:00.000Z" }
+            ])
+        }
+      }
+    })
+
+    const sessions = await run(runtime.listAgentSessions("claude-code", undefined, { limit: 2 }))
+    expect(sessions.map((session) => session.sessionId)).toEqual(["new", "middle"])
+  })
+
   it("reads provider usage limits and reports harnesses that can't provide them", async () => {
     const account = {
       id: "account-1",

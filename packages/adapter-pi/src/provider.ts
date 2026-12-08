@@ -32,7 +32,8 @@ export interface PiProviderConfig {
   readonly connector?: PiConnector
   readonly writeExtension?: ExtensionWriter
   readonly scanAgentSessions?: (
-    agentDir: string | undefined
+    agentDir: string | undefined,
+    limit?: number
   ) => Promise<ReadonlyArray<AgentSessionSummary>>
 }
 
@@ -74,7 +75,8 @@ export const makePiProvider = (
   const writeExtension = config.writeExtension ?? writeTemporaryExtension
   const scanAgentSessions =
     config.scanAgentSessions ??
-    ((agentDir: string | undefined) => listPiAgentSessions({ agentDir }))
+    ((agentDir: string | undefined, limit?: number) =>
+      listPiAgentSessions(limit === undefined ? { agentDir } : { agentDir, limit }))
 
   const start = async (
     definition: HarnessDefinition,
@@ -135,8 +137,8 @@ export const makePiProvider = (
         ])
         return { ...createdSession(session), sessionId: session.key }
       }),
-    listAgentSessions: (_definition, account) =>
-      scanAgentSessions(account?.env?.PI_CODING_AGENT_DIR),
+    listAgentSessions: (_definition, account, options) =>
+      scanAgentSessions(account?.env?.PI_CODING_AGENT_DIR, options?.limit),
     probeAuth: (definition, account) =>
       adapterPromise("probeAuth", async () => {
         const command = locateHarnessBinary(definition, environment)

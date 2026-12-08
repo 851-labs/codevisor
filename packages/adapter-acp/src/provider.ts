@@ -359,7 +359,7 @@ export const makeAcpProvider = (
             Effect.onError(() => connection.close.pipe(Effect.ignoreCause))
           )
       }),
-    listAgentSessions: async (definition, account) => {
+    listAgentSessions: async (definition, account, options) => {
       try {
         return await Effect.runPromise(
           Effect.gen(function* () {
@@ -369,7 +369,7 @@ export const makeAcpProvider = (
               () => Promise.resolve(),
               account
             )
-            const sessions = connection.listSessions ?? Effect.succeed([])
+            const sessions = connection.listSessions?.(options?.limit) ?? Effect.succeed([])
             return yield* sessions.pipe(Effect.ensuring(connection.close.pipe(Effect.ignoreCause)))
           })
         )

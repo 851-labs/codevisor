@@ -93,6 +93,7 @@ describe("project routes", () => {
     expect(scans).toBeGreaterThan(0)
     expect(listOptions).toHaveLength(scans)
     expect(listOptions.every((options) => field(options, "titles") === false)).toBe(true)
+    expect(listOptions.every((options) => field(options, "limit") === 50)).toBe(true)
   })
 
   it("keeps unavailable harness stores from breaking project recommendations", async () => {

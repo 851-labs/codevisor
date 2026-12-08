@@ -4,6 +4,7 @@ import {
   adapterPromise,
   adapterSession,
   clampFailureDetail,
+  hasEnoughSessions,
   locateHarnessBinary,
   TRUSTED_LAUNCH,
   withoutEnv,
@@ -45,6 +46,7 @@ const NATIVE_AGENTS_OFF = [
 const CHAT_HOST_ARGS = [...TRUSTED_LAUNCH.museArgs, "--disable-sandbox", ...NATIVE_AGENTS_OFF]
 
 const SESSION_PAGES = 5
+const SESSION_PAGE_SIZE = 200
 
 const museSessionHandle = (chat: MuseChat): AgentSessionHandle => ({
   prompt: (input) => adapterPromise("prompt", () => chat.prompt(input)),
@@ -160,14 +162,14 @@ export const makeMuseProvider = (
         const chat = await start(definition, cwd, emit, account, toolGateway, agentSessionId)
         return { ...createdSession(chat), sessionId: chat.key }
       }),
-    listAgentSessions: (definition, account) =>
+    listAgentSessions: (definition, account, options) =>
       withHost(definition, account, async (client) => {
         const sessions: Array<AgentSessionSummary> = []
         let cursor: string | undefined
         for (let page = 0; page < SESSION_PAGES; page += 1) {
           const listed = record(
             await client.request("session/list", {
-              limit: 200,
+              limit: Math.min(options?.limit ?? SESSION_PAGE_SIZE, SESSION_PAGE_SIZE),
               ...(cursor === undefined ? {} : { cursor })
             })
           )
@@ -182,7 +184,7 @@ export const makeMuseProvider = (
             })
           }
           cursor = text(listed.nextCursor)
-          if (cursor === undefined) break
+          if (cursor === undefined || hasEnoughSessions(sessions.length, options?.limit)) break
         }
         return sessions
       }),

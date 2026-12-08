@@ -1,12 +1,13 @@
 import { resolve } from "node:path"
 
-import type {
-  AgentSessionHandle,
-  AgentSessionMetadata,
-  AgentSessionSummary,
-  HarnessAccountContext,
-  RuntimeEmit,
-  ToolGatewayConfig
+import {
+  hasEnoughSessions,
+  type AgentSessionHandle,
+  type AgentSessionMetadata,
+  type AgentSessionSummary,
+  type HarnessAccountContext,
+  type RuntimeEmit,
+  type ToolGatewayConfig
 } from "@codevisor/agent-runtime"
 
 import { decodeModelRef, loadCatalog } from "./catalog.js"
@@ -163,14 +164,15 @@ export const makeOpenCodeServerSessions = (deps: OpenCodeServerSessionsDeps = {}
         false
       ),
     list: async (
-      launch: Pick<OpenCodeServerLaunch, "command" | "env" | "cwd">
+      launch: Pick<OpenCodeServerLaunch, "command" | "env" | "cwd">,
+      limit?: number
     ): Promise<ReadonlyArray<AgentSessionSummary>> => {
       const held = await lease(launch)
       try {
         const sessions: Array<AgentSessionSummary> = []
         let cursor: string | undefined
         do {
-          const query = new URLSearchParams({ order: "desc", limit: "100" })
+          const query = new URLSearchParams({ order: "desc", limit: String(pageSize(limit)) })
           if (cursor !== undefined) query.set("cursor", cursor)
           const page = record(await held.server.request(`/api/session?${query}`))
           for (const value of Array.isArray(page?.data) ? page.data : []) {
@@ -187,7 +189,7 @@ export const makeOpenCodeServerSessions = (deps: OpenCodeServerSessionsDeps = {}
           }
           const next = record(page?.cursor)?.next
           cursor = typeof next === "string" && next !== cursor ? next : undefined
-        } while (cursor !== undefined)
+        } while (cursor !== undefined && !hasEnoughSessions(sessions.length, limit))
         return sessions
       } finally {
         held.release()
@@ -195,3 +197,8 @@ export const makeOpenCodeServerSessions = (deps: OpenCodeServerSessionsDeps = {}
     }
   }
 }
+
+const maxSessionPageSize = 100
+
+const pageSize = (limit: number | undefined): number =>
+  Math.max(1, Math.min(limit ?? maxSessionPageSize, maxSessionPageSize))

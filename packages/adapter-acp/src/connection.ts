@@ -38,7 +38,9 @@ export interface AcpPromptResult {
 
 export interface AcpAgentConnection {
   readonly canLoadSession?: boolean
-  readonly listSessions?: Effect.Effect<ReadonlyArray<AgentSessionSummary>, AgentRuntimeError>
+  readonly listSessions?: (
+    limit?: number
+  ) => Effect.Effect<ReadonlyArray<AgentSessionSummary>, AgentRuntimeError>
   readonly createSession: (
     cwd: string,
     toolGateway?: ToolGatewayConfig,

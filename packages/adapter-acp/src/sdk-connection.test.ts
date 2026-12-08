@@ -117,6 +117,45 @@ const usageLimitEnd = (stopDetail: string, resetsAt?: string) => ({
   ...(resetsAt === undefined ? {} : { resetsAt })
 })
 
+const sessionPage = (cursor: string | undefined) => {
+  const index = cursor === undefined ? 0 : Number(cursor)
+  return {
+    sessions: [0, 1].map((offset) => ({ sessionId: `s-${index * 2 + offset}`, cwd: "/repo" })),
+    nextCursor: index < 2 ? String(index + 1) : null
+  }
+}
+
+const pagedAgent = () => {
+  const cursors: Array<string | undefined> = []
+  const agent = acp
+    .agent({ name: "paged-agent" })
+    .onRequest(acp.methods.agent.session.list, ({ params }) => {
+      cursors.push(params.cursor ?? undefined)
+      return sessionPage(params.cursor ?? undefined)
+    })
+  return { cursors, connection: acp.client({ name: "test" }).connect(agent) }
+}
+
+describe("sdkConnection.listSessions", () => {
+  it("reads every page when no limit is given", async () => {
+    const agent = pagedAgent()
+    const connection = sdkConnection(agent.connection, () => "")
+    const sessions = await Effect.runPromise(connection.listSessions!())
+    expect(sessions).toHaveLength(6)
+    expect(agent.cursors).toEqual([undefined, "1", "2"])
+    await Effect.runPromise(connection.close)
+  })
+
+  it("stops asking for pages once it has the requested number of sessions", async () => {
+    const agent = pagedAgent()
+    const connection = sdkConnection(agent.connection, () => "")
+    const sessions = await Effect.runPromise(connection.listSessions!(3))
+    expect(sessions.map((session) => session.sessionId)).toEqual(["s-0", "s-1", "s-2", "s-3"])
+    expect(agent.cursors).toEqual([undefined, "1"])
+    await Effect.runPromise(connection.close)
+  })
+})
+
 describe("sdkConnection.prompt", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] })
