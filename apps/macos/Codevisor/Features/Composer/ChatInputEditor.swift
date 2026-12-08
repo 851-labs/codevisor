@@ -86,6 +86,7 @@ struct ChatInputEditor: NSViewRepresentable {
     scroll.contentInsets = NSEdgeInsets(top: topBleed, left: 0, bottom: 0, right: 0)
     scroll.hasVerticalScroller = false
     scroll.hasHorizontalScroller = false
+    scroll.verticalScrollElasticity = .none
     scroll.documentView = textView
     clipView.scroll(to: NSPoint(x: 0, y: -topBleed))
     context.coordinator.textView = textView
