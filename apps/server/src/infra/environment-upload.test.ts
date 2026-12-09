@@ -13,8 +13,7 @@ const cloudWith = (agreed: boolean) => {
   const stored = new Map<string, number>()
   const blobs = new Set<string>()
   const gitHosts = new Set<string>()
-  const client: CloudSandboxClient = {
-    identity: async () => undefined,
+  const client: Pick<CloudSandboxClient, "request" | "putBytes"> = {
     request: async (method, path, body) => {
       if (path === "/api/sandbox-consent") return { agreed, statementVersion: 1 }
       if (path === "/api/sandbox-environment") {
@@ -31,7 +30,6 @@ const cloudWith = (agreed: boolean) => {
       if (Array.isArray(entries)) stored.set(namespace, entries.length)
       return undefined
     },
-    putText: async () => {},
     putBytes: async (path) => {
       sent.push({ method: "PUT", path })
       blobs.add(path.split("/").at(-1) ?? "")

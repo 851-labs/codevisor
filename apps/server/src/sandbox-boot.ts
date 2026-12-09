@@ -13,24 +13,15 @@ import { makeGitHosts } from "@codevisor/git-hosts"
 import {
   appleContainerAdapter,
   containerCliHost,
-  daytonaAdapter,
-  daytonaSdkClient,
   downloadTart,
-  e2bAdapter,
-  e2bSdkClient,
   managedContainerToolchain,
   managedTart,
-  modalAdapter,
-  modalSdkClient,
   systemContainerCandidates,
   systemTart,
   tartAdapter,
   tartCliHost,
   tartOrchardAdapter,
   tartOrchardApiClient,
-  vercelAccountApi,
-  vercelAdapter,
-  vercelSdkClient,
   type ContainerHost,
   type ContainerImages,
   type SandboxAdapter,
@@ -56,6 +47,7 @@ import {
   makeSandboxConnections
 } from "./infra/sandbox-connections.js"
 import { makeSandboxCredentials } from "./infra/sandbox-credentials.js"
+import { handOffCloudSandboxes } from "./infra/sandbox-handoff.js"
 import {
   appBundleOf,
   containerImages,
@@ -69,7 +61,12 @@ import { makeRetainedAccounts } from "./infra/sandbox-retained-accounts.js"
 import { makeSavedChatsStore } from "./infra/sandbox-saved-chats-store.js"
 import { makeSavedWorkStore } from "./infra/sandbox-saved-work.js"
 import { makeSandboxSettings } from "./infra/sandbox-settings.js"
-import { makeSandboxRecordStore, SANDBOX_RECORDS_NAMESPACE } from "./infra/sandbox-store.js"
+import {
+  awaitingHandoff,
+  makeSandboxRecordStore,
+  managedHere,
+  SANDBOX_RECORDS_NAMESPACE
+} from "./infra/sandbox-store.js"
 import { pushOneWaySync } from "./infra/sandbox-sync.js"
 import { makeSandboxes } from "./infra/sandboxes.js"
 import type { SandboxesService } from "./routes/sandboxes.js"
@@ -128,8 +125,9 @@ export const startSandboxes = (
     makeGitHosts({ toolsDir: join(options.dataDir, "tools") }),
     machineGitEnvironment
   )
+  const managed = managedHere(records)
   const machines = makeSandboxes({
-    records,
+    records: managed,
     management: makeSandboxManagement({
       roles: options.roles,
       cloud: options.cloud,
@@ -205,7 +203,7 @@ export const startSandboxes = (
     connections,
     serverId: options.serverId,
     sandboxesUsing: async (accountId) =>
-      (await records.list()).filter((record) => record.accountId === accountId).length,
+      (await managed.list()).filter((record) => record.accountId === accountId).length,
     retireSandboxes: machines.retireProvider,
     newId: randomUUID,
     now: Date.now
@@ -225,6 +223,7 @@ export const startSandboxes = (
         request
       ),
     catalog,
+    cloud: { exchange: cloudSandboxes.exchange, awaitingHandoff: () => awaitingHandoff(records) },
     bindEvents: (publish) => {
       events.publish = publish
     },
@@ -232,7 +231,13 @@ export const startSandboxes = (
       if (!signsInFromCloud(options.dataDir, options.env))
         scheduleEnvironmentUpload(
           { db: options.db, blobs: options.syncBlobs, gitSignIns, cloud: cloudSandboxes },
-          (line) => console.log(line)
+          (line) => console.log(line),
+          async () => {
+            const handed = await handOffCloudSandboxes({ settings, records, cloud: cloudSandboxes })
+            for (const change of handed.changes) {
+              void events.publish("sync.changed", change.namespace, change)
+            }
+          }
         )
       tick()
       setInterval(tick, watchIntervalMs).unref()
@@ -260,11 +265,7 @@ const sandboxAdapters = (
 ): ReadonlyArray<SandboxAdapter> => [
   tartAdapter(tartCliHost(tart.install), tart.images),
   appleContainerAdapter(containers.host, containers.images),
-  tartOrchardAdapter(tartOrchardApiClient),
-  e2bAdapter(e2bSdkClient),
-  modalAdapter(modalSdkClient),
-  vercelAdapter(vercelSdkClient, vercelAccountApi),
-  daytonaAdapter(daytonaSdkClient)
+  tartOrchardAdapter(tartOrchardApiClient)
 ]
 
 const tartInstall = (options: SandboxBootOptions): TartInstall => {

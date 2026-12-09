@@ -58,7 +58,7 @@ export const admittedSyncEntries = (
     ? entries.map((entry) => ({ ...entry, value: withCloudPointers(entry.value) }))
     : entries.filter((entry) => !holdsCloudPointer(entry.value))
 
-export const cloudSignIns = (client: CloudSandboxClient): CloudSignIns => ({
+export const cloudSignIns = (client: Pick<CloudSandboxClient, "request">): CloudSignIns => ({
   token: async (credentialId, rejected) => {
     let current: unknown
     try {

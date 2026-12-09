@@ -35,7 +35,7 @@ export interface LocalServer {
 }
 
 export interface SandboxArchiveDeps {
-  readonly cloud: CloudSandboxClient
+  readonly cloud: Pick<CloudSandboxClient, "identity" | "putText">
   readonly local: LocalServer
   readonly serverId: string
   readonly clock: { readonly now: () => number; readonly sleep: (ms: number) => Promise<void> }

@@ -3,6 +3,7 @@ import {
   ClaimSandboxWorkspaceRequest,
   CreateSandboxRequest,
   DEFAULT_SANDBOX_WAIT_TIMEOUT_MS,
+  isCloudHostedSandboxProvider,
   Sandbox,
   SandboxProfile,
   WaitForSandboxRequest
@@ -26,7 +27,6 @@ import {
 
 export const sandboxRoutes = new Hono<{ Bindings: CloudEnv }>()
 
-const CLOUD_PROVIDERS: ReadonlySet<string> = new Set(["daytona", "e2b", "vercel", "modal"])
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 
 const ImportRequest = Schema.Struct({
@@ -46,7 +46,7 @@ const ImportRequest = Schema.Struct({
 
 sandboxRoutes.get("/api/sandboxes", (c) =>
   settledSandboxRequest(c, async () =>
-    c.json((await openSandboxRequest(c)).context.deps.records.list())
+    c.json(await (await openSandboxRequest(c)).context.deps.records.list())
   )
 )
 
@@ -125,7 +125,7 @@ sandboxRoutes.post("/api/sandboxes/:id/wait", bodyLimit({ maxSize: 4_000 }), (c)
   })
 )
 
-sandboxRoutes.post("/api/sandboxes/:id/harness", bodyLimit({ maxSize: 4_000 }), (c) =>
+sandboxRoutes.put("/api/sandboxes/:id/harness", bodyLimit({ maxSize: 4_000 }), (c) =>
   settledSandboxRequest(c, async () => {
     const { context } = await openSandboxRequest(c)
     const { harnessId } = await sandboxBody(c, ChooseSandboxHarnessRequest)
@@ -159,7 +159,7 @@ sandboxRoutes.post("/api/sandboxes/import", bodyLimit({ maxSize: 4_000_000 }), (
     }
     let adopted = 0
     for (const sandbox of request.sandboxes) {
-      if (!CLOUD_PROVIDERS.has(sandbox.provider)) continue
+      if (!isCloudHostedSandboxProvider(sandbox.provider)) continue
       if ((await context.deps.records.get(sandbox.id)) !== undefined) continue
       await context.deps.records.put({ ...sandbox, createdOn: CLOUD_CREATOR })
       adopted += 1

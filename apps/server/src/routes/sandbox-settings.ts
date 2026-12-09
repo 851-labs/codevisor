@@ -52,8 +52,7 @@ const routeAccounts = async (
     return true
   }
   if (isRoute(url, request, "/v1/sandbox-accounts", "POST")) {
-    const saved = await createAccount(catalog, await readSchema(request, SaveSandboxAccountRequest))
-    return respond(route, 201, saved.account, saved.change)
+    return createAccountHere(route, catalog, await readSchema(request, SaveSandboxAccountRequest))
   }
   const limitedId = methodRouteId(route, "GET", "/v1/sandbox-accounts/:id/maximums")
   if (limitedId !== undefined) {
@@ -84,8 +83,7 @@ const routeProfiles = async (
     return true
   }
   if (isRoute(url, request, "/v1/sandbox-profiles", "POST")) {
-    const saved = await createProfile(catalog, await readSchema(request, SaveSandboxProfileRequest))
-    return respond(route, 201, saved.profile, saved.change)
+    return createProfileHere(route, catalog, await readSchema(request, SaveSandboxProfileRequest))
   }
   const updateId = methodRouteId(route, "PUT", "/v1/sandbox-profiles/:id")
   if (updateId !== undefined) {
@@ -97,6 +95,24 @@ const routeProfiles = async (
   if (deleteId === undefined) return false
 
   return respond(route, 204, undefined, await deleteProfile(catalog, deleteId))
+}
+
+export const createAccountHere = async (
+  route: RouteContext,
+  catalog: SandboxCatalogDeps,
+  body: SaveSandboxAccountRequest
+): Promise<boolean> => {
+  const saved = await createAccount(catalog, body)
+  return respond(route, 201, saved.account, saved.change)
+}
+
+export const createProfileHere = async (
+  route: RouteContext,
+  catalog: SandboxCatalogDeps,
+  body: SaveSandboxProfileRequest
+): Promise<boolean> => {
+  const saved = await createProfile(catalog, body)
+  return respond(route, 201, saved.profile, saved.change)
 }
 
 const respond = (

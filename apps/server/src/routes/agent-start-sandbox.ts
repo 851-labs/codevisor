@@ -8,7 +8,7 @@ import type {
 import type { SandboxSettings } from "../infra/sandbox-settings.js"
 import { HttpFailure, writeJson } from "../server-context.js"
 import type { RouteContext } from "./route-context.js"
-import { setupPublisher } from "./sandboxes.js"
+import { setupPublisher } from "./sandbox-creation.js"
 
 export interface SandboxAgentPlan {
   readonly projectId: string

@@ -1,4 +1,4 @@
-import { sandboxConsent, sandboxSecret } from "@codevisor/cloud-db/schema"
+import { sandboxConsent, sandboxRecord, sandboxSecret } from "@codevisor/cloud-db/schema"
 import { SELF } from "cloudflare:test"
 import { eq } from "drizzle-orm"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -40,9 +40,20 @@ const shell = (entries: number) =>
     timestamp: { wallMs: index + 1, counter: 0, deviceId: "mac-1" }
   }))
 
+const record = (id: string, provider: string) => ({
+  id,
+  provider,
+  name: id,
+  projectId: "project-1",
+  state: "ready",
+  createdAt: "2026-12-01T00:00:00.000Z",
+  createdOn: "server-mac"
+})
+
 beforeEach(async () => {
   await testDb().delete(sandboxSecret)
   await testDb().delete(sandboxConsent)
+  await testDb().delete(sandboxRecord)
 })
 
 describe("sandbox settings in Codevisor Cloud", () => {
@@ -128,6 +139,30 @@ describe("sandbox settings in Codevisor Cloud", () => {
       namespace: "harness-shared-accounts",
       entries: 0
     })
+  })
+
+  it("adopts a machine's cloud-provider sandboxes once the person agrees, and leaves its own alone", async () => {
+    const session = await devLogin()
+    const machine = await connectMachine(session, "mac-studio")
+    const key = { "x-api-key": machine.apiKey }
+    const handoff = json(
+      {
+        accounts: [],
+        profiles: [],
+        sandboxes: [record("on-daytona", "daytona"), record("on-tart", "tart")]
+      },
+      key
+    )
+
+    expect((await call("/api/sandboxes/import", { method: "POST", ...handoff })).status).toBe(409)
+    await agree(session)
+    const imported = await call("/api/sandboxes/import", { method: "POST", ...handoff })
+    const listed = await call("/api/sandboxes", { headers: authed(session) })
+
+    expect(await imported.json()).toEqual({ adopted: 1 })
+    expect(await listed.json()).toEqual([
+      { ...record("on-daytona", "daytona"), createdOn: "codevisor-cloud" }
+    ])
   })
 
   it("deletes everything it stored for sandboxes when the last provider is removed", async () => {

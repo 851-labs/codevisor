@@ -14,7 +14,7 @@ export interface EnvironmentUploadDeps {
   readonly db: Pick<CodevisorDatabaseService, "getSyncEntries">
   readonly blobs: Pick<BlobStore, "has" | "read">
   readonly gitSignIns: SavedGitSignIns
-  readonly cloud: CloudSandboxClient
+  readonly cloud: Pick<CloudSandboxClient, "request" | "putBytes">
 }
 
 export type EnvironmentUploadResult = "waiting-for-consent" | "uploaded"
@@ -97,7 +97,8 @@ const FIRST_UPLOAD_AFTER_MS = 15 * 1000
 
 export const scheduleEnvironmentUpload = (
   deps: EnvironmentUploadDeps,
-  log: (line: string) => void
+  log: (line: string) => void,
+  afterAgreed: () => Promise<void>
 ): void => {
   const environment = makeEnvironmentUpload(deps)
   let running = false
@@ -107,7 +108,8 @@ export const scheduleEnvironmentUpload = (
     running = true
     environment
       .upload()
-      .then(() => {
+      .then(async (result) => {
+        if (result === "uploaded") await afterAgreed()
         lastFailure = undefined
       })
       .catch((cause: unknown) => {

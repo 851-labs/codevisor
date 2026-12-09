@@ -6,16 +6,23 @@ import {
   MAX_SANDBOX_WAIT_TIMEOUT_MS,
   WaitForSandboxRequest
 } from "@codevisor/api"
+import type { Sandbox } from "@codevisor/api"
 
+import type { CloudSandboxClient } from "../infra/cloud-sandbox-client.js"
 import { SandboxArchiveRequest, type StoredArchive } from "../infra/sandbox-archive.js"
 import type { SandboxCatalogDeps } from "../infra/sandbox-catalog.js"
 import type { SandboxEventPublisher } from "../infra/sandbox-local-workspaces.js"
-import type { SandboxSetupPublisher } from "../infra/sandbox-setup-log.js"
 import type { Sandboxes } from "../infra/sandboxes.js"
 import { appendAndPublish, HttpFailure, readSchema, writeJson } from "../server-context.js"
 import { isLocalhost } from "../server-http.js"
 import { isRoute, methodRouteId, type RouteContext } from "./route-context.js"
+import { routeCloudSandboxes } from "./sandbox-cloud.js"
+import { createSandboxHere, setupPublisher } from "./sandbox-creation.js"
 import { routeSandboxSettings } from "./sandbox-settings.js"
+
+export interface CloudSandboxes extends Pick<CloudSandboxClient, "exchange"> {
+  readonly awaitingHandoff: () => Promise<ReadonlyArray<Sandbox>>
+}
 
 export interface SandboxesService {
   readonly sandboxes: Sandboxes
@@ -24,6 +31,7 @@ export interface SandboxesService {
     localBase: string
   ) => Promise<StoredArchive>
   readonly catalog: SandboxCatalogDeps
+  readonly cloud?: CloudSandboxes
   readonly bindEvents?: (publish: SandboxEventPublisher) => void
 }
 
@@ -32,6 +40,7 @@ export const routeSandboxes = async (route: RouteContext): Promise<boolean> => {
   const service = route.services.sandboxes
   if (service === undefined) throw new HttpFailure(501, "Sandboxes are unavailable here")
 
+  if (await routeCloudSandboxes(route, service)) return true
   if (await routeSandboxSettings(route, service.catalog)) return true
   if (await routeSandboxArchive(route, service)) return true
   return dispatchSandboxes(route, service.sandboxes)
@@ -50,9 +59,7 @@ const dispatchSandboxes = async (route: RouteContext, sandboxes: Sandboxes): Pro
     return true
   }
   if (isRoute(url, request, "/v1/sandboxes", "POST")) {
-    const body = await readSchema(request, CreateSandboxRequest)
-    writeJson(response, 202, await sandboxes.create(body, setupPublisher(route)))
-    return true
+    return createSandboxHere(route, sandboxes, await readSchema(request, CreateSandboxRequest))
   }
   const destroyId = methodRouteId(route, "DELETE", "/v1/sandboxes/:id")
   if (destroyId !== undefined) {
@@ -120,12 +127,6 @@ const lastLines = (url: URL): number | undefined => {
   }
   return last
 }
-
-export const setupPublisher =
-  (route: RouteContext): SandboxSetupPublisher =>
-  async (log) => {
-    await appendAndPublish(route.services.db, route.fanout, "sandbox.setup", log.machineId, log)
-  }
 
 const routeSandboxArchive = async (
   route: RouteContext,

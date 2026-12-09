@@ -1,4 +1,6 @@
 import {
+  SANDBOX_CONSENT_NEEDED,
+  SANDBOX_CONSENT_NEEDED_MESSAGE,
   SANDBOX_STATEMENT_VERSION,
   SandboxConsentRequest,
   SaveSandboxAccountRequest,
@@ -32,11 +34,7 @@ const settled = async (c: SandboxContext, work: () => Promise<Response>): Promis
 export const requireConsent = async (services: SandboxServices, userId: string): Promise<void> => {
   const consent = await services.store.consent(userId)
   if (consent?.statementVersion !== SANDBOX_STATEMENT_VERSION) {
-    throw new SandboxFailure(
-      409,
-      "Agree to Codevisor Cloud storing what sandboxes need first",
-      "sandboxConsentNeeded"
-    )
+    throw new SandboxFailure(409, SANDBOX_CONSENT_NEEDED_MESSAGE, SANDBOX_CONSENT_NEEDED)
   }
 }
 

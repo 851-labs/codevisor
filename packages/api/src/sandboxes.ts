@@ -287,7 +287,15 @@ export const SandboxAvailabilityResponse = Schema.Struct({
 })
 export type SandboxAvailabilityResponse = typeof SandboxAvailabilityResponse.Type
 
+export const CLOUD_HOSTED_SANDBOX_PROVIDERS = ["daytona", "e2b", "vercel", "modal"] as const
+
+export const isCloudHostedSandboxProvider = (provider: string): boolean =>
+  (CLOUD_HOSTED_SANDBOX_PROVIDERS as ReadonlyArray<string>).includes(provider)
+
 export const SANDBOX_STATEMENT_VERSION = 1
+export const SANDBOX_CONSENT_NEEDED = "sandboxConsentNeeded"
+export const SANDBOX_CONSENT_NEEDED_MESSAGE =
+  "Agree to Codevisor Cloud storing what sandboxes need first"
 
 export const SandboxConsentResponse = Schema.Struct({
   agreed: Schema.Boolean,

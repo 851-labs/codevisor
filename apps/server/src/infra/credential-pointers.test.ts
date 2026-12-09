@@ -52,11 +52,8 @@ const vaultWith = () => {
   return { revoke, publishExternal, vault }
 }
 
-const clientAnswering = (answer: () => Promise<unknown>): CloudSandboxClient => ({
-  identity: async () => undefined,
-  request: answer,
-  putText: async () => {},
-  putBytes: async () => {}
+const clientAnswering = (answer: () => Promise<unknown>): Pick<CloudSandboxClient, "request"> => ({
+  request: answer
 })
 
 describe("credential pointers", () => {

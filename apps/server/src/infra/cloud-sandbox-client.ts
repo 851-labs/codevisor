@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 import { Schema } from "effect"
 
-import { errorCode } from "../unknown-values.js"
+import { errorCode, isRecord } from "../unknown-values.js"
 import { apiFetch, readCloudEndpoints, type FetchLike } from "./cloud-endpoints.js"
 import { cloudOriginAllowed } from "./cloud-origin-policy.js"
 
@@ -23,7 +23,8 @@ export class CloudSandboxError extends Error {
   constructor(
     readonly status: number,
     message: string,
-    readonly code?: string
+    readonly code?: string,
+    readonly details?: Readonly<Record<string, unknown>>
   ) {
     super(message)
   }
@@ -32,6 +33,11 @@ export class CloudSandboxError extends Error {
 export interface CloudSandboxClient {
   readonly identity: () => Promise<CloudMachineIdentity | undefined>
   readonly request: (method: string, path: string, body?: unknown) => Promise<unknown>
+  readonly exchange: (
+    method: string,
+    path: string,
+    body?: unknown
+  ) => Promise<{ readonly status: number; readonly body: unknown }>
   readonly putText: (path: string, text: string) => Promise<void>
   readonly putBytes: (path: string, bytes: Uint8Array) => Promise<void>
 }
@@ -76,18 +82,23 @@ export const makeCloudSandboxClient = (options: {
     if (!response.ok) throw await failureOf(response)
     return response
   }
+  const exchange = async (method: string, path: string, body?: unknown) => {
+    const response = await send(
+      method,
+      path,
+      body === undefined ? undefined : JSON.stringify(body),
+      body === undefined ? undefined : "application/json"
+    )
+    const text = await response.text()
+    return {
+      status: response.status,
+      body: text === "" ? undefined : (JSON.parse(text) as unknown)
+    }
+  }
   return {
     identity,
-    request: async (method, path, body) => {
-      const response = await send(
-        method,
-        path,
-        body === undefined ? undefined : JSON.stringify(body),
-        body === undefined ? undefined : "application/json"
-      )
-      const text = await response.text()
-      return text === "" ? undefined : (JSON.parse(text) as unknown)
-    },
+    request: async (method, path, body) => (await exchange(method, path, body)).body,
+    exchange,
     putText: async (path, text) => {
       await send("PUT", path, text, "text/plain")
     },
@@ -101,9 +112,12 @@ const failureOf = async (response: Response): Promise<CloudSandboxError> => {
   const body: unknown = await response.json().catch(() => undefined)
   const error = typeof body === "object" && body !== null ? Reflect.get(body, "error") : undefined
   const code = typeof body === "object" && body !== null ? Reflect.get(body, "code") : undefined
+  const details =
+    typeof body === "object" && body !== null ? Reflect.get(body, "details") : undefined
   return new CloudSandboxError(
     response.status,
     typeof error === "string" ? error : `Codevisor Cloud answered ${response.status}`,
-    typeof code === "string" ? code : undefined
+    typeof code === "string" ? code : undefined,
+    isRecord(details) ? details : undefined
   )
 }

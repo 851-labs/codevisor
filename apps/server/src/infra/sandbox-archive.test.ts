@@ -13,7 +13,9 @@ import {
 const sandboxKeys = generateDeviceKeyPair()
 const macKeys = generateDeviceKeyPair()
 
-const cloud = (stored: Array<{ path: string; text: string }>): CloudSandboxClient => ({
+const cloud = (
+  stored: Array<{ path: string; text: string }>
+): Pick<CloudSandboxClient, "identity" | "putText"> => ({
   identity: () =>
     Promise.resolve({
       serverUrl: "https://cloud.test",
@@ -22,12 +24,10 @@ const cloud = (stored: Array<{ path: string; text: string }>): CloudSandboxClien
       secretKey: sandboxKeys.secretKey,
       apiKey: "key"
     }),
-  request: () => Promise.resolve(undefined),
   putText: (path, text) => {
     stored.push({ path, text })
     return Promise.resolve()
-  },
-  putBytes: () => Promise.resolve()
+  }
 })
 
 const chat = {
