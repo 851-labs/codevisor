@@ -8,6 +8,7 @@
       "import": "./dist/index.js"
     },
     "./sign-ins": {
+      "@codevisor/source": "./src/sign-ins.ts",
       "types": "./dist/sign-ins.d.ts",
       "import": "./dist/sign-ins.js"
     }
