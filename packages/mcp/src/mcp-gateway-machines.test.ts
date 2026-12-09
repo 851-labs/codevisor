@@ -83,6 +83,7 @@ describe("gateway machines and execution annotations", () => {
         machineName: "Mac Studio",
         sessionId: session.id,
         sessionTitle: "Ship it",
+        sessionHarnessId: "codex",
         clientId: "window-1"
       }
       expect(remoteCalls).toEqual([
@@ -173,7 +174,7 @@ describe("gateway machines and execution annotations", () => {
     }
   })
 
-  it("tells the other machine which chat is calling, by machine, id, title, and who started it", async () => {
+  it("tells the other machine which chat is calling, by machine, id, title, harness, and who started it", async () => {
     const { db, manager, remoteCalls } = await studioGateway()
     const project = await run(db.createProject({ folderPath: "/tmp/mcp-gateway-bot-origin" }))
     const { session } = await run(
@@ -209,6 +210,7 @@ describe("gateway machines and execution annotations", () => {
           machineName: "Mac Studio",
           sessionId: session.id,
           sessionTitle: "Sub-agent",
+          sessionHarnessId: "codex",
           createdByAgentId: "5f0c7a52-9b1e-4a53-8a41-0d6f3f1f2c11",
           createdByAgentMachineId: "mbp"
         }
