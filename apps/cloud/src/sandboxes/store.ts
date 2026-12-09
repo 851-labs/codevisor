@@ -7,7 +7,7 @@ import {
   sandboxSecret,
   sandboxSetupLog
 } from "@codevisor/cloud-db/schema"
-import { and, asc, desc, eq } from "drizzle-orm"
+import { and, asc, desc, eq, isNull, lt, or } from "drizzle-orm"
 
 import type { SecretBox } from "./secret-box.js"
 
@@ -48,6 +48,12 @@ export interface SandboxStore {
   readonly putArchive: (userId: string, sandboxId: string, sealed: string) => Promise<void>
   readonly archive: (userId: string, sandboxId: string) => Promise<StoredArchive | undefined>
   readonly removeArchive: (userId: string, sandboxId: string) => Promise<void>
+  readonly claimArchive: (
+    userId: string,
+    sandboxId: string,
+    deviceId: string,
+    staleBefore: number
+  ) => Promise<StoredArchive | undefined>
   readonly appendLog: (
     userId: string,
     sandboxId: string,
@@ -213,6 +219,28 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
         })
         .from(sandboxArchive)
         .where(and(eq(sandboxArchive.userId, userId), eq(sandboxArchive.sandboxId, sandboxId)))
+      return row
+    },
+    claimArchive: async (userId, sandboxId, deviceId, staleBefore) => {
+      const [row] = await db
+        .update(sandboxArchive)
+        .set({ claimedBy: deviceId, claimedAt: now() })
+        .where(
+          and(
+            eq(sandboxArchive.userId, userId),
+            eq(sandboxArchive.sandboxId, sandboxId),
+            or(
+              isNull(sandboxArchive.claimedBy),
+              eq(sandboxArchive.claimedBy, deviceId),
+              lt(sandboxArchive.claimedAt, staleBefore)
+            )
+          )
+        )
+        .returning({
+          sealed: sandboxArchive.sealed,
+          bytes: sandboxArchive.bytes,
+          createdAt: sandboxArchive.createdAt
+        })
       return row
     },
     removeArchive: async (userId, sandboxId) => {

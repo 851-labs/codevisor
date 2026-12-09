@@ -56,7 +56,9 @@ export const sandboxArchive = pgTable(
     sandboxId: text("sandbox_id").notNull(),
     sealed: text("sealed").notNull(),
     bytes: integer("bytes").notNull(),
-    createdAt: epochMilliseconds("created_at").notNull()
+    createdAt: epochMilliseconds("created_at").notNull(),
+    claimedBy: text("claimed_by"),
+    claimedAt: epochMilliseconds("claimed_at")
   },
   (table) => [primaryKey({ columns: [table.userId, table.sandboxId] })]
 )

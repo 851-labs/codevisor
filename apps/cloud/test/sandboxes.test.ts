@@ -1,4 +1,10 @@
-import { sandboxConsent, sandboxRecord, sandboxSecret } from "@codevisor/cloud-db/schema"
+import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
+import {
+  sandboxArchive,
+  sandboxConsent,
+  sandboxRecord,
+  sandboxSecret
+} from "@codevisor/cloud-db/schema"
 import { SELF } from "cloudflare:test"
 import { eq } from "drizzle-orm"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -54,6 +60,7 @@ beforeEach(async () => {
   await testDb().delete(sandboxSecret)
   await testDb().delete(sandboxConsent)
   await testDb().delete(sandboxRecord)
+  await testDb().delete(sandboxArchive)
 })
 
 describe("sandbox settings in Codevisor Cloud", () => {
@@ -163,6 +170,61 @@ describe("sandbox settings in Codevisor Cloud", () => {
     expect(await listed.json()).toEqual([
       { ...record("on-daytona", "daytona"), createdOn: "codevisor-cloud" }
     ])
+  })
+
+  it("hands a destroyed sandbox's sealed package to one of the machines it was sealed for", async () => {
+    const session = await devLogin()
+    const mac = await connectMachine(session, "mac-studio")
+    const laptop = await connectMachine(session, "laptop")
+    const sandbox = await connectMachine(session, "sandbox")
+    await agree(session)
+    await call("/api/sandboxes/import", {
+      method: "POST",
+      ...json(
+        {
+          accounts: [],
+          profiles: [],
+          sandboxes: [{ ...record("on-daytona", "daytona"), deviceId: sandbox.deviceId }]
+        },
+        { "x-api-key": mac.apiKey }
+      )
+    })
+    const packaged = JSON.stringify(
+      sealForDevices(
+        sandbox.keys.secretKey,
+        [
+          { deviceId: mac.deviceId, publicKey: mac.keys.publicKey },
+          { deviceId: laptop.deviceId, publicKey: laptop.keys.publicKey }
+        ],
+        new TextEncoder().encode("{}")
+      )
+    )
+    const claim = (machine: { apiKey: string }) =>
+      call("/api/machine/sandbox-archives/on-daytona/claim", {
+        method: "POST",
+        headers: { "x-api-key": machine.apiKey }
+      })
+
+    const byOther = await call("/api/machine/sandbox-archive/on-daytona", {
+      method: "PUT",
+      headers: { "x-api-key": mac.apiKey },
+      body: packaged
+    })
+    const stored = await call("/api/machine/sandbox-archive/on-daytona", {
+      method: "PUT",
+      headers: { "x-api-key": sandbox.apiKey },
+      body: packaged
+    })
+    const first = await claim(mac)
+    const second = await claim(laptop)
+    const notARecipient = await claim(sandbox)
+
+    expect(byOther.status).toBe(403)
+    expect(stored.status).toBe(204)
+    expect(first.status).toBe(200)
+    expect(await first.json()).toMatchObject({ sealed: packaged })
+    expect(second.status).toBe(409)
+    expect(notARecipient.status).toBe(403)
   })
 
   it("deletes everything it stored for sandboxes when the last provider is removed", async () => {

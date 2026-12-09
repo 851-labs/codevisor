@@ -39,6 +39,7 @@ import { makeSavedGitSignIns } from "./infra/git-sign-ins.js"
 import type { MachineEnrollment } from "./infra/machine-enrollment.js"
 import type { MachineLink } from "./infra/machine-link.js"
 import { FIRST_AGENT_WAIT, pushRemainingAgents } from "./infra/sandbox-agents.js"
+import { importSandboxArchives } from "./infra/sandbox-archive-import.js"
 import { localServer, storeSandboxArchive } from "./infra/sandbox-archive.js"
 import type { SandboxCatalogDeps } from "./infra/sandbox-catalog.js"
 import {
@@ -126,6 +127,8 @@ export const startSandboxes = (
     machineGitEnvironment
   )
   const managed = managedHere(records)
+  const localWorkspaces = makeSandboxLocalWorkspaces(options.db, projects, events)
+  const savedWork = makeSavedWorkStore(options.dataDir)
   const machines = makeSandboxes({
     records: managed,
     management: makeSandboxManagement({
@@ -157,8 +160,8 @@ export const startSandboxes = (
         )
     },
     projects,
-    localWorkspaces: makeSandboxLocalWorkspaces(options.db, projects, events),
-    savedWork: makeSavedWorkStore(options.dataDir),
+    localWorkspaces,
+    savedWork,
     savedChats: makeSavedChatsStore(options.dataDir),
     sync: (remote, firstHarness) =>
       pushOneWaySync({ db: options.db, blobs: options.syncBlobs }, remote, firstHarness),
@@ -237,6 +240,14 @@ export const startSandboxes = (
             for (const change of handed.changes) {
               void events.publish("sync.changed", change.namespace, change)
             }
+            await importSandboxArchives({
+              cloud: cloudSandboxes,
+              dataDir: options.dataDir,
+              savedWork,
+              hasProject: async (projectId) => (await projects.get(projectId)) !== undefined,
+              localWorkspaces,
+              log: (line) => console.log(line)
+            })
           }
         )
       tick()

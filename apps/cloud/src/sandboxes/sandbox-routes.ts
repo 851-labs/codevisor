@@ -8,6 +8,7 @@ import {
   SandboxProfile,
   WaitForSandboxRequest
 } from "@codevisor/api"
+import { parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
 import { Schema } from "effect"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -28,6 +29,17 @@ import {
 export const sandboxRoutes = new Hono<{ Bindings: CloudEnv }>()
 
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+const ARCHIVE_CLAIM_MS = 10 * 60 * 1000
+
+const sealedFor = (sealed: string, deviceId: string): boolean => {
+  try {
+    return parseSealedPackage(sealed).recipients.some(
+      (recipient) => recipient.deviceId === deviceId
+    )
+  } catch {
+    return false
+  }
+}
 
 const ImportRequest = Schema.Struct({
   accounts: Schema.Array(
@@ -187,13 +199,25 @@ sandboxRoutes.put(
     })
 )
 
-sandboxRoutes.get("/api/machine/sandbox-archives/:sandboxId", (c) =>
+sandboxRoutes.post("/api/machine/sandbox-archives/:sandboxId/claim", (c) =>
   settledSandboxRequest(c, async () => {
     const machine = await machineCallerOf(c.env, c.req.raw.headers)
     const services = sandboxServices(c.env)
-    const archive = await services.store.archive(machine.userId, c.req.param("sandboxId"))
-    if (archive === undefined) throw new SandboxFailure(404, "No saved package for that sandbox")
-    return c.json(archive)
+    const sandboxId = c.req.param("sandboxId")
+    const stored = await services.store.archive(machine.userId, sandboxId)
+    if (stored === undefined) throw new SandboxFailure(404, "No saved package for that sandbox")
+    if (!sealedFor(stored.sealed, machine.deviceId)) {
+      throw new SandboxFailure(403, "That package wasn't sealed for this machine")
+    }
+    const staleBefore = services.runtime.clock.now() - ARCHIVE_CLAIM_MS
+    const claimed = await services.store.claimArchive(
+      machine.userId,
+      sandboxId,
+      machine.deviceId,
+      staleBefore
+    )
+    if (claimed === undefined) throw new SandboxFailure(409, "Another machine is saving it")
+    return c.json(claimed)
   })
 )
 

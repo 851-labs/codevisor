@@ -56,7 +56,7 @@ describe("a machine passing cloud sandboxes through to Codevisor Cloud", () => {
   })
 
   it("sends a cloud provider's sandbox actions to the cloud, and the cloud's refusals back", async () => {
-    const { cloud, calls } = fakeCloud((method, path) =>
+    const { cloud, calls } = fakeCloud((_method, path) =>
       path === "/api/sandbox-accounts"
         ? new CloudSandboxError(409, "Agree first", "sandboxConsentNeeded")
         : record("in-cloud", "daytona")
