@@ -48,20 +48,16 @@ extension HomeView {
   #endif
 
   private func beginNewChatExpansion(_ flow: NewChatFlow) {
-    guard newChatFlow === flow, flow.phase == .composing else { return }
-    flow.phase = .animating
+    guard newChatFlow === flow, flow.advance({ $0.beginAnimating() }) else { return }
     expandPromotionSurfaceIfReady(flow)
   }
 
   private func beginNewChatPromotion(_ sessionId: UUID, flow: NewChatFlow) {
-    guard newChatFlow === flow, flow.sessionId == nil else { return }
+    guard newChatFlow === flow, flow.target == nil else { return }
     guard
       let session = projectList.sessions.first(where: { $0.id == sessionId })
     else { return }
-    flow.sessionId = sessionId
     let workspace = ensureWorkspace(for: session)
-    flow.promotionServerId = session.serverId
-    flow.promotionWorkspaceId = workspace.id
     let navigationTitle = WorkspaceNavigationTitle(
       title: session.title.isEmpty ? "New Chat" : session.title,
       subtitle: WorkspaceNavigationTitle.subtitle(
@@ -69,8 +65,13 @@ extension HomeView {
         machineName: environment.machines.fleetMachineName(for: session.serverId)
       )
     )
-    flow.promotionNavigationTitle = navigationTitle
-    flow.phase = .animating
+    flow.target = NewChatPromotionTarget(
+      sessionId: sessionId,
+      serverId: session.serverId,
+      workspaceId: workspace.id,
+      navigationTitle: navigationTitle
+    )
+    flow.advance { $0.beginAnimating() }
     flow.promotionWatchdog.start { [weak flow] in
       guard let flow else { return }
       finishNewChatPromotionWithoutAnimation(flow, reason: "handoff-timeout")
@@ -84,25 +85,20 @@ extension HomeView {
       guard let flow else { return }
       finishNewChatPromotionIfReady(flow)
     }
-    if flow.didFinishFirstSendAnimation { pushCanonicalNewChatRoute(flow) }
+    if flow.promotion.sendAnimation == .finished { pushCanonicalNewChatRoute(flow) }
   }
 
   private func pushCanonicalNewChatRoute(_ flow: NewChatFlow) {
-    guard newChatFlow === flow, !flow.didPushCanonicalRoute,
-      let sessionId = flow.sessionId,
-      let serverId = flow.promotionServerId,
-      let workspaceId = flow.promotionWorkspaceId
-    else { return }
-    flow.didPushCanonicalRoute = true
+    guard newChatFlow === flow, let target = flow.target, flow.advance({ $0.pushRoute() }) else { return }
     var transaction = Transaction()
     transaction.disablesAnimations = true
     withTransaction(transaction) {
       path.append(
         .workspace(
-          serverId: serverId,
-          workspaceId: workspaceId,
-          anchorSessionId: sessionId,
-          preferredChatSessionId: sessionId
+          serverId: target.serverId,
+          workspaceId: target.workspaceId,
+          anchorSessionId: target.sessionId,
+          preferredChatSessionId: target.sessionId
         )
       )
     }
@@ -124,16 +120,15 @@ extension HomeView {
       editorHandoffID: flow.id,
       onExpanded: { [weak flow] in
         guard let flow, newChatFlow === flow else { return }
-        flow.didFinishSurfaceAnimation = true
+        flow.advance { $0.markSurfaceExpanded() }
         finishNewChatPromotionIfReady(flow)
       }
     )
   }
 
   private func markFirstSendAnimationStarted(_ flow: NewChatFlow) {
-    guard newChatFlow === flow, !flow.didStartFirstSendAnimation else { return }
+    guard newChatFlow === flow, flow.advance({ $0.startSendAnimation() }) else { return }
     IOSNavigationDiagnostics.record("home.newChatPromotion.sheetSendStarted")
-    flow.didStartFirstSendAnimation = true
     Task { @MainActor [weak flow] in
       await Task.yield()
       guard let flow, newChatFlow === flow else { return }
@@ -143,8 +138,7 @@ extension HomeView {
   }
 
   private func beginPromotionChromeMorph(_ flow: NewChatFlow) {
-    guard !flow.hasStartedExpansion else { return }
-    flow.hasStartedExpansion = true
+    flow.advance { $0.showPromotionChrome() }
   }
 
   private func expandPromotionSurfaceIfReady(_ flow: NewChatFlow) {
@@ -160,7 +154,7 @@ extension HomeView {
 
   func markPromotedWorkspaceReady(_ sessionId: UUID) {
     guard let flow = newChatFlow, flow.sessionId == sessionId else { return }
-    flow.isWorkspaceReady = true
+    flow.advance { $0.markWorkspaceReady() }
     finishNewChatPromotionIfReady(flow)
   }
 
@@ -170,7 +164,7 @@ extension HomeView {
   ) {
     guard newChatFlow === flow else { return }
     IOSNavigationDiagnostics.record("home.newChatPromotion.sheetSendSettled")
-    flow.didFinishFirstSendAnimation = true
+    flow.advance { $0.finishSendAnimation() }
     pushCanonicalNewChatRoute(flow)
     Task { @MainActor [weak flow] in
       await Task.yield()
@@ -217,15 +211,9 @@ extension HomeView {
   private func finishNewChatPromotionIfReady(_ flow: NewChatFlow) {
     guard newChatFlow === flow,
       flow.promotionSurface?.isAnimatingNavigationTitle != true,
-      NewChatPromotionLifecycleContract.canCommit(
-        phase: flow.phase,
-        canonicalWorkspaceReady: flow.isWorkspaceReady,
-        surfaceAnimationFinished: flow.didFinishSurfaceAnimation,
-        sendAnimationFinished: flow.didFinishFirstSendAnimation
-      )
+      flow.advance({ $0.beginCommitting() })
     else { return }
 
-    flow.phase = .committing
     _ = flow.promotionSurface?.completeStableEditorHandoff()
     commitNewChatPromotion(flow)
   }
@@ -238,7 +226,7 @@ extension HomeView {
       var transaction = Transaction()
       transaction.disablesAnimations = true
       let editorSettled = withTransaction(transaction) {
-        flow.phase = .settled
+        flow.advance { $0.settle() }
         let editorSettled = ComposerTextViewHandoffRegistry.settlePromotedEditor(
           id: flow.id
         )
@@ -271,7 +259,7 @@ extension HomeView {
     var transaction = Transaction()
     transaction.disablesAnimations = true
     withTransaction(transaction) {
-      flow.phase = .settled
+      flow.advance { $0.settle() }
       if !ComposerTextViewHandoffRegistry.settlePromotedEditor(id: flow.id) {
         ComposerTextViewHandoffRegistry.cancel(flow.id)
       }
@@ -319,8 +307,8 @@ extension HomeView {
       sessionId: nil,
       serverId: liveFlow.requestedServerId,
       isNewChatPresentation: true,
-      isPromotingNewChat: liveFlow.hasStartedExpansion,
-      promotionNavigationTitle: liveFlow.promotionNavigationTitle,
+      isPromotingNewChat: liveFlow.showsPromotionChrome,
+      promotionNavigationTitle: liveFlow.target?.navigationTitle,
       initialComposerFocusRequest: liveFlow.composerFocusRequest,
       onInitialComposerFocusRequestFulfilled:
         liveFlow.consumeFocusRequest,
