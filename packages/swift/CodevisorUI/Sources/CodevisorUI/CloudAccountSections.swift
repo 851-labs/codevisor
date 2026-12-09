@@ -6,6 +6,7 @@ public struct CloudAccountSections<PageLink: View>: View {
   private let signInWithEmail: () -> Void
   private let pageLink: (CloudAccountPage) -> PageLink
   @State private var isSigningIn = false
+  @ClientPreference(FeatureFlag.connectedAgents.preferenceKey, default: false) private var showsConnectedAgents
 
   public init(
     cloud: CloudAccountController,
@@ -36,6 +37,10 @@ public struct CloudAccountSections<PageLink: View>: View {
         Section {
           pageLink(.connectedAccounts)
             .disabled(cloud.isDeletingAccount)
+          if showsConnectedAgents {
+            pageLink(.connectedAgents)
+              .disabled(cloud.isDeletingAccount)
+          }
         }
       }
       CloudAccountDeletionSection(cloud: cloud)

@@ -1,6 +1,12 @@
 import type { IncomingMessage } from "node:http"
 
-import { CALLER_AGENT_TICKET_HEADER, FLEET_CALLER_HEADER, type AgentRef } from "@codevisor/api"
+import {
+  CALLER_AGENT_TICKET_HEADER,
+  externalClientSessionKey,
+  FLEET_CALLER_HEADER,
+  type AgentRef
+} from "@codevisor/api"
+import type { ChannelPeer } from "@codevisor/cloud-client"
 import type { GatewayOrigin } from "@codevisor/mcp"
 
 import { withTicket } from "../infra/fleet-tickets.js"
@@ -9,16 +15,28 @@ import { HttpFailure, type CodevisorServerServices } from "../server-context.js"
 export interface FleetCall {
   readonly origin: GatewayOrigin
   readonly verified: boolean
+  readonly fromConnectedAgent: boolean
 }
 
 export const fleetCall = (
   services: CodevisorServerServices,
   request: IncomingMessage,
   claimed: GatewayOrigin
-): FleetCall => ({
-  origin: claimed,
-  verified: callerMachineId(services, request) === claimed.machineId
-})
+): FleetCall => {
+  const caller = services.fleetTickets?.callers.take(headerValue(request, FLEET_CALLER_HEADER))
+  if (caller?.kind === "connected-agent") {
+    return {
+      origin: connectedAgentOrigin(caller, claimed),
+      verified: false,
+      fromConnectedAgent: true
+    }
+  }
+  return {
+    origin: claimed,
+    verified: callerMachineId(services, caller) === claimed.machineId,
+    fromConnectedAgent: false
+  }
+}
 
 export const invokeForFleet = (
   services: CodevisorServerServices,
@@ -55,11 +73,27 @@ const sameAgent = (verified: AgentRef | undefined, claimed: Partial<AgentRef>): 
 
 const callerMachineId = (
   services: CodevisorServerServices,
-  request: IncomingMessage
+  caller: ChannelPeer | undefined
 ): string | undefined => {
-  const caller = services.fleetTickets?.callers.take(headerValue(request, FLEET_CALLER_HEADER))
   if (caller === undefined) return undefined
   return services.machines?.machineIdOf(caller)
+}
+
+const connectedAgentOrigin = (caller: ChannelPeer, claimed: GatewayOrigin): GatewayOrigin => {
+  const deviceId = caller.deviceId ?? CONNECTED_AGENT_FALLBACK_ID
+  return {
+    machineId: deviceId,
+    machineName: connectedAgentName(claimed.machineName),
+    sessionId: externalClientSessionKey(deviceId)
+  }
+}
+
+const CONNECTED_AGENT_FALLBACK_ID = "connected-agent"
+const CONNECTED_AGENT_NAME_LIMIT = 80
+
+const connectedAgentName = (claimed: string): string => {
+  const name = claimed.trim().slice(0, CONNECTED_AGENT_NAME_LIMIT)
+  return name === "" ? "A connected agent" : name
 }
 
 const verifiedCallerAgent = (call: FleetCall): AgentRef | undefined => {

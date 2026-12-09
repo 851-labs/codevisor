@@ -7,6 +7,7 @@ import { Hono } from "hono"
 import { hasAppleAuth } from "./apple-auth.js"
 import { createAuth } from "./auth.js"
 import { brandRoutes } from "./brand-routes.js"
+import { connectedAgentRoutes } from "./connected-agent-routes.js"
 import { credentialRoutes } from "./credential-routes.js"
 import { EDGE_TRUSTED_HEADER, EDGE_VIA_HEADER } from "./edge-trust.js"
 import { hasEmailAuth } from "./email-auth.js"
@@ -52,6 +53,7 @@ app.route("/", pluginOAuthCallback)
 app.route("/", oauthClientRoutes)
 app.route("/", oauthRelayRoutes)
 app.route("/", oauthServerRoutes)
+app.route("/", connectedAgentRoutes)
 app.route("/", roleRoutes)
 
 app.get("/.well-known/codevisor", (c) => {

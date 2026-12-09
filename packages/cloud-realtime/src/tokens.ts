@@ -9,7 +9,7 @@ import {
 } from "jose"
 import { z } from "zod"
 
-export type ConnectKind = "app" | "machine"
+export type ConnectKind = "app" | "machine" | "connected-agent"
 
 export interface ConnectTicket {
   readonly userId: string
@@ -108,7 +108,7 @@ const PublicJwk = z.object({
 
 const TicketClaims = z.object({
   sub: z.string().min(1),
-  knd: z.enum(["app", "machine"]),
+  knd: z.enum(["app", "machine", "connected-agent"]),
   did: z.string().optional(),
   sid: z.string().optional(),
   iat_ms: z.number().int(),

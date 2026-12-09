@@ -13,6 +13,12 @@ interface FeatureFlagDefinition {
 
 export const featureFlagCatalog: ReadonlyArray<FeatureFlagDefinition> = [
   {
+    id: "connectedAgents",
+    title: "Connected Agents",
+    description:
+      "Adds Connected Agents to Account settings, with the MCP URL to add Codevisor to Claude, ChatGPT or any MCP client and the agents you've connected."
+  },
+  {
     id: "developerMode",
     title: "Developer Mode",
     description:

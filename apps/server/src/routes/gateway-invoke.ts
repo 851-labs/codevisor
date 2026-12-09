@@ -12,7 +12,8 @@ import {
   FLEET_THREAD_MESSAGE_PATH,
   FLEET_UPLOAD_FILES_PATH,
   FLEET_BOT_IMPORT_PATH,
-  FLEET_BOTS_PATH
+  FLEET_BOTS_PATH,
+  isFleetPath
 } from "@codevisor/api"
 import type { GatewayOrigin } from "@codevisor/mcp"
 
@@ -115,6 +116,10 @@ export const routeGatewayInvoke = async (route: RouteContext): Promise<boolean> 
   }
   const path = body.path
   const call = fleetCall(services, request, origin)
+  if (call.fromConnectedAgent && isFleetPath(path)) {
+    writeError(response, 403, { message: "Connected agents can only call tools" })
+    return true
+  }
   if (path === FLEET_SESSION_EVENT_PATH) {
     const delivered = await receiveSessionEvent(services, routeState, call, body.args)
     writeJson(response, 200, { result: { delivered } })

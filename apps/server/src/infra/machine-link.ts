@@ -1,4 +1,9 @@
-import type { CloudMachinePresence, MachineCallOrigin, MachineSummary } from "@codevisor/api"
+import {
+  isConnectedAgentDeviceId,
+  type CloudMachinePresence,
+  type MachineCallOrigin,
+  type MachineSummary
+} from "@codevisor/api"
 import { CodeExecutionToolError } from "@codevisor/automation"
 import {
   GatewayChannelError,
@@ -196,6 +201,7 @@ export const makeMachineLink = (options: MachineLinkOptions): MachineLink => {
     isGone: (machineId) =>
       cloud.machines() !== undefined &&
       machineId !== self.id &&
+      !isConnectedAgentDeviceId(machineId) &&
       !peers().some((peer) => peer.id === machineId),
     list: () =>
       Promise.resolve([

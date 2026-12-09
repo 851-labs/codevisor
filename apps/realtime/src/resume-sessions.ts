@@ -1,6 +1,8 @@
 import { toBase64Url } from "@codevisor/cloud-crypto"
 
 import { sha256Hex } from "./hashes.js"
+
+export type SessionKind = "app" | "machine" | "connected-agent"
 export const DEFAULT_RESUME_GRACE_MS = 60_000
 
 export const RESUME_BUFFER_CAP_BYTES = 256 * 1024
@@ -22,7 +24,7 @@ export class ResumeSessions {
 
   async register(
     connectionId: string,
-    kind: "app" | "machine",
+    kind: SessionKind,
     deviceId: string,
     publicKey: string | undefined
   ): Promise<string> {
@@ -34,7 +36,7 @@ export class ResumeSessions {
 
   async adoptOrRegister(
     connectionId: string,
-    kind: "app" | "machine",
+    kind: SessionKind,
     device: { deviceId: string; publicKey: string },
     resumeToken: string | undefined
   ): Promise<{ connectionId: string; token: string; resumed: boolean }> {
@@ -63,7 +65,7 @@ export class ResumeSessions {
     return { connectionId, token, resumed: false }
   }
 
-  async tryResume(kind: "app" | "machine", token: string, now: number) {
+  async tryResume(kind: SessionKind, token: string, now: number) {
     const hash = await sha256Hex(token)
     const row = sessionByToken(this.sql, hash, kind)
     if (row === undefined) return undefined
