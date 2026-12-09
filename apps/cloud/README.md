@@ -140,7 +140,11 @@ Tart and Apple containers over its realtime connection.
   only to use them and are never logged or returned to any client.
 - **`SANDBOX_SECRETS_KEY`** is `<version>:<32 bytes, base64url>` entries,
   comma-separated; the highest version seals and every listed version opens,
-  so rotating is adding a version. Without it, sandbox storage answers 503.
+  so rotating is adding a version. Generate an entry with
+  `bun run --cwd apps/cloud sandbox:keygen` (pass a higher version to rotate).
+  It's required on Fly: the Node cloud refuses to start without a valid one,
+  and the deploy stops before migrating if the Fly app doesn't have it. Locally
+  it's optional, and sandbox storage answers 503 without it.
 - **Create** runs in the cloud: the provider's sandbox, Codevisor installed with
   a cloud-minted invite, the machine environment copied in, the repository
   cloned and the agent started, all through the provider's exec API (`curl` to

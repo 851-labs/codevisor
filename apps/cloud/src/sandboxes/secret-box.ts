@@ -28,6 +28,16 @@ const NONCE_BYTES = 12
 const KEY_BYTES = 32
 const SALT = new TextEncoder().encode("codevisor sandbox secrets v1")
 
+const MALFORMED_KEYS = "SANDBOX_SECRETS_KEY entries must be <version>:<32 bytes, base64url>"
+
+const decodedKey = (encoded: string): Uint8Array | undefined => {
+  try {
+    return fromBase64Url(encoded)
+  } catch {
+    return undefined
+  }
+}
+
 export const parseMasterKeys = (
   configured: string | undefined
 ): ReadonlyMap<number, Uint8Array> => {
@@ -36,9 +46,9 @@ export const parseMasterKeys = (
     const [version, encoded] = entry.trim().split(":")
     if (version === undefined || encoded === undefined) continue
     const parsed = Number(version)
-    const key = fromBase64Url(encoded)
-    if (!Number.isInteger(parsed) || parsed < 1 || key.length !== KEY_BYTES) {
-      throw new Error("SANDBOX_SECRETS_KEY entries must be <version>:<32 bytes, base64url>")
+    const key = decodedKey(encoded)
+    if (!Number.isInteger(parsed) || parsed < 1 || key?.length !== KEY_BYTES) {
+      throw new Error(MALFORMED_KEYS)
     }
     keys.set(parsed, key)
   }

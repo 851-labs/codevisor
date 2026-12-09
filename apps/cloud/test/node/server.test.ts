@@ -29,6 +29,26 @@ const runningCloud = async (overrides: Record<string, string>) => {
 }
 
 describe("cloud on Node", () => {
+  it("refuses to start on Fly without a usable sandbox secrets key, and starts with one", () => {
+    const base = {
+      CLOUD_DATABASE_URL: "postgres://unused",
+      PUBLIC_BASE_URL: "https://cloud.example",
+      FLY_APP_NAME: "codevisor-cloud"
+    }
+
+    expect(() => nodeServerConfig(base)).toThrow("SANDBOX_SECRETS_KEY is required on Fly")
+    expect(() => nodeServerConfig({ ...base, SANDBOX_SECRETS_KEY: "1:too-short" })).toThrow(
+      "SANDBOX_SECRETS_KEY entries must be"
+    )
+    expect(
+      nodeServerConfig({
+        ...base,
+        SANDBOX_SECRETS_KEY: `1:${Buffer.alloc(32, 7).toString("base64url")}`
+      }).onFly
+    ).toBe(true)
+    expect(nodeServerConfig({ ...base, FLY_APP_NAME: undefined }).onFly).toBe(false)
+  })
+
   it("serves health, discovery, dev sign-in and realtime tickets", async () => {
     const url = await runningCloud({ DEV_AUTH: "1" })
 
