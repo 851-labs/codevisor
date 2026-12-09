@@ -26,7 +26,7 @@ export const registerMachine = (
     generation,
     device.serverId ?? null,
     features.peerAware ? 1 : 0,
-    features.connectedApps ? 1 : 0,
+    features.connectedAgents ? 1 : 0,
     isEndpointId(device.tunnelEndpointId) ? device.tunnelEndpointId : null,
     isMachineIcon(device.icon) ? device.icon : null
   )
@@ -35,7 +35,7 @@ export const registerMachine = (
 
 export interface MachineFeatures {
   readonly peerAware: boolean
-  readonly connectedApps: boolean
+  readonly connectedAgents: boolean
 }
 
 export type { MachineUpdate } from "@codevisor/cloud-realtime"
@@ -112,7 +112,7 @@ export const recordMachineOrigin = (
 const machineSql = {
   register: `INSERT INTO machines
        (device_id, name, os, app_version, public_key, last_seen_at, active_generation, server_id,
-        peer_aware, connected_apps, tunnel_endpoint_id, reported_icon)
+        peer_aware, connected_agents, tunnel_endpoint_id, reported_icon)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(device_id) DO UPDATE SET
        name = excluded.name,
@@ -124,7 +124,7 @@ const machineSql = {
        active_generation = excluded.active_generation,
        server_id = excluded.server_id,
        peer_aware = excluded.peer_aware,
-       connected_apps = excluded.connected_apps,
+       connected_agents = excluded.connected_agents,
        tunnel_addr = CASE WHEN tunnel_endpoint_id IS excluded.tunnel_endpoint_id
          THEN tunnel_addr ELSE NULL END,
        tunnel_endpoint_id = excluded.tunnel_endpoint_id`,

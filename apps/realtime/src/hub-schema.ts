@@ -115,7 +115,7 @@ export const HUB_MIGRATIONS: readonly string[] = [
      subject TEXT PRIMARY KEY,
      revoked_at INTEGER NOT NULL
    )`,
-  `ALTER TABLE machines ADD COLUMN connected_apps INTEGER NOT NULL DEFAULT 0`
+  `ALTER TABLE machines ADD COLUMN connected_agents INTEGER NOT NULL DEFAULT 0`
 ]
 
 export interface MachineRow extends Record<string, SqlStorageValue> {
@@ -128,7 +128,7 @@ export interface MachineRow extends Record<string, SqlStorageValue> {
   active_generation: number
   server_id: string | null
   peer_aware: number
-  connected_apps: number
+  connected_agents: number
   tunnel_endpoint_id: string | null
   tunnel_addr: string | null
   display_name: string | null
@@ -140,12 +140,12 @@ export interface MachineRow extends Record<string, SqlStorageValue> {
 }
 
 export const SocketAttachment = z.object({
-  kind: z.enum(["app", "machine", "connected-app"]),
+  kind: z.enum(["app", "machine", "connected-agent"]),
   connectionId: z.string(),
   deviceId: z.string().exactOptional(),
   publicKey: z.string().exactOptional(),
   peerAware: z.boolean().exactOptional(),
-  connectedApps: z.boolean().exactOptional(),
+  connectedAgents: z.boolean().exactOptional(),
   machineGeneration: z.number().exactOptional(),
   tunnel: z.boolean().exactOptional(),
   sessionId: z.string().exactOptional(),
@@ -172,7 +172,7 @@ export const machinePresence = (row: MachineRow, online: boolean): CloudMachineP
     publicKey: row.public_key,
     ...(row.server_id === null || row.server_id === undefined ? {} : { serverId: row.server_id }),
     ...(row.peer_aware === 1 ? { machinePeers: true } : {}),
-    ...(row.connected_apps === 1 ? { connectedApps: true } : {}),
+    ...(row.connected_agents === 1 ? { connectedAgents: true } : {}),
     ...(tunnel === undefined ? {} : { tunnel }),
     ...(row.added_by_device_id == null || row.added_by_name == null
       ? {}

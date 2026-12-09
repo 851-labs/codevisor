@@ -6,10 +6,10 @@ import { makeFleetTickets, withTicket } from "../infra/fleet-tickets.js"
 import { makeServices, startWithApp } from "../test-support.js"
 import { postInvoke } from "./fleet-test-support.js"
 
-const connectedApp = {
-  deviceId: "connected-app:grant-1",
+const connectedAgent = {
+  deviceId: "connected-agent:grant-1",
   publicKey: "app-key",
-  kind: "connected-app"
+  kind: "connected-agent"
 } as const
 
 const claimed = {
@@ -21,7 +21,7 @@ const claimed = {
 }
 
 const startMachine = async () => {
-  const { services } = await makeServices("server-connected-apps")
+  const { services } = await makeServices("server-connected-agents")
   const tickets = makeFleetTickets()
   const calls: Array<{ origin: GatewayOrigin; path: string; ticketed: boolean }> = []
   const server = await startWithApp({
@@ -43,14 +43,14 @@ const startMachine = async () => {
     }
   })
   const send = (path: string, origin: unknown = claimed) =>
-    withTicket(tickets.callers, connectedApp, (ticket) =>
+    withTicket(tickets.callers, connectedAgent, (ticket) =>
       postInvoke(server.url, { path, args: {}, origin }, { "x-codevisor-fleet-caller": ticket })
     )
   return { calls, send }
 }
 
-describe("calls from a connected app", () => {
-  it("run as the connected app, an MCP client outside Codevisor, whatever origin it claims", async () => {
+describe("calls from a connected agent", () => {
+  it("run as the connected agent, an MCP client outside Codevisor, whatever origin it claims", async () => {
     const machine = await startMachine()
 
     expect(await machine.send("codevisor.agents.list")).toEqual({
@@ -60,9 +60,9 @@ describe("calls from a connected app", () => {
     expect(machine.calls).toEqual([
       {
         origin: {
-          machineId: connectedApp.deviceId,
+          machineId: connectedAgent.deviceId,
           machineName: "Claude",
-          sessionId: "external:connected-app:grant-1"
+          sessionId: "external:connected-agent:grant-1"
         },
         path: "codevisor.agents.list",
         ticketed: false
@@ -84,6 +84,6 @@ describe("calls from a connected app", () => {
     const machine = await startMachine()
 
     await machine.send("codevisor.agents.list", { machineId: "x", machineName: "   " })
-    expect(machine.calls[0]?.origin.machineName).toBe("A connected app")
+    expect(machine.calls[0]?.origin.machineName).toBe("A connected agent")
   })
 })

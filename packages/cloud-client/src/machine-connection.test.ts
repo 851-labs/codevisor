@@ -1,6 +1,6 @@
 import {
   CLOUD_PROTOCOL_VERSION,
-  CONNECTED_APPS_FEATURE,
+  CONNECTED_AGENTS_FEATURE,
   MACHINE_PEERS_FEATURE,
   isRecord
 } from "@codevisor/api"
@@ -35,7 +35,7 @@ describe("connection lifecycle", () => {
         appVersion: "1.0.0",
         publicKey: machineKeys.publicKey
       },
-      features: [MACHINE_PEERS_FEATURE, CONNECTED_APPS_FEATURE]
+      features: [MACHINE_PEERS_FEATURE, CONNECTED_AGENTS_FEATURE]
     })
     expect(h.states).toEqual(["connecting", "connected"])
     expect(h.connection.state).toBe("connected")

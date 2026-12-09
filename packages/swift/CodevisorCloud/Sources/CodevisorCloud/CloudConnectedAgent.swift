@@ -1,6 +1,6 @@
 import Foundation
 
-public struct CloudConnectedApp: Codable, Identifiable, Equatable, Sendable {
+public struct CloudConnectedAgent: Codable, Identifiable, Equatable, Sendable {
   public var clientId: String
   public var name: String
   public var uri: String?
@@ -21,11 +21,11 @@ public struct CloudConnectedApp: Codable, Identifiable, Equatable, Sendable {
   }
 }
 
-public struct CloudConnectedApps: Decodable, Equatable, Sendable {
-  public var apps: [CloudConnectedApp]
+public struct CloudConnectedAgents: Decodable, Equatable, Sendable {
+  public var apps: [CloudConnectedAgent]
   public var mcpURL: String?
 
-  public init(apps: [CloudConnectedApp], mcpURL: String? = nil) {
+  public init(apps: [CloudConnectedAgent], mcpURL: String? = nil) {
     self.apps = apps
     self.mcpURL = mcpURL
   }
@@ -37,41 +37,41 @@ public struct CloudConnectedApps: Decodable, Equatable, Sendable {
 }
 
 extension CloudAccountClienting {
-  public func connectedApps(token: String) async throws -> CloudConnectedApps {
+  public func connectedAgents(token: String) async throws -> CloudConnectedAgents {
     throw CloudAccountClientError.invalidResponse
   }
 
-  public func disconnectApp(clientId: String, token: String) async throws {
+  public func disconnectAgent(clientId: String, token: String) async throws {
     throw CloudAccountClientError.invalidResponse
   }
 }
 
 extension CloudAccountClient {
-  private static let connectedAppsPath = "/api/connected-apps"
+  private static let connectedAgentsPath = "/api/connected-agents"
 
-  public func connectedApps(token: String) async throws -> CloudConnectedApps {
-    let (data, _) = try await perform(Self.connectedAppsPath, token: token)
+  public func connectedAgents(token: String) async throws -> CloudConnectedAgents {
+    let (data, _) = try await perform(Self.connectedAgentsPath, token: token)
     do {
-      return try JSONDecoder().decode(CloudConnectedApps.self, from: data)
+      return try JSONDecoder().decode(CloudConnectedAgents.self, from: data)
     } catch {
       throw CloudAccountClientError.invalidResponse
     }
   }
 
-  public func disconnectApp(clientId: String, token: String) async throws {
+  public func disconnectAgent(clientId: String, token: String) async throws {
     let component = clientId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? clientId
-    _ = try await perform("\(Self.connectedAppsPath)/\(component)", method: "DELETE", token: token)
+    _ = try await perform("\(Self.connectedAgentsPath)/\(component)", method: "DELETE", token: token)
   }
 }
 
 extension CloudAccountController {
-  public func connectedApps() async throws -> CloudConnectedApps {
+  public func connectedAgents() async throws -> CloudConnectedAgents {
     guard let token = storedToken else { throw CloudAccountClientError.missingToken }
-    return try await client.connectedApps(token: token)
+    return try await client.connectedAgents(token: token)
   }
 
-  public func disconnectApp(_ app: CloudConnectedApp) async throws {
+  public func disconnectAgent(_ app: CloudConnectedAgent) async throws {
     guard let token = storedToken else { throw CloudAccountClientError.missingToken }
-    try await client.disconnectApp(clientId: app.clientId, token: token)
+    try await client.disconnectAgent(clientId: app.clientId, token: token)
   }
 }

@@ -138,7 +138,7 @@ describe("machines that left the account", () => {
     ).toBe(false)
     expect(link({ machines: [] }).machineLink.isGone("machine-laptop")).toBe(true)
     expect(link({ machines: [] }).machineLink.isGone("machine-self")).toBe(false)
-    expect(link({ machines: [] }).machineLink.isGone("connected-app:grant-1")).toBe(false)
+    expect(link({ machines: [] }).machineLink.isGone("connected-agent:grant-1")).toBe(false)
     expect(link({ machines: undefined }).machineLink.isGone("machine-laptop")).toBe(false)
   })
 })

@@ -1,12 +1,12 @@
-import { connectedAppDeviceId } from "@codevisor/api"
+import { connectedAgentDeviceId } from "@codevisor/api"
 import {
   CONNECT_TICKET_LIFETIME_MS,
-  CONNECTED_APP_TICKET_PATH,
-  CONNECTED_APPS_PATH,
+  CONNECTED_AGENT_TICKET_PATH,
+  CONNECTED_AGENTS_PATH,
   verifyMcpAccessToken,
-  type ConnectedApp,
-  type ConnectedAppsBody,
-  type ConnectedAppTicketBody,
+  type ConnectedAgent,
+  type ConnectedAgentsBody,
+  type ConnectedAgentTicketBody,
   type McpAccessToken
 } from "@codevisor/cloud-realtime"
 import { type Context, Hono } from "hono"
@@ -17,17 +17,17 @@ import {
   findGrant,
   listGrants,
   revokeGrant,
-  type ConnectedAppGrant
-} from "./connected-app-grants.js"
+  type ConnectedAgentGrant
+} from "./connected-agent-grants.js"
 import type { CloudEnv } from "./env.js"
 import { hostedMcpResource } from "./hosted-mcp.js"
 import { accountRealtime } from "./realtime.js"
 
 type Ctx = Context<{ Bindings: CloudEnv }>
 
-export const connectedAppRoutes = new Hono<{ Bindings: CloudEnv }>()
+export const connectedAgentRoutes = new Hono<{ Bindings: CloudEnv }>()
 
-connectedAppRoutes.post(CONNECTED_APP_TICKET_PATH, async (c) => {
+connectedAgentRoutes.post(CONNECTED_AGENT_TICKET_PATH, async (c) => {
   c.header("Cache-Control", "no-store")
   const access = await presentedAccess(c)
   if (access === undefined) return c.json({ error: "invalid_token" }, 401)
@@ -38,19 +38,19 @@ connectedAppRoutes.post(CONNECTED_APP_TICKET_PATH, async (c) => {
   return c.json(await grantTicket(c, access, grant))
 })
 
-connectedAppRoutes.get(CONNECTED_APPS_PATH, async (c) => {
+connectedAgentRoutes.get(CONNECTED_AGENTS_PATH, async (c) => {
   c.header("Cache-Control", "no-store")
   const userId = await sessionUserId(c)
   if (userId === undefined) return c.json({ error: "unauthorized" }, 401)
 
   const grants = await listGrants(c.env.DB, userId)
   return c.json({
-    apps: grants.map(connectedApp),
+    apps: grants.map(connectedAgent),
     mcpUrl: hostedMcpResource(c.env)
-  } satisfies ConnectedAppsBody)
+  } satisfies ConnectedAgentsBody)
 })
 
-connectedAppRoutes.delete(`${CONNECTED_APPS_PATH}/:clientId`, async (c) => {
+connectedAgentRoutes.delete(`${CONNECTED_AGENTS_PATH}/:clientId`, async (c) => {
   const userId = await sessionUserId(c)
   if (userId === undefined) return c.json({ error: "unauthorized" }, 401)
 
@@ -77,14 +77,14 @@ const bearerToken = (header: string | undefined): string | undefined => {
 const grantTicket = async (
   c: Ctx,
   access: McpAccessToken,
-  grant: ConnectedAppGrant
-): Promise<ConnectedAppTicketBody> => {
+  grant: ConnectedAgentGrant
+): Promise<ConnectedAgentTicketBody> => {
   const now = Date.now()
-  const deviceId = connectedAppDeviceId(grant.id)
+  const deviceId = connectedAgentDeviceId(grant.id)
   const expiresAtMs = Math.min(now + CONNECT_TICKET_LIFETIME_MS, access.expiresAtMs)
   const ticket = await c.env.realtimeSigner.signConnectTicket({
     userId: access.userId,
-    kind: "connected-app",
+    kind: "connected-agent",
     deviceId,
     sessionId: grant.id,
     issuedAtMs: now,
@@ -102,7 +102,7 @@ const sessionUserId = async (c: Ctx): Promise<string | undefined> => {
   return session?.user.id
 }
 
-const connectedApp = (grant: ConnectedAppGrant): ConnectedApp => ({
+const connectedAgent = (grant: ConnectedAgentGrant): ConnectedAgent => ({
   clientId: grant.clientId,
   name: grant.clientName,
   ...(grant.uri === null ? {} : { uri: grant.uri }),

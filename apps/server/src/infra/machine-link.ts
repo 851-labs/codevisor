@@ -1,5 +1,5 @@
 import {
-  isConnectedAppDeviceId,
+  isConnectedAgentDeviceId,
   type CloudMachinePresence,
   type MachineCallOrigin,
   type MachineSummary
@@ -201,7 +201,7 @@ export const makeMachineLink = (options: MachineLinkOptions): MachineLink => {
     isGone: (machineId) =>
       cloud.machines() !== undefined &&
       machineId !== self.id &&
-      !isConnectedAppDeviceId(machineId) &&
+      !isConnectedAgentDeviceId(machineId) &&
       !peers().some((peer) => peer.id === machineId),
     list: () =>
       Promise.resolve([

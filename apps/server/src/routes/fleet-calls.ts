@@ -15,7 +15,7 @@ import { HttpFailure, type CodevisorServerServices } from "../server-context.js"
 export interface FleetCall {
   readonly origin: GatewayOrigin
   readonly verified: boolean
-  readonly fromConnectedApp: boolean
+  readonly fromConnectedAgent: boolean
 }
 
 export const fleetCall = (
@@ -24,13 +24,17 @@ export const fleetCall = (
   claimed: GatewayOrigin
 ): FleetCall => {
   const caller = services.fleetTickets?.callers.take(headerValue(request, FLEET_CALLER_HEADER))
-  if (caller?.kind === "connected-app") {
-    return { origin: connectedAppOrigin(caller, claimed), verified: false, fromConnectedApp: true }
+  if (caller?.kind === "connected-agent") {
+    return {
+      origin: connectedAgentOrigin(caller, claimed),
+      verified: false,
+      fromConnectedAgent: true
+    }
   }
   return {
     origin: claimed,
     verified: callerMachineId(services, caller) === claimed.machineId,
-    fromConnectedApp: false
+    fromConnectedAgent: false
   }
 }
 
@@ -75,21 +79,21 @@ const callerMachineId = (
   return services.machines?.machineIdOf(caller)
 }
 
-const connectedAppOrigin = (caller: ChannelPeer, claimed: GatewayOrigin): GatewayOrigin => {
-  const deviceId = caller.deviceId ?? CONNECTED_APP_FALLBACK_ID
+const connectedAgentOrigin = (caller: ChannelPeer, claimed: GatewayOrigin): GatewayOrigin => {
+  const deviceId = caller.deviceId ?? CONNECTED_AGENT_FALLBACK_ID
   return {
     machineId: deviceId,
-    machineName: connectedAppName(claimed.machineName),
+    machineName: connectedAgentName(claimed.machineName),
     sessionId: externalClientSessionKey(deviceId)
   }
 }
 
-const CONNECTED_APP_FALLBACK_ID = "connected-app"
-const CONNECTED_APP_NAME_LIMIT = 80
+const CONNECTED_AGENT_FALLBACK_ID = "connected-agent"
+const CONNECTED_AGENT_NAME_LIMIT = 80
 
-const connectedAppName = (claimed: string): string => {
-  const name = claimed.trim().slice(0, CONNECTED_APP_NAME_LIMIT)
-  return name === "" ? "A connected app" : name
+const connectedAgentName = (claimed: string): string => {
+  const name = claimed.trim().slice(0, CONNECTED_AGENT_NAME_LIMIT)
+  return name === "" ? "A connected agent" : name
 }
 
 const verifiedCallerAgent = (call: FleetCall): AgentRef | undefined => {

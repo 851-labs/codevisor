@@ -1,5 +1,5 @@
 import {
-  CONNECTED_APPS_FEATURE,
+  CONNECTED_AGENTS_FEATURE,
   GATEWAY_CHANNEL_TYPE,
   MACHINE_PEERS_FEATURE,
   type ChannelCloseReason,
@@ -20,7 +20,7 @@ import type { PeerKeyPinStore } from "./peer-pins.js"
 
 const utf8Decoder = new TextDecoder()
 
-export const RECEIVER_FEATURES = [MACHINE_PEERS_FEATURE, CONNECTED_APPS_FEATURE]
+export const RECEIVER_FEATURES = [MACHINE_PEERS_FEATURE, CONNECTED_AGENTS_FEATURE]
 
 const notifyClosed = (live: LiveChannel, reason: ChannelCloseReason | "peer-gone"): void => {
   try {
@@ -137,7 +137,7 @@ export class ChannelReceiver {
       this.#refuse(peerId, frame.channelId, "protocol-error")
       return
     }
-    const pins = peerKind === "connected-app" ? undefined : this.options.peerKeyPins
+    const pins = peerKind === "connected-agent" ? undefined : this.options.peerKeyPins
     if (pins !== undefined && peerDeviceId !== undefined) {
       const pinned = pins.get(peerDeviceId)
       if (pinned !== undefined && pinned !== peerPublicKey) {

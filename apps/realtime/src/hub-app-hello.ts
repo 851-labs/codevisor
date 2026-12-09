@@ -9,7 +9,7 @@ import { tunnelWelcome } from "./hub-tunnel.js"
 type AppHelloFrame = typeof AppHello.Type
 
 export const claimsGrantedDevice = (attachment: SocketAttachment, frame: AppHelloFrame): boolean =>
-  attachment.kind !== "connected-app" || frame.device.deviceId === attachment.deviceId
+  attachment.kind !== "connected-agent" || frame.device.deviceId === attachment.deviceId
 
 export const appHelloTunnel = (
   sql: SqlStorage,
@@ -18,7 +18,7 @@ export const appHelloTunnel = (
   attachment: SocketAttachment,
   frame: AppHelloFrame
 ) => {
-  if (attachment.kind === "connected-app") return tunnelWelcome(env, "off")
+  if (attachment.kind === "connected-agent") return tunnelWelcome(env, "off")
 
   return hubTunnel.appHello(sql, net, env, frame.device)
 }

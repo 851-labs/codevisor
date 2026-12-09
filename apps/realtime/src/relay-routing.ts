@@ -11,7 +11,7 @@ import {
 export interface RelayHubPort {
   isKnownMachine(machineId: string): boolean
   acceptsMachinePeers(machineId: string): boolean
-  acceptsConnectedApps(machineId: string): boolean
+  acceptsConnectedAgents(machineId: string): boolean
   deliverToMachine(machineId: string, message: Uint8Array): boolean
   deliverToPeer(peerId: string, message: Uint8Array): boolean
   send(socket: WebSocket, message: string | Uint8Array): boolean
@@ -24,7 +24,7 @@ export interface RelayHubPort {
 }
 
 export interface AppRelayOpener {
-  kind?: "app" | "machine" | "connected-app"
+  kind?: "app" | "machine" | "connected-agent"
   connectionId: string
   publicKey?: string
   deviceId?: string
@@ -49,7 +49,7 @@ const openerDestination = (
   openerMachineId: string | undefined
 ): Destination | undefined => {
   if (!hub.isKnownMachine(machineId)) return undefined
-  if (opener.kind === "connected-app" && !hub.acceptsConnectedApps(machineId)) return undefined
+  if (opener.kind === "connected-agent" && !hub.acceptsConnectedAgents(machineId)) return undefined
   if (openerMachineId !== undefined) {
     if (machineId === openerMachineId || !hub.acceptsMachinePeers(machineId)) return undefined
   }
@@ -61,7 +61,7 @@ const openerPeerKind = (
   openerMachineId: string | undefined
 ): HubToMachineRelayHeader["peerKind"] => {
   if (openerMachineId !== undefined) return "machine"
-  if (opener.kind === "connected-app") return "connected-app"
+  if (opener.kind === "connected-agent") return "connected-agent"
   return undefined
 }
 

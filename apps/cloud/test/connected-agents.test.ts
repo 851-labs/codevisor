@@ -1,6 +1,6 @@
 import {
   CLOUD_PROTOCOL_VERSION,
-  CONNECTED_APPS_FEATURE,
+  CONNECTED_AGENTS_FEATURE,
   decodeHubToApp,
   encodeCloudFrame,
   MACHINE_PEERS_FEATURE,
@@ -8,10 +8,10 @@ import {
 } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import {
-  CONNECTED_APP_TICKET_PATH,
-  CONNECTED_APPS_PATH,
-  ConnectedAppsBody,
-  ConnectedAppTicketBody
+  CONNECTED_AGENT_TICKET_PATH,
+  CONNECTED_AGENTS_PATH,
+  ConnectedAgentsBody,
+  ConnectedAgentTicketBody
 } from "@codevisor/cloud-realtime"
 import { SELF } from "cloudflare:test"
 import { describe, expect, it } from "vitest"
@@ -39,23 +39,23 @@ import {
   type Browser
 } from "./oauth-test-support.js"
 
-const capable = { features: [MACHINE_PEERS_FEATURE, CONNECTED_APPS_FEATURE] }
+const capable = { features: [MACHINE_PEERS_FEATURE, CONNECTED_AGENTS_FEATURE] }
 
 const open = (channelId: string) => ({ t: "open", channelId, seq: 0, ephemeralKey: "key" }) as const
 
 const exchange = (bindings: CombinedBindings, accessToken: string) =>
-  send(bindings, CONNECTED_APP_TICKET_PATH, {
+  send(bindings, CONNECTED_AGENT_TICKET_PATH, {
     method: "POST",
     headers: { authorization: `Bearer ${accessToken}` }
   })
 
-const ticketFor = async (accessToken: string): Promise<ConnectedAppTicketBody> => {
+const ticketFor = async (accessToken: string): Promise<ConnectedAgentTicketBody> => {
   const response = await exchange(cloud, accessToken)
   expect(response.status).toBe(200)
-  return readJson(response, ConnectedAppTicketBody)
+  return readJson(response, ConnectedAgentTicketBody)
 }
 
-const joinAs = async (issued: ConnectedAppTicketBody, deviceId = issued.grant.deviceId) => {
+const joinAs = async (issued: ConnectedAgentTicketBody, deviceId = issued.grant.deviceId) => {
   const socket = await connectSocket({ "x-codevisor-ticket": issued.ticket })
   const reader = new SocketReader(socket, decodeHubToApp)
   const closed = new Promise<number>((resolve) => {
@@ -87,17 +87,17 @@ const nextOfKind = async <Kind extends HubToApp["t"]>(
 }
 
 const listing = async (browser: Browser, bindings: CombinedBindings = cloud) => {
-  const response = await send(bindings, CONNECTED_APPS_PATH, { headers: browser })
+  const response = await send(bindings, CONNECTED_AGENTS_PATH, { headers: browser })
   expect(response.status).toBe(200)
-  return readJson(response, ConnectedAppsBody)
+  return readJson(response, ConnectedAgentsBody)
 }
 
 const listApps = async (browser: Browser) => (await listing(browser)).apps
 
 const revoke = (browser: Browser, clientId: string) =>
-  send(cloud, `${CONNECTED_APPS_PATH}/${clientId}`, { method: "DELETE", headers: browser })
+  send(cloud, `${CONNECTED_AGENTS_PATH}/${clientId}`, { method: "DELETE", headers: browser })
 
-describe("connected apps", () => {
+describe("connected agents", () => {
   it("joins the account as a device that only reaches machines that accept it", async () => {
     const token = await devLogin()
     const machine = await connectMachine(token, "studio", undefined, capable)
@@ -106,18 +106,18 @@ describe("connected apps", () => {
     })
     const { tokens } = await grant(cloud)
     const issued = await ticketFor(tokens.access_token)
-    expect(issued.grant.deviceId).toBe(`connected-app:${issued.grant.id}`)
+    expect(issued.grant.deviceId).toBe(`connected-agent:${issued.grant.id}`)
     expect(issued.grant.clientName).toBe("Claude Code")
 
     const app = await joinAs(issued)
     const welcome = await app.reader.nextFrame("welcome")
     const listed = (deviceId: string) => welcome.machines.find((m) => m.deviceId === deviceId)
-    expect(listed(machine.deviceId)).toMatchObject({ online: true, connectedApps: true })
-    expect(listed(legacy.deviceId)?.connectedApps).toBeUndefined()
+    expect(listed(machine.deviceId)).toMatchObject({ online: true, connectedAgents: true })
+    expect(listed(legacy.deviceId)?.connectedAgents).toBeUndefined()
 
     sendRelay(app.socket, { machineId: machine.deviceId, frame: open("g-1") })
     expect(machineRelayHeader(await machine.reader.nextEnvelope())).toMatchObject({
-      peerKind: "connected-app",
+      peerKind: "connected-agent",
       peerDeviceId: issued.grant.deviceId
     })
 
@@ -129,7 +129,7 @@ describe("connected apps", () => {
     })
   })
 
-  it("refuses a connected app that claims another device", async () => {
+  it("refuses a connected agent that claims another device", async () => {
     const { tokens } = await grant(cloud)
     const issued = await ticketFor(tokens.access_token)
     const app = await joinAs(issued, "some-other-device")
@@ -139,13 +139,13 @@ describe("connected apps", () => {
   it("issues tickets only for live grants", async () => {
     const { tokens } = await grant(cloud)
     expect((await exchange(cloud, "not-a-token")).status).toBe(401)
-    expect((await send(cloud, CONNECTED_APP_TICKET_PATH, { method: "POST" })).status).toBe(401)
+    expect((await send(cloud, CONNECTED_AGENT_TICKET_PATH, { method: "POST" })).status).toBe(401)
     const [header, payload] = tokens.access_token.split(".")
     const forged = `${header}.${payload}.${"A".repeat(86)}`
     expect((await exchange(cloud, forged)).status).toBe(401)
   })
 
-  it("lists connected apps and cuts one off at once when revoked", async () => {
+  it("lists connected agents and cuts one off at once when revoked", async () => {
     const { browser, clientId, tokens } = await grant(cloud)
     expect(await listApps(browser)).toContainEqual(
       expect.objectContaining({ clientId, name: "Claude Code" })
@@ -171,9 +171,9 @@ describe("connected apps", () => {
     expect((await listing(await signIn(cloud))).mcpUrl).toBe(RESOURCE)
   })
 
-  it("keeps each account's connected apps to itself", async () => {
+  it("keeps each account's connected agents to itself", async () => {
     const { browser } = await grant(cloud)
-    const signedOut = await send(cloud, CONNECTED_APPS_PATH)
+    const signedOut = await send(cloud, CONNECTED_AGENTS_PATH)
     expect(signedOut.status).toBe(401)
     expect((await revoke({}, "anything")).status).toBe(401)
     expect((await revoke(browser, "someone-elses-client")).status).toBe(404)

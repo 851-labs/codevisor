@@ -2,7 +2,7 @@ import { toBase64Url } from "@codevisor/cloud-crypto"
 
 import { sha256Hex } from "./hashes.js"
 
-export type SessionKind = "app" | "machine" | "connected-app"
+export type SessionKind = "app" | "machine" | "connected-agent"
 export const DEFAULT_RESUME_GRACE_MS = 60_000
 
 export const RESUME_BUFFER_CAP_BYTES = 256 * 1024

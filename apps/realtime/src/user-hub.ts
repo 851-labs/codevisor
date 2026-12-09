@@ -1,6 +1,6 @@
 import {
   CLOUD_PROTOCOL_VERSION,
-  CONNECTED_APPS_FEATURE,
+  CONNECTED_AGENTS_FEATURE,
   type CloudRoleStatus,
   type CredentialCommand,
   decodeAppToHub,
@@ -348,12 +348,12 @@ export class UserHub extends DurableObject<RealtimeBindings> {
     frame: MachineHelloFrame
   ): MachineTunnelScope {
     attachment.peerAware = frame.features?.includes(MACHINE_PEERS_FEATURE) === true
-    const connectedApps = frame.features?.includes(CONNECTED_APPS_FEATURE) === true
+    const connectedAgents = frame.features?.includes(CONNECTED_AGENTS_FEATURE) === true
     const scope = hubTunnel.machineScope(this.env, frame.device)
     const sql = this.ctx.storage.sql
     attachment.machineGeneration = registerMachine(sql, deviceId, scope.device, {
       peerAware: attachment.peerAware,
-      connectedApps
+      connectedAgents
     })
     attachment.tunnel = scope.tunnelMachine
     attachment.publicKey = frame.device.publicKey
@@ -417,8 +417,8 @@ export class UserHub extends DurableObject<RealtimeBindings> {
       isKnownMachine: (machineId) => machineRow(this.ctx.storage.sql, machineId) !== undefined,
       acceptsMachinePeers: (machineId) =>
         machineRow(this.ctx.storage.sql, machineId)?.peer_aware === 1,
-      acceptsConnectedApps: (machineId) =>
-        machineRow(this.ctx.storage.sql, machineId)?.connected_apps === 1,
+      acceptsConnectedAgents: (machineId) =>
+        machineRow(this.ctx.storage.sql, machineId)?.connected_agents === 1,
       deliverToMachine: (machineId, message) =>
         deliverToMachine(this.#deliveryPort(), machineId, message),
       deliverToPeer: (peerId, message) => deliverToPeer(this.#deliveryPort(), peerId, message),

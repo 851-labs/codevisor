@@ -3,7 +3,7 @@ import Testing
 @testable import CodevisorCloud
 
 @Suite("Connected agents requests")
-struct CloudConnectedAppsClientTests {
+struct CloudConnectedAgentsClientTests {
   private let base = URL(string: "https://cloud.example")!
 
   private func respond(_ url: URL, status: Int = 200, body: String = "") throws -> (Data, HTTPURLResponse) {
@@ -24,7 +24,7 @@ struct CloudConnectedAppsClientTests {
   func list() async throws {
     let api = clientAnsweringDiscoveryApart { request in
       let url = try #require(request.url)
-      #expect(url.path == "/api/connected-apps")
+      #expect(url.path == "/api/connected-agents")
       #expect(request.httpMethod == "GET")
       #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer session")
       return try respond(
@@ -35,7 +35,7 @@ struct CloudConnectedAppsClientTests {
           "mcpUrl":"https://cloud.example/mcp"}
           """)
     }
-    let listing = try await api.connectedApps(token: "session")
+    let listing = try await api.connectedAgents(token: "session")
     let apps = listing.apps
     #expect(listing.mcpURL == "https://cloud.example/mcp")
     #expect(apps.map(\.name) == ["Claude", "An app"])
@@ -48,8 +48,8 @@ struct CloudConnectedAppsClientTests {
     let api = clientAnsweringDiscoveryApart { request in
       try respond(try #require(request.url), body: "{\"apps\":[]}")
     }
-    let listing = try await api.connectedApps(token: "session")
-    #expect(listing == CloudConnectedApps(apps: []))
+    let listing = try await api.connectedAgents(token: "session")
+    #expect(listing == CloudConnectedAgents(apps: []))
   }
 
   @Test("Disconnects an app by its client id, escaped into one path segment")
@@ -57,10 +57,10 @@ struct CloudConnectedAppsClientTests {
     let api = clientAnsweringDiscoveryApart { request in
       let url = try #require(request.url)
       #expect(request.httpMethod == "DELETE")
-      #expect(url.absoluteString == "https://cloud.example/api/connected-apps/a%2Fb")
+      #expect(url.absoluteString == "https://cloud.example/api/connected-agents/a%2Fb")
       return try respond(url, status: 204)
     }
-    try await api.disconnectApp(clientId: "a/b", token: "session")
+    try await api.disconnectAgent(clientId: "a/b", token: "session")
   }
 
   @Test("A failed disconnect is reported")
@@ -69,7 +69,7 @@ struct CloudConnectedAppsClientTests {
       try respond(try #require(request.url), status: 404, body: "{\"error\":\"not_found\"}")
     }
     await #expect(throws: CloudAccountClientError.httpStatus(404)) {
-      try await api.disconnectApp(clientId: "gone", token: "session")
+      try await api.disconnectAgent(clientId: "gone", token: "session")
     }
   }
 }

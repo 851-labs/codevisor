@@ -1,7 +1,7 @@
 import {
   CLOUD_PROTOCOL_VERSION,
   GATEWAY_CHANNEL_TYPE,
-  CONNECTED_APPS_FEATURE,
+  CONNECTED_AGENTS_FEATURE,
   MACHINE_PEERS_FEATURE,
   type CloudMachinePresence
 } from "@codevisor/api"
@@ -26,7 +26,7 @@ import {
 } from "./machine-peers-test-support.js"
 
 describe("machine peers", () => {
-  it("advertises peer and connected-app support and tracks the account's machines", () => {
+  it("advertises peer and connected-agent support and tracks the account's machines", () => {
     const h = harness({ device: { name: "vps", serverId: "machine-vps" } })
     h.connection.start()
     const socket = h.sockets[0]!
@@ -34,7 +34,7 @@ describe("machine peers", () => {
     expect(socket.sent[0]).toMatchObject({
       t: "hello",
       device: { serverId: "machine-vps" },
-      features: [MACHINE_PEERS_FEATURE, CONNECTED_APPS_FEATURE]
+      features: [MACHINE_PEERS_FEATURE, CONNECTED_AGENTS_FEATURE]
     })
     const other = generateDeviceKeyPair()
     const studio: CloudMachinePresence = {

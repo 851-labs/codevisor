@@ -35,8 +35,8 @@ const connectingCredential = (request: Request): ConnectingCredential | string =
     return `${kind} connections require a device id`
   }
   const sessionId = request.headers.get(HUB_SESSION_HEADER) ?? undefined
-  if (kind === "connected-app" && sessionId === undefined) {
-    return "connected app connections require a grant"
+  if (kind === "connected-agent" && sessionId === undefined) {
+    return "connected agent connections require a grant"
   }
   return {
     kind,
@@ -46,7 +46,7 @@ const connectingCredential = (request: Request): ConnectingCredential | string =
   }
 }
 
-const connectionKinds: ReadonlyArray<ConnectionKind> = ["app", "machine", "connected-app"]
+const connectionKinds: ReadonlyArray<ConnectionKind> = ["app", "machine", "connected-agent"]
 
 const connectionKind = (value: string | null): ConnectionKind | undefined =>
   connectionKinds.find((kind) => kind === value)

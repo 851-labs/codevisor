@@ -6,7 +6,7 @@ import { ChannelReceiver } from "./channel-receiver.js"
 import type { IncomingChannel } from "./incoming-channel.js"
 import { makePeerKeyPinStore } from "./peer-pins.js"
 
-const APP_DEVICE = "connected-app:grant-1"
+const APP_DEVICE = "connected-agent:grant-1"
 
 const machineKeys = generateDeviceKeyPair()
 const appKeys = generateDeviceKeyPair()
@@ -33,13 +33,13 @@ const setUp = () => {
       sealJson(channel.cipher, channelId, "opener-to-responder", 0, { channelType }),
       appKeys.publicKey,
       APP_DEVICE,
-      "connected-app"
+      "connected-agent"
     )
   }
   return { opened, sent, pins, openFromApp }
 }
 
-describe("channels from a connected app", () => {
+describe("channels from a connected agent", () => {
   it("open only the gateway", () => {
     const { opened, sent, openFromApp } = setUp()
 
@@ -53,7 +53,7 @@ describe("channels from a connected app", () => {
     expect(opened[0]?.peer).toEqual({
       publicKey: appKeys.publicKey,
       deviceId: APP_DEVICE,
-      kind: "connected-app"
+      kind: "connected-agent"
     })
   })
 

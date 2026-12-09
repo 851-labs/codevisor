@@ -221,8 +221,8 @@ describe("relay envelopes (binary)", () => {
       frame
     })
     expect(
-      parseHubToMachineRelayHeader({ peerId: "conn-1", peerKind: "connected-app", frame })
-    ).toEqual({ peerId: "conn-1", peerKind: "connected-app", frame })
+      parseHubToMachineRelayHeader({ peerId: "conn-1", peerKind: "connected-agent", frame })
+    ).toEqual({ peerId: "conn-1", peerKind: "connected-agent", frame })
     expect(
       parseHubToMachineRelayHeader({ peerId: "conn-1", peerKind: "robot", frame })
     ).toBeUndefined()

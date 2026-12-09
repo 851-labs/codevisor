@@ -3,9 +3,9 @@ import SwiftUI
 
 struct CloudConnectedAgentsSettings: View {
   private let cloud: CloudAccountController
-  @State private var listing: CloudConnectedApps?
+  @State private var listing: CloudConnectedAgents?
   @State private var failure: String?
-  @State private var disconnecting: CloudConnectedApp?
+  @State private var disconnecting: CloudConnectedAgent?
 
   init(cloud: CloudAccountController) { self.cloud = cloud }
 
@@ -61,7 +61,7 @@ struct CloudConnectedAgentsSettings: View {
     }
   }
 
-  private func row(_ agent: CloudConnectedApp) -> some View {
+  private func row(_ agent: CloudConnectedAgent) -> some View {
     HStack {
       VStack(alignment: .leading, spacing: 2) {
         Text(agent.name)
@@ -86,16 +86,16 @@ struct CloudConnectedAgentsSettings: View {
 
   private func load() async {
     do {
-      listing = try await cloud.connectedApps()
+      listing = try await cloud.connectedAgents()
       failure = nil
     } catch {
       failure = "Couldn’t load connected agents: \(error.localizedDescription)"
     }
   }
 
-  private func disconnect(_ agent: CloudConnectedApp) async {
+  private func disconnect(_ agent: CloudConnectedAgent) async {
     do {
-      try await cloud.disconnectApp(agent)
+      try await cloud.disconnectAgent(agent)
       listing?.apps.removeAll { $0.id == agent.id }
       failure = nil
     } catch {

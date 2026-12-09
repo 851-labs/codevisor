@@ -7,7 +7,7 @@ import {
 } from "@codevisor/cloud-db/schema"
 import { and, desc, eq } from "drizzle-orm"
 
-export interface ConnectedAppGrant {
+export interface ConnectedAgentGrant {
   readonly id: string
   readonly clientId: string
   readonly clientName: string
@@ -19,7 +19,7 @@ export const findGrant = async (
   db: CloudQueries,
   userId: string,
   clientId: string
-): Promise<ConnectedAppGrant | undefined> => {
+): Promise<ConnectedAgentGrant | undefined> => {
   const [grant] = await grants(db).where(
     and(eq(oauthConsent.userId, userId), eq(oauthConsent.clientId, clientId))
   )
@@ -29,7 +29,7 @@ export const findGrant = async (
 export const listGrants = async (
   db: CloudQueries,
   userId: string
-): Promise<ReadonlyArray<ConnectedAppGrant>> => {
+): Promise<ReadonlyArray<ConnectedAgentGrant>> => {
   const rows = await grants(db)
     .where(eq(oauthConsent.userId, userId))
     .orderBy(desc(oauthConsent.createdAt))
@@ -74,7 +74,7 @@ const named = (row: {
   readonly name: string | null
   readonly uri: string | null
   readonly connectedAt: Date | null
-}): ConnectedAppGrant => ({
+}): ConnectedAgentGrant => ({
   id: row.id,
   clientId: row.clientId,
   clientName: row.name?.trim() || "An app",

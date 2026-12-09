@@ -1,8 +1,8 @@
 import { jwtVerify, type JWTVerifyGetKey } from "jose"
 import { z } from "zod"
 
-export const CONNECTED_APPS_PATH = "/api/connected-apps"
-export const CONNECTED_APP_TICKET_PATH = "/api/connected-apps/ticket"
+export const CONNECTED_AGENTS_PATH = "/api/connected-agents"
+export const CONNECTED_AGENT_TICKET_PATH = "/api/connected-agents/ticket"
 export const HOSTED_MCP_PATH = "/mcp"
 export const HOSTED_MCP_SCOPE = "codevisor"
 
@@ -35,7 +35,7 @@ export const verifyMcpAccessToken = async (
   }
 }
 
-export const ConnectedAppTicketBody = z.object({
+export const ConnectedAgentTicketBody = z.object({
   ticket: z.string().min(1),
   expiresAt: z.string(),
   grant: z.object({
@@ -44,21 +44,21 @@ export const ConnectedAppTicketBody = z.object({
     clientName: z.string()
   })
 })
-export type ConnectedAppTicketBody = z.infer<typeof ConnectedAppTicketBody>
+export type ConnectedAgentTicketBody = z.infer<typeof ConnectedAgentTicketBody>
 
-export const ConnectedApp = z.object({
+export const ConnectedAgent = z.object({
   clientId: z.string(),
   name: z.string(),
   uri: z.string().optional(),
   connectedAt: z.string().optional()
 })
-export type ConnectedApp = z.infer<typeof ConnectedApp>
+export type ConnectedAgent = z.infer<typeof ConnectedAgent>
 
-export const ConnectedAppsBody = z.object({
-  apps: z.array(ConnectedApp),
+export const ConnectedAgentsBody = z.object({
+  apps: z.array(ConnectedAgent),
   mcpUrl: z.string().optional()
 })
-export type ConnectedAppsBody = z.infer<typeof ConnectedAppsBody>
+export type ConnectedAgentsBody = z.infer<typeof ConnectedAgentsBody>
 
 const AccessTokenClaims = z.object({
   sub: z.string().min(1),

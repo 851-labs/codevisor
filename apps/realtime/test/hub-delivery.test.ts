@@ -47,11 +47,11 @@ describe("hub relay delivery fallback", () => {
     })
   })
 
-  it("hands a machine's answers to the app or connected app that opened the channel", async () => {
+  it("hands a machine's answers to the app or connected agent that opened the channel", async () => {
     const message = new Uint8Array([4, 5, 6])
 
     await withHubStorage((sql) => {
-      const sockets = (["app", "connected-app"] as const).map((kind) =>
+      const sockets = (["app", "connected-agent"] as const).map((kind) =>
         openSocket({ kind, connectionId: `${kind}-1`, deviceId: `${kind}-device`, helloDone: true })
       )
       const net = taggedSockets(new Map(sockets.map((socket) => [socket, []])))
@@ -59,7 +59,7 @@ describe("hub relay delivery fallback", () => {
       const port = { net, resume: new ResumeSessions(sql, 60_000), sql, retire: vi.fn() }
 
       expect(deliverToPeer(port, "app-1", message)).toBe(true)
-      expect(deliverToPeer(port, "connected-app-1", message)).toBe(true)
+      expect(deliverToPeer(port, "connected-agent-1", message)).toBe(true)
       expect(send.mock.calls.map(([socket]) => socket)).toEqual(sockets)
     })
   })
