@@ -18,6 +18,11 @@ private final class ConsentFake: SandboxClienting, @unchecked Sendable {
     return CloudSandboxConsent(agreed: true, statementVersion: version)
   }
 
+  func deleteSandboxProviderAndProfiles(id: String) async throws {
+    calls.append("delete \(id)")
+    agreed = false
+  }
+
   func createSandboxProvider(_ request: ServerSandboxProviderRequest) async throws -> ServerSandboxProvider {
     calls.append("add \(request.vendor)")
     return ServerSandboxProvider(id: "new", vendor: request.vendor)
@@ -44,5 +49,19 @@ struct SandboxConsentTests {
     _ = await model.save(draft, using: client)
 
     #expect(client.calls == ["agree 1", "add daytona"])
+  }
+
+  @Test("Removing the last cloud provider turns sandboxes off, so the enable screen comes back")
+  func removingLastProviderDisables() async throws {
+    let client = ConsentFake()
+    client.agreed = true
+    let model = SandboxSettingsModel()
+    await model.load(from: client, machines: [])
+    #expect(!model.needsEnabling)
+
+    _ = await model.delete(ServerSandboxProvider(id: "acct", vendor: "daytona"), on: [], cloud: client)
+
+    #expect(client.calls == ["delete acct"])
+    #expect(model.needsEnabling)
   }
 }

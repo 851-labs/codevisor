@@ -211,6 +211,7 @@ public final class SandboxSettingsModel {
     await attempt {
       if let cloud, Self.isCloudHosted(provider) {
         try await cloud.deleteSandboxProviderAndProfiles(id: provider.id)
+        consent = try? await cloud.sandboxConsent()
       } else {
         for machine in machines {
           try await Self.deleteWithProfiles(provider, on: machine)

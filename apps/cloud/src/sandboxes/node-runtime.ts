@@ -35,10 +35,10 @@ const signIns: SignInCrypto = {
 
 export const nodeSandboxRuntime = (detach: (work: Promise<unknown>) => void): SandboxRuntime => ({
   adapters: [
-    daytonaAdapter(daytonaSdkClient),
     e2bAdapter(e2bSdkClient),
+    modalAdapter(modalSdkClient),
     vercelAdapter(vercelSdkClient, vercelAccountApi),
-    modalAdapter(modalSdkClient)
+    daytonaAdapter(daytonaSdkClient)
   ],
   detach,
   clock: { now: Date.now, sleep: (ms) => sleep(ms) },
