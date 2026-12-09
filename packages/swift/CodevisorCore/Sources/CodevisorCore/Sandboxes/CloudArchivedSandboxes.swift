@@ -30,7 +30,7 @@ public final class CloudArchivedSandboxes {
         CloudSandboxDevice(deviceId: identity.deviceId, publicKey: identity.publicKey, name: ThisDevice.name))
     }
     guard let all = try? await client.sandboxes() else { return }
-    archived = all.filter { $0.state == "archived" && $0.keptInCloud == true }
+    archived = all.filter { $0.resolvedState == .archived && $0.keptInCloud == true }
     for sandbox in archived where namesBySandbox[sandbox.id] == nil {
       if let name = await openPackage(of: sandbox)?.workspaceName { namesBySandbox[sandbox.id] = name }
     }
@@ -117,7 +117,7 @@ public final class CloudArchivedSandboxes {
   ) async throws -> SealedPackage.Device {
     for _ in 0..<300 {
       let sandbox = try await client.sandbox(id: id)
-      if sandbox.state == "failed" { throw CloudArchiveRestoreError(sandbox.error) }
+      if sandbox.resolvedState == .failed { throw CloudArchiveRestoreError(sandbox.error) }
       if let deviceId = sandbox.deviceId {
         await cloud.refreshCloudMachines()
         if let machine = cloud.cloudMachines.first(where: { $0.deviceId == deviceId }) {
