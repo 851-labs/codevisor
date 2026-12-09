@@ -29,6 +29,13 @@
       "when": 1796328051438,
       "tag": "0003_hosted_mcp_oauth_server",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796795353934,
+      "tag": "0004_cloud_sandbox_manager",
+      "breakpoints": true
     }
   ]
 }
