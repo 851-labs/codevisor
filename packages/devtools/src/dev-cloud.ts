@@ -188,7 +188,6 @@ function spawnCloudServer(
         PUBLIC_BASE_URL: cloud.cloudUrl,
         INSTANCE_NAME: `Codevisor Cloud (${options.worktreeName})`,
         DEV_AUTH: "1",
-        HOSTED_MCP_ACCOUNTS: "*",
         REALTIME_URL: `http://127.0.0.1:${cloud.cloudPort}`,
         ...advertisedEndpoints(process.env, cloud),
         HOST: "127.0.0.1",

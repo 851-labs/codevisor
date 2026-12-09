@@ -45,29 +45,6 @@ export const consentPage = (c: Ctx, request: ConsentRequest) => {
   )
 }
 
-export const consentUnavailablePage = (c: Ctx, clientName: string) => {
-  noStore(c)
-  return page(
-    c,
-    "Not available yet",
-    <div id="consent">
-      <div class="auth-heading">
-        <h1>Not available for your account yet</h1>
-        <p>
-          {clientName} can’t connect to Codevisor with this account yet. Nothing was shared with it.
-        </p>
-      </div>
-      <p id="consent-error" class="auth-message auth-error" role="alert" hidden></p>
-      <div class="consent-actions">
-        <button id="consent-deny" type="button" class="auth-submit">
-          Go back to {clientName}
-        </button>
-      </div>
-    </div>,
-    consentScript
-  )
-}
-
 const noStore = (c: Ctx): void => {
   c.header("Cache-Control", "no-store")
   c.header("Referrer-Policy", "no-referrer")

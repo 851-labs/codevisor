@@ -40,8 +40,7 @@ const bindingNames = [
   "RELAY_MAP",
   "REALTIME_URL",
   "ADVERTISED_API_URL",
-  "ADVERTISED_REALTIME_URL",
-  "HOSTED_MCP_ACCOUNTS"
+  "ADVERTISED_REALTIME_URL"
 ] as const
 
 const cloudBindings = (environment: Environment): CloudBindings => {

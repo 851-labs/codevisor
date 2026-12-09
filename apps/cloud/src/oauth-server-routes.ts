@@ -6,16 +6,15 @@ import { type Context, Hono } from "hono"
 
 import { createAuth } from "./auth.js"
 import type { CloudEnv } from "./env.js"
-import { hostedMcpOpenTo, type HostedMcpAccount } from "./hosted-mcp.js"
+import type { HostedMcpAccount } from "./hosted-mcp.js"
 import {
   OAUTH_AUTHORIZE_PATH,
   OAUTH_CONSENT_PATH,
-  OAUTH_DECIDE_PATH,
   OAUTH_RESUME_PATH,
   OAUTH_SIGN_IN_PATH
 } from "./oauth-server.js"
 import { loginURL } from "./pages/auth-navigation.js"
-import { consentPage, consentUnavailablePage, type ConsentRequest } from "./pages/oauth-consent.js"
+import { consentPage, type ConsentRequest } from "./pages/oauth-consent.js"
 
 type Ctx = Context<{ Bindings: CloudEnv }>
 
@@ -50,36 +49,8 @@ oauthServerRoutes.get(OAUTH_CONSENT_PATH, async (c) => {
 
   const request = await consentRequest(c, session.user)
   if (request === undefined) return c.text("This sign-in link is not valid.", 400)
-  if (!hostedMcpOpenTo(c.env, session.user)) {
-    return consentUnavailablePage(c, request.clientName)
-  }
   return consentPage(c, request)
 })
-
-oauthServerRoutes.post(OAUTH_DECIDE_PATH, async (c) => {
-  const auth = createAuth(c.env)
-  if (await acceptsConsent(c)) {
-    const session = await auth.api.getSession({ headers: c.req.raw.headers })
-    if (session !== null && !hostedMcpOpenTo(c.env, session.user)) {
-      return c.json(
-        {
-          error: "access_denied",
-          error_description: "Codevisor apps aren't available for this account yet."
-        },
-        403
-      )
-    }
-  }
-  return auth.handler(c.req.raw)
-})
-
-const acceptsConsent = async (c: Ctx): Promise<boolean> => {
-  const body: unknown = await c.req.raw
-    .clone()
-    .json()
-    .catch(() => undefined)
-  return typeof body === "object" && body !== null && "accept" in body && body.accept === true
-}
 
 const signatureParams = ["sig", "exp", "ba_iat", "ba_pl", "ba_param"]
 

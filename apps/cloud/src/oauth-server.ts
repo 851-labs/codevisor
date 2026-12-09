@@ -13,7 +13,6 @@ export const OAUTH_SIGN_IN_PATH = "/oauth/sign-in"
 export const OAUTH_RESUME_PATH = "/oauth/resume"
 export const OAUTH_CONSENT_PATH = "/oauth/consent"
 export const OAUTH_AUTHORIZE_PATH = "/api/auth/oauth2/authorize"
-export const OAUTH_DECIDE_PATH = "/api/auth/oauth2/consent"
 export const OAUTH_UNUSED_PATHS = [
   "/token",
   "/oauth2/continue",

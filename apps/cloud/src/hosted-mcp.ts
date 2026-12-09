@@ -14,22 +14,3 @@ export interface HostedMcpAccount {
 
 export const hostedMcpResource = (env: Pick<CloudBindings, "PUBLIC_BASE_URL">): string =>
   `${env.PUBLIC_BASE_URL}${HOSTED_MCP_PATH}`
-
-export const hostedMcpOpenTo = (
-  env: Pick<CloudBindings, "HOSTED_MCP_ACCOUNTS">,
-  account: HostedMcpAccount
-): boolean => {
-  const allowed = allowedAccounts(env.HOSTED_MCP_ACCOUNTS)
-  if (allowed.includes(everyone)) return true
-
-  const email = account.email.toLowerCase()
-  return allowed.some((entry) => entry === account.id || entry.toLowerCase() === email)
-}
-
-const everyone = "*"
-
-const allowedAccounts = (value: string | undefined): ReadonlyArray<string> =>
-  (value ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== "")

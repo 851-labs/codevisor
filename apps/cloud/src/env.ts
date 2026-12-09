@@ -35,7 +35,6 @@ export interface CloudBindings {
   ADVERTISED_API_URL?: string
   ADVERTISED_REALTIME_URL?: string
   CLOUD_RUNTIME?: string
-  HOSTED_MCP_ACCOUNTS?: string
 }
 
 export interface CloudEnv extends CloudBindings {
