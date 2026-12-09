@@ -82,8 +82,7 @@ const fixture = () => {
         timestamp: at
       }
     ],
-    get,
-    byCredential: notFaked
+    get
   }
   const vault: SharedCredentialVault = {
     ...makeSharedCredentialVault({
@@ -97,7 +96,7 @@ const fixture = () => {
     dataDir: "unused",
     baseUrl: "http://127.0.0.1:1",
     store,
-    vault: pointerVault(vault, undefined, notFaked)
+    vault: pointerVault(vault, undefined)
   })
   const send = async (
     options: {

@@ -67,16 +67,17 @@ const cloudBootstrap = (env: CloudEnv): CloudBootstrap => {
             CODEVISOR_VERSION: "dev"
           }
         }),
-    ...(instance === undefined
-      ? {}
-      : {
-          serverEnvironment: {
+    serverEnvironment: {
+      CODEVISOR_CLOUD_SIGN_INS: "1",
+      ...(instance === undefined
+        ? {}
+        : {
             CODEVISOR_DEV_INSTANCE_ID: `${instance}-sandbox`,
             CODEVISOR_DEV_CLOUD_URL: (env.ADVERTISED_API_URL ?? env.PUBLIC_BASE_URL).replace(
               /\/+$/,
               ""
             )
-          }
-        })
+          })
+    }
   }
 }

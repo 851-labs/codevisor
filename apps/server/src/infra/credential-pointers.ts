@@ -1,34 +1,28 @@
+import { existsSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+
 import {
+  holdsCloudPointer,
   isCloudCredential,
+  isSharedTokenBundle,
   SharedCredentialError,
+  withCloudPointers,
+  withoutRefreshToken,
   type CredentialPointer,
-  type SharedCredentialKind,
   type SharedCredentialReference,
   type SharedCredentialVault,
   type SharedTokenBundle
 } from "@codevisor/harness-manager"
-import { Schema } from "effect"
+import type { SyncEntryRecord } from "@codevisor/sync"
 
-import { CloudSandboxError, type CloudSandboxClient } from "./cloud-sandbox-client.js"
-
-const CloudToken = Schema.Struct({
-  accessToken: Schema.String,
-  expiresAt: Schema.Number,
-  accountId: Schema.optional(Schema.String),
-  planType: Schema.optional(Schema.String)
-})
-export type CloudToken = typeof CloudToken.Type
-const decodeToken = Schema.decodeUnknownSync(CloudToken)
+import {
+  CloudSandboxError,
+  makeCloudSandboxClient,
+  type CloudSandboxClient
+} from "./cloud-sandbox-client.js"
 
 export interface CloudSignIns {
-  readonly token: (credentialId: string, rejected?: string) => Promise<CloudToken>
-}
-
-export interface PointerOwner {
-  readonly harnessId: SharedCredentialKind
-  readonly subject: string
-  readonly email?: string | undefined
-  readonly organizationId?: string | undefined
+  readonly token: (credentialId: string, rejected?: string) => Promise<SharedTokenBundle>
 }
 
 export const sealedCredential = (pointer: CredentialPointer): SharedCredentialReference => {
@@ -36,45 +30,51 @@ export const sealedCredential = (pointer: CredentialPointer): SharedCredentialRe
   return pointer
 }
 
-export const pointerToken = async (
-  vault: Pick<SharedCredentialVault, "token">,
-  cloud: CloudSignIns | undefined,
-  pointer: CredentialPointer,
-  owner: PointerOwner,
-  rejected?: string
-): Promise<SharedTokenBundle> => {
-  if (!isCloudCredential(pointer)) return vault.token(pointer, rejected)
-  if (cloud === undefined) throw new SharedCredentialError("reauthenticate")
-  const token = await cloud.token(pointer.id, rejected)
-  const organizationId = token.accountId ?? owner.organizationId
-  return {
-    harnessId: owner.harnessId,
-    subject: owner.subject,
-    accessToken: token.accessToken,
-    expiresAt: token.expiresAt,
-    ownership: "managed",
-    ...(owner.email === undefined ? {} : { email: owner.email }),
-    ...(organizationId === undefined ? {} : { organizationId }),
-    ...(token.planType === undefined ? {} : { planType: token.planType })
-  }
+const CLOUD_SIGN_INS_MARKER = "cloud-sign-ins"
+
+export const signsInFromCloud = (
+  dataDir: string,
+  env: Readonly<Record<string, string | undefined>>
+): boolean => {
+  const marker = join(dataDir, CLOUD_SIGN_INS_MARKER)
+  if (env.CODEVISOR_CLOUD_SIGN_INS !== "1") return existsSync(marker)
+  writeFileSync(marker, "1\n", { mode: 0o600 })
+  return true
 }
+
+export const sandboxSignIns = (
+  dataDir: string,
+  env: Readonly<Record<string, string | undefined>>
+): CloudSignIns | undefined =>
+  signsInFromCloud(dataDir, env)
+    ? cloudSignIns(makeCloudSandboxClient({ dataDir, env }))
+    : undefined
+
+export const admittedSyncEntries = (
+  signInsFromCloud: boolean,
+  entries: ReadonlyArray<SyncEntryRecord>
+): ReadonlyArray<SyncEntryRecord> =>
+  signInsFromCloud
+    ? entries.map((entry) => ({ ...entry, value: withCloudPointers(entry.value) }))
+    : entries.filter((entry) => !holdsCloudPointer(entry.value))
 
 export const cloudSignIns = (client: CloudSandboxClient): CloudSignIns => ({
   token: async (credentialId, rejected) => {
+    let current: unknown
     try {
-      return decodeToken(
-        await client.request(
-          "POST",
-          `/api/machine/sandbox-credentials/${encodeURIComponent(credentialId)}/token`,
-          rejected === undefined ? {} : { rejected }
-        )
+      current = await client.request(
+        "POST",
+        `/api/machine/sandbox-credentials/${encodeURIComponent(credentialId)}/token`,
+        rejected === undefined ? {} : { rejected }
       )
     } catch (cause) {
-      if (cause instanceof CloudSandboxError && cause.status === 409) {
+      if (cause instanceof CloudSandboxError && (cause.status === 404 || cause.status === 409)) {
         throw new SharedCredentialError("reauthenticate")
       }
       throw new SharedCredentialError("offline")
     }
+    if (!isSharedTokenBundle(current)) throw new SharedCredentialError("offline")
+    return withoutRefreshToken(current)
   }
 })
 
@@ -86,15 +86,13 @@ export type PointerVault = Omit<SharedCredentialVault, "token" | "revoke" | "pub
 
 export const pointerVault = (
   vault: SharedCredentialVault,
-  cloud: CloudSignIns | undefined,
-  ownerOf: (credentialId: string) => Promise<PointerOwner | undefined>
+  cloud: CloudSignIns | undefined
 ): PointerVault => ({
   ...vault,
   token: async (pointer, rejected) => {
     if (!isCloudCredential(pointer)) return vault.token(pointer, rejected)
-    const owner = await ownerOf(pointer.id)
-    if (owner === undefined) throw new SharedCredentialError("revoked")
-    return pointerToken(vault, cloud, pointer, owner, rejected)
+    if (cloud === undefined) throw new SharedCredentialError("reauthenticate")
+    return cloud.token(pointer.id, rejected)
   },
   revoke: async (pointer) => {
     if (!isCloudCredential(pointer)) await vault.revoke(pointer)

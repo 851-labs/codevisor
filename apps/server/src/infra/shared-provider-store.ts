@@ -91,14 +91,6 @@ export const makeSharedProviderStore = (options: {
       ? record
       : undefined
   }
-  const byCredential = async (credentialId: string) => {
-    for (const entry of await store.entries()) {
-      if (!entry.key.startsWith("provider:")) continue
-      const row = await get(entry.key)
-      if (row?.credential.id === credentialId) return row
-    }
-    return undefined
-  }
   const records = async (harness: ProviderOAuthHarness, profile: string) => {
     const rows: SharedProviderRecord[] = []
     for (const entry of await store.entries()) {
@@ -144,7 +136,6 @@ export const makeSharedProviderStore = (options: {
     localEntries,
     get,
     records,
-    byCredential,
     save,
     knownProviders: async (harness: ProviderOAuthHarness, profile: string): Promise<string[]> => {
       const ids = new Set<string>()

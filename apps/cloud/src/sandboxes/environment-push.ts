@@ -1,4 +1,5 @@
 import { MACHINE_ENVIRONMENT_NAMESPACES, SKILLS_NAMESPACE } from "@codevisor/api"
+import { withCloudPointers } from "@codevisor/harness-manager/sign-ins"
 import type { SyncEntryRecord } from "@codevisor/sync/entries"
 
 import type { MachineEnvironment } from "./environment.js"
@@ -75,25 +76,7 @@ const missingBlobs = (status: unknown): ReadonlyArray<string> => {
   })
 }
 
-export const withoutSealingKeys = (
+const withoutSealingKeys = (
   entries: ReadonlyArray<SyncEntryRecord>
 ): ReadonlyArray<SyncEntryRecord> =>
-  entries.map((entry) => ({ ...entry, value: unsealable(entry.value) }))
-
-const unsealable = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(unsealable)
-  if (typeof value !== "object" || value === null) return value
-  return Object.fromEntries(
-    Object.entries(value).map(([key, inner]) => [
-      key,
-      key === "credential" ? cloudCredential(inner) : unsealable(inner)
-    ])
-  )
-}
-
-const cloudCredential = (credential: unknown): unknown => {
-  const id = field(credential, "id")
-  if (typeof id !== "string" || typeof field(credential, "key") !== "string")
-    return unsealable(credential)
-  return { id, cloud: true }
-}
+  entries.map((entry) => ({ ...entry, value: withCloudPointers(entry.value) }))

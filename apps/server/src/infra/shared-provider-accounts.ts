@@ -10,14 +10,13 @@ import {
   SharedCredentialError,
   piAuthPath,
   openCodeAuthPath,
-  type ProviderOAuthHarness,
-  type SharedCredentialVault
+  type ProviderOAuthHarness
 } from "@codevisor/harness-manager"
 import { latestSyncTimestamp, nextSyncTimestamp } from "@codevisor/sync"
 import { Effect, Schema } from "effect"
 
 import { isRecord } from "../unknown-values.js"
-import { pointerVault, type CloudSignIns } from "./credential-pointers.js"
+import type { PointerVault } from "./credential-pointers.js"
 import type { SharedAccountStore } from "./shared-account-store.js"
 import type { SharedClaudeAgent } from "./shared-claude-agent.js"
 import type { OpenCode2Deps } from "./shared-provider-opencode2.js"
@@ -27,8 +26,7 @@ import {
   makeSharedProviderStore,
   providerDigest,
   providerProfile,
-  providerSlot,
-  type SharedProviderStore
+  providerSlot
 } from "./shared-provider-store.js"
 
 const ProviderSource = Schema.Struct({
@@ -42,8 +40,7 @@ const isProviderSource = Schema.is(ProviderSource)
 export const makeSharedProviderAccounts = (options: {
   db: CodevisorDatabaseService
   store: SharedAccountStore
-  vault: SharedCredentialVault
-  cloud?: CloudSignIns | undefined
+  vault: PointerVault
   serverId: string
   dataDir: string
   baseUrl: string
@@ -52,16 +49,9 @@ export const makeSharedProviderAccounts = (options: {
   claudeAgent?: SharedClaudeAgent
 }) => {
   const { db, dataDir, environment, claudeAgent } = options
-  let store: SharedProviderStore | undefined
-  const vault = pointerVault(options.vault, options.cloud, async (credentialId) => {
-    const row = await store?.byCredential(credentialId)
-    return row === undefined
-      ? undefined
-      : { harnessId: row.harnessId, subject: row.subject, organizationId: row.organizationId }
-  })
-  const providerStore = makeSharedProviderStore({ ...options, vault })
-  store = providerStore
-  const runtime = makeSharedProviderRuntime({ ...options, vault, store: providerStore })
+  const { vault } = options
+  const store = makeSharedProviderStore(options)
+  const runtime = makeSharedProviderRuntime({ ...options, store })
   const profileId = (harness: ProviderOAuthHarness, id: string) => providerProfile(db, harness, id)
   const claudeAgentFor = (harness: ProviderOAuthHarness, provider = CLAUDE_AGENT_PROVIDER) =>
     harness === "opencode" && provider === CLAUDE_AGENT_PROVIDER ? claudeAgent : undefined

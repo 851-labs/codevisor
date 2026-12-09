@@ -28,6 +28,7 @@ import { Effect } from "effect"
 import { FAILED_UPGRADE_GRACE_MS, type BootListener } from "./boot-listener.js"
 import { desktopEnvironment } from "./desktop/desktop-environment.js"
 import { makeActiveWorkSleepInhibitor } from "./infra/active-work-sleep-inhibitor.js"
+import { sandboxSignIns } from "./infra/credential-pointers.js"
 import { canonicalDatabasePaths, resolveServerDataLayout } from "./infra/data-dir.js"
 import { migrateLegacyLayout, migrateTmpDataDir } from "./infra/legacy-layout.js"
 import { makeLinkPreviewStore } from "./infra/link-previews.js"
@@ -262,6 +263,7 @@ export const runServe = (
     useGitEnvironment(shellEnv.current)
     const sessionActivity = makeActiveWorkSleepInhibitor()
     let sharedAccounts: SharedAccounts | undefined
+    const fromCloud = sandboxSignIns(dirname(databasePath), process.env)
     const auth = initializeOptionalServerFeature("Harness authentication", () =>
       makeHarnessAuthManager({
         sharedAccounts: () => sharedAccounts,
@@ -281,7 +283,8 @@ export const runServe = (
         dataDir: dirname(databasePath),
         serverId,
         baseUrl: `http://127.0.0.1:${port}`,
-        environment: shellEnv.current
+        environment: shellEnv.current,
+        cloud: fromCloud
       })
     const credentialFerry = initializeOptionalServerFeature("Credential ferry", () =>
       credentialFerrySources({ resolveEnv: () => Promise.resolve(process.env) })
@@ -315,7 +318,13 @@ export const runServe = (
       initializeOptionalServerFeature("Plugin skill", () => pluginAuthoringSkill())
     ].filter((skill) => skill !== undefined)
     const pluginCatalog = bootPluginCatalog(db, cloudControl)
-    const credentialVault = mcpCredentialVault(dirname(databasePath))
+    const credentialVault = mcpCredentialVault(
+      dirname(databasePath),
+      undefined,
+      Date.now,
+      {},
+      fromCloud
+    )
     const pluginPlatform = makePluginPlatform({
       db,
       serverId,
@@ -434,6 +443,7 @@ export const runServe = (
         worktreeNameStyle,
         cloud: cloudControl,
         workspaceGit: true,
+        signInsFromCloud: fromCloud !== undefined,
         firstRunProjects: {
           dataDirectory: dirname(databasePath),
           homeDirectory: homedir(),

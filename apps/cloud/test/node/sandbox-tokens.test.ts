@@ -1,4 +1,5 @@
 import type { CredentialCommand, CredentialCoordinationResult } from "@codevisor/api"
+import { isSharedTokenBundle } from "@codevisor/harness-manager/sign-ins"
 import { describe, expect, it } from "vitest"
 
 import { sandboxToken, type SignInBundle, type SignInCrypto } from "../../src/sandboxes/tokens.ts"
@@ -8,15 +9,8 @@ const clock = { now: () => 1_000_000, sleep: () => Promise.resolve() }
 
 const decodeBundle = (sealed: string): SignInBundle => {
   const parsed: unknown = JSON.parse(sealed)
-  if (typeof parsed !== "object" || parsed === null) throw new Error("not a bundle")
-  return {
-    accessToken: String(Reflect.get(parsed, "accessToken")),
-    expiresAt: Number(Reflect.get(parsed, "expiresAt")),
-    ownership: Reflect.get(parsed, "ownership") === "managed" ? "managed" : "external",
-    ...(typeof Reflect.get(parsed, "refreshToken") === "string"
-      ? { refreshToken: String(Reflect.get(parsed, "refreshToken")) }
-      : {})
-  }
+  if (!isSharedTokenBundle(parsed)) throw new Error("not a bundle")
+  return parsed
 }
 
 const signInCrypto = (refreshed: SignInBundle): SignInCrypto & { refreshes: number } => {
@@ -50,6 +44,9 @@ const hub = (bundle: SignInBundle) => {
 }
 
 const managed = (accessToken: string, expiresAt: number): SignInBundle => ({
+  harnessId: "codex",
+  subject: "alice",
+  idToken: `id-for-${accessToken}`,
   accessToken,
   refreshToken: `refresh-for-${accessToken}`,
   expiresAt,
@@ -63,7 +60,14 @@ describe("sign-ins for sandboxes", () => {
 
     const token = await sandboxToken(signIns, coordinate, clock, () => "op", reference, undefined)
 
-    expect(token).toEqual({ accessToken: "current", expiresAt: clock.now() + 60 * 60 * 1000 })
+    expect(token).toEqual({
+      harnessId: "codex",
+      subject: "alice",
+      idToken: "id-for-current",
+      accessToken: "current",
+      expiresAt: clock.now() + 60 * 60 * 1000,
+      ownership: "managed"
+    })
     expect(JSON.stringify(token)).not.toContain("refresh")
     expect(signIns.refreshes).toBe(0)
     expect(commands.map((command) => command.action)).toEqual(["read"])
@@ -110,7 +114,13 @@ describe("sign-ins for sandboxes", () => {
   })
 
   it("won't refresh a sign-in it doesn't own, and asks for a new sign-in instead", async () => {
-    const shared = hub({ accessToken: "cli", expiresAt: 0, ownership: "external" })
+    const shared = hub({
+      harnessId: "codex",
+      subject: "alice",
+      accessToken: "cli",
+      expiresAt: 0,
+      ownership: "external"
+    })
 
     await expect(
       sandboxToken(

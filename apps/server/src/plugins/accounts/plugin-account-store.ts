@@ -1,14 +1,12 @@
 import { PluginAccountMethod, PluginAccountStatus, type PluginAccount } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
+import type { CredentialPointer } from "@codevisor/harness-manager"
 import { latestSyncTimestamp, nextSyncTimestamp, type SyncEntryRecord } from "@codevisor/sync"
 import { Effect, Schema } from "effect"
 
 export const PLUGIN_ACCOUNTS_NAMESPACE = "plugin-accounts"
 
-export interface CredentialReference {
-  readonly id: string
-  readonly key: string
-}
+export type CredentialReference = CredentialPointer
 
 export interface PluginAccountRecord extends PluginAccount {
   readonly routeKey?: string | undefined
@@ -62,10 +60,14 @@ export const publicAccount = (record: PluginAccountRecord): PluginAccount => {
   return visible
 }
 
-const CredentialSchema = Schema.Struct({
-  id: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{16,100}$/)),
-  key: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{43}$/))
-})
+const CredentialId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{16,100}$/))
+const CredentialSchema = Schema.Union([
+  Schema.Struct({
+    id: CredentialId,
+    key: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{43}$/))
+  }),
+  Schema.Struct({ id: CredentialId, cloud: Schema.Literal(true) })
+])
 
 const RecordSchema = Schema.Struct({
   id: Schema.String,

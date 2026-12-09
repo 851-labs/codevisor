@@ -25,7 +25,7 @@ import {
   type OAuthClient,
   type PendingOAuthFlow
 } from "./plugin-account-oauth.js"
-import type { PluginAccountRecord } from "./plugin-account-store.js"
+import type { CredentialReference, PluginAccountRecord } from "./plugin-account-store.js"
 import type { AccountCheck, AccountChecker, PluginVault } from "./plugin-accounts.js"
 import {
   makePendingOAuthFlows,
@@ -204,7 +204,7 @@ const oauthRecord = (
   accountId: string,
   account: SignedInAccount,
   scope: string | undefined,
-  credential: { readonly id: string; readonly key: string }
+  credential: CredentialReference
 ): PluginAccountRecord => ({
   id: accountId,
   plugin: flow.plugin,

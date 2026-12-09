@@ -120,13 +120,15 @@ export class OAuthRefreshRejected extends SharedCredentialError {
   }
 }
 
+const CREDENTIAL_FIELDS = new Set(["credential", "oauthCredential"])
+
 export const withCloudPointers = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(withCloudPointers)
   if (!isRecord(value)) return value
   return Object.fromEntries(
     Object.entries(value).map(([key, inner]) => [
       key,
-      key === "credential" ? cloudPointerFor(inner) : withCloudPointers(inner)
+      CREDENTIAL_FIELDS.has(key) ? cloudPointerFor(inner) : withCloudPointers(inner)
     ])
   )
 }
@@ -137,12 +139,28 @@ const cloudPointerFor = (credential: unknown): unknown => {
   return { id: pointer.id, cloud: true }
 }
 
-export const holdsCloudPointer = (value: unknown): boolean => {
-  if (Array.isArray(value)) return value.some(holdsCloudPointer)
-  if (!isRecord(value)) return false
-  return Object.entries(value).some(([key, inner]) => {
-    if (key !== "credential") return holdsCloudPointer(inner)
-    const pointer = credentialPointer(inner)
-    return pointer === undefined ? holdsCloudPointer(inner) : isCloudCredential(pointer)
+const pointersIn = (value: unknown): ReadonlyArray<CredentialPointer> => {
+  if (Array.isArray(value)) return value.flatMap(pointersIn)
+  if (!isRecord(value)) return []
+  return Object.entries(value).flatMap(([key, inner]) => {
+    const pointer = CREDENTIAL_FIELDS.has(key) ? credentialPointer(inner) : undefined
+    return pointer === undefined ? pointersIn(inner) : [pointer]
   })
 }
+
+export const holdsCloudPointer = (value: unknown): boolean =>
+  pointersIn(value).some(isCloudCredential)
+
+export const sealedReferenceIn = (
+  value: unknown,
+  credentialId: string
+): SharedCredentialReference | undefined =>
+  pointersIn(value).find(
+    (pointer): pointer is SharedCredentialReference =>
+      pointer.id === credentialId && !isCloudCredential(pointer)
+  )
+
+export const withoutRefreshToken = ({
+  refreshToken: _refreshToken,
+  ...current
+}: SharedTokenBundle): SharedTokenBundle => current

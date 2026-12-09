@@ -35,5 +35,6 @@ export const defaultServerConfig = (
   cloud: overrides.cloud,
   icon: overrides.icon,
   workspaceGit: overrides.workspaceGit,
+  signInsFromCloud: overrides.signInsFromCloud,
   firstRunProjects: overrides.firstRunProjects
 })

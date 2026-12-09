@@ -3,10 +3,14 @@ import {
   type CredentialCommand,
   type CredentialCoordinationResult
 } from "@codevisor/api"
+import {
+  sealedReferenceIn,
+  withoutRefreshToken,
+  type SharedTokenBundle
+} from "@codevisor/harness-manager/sign-ins"
 
 import type { MachineEnvironment } from "./environment.js"
 import { messageOf, SandboxFailure } from "./errors.js"
-import { field } from "./sandbox-reach.js"
 import type { SandboxClock } from "./services.js"
 
 export interface CredentialReference {
@@ -14,14 +18,7 @@ export interface CredentialReference {
   readonly key: string
 }
 
-export interface SignInBundle {
-  readonly accessToken: string
-  readonly refreshToken?: string
-  readonly expiresAt: number
-  readonly organizationId?: string
-  readonly planType?: string
-  readonly ownership: "managed" | "external"
-}
+export type SignInBundle = SharedTokenBundle
 
 export interface SignInCrypto {
   readonly open: (reference: CredentialReference, sealed: string) => SignInBundle
@@ -29,12 +26,7 @@ export interface SignInCrypto {
   readonly refresh: (bundle: SignInBundle) => Promise<SignInBundle>
 }
 
-export interface SandboxToken {
-  readonly accessToken: string
-  readonly expiresAt: number
-  readonly accountId?: string
-  readonly planType?: string
-}
+export type SandboxToken = SharedTokenBundle
 
 export type Coordinate = (command: CredentialCommand) => Promise<CredentialCoordinationResult>
 
@@ -49,7 +41,7 @@ export const credentialReferenceFor = async (
   for (const namespace of MACHINE_ENVIRONMENT_NAMESPACES) {
     for (const entry of await environment.entries(namespace)) {
       if (entry.deleted === true) continue
-      const found = referenceIn(entry.value, credentialId)
+      const found = sealedReferenceIn(entry.value, credentialId)
       if (found !== undefined) return found
     }
   }
@@ -129,29 +121,4 @@ const usable = (state: CredentialCoordinationResult) => {
   return state.credential
 }
 
-const tokenOf = (bundle: SignInBundle): SandboxToken => ({
-  accessToken: bundle.accessToken,
-  expiresAt: bundle.expiresAt,
-  ...(bundle.organizationId === undefined ? {} : { accountId: bundle.organizationId }),
-  ...(bundle.planType === undefined ? {} : { planType: bundle.planType })
-})
-
-const referenceIn = (value: unknown, credentialId: string): CredentialReference | undefined => {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const found = referenceIn(item, credentialId)
-      if (found !== undefined) return found
-    }
-    return undefined
-  }
-  if (typeof value !== "object" || value === null) return undefined
-  const credential = field(value, "credential")
-  const id = field(credential, "id")
-  const key = field(credential, "key")
-  if (id === credentialId && typeof key === "string") return { id, key }
-  for (const inner of Object.values(value)) {
-    const found = referenceIn(inner, credentialId)
-    if (found !== undefined) return found
-  }
-  return undefined
-}
+const tokenOf = (bundle: SignInBundle): SandboxToken => withoutRefreshToken(bundle)

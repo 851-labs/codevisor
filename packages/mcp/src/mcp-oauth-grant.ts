@@ -15,10 +15,9 @@ import { z } from "zod"
 
 import { isRecord } from "./mcp-guards.js"
 
-export interface McpCredentialReference {
-  readonly id: string
-  readonly key: string
-}
+export type McpCredentialReference =
+  | { readonly id: string; readonly key: string }
+  | { readonly id: string; readonly cloud: true }
 
 export interface McpTokenBundle {
   readonly harnessId: "mcp"

@@ -2,11 +2,9 @@ import { randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import {
-  isSharedTokenBundle,
   openSharedCredential,
   refreshSharedOAuth,
-  sealSharedCredential,
-  type SharedTokenBundle
+  sealSharedCredential
 } from "@codevisor/harness-manager/sign-ins"
 import { refreshOAuthGrant } from "@codevisor/mcp/oauth-grant"
 import {
@@ -22,22 +20,16 @@ import {
 } from "@codevisor/sandboxes/cloud-providers"
 
 import type { SandboxRuntime } from "./services.js"
-import type { SignInBundle, SignInCrypto } from "./tokens.js"
-
-const sharedBundle = (bundle: SignInBundle): SharedTokenBundle => {
-  if (!isSharedTokenBundle(bundle)) throw new Error("That isn't a sign-in Codevisor can refresh")
-  return bundle
-}
+import type { SignInCrypto } from "./tokens.js"
 
 const signIns: SignInCrypto = {
   open: (reference, sealed) => openSharedCredential(reference, sealed),
-  seal: (reference, bundle) => sealSharedCredential(reference, sharedBundle(bundle)),
+  seal: (reference, bundle) => sealSharedCredential(reference, bundle),
   refresh: async (bundle) => {
-    const shared = sharedBundle(bundle)
-    if (shared.harnessId !== "mcp" && shared.harnessId !== "plugin")
-      return refreshSharedOAuth(shared)
-    const refreshed = await refreshOAuthGrant({ ...shared, harnessId: "mcp", ownership: "managed" })
-    return { ...refreshed, harnessId: shared.harnessId }
+    if (bundle.harnessId !== "mcp" && bundle.harnessId !== "plugin")
+      return refreshSharedOAuth(bundle)
+    const refreshed = await refreshOAuthGrant({ ...bundle, harnessId: "mcp", ownership: "managed" })
+    return { ...refreshed, harnessId: bundle.harnessId }
   }
 }
 
