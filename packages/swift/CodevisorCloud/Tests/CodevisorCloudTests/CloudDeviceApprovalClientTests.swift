@@ -18,7 +18,8 @@ struct CloudDeviceApprovalClientTests {
     decision: (Int, String) = (200, #"{"success":true}"#)
   ) -> (CloudAccountClient, Recorder) {
     let recorder = Recorder()
-    let client = CloudAccountClient(baseURL: Self.base) { request in
+    let client = CloudAccountClient(baseURL: Self.base, endpoints: .isolated(skippingDiscoveryOf: Self.base)) {
+      request in
       recorder.append(request)
       let url = try #require(request.url)
       let (status, body) = request.httpMethod == "GET" ? claim : decision

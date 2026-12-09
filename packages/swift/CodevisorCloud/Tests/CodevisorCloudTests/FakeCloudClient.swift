@@ -280,6 +280,7 @@ func makeController(
         serverURL: serverURL,
         credentialStore: store,
         webSocketTransport: FakeWebSocketTransport { _ in hub.socket },
+        endpoints: .isolated(),
         sleep: TestClock().sleep
       )
     },

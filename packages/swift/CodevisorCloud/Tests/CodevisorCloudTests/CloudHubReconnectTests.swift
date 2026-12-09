@@ -23,6 +23,7 @@ struct CloudHubReconnectTests {
       deviceName: "Test App",
       deviceOS: "macOS",
       webSocketTransport: transport,
+      endpoints: .isolated(),
       readyTimeout: .seconds(3),
       sleep: clock.sleep,
       reconnectDelay: { _ in .seconds(1) }
@@ -58,6 +59,7 @@ struct CloudHubReconnectTests {
       deviceName: "Test App",
       deviceOS: "macOS",
       webSocketTransport: transport,
+      endpoints: .isolated(),
       readyTimeout: .seconds(2),
       heartbeatInterval: .seconds(30),
       heartbeatTimeout: .seconds(10),
@@ -93,6 +95,7 @@ struct CloudHubReconnectTests {
       deviceName: "Test App",
       deviceOS: "macOS",
       webSocketTransport: transport,
+      endpoints: .isolated(),
       readyTimeout: .seconds(2),
       heartbeatInterval: .seconds(30),
       heartbeatTimeout: .seconds(10),
@@ -126,6 +129,7 @@ struct CloudHubReconnectTests {
       deviceName: "Test App",
       deviceOS: "macOS",
       webSocketTransport: transport,
+      endpoints: .isolated(),
       readyTimeout: .seconds(2),
       sleep: clock.sleep,
       reconnectDelay: { _ in .seconds(1) }

@@ -17,6 +17,7 @@ struct CloudHubResumeTests {
       deviceName: "Test App",
       deviceOS: "macOS",
       webSocketTransport: FakeWebSocketTransport { _ in scripted.makeSocket() },
+      endpoints: .isolated(),
       readyTimeout: .seconds(2),
       sleep: clock.sleep,
       reconnectDelay: { _ in .seconds(1) }
