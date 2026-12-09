@@ -14,7 +14,7 @@
     "db:migrate": "bun run --cwd ../../packages/cloud-db db:migrate",
     "realtime:keygen": "bun scripts/realtime-keygen.ts",
     "realtime:import": "bun --conditions=@codevisor/source scripts/import-realtime-directory.ts",
-    "build:server": "bun build ./src/main.ts --target node --format esm --outdir ./dist --entry-naming server.mjs --conditions @codevisor/source --loader .css:text --sourcemap=linked",
+    "build:server": "node scripts/sdk-runtime-modules.mjs && bun build ./src/main.ts --target node --format esm --outdir ./dist --entry-naming server.mjs --conditions @codevisor/source --loader .css:text --sourcemap=linked",
     "start": "node --enable-source-maps dist/server.mjs"
   },
   "dependencies": {

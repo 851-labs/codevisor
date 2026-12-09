@@ -56,6 +56,36 @@ describe("a machine passing cloud sandboxes through to Codevisor Cloud", () => {
     expect(listed.body).toEqual([record("waiting", "daytona"), record("in-cloud", "daytona")])
   })
 
+  it("lists a provider still waiting to move without any of its values", async () => {
+    const harness = await sandboxHarness()
+    await harness.catalog.settings.putAccount({
+      id: "legacy",
+      provider: "daytona",
+      values: { apiKey: "dtn_secret" },
+      createdAt: "2026-11-01T00:00:00.000Z"
+    })
+    const server = await startWithApp({
+      ...harness.services,
+      sandboxes: {
+        sandboxes: harness.machines,
+        catalog: harness.catalog,
+        cloud: fakeCloud(() => ({ accounts: [] })).cloud
+      }
+    })
+
+    const listed = await jsonRequest(server, "/v1/sandbox-accounts")
+
+    expect(Reflect.get(Object(listed.body), "accounts")).toContainEqual(
+      expect.objectContaining({
+        id: "legacy",
+        provider: "daytona",
+        values: {},
+        secretsSet: ["apiKey"]
+      })
+    )
+    expect(JSON.stringify(listed.body)).not.toContain("dtn_secret")
+  })
+
   it("sends a cloud provider's sandbox actions to the cloud, and the cloud's refusals back", async () => {
     const { cloud, calls } = fakeCloud((_method, path) =>
       path === "/api/sandbox-accounts"

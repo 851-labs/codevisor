@@ -57,7 +57,11 @@ const mergedLists = async (
     return true
   }
   const lists: ReadonlyArray<readonly [string, string, () => Promise<ReadonlyArray<unknown>>]> = [
-    ["/v1/sandbox-accounts", "accounts", () => listAccounts(catalog)],
+    [
+      "/v1/sandbox-accounts",
+      "accounts",
+      async () => byId(await listAccounts(catalog), await awaitingAccounts(service))
+    ],
     ["/v1/sandbox-profiles", "profiles", () => catalog.settings.profiles()],
     ["/v1/sandbox-profiles/availability", "profiles", () => profileAvailability(catalog)]
   ]
@@ -139,6 +143,11 @@ const awaitsHandoff = async (
     return (await service.catalog.settings.account(id)) !== undefined
   return (await service.catalog.settings.profile(id)) !== undefined
 }
+
+const awaitingAccounts = async (service: SandboxesService) =>
+  (await service.catalog.settings.accounts())
+    .filter((account) => isCloudHostedSandboxProvider(account.provider))
+    .map(({ values, ...account }) => ({ ...account, values: {}, secretsSet: Object.keys(values) }))
 
 const managesHere = (found: { readonly provider: string } | undefined): boolean =>
   found !== undefined && !isCloudHostedSandboxProvider(found.provider)
