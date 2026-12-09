@@ -1,12 +1,18 @@
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
 import {
   connectClient,
   type ConnectedClient,
   manualClock
 } from "@codevisor/plugin-kit/test-support"
+import { onTestFinished } from "vitest"
 
 import { startFakeImap } from "./fake-imap-test-support.js"
 import { FakeMailbox } from "./fake-mailbox-test-support.js"
 import { startFakeSmtp } from "./fake-smtp-test-support.js"
+import { type GmailFiles, localGmailFiles } from "./gmail-files.js"
 import { createGmailImapServer } from "./gmail-imap-server.js"
 
 export const fakeEmail = "me@example.com"
@@ -33,7 +39,10 @@ export const startFakeGmail = async (): Promise<FakeGmail> => {
   }
 }
 
-export const connectGmailImap = (gmail: FakeGmail): Promise<ConnectedClient> =>
+export const connectGmailImap = (
+  gmail: FakeGmail,
+  files: GmailFiles = localGmailFiles(join(tmpdir(), "codevisor-gmail-tests"))
+): Promise<ConnectedClient> =>
   connectClient(
     createGmailImapServer({
       hosts: {
@@ -41,9 +50,16 @@ export const connectGmailImap = (gmail: FakeGmail): Promise<ConnectedClient> =>
         smtp: { host: "127.0.0.1", port: gmail.smtpPort, secure: false }
       },
       clock: manualClock(),
-      pause: async () => undefined
+      pause: async () => undefined,
+      files
     })
   )
+
+export const temporaryFolder = async (): Promise<string> => {
+  const folder = await mkdtemp(join(tmpdir(), "gmail-imap-test-"))
+  onTestFinished(() => rm(folder, { recursive: true, force: true }))
+  return folder
+}
 
 export const accountMeta = (fields: Record<string, unknown> = {}) => ({
   "dev.codevisor/account": {

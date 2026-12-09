@@ -1,10 +1,11 @@
 import type { FetchMessageObject } from "imapflow"
-import PostalMime, { type Attachment, decodeWords, type Email } from "postal-mime"
+import PostalMime, { decodeWords, type Email } from "postal-mime"
 
 import type { GmailMessage, GmailPart } from "./gmail-api.js"
 import { plainTextBody } from "./gmail-body.js"
 import { gmailIdOf } from "./gmail-imap-ids.js"
 import { labelIdsOf } from "./gmail-imap-labels.js"
+import { attachmentsOf } from "./gmail-imap-structure.js"
 
 export const gmailMessageOf = async (
   fetched: FetchMessageObject,
@@ -21,7 +22,8 @@ export const gmailMessageOf = async (
     ),
     snippet: snippetOf(payload),
     internalDate: String(dateOf(fetched.internalDate).getTime()),
-    payload
+    payload,
+    attachments: attachmentsOf(fetched.bodyStructure)
   }
 }
 
@@ -31,11 +33,7 @@ const payloadOf = (email: Email): GmailPart => ({
     name: header.originalKey,
     value: decodeWords(header.value)
   })),
-  parts: [
-    ...textPart("text/plain", email.text),
-    ...textPart("text/html", email.html),
-    ...email.attachments.map(attachmentPart)
-  ]
+  parts: [...textPart("text/plain", email.text), ...textPart("text/html", email.html)]
 })
 
 const textPart = (mimeType: string, text: string | undefined): Array<GmailPart> => {
@@ -43,15 +41,6 @@ const textPart = (mimeType: string, text: string | undefined): Array<GmailPart> 
 
   return [{ mimeType, body: { data: Buffer.from(text, "utf8").toString("base64url") } }]
 }
-
-const attachmentPart = (attachment: Attachment): GmailPart => ({
-  mimeType: attachment.mimeType,
-  filename: attachment.filename ?? "attachment",
-  body: { size: byteLength(attachment.content) }
-})
-
-const byteLength = (content: ArrayBuffer | Uint8Array | string): number =>
-  typeof content === "string" ? Buffer.byteLength(content) : content.byteLength
 
 const snippetOf = (payload: GmailPart): string =>
   plainTextBody(payload).replace(/\s+/g, " ").trim().slice(0, snippetChars)

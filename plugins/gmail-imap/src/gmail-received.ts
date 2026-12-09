@@ -2,6 +2,7 @@ import type { EventOccurrence } from "@codevisor/plugin-kit"
 
 import { parseAddresses } from "./gmail-addresses.js"
 import type { GmailMessage } from "./gmail-api.js"
+import { attachmentView, filesOf } from "./gmail-attachments.js"
 import { decodeEntities } from "./gmail-body.js"
 import { messageReceivedEvent } from "./gmail-event-catalog.js"
 import { headerOf, receivedAt, senderOf } from "./gmail-message.js"
@@ -23,6 +24,7 @@ const receivedPayload = (message: GmailMessage): Record<string, unknown> => ({
   subject: headerOf(message, "Subject"),
   snippet: decodeEntities(message.snippet),
   labels: message.labelIds,
+  attachments: filesOf(message).map(attachmentView),
   receivedAt: receivedAt(message)
 })
 

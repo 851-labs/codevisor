@@ -44,8 +44,14 @@ const recipients = {
 const confirm = {
   type: "boolean",
   description:
-    "Set true only after showing the user the exact recipients, subject and body and getting their explicit approval to send."
+    "Set true only after showing the user the exact recipients, subject, body and attachments and getting their explicit approval to send."
 }
+
+const attachments = stringList(
+  "Absolute paths of files on this machine to attach. Gmail allows 25 MB per email."
+)
+
+const removeAttachments = (description: string) => ({ removeAttachments: stringList(description) })
 
 const targets = {
   messageIds: stringList("Gmail message ids."),
@@ -100,7 +106,7 @@ export const gmailTools: ReadonlyArray<Tool> = [
   {
     name: "read_message",
     description:
-      "Read one message: headers, labels, plain-text body and attachment names. The body includes quoted history.",
+      "Read one message: headers, labels, plain-text body and attachments. The body includes quoted history.",
     inputSchema: {
       type: "object",
       properties: { messageId: text("Gmail message id.") },
@@ -120,6 +126,22 @@ export const gmailTools: ReadonlyArray<Tool> = [
     annotations: readOnly
   },
   {
+    name: "save_attachments",
+    description:
+      "Save a message's attachments as files on this machine. Returns each file's path, name, type and size.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        messageId: text("Gmail message id."),
+        attachmentIds: stringList(
+          "Attachment ids or file names from the message. Leave out to save every attachment except inline images."
+        )
+      },
+      required: ["messageId"]
+    },
+    annotations: readOnly
+  },
+  {
     name: "list_labels",
     description: "List the mailbox's labels with their ids and names.",
     inputSchema: { type: "object", properties: {} },
@@ -135,14 +157,19 @@ export const gmailTools: ReadonlyArray<Tool> = [
   {
     name: "create_draft",
     description:
-      "Create a draft without sending it. Pass inReplyToMessageId to draft a reply in that message's thread; recipients and subject then default to the reply's.",
+      "Create a draft without sending it. Pass inReplyToMessageId to draft a reply in that message's thread (recipients and subject default to the reply's), or forwardMessageId to draft a forward with its attachments.",
     inputSchema: {
       type: "object",
       properties: {
         ...recipients,
-        body: text("Plain-text body."),
+        body: text("Plain-text body. For a forward, the note above the forwarded message."),
         inReplyToMessageId: text("Gmail id of the message being answered."),
-        replyAll: { type: "boolean", description: "With inReplyToMessageId, copy everyone." }
+        replyAll: { type: "boolean", description: "With inReplyToMessageId, copy everyone." },
+        forwardMessageId: text("Gmail id of the message being forwarded."),
+        attachments,
+        ...removeAttachments(
+          "With forwardMessageId, ids or file names of the original's attachments to leave out."
+        )
       },
       required: ["body"]
     },
@@ -150,10 +177,17 @@ export const gmailTools: ReadonlyArray<Tool> = [
   },
   {
     name: "update_draft",
-    description: "Change a draft. Fields you leave out keep their current values.",
+    description:
+      "Change a draft. Fields you leave out keep their current values, attachments included.",
     inputSchema: {
       type: "object",
-      properties: { draftId: text("Draft id."), ...recipients, body: text("Plain-text body.") },
+      properties: {
+        draftId: text("Draft id."),
+        ...recipients,
+        body: text("Plain-text body."),
+        attachments: stringList("Absolute paths of files on this machine to add to the draft."),
+        ...removeAttachments("Ids or file names of the draft's attachments to take off.")
+      },
       required: ["draftId"]
     },
     annotations: { ...writes, idempotentHint: true }
@@ -166,10 +200,11 @@ export const gmailTools: ReadonlyArray<Tool> = [
       type: "object",
       properties: {
         draftId: text(
-          "Send this draft instead of composing a new message. The draft keeps its own sender; change it with update_draft."
+          "Send this draft instead of composing a new message. The draft keeps its own sender and attachments; change them with update_draft."
         ),
         ...recipients,
         body: text("Plain-text body."),
+        attachments,
         confirm
       },
       required: ["confirm"]
@@ -188,9 +223,31 @@ export const gmailTools: ReadonlyArray<Tool> = [
         replyAll: { type: "boolean", description: "Copy everyone on the message." },
         from,
         cc: recipients.cc,
+        attachments: stringList(
+          "Absolute paths of files on this machine to attach. The original's attachments aren't included; use forward to pass them on."
+        ),
         confirm
       },
       required: ["messageId", "body", "confirm"]
+    },
+    annotations: sends
+  },
+  {
+    name: "forward",
+    description:
+      "Forward a message with its attachments. Requires the user's explicit approval: confirm must be true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        messageId: text("Gmail id of the message to forward."),
+        ...recipients,
+        subject: text("Subject line. Defaults to Fwd: and the original subject."),
+        body: text("Plain-text note above the forwarded message."),
+        attachments,
+        ...removeAttachments("Ids or file names of the original's attachments to leave out."),
+        confirm
+      },
+      required: ["messageId", "to", "confirm"]
     },
     annotations: sends
   },

@@ -10,6 +10,7 @@ import {
 } from "./fake-imap-syntax-test-support.js"
 import { type FakeListener, listen } from "./fake-listener-test-support.js"
 import { type FakeFolder, type FakeMailbox, type FakeMessage } from "./fake-mailbox-test-support.js"
+import { bodyStructure, parseMime, section } from "./fake-mime-test-support.js"
 
 export interface FakeImapOptions {
   mailbox: FakeMailbox
@@ -260,15 +261,17 @@ class FakeImapConnection {
   }
 
   private attribute(message: FakeMessage, item: string): string {
-    const body = /^BODY(?:\.PEEK)?\[\](?:<(\d+)\.(\d+)>)?$/.exec(item)
+    const body = /^BODY(?:\.PEEK)?\[([^\]]*)\](?:<(\d+)\.(\d+)>)?$/.exec(item)
     if (body !== null) {
-      const bytes = Buffer.from(message.raw, "utf8")
-      const start = Number(body[1] ?? 0)
-      const slice = body[2] === undefined ? bytes : bytes.subarray(start, start + Number(body[2]))
-      const origin = body[1] === undefined ? "" : `<${start}>`
-      return `BODY[]${origin} {${slice.length}}\r\n${slice.toString("utf8")}`
+      const name = body[1] ?? ""
+      const bytes = Buffer.from(section(parseMime(message.raw), name) ?? message.raw, "utf8")
+      const start = Number(body[2] ?? 0)
+      const slice = body[3] === undefined ? bytes : bytes.subarray(start, start + Number(body[3]))
+      const origin = body[2] === undefined ? "" : `<${start}>`
+      return `BODY[${name}]${origin} {${slice.length}}\r\n${slice.toString("utf8")}`
     }
     const values: Record<string, () => string> = {
+      BODYSTRUCTURE: () => `BODYSTRUCTURE ${bodyStructure(parseMime(message.raw))}`,
       UID: () => `UID ${message.uid}`,
       FLAGS: () => `FLAGS (${[...message.flags].join(" ")})`,
       "X-GM-LABELS": () => `X-GM-LABELS (${[...message.labels].map(quote).join(" ")})`,

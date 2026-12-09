@@ -6,8 +6,8 @@ import {
 } from "./gmail-addresses.js"
 import type { GmailMessage } from "./gmail-api.js"
 import { plainTextBody } from "./gmail-body.js"
-import type { MessageFields } from "./gmail-compose.js"
-import { headerOf, senderOf } from "./gmail-message.js"
+import type { MessageFields, OutgoingFile } from "./gmail-compose.js"
+import { headerOf, receivedAt, senderOf } from "./gmail-message.js"
 
 export interface Recipients {
   to?: string | undefined
@@ -31,8 +31,14 @@ export interface DraftChanges extends Recipients {
   from?: string | undefined
 }
 
-export const newMessageFields = (input: NewMessage, from = ""): MessageFields => ({
-  from,
+export type Attached = ReadonlyArray<OutgoingFile>
+
+export const newMessageFields = (
+  input: NewMessage,
+  from: string | undefined,
+  attachments: Attached
+): MessageFields => ({
+  from: from ?? "",
   to: input.to ?? "",
   cc: input.cc ?? "",
   bcc: input.bcc ?? "",
@@ -40,16 +46,17 @@ export const newMessageFields = (input: NewMessage, from = ""): MessageFields =>
   body: input.body,
   inReplyTo: "",
   references: "",
-  threadId: undefined
+  threadId: undefined,
+  attachments
 })
 
 export const replyFields = (
   original: GmailMessage,
   input: NewMessage,
-  options: ReplyOptions
+  options: ReplyOptions,
+  attachments: Attached
 ): MessageFields => {
   const recipients = replyRecipients(original, options)
-  const messageId = headerOf(original, "Message-ID")
   return {
     from: options.from,
     to: input.to ?? addressList(recipients.to),
@@ -57,13 +64,36 @@ export const replyFields = (
     bcc: input.bcc ?? "",
     subject: input.subject ?? replySubject(headerOf(original, "Subject")),
     body: input.body,
-    inReplyTo: messageId,
-    references: [headerOf(original, "References"), messageId].filter(present).join(" "),
-    threadId: original.threadId
+    inReplyTo: headerOf(original, "Message-ID"),
+    references: referencesTo(original),
+    threadId: original.threadId,
+    attachments
   }
 }
 
-export const updatedDraftFields = (existing: GmailMessage, input: DraftChanges): MessageFields => ({
+export const forwardFields = (
+  original: GmailMessage,
+  input: NewMessage,
+  from: string,
+  attachments: Attached
+): MessageFields => ({
+  from,
+  to: input.to ?? "",
+  cc: input.cc ?? "",
+  bcc: input.bcc ?? "",
+  subject: input.subject ?? forwardSubject(headerOf(original, "Subject")),
+  body: [input.body, forwardedMessage(original)].filter(present).join("\n\n"),
+  inReplyTo: headerOf(original, "Message-ID"),
+  references: referencesTo(original),
+  threadId: original.threadId,
+  attachments
+})
+
+export const updatedDraftFields = (
+  existing: GmailMessage,
+  input: DraftChanges,
+  attachments: Attached
+): MessageFields => ({
   from: input.from ?? headerOf(existing, "From"),
   to: input.to ?? headerOf(existing, "To"),
   cc: input.cc ?? headerOf(existing, "Cc"),
@@ -72,7 +102,8 @@ export const updatedDraftFields = (existing: GmailMessage, input: DraftChanges):
   body: input.body ?? plainTextBody(existing.payload),
   inReplyTo: headerOf(existing, "In-Reply-To"),
   references: headerOf(existing, "References"),
-  threadId: existing.threadId
+  threadId: existing.threadId,
+  attachments
 })
 
 interface ReplyRecipients {
@@ -120,6 +151,31 @@ const replySubject = (subject: string): string => {
   return `Re: ${subject}`
 }
 
+const forwardSubject = (subject: string): string => {
+  if (forwardPrefix.test(subject)) return subject
+
+  return `Fwd: ${subject}`
+}
+
+const forwardedMessage = (original: GmailMessage): string =>
+  [
+    "---------- Forwarded message ---------",
+    `From: ${headerOf(original, "From")}`,
+    `Date: ${headerOf(original, "Date") || receivedAt(original)}`,
+    `Subject: ${headerOf(original, "Subject")}`,
+    `To: ${headerOf(original, "To")}`,
+    ...presentLine("Cc", headerOf(original, "Cc")),
+    "",
+    plainTextBody(original.payload)
+  ].join("\n")
+
+const presentLine = (name: string, value: string): Array<string> =>
+  value === "" ? [] : [`${name}: ${value}`]
+
+const referencesTo = (original: GmailMessage): string =>
+  [headerOf(original, "References"), headerOf(original, "Message-ID")].filter(present).join(" ")
+
 const present = (value: string): boolean => value !== ""
 
 const replyPrefix = /^re:/i
+const forwardPrefix = /^fwd?:/i

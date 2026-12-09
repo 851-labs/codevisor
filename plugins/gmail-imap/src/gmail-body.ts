@@ -1,11 +1,5 @@
 import type { GmailPart } from "./gmail-api.js"
 
-export interface Attachment {
-  filename: string
-  mimeType: string
-  size: number
-}
-
 export const maxBodyChars = 20_000
 
 export const plainTextBody = (payload: GmailPart): string => {
@@ -17,15 +11,6 @@ export const plainTextBody = (payload: GmailPart): string => {
 
   return ""
 }
-
-export const attachmentsOf = (payload: GmailPart): Array<Attachment> =>
-  allParts(payload)
-    .filter((part) => (part.filename ?? "") !== "")
-    .map((part) => ({
-      filename: String(part.filename),
-      mimeType: part.mimeType ?? "application/octet-stream",
-      size: part.body?.size ?? 0
-    }))
 
 export const withoutQuotedHistory = (body: string): string => {
   const lines = body.split("\n")

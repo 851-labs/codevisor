@@ -3,6 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server"
 import { z } from "zod"
 
 import { GmailApiError } from "./gmail-api.js"
+import { saveAttachments } from "./gmail-attachment-tools.js"
 import { createLabel, deleteLabel, listLabels, updateLabel } from "./gmail-label-tools.js"
 import { GmailToolError } from "./gmail-labels.js"
 import {
@@ -16,6 +17,7 @@ import type { ToolContext, ToolRunner } from "./gmail-tool-runner.js"
 import {
   archive,
   createDraft,
+  forward,
   markRead,
   markUnread,
   modifyLabels,
@@ -44,12 +46,14 @@ const toolRunners: Readonly<Record<string, ToolRunner>> = {
   search_threads: searchThreads,
   read_message: readMessage,
   read_thread: readThread,
+  save_attachments: saveAttachments,
   list_labels: listLabels,
   list_send_as: listSendAs,
   create_draft: createDraft,
   update_draft: updateDraft,
   send,
   reply,
+  forward,
   archive,
   modify_labels: modifyLabels,
   create_label: createLabel,
