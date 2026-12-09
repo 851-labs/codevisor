@@ -6,6 +6,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./node-socket": {
+      "types": "./dist/node-socket.d.ts",
+      "import": "./dist/node-socket.js"
     }
   },
   "scripts": {
@@ -17,10 +21,12 @@
   "dependencies": {
     "@codevisor/api": "workspace:*",
     "@codevisor/cloud-crypto": "workspace:*",
-    "@codevisor/net": "workspace:*"
+    "@codevisor/net": "workspace:*",
+    "ws": "8.18.3"
   },
   "devDependencies": {
     "@codevisor/vitest-config": "workspace:*",
+    "@types/ws": "8.18.1",
     "vitest": "4.1.6"
   }
 }

@@ -10,7 +10,8 @@
     "./code-execution": {
       "types": "./dist/code-execution.d.ts",
       "import": "./dist/code-execution.js"
-    }
+    },
+    "./automation-skills/*": "./resources/automation-skills/*"
   },
   "scripts": {
     "build": "tsc -b tsconfig.json",

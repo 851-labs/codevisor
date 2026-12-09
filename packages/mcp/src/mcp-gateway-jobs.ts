@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import type { ExecutionJob, ExecutionJobState } from "@codevisor/api"
@@ -80,7 +81,9 @@ export const makeExecutionJobs = (options: {
 
   const prune = (): void => {
     for (const [jobId, job] of registry) {
-      if (expiredRecord(job, timers.now())) registry.delete(jobId)
+      if (!expiredRecord(job, timers.now())) continue
+      registry.delete(jobId)
+      if (job.output !== undefined) void rm(job.outputPath, { force: true }).catch(() => undefined)
     }
   }
 

@@ -95,13 +95,19 @@ export async function runDevelopmentWorker(
       run
     })
   }
-  const { cloudExtraVariables, cloudPersistPath, cloudPort, cloudServerPort, cloudUrl } =
-    await resolveCloudDevInstance({
-      environment: process.env,
-      instanceHash,
-      layout,
-      repoRoot
-    })
+  const {
+    cloudExtraVariables,
+    cloudPersistPath,
+    cloudPort,
+    cloudServerPort,
+    hostedMcpPort,
+    cloudUrl
+  } = await resolveCloudDevInstance({
+    environment: process.env,
+    instanceHash,
+    layout,
+    repoRoot
+  })
   await migrateLegacyDevelopmentState(instance, repoRoot)
 
   await ensureDevelopmentDirectories(layout)
@@ -175,6 +181,7 @@ export async function runDevelopmentWorker(
       cloudPersistPath,
       cloudPort,
       cloudServerPort,
+      hostedMcpPort,
       cloudUrl
     },
     net,

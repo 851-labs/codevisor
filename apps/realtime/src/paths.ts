@@ -4,7 +4,10 @@ export const REALTIME_PATHS: ReadonlyArray<string> = [
   "/hooks/*",
   "/push/*",
   "/api/relay/authorize",
-  "/internal/*"
+  "/internal/*",
+  "/mcp",
+  "/.well-known/oauth-protected-resource",
+  "/.well-known/oauth-protected-resource/mcp"
 ]
 
 export const isRealtimePath = (pathname: string): boolean =>

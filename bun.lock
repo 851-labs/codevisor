@@ -65,6 +65,27 @@
         "vitest": "4.1.6",
       },
     },
+    "apps/mcp": {
+      "name": "@codevisor/hosted-mcp",
+      "dependencies": {
+        "@codevisor/api": "workspace:*",
+        "@codevisor/automation": "workspace:*",
+        "@codevisor/cloud-client": "workspace:*",
+        "@codevisor/cloud-realtime": "workspace:*",
+        "@codevisor/mcp": "workspace:*",
+        "@jitl/quickjs-ng-wasmfile-release-sync": "0.32.0",
+        "@modelcontextprotocol/node": "2.1.2",
+        "@modelcontextprotocol/server": "2.4.0",
+        "jose": "6.2.3",
+        "quickjs-emscripten": "0.32.0",
+      },
+      "devDependencies": {
+        "@codevisor/vitest-config": "workspace:*",
+        "@modelcontextprotocol/client": "2.4.0",
+        "vitest": "4.1.6",
+        "zod": "4.4.3",
+      },
+    },
     "apps/realtime": {
       "name": "@codevisor/realtime",
       "dependencies": {
@@ -360,9 +381,11 @@
         "@codevisor/api": "workspace:*",
         "@codevisor/cloud-crypto": "workspace:*",
         "@codevisor/net": "workspace:*",
+        "ws": "8.18.3",
       },
       "devDependencies": {
         "@codevisor/vitest-config": "workspace:*",
+        "@types/ws": "8.18.1",
         "vitest": "4.1.6",
       },
     },
@@ -958,6 +981,8 @@
     "@codevisor/git-hosts": ["@codevisor/git-hosts@workspace:packages/git-hosts"],
 
     "@codevisor/harness-manager": ["@codevisor/harness-manager@workspace:packages/harness-manager"],
+
+    "@codevisor/hosted-mcp": ["@codevisor/hosted-mcp@workspace:apps/mcp"],
 
     "@codevisor/mascot-playground": ["@codevisor/mascot-playground@workspace:apps/mascot-playground"],
 

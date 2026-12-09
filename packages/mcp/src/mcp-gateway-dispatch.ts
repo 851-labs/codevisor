@@ -39,7 +39,7 @@ import {
   type SandboxArtifactPersistence,
   sandboxSuccessfulToolResult
 } from "./mcp-sandbox-results.js"
-import { errorMessage, run, type UpstreamConnection } from "./mcp-support.js"
+import { run, type UpstreamConnection } from "./mcp-support.js"
 
 export interface GatewayInvokeOptions {
   readonly artifacts?: SandboxArtifactCollector
@@ -50,15 +50,6 @@ export interface GatewayInvokeOptions {
   readonly onBrowserPage?: (url: string) => void
   readonly onComputerApp?: (app: ComputerUseApp) => void
   readonly onAppView?: (app: CodevisorExecutionApp) => void
-}
-
-export const gatewayToolError = (cause: unknown): CodeExecutionToolError => {
-  if (cause instanceof CodeExecutionToolError) return cause
-  const { code, details }: Record<string, unknown> = isRecord(cause) ? cause : {}
-  return new CodeExecutionToolError(errorMessage(cause), {
-    ...(typeof code === "string" ? { code } : {}),
-    ...(isRecord(details) ? { details } : {})
-  })
 }
 
 type GatewayCatalog = ReturnType<typeof makeGatewayCatalog>
