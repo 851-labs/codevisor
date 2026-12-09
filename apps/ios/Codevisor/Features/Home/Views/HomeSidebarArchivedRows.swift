@@ -97,6 +97,8 @@ struct CloudArchivedSandboxRow: View {
       Spacer(minLength: 0)
     }
     .padding(.vertical, 6)
+    .opacity(0.6)
     .accessibilityElement(children: .combine)
+    .accessibilityValue("Archived")
   }
 }

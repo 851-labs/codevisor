@@ -26,7 +26,7 @@ public final class AppEnvironment {
   public let botSections: CustomSectionStore
   public let workspaceSections: CustomSectionStore
   public let sandboxSettings = SandboxSettingsModel()
-  public let cloudArchives = CloudArchivedSandboxes(deviceName: ProcessInfo.processInfo.hostName)
+  public let cloudArchives = CloudArchivedSandboxes()
   public let networkPath = NetworkPathMonitor()
   @ObservationIgnored public let pendingSends = PendingSendHolder()
 

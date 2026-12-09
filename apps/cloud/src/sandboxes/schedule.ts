@@ -44,17 +44,15 @@ const tendUser = async (env: CloudEnv, userId: string): Promise<void> => {
   const now = services.runtime.clock.now()
   for (const sandbox of await deps.records.list()) {
     if (!stalled(sandbox, now)) continue
+    if (sandbox.state === "destroying") {
+      await manager.resumeDestroy(sandbox.id).catch((cause: unknown) => {
+        console.error(`finishing an interrupted destroy failed: ${messageOf(cause)}`)
+      })
+      continue
+    }
     const reason =
       "Setting up was interrupted when Codevisor Cloud restarted; destroy it and create it again"
-    if (sandbox.state === "destroying") {
-      await deps.records.put({
-        ...sandbox,
-        state: "ready",
-        error: "Destroying was interrupted; try again"
-      })
-    } else {
-      await deps.records.put({ ...sandbox, state: "failed", error: reason })
-    }
+    await deps.records.put({ ...sandbox, state: "failed", error: reason })
   }
   await manager.tend().catch((cause: unknown) => {
     console.error(`tending sandboxes failed: ${messageOf(cause)}`)
@@ -63,6 +61,9 @@ const tendUser = async (env: CloudEnv, userId: string): Promise<void> => {
 
 const stalled = (sandbox: Sandbox, now: number): boolean => {
   if (!IN_PROGRESS.has(sandbox.state) && sandbox.state !== "destroying") return false
+  if (sandbox.state === "destroying" && sandbox.destroyingSince !== undefined) {
+    return now - Date.parse(sandbox.destroyingSince) > STALLED_AFTER_MS
+  }
   const moments = [
     sandbox.createdAt,
     ...(sandbox.steps ?? []).flatMap((step) => [step.startedAt, step.endedAt ?? step.startedAt])

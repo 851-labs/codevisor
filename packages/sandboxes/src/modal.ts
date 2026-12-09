@@ -73,6 +73,7 @@ export interface ModalClient {
   readonly terminate: (sandboxId: string) => Promise<void>
   readonly list: (tags: Record<string, string>) => Promise<ReadonlyArray<ModalSandboxRef>>
   readonly snapshot: (sandboxId: string) => Promise<string>
+  readonly deleteImage: (imageId: string) => Promise<void>
 }
 
 const defaultExecTimeoutMs = 10 * 60 * 1000
@@ -146,6 +147,7 @@ const modalPausing = (client: ModalClient, now: () => number): SandboxPausing =>
       ...createRequest(spec, options),
       snapshot: paused.snapshot
     })
+    await client.deleteImage(paused.snapshot).catch(() => undefined)
     return { providerMachineId: sandboxId, expiresAt: isoAfter(now(), maxLifetimeMs) }
   }
 })

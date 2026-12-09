@@ -146,6 +146,48 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
     })
   })
 
+  it("finishes a destroy that a restart interrupted while the provider still had the sandbox", async () => {
+    const world = await fakeSandboxWorld()
+    const sandbox = await readySandbox(world)
+    await world.deps.records.put({
+      ...sandbox,
+      state: "destroying",
+      destroyingSince: "2026-01-01T00:00:00.000Z"
+    })
+
+    await world.manager.resumeDestroy(sandbox.id)
+    await world.settled()
+
+    const archived = await world.deps.records.existing(sandbox.id)
+    expect(archived).toMatchObject({ state: "archived", hasSavedChats: true })
+    expect(archived.destroyingSince).toBeUndefined()
+    expect(world.provider.machines.size).toBe(0)
+    expect(await world.deps.services.store.archive(world.deps.userId, sandbox.id)).toBeDefined()
+  })
+
+  it("settles a destroy that a restart interrupted after the provider destroyed it, keeping the stored package", async () => {
+    const world = await fakeSandboxWorld()
+    const sandbox = await readySandbox(world)
+    await world.manager.destroy(sandbox.id)
+    await world.settled()
+    await world.deps.records.put({
+      ...sandbox,
+      state: "destroying",
+      destroyingSince: "2026-01-01T00:00:00.000Z"
+    })
+
+    await world.manager.resumeDestroy(sandbox.id)
+    await world.settled()
+
+    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({
+      state: "archived",
+      hasSavedChats: true
+    })
+    expect(await world.deps.services.store.archive(world.deps.userId, sandbox.id)).toMatchObject({
+      sealed: "sealed-for-your-machines"
+    })
+  })
+
   it("keeps no package for a sandbox that had nothing to save, since no machine will ever claim it", async () => {
     const world = await fakeSandboxWorld()
     world.saved = { chats: 0, work: false }

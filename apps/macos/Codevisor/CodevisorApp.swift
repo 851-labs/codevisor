@@ -42,7 +42,7 @@ struct RootView: View {
       .environment(panelLayout)
       .modifier(
         ClientControlModifier(
-          name: Host.current().localizedName ?? "Codevisor Mac", platform: "macos",
+          name: ThisDevice.name, platform: "macos",
           context: clientControlContext, navigate: navigateClient, control: controlClient
         )
       )

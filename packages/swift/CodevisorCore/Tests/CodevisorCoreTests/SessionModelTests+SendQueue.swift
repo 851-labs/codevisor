@@ -67,6 +67,51 @@ extension SessionModelTests {
     fixture.model.shutdown()
   }
 
+  @Test("A send waiting on the sandbox its chat is starting is never Not Delivered, however long the start takes")
+  func sendWaitsOutItsSandboxStart() async {
+    let fixture = await BotSendFixture.make(using: loadedBotModel)
+    fixture.readiness.holdsConnect = true
+    let message = UserMessage(text: "run uname")
+
+    fixture.queue.enqueue(message, attachmentIDs: [], route: .bot(afterSequence: 1))
+    await fixture.readiness.connects.wait()
+    fixture.readiness.state = .startingMachine
+    await fixture.clock.waitForSleep(UnreachableSend.limit)
+    let reads = fixture.readiness.reads.value
+    fixture.clock.advance(by: UnreachableSend.limit * 3)
+    await fixture.readiness.reads.wait(for: reads + 1)
+    #expect(fixture.shownDeliveries == [nil])
+
+    fixture.readiness.state = .ready
+    fixture.readiness.holdsConnect = false
+    await fixture.client.promptRequests.wait()
+    #expect(fixture.client.promptedMessageIds == [message.id.uuidString.lowercased()])
+    fixture.model.shutdown()
+  }
+
+  @Test("Once its sandbox is up, a send that still can't reach it is Not Delivered after another 30 seconds")
+  func sendGivesUpThirtySecondsAfterItsSandboxIsUp() async {
+    let fixture = await BotSendFixture.make(using: loadedBotModel)
+    fixture.readiness.holdsConnect = true
+    let message = UserMessage(text: "run uname")
+
+    fixture.queue.enqueue(message, attachmentIDs: [], route: .bot(afterSequence: 1))
+    await fixture.readiness.connects.wait()
+    fixture.readiness.state = .startingMachine
+    await fixture.clock.waitForSleep(UnreachableSend.limit)
+    let reads = fixture.readiness.reads.value
+    fixture.clock.advance(by: UnreachableSend.limit)
+    await fixture.readiness.reads.wait(for: reads + 2)
+    fixture.readiness.state = .waiting
+    await fixture.clock.waitForSleep(UnreachableSend.limit, count: 2)
+    fixture.clock.advance(by: UnreachableSend.limit - .seconds(1))
+    #expect(fixture.shownDeliveries == [nil])
+
+    fixture.clock.advance(by: .seconds(1))
+    await settleUntil { fixture.shownDeliveries == [.failed(reason: UnreachableSend.reason)] }
+    fixture.model.shutdown()
+  }
+
   @Test("A bot send that can't start shows the reason, and Try Again sends it once the bot can")
   func botSendRetriesAfterAConnectionFailure() async {
     let fixture = await BotSendFixture.make(using: loadedBotModel)
@@ -130,7 +175,9 @@ extension SessionModelTests {
 @Observable
 private final class BotReadinessState {
   var state = SendQueue.Readiness.ready
+  var holdsConnect = false
   @ObservationIgnored let reads = TestSignal()
+  @ObservationIgnored let connects = TestSignal()
 }
 
 @MainActor
@@ -159,7 +206,11 @@ private final class BotSendFixture {
       readiness.reads.signal()
       return readiness.state
     },
-    connect: { [unowned self] _ in connection },
+    connect: { [unowned self] _ in
+      readiness.connects.signal()
+      _ = await ObservedState.first { readiness.holdsConnect ? nil : true }
+      return connection
+    },
     deliver: { message, _, model in await model.sendBotMessage(message, afterSequence: 1) },
     onUploaded: { [unowned self] uploaded, sentFileID in uploads.append((uploaded, sentFileID)) },
     onChange: {}

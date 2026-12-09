@@ -191,7 +191,11 @@ const fakeModal = (running: Record<string, boolean>) => {
         { sandboxId: "sb-2", tags: {} }
       ])
     },
-    snapshot: (sandboxId) => Promise.resolve(`im-${sandboxId}`)
+    snapshot: (sandboxId) => Promise.resolve(`im-${sandboxId}`),
+    deleteImage: (imageId) => {
+      calls.push({ deleteImage: imageId })
+      return Promise.resolve()
+    }
   }
   return { client, calls }
 }
@@ -222,7 +226,7 @@ describe("Modal provider", () => {
     )
   })
 
-  it("pauses by snapshotting then terminating, and wakes a new sandbox from the snapshot", async () => {
+  it("pauses by snapshotting then terminating, and wakes a new sandbox from the snapshot, then deletes the snapshot", async () => {
     const { client, calls } = fakeModal({})
     const pausing = makeModalProvider(client, () => start).pausing
     const options = readProfileOptions(MODAL_DEFINITION, { cpu: 4 })
@@ -234,7 +238,8 @@ describe("Modal provider", () => {
     expect(woken).toEqual({ providerMachineId: "sb-1", expiresAt: "2026-10-24T00:00:00.000Z" })
     expect(calls).toEqual([
       { terminate: "sb-1" },
-      expect.objectContaining({ snapshot: "im-sb-1", cpu: 4, timeoutMs: 86_400_000 })
+      expect.objectContaining({ snapshot: "im-sb-1", cpu: 4, timeoutMs: 86_400_000 }),
+      { deleteImage: "im-sb-1" }
     ])
   })
 

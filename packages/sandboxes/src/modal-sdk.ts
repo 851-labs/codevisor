@@ -58,7 +58,8 @@ export const modalSdkClient = (credentials: ModalCredentials): ModalClient => {
     snapshot: async (sandboxId) => {
       const sandbox = await modal.sandboxes.fromId(sandboxId)
       return (await sandbox.snapshotFilesystem({ timeoutMs: snapshotTimeoutMs })).imageId
-    }
+    },
+    deleteImage: (imageId) => modal.images.delete(imageId)
   }
 }
 

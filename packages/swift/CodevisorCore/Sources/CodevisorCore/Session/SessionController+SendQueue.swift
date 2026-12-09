@@ -110,6 +110,7 @@ extension SessionController {
   }
 
   var sendReadiness: SendQueue.Readiness {
+    if isStartingSandbox { return .startingMachine }
     if transcriptSandboxPower != nil { return .waiting }
     if !sandboxRunsInCloud, let machines, let attention = machines.attention(for: project.serverId) {
       return .failed(attention.title(machineName: machines.displayName(for: project.serverId)) + ".")

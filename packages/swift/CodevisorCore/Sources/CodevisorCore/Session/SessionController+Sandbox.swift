@@ -1,3 +1,4 @@
+import ACPKit
 import Foundation
 
 struct SandboxSetupError: LocalizedError {
@@ -14,6 +15,7 @@ private struct SandboxOrigin {
 extension SessionController {
   private static let agentStallLimit = Duration.seconds(180)
   private static let agentWaitLimit = Duration.seconds(30 * 60)
+  private static let signInSettleLimit = Duration.seconds(30)
 
   func createRequestedSandbox(showsSetupPhases: Bool) async -> String? {
     guard let sandboxTarget else { return nil }
@@ -31,7 +33,11 @@ extension SessionController {
     let tracker = SandboxSetupTracker(
       controller: self, steps: sandboxSteps(for: target), showsPhases: showsSetupPhases)
     status = .connecting(tracker.steps.status(.create))
-    defer { prewarm.finish() }
+    isStartingSandbox = true
+    defer {
+      isStartingSandbox = false
+      prewarm.finish()
+    }
     let client = prewarm.client
     do {
       try await prewarm.created()
@@ -139,15 +145,18 @@ extension SessionController {
   }
 
   private func restoreAgent(
-    _ agent: ComposerSelectionIntent?,
+    _ chosen: ComposerSelectionIntent?,
     target: SandboxTarget,
     tracker: SandboxSetupTracker
   ) async throws {
-    guard let agent else { return }
+    let agent: ComposerSelectionIntent
+    if let chosen { agent = chosen } else { agent = try await firstReadyAgent(target: target) }
     adoptHarnessCapability(try await readyAgent(agent.harnessId, target: target, tracker: tracker))
     clearAutomaticSelection()
     selectedHarnessId = agent.harnessId
-    pendingConfiguration.replaceValues(carriedConfigValues(agent), for: agent.harnessId)
+    let values = carriedConfigValues(agent)
+    pendingConfiguration.replaceValues(values, for: agent.harnessId)
+    firstSendSelections.merge(values) { _, carried in carried }
   }
 
   private func readyAgent(
@@ -173,6 +182,29 @@ extension SessionController {
     }
   }
 
+  private func firstReadyAgent(target: SandboxTarget) async throws -> ComposerSelectionIntent {
+    let started = ContinuousClock.now
+    while true {
+      let harnesses = (try? await serverClient?.capabilities(cwd: capabilityCwd))?.harnesses.map(\.harness) ?? []
+      let settled = ContinuousClock.now - started > Self.signInSettleLimit
+      if let harnessId = Self.sandboxAgent(among: harnesses, signInsSettled: settled) {
+        return ComposerSelectionIntent(harnessId: harnessId, configValues: [:], modelValue: nil)
+      }
+      guard ContinuousClock.now - started < Self.agentStallLimit else {
+        throw SandboxSetupError(message: "No agent is ready on the \(target.machineNoun)")
+      }
+      try await Task.sleep(for: .seconds(1))
+    }
+  }
+
+  static func sandboxAgent(among harnesses: [ServerHarness], signInsSettled: Bool) -> String? {
+    let ready = harnesses.filter { $0.enabled && $0.isReady }
+    if let signedIn = ready.first(where: { $0.auth?.resolvedState == .authenticated }) { return signedIn.id }
+    let stillChecking = ready.contains { $0.auth?.resolvedState == .checking }
+    guard signInsSettled || !stillChecking else { return nil }
+    return ready.first { $0.auth?.isSatisfied ?? true }?.id
+  }
+
   private func agentProbe(_ harnessId: String) async -> SandboxAgentProbe {
     guard let serverClient,
       let response = try? await serverClient.capabilities(cwd: capabilityCwd, harnessId: harnessId),
@@ -184,11 +216,16 @@ extension SessionController {
   private func carriedConfigValues(_ agent: ComposerSelectionIntent) -> [String: String] {
     let options = configOptionsByHarness[agent.harnessId] ?? []
     var values = agent.compatibleConfigValues(in: options)
-    guard let modelValue = agent.modelValue, let model = Self.modelOption(in: options),
-      model.options.contains(where: { $0.value == modelValue })
-    else { return values }
-    values[model.id] = modelValue
+    guard let model = Self.modelOption(in: options) else { return values }
+    let remembered = rememberedConfigSelections(forHarness: agent.harnessId, model: nil)[model.id]
+    values[model.id] = Self.sandboxModel(chosen: agent.modelValue, remembered: remembered, offered: model)
     return values
+  }
+
+  static func sandboxModel(chosen: String?, remembered: String?, offered: SessionConfigOption) -> String? {
+    [chosen, remembered, offered.currentValue].lazy.compactMap { $0 }.first { value in
+      offered.options.contains { $0.value == value }
+    }
   }
 
   private func reachProject(

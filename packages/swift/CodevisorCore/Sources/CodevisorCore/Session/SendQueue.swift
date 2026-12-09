@@ -8,6 +8,7 @@ final class SendQueue {
   enum Readiness: Equatable {
     case ready
     case waiting
+    case startingMachine
     case failed(String)
   }
 
@@ -186,11 +187,19 @@ final class SendQueue {
   private func giveUp(on id: UUID, attempt: Int) {
     Task { [weak self, clock] in
       guard (try? await clock.sleep(for: UnreachableSend.limit)) != nil else { return }
-      guard let self, self.readiness() == .waiting, self.isPreparing(id),
-        let index = self.index(of: id), self.entries[index].attempt == attempt
+      guard let self, self.isPreparing(id), let index = self.index(of: id), self.entries[index].attempt == attempt
       else { return }
-      self.fail(id, UnreachableSend.reason)
+      switch self.readiness() {
+      case .waiting: self.fail(id, UnreachableSend.reason)
+      case .startingMachine: await self.giveUpAfterMachineStarts(on: id, attempt: attempt)
+      case .ready, .failed: return
+      }
     }
+  }
+
+  private func giveUpAfterMachineStarts(on id: UUID, attempt: Int) async {
+    _ = await ObservedState.first { readiness() == .startingMachine ? nil : true }
+    giveUp(on: id, attempt: attempt)
   }
 
   private func isPreparing(_ id: UUID) -> Bool {
@@ -269,7 +278,10 @@ final class SendQueue {
   }
 
   private static func settled(_ readiness: Readiness) -> Readiness? {
-    readiness == .waiting ? nil : readiness
+    switch readiness {
+    case .waiting, .startingMachine: nil
+    case .ready, .failed: readiness
+    }
   }
 
   private static func uploadOutcome(of sent: [ComposerAttachment], expected ids: [UUID]) -> UploadOutcome? {

@@ -10,7 +10,7 @@ import { connectProfile, isoNow, type ManagerDeps } from "./manager-deps.js"
 import { provision } from "./pipeline.js"
 import { startSandbox, stopSandbox } from "./power.js"
 import { isStanding } from "./records.js"
-import { destroySandbox, recipientsFor } from "./teardown.js"
+import { destroySandbox, recipientsFor, resumeDestroy } from "./teardown.js"
 import { tendSandbox } from "./tend.js"
 
 export const CLOUD_CREATOR = "codevisor-cloud"
@@ -20,6 +20,7 @@ export interface SandboxManager {
   readonly start: (id: string) => Promise<Sandbox>
   readonly stop: (id: string) => Promise<Sandbox>
   readonly destroy: (id: string) => Promise<Sandbox>
+  readonly resumeDestroy: (id: string) => Promise<void>
   readonly retry: (id: string) => Promise<Sandbox>
   readonly wait: (id: string, timeoutMs: number) => Promise<WaitForSandboxResponse>
   readonly chooseHarness: (id: string, harnessId: string) => Promise<Sandbox>
@@ -127,6 +128,11 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       }
       exclusively(id, () => destroySandbox(deps, sandbox))
       return { ...sandbox, state: "destroying" }
+    },
+    resumeDestroy: async (id) => {
+      const sandbox = await deps.records.existing(id)
+      if (sandbox?.state !== "destroying") return
+      exclusively(id, () => resumeDestroy(deps, sandbox))
     },
     retry: async (id) => {
       const failed = await standing(id)

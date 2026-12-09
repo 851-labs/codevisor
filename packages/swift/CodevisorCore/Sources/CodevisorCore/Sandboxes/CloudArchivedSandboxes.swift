@@ -13,11 +13,7 @@ public final class CloudArchivedSandboxes {
   public private(set) var errorMessage: String?
 
   @ObservationIgnored private var provider: () -> (any CloudMachineProviding)? = { nil }
-  @ObservationIgnored private let deviceName: String
-
-  public init(deviceName: String) {
-    self.deviceName = deviceName
-  }
+  public init() {}
 
   public func connect(to provider: @escaping () -> (any CloudMachineProviding)?) {
     self.provider = provider
@@ -31,7 +27,7 @@ public final class CloudArchivedSandboxes {
     guard let cloud = provider(), let client = cloud.sandboxClient else { return }
     if let identity = cloud.appDeviceIdentity {
       try? await client.registerSandboxDevice(
-        CloudSandboxDevice(deviceId: identity.deviceId, publicKey: identity.publicKey, name: deviceName))
+        CloudSandboxDevice(deviceId: identity.deviceId, publicKey: identity.publicKey, name: ThisDevice.name))
     }
     guard let all = try? await client.sandboxes() else { return }
     archived = all.filter { $0.state == "archived" && $0.keptInCloud == true }

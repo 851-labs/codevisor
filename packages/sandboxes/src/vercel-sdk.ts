@@ -106,6 +106,16 @@ export const vercelAccountApi = (token: string): VercelAccount => {
       const id = fieldOf(project, "id")
       if (typeof id !== "string") throw new Error(`Vercel didn't return the ${name} project`)
       return id
+    },
+    scopedProject: async (name) => {
+      const response = await send(`/v9/projects/${encodeURIComponent(name)}`)
+      if (!response.ok) return undefined
+      const project: unknown = await response.json()
+      const projectId = fieldOf(project, "id")
+      const teamId = fieldOf(project, "accountId")
+      return typeof projectId === "string" && typeof teamId === "string"
+        ? { teamId, projectId }
+        : undefined
     }
   }
 }
