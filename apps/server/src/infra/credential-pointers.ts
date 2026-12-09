@@ -88,7 +88,10 @@ export const pointerVault = (
   vault: SharedCredentialVault,
   cloud: CloudSignIns | undefined
 ): PointerVault => ({
-  ...vault,
+  create: (bundle) => vault.create(bundle),
+  claim: (...args) => vault.claim(...args),
+  confirm: (...args) => vault.confirm(...args),
+  invalidate: (...args) => vault.invalidate(...args),
   token: async (pointer, rejected) => {
     if (!isCloudCredential(pointer)) return vault.token(pointer, rejected)
     if (cloud === undefined) throw new SharedCredentialError("reauthenticate")
