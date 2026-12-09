@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import { makeFleet, PeerAnswerError, relativeAge } from "./gateway-fleet.js"
 
 const NOW = Date.parse("2100-01-01T12:00:00.000Z")
-const origin = { machineId: "connected-app:grant-1", machineName: "Claude" }
+const origin = { machineId: "connected-agent:grant-1", machineName: "Claude" }
 
 const presence = (overrides: Partial<CloudMachinePresence> = {}): CloudMachinePresence => ({
   deviceId: "device-laptop",
