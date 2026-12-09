@@ -106,6 +106,8 @@ export const fakeSandboxWorld = async (): Promise<FakeSandboxWorld> => {
       await store.putArchive(userId, sandboxId, "sealed-for-your-machines")
       return ok(JSON.stringify(world.saved))
     }
+    if (path === "/v1/sandbox-restore")
+      return ok(JSON.stringify({ workspaceId: "ws-1", chats: true, work: true }))
     if (path !== "/v1/gateway/invoke") return ok("{}")
     const toolPath = field(body, "path")
     if (toolPath === "codevisor.projects.clone") return tool({ projectId: "remote-project" })

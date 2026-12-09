@@ -26,6 +26,7 @@ public final class AppEnvironment {
   public let botSections: CustomSectionStore
   public let workspaceSections: CustomSectionStore
   public let sandboxSettings = SandboxSettingsModel()
+  public let cloudArchives = CloudArchivedSandboxes(deviceName: ProcessInfo.processInfo.hostName)
   public let networkPath = NetworkPathMonitor()
   @ObservationIgnored public let pendingSends = PendingSendHolder()
 
@@ -130,6 +131,7 @@ public final class AppEnvironment {
 
   private func configureServices() {
     machines.cloudProvider = cloud
+    cloudArchives.connect { [weak self] in self?.cloud }
     if localServer != nil {
       cloud.localServerClient = machines.client(for: CodevisorMachine.local.id)
     }

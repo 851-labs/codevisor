@@ -2,7 +2,7 @@ import type { Sandbox } from "@codevisor/api"
 
 import { messageOf, SandboxFailure } from "./errors.js"
 import { connectFor, type ManagerDeps } from "./manager-deps.js"
-import { startSandbox } from "./power.js"
+import { startSandbox, stopSandbox } from "./power.js"
 import { field, sandboxReach } from "./sandbox-reach.js"
 
 export const SANDBOX_ARCHIVE_PATH = "/v1/sandbox-archive"
@@ -24,6 +24,10 @@ export const destroySandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promi
   }
   if (sandbox.deviceId === undefined || sandbox.state === "failed") {
     await discardUnplaced(deps, sandbox)
+    return
+  }
+  if ((await recipientsFor(deps, sandbox)).length === 0) {
+    await waitForADevice(deps, sandbox)
     return
   }
   await deps.records.put({ ...sandbox, state: "destroying" })
@@ -67,9 +71,7 @@ const saveFirst = async (deps: ManagerDeps, sandbox: Sandbox): Promise<SavedSand
   const providerMachineId = running.providerMachineId
   if (providerMachineId === undefined) throw new Error("the provider no longer has it")
   const recipients = await recipientsFor(deps, running)
-  if (recipients.length === 0) {
-    throw new Error("none of your machines can receive them; add a machine to your account first")
-  }
+  if (recipients.length === 0) throw new Error("none of your devices can receive them")
   const { provider } = await connectFor(deps, running)
   await deps.services.store.removeArchive(deps.userId, running.id)
   const answer = await sandboxReach(provider, providerMachineId).request(
@@ -120,15 +122,31 @@ const destroySaved = async (deps: ManagerDeps, saved: SavedSandbox): Promise<San
   return { ...rest, state: "archived", hasSavedChats, hasSavedWork }
 }
 
-const recipientsFor = async (
+export const recipientsFor = async (
   deps: ManagerDeps,
   sandbox: Sandbox
-): Promise<ReadonlyArray<ArchiveRecipient>> =>
-  (await deps.account.presences())
+): Promise<ReadonlyArray<ArchiveRecipient>> => {
+  const machines = (await deps.account.presences())
     .filter(
       (presence) => presence.ephemeral === undefined && presence.deviceId !== sandbox.deviceId
     )
     .map((presence) => ({ deviceId: presence.deviceId, publicKey: presence.publicKey }))
+  const known = new Set(machines.map((machine) => machine.deviceId))
+  const devices = (await deps.services.store.devices(deps.userId))
+    .filter((device) => !known.has(device.deviceId) && device.deviceId !== sandbox.deviceId)
+    .map((device) => ({ deviceId: device.deviceId, publicKey: device.publicKey }))
+  return [...machines, ...devices]
+}
+
+const waitForADevice = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  let stopped = sandbox
+  if (sandbox.power === undefined) stopped = await stopSandbox(deps, sandbox)
+  const { error: _error, ...rest } = stopped
+  await deps.records.put({ ...rest, destroyWaitsForDevice: true })
+  await deps.log(sandbox.id, [
+    `${sandbox.name} is paused and will be destroyed once one of your devices can keep its chats`
+  ])
+}
 
 const forgetArchived = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
   if ((await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined) {

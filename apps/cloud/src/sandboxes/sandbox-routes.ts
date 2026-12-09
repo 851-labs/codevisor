@@ -16,7 +16,7 @@ import { bodyLimit } from "hono/body-limit"
 import type { CloudEnv } from "../env.js"
 import { machineCallerOf } from "./caller.js"
 import { SandboxFailure } from "./errors.js"
-import { withJoinedDevices } from "./joined-devices.js"
+import { withJoinedDevices, withKeptPackages } from "./joined-devices.js"
 import { managerContext } from "./manager-context.js"
 import { CLOUD_CREATOR } from "./manager.js"
 import { sandboxServices } from "./services.js"
@@ -59,17 +59,22 @@ const ImportRequest = Schema.Struct({
 
 sandboxRoutes.get("/api/sandboxes", (c) =>
   settledSandboxRequest(c, async () => {
-    const { deps } = (await openSandboxRequest(c)).context
-    return c.json(await withJoinedDevices(deps.account, await deps.records.list()))
+    const { caller, services, context } = await openSandboxRequest(c)
+    const joined = await withJoinedDevices(context.deps.account, await context.deps.records.list())
+    return c.json(await withKeptPackages(() => services.store.archivedIds(caller.userId), joined))
   })
 )
 
 sandboxRoutes.get("/api/sandboxes/:id", (c) =>
   settledSandboxRequest(c, async () => {
-    const { deps } = (await openSandboxRequest(c)).context
-    const [sandbox] = await withJoinedDevices(deps.account, [
-      await deps.records.existing(c.req.param("id"))
+    const { caller, services, context } = await openSandboxRequest(c)
+    const joined = await withJoinedDevices(context.deps.account, [
+      await context.deps.records.existing(c.req.param("id"))
     ])
+    const [sandbox] = await withKeptPackages(
+      () => services.store.archivedIds(caller.userId),
+      joined
+    )
     return c.json(sandbox)
   })
 )

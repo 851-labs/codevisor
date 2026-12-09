@@ -8,14 +8,17 @@ export interface PackageRecipient {
   readonly publicKey: string
 }
 
+export interface SealedRecipient {
+  readonly deviceId: string
+  readonly ephemeralPublicKey: string
+  readonly key: string
+  readonly sender?: string
+}
+
 export interface SealedPackage {
   readonly version: 1
   readonly sender: string
-  readonly recipients: ReadonlyArray<{
-    readonly deviceId: string
-    readonly ephemeralPublicKey: string
-    readonly key: string
-  }>
+  readonly recipients: ReadonlyArray<SealedRecipient>
   readonly nonce: string
   readonly body: string
 }
@@ -34,20 +37,7 @@ export const sealForDevices = (
   return {
     version: 1,
     sender: toBase64Url(x25519.getPublicKey(fromBase64Url(senderSecretKey))),
-    recipients: recipients.map((recipient) => {
-      const channel = openChannel(senderSecretKey, recipient.publicKey)
-      const key = channel.cipher.seal(
-        `${KEY_CHANNEL}|${recipient.deviceId}`,
-        "opener-to-responder",
-        0,
-        dataKey
-      )
-      return {
-        deviceId: recipient.deviceId,
-        ephemeralPublicKey: channel.ephemeralPublicKey,
-        key: toBase64Url(key)
-      }
-    }),
+    recipients: wrapFor(senderSecretKey, recipients, dataKey),
     nonce: toBase64Url(nonce),
     body: toBase64Url(chacha20poly1305(dataKey, nonce, BODY_AAD).encrypt(plaintext))
   }
@@ -58,21 +48,72 @@ export const openForDevice = (
   deviceId: string,
   expectedSender: string,
   sealed: SealedPackage
+): Uint8Array => openBody(sealed, dataKeyFor(recipientSecretKey, deviceId, expectedSender, sealed))
+
+export const reshareForDevices = (
+  recipientSecretKey: string,
+  deviceId: string,
+  expectedSender: string,
+  sealed: SealedPackage,
+  recipients: ReadonlyArray<PackageRecipient>
+): ReadonlyArray<SealedRecipient> => {
+  const dataKey = dataKeyFor(recipientSecretKey, deviceId, expectedSender, sealed)
+  openBody(sealed, dataKey)
+  const known = new Set(sealed.recipients.map((recipient) => recipient.deviceId))
+  const sender = toBase64Url(x25519.getPublicKey(fromBase64Url(recipientSecretKey)))
+  return wrapFor(
+    recipientSecretKey,
+    recipients.filter((recipient) => !known.has(recipient.deviceId)),
+    dataKey
+  ).map((recipient) => ({ ...recipient, sender }))
+}
+
+const wrapFor = (
+  wrapperSecretKey: string,
+  recipients: ReadonlyArray<PackageRecipient>,
+  dataKey: Uint8Array
+): ReadonlyArray<SealedRecipient> =>
+  recipients.map((recipient) => {
+    const channel = openChannel(wrapperSecretKey, recipient.publicKey)
+    const key = channel.cipher.seal(
+      `${KEY_CHANNEL}|${recipient.deviceId}`,
+      "opener-to-responder",
+      0,
+      dataKey
+    )
+    return {
+      deviceId: recipient.deviceId,
+      ephemeralPublicKey: channel.ephemeralPublicKey,
+      key: toBase64Url(key)
+    }
+  })
+
+const dataKeyFor = (
+  recipientSecretKey: string,
+  deviceId: string,
+  expectedSender: string,
+  sealed: SealedPackage
 ): Uint8Array => {
   if (sealed.sender !== expectedSender) throw new Error("this package wasn't sealed by that device")
   const mine = sealed.recipients.find((recipient) => recipient.deviceId === deviceId)
   if (mine === undefined) throw new Error("this package wasn't sealed for this device")
-  const cipher = acceptChannel(recipientSecretKey, sealed.sender, mine.ephemeralPublicKey)
-  const dataKey = cipher.open(
+  const cipher = acceptChannel(
+    recipientSecretKey,
+    mine.sender ?? sealed.sender,
+    mine.ephemeralPublicKey
+  )
+  return cipher.open(
     `${KEY_CHANNEL}|${deviceId}`,
     "opener-to-responder",
     0,
     fromBase64Url(mine.key)
   )
-  return chacha20poly1305(dataKey, fromBase64Url(sealed.nonce), BODY_AAD).decrypt(
+}
+
+const openBody = (sealed: SealedPackage, dataKey: Uint8Array): Uint8Array =>
+  chacha20poly1305(dataKey, fromBase64Url(sealed.nonce), BODY_AAD).decrypt(
     fromBase64Url(sealed.body)
   )
-}
 
 const text = (value: unknown, key: string): string => {
   const field: unknown =
@@ -92,12 +133,23 @@ export const parseSealedPackage = (raw: string): SealedPackage => {
   return {
     version: 1,
     sender: text(value, "sender"),
-    recipients: recipients.map((recipient: unknown) => ({
-      deviceId: text(recipient, "deviceId"),
-      ephemeralPublicKey: text(recipient, "ephemeralPublicKey"),
-      key: text(recipient, "key")
-    })),
+    recipients: recipients.map(parseRecipient),
     nonce: text(value, "nonce"),
     body: text(value, "body")
+  }
+}
+
+export const parseRecipient = (recipient: unknown): SealedRecipient => {
+  const sender: unknown =
+    typeof recipient === "object" && recipient !== null
+      ? Reflect.get(recipient, "sender")
+      : undefined
+  if (sender !== undefined && typeof sender !== "string")
+    throw new Error("a recipient's sender must be text")
+  return {
+    deviceId: text(recipient, "deviceId"),
+    ephemeralPublicKey: text(recipient, "ephemeralPublicKey"),
+    key: text(recipient, "key"),
+    ...(sender === undefined ? {} : { sender })
   }
 }

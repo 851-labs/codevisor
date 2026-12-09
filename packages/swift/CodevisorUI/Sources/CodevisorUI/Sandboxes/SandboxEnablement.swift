@@ -10,6 +10,7 @@ public struct SandboxEnablement: ViewModifier {
     content.task(id: environment.cloud.sandboxClient != nil) {
       guard let client = environment.cloud.sandboxClient else { return }
       await environment.sandboxSettings.loadConsent(from: client)
+      await environment.cloudArchives.refresh()
     }
   }
 }

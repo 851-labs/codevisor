@@ -77,6 +77,7 @@ struct HomeSidebarList: View {
   @ClientPreference(Self.expandedWorkspacesKey, default: []) private var expandedWorkspaceIDs: [String]
   @State private var archivedLimit = sidebarArchivedPageSize
   @State private var pendingSelection: UUID?
+  @State private var shownCloudArchive: ServerSandbox?
 
   private var rowDetails: [SidebarRowDetail] { ClientPreferences.shared.sidebarRowDetails }
   private var grouping: SidebarGrouping { SidebarGroupingChoice(environment: environment).effective }
@@ -95,6 +96,7 @@ struct HomeSidebarList: View {
       .overlay {
         if showsBotsEmptyOverlay(content) { botsEmptyState }
       }
+      .sheet(item: $shownCloudArchive) { CloudArchivedSandboxScreen(sandbox: $0) }
       .onAppear { followSelection(from: nil, to: selected, in: content) }
       .onChange(of: selected) { previous, next in
         pendingSelection = nil
@@ -109,7 +111,9 @@ struct HomeSidebarList: View {
         }
       }
       .onChange(of: scenePhase) { _, phase in
-        if phase == .active { refreshDetails(detailedWorkspaceIDs(content), rowDetails) }
+        guard phase == .active else { return }
+        refreshDetails(detailedWorkspaceIDs(content), rowDetails)
+        Task { await environment.cloudArchives.refresh() }
       }
   }
 
@@ -123,7 +127,10 @@ struct HomeSidebarList: View {
       animates: !reduceMotion,
       onMove: outline.move,
       onSelect: { open($0, in: content) },
-      onRefresh: actions.actions.refresh)
+      onRefresh: {
+        await actions.actions.refresh()
+        await environment.cloudArchives.refresh()
+      })
   }
 
   private func gitRefreshKey(_ content: HomeSidebarContent) -> SidebarGitLookups.RefreshKey? {
@@ -196,6 +203,7 @@ struct HomeSidebarList: View {
     HomeSidebarArchivedRows(
       bots: isConversation ? content.archivedBots : [],
       workspaces: showsCode ? content.archived : [],
+      cloudArchived: showsCode ? environment.cloudArchives.archived : [],
       hasMoreWorkspaces: showsCode && content.archivedCount > content.archived.count,
       isExpanded: animated($archivedExpanded), isConversation: isConversation, actions: actions, isSelectable: true,
       botRows: { bot, template in botRows.rows(bot, template: template, sections: nil) },
@@ -278,6 +286,10 @@ struct HomeSidebarList: View {
   }
 
   private func open(_ id: UUID, in content: HomeSidebarContent) {
+    if let archived = environment.cloudArchives.archived.first(where: { UUID(uuidString: $0.id) == id }) {
+      shownCloudArchive = archived
+      return
+    }
     guard !isSelectable else { return select(id, in: content) }
 
     if let bot = content.bot(id) ?? content.archivedBots.first(where: { $0.id == id }) {

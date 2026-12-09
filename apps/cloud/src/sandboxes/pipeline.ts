@@ -11,6 +11,7 @@ import {
   type ManagerDeps,
   type RecordWriter
 } from "./manager-deps.js"
+import { restoreFromPackage } from "./package-restore.js"
 import { sandboxReach } from "./sandbox-reach.js"
 import { placeWorkspace, startRequestedAgent } from "./workspace.js"
 
@@ -76,6 +77,16 @@ const runSteps = async (
     deps.services.runtime.clock,
     say
   )
+  const restoring = record.current()
+  if (restoring.restoreFrom !== undefined) {
+    await restoreFromPackage(
+      deps,
+      reach,
+      { ...restoring, restoreFrom: restoring.restoreFrom },
+      placed.remoteProjectId,
+      say
+    )
+  }
   await steps.end("clone")
   await say(`${sandbox.name} is ready`)
   return record.update({

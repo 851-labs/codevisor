@@ -6,6 +6,7 @@ public struct SandboxEnableScreen: View {
 
   let model: SandboxSettingsModel
   let client: any SandboxClienting
+  @Environment(AppEnvironment.self) private var environment
   @State private var isEnabling = false
 
   public init(model: SandboxSettingsModel, client: any SandboxClienting) {
@@ -43,6 +44,7 @@ public struct SandboxEnableScreen: View {
     isEnabling = true
     Task {
       await model.enable(using: client)
+      await environment.cloudArchives.refresh()
       isEnabling = false
     }
   }

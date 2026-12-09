@@ -31,4 +31,9 @@ extension CloudAccountController {
       return try await client.sandboxRequest(path: path, method: method, body: body, token: token)
     }
   }
+
+  public var appDeviceIdentity: CloudAppDeviceIdentity? {
+    guard state.isSignedIn else { return nil }
+    return try? credentialStore.ensureAppDeviceIdentity()
+  }
 }

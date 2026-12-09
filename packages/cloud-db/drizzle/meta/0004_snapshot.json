@@ -1,5 +1,5 @@
 {
-  "id": "e88ac9fd-d57a-4a6d-ada5-c9de77af7f4e",
+  "id": "b7e261a1-6f57-4af8-8357-32aa7d9bd157",
   "prevId": "ed00ce23-7bf2-422f-8c48-81580de89e73",
   "version": "7",
   "dialect": "postgresql",
@@ -2194,6 +2194,64 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sandbox_device": {
+      "name": "sandbox_device",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "public_key": {
+          "name": "public_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sandbox_device_user_id_user_id_fk": {
+          "name": "sandbox_device_user_id_user_id_fk",
+          "tableFrom": "sandbox_device",
+          "tableTo": "user",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "sandbox_device_user_id_device_id_pk": {
+          "name": "sandbox_device_user_id_device_id_pk",
+          "columns": ["user_id", "device_id"]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

@@ -17,3 +17,16 @@ export const withJoinedDevices = async (
     return deviceId === undefined ? sandbox : { ...sandbox, deviceId }
   })
 }
+
+export const withKeptPackages = async (
+  archivedIds: () => Promise<ReadonlySet<string>>,
+  sandboxes: ReadonlyArray<Sandbox>
+): Promise<ReadonlyArray<Sandbox>> => {
+  if (!sandboxes.some((sandbox) => sandbox.state === "archived")) return sandboxes
+  const kept = await archivedIds()
+  return sandboxes.map((sandbox) =>
+    sandbox.state === "archived" && kept.has(sandbox.id)
+      ? { ...sandbox, keptInCloud: true }
+      : sandbox
+  )
+}

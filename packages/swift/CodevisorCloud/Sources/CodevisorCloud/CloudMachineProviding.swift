@@ -9,6 +9,7 @@ public protocol CloudMachineProviding: AnyObject {
   var hasCompletedCloudBootstrap: Bool { get }
   var isCloudSigningIn: Bool { get }
   var sandboxClient: CloudSandboxClient? { get }
+  var appDeviceIdentity: CloudAppDeviceIdentity? { get }
   func relayServerConfig(for machine: CloudMachine) -> CodevisorServerConfig?
   func relayServerConfig(forDeviceId deviceId: String) -> CodevisorServerConfig?
   func loopbackBaseURL(for machine: CloudMachine) -> URL?
@@ -25,6 +26,7 @@ public extension CloudMachineProviding {
   var hasCompletedCloudBootstrap: Bool { true }
   var isCloudSigningIn: Bool { false }
   var sandboxClient: CloudSandboxClient? { nil }
+  var appDeviceIdentity: CloudAppDeviceIdentity? { nil }
   func relayServerConfig(forDeviceId deviceId: String) -> CodevisorServerConfig? { nil }
   func loopbackBaseURL(for machine: CloudMachine) -> URL? { nil }
   func loopbackRevision(for machine: CloudMachine) -> UInt64 { 0 }

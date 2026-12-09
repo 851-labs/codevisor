@@ -1,7 +1,9 @@
+import { parseSealedPackage, type SealedRecipient } from "@codevisor/cloud-crypto/sealed-package"
 import type { CloudDatabase } from "@codevisor/cloud-db"
 import {
   sandboxArchive,
   sandboxConsent,
+  sandboxDevice,
   sandboxProfile,
   sandboxRecord,
   sandboxSecret,
@@ -54,12 +56,26 @@ export interface SandboxStore {
     deviceId: string,
     staleBefore: number
   ) => Promise<StoredArchive | undefined>
+  readonly archivedIds: (userId: string) => Promise<ReadonlySet<string>>
+  readonly addArchiveRecipients: (
+    userId: string,
+    sandboxId: string,
+    recipients: ReadonlyArray<SealedRecipient>
+  ) => Promise<number | undefined>
+  readonly putDevice: (userId: string, device: StoredDevice) => Promise<void>
+  readonly devices: (userId: string) => Promise<ReadonlyArray<StoredDevice>>
   readonly appendLog: (
     userId: string,
     sandboxId: string,
     lines: ReadonlyArray<string>
   ) => Promise<void>
   readonly log: (userId: string, sandboxId: string, last: number) => Promise<ReadonlyArray<LogLine>>
+}
+
+export interface StoredDevice {
+  readonly deviceId: string
+  readonly publicKey: string
+  readonly name?: string
 }
 
 export interface LogLine {
@@ -98,6 +114,7 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
       await db.transaction(async (tx) => {
         await tx.delete(sandboxSecret).where(eq(sandboxSecret.userId, userId))
         await tx.delete(sandboxConsent).where(eq(sandboxConsent.userId, userId))
+        await tx.delete(sandboxDevice).where(eq(sandboxDevice.userId, userId))
       })
     },
     putSecret: async (userId, kind, name, value) => {
@@ -243,6 +260,58 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
         })
       return row
     },
+    archivedIds: async (userId) =>
+      new Set(
+        (
+          await db
+            .select({ sandboxId: sandboxArchive.sandboxId })
+            .from(sandboxArchive)
+            .where(eq(sandboxArchive.userId, userId))
+        ).map((row) => row.sandboxId)
+      ),
+    addArchiveRecipients: (userId, sandboxId, recipients) =>
+      db.transaction(async (tx) => {
+        const where = and(
+          eq(sandboxArchive.userId, userId),
+          eq(sandboxArchive.sandboxId, sandboxId)
+        )
+        const [row] = await tx
+          .select({ sealed: sandboxArchive.sealed })
+          .from(sandboxArchive)
+          .where(where)
+          .for("update")
+        if (row === undefined) return undefined
+        const sealed = parseSealedPackage(row.sealed)
+        const known = new Set(sealed.recipients.map((recipient) => recipient.deviceId))
+        const added = recipients.filter((recipient) => {
+          if (known.has(recipient.deviceId)) return false
+          known.add(recipient.deviceId)
+          return true
+        })
+        if (added.length === 0) return 0
+        const next = JSON.stringify({ ...sealed, recipients: [...sealed.recipients, ...added] })
+        await tx.update(sandboxArchive).set({ sealed: next, bytes: next.length }).where(where)
+        return added.length
+      }),
+    putDevice: async (userId, device) => {
+      const row = { publicKey: device.publicKey, name: device.name ?? null, updatedAt: now() }
+      await db
+        .insert(sandboxDevice)
+        .values({ userId, deviceId: device.deviceId, ...row })
+        .onConflictDoUpdate({ target: [sandboxDevice.userId, sandboxDevice.deviceId], set: row })
+    },
+    devices: async (userId) =>
+      (
+        await db
+          .select({
+            deviceId: sandboxDevice.deviceId,
+            publicKey: sandboxDevice.publicKey,
+            name: sandboxDevice.name
+          })
+          .from(sandboxDevice)
+          .where(eq(sandboxDevice.userId, userId))
+          .orderBy(asc(sandboxDevice.deviceId))
+      ).map(({ name, ...device }) => (name === null ? device : { ...device, name })),
     removeArchive: async (userId, sandboxId) => {
       await db
         .delete(sandboxArchive)

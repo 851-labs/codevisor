@@ -1,3 +1,5 @@
+import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
+import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import { describe, expect, it, vi } from "vitest"
 
 import { fakeSandboxWorld, type FakeSandboxWorld } from "./sandbox-test-support.ts"
@@ -158,6 +160,99 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
       hasSavedWork: false
     })
     expect(await world.deps.services.store.archive(world.deps.userId, sandbox.id)).toBeUndefined()
+  })
+
+  it("seals a destroyed sandbox's package to every device on the account, phones included", async () => {
+    const world = await fakeSandboxWorld()
+    const phone = generateDeviceKeyPair()
+    await world.deps.services.store.putDevice(world.deps.userId, {
+      deviceId: "phone-1",
+      publicKey: phone.publicKey,
+      name: "iPhone"
+    })
+    const sandbox = await readySandbox(world)
+
+    await world.manager.destroy(sandbox.id)
+    await world.settled()
+
+    const asked = world.calls.find((call) => call.path === "/v1/sandbox-archive")?.body
+    expect(asked).toMatchObject({
+      recipients: [
+        { deviceId: "mac-1", publicKey: "mac-public-key" },
+        { deviceId: "phone-1", publicKey: phone.publicKey }
+      ]
+    })
+    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({ state: "archived" })
+  })
+
+  it("with no device key at all, pauses the sandbox and destroys it once a device can keep its chats", async () => {
+    const world = await fakeSandboxWorld()
+    world.presences.splice(
+      world.presences.findIndex((presence) => presence.deviceId === "mac-1"),
+      1
+    )
+    const sandbox = await readySandbox(world)
+
+    await world.manager.destroy(sandbox.id)
+    await world.settled()
+    const waiting = await world.deps.records.existing(sandbox.id)
+    await world.manager.tend()
+    const stillWaiting = await world.deps.records.existing(sandbox.id)
+    await world.deps.services.store.putDevice(world.deps.userId, {
+      deviceId: "phone-1",
+      publicKey: generateDeviceKeyPair().publicKey
+    })
+    await world.manager.tend()
+    await world.settled()
+
+    expect(waiting).toMatchObject({ state: "ready", power: "paused", destroyWaitsForDevice: true })
+    expect(stillWaiting.destroyWaitsForDevice).toBe(true)
+    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({ state: "archived" })
+    expect(world.calls.filter((call) => call.path === "/v1/sandbox-archive")).toHaveLength(1)
+  })
+
+  it("restores straight from the cloud package once a device has handed it to the new sandbox", async () => {
+    const world = await fakeSandboxWorld()
+    const original = await readySandbox(world)
+    await world.manager.destroy(original.id)
+    await world.settled()
+    const archivedKeys = generateDeviceKeyPair()
+    const sealed = sealForDevices(
+      archivedKeys.secretKey,
+      [{ deviceId: "phone-1", publicKey: generateDeviceKeyPair().publicKey }],
+      new TextEncoder().encode("{}")
+    )
+    await world.deps.services.store.putArchive(
+      world.deps.userId,
+      original.id,
+      JSON.stringify(sealed)
+    )
+    await world.deps.services.store.addArchiveRecipients(world.deps.userId, original.id, [
+      { deviceId: "sandbox-device", ephemeralPublicKey: "e".repeat(43), key: "k", sender: "s" }
+    ])
+    const archived = await world.deps.records.existing(original.id)
+
+    const restored = await world.manager.create({
+      profileId: archived.profileId ?? "",
+      projectId: "ignored",
+      restoreFrom: archived.id
+    })
+    await world.settled()
+
+    expect(await world.deps.records.existing(restored.id)).toMatchObject({
+      state: "ready",
+      workspaceId: archived.workspaceId,
+      restoresWorkspace: true,
+      restoreFrom: archived.id,
+      projectId: archived.projectId
+    })
+    expect(world.calls.find((call) => call.path === "/v1/sandbox-restore")?.body).toEqual({
+      archivedId: archived.id,
+      sandboxId: restored.id,
+      remoteProjectId: "remote-project"
+    })
+    expect(await world.deps.records.get(archived.id)).toBeUndefined()
+    expect(await world.deps.services.store.archive(world.deps.userId, archived.id)).toBeUndefined()
   })
 
   it("wakes a paused sandbox to save its chats, and keeps showing it as being destroyed", async () => {

@@ -63,6 +63,18 @@ export const sandboxArchive = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.sandboxId] })]
 )
 
+export const sandboxDevice = pgTable(
+  "sandbox_device",
+  {
+    userId: owner(),
+    deviceId: text("device_id").notNull(),
+    publicKey: text("public_key").notNull(),
+    name: text("name"),
+    updatedAt: epochMilliseconds("updated_at").notNull()
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.deviceId] })]
+)
+
 export const sandboxSetupLog = pgTable(
   "sandbox_setup_log",
   {

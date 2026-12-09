@@ -105,7 +105,7 @@ const keepLocally = async (
   if (!kept) throw new Error(`couldn't keep the archived workspace for ${sandbox.id}`)
 }
 
-const safeRelative = (path: string): string => {
+export const safeRelative = (path: string): string => {
   const normalized = normalize(path)
   if (isAbsolute(normalized) || normalized.startsWith("..") || normalized.includes("\0")) {
     throw new Error(`the package names a file outside its folder: ${path}`)

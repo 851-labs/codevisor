@@ -15,6 +15,15 @@ CREATE TABLE "sandbox_consent" (
 	"agreed_at" bigint NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "sandbox_device" (
+	"user_id" text NOT NULL,
+	"device_id" text NOT NULL,
+	"public_key" text NOT NULL,
+	"name" text,
+	"updated_at" bigint NOT NULL,
+	CONSTRAINT "sandbox_device_user_id_device_id_pk" PRIMARY KEY("user_id","device_id")
+);
+--> statement-breakpoint
 CREATE TABLE "sandbox_profile" (
 	"user_id" text NOT NULL,
 	"id" text NOT NULL,
@@ -53,6 +62,7 @@ CREATE TABLE "sandbox_setup_log" (
 ALTER TABLE "machine_invite" ADD COLUMN "sandbox_id" text;--> statement-breakpoint
 ALTER TABLE "sandbox_archive" ADD CONSTRAINT "sandbox_archive_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "sandbox_consent" ADD CONSTRAINT "sandbox_consent_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "sandbox_device" ADD CONSTRAINT "sandbox_device_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "sandbox_profile" ADD CONSTRAINT "sandbox_profile_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "sandbox_record" ADD CONSTRAINT "sandbox_record_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "sandbox_secret" ADD CONSTRAINT "sandbox_secret_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

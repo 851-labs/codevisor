@@ -1,5 +1,5 @@
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
-import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
+import { parseSealedPackage, sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import {
   machineInvite,
   sandboxArchive,
@@ -215,6 +215,71 @@ describe("sandbox settings in Codevisor Cloud", () => {
       ["other", undefined]
     ])
     expect(one).toMatchObject({ id: "joining", deviceId })
+  })
+
+  it("lets a phone register its key, read a package sealed to it, and share it with a later device", async () => {
+    const session = await devLogin()
+    const userId = await userIdOf(session)
+    const phone = generateDeviceKeyPair()
+    const register = () =>
+      call("/api/sandbox-devices/phone-1", {
+        method: "PUT",
+        ...json({ publicKey: phone.publicKey, name: "iPhone" }, authed(session))
+      })
+    expect((await register()).status).toBe(409)
+    await agree(session)
+    expect((await register()).status).toBe(204)
+    expect(await (await call("/api/sandbox-devices", { headers: authed(session) })).json()).toEqual(
+      {
+        devices: [{ deviceId: "phone-1", publicKey: phone.publicKey, name: "iPhone" }]
+      }
+    )
+    const sealed = sealForDevices(
+      generateDeviceKeyPair().secretKey,
+      [{ deviceId: "phone-1", publicKey: phone.publicKey }],
+      new TextEncoder().encode("chats")
+    )
+    await testDb()
+      .insert(sandboxArchive)
+      .values({
+        userId,
+        sandboxId: "archived-1",
+        sealed: JSON.stringify(sealed),
+        bytes: 1,
+        createdAt: Date.now()
+      })
+    const later = { deviceId: "mac-2", ephemeralPublicKey: "e".repeat(43), key: "k", sender: "s" }
+
+    const read = await call("/api/sandbox-archives/archived-1", { headers: authed(session) })
+    const shared = await call("/api/sandbox-archives/archived-1/recipients", {
+      method: "POST",
+      ...json({ recipients: [later, later] }, authed(session))
+    })
+    const again = await call("/api/sandbox-archives/archived-1/recipients", {
+      method: "POST",
+      ...json({ recipients: [later] }, authed(session))
+    })
+    const bad = await call("/api/sandbox-archives/archived-1/recipients", {
+      method: "POST",
+      ...json({ recipients: [{ deviceId: "x" }] }, authed(session))
+    })
+    const [stored] = await testDb()
+      .select({ sealed: sandboxArchive.sealed })
+      .from(sandboxArchive)
+      .where(eq(sandboxArchive.sandboxId, "archived-1"))
+
+    expect(z.object({ sealed: z.string() }).parse(await read.json()).sealed).toBe(
+      JSON.stringify(sealed)
+    )
+    expect(await shared.json()).toEqual({ added: 1 })
+    expect(await again.json()).toEqual({ added: 0 })
+    expect(bad.status).toBe(400)
+    expect(
+      parseSealedPackage(stored?.sealed ?? "").recipients.map((recipient) => recipient.deviceId)
+    ).toEqual(["phone-1", "mac-2"])
+    expect((await call("/api/sandbox-archives/none", { headers: authed(session) })).status).toBe(
+      404
+    )
   })
 
   it("hands a destroyed sandbox's sealed package to one of the machines it was sealed for", async () => {

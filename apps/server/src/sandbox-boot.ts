@@ -59,6 +59,7 @@ import {
 } from "./infra/sandbox-image.js"
 import { makeSandboxLocalWorkspaces, type SandboxEvents } from "./infra/sandbox-local-workspaces.js"
 import { joinSandboxManagerElection, makeSandboxManagement } from "./infra/sandbox-manager-link.js"
+import { restoreSandboxPackage } from "./infra/sandbox-package-restore.js"
 import { makeRetainedAccounts } from "./infra/sandbox-retained-accounts.js"
 import { makeSavedChatsStore } from "./infra/sandbox-saved-chats-store.js"
 import { makeSavedWorkStore } from "./infra/sandbox-saved-work.js"
@@ -219,6 +220,17 @@ export const startSandboxes = (
     sandboxes: machines,
     storeArchive: (request, local) =>
       storeSandboxArchive(
+        {
+          cloud: cloudSandboxes,
+          local,
+          serverId: options.serverId,
+          clock: { now: Date.now, sleep: (ms) => delay(ms) },
+          log: (line) => console.log(line)
+        },
+        request
+      ),
+    restorePackage: (request, local) =>
+      restoreSandboxPackage(
         {
           cloud: cloudSandboxes,
           local,

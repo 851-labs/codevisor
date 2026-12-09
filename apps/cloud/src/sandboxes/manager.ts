@@ -10,7 +10,7 @@ import { connectProfile, isoNow, type ManagerDeps } from "./manager-deps.js"
 import { provision } from "./pipeline.js"
 import { startSandbox, stopSandbox } from "./power.js"
 import { isStanding } from "./records.js"
-import { destroySandbox } from "./teardown.js"
+import { destroySandbox, recipientsFor } from "./teardown.js"
 import { tendSandbox } from "./tend.js"
 
 export const CLOUD_CREATOR = "codevisor-cloud"
@@ -54,7 +54,8 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     return sandbox
   }
 
-  const create = async (request: CreateSandboxRequest): Promise<Sandbox> => {
+  const create = async (asked: CreateSandboxRequest): Promise<Sandbox> => {
+    const request = await withArchivedOrigin(deps, asked)
     const profile = await deps.catalog.profile(request.profileId)
     if (profile === undefined)
       throw new SandboxFailure(404, `No sandbox profile ${request.profileId}`)
@@ -96,7 +97,8 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       ...(request.agent === undefined ? {} : { agent: request.agent }),
       ...(request.restoresWorkspace === true ? { restoresWorkspace: true } : {}),
       ...(request.hasSavedWork === true ? { hasSavedWork: true } : {}),
-      ...(request.hasSavedChats === true ? { hasSavedChats: true } : {})
+      ...(request.hasSavedChats === true ? { hasSavedChats: true } : {}),
+      ...(request.restoreFrom === undefined ? {} : { restoreFrom: request.restoreFrom })
     }
     await deps.records.put(sandbox)
     exclusively(id, () => provision(deps, sandbox))
@@ -188,12 +190,48 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
           continue
         }
         busy.add(key(sandbox.id))
-        await tendSandbox(deps, sandbox)
+        const tended = sandbox.destroyWaitsForDevice === true ? finishWaitingDestroy : tendSandbox
+        await tended(deps, sandbox)
           .catch((cause: unknown) =>
             deps.log(sandbox.id, [`Checking on it failed: ${messageOf(cause)}`])
           )
           .finally(() => busy.delete(key(sandbox.id)))
       }
     }
+  }
+}
+
+const finishWaitingDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  if ((await recipientsFor(deps, sandbox)).length === 0) return
+  const { destroyWaitsForDevice: _waiting, ...rest } = sandbox
+  await destroySandbox(deps, rest)
+}
+
+const withArchivedOrigin = async (
+  deps: ManagerDeps,
+  request: CreateSandboxRequest
+): Promise<CreateSandboxRequest> => {
+  if (request.restoreFrom === undefined) return request
+  const archived = await deps.records.existing(request.restoreFrom)
+  if (archived.state !== "archived" || archived.workspaceId === undefined) {
+    throw new SandboxFailure(409, `${archived.name} isn't archived with a workspace to restore`)
+  }
+  if ((await deps.services.store.archive(deps.userId, archived.id)) === undefined) {
+    throw new SandboxFailure(
+      409,
+      `${archived.name}'s chats and work are on one of your Macs; restore it from there`
+    )
+  }
+  return {
+    ...request,
+    projectId: archived.projectId,
+    name: archived.name,
+    workspaceId: archived.workspaceId,
+    restoresWorkspace: true,
+    ...(archived.projectName === undefined ? {} : { projectName: archived.projectName }),
+    ...(archived.repoUrl === undefined ? {} : { repoUrl: archived.repoUrl }),
+    ...(archived.harnessId === undefined ? {} : { harnessId: archived.harnessId }),
+    ...(archived.hasSavedWork === true ? { hasSavedWork: true } : {}),
+    ...(archived.hasSavedChats === true ? { hasSavedChats: true } : {})
   }
 }

@@ -28,6 +28,7 @@ import { pluginOAuthCallback } from "./plugin-oauth-callback.js"
 import { realtimeTickets } from "./realtime-tickets.js"
 import { accountRealtime } from "./realtime.js"
 import { roleRoutes } from "./role-routes.js"
+import { sandboxArchiveRoutes } from "./sandboxes/archive-routes.js"
 import { sandboxEnvironmentRoutes } from "./sandboxes/environment-routes.js"
 import { sandboxRoutes } from "./sandboxes/sandbox-routes.js"
 import { sandboxSettingsRoutes } from "./sandboxes/settings-routes.js"
@@ -60,6 +61,7 @@ app.route("/", roleRoutes)
 app.route("/", sandboxSettingsRoutes)
 app.route("/", sandboxEnvironmentRoutes)
 app.route("/", sandboxRoutes)
+app.route("/", sandboxArchiveRoutes)
 app.route("/", sandboxTokenRoutes)
 
 app.get("/.well-known/codevisor", (c) => {

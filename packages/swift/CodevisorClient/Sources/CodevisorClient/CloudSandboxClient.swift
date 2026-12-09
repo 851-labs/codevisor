@@ -101,6 +101,39 @@ public struct CloudSandboxClient: SandboxClienting {
     try await send("/api/sandbox-consent", method: "PUT", body: ["statementVersion": version])
   }
 
+  public func registerSandboxDevice(_ device: CloudSandboxDevice) async throws {
+    _ = try await perform(
+      "PUT", "/api/sandbox-devices/\(component(device.deviceId))",
+      try JSONEncoder().encode(DeviceBody(publicKey: device.publicKey, name: device.name)))
+  }
+
+  public func sandboxDevices() async throws -> [CloudSandboxDevice] {
+    let response: Devices = try await get("/api/sandbox-devices")
+    return response.devices
+  }
+
+  public func sandboxArchive(id: String) async throws -> String {
+    let response: Archive = try await get("/api/sandbox-archives/\(component(id))")
+    return response.sealed
+  }
+
+  public func addSandboxArchiveRecipients(id: String, recipients: Data) async throws {
+    _ = try await perform("POST", "/api/sandbox-archives/\(component(id))/recipients", recipients)
+  }
+
+  public func restoreSandbox(_ archived: ServerSandbox) async throws -> ServerSandbox {
+    guard let profileId = archived.profileId, let projectId = archived.projectId else {
+      throw CodevisorServerClientError.httpStatus(409, "This sandbox has no profile to restore onto")
+    }
+    return try await send(
+      "/api/sandboxes", method: "POST",
+      body: ["profileId": profileId, "projectId": projectId, "restoreFrom": archived.id])
+  }
+
+  public func sandbox(id: String) async throws -> ServerSandbox {
+    try await get("/api/sandboxes/\(component(id))")
+  }
+
   private func get<Response: Decodable>(_ path: String) async throws -> Response {
     try JSONDecoder().decode(Response.self, from: try await perform("GET", path, nil))
   }
@@ -125,6 +158,12 @@ public struct CloudSandboxClient: SandboxClienting {
   }
 
   private struct Empty: Encodable {}
+  private struct DeviceBody: Encodable {
+    var publicKey: String
+    var name: String?
+  }
+  private struct Devices: Decodable { var devices: [CloudSandboxDevice] }
+  private struct Archive: Decodable { var sealed: String }
   private struct Accounts: Decodable { var accounts: [ServerSandboxProvider] }
   private struct Maximums: Decodable { var maximums: [String: Double] }
   private struct Profiles: Decodable { var profiles: [ServerSandboxProfile] }
@@ -149,5 +188,17 @@ public struct CloudSandboxConsent: Decodable, Equatable, Sendable {
       let failure = try? JSONDecoder().decode(Failure.self, from: data)
     else { return false }
     return failure.code == consentNeededCode
+  }
+}
+
+public struct CloudSandboxDevice: Codable, Equatable, Sendable {
+  public var deviceId: String
+  public var publicKey: String
+  public var name: String?
+
+  public init(deviceId: String, publicKey: String, name: String? = nil) {
+    self.deviceId = deviceId
+    self.publicKey = publicKey
+    self.name = name
   }
 }

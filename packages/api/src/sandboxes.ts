@@ -114,6 +114,9 @@ export const Sandbox = Schema.Struct({
   power: Schema.optional(SandboxPower),
   lastActiveAt: Schema.optional(Schema.String),
   pausedSnapshot: Schema.optional(Schema.String),
+  keptInCloud: Schema.optional(Schema.Boolean),
+  destroyWaitsForDevice: Schema.optional(Schema.Boolean),
+  restoreFrom: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String)
 })
 export type Sandbox = typeof Sandbox.Type
@@ -149,9 +152,16 @@ export const CreateSandboxRequest = Schema.Struct({
   agent: Schema.optional(SandboxAgentStart),
   restoresWorkspace: Schema.optional(Schema.Boolean),
   hasSavedWork: Schema.optional(Schema.Boolean),
-  hasSavedChats: Schema.optional(Schema.Boolean)
+  hasSavedChats: Schema.optional(Schema.Boolean),
+  restoreFrom: Schema.optional(Schema.String)
 })
 export type CreateSandboxRequest = typeof CreateSandboxRequest.Type
+
+export const SandboxDeviceRequest = Schema.Struct({
+  publicKey: Schema.String,
+  name: Schema.optional(Schema.String)
+})
+export type SandboxDeviceRequest = typeof SandboxDeviceRequest.Type
 
 export const ClaimSandboxWorkspaceRequest = Schema.Struct({ workspaceId: Schema.String })
 export type ClaimSandboxWorkspaceRequest = typeof ClaimSandboxWorkspaceRequest.Type
