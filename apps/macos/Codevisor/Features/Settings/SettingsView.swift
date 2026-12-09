@@ -65,6 +65,7 @@ struct SettingsView: View {
   @Environment(AppEnvironment.self) private var environment
   @State private var plugins = PluginSettingsModel()
   @ClientPreference(FeatureFlag.voice.preferenceKey, default: false) private var showsVoice
+  @ClientPreference(FeatureFlag.connectedAgents.preferenceKey, default: false) private var showsConnectedAgents
 
   var body: some View {
     NavigationSplitView {
@@ -134,6 +135,9 @@ struct SettingsView: View {
         router.close(.cloudAccount(.connectedAccounts))
         router.close(.cloudAccount(.connectedAgents))
       }
+    }
+    .onChange(of: showsConnectedAgents) { _, shown in
+      if !shown { router.close(.cloudAccount(.connectedAgents)) }
     }
     .onChange(of: showsVoice) { _, shown in
       if !shown, router.selectedTab == .voice { router.selectedTab = .developer }
