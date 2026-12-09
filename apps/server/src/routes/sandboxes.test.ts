@@ -1,4 +1,4 @@
-import { decode, SandboxSetupLogResponse } from "@codevisor/api"
+import { decode, FLEET_SANDBOX_CHATS_PATH, SandboxSetupLogResponse } from "@codevisor/api"
 import { machineField } from "@codevisor/sandboxes"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -410,5 +410,37 @@ describe("sandbox routes", () => {
 
     expect((await jsonRequest(bare, "/v1/sandboxes")).status).toBe(501)
     expect((await jsonRequest(bare, "/v1/sandbox-profiles")).status).toBe(501)
+  })
+
+  it("lets a sandbox package its own chats before it's destroyed", async () => {
+    const harness = await sandboxHarness()
+    const listed: unknown[] = []
+    const server = await startWithApp({
+      ...harness.services,
+      sandboxes: {
+        sandboxes: harness.machines,
+        catalog: harness.catalog,
+        storeArchive: async (_request, local) => {
+          listed.push(
+            await local.invoke(FLEET_SANDBOX_CHATS_PATH, { action: "list", workspaceId: "ws-1" })
+          )
+          return { chats: 0, work: false }
+        }
+      }
+    })
+
+    const stored = await jsonRequest(server, "/v1/sandbox-archive", {
+      method: "POST",
+      body: JSON.stringify({
+        sandboxId: "box",
+        name: "Box",
+        provider: "daytona",
+        workspaceId: "ws-1",
+        recipients: [{ deviceId: "mac", publicKey: "key" }]
+      })
+    })
+
+    expect(stored.status).toBe(200)
+    expect(listed).toEqual([expect.objectContaining({ chats: [] })])
   })
 })

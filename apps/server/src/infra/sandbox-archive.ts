@@ -145,12 +145,13 @@ const chatCount = (manifest: string): number => {
   return Array.isArray(chats) ? chats.length : 0
 }
 
-export const localServer = (base: string): LocalServer => {
-  const request = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+export const localRequest =
+  (base: string): LocalServer["request"] =>
+  async (method, path, body) => {
     const response = await fetch(`${base}${path}`, {
       method,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(body ?? {}),
+      ...(method === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
       signal: AbortSignal.timeout(5 * 60_000)
     })
     const text = await response.text()
@@ -158,27 +159,3 @@ export const localServer = (base: string): LocalServer => {
       throw new Error(`${method} ${path} answered ${response.status}: ${text.slice(0, 300)}`)
     return text === "" ? undefined : (JSON.parse(text) as unknown)
   }
-  return {
-    request,
-    invoke: async (tool, args) => {
-      const answer = await request("POST", "/v1/gateway/invoke", {
-        path: tool,
-        args,
-        origin: { machineId: "codevisor-cloud", machineName: "Codevisor Cloud" }
-      })
-      const result =
-        typeof answer === "object" && answer !== null ? Reflect.get(answer, "result") : undefined
-      const content =
-        typeof result === "object" && result !== null ? Reflect.get(result, "content") : undefined
-      const first: unknown = Array.isArray(content) ? content[0] : undefined
-      const text =
-        typeof first === "object" && first !== null ? Reflect.get(first, "text") : undefined
-      if (typeof text !== "string") return result
-      try {
-        return JSON.parse(text) as unknown
-      } catch {
-        return text
-      }
-    }
-  }
-}

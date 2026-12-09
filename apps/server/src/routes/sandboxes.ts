@@ -6,16 +6,22 @@ import {
   MAX_SANDBOX_WAIT_TIMEOUT_MS,
   WaitForSandboxRequest
 } from "@codevisor/api"
-import type { Sandbox } from "@codevisor/api"
+import { FLEET_SANDBOX_CHATS_PATH, type Sandbox } from "@codevisor/api"
 
 import type { CloudSandboxClient } from "../infra/cloud-sandbox-client.js"
-import { SandboxArchiveRequest, type StoredArchive } from "../infra/sandbox-archive.js"
+import {
+  localRequest,
+  SandboxArchiveRequest,
+  type LocalServer,
+  type StoredArchive
+} from "../infra/sandbox-archive.js"
 import type { SandboxCatalogDeps } from "../infra/sandbox-catalog.js"
 import type { SandboxEventPublisher } from "../infra/sandbox-local-workspaces.js"
 import type { Sandboxes } from "../infra/sandboxes.js"
 import { appendAndPublish, HttpFailure, readSchema, writeJson } from "../server-context.js"
 import { isLocalhost } from "../server-http.js"
 import { isRoute, methodRouteId, type RouteContext } from "./route-context.js"
+import { receiveSandboxChats } from "./sandbox-chats.js"
 import { routeCloudSandboxes } from "./sandbox-cloud.js"
 import { createSandboxHere, setupPublisher } from "./sandbox-creation.js"
 import { routeSandboxSettings } from "./sandbox-settings.js"
@@ -29,7 +35,7 @@ export interface SandboxesService {
   readonly sandboxes: Sandboxes
   readonly storeArchive?: (
     request: SandboxArchiveRequest,
-    localBase: string
+    local: LocalServer
   ) => Promise<StoredArchive>
   readonly catalog: SandboxCatalogDeps
   readonly cloud?: CloudSandboxes
@@ -139,7 +145,15 @@ const routeSandboxArchive = async (
     throw new HttpFailure(403, "Only Codevisor Cloud, through this sandbox's provider, can do this")
   }
   const body = await readSchema(request, SandboxArchiveRequest)
-  const localBase = `http://127.0.0.1:${String(request.socket.localPort)}`
-  writeJson(response, 200, await service.storeArchive(body, localBase))
+  const local: LocalServer = {
+    request: localRequest(`http://127.0.0.1:${String(request.socket.localPort)}`),
+    invoke: async (tool, args) => {
+      if (tool !== FLEET_SANDBOX_CHATS_PATH)
+        throw new HttpFailure(400, `Can't package with ${tool}`)
+      const self = { machineId: route.config.id, machineName: route.config.name }
+      return receiveSandboxChats(route, { origin: self, verified: true }, args)
+    }
+  }
+  writeJson(response, 200, await service.storeArchive(body, local))
   return true
 }

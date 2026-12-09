@@ -40,7 +40,7 @@ import type { MachineEnrollment } from "./infra/machine-enrollment.js"
 import type { MachineLink } from "./infra/machine-link.js"
 import { FIRST_AGENT_WAIT, pushRemainingAgents } from "./infra/sandbox-agents.js"
 import { importSandboxArchives } from "./infra/sandbox-archive-import.js"
-import { localServer, storeSandboxArchive } from "./infra/sandbox-archive.js"
+import { storeSandboxArchive } from "./infra/sandbox-archive.js"
 import type { SandboxCatalogDeps } from "./infra/sandbox-catalog.js"
 import { restoreFromCloud } from "./infra/sandbox-cloud-restore.js"
 import {
@@ -217,11 +217,11 @@ export const startSandboxes = (
   const cloudSandboxes = makeCloudSandboxClient({ dataDir: options.dataDir, env: options.env })
   return {
     sandboxes: machines,
-    storeArchive: (request, localBase) =>
+    storeArchive: (request, local) =>
       storeSandboxArchive(
         {
           cloud: cloudSandboxes,
-          local: localServer(localBase),
+          local,
           serverId: options.serverId,
           clock: { now: Date.now, sleep: (ms) => delay(ms) },
           log: (line) => console.log(line)
