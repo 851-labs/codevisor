@@ -5,7 +5,7 @@ struct SandboxEditProviderPage: View {
   let provider: ServerSandboxProvider
   let vendor: ServerSandboxVendor
   let model: SandboxSettingsModel
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   let onDone: () -> Void
   @State private var draft: SandboxProviderDraft
   @State private var status: String?
@@ -15,7 +15,7 @@ struct SandboxEditProviderPage: View {
     provider: ServerSandboxProvider,
     vendor: ServerSandboxVendor,
     model: SandboxSettingsModel,
-    client: any CodevisorServerClienting,
+    client: any SandboxClienting,
     onDone: @escaping () -> Void
   ) {
     self.provider = provider

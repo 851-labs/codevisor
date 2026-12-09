@@ -1,6 +1,14 @@
 import Foundation
 
-public extension CodevisorServerClienting {
+public extension SandboxClienting {
+  func sandboxConsent() async throws -> CloudSandboxConsent? {
+    nil
+  }
+
+  func agreeToSandboxStatement(version: Int) async throws -> CloudSandboxConsent {
+    throw CodevisorServerClientError.invalidResponse
+  }
+
   func sandboxVendors() async throws -> ServerSandboxVendors {
     ServerSandboxVendors()
   }

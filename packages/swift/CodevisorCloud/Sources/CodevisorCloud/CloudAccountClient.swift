@@ -117,6 +117,7 @@ public enum CloudAccountClientError: Error, Equatable, Sendable, LocalizedError 
 public protocol CloudAccountClienting: Sendable {
   func emailAuthentication(_ request: CloudEmailAuthRequest) async throws -> String?
   func pluginRequest(path: String, method: String, body: Data?, token: String?) async throws -> Data
+  func sandboxRequest(path: String, method: String, body: Data?, token: String) async throws -> (Data, Int)
   func discover() async throws -> CloudInstanceInfo
   func verifyOneTimeToken(_ ott: String) async throws -> String
   func generateOneTimeToken(token: String) async throws -> String
@@ -282,6 +283,14 @@ public final class CloudAccountClient: CloudAccountClienting, Sendable {
   private func escaped(_ pathComponent: String) -> String {
     pathComponent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
       ?? pathComponent
+  }
+
+  func sandboxURL(_ path: String) throws -> URL {
+    try url(for: path, base: endpoints.baseURL(.api, for: baseURL))
+  }
+
+  func sendRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    try await send(request)
   }
 
   private func url(for path: String, base: URL) throws -> URL {

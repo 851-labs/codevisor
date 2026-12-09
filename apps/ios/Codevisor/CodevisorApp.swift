@@ -48,6 +48,7 @@ struct CodevisorApp: App {
     if let environment {
       HomeView(initialRoute: initialRoute)
         .modifier(ThemedRoot())
+        .modifier(SandboxConsentPrompt())
         .environment(environment)
         .onAppear { LaunchTimeline.shared.mark(.firstScreen) }
         .task { await bootstrap(environment: environment) }

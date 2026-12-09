@@ -15,13 +15,18 @@ struct SandboxesSettingsScreen: View {
     return ready?.id ?? machines.selectedMachineId
   }
 
-  private var client: any CodevisorServerClienting {
-    environment.machines.client(for: Self.machineId(in: environment.machines))
+  private var client: any SandboxClienting {
+    let machineId = Self.machineId(in: environment.machines)
+    let machine =
+      environment.machines.availability(for: machineId) == .ready
+      ? environment.machines.client(for: machineId) : nil
+    return RoutedSandboxClient(cloud: environment.cloud.sandboxClient, machine: machine)
   }
 
   var body: some View {
     List {
       if !model.hasNothingSetUp {
+        SandboxConsentSection(model: model, client: client)
         SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting) {
           navigate(.push(.editProfile(profileId: $0.id)))
         }
@@ -50,7 +55,7 @@ struct SandboxesSettingsScreen: View {
 
   private var reloadKey: [String] {
     let revisions = SandboxSettingsModel.syncNamespaces.map { environment.configSync.revisionsByNamespace[$0] ?? 0 }
-    return reachableMachines.map(\.id) + revisions.map(String.init)
+    return reachableMachines.map(\.id) + revisions.map(String.init) + [String(environment.cloud.sandboxClient != nil)]
   }
 
   private var reachableMachines: [CodevisorMachine] {

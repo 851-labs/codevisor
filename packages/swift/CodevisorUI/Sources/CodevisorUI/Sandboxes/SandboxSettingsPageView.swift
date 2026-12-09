@@ -4,13 +4,13 @@ import SwiftUI
 public struct SandboxSettingsPageView: View {
   let page: SandboxSettingsPage
   let model: SandboxSettingsModel
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   let navigate: (SandboxSettingsNavigation) -> Void
 
   public init(
     page: SandboxSettingsPage,
     model: SandboxSettingsModel,
-    client: any CodevisorServerClienting,
+    client: any SandboxClienting,
     navigate: @escaping (SandboxSettingsNavigation) -> Void
   ) {
     self.page = page

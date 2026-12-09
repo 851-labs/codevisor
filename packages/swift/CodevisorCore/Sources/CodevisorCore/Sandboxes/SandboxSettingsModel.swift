@@ -12,12 +12,15 @@ public enum SandboxProviderSave: Equatable, Sendable {
 @Observable
 public final class SandboxSettingsModel {
   public static let syncNamespaces = ["sandbox-accounts", "sandbox-profiles"]
+  public static let statement =
+    "Codevisor Cloud will store your provider key and your Claude, Codex and git sign-ins, and the keys your MCP servers and plugins use, so it can run sandboxes when none of your devices are online. Removing your last provider deletes them from Codevisor Cloud."
 
   public private(set) var vendors = ServerSandboxVendors()
   public private(set) var providers: [ServerSandboxProvider] = []
   public private(set) var profiles: [ServerSandboxProfile] = []
   public private(set) var hosts: [SandboxHost] = []
   public private(set) var hasLoaded = false
+  public private(set) var consent: CloudSandboxConsent?
   public private(set) var refusedFieldKey: String?
   public var errorMessage: String? {
     didSet {
@@ -28,19 +31,38 @@ public final class SandboxSettingsModel {
 
   public init() {}
 
-  public func load(from client: any CodevisorServerClienting, machines: [SandboxMachine]) async {
+  public func load(from client: any SandboxClienting, machines: [SandboxMachine]) async {
     async let vendors = try? client.sandboxVendors()
     async let providers = try? client.sandboxProviders()
     async let profiles = try? client.sandboxProfiles()
+    async let consent = try? client.sandboxConsent()
     self.vendors = await vendors ?? self.vendors
     self.providers = await providers ?? self.providers
     self.profiles = await profiles ?? self.profiles
+    self.consent = await consent ?? self.consent
     guard !Task.isCancelled else { return }
     hasLoaded = true
     await loadHosts(on: machines)
   }
 
   public func vendor(_ id: String) -> ServerSandboxVendor? { vendors.vendor(id) }
+
+  public static func usesCloudSandboxes(in configSync: ConfigSync) -> Bool {
+    (syncNamespaces + [SandboxMachineProfiles.recordsNamespace]).contains { namespace in
+      configSync.entries(namespace: namespace).contains { entry in
+        entry.deleted != true
+          && RoutedSandboxClient.cloudHostedVendors.contains(entry.value["provider"]?.stringValue ?? "")
+      }
+    }
+  }
+
+  public func showsStatement(for vendor: String) -> Bool {
+    RoutedSandboxClient.cloudHostedVendors.contains(vendor) && consent?.agreed == false
+  }
+
+  public func agree(using client: any SandboxClienting) async throws {
+    consent = try await client.agreeToSandboxStatement(version: consent?.statementVersion ?? 1)
+  }
 
   public func profile(_ id: String) -> ServerSandboxProfile? {
     profiles.first { $0.id == id }
@@ -67,7 +89,7 @@ public final class SandboxSettingsModel {
     return hosts.filter { $0.capabilities.contains(capability) }
   }
 
-  public func loadMaximums(of providerId: String?, from client: any CodevisorServerClienting) async {
+  public func loadMaximums(of providerId: String?, from client: any SandboxClienting) async {
     guard let providerId, let maximums = try? await client.sandboxProviderMaximums(id: providerId) else { return }
 
     planMaximums[providerId] = maximums
@@ -113,13 +135,14 @@ public final class SandboxSettingsModel {
   }
 
   public func save(
-    _ draft: SandboxProviderDraft, using client: any CodevisorServerClienting
+    _ draft: SandboxProviderDraft, using client: any SandboxClienting
   ) async
     -> SandboxProviderSave
   {
     guard let request = draft.request else { return .failed }
 
     do {
+      if showsStatement(for: request.vendor) { try await agree(using: client) }
       let provider =
         if let id = draft.providerId {
           try await client.updateSandboxProvider(id: id, request)
@@ -135,7 +158,7 @@ public final class SandboxSettingsModel {
     }
   }
 
-  public func save(_ draft: SandboxProfileDraft, using client: any CodevisorServerClienting) async -> Bool {
+  public func save(_ draft: SandboxProfileDraft, using client: any SandboxClienting) async -> Bool {
     guard let request = draft.request else { return false }
 
     return await attempt {
@@ -149,7 +172,7 @@ public final class SandboxSettingsModel {
     }
   }
 
-  public func delete(_ profile: ServerSandboxProfile, using client: any CodevisorServerClienting) async {
+  public func delete(_ profile: ServerSandboxProfile, using client: any SandboxClienting) async {
     _ = await attempt {
       try await client.deleteSandboxProfile(id: profile.id)
       profiles.removeAll { $0.id == profile.id }
@@ -157,9 +180,15 @@ public final class SandboxSettingsModel {
   }
 
   public func removal(
-    of provider: ServerSandboxProvider, on machines: [SandboxMachine], offline: [String]
+    of provider: ServerSandboxProvider, on machines: [SandboxMachine], offline: [String],
+    cloud: (any SandboxClienting)? = nil
   ) async -> SandboxProviderRemoval {
-    let sandboxes = await Self.sandboxes(on: machines)
+    let sandboxes =
+      if let cloud, Self.isCloudHosted(provider) {
+        (try? await cloud.sandboxes()) ?? []
+      } else {
+        await Self.sandboxes(on: machines)
+      }
     return SandboxProviderRemoval(
       providerTitle: title(of: provider),
       profileCount: profiles(of: provider).count,
@@ -167,14 +196,24 @@ public final class SandboxSettingsModel {
       offlineMachineNames: offline)
   }
 
-  public func delete(_ provider: ServerSandboxProvider, on machines: [SandboxMachine]) async -> Bool {
+  public func delete(
+    _ provider: ServerSandboxProvider, on machines: [SandboxMachine], cloud: (any SandboxClienting)? = nil
+  ) async -> Bool {
     await attempt {
-      for machine in machines {
-        try await Self.deleteWithProfiles(provider, on: machine)
+      if let cloud, Self.isCloudHosted(provider) {
+        try await cloud.deleteSandboxProviderAndProfiles(id: provider.id)
+      } else {
+        for machine in machines {
+          try await Self.deleteWithProfiles(provider, on: machine)
+        }
       }
       profiles.removeAll { $0.providerId == provider.id }
       providers.removeAll { $0.id == provider.id }
     }
+  }
+
+  private static func isCloudHosted(_ provider: ServerSandboxProvider) -> Bool {
+    RoutedSandboxClient.cloudHostedVendors.contains(provider.vendor)
   }
 
   private static func deleteWithProfiles(_ provider: ServerSandboxProvider, on machine: SandboxMachine) async throws {

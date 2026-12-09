@@ -10,8 +10,9 @@ struct SandboxesSettingsView: View {
 
   private var router: SettingsRouter { SettingsRouter.shared }
 
-  private var client: any CodevisorServerClienting {
-    environment.machines.client(for: CodevisorMachine.local.id)
+  private var client: any SandboxClienting {
+    RoutedSandboxClient(
+      cloud: environment.cloud.sandboxClient, machine: environment.machines.client(for: CodevisorMachine.local.id))
   }
 
   var body: some View {
@@ -19,8 +20,11 @@ struct SandboxesSettingsView: View {
       if model.hasNothingSetUp {
         SandboxEmptyState { sheet = .newProvider }
       } else {
-        Form { SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting) }
-          .formStyle(.grouped)
+        Form {
+          SandboxConsentSection(model: model, client: client)
+          SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting)
+        }
+        .formStyle(.grouped)
       }
     }
     .settingsAddToolbarItem {
@@ -42,6 +46,7 @@ struct SandboxesSettingsView: View {
   private var reloadKey: [String] {
     let revisions = SandboxSettingsModel.syncNamespaces.map { environment.configSync.revisionsByNamespace[$0] ?? 0 }
     return environment.machines.allMachines.map(\.id) + revisions.map(String.init)
+      + [String(environment.cloud.sandboxClient != nil)]
   }
 
   private var reachableMachines: [SandboxMachine] {

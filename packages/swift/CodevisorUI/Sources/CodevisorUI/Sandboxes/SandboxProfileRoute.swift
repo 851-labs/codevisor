@@ -4,7 +4,7 @@ import SwiftUI
 struct SandboxProfileRoute: View {
   let profileId: String
   let model: SandboxSettingsModel
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   let navigate: (SandboxSettingsNavigation) -> Void
   @State private var lastShown: ServerSandboxProfile?
 

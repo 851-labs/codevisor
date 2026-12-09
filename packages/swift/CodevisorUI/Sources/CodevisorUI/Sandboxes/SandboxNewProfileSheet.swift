@@ -4,7 +4,7 @@ import SwiftUI
 struct SandboxNewProfileSheet: View {
   @Environment(\.dismiss) private var dismiss
   let model: SandboxSettingsModel
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   let provider: ServerSandboxProvider
 
   var body: some View {

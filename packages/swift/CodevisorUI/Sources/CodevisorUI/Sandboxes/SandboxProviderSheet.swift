@@ -4,7 +4,7 @@ import SwiftUI
 struct SandboxProviderSheet: View {
   @Environment(\.dismiss) private var dismiss
   let model: SandboxSettingsModel
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   var editing: ServerSandboxProvider?
   var onAdded: (ServerSandboxProvider) -> Void = { _ in }
   @State private var path: [String] = []

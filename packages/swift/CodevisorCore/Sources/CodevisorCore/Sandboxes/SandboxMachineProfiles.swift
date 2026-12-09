@@ -16,7 +16,7 @@ public struct SandboxMachineProfile: Equatable, Sendable {
 
 public struct SandboxOwner: Sendable {
   let deviceId: String
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
 }
 
 public struct SandboxMachineProfilesLoadKey: Equatable, Sendable {
@@ -77,7 +77,7 @@ public final class SandboxMachineProfiles {
     if restoringByOwner[ownerDeviceId] != loaded.restoring { restoringByOwner[ownerDeviceId] = loaded.restoring }
   }
 
-  private nonisolated static func sandboxes(on client: any CodevisorServerClienting) async -> OwnerSandboxes? {
+  private nonisolated static func sandboxes(on client: any SandboxClienting) async -> OwnerSandboxes? {
     async let sandboxes = try? client.sandboxes()
     async let profiles = try? client.sandboxProfiles()
     guard let sandboxes = await sandboxes, let profiles = await profiles else { return nil }
