@@ -28,7 +28,7 @@ public struct SandboxEnableScreen: View {
           .font(.system(size: 28, weight: .semibold))
           .foregroundStyle(.white)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(Color.accentColor.gradient)
+          .background(SettingsSectionIcon.sandboxes.tint.gradient)
       }
       .frame(maxWidth: 360)
       Button(isEnabling ? "Enabling…" : "Continue", action: enable)
