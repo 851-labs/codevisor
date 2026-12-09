@@ -99,7 +99,7 @@ struct RootView: View {
       .modifier(ChromiumBrowserHostSync())
       .modifier(CloudAuthDeeplinkHandling())
       .modifier(KeyboardNavigationPrompt())
-      .modifier(SandboxConsentPrompt())
+      .modifier(SandboxEnablement())
   }
 
   private func openNotificationSession(_ sessionId: UUID, serverId: String) {

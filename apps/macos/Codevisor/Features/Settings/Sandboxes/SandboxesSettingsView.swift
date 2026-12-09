@@ -11,25 +11,25 @@ struct SandboxesSettingsView: View {
   private var router: SettingsRouter { SettingsRouter.shared }
 
   private var client: any SandboxClienting {
-    RoutedSandboxClient(
-      cloud: environment.cloud.sandboxClient, machine: environment.machines.client(for: CodevisorMachine.local.id))
+    environment.sandboxClient(onMachine: CodevisorMachine.local.id)
   }
 
   var body: some View {
     Group {
-      if model.hasNothingSetUp {
+      if model.needsEnabling {
+        SandboxEnableScreen(model: model, client: client)
+      } else if model.hasNothingSetUp {
         SandboxEmptyState { sheet = .newProvider }
       } else {
-        Form {
-          SandboxConsentSection(model: model, client: client)
-          SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting)
-        }
-        .formStyle(.grouped)
+        Form { SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting) }
+          .formStyle(.grouped)
       }
     }
     .settingsAddToolbarItem {
-      SettingsAddButton("Add Provider") { sheet = .newProvider }
-        .disabled(!model.hasLoaded)
+      if !model.needsEnabling {
+        SettingsAddButton("Add Provider") { sheet = .newProvider }
+          .disabled(!model.hasLoaded)
+      }
     }
     .modifier(SandboxSettingsSheets(sheet: $sheet, model: model, client: client))
     .modifier(SandboxProviderDeletion(provider: $deleting, model: model, client: client))

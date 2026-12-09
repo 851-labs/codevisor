@@ -27,8 +27,8 @@ private final class ConsentFake: SandboxClienting, @unchecked Sendable {
 @MainActor
 @Suite("Agreeing to Codevisor Cloud storing what sandboxes need")
 struct SandboxConsentTests {
-  @Test("Adding the first cloud provider is the agreement, and the statement shows until then")
-  func addingAgrees() async throws {
+  @Test("Sandboxes ask to be enabled once, and adding a provider afterwards asks nothing")
+  func enablingOnce() async throws {
     let client = ConsentFake()
     let model = SandboxSettingsModel()
     await model.load(from: client, machines: [])
@@ -38,11 +38,11 @@ struct SandboxConsentTests {
     var draft = SandboxProviderDraft(vendor: vendor)
     draft.fields.text["apiKey"] = "dtn_key"
 
-    #expect(model.showsStatement(for: "daytona"))
-    #expect(!model.showsStatement(for: "tart"))
+    #expect(model.needsEnabling)
+    await model.enable(using: client)
+    #expect(!model.needsEnabling)
     _ = await model.save(draft, using: client)
 
     #expect(client.calls == ["agree 1", "add daytona"])
-    #expect(!model.showsStatement(for: "daytona"))
   }
 }

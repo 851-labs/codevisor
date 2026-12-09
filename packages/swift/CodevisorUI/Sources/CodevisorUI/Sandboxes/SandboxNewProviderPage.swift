@@ -29,7 +29,6 @@ struct SandboxNewProviderPage: View {
       onAction: add
     ) {
       SandboxProviderFields(draft: $draft, vendor: vendor, model: model)
-      if model.showsStatement(for: vendor.id) { SandboxStatement() }
     }
     .onAppear { model.errorMessage = nil }
   }

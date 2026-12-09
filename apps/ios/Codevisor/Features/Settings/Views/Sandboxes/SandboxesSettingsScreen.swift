@@ -16,17 +16,12 @@ struct SandboxesSettingsScreen: View {
   }
 
   private var client: any SandboxClienting {
-    let machineId = Self.machineId(in: environment.machines)
-    let machine =
-      environment.machines.availability(for: machineId) == .ready
-      ? environment.machines.client(for: machineId) : nil
-    return RoutedSandboxClient(cloud: environment.cloud.sandboxClient, machine: machine)
+    environment.sandboxClient(onMachine: Self.machineId(in: environment.machines))
   }
 
   var body: some View {
     List {
-      if !model.hasNothingSetUp {
-        SandboxConsentSection(model: model, client: client)
+      if !model.hasNothingSetUp && !model.needsEnabling {
         SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting) {
           navigate(.push(.editProfile(profileId: $0.id)))
         }
@@ -34,7 +29,9 @@ struct SandboxesSettingsScreen: View {
     }
     .environment(\.defaultMinListRowHeight, SandboxProviderTitleRow.height)
     .overlay {
-      if model.hasNothingSetUp {
+      if model.needsEnabling {
+        SandboxEnableScreen(model: model, client: client)
+      } else if model.hasNothingSetUp {
         SandboxEmptyState()
       }
     }
@@ -42,8 +39,10 @@ struct SandboxesSettingsScreen: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        SandboxAddProviderButton(isPrimary: model.hasNothingSetUp) { sheet = .newProvider }
-          .disabled(!model.hasLoaded)
+        if !model.needsEnabling {
+          SandboxAddProviderButton(isPrimary: model.hasNothingSetUp) { sheet = .newProvider }
+            .disabled(!model.hasLoaded)
+        }
       }
     }
     .modifier(SandboxSettingsSheets(sheet: $sheet, model: model, client: client))

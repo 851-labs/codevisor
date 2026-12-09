@@ -13,7 +13,7 @@ public enum SandboxProviderSave: Equatable, Sendable {
 public final class SandboxSettingsModel {
   public static let syncNamespaces = ["sandbox-accounts", "sandbox-profiles"]
   public static let statement =
-    "Codevisor Cloud will store your provider key and your Claude, Codex and git sign-ins, and the keys your MCP servers and plugins use, so it can run sandboxes when none of your devices are online. Removing your last provider deletes them from Codevisor Cloud."
+    "Codevisor Cloud keeps your provider keys and sign-ins so sandboxes run when your devices are off."
 
   public private(set) var vendors = ServerSandboxVendors()
   public private(set) var providers: [ServerSandboxProvider] = []
@@ -56,12 +56,21 @@ public final class SandboxSettingsModel {
     }
   }
 
-  public func showsStatement(for vendor: String) -> Bool {
-    RoutedSandboxClient.cloudHostedVendors.contains(vendor) && consent?.agreed == false
+  public var needsEnabling: Bool { consent?.agreed == false }
+
+  public func enablementBadge(_ configSync: ConfigSync) -> Int {
+    needsEnabling && Self.usesCloudSandboxes(in: configSync) ? 1 : 0
   }
 
-  public func agree(using client: any SandboxClienting) async throws {
-    consent = try await client.agreeToSandboxStatement(version: consent?.statementVersion ?? 1)
+  public func loadConsent(from client: any SandboxClienting) async {
+    guard let consent = try? await client.sandboxConsent() else { return }
+    self.consent = consent
+  }
+
+  public func enable(using client: any SandboxClienting) async {
+    _ = await attempt {
+      consent = try await client.agreeToSandboxStatement(version: consent?.statementVersion ?? 1)
+    }
   }
 
   public func profile(_ id: String) -> ServerSandboxProfile? {
@@ -142,7 +151,6 @@ public final class SandboxSettingsModel {
     guard let request = draft.request else { return .failed }
 
     do {
-      if showsStatement(for: request.vendor) { try await agree(using: client) }
       let provider =
         if let id = draft.providerId {
           try await client.updateSandboxProvider(id: id, request)

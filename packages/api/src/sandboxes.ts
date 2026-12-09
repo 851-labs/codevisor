@@ -297,8 +297,7 @@ export const isCloudHostedSandboxProvider = (provider: string): boolean =>
 
 export const SANDBOX_STATEMENT_VERSION = 1
 export const SANDBOX_CONSENT_NEEDED = "sandboxConsentNeeded"
-export const SANDBOX_CONSENT_NEEDED_MESSAGE =
-  "Agree to Codevisor Cloud storing what sandboxes need first"
+export const SANDBOX_CONSENT_NEEDED_MESSAGE = "Enable sandboxes in Settings › Sandboxes first"
 
 export const SandboxConsentResponse = Schema.Struct({
   agreed: Schema.Boolean,
