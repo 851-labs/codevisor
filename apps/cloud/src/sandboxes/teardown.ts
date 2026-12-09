@@ -60,7 +60,10 @@ const failingWith = async <A>(
 
 const saveFirst = async (deps: ManagerDeps, sandbox: Sandbox): Promise<SavedSandbox> => {
   let running = sandbox
-  if (sandbox.power !== undefined) running = await startSandbox(deps, sandbox)
+  if (sandbox.power !== undefined) {
+    running = await startSandbox(deps, sandbox)
+    await deps.records.put({ ...running, state: "destroying" })
+  }
   const providerMachineId = running.providerMachineId
   if (providerMachineId === undefined) throw new Error("the provider no longer has it")
   const recipients = await recipientsFor(deps, running)

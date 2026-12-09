@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { fakeSandboxWorld, type FakeSandboxWorld } from "./sandbox-test-support.ts"
 
@@ -142,6 +142,24 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
       remoteProjectId: "remote-project",
       recipients: [{ deviceId: "mac-1", publicKey: "mac-public-key" }]
     })
+  })
+
+  it("wakes a paused sandbox to save its chats, and keeps showing it as being destroyed", async () => {
+    const world = await fakeSandboxWorld()
+    const sandbox = await readySandbox(world)
+    await world.manager.stop(sandbox.id)
+    await world.settled()
+    const put = vi.spyOn(world.deps.records, "put")
+
+    await world.manager.destroy(sandbox.id)
+    await world.settled()
+    const states = put.mock.calls.map(([record]) => record.state)
+
+    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({
+      state: "archived",
+      hasSavedChats: true
+    })
+    expect(states.at(-2)).toBe("destroying")
   })
 
   it("forgets an archived sandbox only once its package has reached one of your machines", async () => {
