@@ -216,19 +216,21 @@ describe("sandbox profiles", () => {
       id: "studio",
       values: { machineId: "server-studio" }
     })
-    await harness.settings.putProfile({ ...FAKE_PROFILE, id: "newer", provider: "vercel" })
+    await harness.settings.putProfile({ ...FAKE_PROFILE, id: "newer", provider: "tart" })
+    await harness.settings.putProfile({ ...FAKE_PROFILE, id: "waiting", provider: "vercel" })
 
     const availability = await jsonRequest(server, "/v1/sandbox-profiles/availability")
 
     expect(availability.body).toEqual({
       profiles: [
-        { profileId: "newer", disabledReason: "Update Codevisor to use vercel sandboxes" },
+        { profileId: "newer", disabledReason: "Update Codevisor to use tart sandboxes" },
         { profileId: "orphan", disabledReason: "Its Fake provider was removed" },
         {
           profileId: "profile-1",
           disabledReason: "This Mac already runs 2 macOS VMs"
         },
-        { profileId: "studio", disabledReason: "Runs on another Mac" }
+        { profileId: "studio", disabledReason: "Runs on another Mac" },
+        { profileId: "waiting", disabledReason: "Enable sandboxes in Settings › Sandboxes first" }
       ]
     })
   })

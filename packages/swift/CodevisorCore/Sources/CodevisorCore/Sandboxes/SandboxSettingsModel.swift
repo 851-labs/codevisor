@@ -49,7 +49,8 @@ public final class SandboxSettingsModel {
 
   public static func usesCloudSandboxes(in configSync: ConfigSync) -> Bool {
     (syncNamespaces + [SandboxMachineProfiles.recordsNamespace]).contains { namespace in
-      configSync.entries(namespace: namespace).contains { entry in
+      _ = configSync.revisionsByNamespace[namespace]
+      return configSync.entries(namespace: namespace).contains { entry in
         entry.deleted != true
           && RoutedSandboxClient.cloudHostedVendors.contains(entry.value["provider"]?.stringValue ?? "")
       }
