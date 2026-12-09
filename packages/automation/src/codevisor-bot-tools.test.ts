@@ -1,3 +1,4 @@
+import { remoteSessionKey } from "@codevisor/api"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { makeCodevisorProvider } from "./codevisor-provider.js"
@@ -132,5 +133,29 @@ describe("bot tools", () => {
       { method: "GET", path: "/v1/bots/b1/messages", query: "?sentByAgentId=caller&limit=5" }
     ])
     expect(read).toEqual({ threadId: "t1", items: [message], next: 2 })
+  })
+
+  it("message a bot as an agent on another machine, with its name and harness", async () => {
+    const sent = fakeServer({ threadId: "t1" })
+    const remote = {
+      sessionId: remoteSessionKey("machine-b", "caller"),
+      remoteCaller: { name: "Fix login", harnessId: "claude-code" }
+    }
+
+    await provider().invoke(remote, "bots.message", { botId: "b1", text: "Is the build green?" })
+
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        path: "/v1/bots/b1/messages",
+        body: {
+          text: "Is the build green?",
+          sentByAgentId: "caller",
+          sentByAgentMachineId: "machine-b",
+          sentByName: "Fix login",
+          sentByHarnessId: "claude-code"
+        }
+      }
+    ])
   })
 })

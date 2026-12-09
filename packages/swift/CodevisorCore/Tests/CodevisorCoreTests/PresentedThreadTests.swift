@@ -5,12 +5,13 @@ import Testing
 
 @Suite("A thread in the transcript")
 struct PresentedThreadTests {
-  @Test("Each thread message becomes a bot bubble that names its author")
+  @Test("Each thread message becomes a bot bubble that names its author and its harness")
   func messagesNameTheirAuthors() {
     let record = ServerBot.fixture(name: "Release")
     let releaseSide = ServerThreadParticipant(
       kind: .bot, name: "Release", agentId: record.sessionId, botId: record.id.uppercased())
-    let agent = ServerThreadParticipant(kind: .agent, name: "Fix login", agentId: "agent-1", machineId: "machine-b")
+    let agent = ServerThreadParticipant(
+      kind: .agent, name: "Fix login", agentId: "agent-1", machineId: "machine-b", harnessId: "codex")
     let messages = [
       ServerThreadMessage(
         id: "m1", threadId: "t1", sequence: 1, from: agent, text: "Login is **fixed**.",
@@ -28,7 +29,7 @@ struct PresentedThreadTests {
     #expect(conversation.messages.map(\.sender) == [.bot, .bot])
     #expect(
       conversation.messages.map(\.author) == [
-        TranscriptBotAuthor(id: "agent-1", name: "Fix login"),
+        TranscriptBotAuthor(id: "agent-1", name: "Fix login", harnessId: "codex"),
         TranscriptBotAuthor(id: record.id.uppercased(), name: "Release"),
       ])
     #expect(conversation.messages.map(\.text) == ["Login is **fixed**.", "Thanks."])

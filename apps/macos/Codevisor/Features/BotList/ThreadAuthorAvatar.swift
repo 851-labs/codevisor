@@ -12,7 +12,7 @@ struct ThreadAuthorAvatar: View {
       BotAvatar(bot: bot, size: TranscriptAuthorAvatarMetrics.size)
         .accessibilityLabel(author.name)
     } else {
-      Image(systemName: "bubble.and.pencil")
+      CodevisorSymbol.harness(author.harnessId, fallback: "bubble.and.pencil")
         .font(.system(size: TranscriptAuthorAvatarMetrics.size * 0.42))
         .foregroundStyle(.secondary)
         .frame(width: TranscriptAuthorAvatarMetrics.size, height: TranscriptAuthorAvatarMetrics.size)

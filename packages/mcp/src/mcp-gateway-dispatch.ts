@@ -226,6 +226,7 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
         ...callContext,
         remoteCaller: {
           name: remote.sessionTitle,
+          harnessId: remote.sessionHarnessId,
           botId: remote.botId,
           createdByAgentId: remote.createdByAgentId,
           createdByAgentMachineId: remote.createdByAgentMachineId

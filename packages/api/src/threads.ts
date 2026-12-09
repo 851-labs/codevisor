@@ -5,7 +5,8 @@ export const ThreadParticipant = Schema.Struct({
   name: Schema.String,
   agentId: Schema.String,
   botId: Schema.optional(Schema.String),
-  machineId: Schema.optional(Schema.String)
+  machineId: Schema.optional(Schema.String),
+  harnessId: Schema.optional(Schema.String)
 })
 export type ThreadParticipant = typeof ThreadParticipant.Type
 
@@ -32,6 +33,7 @@ export const MessageBotRequest = Schema.Struct({
   sentByAgentMachineId: Schema.optional(Schema.String),
   sentByBotId: Schema.optional(Schema.String),
   sentByName: Schema.optional(Schema.String),
+  sentByHarnessId: Schema.optional(Schema.String),
   senderCreatedByAgentId: Schema.optional(Schema.String),
   senderCreatedByAgentMachineId: Schema.optional(Schema.String)
 })

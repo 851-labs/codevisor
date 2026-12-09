@@ -11,6 +11,7 @@ export interface SenderClaim {
   readonly machineId?: string | undefined
   readonly botId?: string | undefined
   readonly name?: string | undefined
+  readonly harnessId?: string | undefined
   readonly createdByAgentId?: string | undefined
   readonly createdByAgentMachineId?: string | undefined
 }
@@ -54,13 +55,13 @@ const senderElsewhere = (
   { services, request, config }: RouteContext,
   claim: SenderClaim & { readonly agentId: string; readonly machineId: string }
 ): Sender => {
-  const { agentId, machineId, botId, name } = claim
+  const { agentId, machineId, botId, name, harnessId } = claim
   assertAgentVerified(config.id, { agentId, machineId }, remoteCallerAgent(services, request))
   if (botId !== undefined) {
     return { party: { kind: "remoteBot", botId, agentId, machineId, name: name ?? "Bot" } }
   }
   const startedBy = starter(claim.createdByAgentId, claim.createdByAgentMachineId ?? machineId)
-  return { party: { kind: "agent", agentId, machineId, name }, ...startedBy }
+  return { party: { kind: "agent", agentId, machineId, name, harnessId }, ...startedBy }
 }
 
 const senderHere = async ({ services, config }: RouteContext, agentId: string): Promise<Sender> => {

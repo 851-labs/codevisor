@@ -21,7 +21,10 @@ extension TranscriptBotConversation {
     TranscriptBotMessage(
       id: message.id, sender: .bot, text: message.text,
       sentAt: ServerTimestamp.date(from: message.createdAt),
-      author: TranscriptBotAuthor(id: message.from.botId ?? message.from.agentId, name: message.from.name))
+      author: TranscriptBotAuthor(
+        id: message.from.botId ?? message.from.agentId,
+        name: message.from.name,
+        harnessId: message.from.harnessId))
   }
 
   private static func voiceChatMessage(_ message: ServerThreadMessage) -> TranscriptBotMessage {

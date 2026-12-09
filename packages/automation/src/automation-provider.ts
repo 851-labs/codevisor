@@ -10,6 +10,7 @@ export interface ComputerUseApp {
 
 export interface RemoteCaller {
   readonly name?: string | undefined
+  readonly harnessId?: string | undefined
   readonly botId?: string | undefined
   readonly createdByAgentId?: string | undefined
   readonly createdByAgentMachineId?: string | undefined

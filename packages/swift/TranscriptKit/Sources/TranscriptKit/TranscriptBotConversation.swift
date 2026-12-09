@@ -15,10 +15,12 @@ public enum TranscriptDelivery: Equatable, Sendable {
 public struct TranscriptBotAuthor: Equatable, Sendable {
   public let id: String
   public let name: String
+  public let harnessId: String?
 
-  public init(id: String, name: String) {
+  public init(id: String, name: String, harnessId: String? = nil) {
     self.id = id
     self.name = name
+    self.harnessId = harnessId
   }
 }
 
