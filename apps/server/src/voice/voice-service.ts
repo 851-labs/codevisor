@@ -76,7 +76,7 @@ export const makeVoiceService = (live: LiveApi): VoiceService => {
       })
       const stopListening = host.fanout.subscribe((event) => {
         const reply = thread.botReply(event)
-        if (reply !== undefined) relay.botSaid(`${bot.name} replied: ${reply.text}`)
+        if (reply !== undefined) relay.botSaid(reply.text)
       })
       return relay
     })

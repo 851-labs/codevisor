@@ -96,14 +96,16 @@ const talkingSection: ReadonlyArray<string> = [
 const callsSection: ReadonlyArray<string> = [
   "## Voice calls",
   paragraph(
-    "The user can also call you. On a call they talk with their voice assistant, an agent Codevisor",
-    "runs for them. It passes on what they say as `thread.message` events from an agent named",
-    `"${VOICE_AGENT_NAME}", and reads your replies in that thread aloud to them.`
+    "The user can also call you. On a call a voice assistant, an agent Codevisor runs for them,",
+    "speaks for you. It passes on what the user says, in their own words, as `thread.message`",
+    `events from an agent named "${VOICE_AGENT_NAME}", and says your replies in that thread to them`,
+    "as you."
   ),
   bullets(
     paragraph(
       "What the voice assistant passes on is the user talking to you. Act on it the way you act on",
-      "a message from them, and don't ask them to confirm it or to write to you instead."
+      "a message from them, and answer them directly, as you would in your chat. Don't ask them to",
+      "confirm it or to write to you instead."
     ),
     paragraph(
       "Answer in that thread, with `messages.send` and its `threadId`. The user is listening, not",

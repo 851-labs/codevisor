@@ -222,7 +222,7 @@ describe("/v1/voice", () => {
         delegation: { type: "responses", responses: { tools: [{ name: MESSAGE_BOT_TOOL }] } }
       }
     })
-    expect(request?.session.instructions).toContain("Release Helper is one of the user's bots")
+    expect(request?.session.instructions).toContain("You are the voice of Release Helper")
     expect(await threads(running, bot.id)).toEqual([])
 
     const connection = live.connections[0]!
@@ -242,7 +242,7 @@ describe("/v1/voice", () => {
     const [thread] = await threads(running, bot.id)
     await botSends(running, bot.sessionId, "Somewhere else entirely")
     await botReplies(running, bot.sessionId, thread!.threadId, "Yes, it passed.")
-    expect(spoken(connection)).toEqual([[null, "Release Helper replied: Yes, it passed."]])
+    expect(spoken(connection)).toEqual([[null, "Yes, it passed."]])
   })
 
   it("moves the call when it is started again, keeps a reply that comes after it ends, and remembers the thread next time", async () => {
@@ -261,7 +261,7 @@ describe("/v1/voice", () => {
     const [thread] = await threads(running, bot.id)
     await botReplies(running, bot.sessionId, thread!.threadId, "Shipping now")
     expect(spoken(first!)).toEqual([])
-    expect(spoken(current!)).toEqual([[null, "Release Helper replied: Shipping now"]])
+    expect(spoken(current!)).toEqual([[null, "Shipping now"]])
 
     const ended = await jsonRequest(running.server, `/v1/voice/calls/${second.id}`, {
       method: "DELETE"
@@ -271,11 +271,11 @@ describe("/v1/voice", () => {
     current?.emit({ type: "session.closed", reason: "close_requested" })
     const late = await botReplies(running, bot.sessionId, thread!.threadId, "Shipped")
     expect(late.status).toBe(200)
-    expect(spoken(current!)).toEqual([[null, "Release Helper replied: Shipping now"]])
+    expect(spoken(current!)).toEqual([[null, "Shipping now"]])
 
     await call(running, bot.sessionId)
     const remembered = live.sessions[2]?.session.input[0]?.content[0]?.text
-    expect(remembered).toContain("You: Ship it")
-    expect(remembered).toContain("Release Helper: Shipped")
+    expect(remembered).toContain("User: Ship it")
+    expect(remembered).toContain("You: Shipped")
   })
 })
