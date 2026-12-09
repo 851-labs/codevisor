@@ -4,6 +4,7 @@ import {
   MACHINE_ENVIRONMENT_NAMESPACES,
   SKILLS_NAMESPACE
 } from "@codevisor/api"
+import { holdsCloudPointer } from "@codevisor/harness-manager/sign-ins"
 import { mergeSyncEntries, type SyncEntryRecord } from "@codevisor/sync/entries"
 import { Schema } from "effect"
 
@@ -66,7 +67,8 @@ export const machineEnvironment = (store: SandboxStore, userId: string): Machine
       if (!isMachineEnvironmentNamespace(namespace)) {
         throw new SandboxFailure(400, `${namespace} isn't part of a machine's environment`)
       }
-      const { merged, changed } = mergeSyncEntries(await entries(namespace), incoming)
+      const sealed = incoming.filter((entry) => !holdsCloudPointer(entry.value))
+      const { merged, changed } = mergeSyncEntries(await entries(namespace), sealed)
       if (changed.length > 0) await store.putSecret(userId, "environment", namespace, merged)
       return changed.length
     },

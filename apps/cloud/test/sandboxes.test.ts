@@ -98,6 +98,21 @@ describe("sandbox settings in Codevisor Cloud", () => {
       method: "PUT",
       ...json({ signIns: [{ host: "github.com", token: "ghp_secret_value" }] }, key)
     })
+    await call("/api/sandbox-environment/namespaces/harness-shared-accounts", {
+      method: "PUT",
+      ...json(
+        {
+          entries: [
+            {
+              key: "from-a-sandbox",
+              value: { credential: { id: "credential-0123456789", cloud: true } },
+              timestamp: { wallMs: 1, counter: 0, deviceId: "sandbox" }
+            }
+          ]
+        },
+        key
+      )
+    })
     const refused = await call("/api/sandbox-environment/namespaces/sandbox-accounts", {
       method: "PUT",
       ...json({ entries: shell(1) }, key)
@@ -109,6 +124,10 @@ describe("sandbox settings in Codevisor Cloud", () => {
     expect(text).not.toContain("secret")
     expect(JSON.parse(text)).toMatchObject({ gitHosts: ["github.com"], missingBlobs: [] })
     expect(JSON.parse(text).namespaces).toContainEqual({ namespace: "mcps", entries: 2 })
+    expect(JSON.parse(text).namespaces).toContainEqual({
+      namespace: "harness-shared-accounts",
+      entries: 0
+    })
   })
 
   it("deletes everything it stored for sandboxes when the last provider is removed", async () => {

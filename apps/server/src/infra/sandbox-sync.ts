@@ -1,25 +1,11 @@
+import { MACHINE_ENVIRONMENT_NAMESPACES } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import type { BlobStore, SyncEntryRecord } from "@codevisor/sync"
 
 import { run } from "../server-context.js"
 import type { SandboxRemote } from "./sandbox-remote.js"
 
-export const ONE_WAY_SYNC_NAMESPACES = [
-  "settings",
-  "codevisor-skills",
-  "mcps",
-  "harness-accounts",
-  "harnesses",
-  "plugins",
-  "mcp-readiness",
-  "mcp-overlays",
-  "harness-credentials",
-  "harness-shared-accounts",
-  "harness-readiness",
-  "plugin-readiness",
-  "client-preferences",
-  "feature-flags"
-] as const
+export const ONE_WAY_SYNC_NAMESPACES = MACHINE_ENVIRONMENT_NAMESPACES
 
 const applyPaths = [
   "/v1/sync/mcps/reconcile",
