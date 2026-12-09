@@ -21,6 +21,12 @@ import type { McpServerRecord } from "@codevisor/db"
 import { CallToolResultSchema } from "@modelcontextprotocol/core"
 import type { CallToolResult } from "@modelcontextprotocol/server"
 
+import {
+  DESCRIBE_SKILL_PATH,
+  DESCRIBE_SKILLS_PATH,
+  describeSkill,
+  describeSkills
+} from "./gateway-skill-calls.js"
 import type { makeGatewayCatalog } from "./mcp-gateway-catalog.js"
 import { makeGatewayUploads, uploadsFiles } from "./mcp-gateway-uploads.js"
 import { isRecord } from "./mcp-guards.js"
@@ -61,7 +67,7 @@ export interface GatewayDispatchDeps {
   readonly browserSetupBroker: BrowserSetupBroker
   readonly catalog: Pick<
     GatewayCatalog,
-    "describeCatalogPath" | "gatewayServerAllowed" | "searchCatalog"
+    "describeCatalogPath" | "gatewayServerAllowed" | "searchCatalog" | "sessionSkills"
   >
   readonly config: McpManagerConfig
   readonly connectUpstream: (id: string) => Promise<UpstreamConnection>
@@ -124,7 +130,7 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
     artifactPersistence,
     automationProviders,
     browserSetupBroker,
-    catalog: { describeCatalogPath, gatewayServerAllowed, searchCatalog },
+    catalog: { describeCatalogPath, gatewayServerAllowed, searchCatalog, sessionSkills },
     config,
     connectUpstream,
     publishRecording,
@@ -286,6 +292,12 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
         throw new Error("machine.tools.describe.tool expects { path: string }")
       }
       return describeCatalogPath(projectId, sessionId, input.path)
+    }
+    if (path === DESCRIBE_SKILLS_PATH) {
+      return describeSkills(await sessionSkills(projectId, sessionId))
+    }
+    if (path === DESCRIBE_SKILL_PATH) {
+      return describeSkill(await sessionSkills(projectId, sessionId), input)
     }
     const separator = path.indexOf(".")
     if (separator <= 0 || separator === path.length - 1) {

@@ -46,7 +46,31 @@ export class FakeAccount {
   calls: Array<MachineCall> = []
   revoked = new Set<string>()
   unreachable = false
+  skills: Array<{
+    name: string
+    summary: string
+    builtin: boolean
+    text: string
+    files?: Record<string, string>
+  }> = []
+  skillCalls: Array<{ deviceId: string; path: string; args: unknown }> = []
   answer: (call: MachineCall) => Promise<unknown> = async (call) => ({ ran: call.path })
+
+  skillAnswer(path: string, args: unknown): unknown {
+    if (path === "describe.skills") {
+      return {
+        skills: this.skills.map(({ name, summary, builtin }) => ({ name, summary, builtin }))
+      }
+    }
+    const skill = this.skills.find((entry) => entry.name === skillArg(args, "name"))
+    const file = skillArg(args, "file")
+    if (skill === undefined) return { isError: true, text: "No skill named that" }
+    if (file === undefined) return { isError: false, text: skill.text }
+    const content = skill.files?.[file]
+    return content === undefined
+      ? { isError: true, text: `${skill.name} has no ${file}` }
+      : { isError: false, text: content }
+  }
 
   runtime(grant: Grant): GrantRuntime {
     return {
@@ -68,6 +92,13 @@ export class FakeAccount {
             }
             const parsed: unknown = JSON.parse(body)
             if (!isRecord(parsed) || typeof parsed["path"] !== "string") throw new Error("bad call")
+            if (parsed["path"] === "describe.skills" || parsed["path"] === "describe.skill") {
+              this.skillCalls.push({ deviceId, path: parsed["path"], args: parsed["args"] })
+              return {
+                status: 200,
+                body: JSON.stringify({ result: this.skillAnswer(parsed["path"], parsed["args"]) })
+              }
+            }
             const call = {
               deviceId,
               path: parsed["path"],
@@ -84,6 +115,9 @@ export class FakeAccount {
     }
   }
 }
+
+const skillArg = (args: unknown, key: string): string | undefined =>
+  isRecord(args) && typeof args[key] === "string" ? args[key] : undefined
 
 export const GRANTS: Record<string, Grant & McpAccessToken> = {
   "token-claude": {

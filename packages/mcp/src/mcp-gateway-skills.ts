@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises"
+import { join } from "node:path"
 
 import type { ComposerSkill } from "@codevisor/api"
 import { codevisorSandboxSignatures } from "@codevisor/automation/code-execution"
@@ -202,8 +203,13 @@ const savedSkillEntries = (
         return [
           body,
           `Skill folder: ${document.path}`,
-          `Supporting files (relative to the skill folder; open them with your file tools): ${document.files.join(", ")}`
+          `Supporting files (relative to the skill folder; read one with this tool's \`file\` argument, or open it with your file tools): ${document.files.join(", ")}`
         ].join("\n\n")
+      },
+      readFile: async (path) => {
+        const document = await source.document(skill.directoryName)
+        if (document === undefined || !document.files.includes(path)) return undefined
+        return readFile(join(document.path, path), "utf8")
       },
       summary: skill.description ?? skill.name,
       ...(skill.description === undefined ? {} : { composer: skill.description })
@@ -316,7 +322,7 @@ const skillText = async (
 
 const skillFile = (entry: SkillEntry, path: string): Promise<string | undefined> => {
   if (entry.readFile === undefined) {
-    throw new Error("its supporting files are in its skill folder; open them with your file tools")
+    throw new Error("it has no supporting files to read")
   }
   return entry.readFile(path)
 }

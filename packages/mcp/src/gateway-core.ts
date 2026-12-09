@@ -54,5 +54,15 @@ export {
   skillsToolDescription,
   skillsToolResult,
   type BuiltinSkill,
-  type SkillEntry
+  type SkillEntry,
+  type SkillsToolResult
 } from "./mcp-gateway-skills.js"
+export {
+  DESCRIBE_SKILL_PATH,
+  DESCRIBE_SKILLS_PATH,
+  describeSkill,
+  describeSkills,
+  SkillListing,
+  SkillReading,
+  type SkillSummary
+} from "./gateway-skill-calls.js"

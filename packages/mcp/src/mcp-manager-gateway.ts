@@ -217,13 +217,18 @@ export const makeMcpGatewayOperations = (
       options?.clientPlatform === undefined ? {} : { clientPlatform: options.clientPlatform }
     )
   }
+  const invokeRemoteCall: McpManager["invokeRemoteGatewayCall"] = async (...args) => {
+    await builtinsReady
+    return invokeRemoteGatewayCall(...args)
+  }
+
   return {
     close,
     closeSession,
     beginTurn,
     finishTurn,
     handleGatewayRequest,
-    invokeRemoteGatewayCall,
+    invokeRemoteGatewayCall: invokeRemoteCall,
     issueGateway,
     issueExternalGateway
   }

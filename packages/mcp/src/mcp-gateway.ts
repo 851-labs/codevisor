@@ -219,7 +219,7 @@ export const makeMcpGateway = (deps: McpGatewayDeps) => {
     artifactPersistence,
     automationProviders,
     browserSetupBroker,
-    catalog: { describeCatalogPath, gatewayServerAllowed, searchCatalog },
+    catalog: { describeCatalogPath, gatewayServerAllowed, searchCatalog, sessionSkills },
     config,
     connectUpstream,
     publishRecording,
