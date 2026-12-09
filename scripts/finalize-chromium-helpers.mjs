@@ -1,4 +1,4 @@
-import { cp, mkdir } from "node:fs/promises"
+import { cp, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -41,3 +41,5 @@ for (const suffix of chromiumHelperSuffixes) {
     root
   )
 }
+await mkdir(env.DERIVED_FILE_DIR, { recursive: true })
+await writeFile(join(env.DERIVED_FILE_DIR, "chromium-helpers-signed.stamp"), signing)

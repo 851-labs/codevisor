@@ -14,6 +14,7 @@
     "dev:linux": "bun scripts/dev.mjs --linux",
     "build:macos": "bun scripts/build-native.mjs macos",
     "build:ios": "bun scripts/build-native.mjs ios",
+    "check:noop-build": "bun scripts/check-noop-build.mjs",
     "screenshots:macos": "bun scripts/screenshots-macos.mjs",
     "screenshots:macos:direct": "bun scripts/screenshots-macos-direct.mjs",
     "bento:render": "bun scripts/bento-render.mjs",

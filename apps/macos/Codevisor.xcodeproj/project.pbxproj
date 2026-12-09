@@ -222,10 +222,17 @@
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
-			alwaysOutOfDate = 1;
 			name = "Finalize Chromium Helpers";
-			inputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/$(ASSETCATALOG_COMPILER_APPICON_NAME).icns");
-			outputPaths = ();
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/$(ASSETCATALOG_COMPILER_APPICON_NAME).icns",
+				"$(DERIVED_FILE_DIR)/chromium-helpers-embedded.stamp",
+				"$(SRCROOT)/ChromiumHelper/entitlements.plist",
+				"$(SRCROOT)/../../scripts/finalize-chromium-helpers.mjs",
+				"$(SRCROOT)/../../packages/devtools/src/chromium-artifact.ts",
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/chromium-helpers-signed.stamp",
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "export PATH=\"$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\nnode \"$SRCROOT/../../scripts/finalize-chromium-helpers.mjs\"\n";
@@ -234,10 +241,22 @@
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
-			alwaysOutOfDate = 1;
 			name = "Embed Chromium";
-			inputPaths = ();
-			outputPaths = ();
+			inputPaths = (
+				"$(SRCROOT)/Frameworks/Chromium/artifacts.stamp",
+				"$(SRCROOT)/ChromiumHelper/devtools.js",
+				"$(SRCROOT)/../../scripts/embed-chromium.mjs",
+				"$(SRCROOT)/../../packages/devtools/src/chromium-artifact.ts",
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/Chromium Embedded Framework.framework",
+				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/CodevisorBrowserStorage.dylib",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Chromium-DevTools-resources.json",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Chromium-DevTools.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Chromium-LICENSE.txt",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Chromium-CREDITS.html",
+				"$(DERIVED_FILE_DIR)/chromium-helpers-embedded.stamp",
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "export PATH=\"$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\nnode \"$SRCROOT/../../scripts/embed-chromium.mjs\"\n";

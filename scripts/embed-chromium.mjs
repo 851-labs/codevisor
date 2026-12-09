@@ -220,3 +220,8 @@ for (const [sourceName, targetName] of [
   await rm(join(frameworks, targetName), { force: true })
   await cp(join(source, architectures[0], "sdk", sourceName), join(resources, targetName))
 }
+await mkdir(env.DERIVED_FILE_DIR, { recursive: true })
+await writeFile(
+  join(env.DERIVED_FILE_DIR, "chromium-helpers-embedded.stamp"),
+  chromiumHelperName(env.PRODUCT_NAME)
+)

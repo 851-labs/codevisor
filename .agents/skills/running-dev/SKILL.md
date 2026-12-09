@@ -466,18 +466,28 @@ serializes concurrent first-time provisioning:
   150 MB on macOS) that the dev cloud and the cloud tests run, pinned in
   `scripts/postgres.lock.json`. Versions unused for 30 days are pruned.
 
-- The Rust networking library (`net/turbo-cache/`): the xcframework and the
-  Node addons that the `build:swift` and `build:node:<target>` turbo tasks
-  in `packages/net` produce. The dev runners, tests, and release scripts run
-  those tasks against this one cache, so a build is keyed by turbo's hash of
-  the task's inputs (`packages/net/turbo.json`: the crates, `Cargo.lock`,
+- The Rust networking library (`net/turbo-cache/` and `net/swift/`): the
+  xcframework and the Node addons that the `build:swift` and
+  `build:node:<target>` turbo tasks in `packages/net` produce. The dev
+  runners, tests, and release scripts run those tasks against this one
+  cache, so a build is keyed by turbo's hash of the task's inputs
+  (`packages/net/turbo.json`: the crates, `Cargo.lock`,
   `rust-toolchain.toml`, the pins in `scripts/net-build.lock.json`, and the
-  build scripts). A worktree with the same inputs gets the build restored
-  into its own `packages/net/native` (about 0.3 GB); a worktree that changes
-  any input gets a different hash and compiles its own, leaving the other
+  build scripts). A worktree with the same inputs gets the Node addons
+  restored into its own `packages/net/native`; a worktree that changes any
+  input gets a different hash and compiles its own, leaving the other
   builds untouched. A lock per hash makes worktrees that need the same
   build wait for the first one instead of compiling it twice. Builds unused
   for 30 days are pruned.
+
+  The xcframework is published once per hash into `net/swift/<hash>/`, and
+  `packages/swift/Frameworks/CodevisorNetFFI.xcframework` is a symlink to
+  it, like GhosttyKit. A published framework is never rewritten, and a run
+  whose hash already has one skips turbo for it, so its files keep their
+  timestamps and Xcode does not recompile `CodevisorNet` and everything
+  that imports it. `bun run check:noop-build` builds the Mac app twice and
+  fails when the second build compiles any Swift; CI runs it when the build
+  pipeline changes.
 
 Only a worktree that compiles the networking library has a
 `packages/net/target` (about 6 GB of cargo output, kept so its next Rust

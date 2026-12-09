@@ -33,6 +33,7 @@ jobs:
       net: ${{ steps.plan.outputs.net }}
       net_e2e: ${{ steps.plan.outputs.net_e2e }}
       chrome: ${{ steps.plan.outputs.chrome }}
+      noop_build: ${{ steps.plan.outputs.noop_build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -68,6 +69,8 @@ jobs:
           echo "net=$(touches "$net")" >> "$GITHUB_OUTPUT"
           echo "net_e2e=$(touches "$net|$cloud")" >> "$GITHUB_OUTPUT"
           echo "chrome=$(touches '^(packages/automation/|\.github/workflows/(ci|_test-chrome)\.yml)')" >> "$GITHUB_OUTPUT"
+          build_pipeline='^(apps/macos/Codevisor\.xcodeproj/|apps/macos/ChromiumHelper/|packages/swift/Package\.(swift|resolved)$|packages/net/turbo\.json$|scripts/(build-native|check-noop-build|chromium-artifact|embed-chromium|finalize-chromium-helpers|ghostty-artifact|net-artifact|net-build)\.mjs$|scripts/build-net-swift\.sh$|packages/devtools/src/(apfs-clone|chromium-artifact|dev-bootstrap|dev-layout|files|ghostty-artifact|net-artifact|net-build|net-build-cache|swift-artifacts|xcode-build-log|xcodebuild)\.ts$|\.github/workflows/ci\.yml$)'
+          echo "noop_build=$(touches "$build_pipeline")" >> "$GITHUB_OUTPUT"
           {
             echo "### Planned checks"
             echo
@@ -156,6 +159,36 @@ jobs:
           path: |
             tmp/build/check/*.log
             tmp/build/swift-stall/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  noop-build:
+    needs: plan
+    if: needs.plan.outputs.noop_build == 'true'
+    runs-on: [self-hosted, macOS, ARM64, codevisor-macos-arm64]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          clean: true
+          set-safe-directory: false
+      - name: Select full Xcode
+        run: echo "DEVELOPER_DIR=$(scripts/release/resolve-xcode.sh)" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-node
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - uses: ./.github/actions/setup-rust
+      - name: Ensure Metal Toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+      - run: bun install --frozen-lockfile
+      - name: Build the macOS app twice; the second build must compile no Swift
+        run: bun run check:noop-build
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: failure() || cancelled()
+        with:
+          name: noop-build-logs
+          path: tmp/build/noop-check/*.log
           if-no-files-found: ignore
           retention-days: 7
 

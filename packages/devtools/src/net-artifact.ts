@@ -1,16 +1,6 @@
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
-import {
-  mkdir,
-  readdir,
-  readFile,
-  readlink,
-  rename,
-  rm,
-  stat,
-  symlink,
-  writeFile
-} from "node:fs/promises"
+import { constants, existsSync, readFileSync } from "node:fs"
+import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, relative } from "node:path"
 
@@ -18,8 +8,13 @@ import { withArtifactLock } from "./artifact-lock.ts"
 import { runCommand } from "./commands.ts"
 import type { ContainerEngine } from "./container-engine.ts"
 import type { NetArtifacts } from "./dev-net.ts"
-import { pathExists } from "./files.ts"
-import { runSharedNetTask, type TurboCommand } from "./net-build-cache.ts"
+import { pathExists, pointLinkAt, writeIfChanged } from "./files.ts"
+import {
+  ensureSharedNetOutput,
+  runSharedNetTask,
+  type SharedNetTask,
+  type TurboCommand
+} from "./net-build-cache.ts"
 
 type Environment = Readonly<Record<string, string | undefined>>
 
@@ -37,6 +32,8 @@ export interface NetLock {
   }
 }
 
+const swiftFramework = "CodevisorNetFFI.xcframework"
+const swiftBindings = "codevisor_net_ffi.swift"
 const legacyBuildName = /^[0-9a-f]{16}$/
 const legacyBuildRetentionMs = 7 * 24 * 60 * 60 * 1000
 
@@ -56,6 +53,9 @@ export function netArtifactsRoot(environment: Environment = process.env): string
 
 export const netBuildCache = (environment: Environment = process.env): string =>
   join(netArtifactsRoot(environment), "turbo-cache")
+
+export const netSwiftFrameworks = (environment: Environment = process.env): string =>
+  join(netArtifactsRoot(environment), "swift")
 
 export function netArtifacts(
   repoRoot: string,
@@ -174,7 +174,7 @@ export async function ensureNodeAddon(
   environment: Environment = process.env
 ): Promise<string> {
   const target = hostTarget()
-  await runNetTask(repoRoot, `build:node:${target}`, environment)
+  await runNetTask(repoRoot, `build:node:${target}`, environment, runSharedNetTask)
   return join(netNativeRoot(repoRoot), target, "codevisor_net.node")
 }
 
@@ -185,10 +185,12 @@ export async function ensureLinuxNodeAddon(
   environment: Environment = process.env
 ): Promise<string> {
   const target = `linux-${arch}`
-  await runNetTask(repoRoot, `build:node:${target}`, {
-    ...environment,
-    CODEVISOR_CONTAINER_ENGINE: engine
-  })
+  await runNetTask(
+    repoRoot,
+    `build:node:${target}`,
+    { ...environment, CODEVISOR_CONTAINER_ENGINE: engine },
+    runSharedNetTask
+  )
   return join(netNativeRoot(repoRoot), target, "codevisor_net.node")
 }
 
@@ -236,24 +238,43 @@ export async function ensureSwiftFramework(
   repoRoot: string,
   environment: Environment = process.env
 ): Promise<string> {
-  await runNetTask(repoRoot, "build:swift", environment)
   const built = join(netNativeRoot(repoRoot), "apple")
-  const link = join(repoRoot, "packages", "swift", "Frameworks", "CodevisorNetFFI.xcframework")
-  await pointLinkAt(link, relative(dirname(link), join(built, "CodevisorNetFFI.xcframework")))
-  await copyIfChanged(
-    join(built, "codevisor_net_ffi.swift"),
+  const entry = await runNetTask(repoRoot, "build:swift", environment, (shared) =>
+    ensureSharedNetOutput(shared, {
+      store: netSwiftFrameworks(environment),
+      collect: (staging) =>
+        Promise.all(
+          [swiftFramework, swiftBindings].map((name) =>
+            cp(join(built, name), join(staging, name), {
+              recursive: true,
+              mode: constants.COPYFILE_FICLONE,
+              preserveTimestamps: true
+            })
+          )
+        )
+    })
+  )
+  const link = join(repoRoot, "packages", "swift", "Frameworks", swiftFramework)
+  await pointLinkAt(link, relative(dirname(link), join(entry, swiftFramework)))
+  await writeIfChanged(
     join(
       repoRoot,
       "packages/swift/CodevisorNet/Sources/CodevisorNet/Generated/codevisor_net_ffi.swift"
-    )
+    ),
+    await readFile(join(entry, swiftBindings), "utf8")
   )
   return link
 }
 
-async function runNetTask(repoRoot: string, task: string, environment: Environment): Promise<void> {
+async function runNetTask<T>(
+  repoRoot: string,
+  task: string,
+  environment: Environment,
+  run: (shared: SharedNetTask) => Promise<T>
+): Promise<T> {
   await discardLegacyBuilds(environment)
-  await withArtifactLock(join(netNativeRoot(repoRoot), `.${task.replaceAll(":", "-")}.lock`), () =>
-    runSharedNetTask({
+  return withArtifactLock(join(netNativeRoot(repoRoot), `.${task.replaceAll(":", "-")}.lock`), () =>
+    run({
       repoRoot,
       task,
       environment,
@@ -292,22 +313,6 @@ async function discardIfUnused(path: string): Promise<void> {
   if (info === undefined || Date.now() - info.mtimeMs < legacyBuildRetentionMs) return
 
   await rm(path, { recursive: true, force: true })
-}
-
-async function pointLinkAt(link: string, target: string): Promise<void> {
-  if ((await readlink(link).catch(() => undefined)) === target) return
-
-  await mkdir(dirname(link), { recursive: true })
-  await rm(link, { recursive: true, force: true })
-  await symlink(target, link)
-}
-
-async function copyIfChanged(source: string, destination: string): Promise<void> {
-  const contents = await readFile(source, "utf8")
-  if ((await readFile(destination, "utf8").catch(() => "")) === contents) return
-
-  await mkdir(dirname(destination), { recursive: true })
-  await writeFile(destination, contents)
 }
 
 function byCodeUnit(a: string, b: string): number {
