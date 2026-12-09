@@ -62,6 +62,29 @@ export interface SharedCredentialReference {
   readonly key: string
 }
 
+export interface CloudCredentialReference {
+  readonly id: string
+  readonly cloud: true
+}
+
+export type CredentialPointer = SharedCredentialReference | CloudCredentialReference
+
+const CREDENTIAL_ID = /^[\w-]{16,100}$/
+const CREDENTIAL_KEY = /^[\w-]{43}$/
+
+export const credentialPointer = (value: unknown): CredentialPointer | undefined => {
+  if (!isRecord(value) || typeof value.id !== "string" || !CREDENTIAL_ID.test(value.id))
+    return undefined
+  if (value.cloud === true) return { id: value.id, cloud: true }
+  return typeof value.key === "string" && CREDENTIAL_KEY.test(value.key)
+    ? { id: value.id, key: value.key }
+    : undefined
+}
+
+export const isCloudCredential = (
+  pointer: CredentialPointer
+): pointer is CloudCredentialReference => "cloud" in pointer
+
 export type CredentialCoordinator = (
   id: string,
   command: CredentialCommand
@@ -95,4 +118,31 @@ export class OAuthRefreshRejected extends SharedCredentialError {
   ) {
     super("reauthenticate")
   }
+}
+
+export const withCloudPointers = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withCloudPointers)
+  if (!isRecord(value)) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, inner]) => [
+      key,
+      key === "credential" ? cloudPointerFor(inner) : withCloudPointers(inner)
+    ])
+  )
+}
+
+const cloudPointerFor = (credential: unknown): unknown => {
+  const pointer = credentialPointer(credential)
+  if (pointer === undefined) return withCloudPointers(credential)
+  return { id: pointer.id, cloud: true }
+}
+
+export const holdsCloudPointer = (value: unknown): boolean => {
+  if (Array.isArray(value)) return value.some(holdsCloudPointer)
+  if (!isRecord(value)) return false
+  return Object.entries(value).some(([key, inner]) => {
+    if (key !== "credential") return holdsCloudPointer(inner)
+    const pointer = credentialPointer(inner)
+    return pointer === undefined ? holdsCloudPointer(inner) : isCloudCredential(pointer)
+  })
 }

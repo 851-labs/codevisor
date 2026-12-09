@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { isSharedTokenBundle, type SharedTokenBundle } from "./shared-credential-types.js"
+import {
+  credentialPointer,
+  holdsCloudPointer,
+  isSharedTokenBundle,
+  withCloudPointers,
+  type SharedTokenBundle
+} from "./shared-credential-types.js"
 
 const complete: SharedTokenBundle = {
   authMethod: "apiKey",
@@ -50,5 +56,37 @@ describe("shared token bundles", () => {
     { ...complete, credential: "project" }
   ])("rejects a bundle with a malformed field (%#)", (value) => {
     expect(isSharedTokenBundle(value)).toBe(false)
+  })
+})
+
+describe("credentials a sandbox gets from Codevisor Cloud", () => {
+  const sealed = { id: "credential-0123456789", key: "k".repeat(43) }
+
+  it("turns every sealed credential into a pointer, keeping everything else", () => {
+    const entry = { label: "me", nested: [{ credential: sealed, keep: 1 }], credential: sealed }
+
+    const pointed = withCloudPointers(entry)
+
+    expect(pointed).toEqual({
+      label: "me",
+      nested: [{ credential: { id: sealed.id, cloud: true }, keep: 1 }],
+      credential: { id: sealed.id, cloud: true }
+    })
+    expect(JSON.stringify(pointed)).not.toContain("k".repeat(43))
+    expect(holdsCloudPointer(pointed)).toBe(true)
+    expect(holdsCloudPointer(entry)).toBe(false)
+  })
+
+  it("reads a credential as sealed, as a pointer, or not at all", () => {
+    expect(credentialPointer(sealed)).toEqual(sealed)
+    expect(credentialPointer({ id: sealed.id, cloud: true })).toEqual({
+      id: sealed.id,
+      cloud: true
+    })
+    expect(credentialPointer({ id: "short", key: sealed.key })).toBeUndefined()
+    expect(credentialPointer({ id: sealed.id, key: "short" })).toBeUndefined()
+    expect(withCloudPointers({ credential: { other: true } })).toEqual({
+      credential: { other: true }
+    })
   })
 })

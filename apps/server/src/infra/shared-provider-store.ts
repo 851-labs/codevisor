@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto"
 
 import type { CodevisorDatabaseService } from "@codevisor/db"
-import type {
-  SharedCredentialReference,
-  SharedCredentialVault,
-  SharedTokenBundle,
-  ProviderOAuthHarness
+import {
+  credentialPointer,
+  type CredentialPointer,
+  type SharedCredentialReference,
+  type SharedTokenBundle,
+  type ProviderOAuthHarness
 } from "@codevisor/harness-manager"
 import { latestSyncTimestamp, nextSyncTimestamp } from "@codevisor/sync"
 import { Effect } from "effect"
 
-import { field, isRecord } from "../unknown-values.js"
+import { isRecord } from "../unknown-values.js"
+import type { PointerVault } from "./credential-pointers.js"
 import type { SharedAccountStore } from "./shared-account-store.js"
 
 export const PROVIDER_LOCAL = "local.shared-provider-accounts"
@@ -35,7 +37,7 @@ export interface SharedProviderRecord {
   readonly providerId: string
   readonly subject: string
   readonly organizationId?: string
-  readonly credential: SharedCredentialReference
+  readonly credential: CredentialPointer
 }
 
 export const isProviderHarness = (id: unknown): id is ProviderOAuthHarness =>
@@ -43,18 +45,13 @@ export const isProviderHarness = (id: unknown): id is ProviderOAuthHarness =>
 
 const isProviderRecord = (value: unknown): value is SharedProviderRecord => {
   if (!isRecord(value)) return false
-  const credentialId = field(value.credential, "id")
-  const credentialKey = field(value.credential, "key")
   return (
     isProviderHarness(value.harnessId) &&
     typeof value.profileId === "string" &&
     typeof value.providerId === "string" &&
     typeof value.subject === "string" &&
     (value.organizationId === undefined || typeof value.organizationId === "string") &&
-    typeof credentialId === "string" &&
-    /^[\w-]{16,100}$/.test(credentialId) &&
-    typeof credentialKey === "string" &&
-    /^[\w-]{43}$/.test(credentialKey)
+    credentialPointer(value.credential) !== undefined
   )
 }
 
@@ -64,7 +61,7 @@ export const providerRecord = (value: unknown): SharedProviderRecord | undefined
 export const makeSharedProviderStore = (options: {
   db: CodevisorDatabaseService
   store: SharedAccountStore
-  vault: SharedCredentialVault
+  vault: PointerVault
   serverId: string
 }) => {
   const { db, store, vault, serverId } = options
@@ -93,6 +90,14 @@ export const makeSharedProviderStore = (options: {
     return record && providerSlot(record.harnessId, record.profileId, record.providerId) === slot
       ? record
       : undefined
+  }
+  const byCredential = async (credentialId: string) => {
+    for (const entry of await store.entries()) {
+      if (!entry.key.startsWith("provider:")) continue
+      const row = await get(entry.key)
+      if (row?.credential.id === credentialId) return row
+    }
+    return undefined
   }
   const records = async (harness: ProviderOAuthHarness, profile: string) => {
     const rows: SharedProviderRecord[] = []
@@ -139,6 +144,7 @@ export const makeSharedProviderStore = (options: {
     localEntries,
     get,
     records,
+    byCredential,
     save,
     knownProviders: async (harness: ProviderOAuthHarness, profile: string): Promise<string[]> => {
       const ids = new Set<string>()

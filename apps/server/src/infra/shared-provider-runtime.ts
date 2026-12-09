@@ -10,12 +10,12 @@ import {
   piAuthExtension,
   providerCredential,
   providerTokenEndpoint,
-  type SharedCredentialVault,
   type SharedTokenBundle,
   type ProviderOAuthHarness
 } from "@codevisor/harness-manager"
 
 import { errorCode, field } from "../unknown-values.js"
+import type { PointerVault } from "./credential-pointers.js"
 import {
   prepareProviderAuthDocument,
   readProviderDocument,
@@ -92,7 +92,7 @@ interface OpenCodeProfile {
 
 export const makeSharedProviderRuntime = (options: {
   store: SharedProviderStore
-  vault: SharedCredentialVault
+  vault: PointerVault
   dataDir: string
   baseUrl: string
   openCode2?: OpenCode2Deps

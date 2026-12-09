@@ -1,5 +1,6 @@
 import {
   SharedCredentialError,
+  isCloudCredential,
   type SharedCredentialReference,
   type SharedCredentialVault,
   type SharedTokenBundle
@@ -14,6 +15,7 @@ export const machineLoginReplacesDeadGrant = async (
 ): Promise<boolean> => {
   if (!isLiveMachineLogin(bundle)) return false
   if (previous?.credential === undefined || previous.sourceMachineId !== undefined) return false
+  if (isCloudCredential(previous.credential)) return false
 
   return needsSignIn(vault, previous.credential)
 }

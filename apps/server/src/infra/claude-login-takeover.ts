@@ -4,6 +4,7 @@ import type { HarnessNotice } from "@codevisor/api"
 import {
   SharedCredentialError,
   fingerprint,
+  isCloudCredential,
   sharedOAuthIdentity,
   type ClaudeRefreshLock,
   type SharedCredentialReference,
@@ -274,8 +275,10 @@ const takeoverCredentialId = (accountId: string, replacing: string | undefined):
 }
 
 const retire = async (deps: ClaudeLoginTakeoverDeps, adoption: Adoption): Promise<void> => {
-  const replaced = adoption.previous?.credential
-  if (replaced === undefined || replaced.id === adoption.credential.id) return
+  const previous = adoption.previous?.credential
+  if (previous === undefined || isCloudCredential(previous)) return
+  const replaced = previous
+  if (replaced.id === adoption.credential.id) return
 
   await deps.vault.revoke(replaced).catch((cause: unknown) => {
     deps.log(

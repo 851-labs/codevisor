@@ -17,6 +17,7 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { run } from "../test-support.js"
+import { pointerVault } from "./credential-pointers.js"
 import { fleet } from "./shared-accounts-test-support.js"
 import { makeSharedProviderRuntime, readProviderDocument } from "./shared-provider-runtime.js"
 import type { SharedProviderStore } from "./shared-provider-store.js"
@@ -81,7 +82,8 @@ const fixture = () => {
         timestamp: at
       }
     ],
-    get
+    get,
+    byCredential: notFaked
   }
   const vault: SharedCredentialVault = {
     ...makeSharedCredentialVault({
@@ -95,7 +97,7 @@ const fixture = () => {
     dataDir: "unused",
     baseUrl: "http://127.0.0.1:1",
     store,
-    vault
+    vault: pointerVault(vault, undefined, notFaked)
   })
   const send = async (
     options: {

@@ -8,6 +8,7 @@ import { SharedCredentialError } from "@codevisor/harness-manager"
 import type { SharedCredentialVault, SharedTokenBundle } from "@codevisor/harness-manager"
 import { Effect } from "effect"
 
+import { pointerToken, type CloudSignIns } from "./credential-pointers.js"
 import { publicAccount } from "./shared-account-local-rows.js"
 import type { SharedAccountLocalState } from "./shared-account-local-state.js"
 import {
@@ -21,13 +22,15 @@ export interface SharedAccountCredentialsDeps {
   readonly store: SharedAccountStore
   readonly vault: SharedCredentialVault
   readonly localState: SharedAccountLocalState
+  readonly cloud?: CloudSignIns | undefined
 }
 
 export const makeSharedAccountCredentials = ({
   db,
   store,
   vault,
-  localState
+  localState,
+  cloud
 }: SharedAccountCredentialsDeps) => {
   const resolve = async (id: string) => store.get(await localState.resolveAlias(id))
 
@@ -35,7 +38,7 @@ export const makeSharedAccountCredentials = ({
     const account = await resolve(id)
     if (!account?.credential) throw new SharedCredentialError("revoked")
 
-    return vault.token(account.credential, rejected)
+    return pointerToken(vault, cloud, account.credential, ownerOf(account), rejected)
   }
 
   const probe = async (id: string, shared = false): Promise<HarnessAccount | undefined> => {
@@ -74,6 +77,13 @@ interface ProbeStatus {
 }
 
 const run = Effect.runPromise
+
+const ownerOf = (account: SharedHarnessAccount) => ({
+  harnessId: account.harnessId,
+  subject: account.subject ?? account.id,
+  email: account.email,
+  organizationId: account.organizationId
+})
 
 const pendingLoginAuth = (): UpdateHarnessAccountAuthRequest => ({
   authState: "checking",

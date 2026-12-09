@@ -15,13 +15,10 @@ import {
   type SeededOpenCodeCredential
 } from "@codevisor/adapter-opencode"
 import type { HarnessAccountContext } from "@codevisor/agent-runtime"
-import {
-  openCodeConsoleServer,
-  type SharedCredentialVault,
-  type SharedTokenBundle
-} from "@codevisor/harness-manager"
+import { openCodeConsoleServer, type SharedTokenBundle } from "@codevisor/harness-manager"
 
 import { asRecord, field, recordField } from "../unknown-values.js"
+import type { PointerVault } from "./credential-pointers.js"
 import type { SharedProviderStore } from "./shared-provider-store.js"
 
 export interface OpenCode2Deps {
@@ -133,7 +130,7 @@ const claudeAgentSeeds = (claude: ClaudeAgentLaunch | undefined) =>
 
 export const makeOpenCode2Materializer =
   (deps: {
-    readonly vault: SharedCredentialVault
+    readonly vault: PointerVault
     readonly url: string
     readonly capabilityFor: (
       profile: string,
