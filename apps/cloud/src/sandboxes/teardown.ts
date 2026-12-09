@@ -163,6 +163,11 @@ const discardUnplaced = async (deps: ManagerDeps, sandbox: Sandbox): Promise<voi
     const { provider } = await connectFor(deps, sandbox)
     await provider.destroy(sandbox.providerMachineId)
   }
-  if (sandbox.deviceId !== undefined) await deps.account.remove(sandbox.deviceId)
+  if (sandbox.deviceId !== undefined) {
+    if (sandbox.restoreFrom !== undefined) {
+      await deps.services.store.releaseArchive(deps.userId, sandbox.restoreFrom, sandbox.deviceId)
+    }
+    await deps.account.remove(sandbox.deviceId)
+  }
   await deps.records.remove(sandbox.id)
 }

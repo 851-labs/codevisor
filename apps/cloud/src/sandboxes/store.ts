@@ -56,6 +56,7 @@ export interface SandboxStore {
     deviceId: string,
     staleBefore: number
   ) => Promise<StoredArchive | undefined>
+  readonly releaseArchive: (userId: string, sandboxId: string, deviceId: string) => Promise<void>
   readonly archivedIds: (userId: string) => Promise<ReadonlySet<string>>
   readonly addArchiveRecipients: (
     userId: string,
@@ -259,6 +260,18 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
           createdAt: sandboxArchive.createdAt
         })
       return row
+    },
+    releaseArchive: async (userId, sandboxId, deviceId) => {
+      await db
+        .update(sandboxArchive)
+        .set({ claimedBy: null, claimedAt: null })
+        .where(
+          and(
+            eq(sandboxArchive.userId, userId),
+            eq(sandboxArchive.sandboxId, sandboxId),
+            eq(sandboxArchive.claimedBy, deviceId)
+          )
+        )
     },
     archivedIds: async (userId) =>
       new Set(

@@ -34,7 +34,7 @@ struct CloudArchivedSandboxScreen: View {
             .listRowBackground(Color.clear)
         }
       }
-      .navigationTitle(sandbox.workspaceName ?? sandbox.name)
+      .navigationTitle(archives.name(of: sandbox))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

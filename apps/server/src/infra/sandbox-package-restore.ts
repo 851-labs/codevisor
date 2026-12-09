@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
-import { FLEET_SANDBOX_CHATS_PATH, Sandbox } from "@codevisor/api"
+import { FLEET_SANDBOX_CHATS_PATH, SandboxProviderKind } from "@codevisor/api"
 import { openForDevice, parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
 import { SAVED_CHAT_FORMAT } from "@codevisor/db"
 import { Schema } from "effect"
@@ -19,7 +19,10 @@ import { SANDBOX_WORKSPACE_LABEL } from "./sandbox-workspace.js"
 export const SandboxRestoreRequest = Schema.Struct({
   archivedId: Schema.String,
   sandboxId: Schema.String,
-  remoteProjectId: Schema.String
+  remoteProjectId: Schema.String,
+  name: Schema.String,
+  provider: SandboxProviderKind,
+  workspaceId: Schema.optional(Schema.String)
 })
 export type SandboxRestoreRequest = typeof SandboxRestoreRequest.Type
 
@@ -37,7 +40,6 @@ export interface RestoredPackage {
   readonly work: boolean
 }
 
-const decodeSandbox = Schema.decodeUnknownSync(Sandbox)
 const decodePayload = Schema.decodeUnknownSync(Schema.fromJsonString(SandboxArchivePayload))
 const decodeClaimed = Schema.decodeUnknownSync(Schema.Struct({ sealed: Schema.String }))
 
@@ -47,9 +49,6 @@ export const restoreSandboxPackage = async (
 ): Promise<RestoredPackage> => {
   const identity = await deps.cloud.identity()
   if (identity === undefined) throw new Error("this sandbox isn't connected to Codevisor Cloud")
-  const archived = decodeSandbox(
-    await deps.cloud.request("GET", `/api/sandboxes/${request.archivedId}`)
-  )
   const { sealed: raw } = decodeClaimed(
     await deps.cloud.request("POST", `/api/machine/sandbox-archives/${request.archivedId}/claim`)
   )
@@ -59,8 +58,9 @@ export const restoreSandboxPackage = async (
       openForDevice(identity.secretKey, identity.deviceId, sealed.sender, sealed)
     )
   )
-  if (payload.sandboxId !== archived.id) throw new Error("that package is for another sandbox")
-  const workspaceId = payload.workspaceId ?? archived.workspaceId
+  if (payload.sandboxId !== request.archivedId)
+    throw new Error("that package is for another sandbox")
+  const workspaceId = payload.workspaceId ?? request.workspaceId
   if (workspaceId === undefined) throw new Error("that package has no workspace to restore")
   const folder = await mkdtemp(join(tmpdir(), "codevisor-sandbox-restore-"))
   try {
@@ -83,10 +83,9 @@ export const restoreSandboxPackage = async (
         work: payload.work
       })
     }
-    await call("codevisor.workspaces.upsert", {
-      workspaceId,
+    await deps.local.request("PUT", `/v1/workspaces/${workspaceId}`, {
       projectId: request.remoteProjectId,
-      name: payload.workspaceName ?? archived.workspaceName ?? archived.name,
+      name: payload.workspaceName ?? request.name,
       hasCustomName: false,
       labels: { [SANDBOX_WORKSPACE_LABEL]: request.sandboxId }
     })
@@ -94,8 +93,12 @@ export const restoreSandboxPackage = async (
     await bringBackChats(
       tools,
       {
-        ...archived,
         id: request.sandboxId,
+        provider: request.provider,
+        name: request.name,
+        projectId: request.remoteProjectId,
+        state: "ready",
+        createdAt: new Date(deps.clock.now()).toISOString(),
         machineId: deps.serverId,
         restoresWorkspace: true,
         workspaceId,

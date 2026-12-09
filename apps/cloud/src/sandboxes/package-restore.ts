@@ -19,14 +19,32 @@ export const restoreFromPackage = async (
   if (deviceId === undefined) throw new Error("The sandbox didn't join your account")
   await say("Waiting for one of your devices to hand the saved chats and work to the sandbox")
   await untilSharedWith(deps, sandbox.restoreFrom, deviceId)
-  const restored = await reach.request("POST", SANDBOX_RESTORE_PATH, {
-    archivedId: sandbox.restoreFrom,
+  const archived = await deps.records.existing(sandbox.restoreFrom)
+  const restored = await askToRestore(deps, reach, deviceId, {
+    archivedId: archived.id,
     sandboxId: sandbox.id,
-    remoteProjectId
+    remoteProjectId,
+    name: archived.name,
+    provider: archived.provider,
+    ...(archived.workspaceId === undefined ? {} : { workspaceId: archived.workspaceId })
   })
   await say(`Restored its saved chats and work: ${JSON.stringify(restored)}`)
   await deps.services.store.removeArchive(deps.userId, sandbox.restoreFrom)
   await deps.records.remove(sandbox.restoreFrom)
+}
+
+const askToRestore = async (
+  deps: ManagerDeps,
+  reach: SandboxReach,
+  deviceId: string,
+  request: { readonly archivedId: string; readonly [field: string]: unknown }
+): Promise<unknown> => {
+  try {
+    return await reach.request("POST", SANDBOX_RESTORE_PATH, request)
+  } catch (cause) {
+    await deps.services.store.releaseArchive(deps.userId, request.archivedId, deviceId)
+    throw cause
+  }
 }
 
 const untilSharedWith = async (

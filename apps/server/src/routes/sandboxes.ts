@@ -151,7 +151,7 @@ const routeSandboxArchive = async (
     throw new HttpFailure(403, "Only Codevisor Cloud, through this sandbox's provider, can do this")
   }
   const body = await readSchema(request, SandboxArchiveRequest)
-  writeJson(response, 200, await service.storeArchive(body, thisServer(route, false)))
+  writeJson(response, 200, await service.storeArchive(body, thisServer(route)))
   return true
 }
 
@@ -165,11 +165,11 @@ const routeSandboxRestore = async (
     throw new HttpFailure(403, "Only Codevisor Cloud, through this sandbox's provider, can do this")
   }
   const body = await readSchema(request, SandboxRestoreRequest)
-  writeJson(response, 200, await service.restorePackage(body, thisServer(route, true)))
+  writeJson(response, 200, await service.restorePackage(body, thisServer(route)))
   return true
 }
 
-const thisServer = (route: RouteContext, withTools: boolean): LocalServer => {
+const thisServer = (route: RouteContext): LocalServer => {
   const request = localRequest(`http://127.0.0.1:${String(route.request.socket.localPort)}`)
   const self = { machineId: route.config.id, machineName: route.config.name }
   return {
@@ -182,8 +182,7 @@ const thisServer = (route: RouteContext, withTools: boolean): LocalServer => {
           args
         )
       }
-      if (!withTools) throw new HttpFailure(400, `Can't package with ${tool}`)
-      return request("POST", "/v1/gateway/invoke", { path: tool, args, origin: self })
+      throw new HttpFailure(400, `Can't restore or package with ${tool}`)
     }
   }
 }

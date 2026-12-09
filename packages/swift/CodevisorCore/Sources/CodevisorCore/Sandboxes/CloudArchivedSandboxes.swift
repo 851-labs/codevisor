@@ -8,6 +8,7 @@ import Observation
 public final class CloudArchivedSandboxes {
   public private(set) var archived: [ServerSandbox] = []
   public private(set) var chatsBySandbox: [String: [SavedSandboxChat]] = [:]
+  public private(set) var namesBySandbox: [String: String] = [:]
   public private(set) var restoring: Set<String> = []
   public private(set) var errorMessage: String?
 
@@ -34,7 +35,14 @@ public final class CloudArchivedSandboxes {
     }
     guard let all = try? await client.sandboxes() else { return }
     archived = all.filter { $0.state == "archived" && $0.keptInCloud == true }
+    for sandbox in archived where namesBySandbox[sandbox.id] == nil {
+      if let name = await openPackage(of: sandbox)?.workspaceName { namesBySandbox[sandbox.id] = name }
+    }
     await shareWithOtherDevices(cloud: cloud, client: client)
+  }
+
+  public func name(of sandbox: ServerSandbox) -> String {
+    namesBySandbox[sandbox.id] ?? sandbox.workspaceName ?? sandbox.name
   }
 
   public func chats(of sandbox: ServerSandbox) async -> [SavedSandboxChat] {

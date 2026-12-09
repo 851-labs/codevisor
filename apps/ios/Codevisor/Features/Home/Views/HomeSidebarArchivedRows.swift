@@ -8,6 +8,7 @@ struct HomeSidebarArchivedRows {
   let bots: [HomeSidebarBot]
   let workspaces: [HomeSidebarWorkspace]
   var cloudArchived: [ServerSandbox] = []
+  var cloudArchiveName: (ServerSandbox) -> String = { $0.workspaceName ?? $0.name }
   let hasMoreWorkspaces: Bool
   let isExpanded: Binding<Bool>
   let isConversation: Bool
@@ -66,7 +67,7 @@ struct HomeSidebarArchivedRows {
     guard let id = UUID(uuidString: sandbox.id) else { return nil }
     return Row(
       id: .archived(id), section: .archived, selectionID: id,
-      content: AnyView(CloudArchivedSandboxRow(sandbox: sandbox)))
+      content: AnyView(CloudArchivedSandboxRow(name: cloudArchiveName(sandbox))))
   }
 
   private var showMoreRows: [Row] {
@@ -79,7 +80,7 @@ struct HomeSidebarArchivedRows {
 }
 
 struct CloudArchivedSandboxRow: View {
-  let sandbox: ServerSandbox
+  let name: String
 
   var body: some View {
     HStack(spacing: 12) {
@@ -87,7 +88,7 @@ struct CloudArchivedSandboxRow: View {
         .foregroundStyle(.secondary)
         .frame(width: 28)
       VStack(alignment: .leading, spacing: 2) {
-        Text(sandbox.workspaceName ?? sandbox.name)
+        Text(name)
           .lineLimit(1)
         Text("Kept in Codevisor Cloud")
           .font(.subheadline)

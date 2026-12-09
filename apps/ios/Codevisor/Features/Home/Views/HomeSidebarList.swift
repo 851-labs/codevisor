@@ -204,6 +204,7 @@ struct HomeSidebarList: View {
       bots: isConversation ? content.archivedBots : [],
       workspaces: showsCode ? content.archived : [],
       cloudArchived: showsCode ? environment.cloudArchives.archived : [],
+      cloudArchiveName: environment.cloudArchives.name(of:),
       hasMoreWorkspaces: showsCode && content.archivedCount > content.archived.count,
       isExpanded: animated($archivedExpanded), isConversation: isConversation, actions: actions, isSelectable: true,
       botRows: { bot, template in botRows.rows(bot, template: template, sections: nil) },

@@ -83,7 +83,10 @@ describe("a new sandbox restoring a destroyed one straight from its cloud packag
           }
         },
         local: {
-          request: async () => undefined,
+          request: async (method, path) => {
+            invoked.push({ tool: `${method} ${path}`, action: undefined })
+            return undefined
+          },
           invoke: async (tool, args) => {
             invoked.push({ tool, action: actionOf(args) })
             return {}
@@ -93,17 +96,21 @@ describe("a new sandbox restoring a destroyed one straight from its cloud packag
         clock: { now: () => 0, sleep: async () => {} },
         log: () => {}
       },
-      { archivedId: "old-box", sandboxId: "new-box", remoteProjectId: "remote-project" }
+      {
+        archivedId: "old-box",
+        sandboxId: "new-box",
+        remoteProjectId: "remote-project",
+        name: "Daytona sandbox 1",
+        provider: "daytona",
+        workspaceId: "workspace-1"
+      }
     )
 
     expect(restored).toEqual({ workspaceId: "workspace-1", chats: true, work: true })
-    expect(cloudCalls).toEqual([
-      "GET /api/sandboxes/old-box",
-      "POST /api/machine/sandbox-archives/old-box/claim"
-    ])
+    expect(cloudCalls).toEqual(["POST /api/machine/sandbox-archives/old-box/claim"])
     expect(invoked.map((call) => call.action ?? call.tool)).toEqual([
       "restore_work",
-      "codevisor.workspaces.upsert",
+      "PUT /v1/workspaces/workspace-1",
       "restore_chat",
       "restore_item",
       "finish_chat"

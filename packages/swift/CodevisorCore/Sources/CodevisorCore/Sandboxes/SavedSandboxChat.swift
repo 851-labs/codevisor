@@ -52,19 +52,29 @@ public struct SavedSandboxChat: Identifiable, Equatable, Sendable {
   }
 
   private static func textOf(_ children: [String: Any]) -> String {
-    let parts = rows(children["chat_parts"])
+    let transcript = transcriptText(children)
+    if !transcript.isEmpty { return transcript }
+    return rows(children["chat_parts"])
       .filter { $0["kind"] as? String == "text" }
       .sorted { number($0["position"]) < number($1["position"]) }
       .compactMap { $0["text"] as? String }
-    let textEntries = Set(
-      rows(children["transcript_entries"])
-        .filter { $0["category"] as? String == "text" && ($0["parent_id"] as? String ?? "") == "" }
-        .compactMap { $0["entry_key"] as? String })
+      .joined(separator: "\n\n")
+  }
+
+  private static func transcriptText(_ children: [String: Any]) -> String {
+    let entries = rows(children["transcript_entries"])
+      .filter { $0["category"] as? String == "text" && ($0["parent_id"] as? String ?? "") == "" }
+      .sorted { number($0["position"]) < number($1["position"]) }
+      .compactMap { $0["entry_key"] as? String }
     let chunks = rows(children["transcript_text_chunks"])
-      .filter { textEntries.contains($0["entry_key"] as? String ?? "") }
-      .sorted { order(of: $0).lexicographicallyPrecedes(order(of: $1)) }
-      .compactMap { $0["text"] as? String }
-    return (parts + [chunks.joined()]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+    return entries.map { key in
+      chunks.filter { $0["entry_key"] as? String == key }
+        .sorted { order(of: $0).lexicographicallyPrecedes(order(of: $1)) }
+        .compactMap { $0["text"] as? String }
+        .joined()
+    }
+    .filter { !$0.isEmpty }
+    .joined(separator: "\n\n")
   }
 
   private static func order(of chunk: [String: Any]) -> [Double] {

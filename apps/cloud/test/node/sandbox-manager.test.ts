@@ -249,7 +249,10 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
     expect(world.calls.find((call) => call.path === "/v1/sandbox-restore")?.body).toEqual({
       archivedId: archived.id,
       sandboxId: restored.id,
-      remoteProjectId: "remote-project"
+      remoteProjectId: "remote-project",
+      name: archived.name,
+      provider: "daytona",
+      workspaceId: archived.workspaceId
     })
     expect(await world.deps.records.get(archived.id)).toBeUndefined()
     expect(await world.deps.services.store.archive(world.deps.userId, archived.id)).toBeUndefined()
