@@ -18,11 +18,11 @@ struct BotThreadScreen: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .principal) {
-          BotThreadHeader(bot: bot, participant: other)
+          header
             .background {
               WindowFrameProbe { headerWindowBottom = $0.maxY }
             }
-            .frame(height: BotConversationHeader.barHeight, alignment: .top)
+            .frame(height: BotConversationHeader.barHeight, alignment: headerAlignment)
         }
         VoiceCallToolbarItem(bot: bot, placement: .topBarTrailing, duringCall: .showsNothing)
       }
@@ -62,8 +62,24 @@ struct BotThreadScreen: View {
 
   private var presented: PresentedThread {
     PresentedThread(
-      conversation: .thread(environment.botThreads.messages(in: thread.threadId)),
+      conversation: .thread(environment.botThreads.messages(in: thread.threadId), in: thread),
       hasOlder: environment.botThreads.threadsWithOlderMessages.contains(thread.threadId))
+  }
+
+  private var isVoiceChat: Bool {
+    VoiceAssistant.takesPart(in: thread)
+  }
+
+  private var headerAlignment: Alignment {
+    isVoiceChat ? .center : .top
+  }
+
+  @ViewBuilder private var header: some View {
+    if isVoiceChat {
+      VoiceChatTitle()
+    } else {
+      BotThreadHeader(bot: bot, participant: other)
+    }
   }
 
   private var other: ServerThreadParticipant? {

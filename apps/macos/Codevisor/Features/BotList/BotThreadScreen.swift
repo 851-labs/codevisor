@@ -18,9 +18,9 @@ struct BotThreadScreen: View {
       isReadOnly: true,
       presentsBotConversation: true
     )
-    .environment(\.transcriptTopBar, .windowToolbar(minimumHeight: BotConversationHeader.height))
+    .environment(\.transcriptTopBar, .windowToolbar(minimumHeight: headerHeight))
     .overlay(alignment: .top) {
-      BotThreadHeader(bot: bot, participant: other)
+      header
         .ignoresSafeArea(edges: .top)
     }
     .id(thread.threadId)
@@ -39,8 +39,25 @@ struct BotThreadScreen: View {
 
   private var presented: PresentedThread {
     PresentedThread(
-      conversation: .thread(environment.botThreads.messages(in: thread.threadId)),
+      conversation: .thread(environment.botThreads.messages(in: thread.threadId), in: thread),
       hasOlder: environment.botThreads.threadsWithOlderMessages.contains(thread.threadId))
+  }
+
+  private var isVoiceChat: Bool {
+    VoiceAssistant.takesPart(in: thread)
+  }
+
+  private var headerHeight: CGFloat {
+    isVoiceChat ? BotConversationTopBar.toolbarHeight : BotConversationHeader.height
+  }
+
+  @ViewBuilder private var header: some View {
+    if isVoiceChat {
+      VoiceChatTitle()
+        .frame(height: BotConversationTopBar.toolbarHeight)
+    } else {
+      BotThreadHeader(bot: bot, participant: other)
+    }
   }
 
   private var other: ServerThreadParticipant? {
