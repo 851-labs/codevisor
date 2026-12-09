@@ -30,7 +30,7 @@ public struct SandboxProfileChoice: Equatable, Identifiable, Sendable {
 }
 
 public enum SandboxHostConnection: Sendable {
-  case ready(any CodevisorServerClienting)
+  case ready(any SandboxClienting)
   case starting
   case unreachable
 }
@@ -64,7 +64,7 @@ public final class SandboxProfileCatalog {
 
   public func load(
     composerId: String,
-    from composer: any CodevisorServerClienting,
+    from composer: any SandboxClienting,
     host: (String) -> SandboxHostConnection
   ) async {
     guard let loaded = await Self.targets(from: composer) else { return }
@@ -104,7 +104,7 @@ public final class SandboxProfileCatalog {
     answersByComposer[composerId, default: [:]][profileId] = answer
   }
 
-  private static func targets(from composer: any CodevisorServerClienting) async -> [SandboxTarget]? {
+  private static func targets(from composer: any SandboxClienting) async -> [SandboxTarget]? {
     async let vendors = composer.sandboxVendors()
     async let providers = composer.sandboxProviders()
     async let profiles = composer.sandboxProfiles()
@@ -124,13 +124,13 @@ public final class SandboxProfileCatalog {
   }
 
   private struct AvailabilitySource: Sendable {
-    let client: any CodevisorServerClienting
+    let client: any SandboxClienting
     let profileIds: [String]
   }
 
   private static func availabilityChecks(
     for targets: [SandboxTarget],
-    composer: any CodevisorServerClienting,
+    composer: any SandboxClienting,
     host: (String) -> SandboxHostConnection
   ) -> AvailabilityChecks {
     var profileIdsByHost: [String?: [String]] = [:]
@@ -151,7 +151,7 @@ public final class SandboxProfileCatalog {
 
   private static func availabilityHost(
     forHost hostId: String?,
-    composer: any CodevisorServerClienting,
+    composer: any SandboxClienting,
     host: (String) -> SandboxHostConnection
   ) -> SandboxHostConnection {
     guard let hostId else { return .ready(composer) }
@@ -159,7 +159,7 @@ public final class SandboxProfileCatalog {
   }
 
   private nonisolated static func availability(
-    from client: any CodevisorServerClienting
+    from client: any SandboxClienting
   ) async -> [String: SandboxProfileAvailability]? {
     guard let entries = try? await client.sandboxAvailability() else { return nil }
     return Dictionary(

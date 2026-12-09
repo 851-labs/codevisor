@@ -9,6 +9,7 @@ public struct SandboxTarget: Equatable, Hashable, Sendable, Identifiable {
   public let hostMachineId: String?
 
   public var id: String { profileId }
+  public var runsInCloud: Bool { RoutedSandboxClient.cloudHostedVendors.contains(vendorId) }
 
   public init(
     profileId: String,

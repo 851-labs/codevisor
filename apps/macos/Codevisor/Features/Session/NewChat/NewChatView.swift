@@ -186,7 +186,7 @@ struct NewChatView: View {
     .task(id: environment.machines.sandboxProfilesLoadKey(composerId: composerServerId)) {
       let machines = environment.machines
       await environment.machines.sandboxProfiles.load(
-        composerId: composerServerId, from: machines.client(for: composerServerId)
+        composerId: composerServerId, from: environment.sandboxClient(onMachine: composerServerId)
       ) { machines.sandboxHostConnection(forServerId: $0) }
     }
     .onChange(of: controller?.sandboxTargetAvailability) { _, _ in

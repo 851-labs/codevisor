@@ -66,7 +66,7 @@ extension SessionController {
 
   private func claimWorkspace(
     _ machine: ServerSandbox,
-    client: any CodevisorServerClienting
+    client: any SandboxClienting
   ) async throws -> ServerSandbox {
     guard machine.workspaceId == nil, let hostWorkspaceId else { return machine }
     return try await client.claimSandboxWorkspace(id: machine.id, workspaceId: hostWorkspaceId)
@@ -82,7 +82,7 @@ extension SessionController {
 
   private func awaitSandbox(
     _ id: String,
-    client: any CodevisorServerClienting,
+    client: any SandboxClienting,
     tracker: SandboxSetupTracker
   ) async throws -> ServerSandbox {
     let deadline = ContinuousClock.now + .seconds(30 * 60)
@@ -101,7 +101,7 @@ extension SessionController {
 
   private func sandbox(
     _ id: String,
-    client: any CodevisorServerClienting
+    client: any SandboxClienting
   ) async throws -> ServerSandbox {
     guard let machine = try await client.sandboxes().first(where: { $0.id == id }) else {
       throw SandboxSetupError(message: "The sandbox was removed before it was ready")

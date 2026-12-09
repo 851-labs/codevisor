@@ -57,6 +57,7 @@ final class FakeCloudProvider: CloudMachineProviding {
   var isCloudSignedIn = true
   var cloudMachines: [CloudMachine] = []
   var isCloudRosterVerified = true
+  var sandboxClient: CloudSandboxClient?
   var loopbackURLsByDeviceId: [String: URL] = [:]
   var loopbackRevisionsByDeviceId: [String: UInt64] = [:]
   var loopbackRecoverySucceeds = true
