@@ -151,7 +151,11 @@ const routeSandboxArchive = async (
       if (tool !== FLEET_SANDBOX_CHATS_PATH)
         throw new HttpFailure(400, `Can't package with ${tool}`)
       const self = { machineId: route.config.id, machineName: route.config.name }
-      return receiveSandboxChats(route, { origin: self, verified: true }, args)
+      return receiveSandboxChats(
+        route,
+        { origin: self, verified: true, fromConnectedAgent: false },
+        args
+      )
     }
   }
   writeJson(response, 200, await service.storeArchive(body, local))
