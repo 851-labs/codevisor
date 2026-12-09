@@ -12,11 +12,14 @@ public final class UpdateCenter {
   private let updateRunPollInterval: Duration
   private let updateRunPollAttempts: Int
 
-  public private(set) var isRefreshing = false
+  private enum RefreshState {
+    case idle
+    case running(Task<Void, Never>, forced: Bool)
+  }
+
+  private var refreshState = RefreshState.idle
   public private(set) var isCheckingForUpdates = false
   private var hasDeferredRefresh = false
-  private var refreshTask: Task<Void, Never>?
-  private var refreshTaskIsForced = false
   public private(set) var isUpdatingAll = false
   public private(set) var lastRefreshedAt: Date?
   @ObservationIgnored private let now: @MainActor () -> Date
@@ -183,25 +186,25 @@ public final class UpdateCenter {
     return retryMachines
   }
 
+  public var isRefreshing: Bool {
+    if case .running = refreshState { true } else { false }
+  }
+
   public func refresh(force: Bool = false) async {
     if force { isCheckingForUpdates = true }
-    while let running = refreshTask {
-      let coversRequest = refreshTaskIsForced || !force
+    while case let .running(running, forced) = refreshState {
+      let coversRequest = forced || !force
       await running.value
       if coversRequest { return }
     }
     let task = Task { await self.performRefresh(force: force) }
-    refreshTask = task
-    refreshTaskIsForced = force
-    isRefreshing = true
+    refreshState = .running(task, forced: force)
     await task.value
   }
 
   private func performRefresh(force: Bool) async {
     defer {
-      refreshTask = nil
-      refreshTaskIsForced = false
-      isRefreshing = false
+      refreshState = .idle
       if force { isCheckingForUpdates = false }
     }
     let retryMachines = force ? resetFailures() : []
@@ -293,7 +296,7 @@ public final class UpdateCenter {
   }
 
   public func updateAll() async {
-    while let running = refreshTask { await running.value }
+    while case let .running(running, _) = refreshState { await running.value }
     await run(components: components.filter { $0.updateAvailable && $0.notes == nil })
     await runDeferredRefreshIfSettled()
   }

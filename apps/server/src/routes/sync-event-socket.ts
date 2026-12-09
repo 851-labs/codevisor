@@ -9,6 +9,8 @@ export interface SyncEventSink {
 }
 import { run, type EventFanout } from "../server-context.js"
 
+type SyncSocketState = "idle" | "draining" | "redraining" | "closed"
+
 export const attachSyncEventSocket = async (
   db: CodevisorDatabaseService,
   fanout: EventFanout,
@@ -20,9 +22,8 @@ export const attachSyncEventSocket = async (
 ): Promise<void> => {
   let hasCursor = since < Number.MAX_SAFE_INTEGER
   let cursor = hasCursor ? since : 0
-  let reading = false
-  let dirty = false
-  let closed = false
+  let state: SyncSocketState = "idle"
+  const current = (): SyncSocketState => state
   const control = (kind: "keepalive" | "snapshot_required", revision: number): void => {
     socket.send(
       JSON.stringify({
@@ -36,24 +37,26 @@ export const attachSyncEventSocket = async (
     )
   }
   const reset = (revision: number): void => {
-    closed = true
+    state = "closed"
     control("snapshot_required", revision)
     socket.close(1000, "snapshot required")
   }
   const drain = async (heartbeat = false): Promise<void> => {
-    dirty = true
-    if (reading || closed) return
-    reading = true
+    if (state === "closed") return
+    if (state !== "idle") {
+      state = "redraining"
+      return
+    }
     try {
       do {
-        dirty = false
+        state = "draining"
         if (socket.bufferedAmount > 1024 * 1024) {
           reset(cursor)
           return
         }
         if (hasCursor) {
           const batch = await run(db.readSyncBatch(cursor, subjectId))
-          if (closed) return
+          if (current() === "closed") return
           if (batch.requiresSnapshot) {
             reset(batch.cursor)
             return
@@ -69,14 +72,13 @@ export const attachSyncEventSocket = async (
             cursor = id
           }
         }
-        if (dirty) await setImmediate()
-        // oxlint-disable-next-line no-unmodified-loop-condition
-      } while (dirty && !closed)
-      if (!closed && heartbeat) control("keepalive", cursor)
+        if (current() === "redraining") await setImmediate()
+      } while (current() === "redraining")
+      if (current() !== "closed" && heartbeat) control("keepalive", cursor)
     } catch {
       socket.close()
     } finally {
-      reading = false
+      if (current() !== "closed") state = "idle"
     }
   }
   const unsubscribe = fanout.subscribe((event) => {
@@ -100,7 +102,7 @@ export const attachSyncEventSocket = async (
   const timer = setInterval(() => void drain(true), keepaliveMs)
   timer.unref()
   socket.on("close", () => {
-    closed = true
+    state = "closed"
     clearInterval(timer)
     unsubscribe()
   })

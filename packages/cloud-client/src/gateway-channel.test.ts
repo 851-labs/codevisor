@@ -346,6 +346,22 @@ describe("gateway exchange over a scripted channel", () => {
     }
   })
 
+  it("keeps one probe timer when the target repeats its acceptance", async () => {
+    vi.useFakeTimers()
+    try {
+      const { channel } = scriptedChannel()
+      const pending = requestOverGatewayChannel(() => channel, "{}")
+      channel.onData?.({ kind: "accepted", probes: true })
+      channel.onData?.({ kind: "accepted", probes: true })
+      expect(vi.getTimerCount()).toBe(1)
+      channel.onData?.({ kind: "end", status: 200 })
+      expect(await pending).toEqual({ status: 200, body: "" })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("gives up on a target that stops answering probes, but never on one too old to answer them", async () => {
     const current = scriptedChannel()
     const old = scriptedChannel()
