@@ -43,6 +43,7 @@ struct CloudSandboxSendTests {
 
     #expect(!controller.isServerReady)
     #expect(controller.sandboxRunsInCloud)
+    #expect(controller.sendReadiness == .ready)
     #expect(await requests.paths.contains("POST /api/sandboxes"))
     #expect(machines.sandboxProfiles.choices(for: "local").map(\.id) == ["profile-daytona"])
   }
