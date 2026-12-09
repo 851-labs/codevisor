@@ -11,14 +11,22 @@ public struct PresentedThread: Equatable, Sendable {
 }
 
 extension TranscriptBotConversation {
-  public static func thread(_ messages: [ServerThreadMessage]) -> TranscriptBotConversation {
-    TranscriptBotConversation(
-      messages: messages.map { message in
-        TranscriptBotMessage(
-          id: message.id, sender: .bot, text: message.text,
-          sentAt: ServerTimestamp.date(from: message.createdAt),
-          author: TranscriptBotAuthor(id: message.from.botId ?? message.from.agentId, name: message.from.name))
-      },
-      isWorking: false)
+  public static func thread(_ messages: [ServerThreadMessage], in thread: ServerThread) -> TranscriptBotConversation {
+    let isVoiceChat = VoiceAssistant.takesPart(in: thread)
+    return TranscriptBotConversation(
+      messages: messages.map { isVoiceChat ? voiceChatMessage($0) : threadMessage($0) }, isWorking: false)
+  }
+
+  private static func threadMessage(_ message: ServerThreadMessage) -> TranscriptBotMessage {
+    TranscriptBotMessage(
+      id: message.id, sender: .bot, text: message.text,
+      sentAt: ServerTimestamp.date(from: message.createdAt),
+      author: TranscriptBotAuthor(id: message.from.botId ?? message.from.agentId, name: message.from.name))
+  }
+
+  private static func voiceChatMessage(_ message: ServerThreadMessage) -> TranscriptBotMessage {
+    TranscriptBotMessage(
+      id: message.id, sender: VoiceAssistant.isParticipant(message.from) ? .user : .bot, text: message.text,
+      sentAt: ServerTimestamp.date(from: message.createdAt))
   }
 }
