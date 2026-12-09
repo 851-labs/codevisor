@@ -15,7 +15,8 @@
     "realtime:keygen": "bun scripts/realtime-keygen.ts",
     "sandbox:keygen": "bun scripts/sandbox-keygen.ts",
     "realtime:import": "bun --conditions=@codevisor/source scripts/import-realtime-directory.ts",
-    "build:server": "node scripts/sdk-runtime-modules.mjs && bun build ./src/main.ts --target node --format esm --outdir ./dist --entry-naming server.mjs --conditions @codevisor/source --loader .css:text --sourcemap=linked && node scripts/trim-source-map.mjs",
+    "build:server": "node scripts/sdk-runtime-modules.mjs && bun build ./src/main.ts --target node --format esm --outdir ./dist --entry-naming server.mjs --conditions @codevisor/source --loader .css:text --sourcemap=linked",
+    "build:release": "bun run build:server && node scripts/trim-source-map.mjs",
     "start": "node --enable-source-maps dist/server.mjs"
   },
   "dependencies": {
