@@ -112,12 +112,12 @@ const destroySaved = async (deps: ManagerDeps, saved: SavedSandbox): Promise<San
     error: _error,
     ...rest
   } = running
-  return {
-    ...rest,
-    state: "archived",
-    hasSavedChats: field(saved.answer, "chats") !== 0,
-    hasSavedWork: field(saved.answer, "work") === true
+  const hasSavedChats = field(saved.answer, "chats") !== 0
+  const hasSavedWork = field(saved.answer, "work") === true
+  if (running.workspaceId === undefined || (!hasSavedChats && !hasSavedWork)) {
+    await deps.services.store.removeArchive(deps.userId, running.id)
   }
+  return { ...rest, state: "archived", hasSavedChats, hasSavedWork }
 }
 
 const recipientsFor = async (

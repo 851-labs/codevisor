@@ -144,6 +144,22 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
     })
   })
 
+  it("keeps no package for a sandbox that had nothing to save, since no machine will ever claim it", async () => {
+    const world = await fakeSandboxWorld()
+    world.saved = { chats: 0, work: false }
+    const sandbox = await readySandbox(world)
+
+    await world.manager.destroy(sandbox.id)
+    await world.settled()
+
+    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({
+      state: "archived",
+      hasSavedChats: false,
+      hasSavedWork: false
+    })
+    expect(await world.deps.services.store.archive(world.deps.userId, sandbox.id)).toBeUndefined()
+  })
+
   it("wakes a paused sandbox to save its chats, and keeps showing it as being destroyed", async () => {
     const world = await fakeSandboxWorld()
     const sandbox = await readySandbox(world)
