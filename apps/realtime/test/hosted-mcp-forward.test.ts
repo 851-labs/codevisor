@@ -15,8 +15,10 @@ const post = (path: string, headers: Record<string, string> = {}) =>
     body: '{"jsonrpc":"2.0"}'
   })
 
-const env = (forwardTo?: string): RealtimeBindings =>
-  forwardTo === undefined ? workerEnv : { ...workerEnv, FORWARD_MCP_TO: forwardTo }
+const env = (forwardTo?: string): RealtimeBindings => {
+  const { FORWARD_MCP_TO: _turnedOn, ...dark } = workerEnv
+  return forwardTo === undefined ? dark : { ...dark, FORWARD_MCP_TO: forwardTo }
+}
 
 describe("the hosted MCP's public paths", () => {
   it("are dark until the hosted MCP's origin is set", async () => {

@@ -6,6 +6,8 @@ export interface Target {
   readonly script: string
   readonly flyApp: string
   readonly flyOrigin: string
+  readonly mcpApp: string
+  readonly mcpOrigin: string
 }
 
 export const PRODUCTION: Target = {
@@ -18,7 +20,9 @@ export const PRODUCTION: Target = {
   zone: "codevisor.dev",
   script: "codevisor-cloud",
   flyApp: "codevisor-cloud",
-  flyOrigin: "codevisor-cloud.fly.dev"
+  flyOrigin: "codevisor-cloud.fly.dev",
+  mcpApp: "codevisor-mcp",
+  mcpOrigin: "codevisor-mcp.fly.dev"
 }
 
 export const REHEARSAL: Target = {
@@ -31,7 +35,9 @@ export const REHEARSAL: Target = {
   zone: "codevisor.dev",
   script: "codevisor-realtime-rehearsal",
   flyApp: "codevisor-realtime-rehearsal",
-  flyOrigin: "codevisor-realtime-rehearsal.fly.dev"
+  flyOrigin: "codevisor-realtime-rehearsal.fly.dev",
+  mcpApp: "codevisor-mcp-rehearsal",
+  mcpOrigin: "codevisor-mcp-rehearsal.fly.dev"
 }
 
 export const FAULTS = ["after-deploy"] as const

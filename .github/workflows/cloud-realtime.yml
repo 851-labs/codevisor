@@ -12,7 +12,7 @@ on:
           - rehearsal
           - production
       action:
-        description: "preflight changes nothing; go-live deploys realtime onto the host's Worker (no DNS or domain change) and rolls itself back if a check fails; deploy is the everyday deploy from main; rollback redeploys a Worker version; fly-rollback redeploys an earlier release of the Node cloud on Fly; measure times the hop to Fly; rehearsal-setup and rehearsal-teardown create and delete the rehearsal's Worker and Fly deploy"
+        description: "preflight changes nothing; go-live deploys realtime onto the host's Worker (no DNS or domain change) and rolls itself back if a check fails; deploy is the everyday deploy from main; rollback redeploys a Worker version; fly-rollback redeploys an earlier release of the Node cloud or hosted MCP on Fly; measure times the hop to Fly; rehearsal-setup and rehearsal-teardown create and delete the rehearsal's Worker and Fly deploy"
         required: true
         type: choice
         options:
@@ -44,6 +44,14 @@ on:
         required: false
         default: "60"
         type: string
+      fly_app:
+        description: "fly-rollback only: cloud (the Node cloud) or mcp (the hosted MCP)"
+        required: false
+        default: cloud
+        type: choice
+        options:
+          - cloud
+          - mcp
       inject_failure:
         description: "Rehearsal only: fail right after the deploy to prove it rolls itself back"
         required: true
@@ -113,8 +121,9 @@ jobs:
             RELAY_MAP="$(node ../relay/relay-map.mjs)"
             FORWARD_SECRET="$PRODUCTION_FORWARD_SECRET"
             FLY_API_TOKEN="$PRODUCTION_FLY_API_TOKEN"
+            if [ "$ACTION" = fly-rollback ] && [ "$FLY_APP_NAME" = mcp ]; then FLY_API_TOKEN="$PRODUCTION_MCP_FLY_API_TOKEN"; fi
           fi
-          unset REHEARSAL_FORWARD_SECRET PRODUCTION_FORWARD_SECRET REHEARSAL_FLY_API_TOKEN PRODUCTION_FLY_API_TOKEN
+          unset REHEARSAL_FORWARD_SECRET PRODUCTION_FORWARD_SECRET REHEARSAL_FLY_API_TOKEN PRODUCTION_FLY_API_TOKEN PRODUCTION_MCP_FLY_API_TOKEN
           export REALTIME_SIGNING_KEY RELAY_MAP FORWARD_SECRET FLY_API_TOKEN
           bun run --silent realtime-ops --target "$TARGET" watch-dns > "$RUNNER_TEMP/dns-watch.log" 2>&1 &
           watcher=$!
@@ -124,7 +133,7 @@ jobs:
           elif [ "$ACTION" = detach-hostname ]; then
             bun run --silent realtime-ops --target "$TARGET" detach-hostname --host "$DETACH_HOSTNAME"
           elif [ "$ACTION" = fly-rollback ]; then
-            bun run --silent realtime-ops --target "$TARGET" fly-rollback --app cloud --to "$ROLLBACK_TO"
+            bun run --silent realtime-ops --target "$TARGET" fly-rollback --app "$FLY_APP_NAME" --to "$ROLLBACK_TO"
           elif [ "$ACTION" = rollback ]; then
             bun run --silent realtime-ops --target "$TARGET" rollback --to "$ROLLBACK_TO"
           elif [ "$ACTION" = preflight ]; then
@@ -136,6 +145,7 @@ jobs:
           TARGET: ${{ inputs.target }}
           ACTION: ${{ inputs.action }}
           ROLLBACK_TO: ${{ inputs.rollback_to }}
+          FLY_APP_NAME: ${{ inputs.fly_app }}
           DETACH_HOSTNAME: ${{ inputs.hostname }}
           NEGATIVE_TTL_SECONDS: ${{ inputs.negative_ttl_seconds }}
           OPS_INJECT_FAILURE: ${{ inputs.inject_failure }}
@@ -145,6 +155,7 @@ jobs:
           PRODUCTION_FORWARD_SECRET: ${{ secrets.CLOUD_FORWARD_SECRET }}
           REHEARSAL_FORWARD_SECRET: ${{ secrets.REHEARSAL_FORWARD_SECRET }}
           PRODUCTION_FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          PRODUCTION_MCP_FLY_API_TOKEN: ${{ inputs.target == 'production' && secrets.FLY_MCP_API_TOKEN || '' }}
           REHEARSAL_FLY_API_TOKEN: ${{ secrets.FLY_REHEARSAL_API_TOKEN }}
           RELAY_AUTHORIZE_TOKEN: ${{ inputs.target == 'production' && secrets.RELAY_AUTHORIZE_TOKEN || '' }}
           LINEAR_WEBHOOK_SECRET: ${{ inputs.target == 'production' && secrets.LINEAR_WEBHOOK_SECRET || '' }}

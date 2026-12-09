@@ -34,7 +34,10 @@ export const realtimeConfig = (
       ),
       ...vars,
       FORWARD_UNMATCHED_TO: `https://${target.flyOrigin}`,
-      CLOUD_URL: `https://${target.flyOrigin}`
+      CLOUD_URL: `https://${target.flyOrigin}`,
+      ...(base.vars["FORWARD_MCP_TO"] === undefined
+        ? {}
+        : { FORWARD_MCP_TO: `https://${target.mcpOrigin}` })
     }
   })
 
@@ -93,6 +96,7 @@ export const flyConfig = (toml: string, target: Target, app: string): string => 
     toml
       .replace(/^app = .*$/m, `app = "${app}"`)
       .replaceAll(`//${PRODUCTION.flyOrigin}`, `//${target.flyOrigin}`)
+      .replaceAll(`//${PRODUCTION.mcpOrigin}`, `//${target.mcpOrigin}`)
       .replace(/^SCHEDULED_WORK = .*$/m, 'SCHEDULED_WORK = "off"')
   )
   refuseProductionNames(target, mapped)
@@ -110,7 +114,9 @@ const refuseProductionNames = (target: Target, text: string): void => {
       ...Object.keys(PRODUCTION.hostnames),
       PRODUCTION.apiHost,
       `"${PRODUCTION.script}"`,
-      PRODUCTION.flyOrigin
+      `"${PRODUCTION.mcpApp}"`,
+      PRODUCTION.flyOrigin,
+      PRODUCTION.mcpOrigin
     ]
     for (const name of production) {
       if (text.includes(name)) {

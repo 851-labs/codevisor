@@ -92,5 +92,18 @@ starts the new release on a port it can't open, to prove the old one keeps
 serving. `fly-rollback --to <release>` redeploys an earlier Node cloud
 release's image, for either target.
 
+**The hosted MCP** goes live when this merges: it turns the `/mcp` forward on
+(`FORWARD_MCP_TO` in `wrangler.jsonc`, mapped to each target's MCP app) and
+makes Deploy cloud deploy `apps/mcp` to `codevisor-mcp`, or
+`codevisor-mcp-rehearsal`, with a deploy token for that app alone
+(`FLY_MCP_API_TOKEN` in production). Without the token, or if that deploy
+fails, the run stops before realtime turns the forward on. Any signed-in account can
+then connect an agent; the apps show Connected Agents only behind the
+Connected Agents feature flag. To switch it off in an emergency, stop the
+hosted MCP (`flyctl scale count 0 --app codevisor-mcp`, `/mcp` answers 503) or
+roll realtime back to the version before this (`/mcp` answers 404). To cut one
+agent off, disconnect it in Connected Agents. `fly-rollback` with
+`fly_app: mcp` redeploys an earlier hosted MCP release.
+
 Every step records the host's authoritative DNS every 250 ms and keeps it as
 the `dns-watch-*` artifact.

@@ -14,6 +14,11 @@ on:
       - "plugins/*/server.json"
       - "plugins/popular.json"
       - "apps/relay/relays.json"
+      - "apps/mcp/**"
+      - "packages/automation/**"
+      - "packages/cloud-client/**"
+      - "packages/mcp/**"
+      - "packages/skills/**"
       - "bun.lock"
       - ".github/workflows/deploy-cloud.yml"
   workflow_dispatch:
@@ -149,6 +154,22 @@ jobs:
           PRODUCTION_FORWARD_SECRET: ${{ (inputs.target || 'production') == 'production' && secrets.CLOUD_FORWARD_SECRET || '' }}
           REHEARSAL_FLY_API_TOKEN: ${{ inputs.target == 'rehearsal' && secrets.FLY_REHEARSAL_API_TOKEN || '' }}
           REHEARSAL_FORWARD_SECRET: ${{ inputs.target == 'rehearsal' && secrets.REHEARSAL_FORWARD_SECRET || '' }}
+      - name: Deploy the hosted MCP to Fly
+        run: |
+          if [ "$TARGET" = rehearsal ]; then export FLY_API_TOKEN="$REHEARSAL_FLY_API_TOKEN"; else export FLY_API_TOKEN="$PRODUCTION_MCP_FLY_API_TOKEN"; fi
+          unset REHEARSAL_FLY_API_TOKEN PRODUCTION_MCP_FLY_API_TOKEN
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error::no Fly token for $mcp_app (FLY_MCP_API_TOKEN for production); stopping before realtime turns the /mcp forward on"
+            exit 1
+          fi
+          (cd apps/realtime && bun run --silent realtime-ops --target "$TARGET" fly-config --app mcp) > apps/mcp/fly.deploy.toml
+          flyctl deploy . --app "$mcp_app" --config apps/mcp/fly.deploy.toml \
+            --dockerfile apps/mcp/Dockerfile --remote-only
+          curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
+            "https://$mcp_origin/health"
+        env:
+          PRODUCTION_MCP_FLY_API_TOKEN: ${{ (inputs.target || 'production') == 'production' && secrets.FLY_MCP_API_TOKEN || '' }}
+          REHEARSAL_FLY_API_TOKEN: ${{ inputs.target == 'rehearsal' && secrets.FLY_REHEARSAL_API_TOKEN || '' }}
       - name: Find how the host is served
         id: served
         working-directory: apps/realtime
