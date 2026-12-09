@@ -19,6 +19,7 @@ import { ProtocolError, Server } from "@modelcontextprotocol/server"
 
 import { GmailApiError } from "./gmail-api.js"
 import { gmailEventTypes } from "./gmail-event-catalog.js"
+import { type GmailFiles, localGmailFiles } from "./gmail-files.js"
 import {
   gmailImapAccount,
   type GmailImapAccount,
@@ -39,6 +40,7 @@ export interface GmailImapServerOptions {
   hosts?: GmailHosts
   clock?: Clock
   pause?: (ms: number) => Promise<void>
+  files?: GmailFiles
 }
 
 export const gmailImapCapabilities = {
@@ -57,7 +59,10 @@ export const createGmailImapServer = (options: GmailImapServerOptions = {}): Ser
     { capabilities: gmailImapCapabilities }
   )
 
-  registerTools(server, hosts, options.pause ?? wait)
+  registerTools(server, hosts, {
+    pause: options.pause ?? wait,
+    files: options.files ?? localGmailFiles()
+  })
   registerEvents(server, createGmailImapPush(hosts.imap, options.clock ?? systemClock))
   server.setRequestHandler(accountCheckRequest.method, accountCheckRequest, (_params, ctx) =>
     checkGmailAccount(hosts.imap, ctx.mcpReq._meta)
@@ -67,11 +72,12 @@ export const createGmailImapServer = (options: GmailImapServerOptions = {}): Ser
   return server
 }
 
-const registerTools = (
-  server: Server,
-  hosts: GmailHosts,
+interface ToolDependencies {
   pause: (ms: number) => Promise<void>
-): void => {
+  files: GmailFiles
+}
+
+const registerTools = (server: Server, hosts: GmailHosts, dependencies: ToolDependencies): void => {
   server.setRequestHandler("tools/list", () => ({ tools: [...gmailImapTools] }))
   server.setRequestHandler("tools/call", async (request, ctx) => {
     const account = gmailImapAccount(ctx.mcpReq._meta)
@@ -79,8 +85,9 @@ const registerTools = (
 
     const session = imapSession(hosts.imap, account)
     const sendMail = smtpSender(hosts.smtp, account)
-    const api = gmailImapApi({ account, session, sendMail, pause })
-    return runGmailTool(request.params.name, request.params.arguments ?? {}, { api }).finally(() =>
+    const api = gmailImapApi({ account, session, sendMail, pause: dependencies.pause })
+    const context = { api, files: dependencies.files }
+    return runGmailTool(request.params.name, request.params.arguments ?? {}, context).finally(() =>
       session.close()
     )
   })

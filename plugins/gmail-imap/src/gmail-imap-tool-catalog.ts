@@ -18,7 +18,7 @@ const toolChanges: Readonly<Record<string, ToolChange>> = {
   },
   update_draft: {
     description:
-      "Change a draft. Fields you leave out keep their current values. The draft gets a new draftId; use the one this returns."
+      "Change a draft. Fields you leave out keep their current values, attachments included. The draft gets a new draftId; use the one this returns."
   },
   create_label: {
     description:

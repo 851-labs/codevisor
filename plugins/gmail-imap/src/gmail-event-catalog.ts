@@ -4,6 +4,20 @@ export const messageReceivedEvent = "message.received"
 
 const stringList = { type: "array", items: { type: "string" } }
 
+const attachmentList = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      id: { type: "string" },
+      filename: { type: "string" },
+      mimeType: { type: "string" },
+      size: { type: "integer" }
+    },
+    required: ["id", "filename", "mimeType", "size"]
+  }
+}
+
 export const gmailEventTypes: ReadonlyArray<EventType> = [
   {
     name: messageReceivedEvent,
@@ -26,6 +40,7 @@ export const gmailEventTypes: ReadonlyArray<EventType> = [
         subject: { type: "string" },
         snippet: { type: "string" },
         labels: stringList,
+        attachments: attachmentList,
         receivedAt: { type: "string", format: "date-time" }
       },
       required: [
@@ -37,6 +52,7 @@ export const gmailEventTypes: ReadonlyArray<EventType> = [
         "subject",
         "snippet",
         "labels",
+        "attachments",
         "receivedAt"
       ]
     }

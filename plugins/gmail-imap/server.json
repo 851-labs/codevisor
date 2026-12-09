@@ -91,12 +91,17 @@
           },
           {
             "name": "read_message",
-            "description": "Read one message: headers, labels, plain-text body and attachment names. The body includes quoted history.",
+            "description": "Read one message: headers, labels, plain-text body and attachments. The body includes quoted history.",
             "effects": "read"
           },
           {
             "name": "read_thread",
             "description": "Read a whole conversation, oldest first, with quoted history trimmed from each message.",
+            "effects": "read"
+          },
+          {
+            "name": "save_attachments",
+            "description": "Save a message's attachments as files on this machine. Returns each file's path, name, type and size.",
             "effects": "read"
           },
           {
@@ -111,12 +116,12 @@
           },
           {
             "name": "create_draft",
-            "description": "Create a draft without sending it. Pass inReplyToMessageId to draft a reply in that message's thread; recipients and subject then default to the reply's.",
+            "description": "Create a draft without sending it. Pass inReplyToMessageId to draft a reply in that message's thread (recipients and subject default to the reply's), or forwardMessageId to draft a forward with its attachments.",
             "effects": "write"
           },
           {
             "name": "update_draft",
-            "description": "Change a draft. Fields you leave out keep their current values. The draft gets a new draftId; use the one this returns.",
+            "description": "Change a draft. Fields you leave out keep their current values, attachments included. The draft gets a new draftId; use the one this returns.",
             "effects": "write"
           },
           {
@@ -127,6 +132,11 @@
           {
             "name": "reply",
             "description": "Send a reply in a message's thread, to its sender (or everyone with replyAll). Requires the user's explicit approval: confirm must be true.",
+            "effects": "external-write"
+          },
+          {
+            "name": "forward",
+            "description": "Forward a message with its attachments. Requires the user's explicit approval: confirm must be true.",
             "effects": "external-write"
           },
           {

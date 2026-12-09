@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import {
-  attachmentsOf,
-  maxBodyChars,
-  plainTextBody,
-  truncatedBody,
-  withoutQuotedHistory
-} from "./gmail-body.js"
+import { maxBodyChars, plainTextBody, truncatedBody, withoutQuotedHistory } from "./gmail-body.js"
 import { threadSummary } from "./gmail-message.js"
 
 const encoded = (text: string): string => Buffer.from(text, "utf8").toString("base64url")
@@ -22,13 +16,6 @@ describe("message bodies", () => {
     }
 
     expect(plainTextBody(payload)).toBe("")
-    expect(attachmentsOf(payload)).toEqual([
-      { filename: "notes.txt", mimeType: "text/plain", size: 4 },
-      { filename: "blob", mimeType: "application/octet-stream", size: 0 }
-    ])
-    expect(attachmentsOf({ parts: [{ filename: "raw" }] })).toEqual([
-      { filename: "raw", mimeType: "application/octet-stream", size: 0 }
-    ])
   })
 
   it("decodes HTML entities and leaves impossible code points alone", () => {

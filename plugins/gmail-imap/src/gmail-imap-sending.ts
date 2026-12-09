@@ -45,7 +45,8 @@ const unfiledMessage = (threadId: string | undefined): GmailMessage => ({
   labelIds: ["SENT"],
   snippet: "",
   internalDate: String(Date.now()),
-  payload: {}
+  payload: {},
+  attachments: []
 })
 
 const sentLookupAttempts = 5

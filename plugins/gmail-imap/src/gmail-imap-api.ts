@@ -1,5 +1,6 @@
 import type { GmailApi } from "./gmail-api.js"
 import type { GmailImapAccount } from "./gmail-imap-account.js"
+import { attachmentContents } from "./gmail-imap-attachments.js"
 import { deleteDraft, storeDraft, storedDraft } from "./gmail-imap-drafts.js"
 import {
   createLabel,
@@ -36,6 +37,8 @@ export const gmailImapApi = (connection: GmailImapConnection): GmailApi => {
     listMessages: (page) => listMessages(session, cache, page),
     listThreads: (page) => listThreads(session, page),
     message: (id, format) => messageById(session, cache, id, format),
+    attachments: (messageId, attachmentIds) =>
+      attachmentContents(session, messageId, attachmentIds),
     thread: (id, format) => threadById(session, id, format),
     labels: () => listLabels(session),
     createLabel: (fields) => createLabel(session, fields),
