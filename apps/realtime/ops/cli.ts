@@ -76,12 +76,6 @@ export const runOps = async (
       await flyRollback({
         app: app.name,
         version: requiredOption(option("to"), "fly-rollback needs --to <release>"),
-        config: flyConfig(readFileSync(app.toml, "utf8"), context.target, app.name),
-        configBeside: app.toml,
-        env:
-          app.name === context.target.flyApp
-            ? { RELAY_MAP: requiredOption(environment.RELAY_MAP, "RELAY_MAP is not set") }
-            : {},
         log: (line) => console.log(line)
       })
       return 0

@@ -38,4 +38,3 @@ apps/realtime/wrangler.deploy.*.json
 apps/cloud/fly.rehearsal.toml
 
 apps/*/fly.deploy.toml
-apps/*/fly.rollback.toml
