@@ -119,6 +119,8 @@ public struct ServerCloudRegistration: Decodable, Equatable, Sendable {
     self.state = state
     self.managedBy = managedBy
   }
+
+  public var isRevoked: Bool { state == "revoked" }
 }
 
 public enum ServerUpdateChannel: String, Equatable, Sendable {
@@ -149,6 +151,8 @@ public struct ServerUpdateApplyState: Decodable, Equatable, Sendable {
     self.targetBuildNumber = targetBuildNumber
     self.at = at
   }
+
+  public var resolvedState: ServerUpdateApplyPhase { .init(rawValue: state) }
 }
 
 public struct ServerUpdateInfo: Decodable, Equatable, Sendable {

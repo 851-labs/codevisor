@@ -11,7 +11,7 @@ import Observation
   public private(set) var emptyDefaultAccount: ServerHarnessAccount?
 
   public var accountForSignIn: ServerHarnessAccount? {
-    let candidates = accounts.filter { $0.canLogin && $0.authState != "authenticated" && $0.authState != "notRequired" }
+    let candidates = accounts.filter { $0.canLogin && !$0.isSatisfied }
     return candidates.first(where: \.isActive) ?? candidates.first ?? emptyDefaultAccount
   }
   private var revision = 0

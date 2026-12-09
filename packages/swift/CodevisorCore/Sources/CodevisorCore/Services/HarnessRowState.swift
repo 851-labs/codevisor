@@ -134,7 +134,7 @@ public struct HarnessRowState: Equatable, Sendable {
 
 public extension ServerHarnessAccount {
   var isEmptyDefaultAccount: Bool {
-    profileKind == "default" && authState == "unauthenticated"
+    profileKind == "default" && resolvedAuthState == .unauthenticated
       && email == nil && organizationId == nil && !canLogout
   }
 }

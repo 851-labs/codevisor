@@ -177,7 +177,7 @@ public struct HarnessProviderSignIn: Identifiable, Equatable, Sendable {
       return HarnessProviderSignIn(id: UUID().uuidString, state: .complete)
     }
     let started = try await store.startPiAuth(providerId: provider.id, method: method.id)
-    guard let apiKey, started.state == "waiting", started.prompt != nil else { return Self.signIn(started) }
+    guard let apiKey, started.resolvedState == .waiting, started.prompt != nil else { return Self.signIn(started) }
     return Self.signIn(try await store.answerPiAuthFlow(id: started.id, value: apiKey))
   }
 
@@ -209,7 +209,7 @@ public struct HarnessProviderSignIn: Identifiable, Equatable, Sendable {
 
   static func signIn(_ flow: ServerPiAuthFlow) -> HarnessProviderSignIn {
     HarnessProviderSignIn(
-      id: flow.id, state: state(flow.state, error: flow.error),
+      id: flow.id, state: state(flow.resolvedState, error: flow.error),
       url: flow.event?.url ?? flow.event?.verificationUrl,
       instructions: flow.event?.message, userCode: flow.event?.userCode,
       prompt: flow.prompt.map { prompt in
@@ -289,17 +289,17 @@ public struct HarnessProviderSignIn: Identifiable, Equatable, Sendable {
 
   static func signIn(_ flow: ServerOpenCodeAuthFlow) -> HarnessProviderSignIn {
     HarnessProviderSignIn(
-      id: flow.id, state: state(flow.state, error: flow.error), url: flow.authorization?.url,
+      id: flow.id, state: state(flow.resolvedState, error: flow.error), url: flow.authorization?.url,
       instructions: flow.authorization?.instructions.isEmpty == false ? flow.authorization?.instructions : nil,
-      prompt: flow.state == "waiting" ? codePrompt : nil, harnessName: flow.harnessName)
+      prompt: flow.resolvedState == .waiting ? codePrompt : nil, harnessName: flow.harnessName)
   }
 }
 
-private func state(_ value: String, error: String?) -> HarnessProviderSignIn.State {
+private func state(_ value: ServerHarnessAuthFlowState, error: String?) -> HarnessProviderSignIn.State {
   switch value {
-  case "running": .running
-  case "waiting": .waiting
-  case "complete": .complete
-  default: .failed(error ?? "Sign-in failed.")
+  case .running: .running
+  case .waiting: .waiting
+  case .complete: .complete
+  case .error, .unknown: .failed(error ?? "Sign-in failed.")
   }
 }

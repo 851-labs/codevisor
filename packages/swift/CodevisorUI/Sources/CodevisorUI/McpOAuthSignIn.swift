@@ -19,7 +19,9 @@ final class McpOAuthSignIn {
 
   func closeIfConnected(_ servers: [ServerMcpServer], on machineId: String) {
     guard let awaited, awaited.machineId == machineId else { return }
-    guard servers.contains(where: { $0.id == awaited.serverId && $0.connectionState == "connected" }) else { return }
+    guard
+      servers.contains(where: { $0.id == awaited.serverId && $0.resolvedConnectionState == .connected })
+    else { return }
 
     awaited.browser.close()
   }

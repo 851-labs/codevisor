@@ -32,8 +32,10 @@ public struct ServerMcpServer: Codable, Equatable, Identifiable, Sendable {
     return capabilities
   }
 
+  public var resolvedConnectionState: ServerMcpConnectionState { .init(rawValue: connectionState) }
+
   public var awaitsAuthorization: Bool {
-    connectionState == "needsAuthorization" || (authType == "oauth" && connectionState != "connected")
+    resolvedConnectionState == .needsAuthorization || (authType == "oauth" && resolvedConnectionState != .connected)
   }
 
   public var isBundledPlugin: Bool {

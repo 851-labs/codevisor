@@ -68,6 +68,8 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
     self.error = error
     self.restoresWorkspace = restoresWorkspace
   }
+
+  public var resolvedState: ServerSandboxState { .init(rawValue: state) }
 }
 
 private struct SandboxProvidersResponse: Decodable {

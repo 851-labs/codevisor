@@ -165,14 +165,14 @@ final class ServerUpdateRun {
     let update = try? await client.updateInfo(refresh: false, channel: channel)
     guard let report = update?.lastApply, wait.isFresh(report) else { return .proceed }
 
-    switch report.state {
-    case "failed":
+    switch report.resolvedState {
+    case .failed:
       await failOnMachine(report)
       return .finished
-    case "draining":
+    case .draining:
       showDraining(report, wait: &wait)
       return .retry
-    case "installing":
+    case .installing:
       showInstalling(report, wait: &wait)
       return .proceed
     default:

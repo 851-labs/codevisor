@@ -17,7 +17,7 @@ struct ServerAvailabilitySteps {
 
   private var isFailed: Bool {
     if case .failed = availability { return true }
-    return startupProgress?.state == "failed"
+    return startupProgress?.hasFailed == true
   }
 
   private var remoteSteps: [ProgressStep] {

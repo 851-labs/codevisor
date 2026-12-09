@@ -25,8 +25,8 @@ enum SandboxAgentProbe: Equatable {
 
   private static func isInstalling(_ harness: ServerHarness) -> Bool {
     guard !harness.isReady else { return false }
-    switch harness.lifecycle?.phase {
-    case "installing", "updating": return true
+    switch harness.lifecycle?.resolvedPhase {
+    case .installing, .updating: return true
     default: return false
     }
   }

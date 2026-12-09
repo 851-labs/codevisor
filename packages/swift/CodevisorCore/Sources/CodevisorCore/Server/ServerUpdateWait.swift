@@ -33,7 +33,7 @@ struct ServerUpdateWait {
   }
 
   nonisolated func isFresh(_ report: ServerUpdateApplyState) -> Bool {
-    report.at != initialApplyAt || report.state == "draining"
+    report.at != initialApplyAt || report.resolvedState == .draining
   }
 
   nonisolated func reachedTargetVersion(_ version: String) -> Bool {

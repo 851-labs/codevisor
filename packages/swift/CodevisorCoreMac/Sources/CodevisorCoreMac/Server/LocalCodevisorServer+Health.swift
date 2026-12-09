@@ -108,7 +108,7 @@ extension LocalCodevisorServer {
   private func startupFailure(
     _ watch: StartupHealthWatch, scheduler: LocalServerScheduler
   ) -> LocalCodevisorServerState? {
-    if startupProgress?.state == "failed" {
+    if startupProgress?.hasFailed == true {
       return fail(startupProgress?.error ?? "The server failed during startup.")
     }
     guard watch.isPastDeadline(at: scheduler.now()) || watch.hasStalled(at: scheduler.now()) else { return nil }

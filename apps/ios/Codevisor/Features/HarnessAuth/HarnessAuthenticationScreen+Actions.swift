@@ -188,16 +188,16 @@ extension HarnessAuthenticationScreen {
       guard let account = try? await client.probeHarnessAccount(harnessId: harness.id, accountId: accountId)
       else { continue }
       guard !Task.isCancelled, flow != nil else { return }
-      if account.authState == "authenticated" || account.authState == "notRequired" {
+      if account.isSatisfied {
         flow = nil
         draftAccount = nil
         await finishAuthentication(accountId: accountId)
         loginStep = nil
         return
       }
-      if account.authState == "error" || account.authState == "expired" {
+      if account.resolvedAuthState == .error || account.resolvedAuthState == .expired {
         let message =
-          account.authState == "expired"
+          account.resolvedAuthState == .expired
           ? "Sign-in expired. Try signing in again."
           : "Couldn't verify sign-in."
         pollingTask = nil
@@ -235,7 +235,7 @@ extension HarnessAuthenticationScreen {
       model.accounts = (try? await client.listHarnessAccounts(harnessId: harness.id)) ?? model.accounts
     }
     await refreshHarness()
-    if harness.auth?.state == "authenticated" || harness.auth?.state == "notRequired" {
+    if harness.auth?.isSatisfied == true {
       onAuthenticated()
     }
   }
@@ -258,7 +258,7 @@ extension HarnessAuthenticationScreen {
     guard let account = draftAccount else { return }
     do {
       let current = try await client.probeHarnessAccount(harnessId: harness.id, accountId: account.id)
-      if current.authState == "unauthenticated" || current.authState == "checking" {
+      if current.resolvedAuthState == .unauthenticated || current.resolvedAuthState == .checking {
         try await client.removeHarnessAccount(harnessId: harness.id, accountId: account.id)
       }
       draftAccount = nil

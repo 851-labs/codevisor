@@ -150,7 +150,7 @@ public final class UpdateCenter {
 
   private func harnessPhase(_ harness: ServerHarness, id: String, status: HarnessUpdateStatus) -> UpdateComponent.Phase
   {
-    if harness.lifecycle?.phase == "failed" { return failedHarnessPhase(harness, id: id) }
+    if harness.lifecycle?.resolvedPhase == .failed { return failedHarnessPhase(harness, id: id) }
     if status.isActive { return .updating }
     return transientPhases[id] ?? .idle
   }
@@ -170,7 +170,7 @@ public final class UpdateCenter {
     updateAllNotice = nil
     transientPhases = transientPhases.filter { $0.value == .updating }
     for (machineId, harnesses) in harnessesByMachine {
-      for harness in harnesses where harness.lifecycle?.phase == "failed" {
+      for harness in harnesses where harness.lifecycle?.resolvedPhase == .failed {
         dismissedHarnessFailures["harness:\(machineId):\(harness.id)"] = harness.lifecycle
       }
     }

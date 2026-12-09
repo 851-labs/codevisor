@@ -228,10 +228,7 @@ struct OpenCodeProviderAuthenticationScreen: View {
         onServer: serverId
       )
     else { return }
-    let wasUsable = harness.auth?.state == "authenticated" || harness.auth?.state == "notRequired"
-    if !wasUsable,
-      updated.auth?.state == "authenticated" || updated.auth?.state == "notRequired"
-    {
+    if harness.auth?.isSatisfied != true, updated.auth?.isSatisfied == true {
       onAuthenticated()
     }
   }

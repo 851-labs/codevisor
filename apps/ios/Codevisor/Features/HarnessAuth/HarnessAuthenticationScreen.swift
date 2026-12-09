@@ -206,7 +206,7 @@ struct HarnessAuthenticationScreen: View {
   }
 
   func canSelect(_ account: ServerHarnessAccount) -> Bool {
-    account.authState == "authenticated" || account.authState == "notRequired"
+    account.isSatisfied
   }
 
   @ViewBuilder
@@ -238,11 +238,11 @@ struct HarnessAuthenticationScreen: View {
   }
 
   private func accountStatus(_ account: ServerHarnessAccount) -> String? {
-    switch account.authState {
-    case "authenticated", "notRequired": return nil
-    case "checking": return "Checking sign-in…"
-    case "expired": return account.id.hasPrefix("shared-") ? (account.detail ?? "Sign-in expired") : "Sign-in expired"
-    case "error": return "Something went wrong starting the CLI"
+    switch account.resolvedAuthState {
+    case .authenticated, .notRequired: return nil
+    case .checking: return "Checking sign-in…"
+    case .expired: return account.id.hasPrefix("shared-") ? (account.detail ?? "Sign-in expired") : "Sign-in expired"
+    case .error: return "Something went wrong starting the CLI"
     default: return "Not signed in"
     }
   }

@@ -40,7 +40,7 @@ public struct LaunchUpgradeLog: Equatable, Sendable {
       name: progress.name,
       completed: progress.completed,
       total: progress.total,
-      isFinished: progress.state == "completed"
+      isFinished: progress.resolvedState == .completed
     )
   }
 

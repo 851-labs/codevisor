@@ -15,9 +15,10 @@ public struct ServerUpdateRunState: Decodable, Equatable, Sendable {
 
   public static let idle = ServerUpdateRunState(state: "idle")
 
-  public var isIdle: Bool { state == "idle" }
-  public var isPausing: Bool { state == "pausing" }
-  public var isHoldingForAppUpdate: Bool { state == "holding" }
+  public var resolvedState: ServerUpdateRunPhase { .init(rawValue: state) }
+  public var isIdle: Bool { resolvedState == .idle }
+  public var isPausing: Bool { resolvedState == .pausing }
+  public var isHoldingForAppUpdate: Bool { resolvedState == .holding }
 
   public func includes(harnessId: String) -> Bool {
     !isIdle && harnessIds.contains(harnessId)

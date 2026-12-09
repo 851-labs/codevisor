@@ -49,6 +49,22 @@ custom_rules:
     regex: '(?://|/\*)(?!\s*(?:swift-tools-version:|swiftlint:(?:disable|enable)))'
     match_kinds: [comment, comment.mark, comment.url, doccomment, doccomment.field]
     severity: error
+  raw_state_comparison:
+    name: Raw state comparison
+    message: >-
+      A state that arrives as a string is read through the typed accessor its CodevisorClient type
+      defines (resolvedState, resolvedPhase, isSatisfied). Add one there when it is missing; a raw
+      comparison here hides which states this code handles.
+    regex: '\b\w*(?:[sS]tate|[pP]hase)\s*(?:==|!=)\s*"|"\]\.contains\([\w.?]*(?:[sS]tate|[pP]hase)\b'
+    excluded_match_kinds: [comment, doccomment]
+    severity: error
+    included:
+      - packages/swift/CodevisorCore/Sources/
+      - packages/swift/CodevisorUI/Sources/
+      - apps/ios/
+      - apps/macos/
+    excluded:
+      - Fleet\.swift$
   timer_leeway_never:
     name: Timer leeway never
     message: >-

@@ -154,7 +154,7 @@ struct HarnessAuthenticationView: View {
         }
       }
       Spacer()
-      if account.authState == "authenticated" || account.authState == "notRequired" {
+      if account.isSatisfied {
         if !account.isActive {
           Button("Use") { Task { await activate(account) } }
         }
@@ -208,11 +208,11 @@ struct HarnessAuthenticationView: View {
   }
 
   private func accountStatus(_ account: ServerHarnessAccount) -> String? {
-    switch account.authState {
-    case "authenticated", "notRequired": return nil
-    case "checking": return "Checking sign-in…"
-    case "expired": return account.id.hasPrefix("shared-") ? (account.detail ?? "Sign-in expired") : "Sign-in expired"
-    case "error": return "Something went wrong starting the CLI"
+    switch account.resolvedAuthState {
+    case .authenticated, .notRequired: return nil
+    case .checking: return "Checking sign-in…"
+    case .expired: return account.id.hasPrefix("shared-") ? (account.detail ?? "Sign-in expired") : "Sign-in expired"
+    case .error: return "Something went wrong starting the CLI"
     default: return "Not signed in"
     }
   }

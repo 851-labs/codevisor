@@ -199,7 +199,8 @@ public final class SandboxSettingsModel {
   }
 
   private static func holdsWorkspace(_ sandbox: ServerSandbox, on provider: ServerSandboxProvider) -> Bool {
-    sandbox.accountId == provider.id && sandbox.workspaceId != nil && !["archived", "failed"].contains(sandbox.state)
+    sandbox.accountId == provider.id && sandbox.workspaceId != nil
+      && ![.archived, .failed].contains(sandbox.resolvedState)
   }
 
   private func hostName(_ serverId: String) -> String {
