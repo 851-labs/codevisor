@@ -107,7 +107,7 @@ export class AppConnection {
       throw new ChannelOpenError("unknown-machine", "no such machine on this account")
     }
     if (!target.online) throw new ChannelOpenError("machine-offline", "the machine is offline")
-    if (target.connectedApps !== true) {
+    if (target.connectedAgents !== true) {
       throw new ChannelOpenError(
         "machine-outdated",
         "the machine runs a Codevisor version that apps can't reach"

@@ -30,7 +30,7 @@ export const presence = (overrides: Partial<CloudMachinePresence> = {}): CloudMa
   publicKey: "key",
   online: true,
   lastSeenAt: "2100-01-01T00:00:00.000Z",
-  connectedApps: true,
+  connectedAgents: true,
   ...overrides
 })
 
@@ -88,7 +88,7 @@ export class FakeAccount {
 export const GRANTS: Record<string, Grant & McpAccessToken> = {
   "token-claude": {
     id: "grant-claude",
-    deviceId: "connected-app:grant-claude",
+    deviceId: "connected-agent:grant-claude",
     clientName: "Claude",
     userId: "user-1",
     clientId: "client-claude",
@@ -96,7 +96,7 @@ export const GRANTS: Record<string, Grant & McpAccessToken> = {
   },
   "token-other": {
     id: "grant-other",
-    deviceId: "connected-app:grant-other",
+    deviceId: "connected-agent:grant-other",
     clientName: "Other app",
     userId: "user-1",
     clientId: "client-other",

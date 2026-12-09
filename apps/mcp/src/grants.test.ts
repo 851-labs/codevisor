@@ -48,7 +48,7 @@ class RelaySocket implements CloudSocket {
 const ticketBody = (ticket: string) => ({
   ticket,
   expiresAt: "2100-01-01T00:00:00.000Z",
-  grant: { id: "grant-1", deviceId: "connected-app:grant-1", clientName: "Claude" }
+  grant: { id: "grant-1", deviceId: "connected-agent:grant-1", clientName: "Claude" }
 })
 
 const setup = () => {
@@ -108,7 +108,7 @@ const setup = () => {
   }
 }
 
-describe("connected-app grants", () => {
+describe("connected-agent grants", () => {
   it("trades the access token for a relay ticket once and joins as the grant's device", async () => {
     const { grants, access, sockets, requests } = setup()
 
@@ -117,12 +117,12 @@ describe("connected-app grants", () => {
 
     expect(runtime.grant).toEqual({
       id: "grant-1",
-      deviceId: "connected-app:grant-1",
+      deviceId: "connected-agent:grant-1",
       clientName: "Claude"
     })
     expect(runtime.fleet.peers().map((peer) => peer.name)).toEqual(["Studio"])
     expect(requests).toEqual([
-      { url: "https://cloud.example/api/connected-apps/ticket", authorization: "Bearer token-1" }
+      { url: "https://cloud.example/api/connected-agents/ticket", authorization: "Bearer token-1" }
     ])
     expect(sockets.map((socket) => socket.headers)).toEqual([{ "x-codevisor-ticket": "ticket-1" }])
   })

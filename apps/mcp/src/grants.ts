@@ -5,8 +5,8 @@ import {
   type SocketFactory
 } from "@codevisor/cloud-client"
 import {
-  CONNECTED_APP_TICKET_PATH,
-  ConnectedAppTicketBody,
+  CONNECTED_AGENT_TICKET_PATH,
+  ConnectedAgentTicketBody,
   type McpAccessToken
 } from "@codevisor/cloud-realtime"
 import { makeFleet, type ExecutionJobs, type Fleet } from "@codevisor/mcp/gateway-core"
@@ -62,7 +62,7 @@ export const makeGrants = (options: GrantsOptions): Grants => {
   }
 
   const ticket = async (entry: Entry): Promise<AppTicket> => {
-    const response = await fetchTicket(`${options.cloudUrl}${CONNECTED_APP_TICKET_PATH}`, {
+    const response = await fetchTicket(`${options.cloudUrl}${CONNECTED_AGENT_TICKET_PATH}`, {
       method: "POST",
       headers: { authorization: `Bearer ${entry.token}` }
     }).catch(() => undefined)
@@ -78,7 +78,7 @@ export const makeGrants = (options: GrantsOptions): Grants => {
       }
       throw new AppConnectionError("revoked", "access was revoked")
     }
-    const body = ConnectedAppTicketBody.safeParse(await response.json().catch(() => undefined))
+    const body = ConnectedAgentTicketBody.safeParse(await response.json().catch(() => undefined))
     if (!response.ok || !body.success) {
       throw new AppConnectionError("unreachable", `Codevisor Cloud answered ${response.status}`)
     }

@@ -114,7 +114,7 @@ const onAnyMachine = (deps: HostedCallDeps, path: string, args: unknown) => {
 
 const reachablePeers = (peers: ReadonlyArray<FleetPeer>): ReadonlyArray<FleetPeer> =>
   peers
-    .filter((peer) => peer.presence.online && peer.presence.connectedApps === true)
+    .filter((peer) => peer.presence.online && peer.presence.connectedAgents === true)
     .toSorted((left, right) => left.id.localeCompare(right.id))
 
 const notOnCloud = (deps: HostedCallDeps, path: string): CodeExecutionToolError =>

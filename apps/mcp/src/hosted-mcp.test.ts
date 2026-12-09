@@ -60,7 +60,7 @@ describe("the hosted MCP", () => {
     expect(JSON.stringify(skill.content)).toContain("Codevisor Cloud, which runs no tools itself")
   })
 
-  it("runs a machine's tools on that machine, as the connected app", async () => {
+  it("runs a machine's tools on that machine, as the connected agent", async () => {
     const { connect, account } = await hosted()
     account.answer = async ({ path }) =>
       path === "codevisor.agents.start" ? { agentId: "a-1" } : { ran: path }
@@ -82,12 +82,12 @@ describe("the hosted MCP", () => {
         {
           deviceId: "device-studio",
           path: "linear.search",
-          origin: { machineId: "connected-app:grant-claude", machineName: "Claude" }
+          origin: { machineId: "connected-agent:grant-claude", machineName: "Claude" }
         },
         {
           deviceId: "device-studio",
           path: "codevisor.agents.start",
-          origin: { machineId: "connected-app:grant-claude", machineName: "Claude" }
+          origin: { machineId: "connected-agent:grant-claude", machineName: "Claude" }
         }
       ]
     )
@@ -96,7 +96,7 @@ describe("the hosted MCP", () => {
   it("asks for a machine instead of guessing one, and sends account tools to an online machine", async () => {
     const { connect, account } = await hosted()
     account.machines = [
-      presence({ deviceId: "d-old", serverId: "m-a-old", name: "Old", connectedApps: undefined }),
+      presence({ deviceId: "d-old", serverId: "m-a-old", name: "Old", connectedAgents: undefined }),
       presence(),
       presence({ deviceId: "d-off", serverId: "m-off", name: "Laptop", online: false })
     ]

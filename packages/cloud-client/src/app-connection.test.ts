@@ -20,7 +20,7 @@ import { GatewayChannelError, gatewayChannelHandler } from "./gateway-channel.js
 import type { ChannelPeer } from "./incoming-channel.js"
 import type { CloudSocket } from "./machine-socket.js"
 
-const APP_DEVICE = "connected-app:grant-1"
+const APP_DEVICE = "connected-agent:grant-1"
 const machineKeys = generateDeviceKeyPair()
 
 const presence = (overrides: Partial<CloudMachinePresence> = {}): CloudMachinePresence => ({
@@ -30,7 +30,7 @@ const presence = (overrides: Partial<CloudMachinePresence> = {}): CloudMachinePr
   publicKey: machineKeys.publicKey,
   online: true,
   lastSeenAt: "2100-01-01T00:00:00.000Z",
-  connectedApps: true,
+  connectedAgents: true,
   ...overrides
 })
 
@@ -108,7 +108,7 @@ class FakeHub {
       payload,
       this.socket.frames[0]?.t === "hello" ? this.socket.frames[0].device.publicKey : "",
       APP_DEVICE,
-      "connected-app"
+      "connected-agent"
     )
     void machineId
   }
@@ -157,7 +157,7 @@ const connect = (machines?: ReadonlyArray<CloudMachinePresence>) => {
 const call = { path: "linear.search", args: { q: "open" } }
 
 describe("an app connected to the account", () => {
-  it("joins as its grant's device and calls a machine's gateway as a connected app", async () => {
+  it("joins as its grant's device and calls a machine's gateway as a connected agent", async () => {
     const { hub, connection } = connect()
 
     const answer = await connection.request("device-studio", JSON.stringify(call))
@@ -168,7 +168,7 @@ describe("an app connected to the account", () => {
       device: { deviceId: APP_DEVICE, kind: "app", name: "Claude" }
     })
     expect(JSON.parse(answer.body)).toEqual({ result: call })
-    expect(hub.calls[0]?.peer).toMatchObject({ deviceId: APP_DEVICE, kind: "connected-app" })
+    expect(hub.calls[0]?.peer).toMatchObject({ deviceId: APP_DEVICE, kind: "connected-agent" })
   })
 
   it("lists the account's machines as the hub reports them", async () => {
@@ -183,7 +183,7 @@ describe("an app connected to the account", () => {
   })
 
   it("won't open a channel to a machine too old to accept apps", async () => {
-    const { connection } = connect([presence({ connectedApps: undefined })])
+    const { connection } = connect([presence({ connectedAgents: undefined })])
     const failure = await connection.request("device-studio", "{}").catch((cause) => cause)
     expect(failure).toBeInstanceOf(GatewayChannelError)
     expect(failure).toMatchObject({ phase: "before-send", closeReason: "unsupported" })
