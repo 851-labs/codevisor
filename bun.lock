@@ -44,6 +44,7 @@
       "devDependencies": {
         "@cloudflare/vitest-plugin": "1.4.2",
         "@codevisor/devtools": "workspace:*",
+        "@jridgewell/sourcemap-codec": "1.5.5",
         "@tailwindcss/cli": "4.3.3",
         "@types/pg": "8.23.1",
         "tailwindcss": "4.3.3",
