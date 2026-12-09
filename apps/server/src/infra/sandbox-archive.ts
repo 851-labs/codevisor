@@ -24,6 +24,7 @@ export const SandboxArchivePayload = Schema.Struct({
   format: Schema.Literal(1),
   sandboxId: Schema.String,
   workspaceId: Schema.optional(Schema.String),
+  workspaceName: Schema.optional(Schema.String),
   work: Schema.optional(Schema.Unknown),
   chatFiles: Schema.Array(Schema.Struct({ path: Schema.String, data: Schema.String }))
 })
@@ -61,13 +62,16 @@ export const storeSandboxArchive = async (
   const folder = await mkdtemp(join(tmpdir(), "codevisor-sandbox-archive-"))
   try {
     let chatFiles: SandboxArchivePayload["chatFiles"] = []
+    let workspaceName: string | undefined
     if (request.workspaceId !== undefined) {
       chatFiles = await saveChatsInto(deps, request, folder, request.workspaceId)
+      workspaceName = await workspaceNameOf(deps.local, request.workspaceId)
     }
     const payload: SandboxArchivePayload = {
       format: 1,
       sandboxId: request.sandboxId,
       ...(request.workspaceId === undefined ? {} : { workspaceId: request.workspaceId }),
+      ...(workspaceName === undefined ? {} : { workspaceName }),
       ...(work === undefined ? {} : { work }),
       chatFiles
     }
@@ -88,6 +92,22 @@ export const storeSandboxArchive = async (
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
+}
+
+const workspaceNameOf = async (
+  local: LocalServer,
+  workspaceId: string
+): Promise<string | undefined> => {
+  const listed = await local.request("GET", "/v1/workspaces").catch(() => undefined)
+  if (!Array.isArray(listed)) return undefined
+  const found: unknown = listed.find(
+    (workspace: unknown) =>
+      typeof workspace === "object" &&
+      workspace !== null &&
+      String(Reflect.get(workspace, "id")).toLowerCase() === workspaceId.toLowerCase()
+  )
+  const name = typeof found === "object" && found !== null ? Reflect.get(found, "name") : undefined
+  return typeof name === "string" && name.trim() !== "" ? name : undefined
 }
 
 const saveChatsInto = async (

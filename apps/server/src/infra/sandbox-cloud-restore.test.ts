@@ -89,8 +89,9 @@ describe("restoring a cloud sandbox's archived workspace from the machine that k
   it("starts a new sandbox on the same branch, puts the work back, and only then forgets the old one", async () => {
     const run = restoring(ready)
 
-    await restoreFromCloud(run.deps, "workspace-1", "old-sandbox")
+    await restoreFromCloud(run.deps, "workspace-1", "old-sandbox", "Identify OS and hostname")
 
+    expect(run.toolCalls[1]?.args).toMatchObject({ name: "Identify OS and hostname" })
     expect(run.created()).toMatchObject({
       profileId: "profile-1",
       workspaceId: "workspace-1",

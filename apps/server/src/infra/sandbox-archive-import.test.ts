@@ -83,6 +83,7 @@ describe("turning a destroyed sandbox's sealed package into an archived workspac
       format: 1,
       sandboxId: "sandbox-1",
       workspaceId: "workspace-1",
+      workspaceName: "Identify OS and hostname",
       work,
       chatFiles: [{ path: "manifest.json", data: Buffer.from("{}").toString("base64") }]
     })
@@ -99,7 +100,7 @@ describe("turning a destroyed sandbox's sealed package into an archived workspac
     expect(mac.kept).toEqual([
       {
         workspaceId: "workspace-1",
-        name: "Fix README",
+        name: "Identify OS and hostname",
         projectId: "project-1",
         sandboxId: "sandbox-1"
       }

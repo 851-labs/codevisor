@@ -232,7 +232,7 @@ export const startSandboxes = (
     cloud: {
       exchange: cloudSandboxes.exchange,
       awaitingHandoff: () => awaitingHandoff(records),
-      restore: (workspaceId, sandboxId) =>
+      restore: (workspaceId, sandboxId, workspaceName) =>
         restoreFromCloud(
           {
             cloud: cloudSandboxes,
@@ -244,7 +244,8 @@ export const startSandboxes = (
             log: (line) => console.log(line)
           },
           workspaceId,
-          sandboxId
+          sandboxId,
+          workspaceName
         )
     },
     bindEvents: (publish) => {

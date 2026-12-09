@@ -98,7 +98,7 @@ const keepLocally = async (
   }
   const kept = await deps.localWorkspaces.keepArchived({
     workspaceId: sandbox.workspaceId,
-    name: sandbox.workspaceName ?? sandbox.name,
+    name: payload.workspaceName ?? sandbox.workspaceName ?? sandbox.name,
     projectId: sandbox.projectId,
     sandboxId: sandbox.id
   })

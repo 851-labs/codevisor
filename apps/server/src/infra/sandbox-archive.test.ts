@@ -41,10 +41,16 @@ const chat = {
   files: []
 }
 
+const localAnswers: Record<string, unknown> = {
+  "/v1/workspaces": [{ id: "WS-1", name: "Fix README" }]
+}
+
 const local = (chatsFail = false): LocalServer => ({
   request: (_method, path) =>
     Promise.resolve(
-      path.endsWith("/saved-work") ? { head: "abc", snapshot: "def", bundle: "Zm9v" } : {}
+      path.endsWith("/saved-work")
+        ? { head: "abc", snapshot: "def", bundle: "Zm9v" }
+        : (localAnswers[path] ?? {})
     ),
   invoke: (tool, args) => {
     if (tool !== FLEET_SANDBOX_CHATS_PATH) return Promise.resolve({})
@@ -91,7 +97,12 @@ describe("a sandbox's archive", () => {
         openForDevice(macKeys.secretKey, "mac", sandboxKeys.publicKey, sealed)
       )
     )
-    expect(payload).toMatchObject({ format: 1, sandboxId: "sandbox-1", work: { head: "abc" } })
+    expect(payload).toMatchObject({
+      format: 1,
+      sandboxId: "sandbox-1",
+      workspaceName: "Fix README",
+      work: { head: "abc" }
+    })
     const files =
       typeof payload === "object" && payload !== null ? Reflect.get(payload, "chatFiles") : []
     expect(JSON.stringify(files)).toContain("manifest.json")

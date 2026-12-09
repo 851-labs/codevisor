@@ -26,9 +26,11 @@ type Ready = Sandbox & { readonly machineId: string; readonly remoteProjectId: s
 export const restoreFromCloud = async (
   deps: CloudRestoreDeps,
   workspaceId: string,
-  archivedId: string
+  archivedId: string,
+  workspaceName?: string
 ): Promise<void> => {
-  const archived = decodeSandbox(await deps.cloud.request("GET", `/api/sandboxes/${archivedId}`))
+  const record = decodeSandbox(await deps.cloud.request("GET", `/api/sandboxes/${archivedId}`))
+  const archived = workspaceName === undefined ? record : { ...record, workspaceName }
   if (archived.state !== "archived" || archived.profileId === undefined) return
   const work = await deps.savedWork.get(workspaceId)
   const created = decodeSandbox(
