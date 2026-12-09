@@ -22,15 +22,21 @@ public struct SandboxEnableScreen: View {
   }
 
   private var content: some View {
-    ContentUnavailableView {
-      Label("Sandboxes", systemImage: "shippingbox")
-    } description: {
-      Text(SandboxSettingsModel.statement)
-    } actions: {
-      Button(isEnabling ? "Enabling…" : "Enable Sandboxes", action: enable)
+    VStack(spacing: 20) {
+      PluginSheetHeader(title: "Sandboxes", subtitle: SandboxSettingsModel.statement, pairsWithCodevisor: false) {
+        Image(systemName: "shippingbox.fill")
+          .font(.system(size: 28, weight: .semibold))
+          .foregroundStyle(.white)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(Color.accentColor.gradient)
+      }
+      .frame(maxWidth: 360)
+      Button(isEnabling ? "Enabling…" : "Continue", action: enable)
         .buttonStyle(.borderedProminent)
+        .controlSize(.large)
         .disabled(isEnabling)
     }
+    .padding(.horizontal, 24)
   }
 
   private func enable() {

@@ -12,8 +12,7 @@ public enum SandboxProviderSave: Equatable, Sendable {
 @Observable
 public final class SandboxSettingsModel {
   public static let syncNamespaces = ["sandbox-accounts", "sandbox-profiles"]
-  public static let statement =
-    "Codevisor Cloud keeps your provider keys and sign-ins so sandboxes run when your devices are off."
+  public static let statement = "Sandboxes run from Codevisor Cloud, which keeps your keys and sign-ins."
 
   public private(set) var vendors = ServerSandboxVendors()
   public private(set) var providers: [ServerSandboxProvider] = []
