@@ -8,6 +8,8 @@ import {
   type ChannelHandler
 } from "@codevisor/cloud-client"
 
+type LocalHalf = "open" | "fin-pending" | "fin-sent"
+
 type DialLoopback = (options: { host: string; port: number; allowHalfOpen: true }) => Socket
 
 const loopbackTarget = (localBaseUrl: string): { host: string; port: number } | undefined => {
@@ -42,8 +44,7 @@ export const byteStreamChannelHandler = (
     socket.pause()
 
     let relayClosed = false
-    let localEnded = false
-    let finSent = false
+    let localHalf: LocalHalf = "open"
     let peerEnded = false
     let outboundCredit = 0
     const outbound: Uint8Array[] = []
@@ -74,7 +75,7 @@ export const byteStreamChannelHandler = (
         }
         outboundCredit -= actualCost
       }
-      if (localEnded && !finSent) {
+      if (localHalf === "fin-pending") {
         const finCost = byteStreamSealedBytes(0)
         if (finCost > outboundCredit) return
         const actualCost = channel.sendBytes(new Uint8Array())
@@ -83,7 +84,7 @@ export const byteStreamChannelHandler = (
           socket.destroy()
           return
         }
-        finSent = true
+        localHalf = "fin-sent"
         outboundCredit -= actualCost
         return
       }
@@ -138,7 +139,7 @@ export const byteStreamChannelHandler = (
       flush()
     })
     socket.on("end", () => {
-      localEnded = true
+      if (localHalf === "open") localHalf = "fin-pending"
       flush()
     })
     socket.on("error", (cause) => {

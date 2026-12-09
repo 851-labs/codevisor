@@ -19,6 +19,10 @@ export interface GatewayExchange {
 
 export type GatewayChannelPhase = "before-send" | "in-flight"
 
+type GatewayRequestState = "awaiting-acceptance" | "accepted" | "settled"
+
+type GatewayResponderState = "receiving" | "answering" | "rejected"
+
 export class GatewayChannelError extends Error {
   override readonly name = "GatewayChannelError"
   constructor(
@@ -40,8 +44,8 @@ const chunks = (text: string): string[] => {
 
 const REFUSALS: ReadonlySet<string> = new Set(["unsupported", "rejected", "crypto-error"])
 
-const endedBeforeSend = (end: OutgoingChannelEnd, accepted: boolean): boolean => {
-  if (accepted) return false
+const endedBeforeSend = (end: OutgoingChannelEnd, state: GatewayRequestState): boolean => {
+  if (state !== "awaiting-acceptance") return false
   if (end.kind === "undeliverable") return true
   return end.kind === "peer-closed" && REFUSALS.has(end.reason)
 }
@@ -127,9 +131,8 @@ export const requestOverGatewayChannel = (
       )
       return
     }
-    let accepted = false
+    let state: GatewayRequestState = "awaiting-acceptance"
     let response = ""
-    let settled = false
     const schedule =
       options.scheduleTimeout ??
       ((callback: () => void, delayMs: number): CancelTimeout => {
@@ -137,8 +140,8 @@ export const requestOverGatewayChannel = (
         return () => clearTimeout(timer)
       })
     const settle = (): boolean => {
-      if (settled) return false
-      settled = true
+      if (state === "settled") return false
+      state = "settled"
       cancelAcceptTimeout?.()
       watch.stop()
       signal?.removeEventListener("abort", onAbort)
@@ -164,7 +167,7 @@ export const requestOverGatewayChannel = (
     channel.onEnded = (end) => {
       fail(
         new GatewayChannelError(
-          endedBeforeSend(end, accepted) ? "before-send" : "in-flight",
+          endedBeforeSend(end, state) ? "before-send" : "in-flight",
           describeEnd(end),
           end.kind === "peer-closed" ? end.reason : undefined
         )
@@ -177,7 +180,8 @@ export const requestOverGatewayChannel = (
       }
       watch.heard()
       if (value.kind === "accepted") {
-        accepted = true
+        if (state !== "awaiting-acceptance") return
+        state = "accepted"
         cancelAcceptTimeout?.()
         cancelAcceptTimeout = undefined
         watch.start(value.probes === true)
@@ -208,10 +212,11 @@ export const gatewayChannelHandler =
   (channel) => {
     const controller = new AbortController()
     let request = ""
-    let started = false
+    let state: GatewayResponderState = "receiving"
     channel.onClosed = () => controller.abort(new Error("the caller cancelled the request"))
     channel.onData = (value) => {
-      if (started) {
+      if (state === "rejected") return
+      if (state === "answering") {
         if (isRecord(value) && value.kind === "probe") channel.send({ kind: "working" })
         return
       }
@@ -219,12 +224,12 @@ export const gatewayChannelHandler =
         request += value.data
         if (request.length <= MAX_GATEWAY_BODY_CHARS) return
       } else if (isRecord(value) && value.kind === "end") {
-        started = true
+        state = "answering"
         channel.send({ kind: "accepted", probes: true })
         void run()
         return
       }
-      started = true
+      state = "rejected"
       channel.close("rejected")
     }
     const run = async (): Promise<void> => {

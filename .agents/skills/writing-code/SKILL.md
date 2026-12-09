@@ -190,6 +190,36 @@ The hard cap is 500 lines (`max-lines`). Aim for one concept per file,
 usually 100–250 lines. Split a file when it starts holding a second concept,
 not when it reaches the cap.
 
+### 14. Give a lifecycle one state value, not a set of flags
+
+When several booleans (or a flag plus a nullable timer or task) describe
+where one thing is in its life, they form a state machine that nobody can
+see. Name the states in one union and keep one variable. Impossible
+combinations then can't be written, and each handler says which state it
+acts in.
+
+Before:
+
+```ts
+let accepted = false
+let settled = false
+```
+
+After:
+
+```ts
+type GatewayRequestState = "awaiting-acceptance" | "accepted" | "settled"
+
+let state: GatewayRequestState = "awaiting-acceptance"
+```
+
+Keep data that exists only in one state inside that state's variant
+(`{ kind: "running", task }`). Leave independent facts as their own
+booleans: if two flags can each be true or false whatever the other is,
+they aren't one machine. TypeScript keeps a `let` narrowed across an
+`await`, so read it back through a small function (`current()`) when a
+callback may have changed it.
+
 ## Swift
 
 ### S1. Small types, one file each
@@ -598,6 +628,42 @@ final class ConnectionStatus {
   }
 }
 ```
+
+### S7. Give a lifecycle one enum, not a set of flags
+
+When several `Bool`s, or a flag plus an optional `Task`, describe where one
+thing is in its life, replace them with one enum whose cases carry the data
+that exists only in that case. Derive the old flags as computed properties
+when views still read them.
+
+Before:
+
+```swift
+private var refreshTask: Task<Void, Never>?
+private var refreshTaskIsForced = false
+public private(set) var isRefreshing = false
+```
+
+After:
+
+```swift
+private enum RefreshState {
+  case idle
+  case running(Task<Void, Never>, forced: Bool)
+}
+
+private var refreshState = RefreshState.idle
+
+public var isRefreshing: Bool {
+  if case .running = refreshState { true } else { false }
+}
+```
+
+Leave independent facts as their own properties: flags that can each be
+true or false whatever the others are aren't one machine. In an
+`@Observable` model, every write to the enum invalidates every view that
+reads a property derived from it, so don't fold a state that changes on a
+timer (a background poll) into one a large view reads.
 
 ## Enforced by lint
 
