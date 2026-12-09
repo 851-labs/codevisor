@@ -35,7 +35,7 @@ import { askAuthoritative, setNegativeTtl } from "./zone-soa.js"
 type Environment = Readonly<Record<string, string | undefined>>
 
 export const USAGE =
-  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|add-api-host|remove-api-host|detach-hostname --host <hostname>|advertise|unadvertise|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]|names|fly-config --app cloud|fly-rollback --app cloud --to <release>"
+  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|add-api-host|remove-api-host|detach-hostname --host <hostname>|advertise|unadvertise|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]|names|fly-config --app cloud|mcp|fly-rollback --app cloud|mcp --to <release>"
 
 const directory = join(import.meta.dirname, "..")
 
@@ -60,27 +60,28 @@ export const runOps = async (
         [
           `host=${context.target.host}`,
           `fly_app=${context.target.flyApp}`,
-          `fly_origin=${context.target.flyOrigin}`
+          `fly_origin=${context.target.flyOrigin}`,
+          `mcp_app=${context.target.mcpApp}`,
+          `mcp_origin=${context.target.mcpOrigin}`
         ].join("\n")
       )
       return 0
     case "fly-config": {
-      const app = requiredOption(option("app"), "fly-config needs --app cloud")
-      if (app !== "cloud") throw new Error(`fly-config knows no app called ${app}`)
-      const toml = readFileSync(join(directory, "../cloud/fly.toml"), "utf8")
-      process.stdout.write(flyConfig(toml, context.target, context.target.flyApp))
+      const app = flyAppOf(context.target, option("app"))
+      process.stdout.write(flyConfig(readFileSync(app.toml, "utf8"), context.target, app.name))
       return 0
     }
     case "fly-rollback": {
-      const app = requiredOption(option("app"), "fly-rollback needs --app cloud")
-      if (app !== "cloud") throw new Error(`fly-rollback knows no app called ${app}`)
-      const toml = readFileSync(join(directory, "../cloud/fly.toml"), "utf8")
+      const app = flyAppOf(context.target, option("app"))
       await flyRollback({
-        app: context.target.flyApp,
+        app: app.name,
         version: requiredOption(option("to"), "fly-rollback needs --to <release>"),
-        config: flyConfig(toml, context.target, context.target.flyApp),
-        configBeside: join(directory, "../cloud/fly.toml"),
-        env: { RELAY_MAP: requiredOption(environment.RELAY_MAP, "RELAY_MAP is not set") },
+        config: flyConfig(readFileSync(app.toml, "utf8"), context.target, app.name),
+        configBeside: app.toml,
+        env:
+          app.name === context.target.flyApp
+            ? { RELAY_MAP: requiredOption(environment.RELAY_MAP, "RELAY_MAP is not set") }
+            : {},
         log: (line) => console.log(line)
       })
       return 0
@@ -398,4 +399,13 @@ const advertiseIo = (context: ReturnType<typeof opsContext>): AdvertiseIo => {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now()
   }
+}
+
+const flyAppOf = (
+  target: Target,
+  app: string | undefined
+): { readonly name: string; readonly toml: string } => {
+  if (app === "cloud") return { name: target.flyApp, toml: join(directory, "../cloud/fly.toml") }
+  if (app === "mcp") return { name: target.mcpApp, toml: join(directory, "../mcp/fly.toml") }
+  throw new Error(`Name the Fly app with --app cloud or --app mcp, not ${app ?? "nothing"}`)
 }

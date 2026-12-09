@@ -24,6 +24,7 @@ describe("Worker configs for a deploy", () => {
       workers_dev: false,
       vars: {
         FORWARD_UNMATCHED_TO: "https://codevisor-cloud.fly.dev",
+        FORWARD_MCP_TO: "https://codevisor-mcp.fly.dev",
         HOOKS_BASE_URL: "https://cloud.codevisor.dev/hooks"
       }
     })
@@ -37,8 +38,12 @@ describe("Worker configs for a deploy", () => {
       const text = JSON.stringify(config)
       expect(text).not.toContain("cloud.codevisor.dev")
       expect(text).not.toContain('"codevisor-cloud"')
+      expect(text).not.toContain("codevisor-mcp.fly.dev")
       expect(text).toContain("realtime-rehearsal.codevisor.dev")
     }
+    expect(realtimeConfig(base, REHEARSAL, vars)).toMatchObject({
+      vars: { FORWARD_MCP_TO: "https://codevisor-mcp-rehearsal.fly.dev" }
+    })
     expect(() =>
       realtimeConfig(base, REHEARSAL, { ...vars, EXTRA: "https://cloud.codevisor.dev" })
     ).toThrow(/mentions production's cloud\.codevisor\.dev/)
@@ -83,6 +88,16 @@ describe("Worker configs for a deploy", () => {
 
 describe("Fly configs for a deploy", () => {
   const cloudToml = readFileSync(join(import.meta.dirname, "../../../cloud/fly.toml"), "utf8")
+  const mcpToml = readFileSync(join(import.meta.dirname, "../../../mcp/fly.toml"), "utf8")
+
+  it("points the rehearsal's hosted MCP at the rehearsal cloud and host", () => {
+    expect(flyConfig(mcpToml, PRODUCTION, "codevisor-mcp")).toBe(mcpToml)
+    const rehearsal = flyConfig(mcpToml, REHEARSAL, REHEARSAL.mcpApp)
+    expect(rehearsal).toContain('app = "codevisor-mcp-rehearsal"')
+    expect(rehearsal).toContain('PUBLIC_BASE_URL = "https://realtime-rehearsal.codevisor.dev"')
+    expect(rehearsal).toContain('CLOUD_URL = "https://codevisor-realtime-rehearsal.fly.dev"')
+    expect(rehearsal).not.toContain("codevisor-cloud")
+  })
 
   it("deploys production's fly.toml as written", () => {
     expect(flyConfig(cloudToml, PRODUCTION, "codevisor-cloud")).toBe(cloudToml)

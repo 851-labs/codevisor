@@ -28,6 +28,7 @@
   "vars": {
     "HOOKS_BASE_URL": "https://cloud.codevisor.dev/hooks",
     "CLOUD_URL": "https://codevisor-cloud.fly.dev",
-    "FORWARD_UNMATCHED_TO": "https://codevisor-cloud.fly.dev"
+    "FORWARD_UNMATCHED_TO": "https://codevisor-cloud.fly.dev",
+    "FORWARD_MCP_TO": "https://codevisor-mcp.fly.dev"
   }
 }
