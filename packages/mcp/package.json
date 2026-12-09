@@ -6,6 +6,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./gateway-core": {
+      "types": "./dist/gateway-core.d.ts",
+      "import": "./dist/gateway-core.js"
     }
   },
   "scripts": {
@@ -18,6 +22,7 @@
     "@codevisor/agent-runtime": "workspace:*",
     "@codevisor/api": "workspace:*",
     "@codevisor/automation": "workspace:*",
+    "@codevisor/cloud-client": "workspace:*",
     "@codevisor/db": "workspace:*",
     "@codevisor/skills": "workspace:*",
     "@modelcontextprotocol/client": "2.4.0",

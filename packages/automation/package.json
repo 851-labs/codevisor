@@ -6,6 +6,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./code-execution": {
+      "types": "./dist/code-execution.d.ts",
+      "import": "./dist/code-execution.js"
     }
   },
   "scripts": {
