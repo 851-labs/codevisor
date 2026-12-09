@@ -25,7 +25,8 @@
     "test": "vitest run src --passWithNoTests",
     "test:coverage": "vitest run src --passWithNoTests",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "bun scripts/db-migrate.ts"
+    "db:migrate": "bun scripts/db-migrate.ts",
+    "db:undo": "bun scripts/db-undo.ts"
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",
