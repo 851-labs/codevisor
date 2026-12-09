@@ -158,6 +158,8 @@ Tart and Apple containers over its realtime connection.
   limits, and marks setup interrupted by a restart.
 - `SANDBOX_INSTALL_URL`, `SANDBOX_SERVER_ARCHIVE_BASE` and `SANDBOX_DEV_INSTANCE`
   point sandboxes at a development build; unset in production.
+- `SANDBOX_CLOUD_URL` is the address a sandbox on a provider's network uses to
+  reach this cloud, when that differs from the advertised API address.
 
 ## Data
 

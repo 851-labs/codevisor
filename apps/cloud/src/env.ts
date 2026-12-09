@@ -41,6 +41,7 @@ export interface CloudBindings {
   SANDBOX_INSTALL_URL?: string
   SANDBOX_SERVER_ARCHIVE_BASE?: string
   SANDBOX_DEV_INSTANCE?: string
+  SANDBOX_CLOUD_URL?: string
 }
 
 export interface CloudEnv extends CloudBindings {
@@ -50,6 +51,11 @@ export interface CloudEnv extends CloudBindings {
   readonly rateLimitStorage: RateLimitStorage | undefined
   readonly sandboxRuntime?: SandboxRuntime
 }
+
+export const sandboxCloudUrl = (
+  env: Pick<CloudBindings, "SANDBOX_CLOUD_URL" | "ADVERTISED_API_URL" | "PUBLIC_BASE_URL">
+): string =>
+  (env.SANDBOX_CLOUD_URL ?? env.ADVERTISED_API_URL ?? env.PUBLIC_BASE_URL).replace(/\/+$/, "")
 
 export const isDevAuthEnabled = (env: Pick<CloudBindings, "DEV_AUTH">): boolean =>
   env.DEV_AUTH === "1"

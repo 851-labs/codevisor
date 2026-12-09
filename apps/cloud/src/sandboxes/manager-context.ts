@@ -1,4 +1,4 @@
-import type { CloudEnv } from "../env.js"
+import { sandboxCloudUrl, type CloudEnv } from "../env.js"
 import { removeMachine } from "../machine-removal.js"
 import { accountRealtime } from "../realtime.js"
 import { catalog } from "./catalog.js"
@@ -73,10 +73,7 @@ const cloudBootstrap = (env: CloudEnv): CloudBootstrap => {
         ? {}
         : {
             CODEVISOR_DEV_INSTANCE_ID: `${instance}-sandbox`,
-            CODEVISOR_DEV_CLOUD_URL: (env.ADVERTISED_API_URL ?? env.PUBLIC_BASE_URL).replace(
-              /\/+$/,
-              ""
-            )
+            CODEVISOR_DEV_CLOUD_URL: sandboxCloudUrl(env)
           })
     }
   }

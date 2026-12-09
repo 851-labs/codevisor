@@ -1,7 +1,7 @@
 import { toBase64Url } from "@codevisor/cloud-crypto"
 import { machineInvite } from "@codevisor/cloud-db/schema"
 
-import type { CloudEnv } from "../env.js"
+import { sandboxCloudUrl, type CloudEnv } from "../env.js"
 import { sha256Hex } from "../tokens.js"
 
 export const CLOUD_INVITER = { deviceId: "codevisor-cloud", name: "Codevisor Cloud" }
@@ -25,6 +25,6 @@ export const mintSandboxInvite = async (
     expiresAt: now + INVITE_TTL_MS,
     ephemeralProvider: provider
   })
-  const serverUrl = (env.ADVERTISED_API_URL ?? env.PUBLIC_BASE_URL).replace(/\/+$/, "")
+  const serverUrl = sandboxCloudUrl(env)
   return `${INVITE_PREFIX}.${toBase64Url(new TextEncoder().encode(serverUrl))}.${token}`
 }

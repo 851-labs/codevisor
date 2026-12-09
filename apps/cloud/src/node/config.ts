@@ -43,7 +43,8 @@ const bindingNames = [
   "ADVERTISED_REALTIME_URL",
   "SANDBOX_INSTALL_URL",
   "SANDBOX_SERVER_ARCHIVE_BASE",
-  "SANDBOX_DEV_INSTANCE"
+  "SANDBOX_DEV_INSTANCE",
+  "SANDBOX_CLOUD_URL"
 ] as const
 
 const cloudBindings = (environment: Environment): CloudBindings => {
