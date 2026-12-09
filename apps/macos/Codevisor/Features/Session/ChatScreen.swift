@@ -36,6 +36,7 @@ struct ChatScreen: View {
   @State var historyLoadTask: Task<Void, Never>?
   @State var reportsScrollState = true
   @State var transcriptMount = TranscriptMountLatch()
+  @State var mountedTranscript = MountedTranscript()
   @State var showsInitialLoadingSpinner = false
   @State var presentationVisibilityOwner = UUID()
   @State var showsPromptQueue = false
@@ -133,20 +134,7 @@ struct ChatScreen: View {
         historyLoadTask?.cancel()
         historyLoadTask = nil
       }
-      .task(id: ObjectIdentifier(controller)) {
-        let hasWarmPresentation = presentationSurface.isWarm
-        isInitialTranscriptReady = hasWarmPresentation
-        showsInitialLoadingSpinner = false
-        if hasWarmPresentation {
-          isTranscriptMounted = true
-          return
-        }
-        guard !isTranscriptMounted else { return }
-        await Task.yield()
-        try? await Task.sleep(for: .milliseconds(16))
-        guard !Task.isCancelled else { return }
-        isTranscriptMounted = true
-      }
+      .task(id: ObjectIdentifier(presentationSurface)) { await mountTranscript() }
       .onChange(of: presentsBotConversation, initial: true) {
         controller.presentBotConversation(presentsBotConversation)
       }
@@ -190,7 +178,33 @@ struct ChatScreen: View {
         try? await Task.sleep(for: .milliseconds(500))
         guard !Task.isCancelled, !isInitialTranscriptReady else { return }
         showsInitialLoadingSpinner = true
+        await reportStuckTranscript()
       }
+  }
+
+  private func mountTranscript() async {
+    isInitialTranscriptReady = presentationSurface.isWarm
+    showsInitialLoadingSpinner = false
+    if !isTranscriptMounted {
+      await Task.yield()
+      try? await Task.sleep(for: .milliseconds(16))
+      guard !Task.isCancelled else { return }
+    }
+    mountedTranscript.mount(presentationSurface)
+  }
+
+  private func reportStuckTranscript() async {
+    var delay = StuckTranscriptProbe.firstReportDelay
+    while !Task.isCancelled, !isInitialTranscriptReady {
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled, !isInitialTranscriptReady else { return }
+
+      StuckTranscriptProbe(
+        controller: controller, surface: presentationSurface, request: transcriptProjectionRequest,
+        isMounted: isTranscriptMounted
+      ).report()
+      delay = StuckTranscriptProbe.repeatDelay
+    }
   }
 
   private func showPresentation() {

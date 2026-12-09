@@ -71,7 +71,7 @@ final class TranscriptPresentationSurface {
     scrollView.removeFromSuperview()
     visibilityOwners.removeAll()
     textAnimationVisibility.disappear()
-    presentation.forgetMount()
+    presentation.forgetReadiness()
   }
 }
 

@@ -40,7 +40,6 @@ struct NativeTranscriptView: NSViewRepresentable {
       {
         scrollView.prepareForDismantle()
         scrollView.removeFromSuperview()
-        if !presentationSurface.isWarm { presentationSurface.presentation.forgetMount() }
       }
       presentationSurface = nil
       reclaimSurface = nil
@@ -49,7 +48,6 @@ struct NativeTranscriptView: NSViewRepresentable {
 
         scrollView.prepareForDismantle()
         scrollView.removeFromSuperview()
-        if !surface.isWarm { surface.presentation.forgetMount() }
       }
       asideSurfaces.removeAll()
     }

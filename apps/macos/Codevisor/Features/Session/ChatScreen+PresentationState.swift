@@ -33,8 +33,7 @@ extension ChatScreen {
   }
 
   var isTranscriptMounted: Bool {
-    get { presentation.isTranscriptMounted }
-    nonmutating set { if presentation.isTranscriptMounted != newValue { presentation.isTranscriptMounted = newValue } }
+    mountedTranscript.shows(presentationSurface)
   }
 
   var isInitialTranscriptReady: Bool {

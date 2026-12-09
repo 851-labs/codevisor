@@ -4,47 +4,55 @@ import CodevisorUI
 import Testing
 @testable import TranscriptSurface
 
-@Suite("A chat's transcript remembers whether it is mounted")
+@Suite("A chat screen keeps its transcript mounted")
 @MainActor
 struct TranscriptPresentationMountTests {
-  @Test("A transcript taken out before it was ready starts unmounted next time")
-  func leavingBeforeReadyForgetsTheMount() {
+  @Test("A transcript taken down before it was ready stays mounted for the screen showing it")
+  func takingDownBeforeReadyKeepsTheMount() {
     let surface = TranscriptPresentationSurface(controller: controller())
     let container = NativeTranscriptView.SurfaceContainerView()
     container.presentationSurface = surface
     container.addSubview(surface.ensureScrollView())
-    surface.presentation.isTranscriptMounted = true
+    var mounted = MountedTranscript()
+    mounted.mount(surface)
 
     container.releaseSurface()
 
-    #expect(!surface.presentation.isTranscriptMounted)
+    #expect(mounted.shows(surface))
   }
 
-  @Test("A transcript held by another container keeps its mount when this one lets go")
-  func lettingGoOfSomeoneElsesTranscriptKeepsTheMount() {
+  @Test("A screen that mounted one chat's transcript waits again for another chat's")
+  func mountDoesNotCarryOverToAnotherTranscript() {
+    let first = TranscriptPresentationSurface(controller: controller())
+    let second = TranscriptPresentationSurface(controller: controller())
+    var mounted = MountedTranscript()
+
+    mounted.mount(first)
+
+    #expect(!mounted.shows(second))
+  }
+
+  @Test("A transcript that already rendered shows without waiting")
+  func renderedTranscriptShowsAtOnce() {
     let surface = TranscriptPresentationSurface(controller: controller())
-    let holder = NativeTranscriptView.SurfaceContainerView()
-    holder.addSubview(surface.ensureScrollView())
-    let container = NativeTranscriptView.SurfaceContainerView()
-    container.presentationSurface = surface
-    surface.presentation.isTranscriptMounted = true
+    surface.presentation.isInitialTranscriptReady = true
 
-    container.releaseSurface()
-
-    #expect(surface.presentation.isTranscriptMounted)
+    #expect(MountedTranscript().shows(surface))
   }
 
-  @Test("An evicted transcript starts unmounted and not ready next time")
-  func evictionForgetsTheMount() {
+  @Test("An evicted transcript is not ready next time, and stays mounted for the screen showing it")
+  func evictionForgetsReadinessOnly() {
     let surface = TranscriptPresentationSurface(controller: controller())
     _ = surface.ensureScrollView()
-    surface.presentation.isTranscriptMounted = true
     surface.presentation.isInitialTranscriptReady = true
+    var mounted = MountedTranscript()
+    mounted.mount(surface)
 
     surface.prepareForEviction()
 
-    #expect(!surface.presentation.isTranscriptMounted)
     #expect(!surface.presentation.isInitialTranscriptReady)
+    #expect(mounted.shows(surface))
+    #expect(!MountedTranscript().shows(surface))
   }
 
   @Test("A transcript set aside stays in its container, hidden, until it is released")

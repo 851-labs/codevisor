@@ -10,7 +10,6 @@ final class ChatPresentationState {
   var autoFollow: Bool
   var earlierHistoryCollapse: TranscriptEarlierHistoryCollapse?
   var scrollCommand = TranscriptScrollCommand()
-  var isTranscriptMounted = false
   var isInitialTranscriptReady = false
 
   init(scrollState: SessionScrollState?) {
@@ -18,8 +17,7 @@ final class ChatPresentationState {
     autoFollow = scrollState?.followMode.followsLatest ?? true
   }
 
-  func forgetMount() {
-    if isTranscriptMounted { isTranscriptMounted = false }
+  func forgetReadiness() {
     if isInitialTranscriptReady { isInitialTranscriptReady = false }
   }
 }
