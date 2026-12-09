@@ -144,6 +144,19 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
     })
   })
 
+  it("forgets an archived sandbox only once its package has reached one of your machines", async () => {
+    const world = await fakeSandboxWorld()
+    const sandbox = await readySandbox(world)
+    await world.manager.destroy(sandbox.id)
+    await world.settled()
+
+    await expect(world.manager.destroy(sandbox.id)).rejects.toThrow("haven't reached")
+    await world.deps.services.store.removeArchive(world.deps.userId, sandbox.id)
+    await world.manager.destroy(sandbox.id)
+
+    expect(await world.deps.records.get(sandbox.id)).toBeUndefined()
+  })
+
   it("keeps a sandbox, and says why, when its package can't be stored", async () => {
     const world = await fakeSandboxWorld()
     const sandbox = await readySandbox(world)

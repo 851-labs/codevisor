@@ -93,7 +93,10 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         : { workspaceId: request.workspaceId.toLowerCase() }),
       ...(request.defersWorkspace === true ? { defersWorkspace: true } : {}),
       ...(request.harnessId === undefined ? {} : { harnessId: request.harnessId }),
-      ...(request.agent === undefined ? {} : { agent: request.agent })
+      ...(request.agent === undefined ? {} : { agent: request.agent }),
+      ...(request.restoresWorkspace === true ? { restoresWorkspace: true } : {}),
+      ...(request.hasSavedWork === true ? { hasSavedWork: true } : {}),
+      ...(request.hasSavedChats === true ? { hasSavedChats: true } : {})
     }
     await deps.records.put(sandbox)
     exclusively(id, () => provision(deps, sandbox))
@@ -116,6 +119,10 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     },
     destroy: async (id) => {
       const sandbox = await standing(id)
+      if (sandbox.state === "archived") {
+        await destroySandbox(deps, sandbox)
+        return sandbox
+      }
       exclusively(id, () => destroySandbox(deps, sandbox))
       return { ...sandbox, state: "destroying" }
     },

@@ -77,7 +77,7 @@ const remoteProjectFor = async (reach: SandboxReach, sandbox: Sandbox): Promise<
   const cloned = await reach.invoke("codevisor.projects.clone", {
     url: sandbox.repoUrl,
     name: sandbox.projectName ?? sandbox.name,
-    startsOnNewBranch: false
+    startsOnNewBranch: sandbox.restoresWorkspace !== true || sandbox.hasSavedWork !== true
   })
   return idOf(cloned, "projectId")
 }

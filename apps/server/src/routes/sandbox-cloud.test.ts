@@ -27,7 +27,8 @@ const fakeCloud = (
       if (answered instanceof CloudSandboxError) throw answered
       return { status: method === "POST" ? 202 : 200, body: answered }
     },
-    awaitingHandoff: async () => waiting
+    awaitingHandoff: async () => waiting,
+    restore: async () => {}
   }
   return { cloud, calls }
 }

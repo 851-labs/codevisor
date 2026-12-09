@@ -18,6 +18,10 @@ interface SavedSandbox {
 }
 
 export const destroySandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  if (sandbox.state === "archived") {
+    await forgetArchived(deps, sandbox)
+    return
+  }
   if (sandbox.deviceId === undefined || sandbox.state === "failed") {
     await discardUnplaced(deps, sandbox)
     return
@@ -122,6 +126,16 @@ const recipientsFor = async (
       (presence) => presence.ephemeral === undefined && presence.deviceId !== sandbox.deviceId
     )
     .map((presence) => ({ deviceId: presence.deviceId, publicKey: presence.publicKey }))
+
+const forgetArchived = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  if ((await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined) {
+    throw new SandboxFailure(
+      409,
+      `${sandbox.name}'s chats and work haven't reached one of your machines yet, so it's kept until they do`
+    )
+  }
+  await deps.records.remove(sandbox.id)
+}
 
 const discardUnplaced = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
   if (sandbox.providerMachineId !== undefined) {

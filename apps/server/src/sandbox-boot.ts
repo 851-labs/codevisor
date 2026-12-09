@@ -42,6 +42,7 @@ import { FIRST_AGENT_WAIT, pushRemainingAgents } from "./infra/sandbox-agents.js
 import { importSandboxArchives } from "./infra/sandbox-archive-import.js"
 import { localServer, storeSandboxArchive } from "./infra/sandbox-archive.js"
 import type { SandboxCatalogDeps } from "./infra/sandbox-catalog.js"
+import { restoreFromCloud } from "./infra/sandbox-cloud-restore.js"
 import {
   hostsLocally,
   makeSandboxAdapters,
@@ -69,7 +70,7 @@ import {
   SANDBOX_RECORDS_NAMESPACE
 } from "./infra/sandbox-store.js"
 import { pushOneWaySync } from "./infra/sandbox-sync.js"
-import { makeSandboxes } from "./infra/sandboxes.js"
+import { makeSandboxes, type SandboxDeps } from "./infra/sandboxes.js"
 import type { SandboxesService } from "./routes/sandboxes.js"
 import type { CloudServerControl } from "./server-context-types.js"
 import { run } from "./server-context.js"
@@ -129,6 +130,17 @@ export const startSandboxes = (
   const managed = managedHere(records)
   const localWorkspaces = makeSandboxLocalWorkspaces(options.db, projects, events)
   const savedWork = makeSavedWorkStore(options.dataDir)
+  const savedChats = makeSavedChatsStore(options.dataDir)
+  const remoteTools: SandboxDeps["remoteTools"] = {
+    call: async (machineId, tool, args, sessionId) =>
+      toolJson(
+        await options.link.invoke(machineId, tool, args, {
+          machineId: options.serverId,
+          machineName: options.machineName(),
+          ...(sessionId === undefined ? {} : { sessionId })
+        })
+      )
+  }
   const machines = makeSandboxes({
     records: managed,
     management: makeSandboxManagement({
@@ -149,20 +161,11 @@ export const startSandboxes = (
       invite: async (provider) => inviteFor(options, provider),
       remove: async (deviceId) => removeQuietly(options, deviceId)
     },
-    remoteTools: {
-      call: async (machineId, tool, args, sessionId) =>
-        toolJson(
-          await options.link.invoke(machineId, tool, args, {
-            machineId: options.serverId,
-            machineName: options.machineName(),
-            ...(sessionId === undefined ? {} : { sessionId })
-          })
-        )
-    },
+    remoteTools,
     projects,
     localWorkspaces,
     savedWork,
-    savedChats: makeSavedChatsStore(options.dataDir),
+    savedChats,
     sync: (remote, firstHarness) =>
       pushOneWaySync({ db: options.db, blobs: options.syncBlobs }, remote, firstHarness),
     syncDeferred: (remote, order) =>
@@ -226,7 +229,24 @@ export const startSandboxes = (
         request
       ),
     catalog,
-    cloud: { exchange: cloudSandboxes.exchange, awaitingHandoff: () => awaitingHandoff(records) },
+    cloud: {
+      exchange: cloudSandboxes.exchange,
+      awaitingHandoff: () => awaitingHandoff(records),
+      restore: (workspaceId, sandboxId) =>
+        restoreFromCloud(
+          {
+            cloud: cloudSandboxes,
+            savedWork,
+            savedChats,
+            localWorkspaces,
+            remoteTools,
+            clock: { now: Date.now, sleep: (ms) => delay(ms) },
+            log: (line) => console.log(line)
+          },
+          workspaceId,
+          sandboxId
+        )
+    },
     bindEvents: (publish) => {
       events.publish = publish
     },

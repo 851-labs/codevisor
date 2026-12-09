@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 
 import { Labels } from "./labels.js"
+import { SavedProjectWork } from "./projects.js"
 import { SessionCreator } from "./session-config.js"
 import { FileMetadata } from "./sessions.js"
 
@@ -116,6 +117,12 @@ export const SandboxChatsAction = Schema.Union([
     file: FileMetadata,
     offset: Schema.Number,
     data: Schema.String
+  }),
+  Schema.Struct({
+    action: Schema.Literal("restore_work"),
+    format: Schema.Number,
+    projectId: Schema.String,
+    work: SavedProjectWork
   }),
   Schema.Struct({
     action: Schema.Literal("restore_pane"),

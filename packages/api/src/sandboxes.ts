@@ -146,7 +146,10 @@ export const CreateSandboxRequest = Schema.Struct({
   workspaceId: Schema.optional(Schema.String),
   defersWorkspace: Schema.optional(Schema.Boolean),
   harnessId: Schema.optional(Schema.String),
-  agent: Schema.optional(SandboxAgentStart)
+  agent: Schema.optional(SandboxAgentStart),
+  restoresWorkspace: Schema.optional(Schema.Boolean),
+  hasSavedWork: Schema.optional(Schema.Boolean),
+  hasSavedChats: Schema.optional(Schema.Boolean)
 })
 export type CreateSandboxRequest = typeof CreateSandboxRequest.Type
 
