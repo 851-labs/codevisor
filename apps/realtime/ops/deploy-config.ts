@@ -81,8 +81,30 @@ export const standInConfig = (
     }
   })
 
+export const flyConfig = (toml: string, target: Target, app: string): string => {
+  if (target.host === PRODUCTION.host) {
+    if (!new RegExp(`^app = "${app}"$`, "m").test(toml)) {
+      throw new Error(`The production Fly config doesn't name ${app}; refusing`)
+    }
+    return toml
+  }
+  const mapped = Object.entries(target.hostnames).reduce(
+    (text, [production, rehearsal]) => text.replaceAll(`//${production}`, `//${rehearsal}`),
+    toml
+      .replace(/^app = .*$/m, `app = "${app}"`)
+      .replaceAll(`//${PRODUCTION.flyOrigin}`, `//${target.flyOrigin}`)
+      .replace(/^SCHEDULED_WORK = .*$/m, 'SCHEDULED_WORK = "off"')
+  )
+  refuseProductionNames(target, mapped)
+  return mapped
+}
+
 const onlyFor = (target: Target, config: Record<string, unknown>): Record<string, unknown> => {
-  const text = JSON.stringify(config)
+  refuseProductionNames(target, JSON.stringify(config))
+  return config
+}
+
+const refuseProductionNames = (target: Target, text: string): void => {
   if (target.host !== PRODUCTION.host) {
     const production = [
       ...Object.keys(PRODUCTION.hostnames),
@@ -96,5 +118,4 @@ const onlyFor = (target: Target, config: Record<string, unknown>): Record<string
       }
     }
   }
-  return config
 }

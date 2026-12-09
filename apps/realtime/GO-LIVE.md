@@ -80,5 +80,17 @@ with dev auth and checks the session, an old client's `/connect`, the catalog
 download, a 1 MB upload and the start of GitHub sign-in through the forward.
 `exercise --hold <seconds>` keeps a device connected across a deploy.
 
+**Deploy cloud** run by hand with target `rehearsal` deploys any ref the way a
+merge to main deploys production: it migrates the rehearsal's throwaway
+database (`REHEARSAL_DATABASE_MIGRATION_URL`), deploys the Node cloud to the
+rehearsal Fly app with the config `realtime-ops fly-config --app cloud` derives
+(the same command production deploys `apps/cloud/fly.toml` through, refusing
+any rehearsal config that still names production), and deploys realtime. It
+skips the build and tests to keep the shared deploy queue short. Production
+deploys only from main; `inject_failure: cloud-unhealthy` (rehearsal only)
+starts the new release on a port it can't open, to prove the old one keeps
+serving. `fly-rollback --to <release>` redeploys an earlier Node cloud
+release's image, for either target.
+
 Every step records the host's authoritative DNS every 250 ms and keeps it as
 the `dns-watch-*` artifact.

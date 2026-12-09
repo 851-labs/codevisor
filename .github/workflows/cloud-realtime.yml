@@ -12,7 +12,7 @@ on:
           - rehearsal
           - production
       action:
-        description: "preflight changes nothing; go-live deploys realtime onto the host's Worker (no DNS or domain change) and rolls itself back if a check fails; deploy is the everyday deploy from main; rollback redeploys a version; measure times the hop to Fly; rehearsal-setup and rehearsal-teardown create and delete the rehearsal's Worker and Fly deploy"
+        description: "preflight changes nothing; go-live deploys realtime onto the host's Worker (no DNS or domain change) and rolls itself back if a check fails; deploy is the everyday deploy from main; rollback redeploys a Worker version; fly-rollback redeploys an earlier release of the Node cloud on Fly; measure times the hop to Fly; rehearsal-setup and rehearsal-teardown create and delete the rehearsal's Worker and Fly deploy"
         required: true
         type: choice
         options:
@@ -21,6 +21,7 @@ on:
           - deploy
           - rollback
           - measure
+          - fly-rollback
           - rehearsal-setup
           - rehearsal-teardown
           - zone-negative-ttl
@@ -31,7 +32,7 @@ on:
           - advertise
           - unadvertise
       rollback_to:
-        description: "Version id to roll back to (rollback only)"
+        description: "rollback: the Worker version id to roll back to; fly-rollback: the Fly release number of the Node cloud to redeploy"
         required: false
         type: string
       hostname:
@@ -92,16 +93,8 @@ jobs:
             printf 'GITHUB_CLIENT_ID="""rehearsal-dummy-client"""\n'
             printf 'GITHUB_CLIENT_SECRET="""rehearsal-dummy-secret"""\n'
           } | flyctl secrets import --stage --app codevisor-realtime-rehearsal
-          sed -e 's/^app = .*/app = "codevisor-realtime-rehearsal"/' \
-            -e 's#https://cloud.codevisor.dev#https://realtime-rehearsal.codevisor.dev#g' \
-            -e 's/^min_machines_running = .*/min_machines_running = 1/' \
-            -e 's/^SCHEDULED_WORK = .*/SCHEDULED_WORK = "off"/' \
-            apps/cloud/fly.toml > apps/cloud/fly.rehearsal.toml
-          if grep -q 'codevisor-cloud"\|cloud.codevisor.dev' apps/cloud/fly.rehearsal.toml; then
-            echo "::error::the rehearsal Fly config still names production"
-            exit 1
-          fi
-          flyctl deploy . --app codevisor-realtime-rehearsal --config apps/cloud/fly.rehearsal.toml \
+          (cd apps/realtime && bun run --silent realtime-ops --target rehearsal fly-config --app cloud) > apps/cloud/fly.deploy.toml
+          flyctl deploy . --app codevisor-realtime-rehearsal --config apps/cloud/fly.deploy.toml \
             --dockerfile apps/cloud/Dockerfile --remote-only --ha=false --env "RELAY_MAP=[]"
           curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
             https://codevisor-realtime-rehearsal.fly.dev/health
@@ -130,6 +123,8 @@ jobs:
             bun run --silent realtime-ops zone-negative-ttl --seconds "$NEGATIVE_TTL_SECONDS"
           elif [ "$ACTION" = detach-hostname ]; then
             bun run --silent realtime-ops --target "$TARGET" detach-hostname --host "$DETACH_HOSTNAME"
+          elif [ "$ACTION" = fly-rollback ]; then
+            bun run --silent realtime-ops --target "$TARGET" fly-rollback --app cloud --to "$ROLLBACK_TO"
           elif [ "$ACTION" = rollback ]; then
             bun run --silent realtime-ops --target "$TARGET" rollback --to "$ROLLBACK_TO"
           elif [ "$ACTION" = preflight ]; then
