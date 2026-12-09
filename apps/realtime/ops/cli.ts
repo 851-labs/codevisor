@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { publicKeysOf } from "@codevisor/cloud-realtime"
@@ -5,10 +6,17 @@ import { publicKeysOf } from "@codevisor/cloud-realtime"
 import { advertise, unadvertise, type AdvertiseIo } from "./advertise.js"
 import { addApiHost, removeApiHost, type ApiHostIo } from "./api-host.js"
 import { cloudflareApi, cloudflareEdge } from "./cloudflare.js"
-import { baseConfig, customDomains, realtimeConfig, standInConfig } from "./deploy-config.js"
+import {
+  baseConfig,
+  customDomains,
+  flyConfig,
+  realtimeConfig,
+  standInConfig
+} from "./deploy-config.js"
 import { authoritativeAnswers, authoritativeLookup, authoritativeNameservers } from "./dns-query.js"
 import { watchDns } from "./dns-watch.js"
 import { exercise, holdConnection } from "./exercise.js"
+import { flyRollback } from "./fly-rollback.js"
 import { flyctlApiHost, httpsProbe, originsOf, pinnedProbe, type Origins } from "./fly.js"
 import { servedByCombinedWorker, untilLive } from "./live.js"
 import { FAULTS, PRODUCTION, REHEARSAL, type Fault, type Infra, type Target } from "./model.js"
@@ -27,7 +35,7 @@ import { askAuthoritative, setNegativeTtl } from "./zone-soa.js"
 type Environment = Readonly<Record<string, string | undefined>>
 
 export const USAGE =
-  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|add-api-host|remove-api-host|detach-hostname --host <hostname>|advertise|unadvertise|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]"
+  "Usage: realtime-ops [--target production|rehearsal] served|preflight --expect combined|realtime|go-live|deploy|rollback --to <version>|measure|watch-dns [--seconds <n>]|rehearsal-setup|rehearsal-teardown|add-api-host|remove-api-host|detach-hostname --host <hostname>|advertise|unadvertise|zone-negative-ttl --seconds <n>|exercise [--hold <seconds>]|names|fly-config --app cloud|fly-rollback --app cloud --to <release>"
 
 const directory = join(import.meta.dirname, "..")
 
@@ -47,6 +55,36 @@ export const runOps = async (
     `target: ${context.target.host} (Worker ${context.target.script}, Fly app ${context.target.flyApp})`
   )
   switch (command) {
+    case "names":
+      console.log(
+        [
+          `host=${context.target.host}`,
+          `fly_app=${context.target.flyApp}`,
+          `fly_origin=${context.target.flyOrigin}`
+        ].join("\n")
+      )
+      return 0
+    case "fly-config": {
+      const app = requiredOption(option("app"), "fly-config needs --app cloud")
+      if (app !== "cloud") throw new Error(`fly-config knows no app called ${app}`)
+      const toml = readFileSync(join(directory, "../cloud/fly.toml"), "utf8")
+      process.stdout.write(flyConfig(toml, context.target, context.target.flyApp))
+      return 0
+    }
+    case "fly-rollback": {
+      const app = requiredOption(option("app"), "fly-rollback needs --app cloud")
+      if (app !== "cloud") throw new Error(`fly-rollback knows no app called ${app}`)
+      const toml = readFileSync(join(directory, "../cloud/fly.toml"), "utf8")
+      await flyRollback({
+        app: context.target.flyApp,
+        version: requiredOption(option("to"), "fly-rollback needs --to <release>"),
+        config: flyConfig(toml, context.target, context.target.flyApp),
+        configBeside: join(directory, "../cloud/fly.toml"),
+        env: { RELAY_MAP: requiredOption(environment.RELAY_MAP, "RELAY_MAP is not set") },
+        log: (line) => console.log(line)
+      })
+      return 0
+    }
     case "served":
       console.log(await served({ probe: httpsProbe(context.origins) }))
       return 0

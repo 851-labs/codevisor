@@ -17,6 +17,23 @@ on:
       - "bun.lock"
       - ".github/workflows/deploy-cloud.yml"
   workflow_dispatch:
+    inputs:
+      target:
+        description: "rehearsal deploys this ref to realtime-rehearsal.codevisor.dev, its throwaway Fly app and its throwaway database; production deploys main to cloud.codevisor.dev"
+        required: true
+        default: rehearsal
+        type: choice
+        options:
+          - rehearsal
+          - production
+      inject_failure:
+        description: "Rehearsal only: start the new Node cloud on a port it can't open, to prove a failed deploy leaves the old release serving"
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - cloud-unhealthy
 
 concurrency:
   group: deploy-cloud
@@ -26,7 +43,15 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: cloud-production
+    env:
+      TARGET: ${{ inputs.target || 'production' }}
+      INJECT_FAILURE: ${{ inputs.inject_failure || 'none' }}
     steps:
+      - name: Deploy production only from main, and inject failures only into the rehearsal
+        if: (env.TARGET == 'production' && github.ref != 'refs/heads/main') || (env.TARGET == 'production' && env.INJECT_FAILURE != 'none')
+        run: |
+          echo "::error::production deploys only from main and never with an injected failure; deploy other refs to the rehearsal"
+          exit 1
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node
       - uses: oven-sh/setup-bun@v2
@@ -34,27 +59,48 @@ jobs:
           bun-version-file: package.json
       - name: Install dependencies
         run: bun install --frozen-lockfile
+      - name: Name the target's host and Fly app
+        working-directory: apps/realtime
+        run: bun run --silent realtime-ops --target "$TARGET" names >> "$GITHUB_ENV"
+      - name: Pick the rehearsal's signing key
+        if: env.TARGET == 'rehearsal'
+        working-directory: apps/realtime
+        run: |
+          key="$(bun --conditions=@codevisor/source -e 'import { DEV_REALTIME_SIGNING_KEY } from "@codevisor/cloud-realtime"; process.stdout.write(DEV_REALTIME_SIGNING_KEY)')"
+          echo "::add-mask::$key"
+          echo "REHEARSAL_SIGNING_KEY=$key" >> "$GITHUB_ENV"
       - name: Check the cloud database and realtime signing key are set up
         working-directory: apps/cloud
-        run: bun scripts/check-deploy-config.ts
+        run: |
+          if [ "$TARGET" = rehearsal ]; then
+            CLOUD_DATABASE_URL="$REHEARSAL_DATABASE_URL" REALTIME_SIGNING_KEY="$REHEARSAL_SIGNING_KEY" bun scripts/check-deploy-config.ts
+          else
+            CLOUD_DATABASE_URL="$PRODUCTION_DATABASE_URL" REALTIME_SIGNING_KEY="$PRODUCTION_SIGNING_KEY" bun scripts/check-deploy-config.ts
+          fi
         env:
-          CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_MIGRATION_URL }}
-          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
+          PRODUCTION_DATABASE_URL: ${{ (inputs.target || 'production') == 'production' && secrets.CLOUD_DATABASE_MIGRATION_URL || '' }}
+          PRODUCTION_SIGNING_KEY: ${{ (inputs.target || 'production') == 'production' && secrets.REALTIME_SIGNING_KEY || '' }}
+          REHEARSAL_DATABASE_URL: ${{ inputs.target == 'rehearsal' && secrets.REHEARSAL_DATABASE_MIGRATION_URL || '' }}
       - name: Build, typecheck, and test
+        if: env.TARGET == 'production'
         run: >-
           bunx turbo run typecheck test
           --filter=@codevisor/cloud --filter=@codevisor/realtime
           --filter=@codevisor/cloud-db --filter=@codevisor/cloud-realtime
       - name: Migrate the cloud database
         working-directory: packages/cloud-db
-        run: bun run db:migrate
+        run: |
+          if [ "$TARGET" = rehearsal ]; then export CLOUD_DATABASE_URL="$REHEARSAL_DATABASE_URL"; else export CLOUD_DATABASE_URL="$PRODUCTION_DATABASE_URL"; fi
+          bun run db:migrate
         env:
-          CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_MIGRATION_URL }}
+          PRODUCTION_DATABASE_URL: ${{ (inputs.target || 'production') == 'production' && secrets.CLOUD_DATABASE_MIGRATION_URL || '' }}
+          REHEARSAL_DATABASE_URL: ${{ inputs.target == 'rehearsal' && secrets.REHEARSAL_DATABASE_MIGRATION_URL || '' }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
       - name: Check the Fly cloud app is set up
         id: fly
         run: |
-          names="$(flyctl secrets list --app codevisor-cloud --json 2>/dev/null | jq -r '.[] | (.name // .Name)' || true)"
+          if [ "$TARGET" = rehearsal ]; then export FLY_API_TOKEN="$REHEARSAL_FLY_API_TOKEN"; else export FLY_API_TOKEN="$PRODUCTION_FLY_API_TOKEN"; fi
+          names="$(flyctl secrets list --app "$fly_app" --json 2>/dev/null | jq -r '.[] | (.name // .Name)' || true)"
           missing=""
           for name in CLOUD_DATABASE_URL BETTER_AUTH_SECRET REALTIME_SIGNING_KEY; do
             printf '%s\n' "$names" | grep -qx "$name" || missing="$missing $name"
@@ -62,70 +108,101 @@ jobs:
           if [ -n "$FLY_API_TOKEN" ] && [ -z "$missing" ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           else
-            echo "The codevisor-cloud Fly app isn't set up yet (missing secrets:$missing); the Node cloud isn't deployed."
+            echo "The $fly_app Fly app isn't set up yet (missing secrets:$missing); the Node cloud isn't deployed."
             echo "deploy=false" >> "$GITHUB_OUTPUT"
           fi
         env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          PRODUCTION_FLY_API_TOKEN: ${{ (inputs.target || 'production') == 'production' && secrets.FLY_API_TOKEN || '' }}
+          REHEARSAL_FLY_API_TOKEN: ${{ inputs.target == 'rehearsal' && secrets.FLY_REHEARSAL_API_TOKEN || '' }}
       - name: Deploy the Node cloud to Fly
         if: steps.fly.outputs.deploy == 'true'
         run: |
-          if [ -n "$FORWARD_SECRET" ]; then
-            printf 'FORWARD_SECRET="""%s"""\n' "$FORWARD_SECRET" | flyctl secrets import --stage --app codevisor-cloud
+          if [ "$TARGET" = rehearsal ]; then
+            export FLY_API_TOKEN="$REHEARSAL_FLY_API_TOKEN"
+            FORWARD_SECRET="$REHEARSAL_FORWARD_SECRET"
+            relay_map="[]"
+          else
+            export FLY_API_TOKEN="$PRODUCTION_FLY_API_TOKEN"
+            FORWARD_SECRET="$PRODUCTION_FORWARD_SECRET"
+            relay_map="$(node apps/relay/relay-map.mjs)"
           fi
-          relay_map="$(node apps/relay/relay-map.mjs)"
-          flyctl deploy . --app codevisor-cloud --config apps/cloud/fly.toml \
-            --dockerfile apps/cloud/Dockerfile --remote-only --env "RELAY_MAP=$relay_map"
+          unset REHEARSAL_FLY_API_TOKEN PRODUCTION_FLY_API_TOKEN REHEARSAL_FORWARD_SECRET PRODUCTION_FORWARD_SECRET
+          if [ -n "$FORWARD_SECRET" ]; then
+            printf 'FORWARD_SECRET="""%s"""\n' "$FORWARD_SECRET" | flyctl secrets import --stage --app "$fly_app"
+          fi
+          (cd apps/realtime && bun run --silent realtime-ops --target "$TARGET" fly-config --app cloud) > apps/cloud/fly.deploy.toml
+          failure=()
+          if [ "$INJECT_FAILURE" = cloud-unhealthy ]; then failure=(--env PORT=9); fi
+          flyctl deploy . --app "$fly_app" --config apps/cloud/fly.deploy.toml \
+            --dockerfile apps/cloud/Dockerfile --remote-only --env "RELAY_MAP=$relay_map" "${failure[@]}"
           curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
-            https://codevisor-cloud.fly.dev/health
+            "https://$fly_origin/health"
           for path in /api/ops/secret-transfer /api/ops/secret-check; do
-            status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "https://codevisor-cloud.fly.dev$path")"
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "https://$fly_origin$path")"
             if [ "$status" != "404" ]; then
               echo "::error::$path answered $status on Fly; it must be gone."
               exit 1
             fi
           done
         env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-          FORWARD_SECRET: ${{ secrets.CLOUD_FORWARD_SECRET }}
-      - name: Find how cloud.codevisor.dev is served
+          PRODUCTION_FLY_API_TOKEN: ${{ (inputs.target || 'production') == 'production' && secrets.FLY_API_TOKEN || '' }}
+          PRODUCTION_FORWARD_SECRET: ${{ (inputs.target || 'production') == 'production' && secrets.CLOUD_FORWARD_SECRET || '' }}
+          REHEARSAL_FLY_API_TOKEN: ${{ inputs.target == 'rehearsal' && secrets.FLY_REHEARSAL_API_TOKEN || '' }}
+          REHEARSAL_FORWARD_SECRET: ${{ inputs.target == 'rehearsal' && secrets.REHEARSAL_FORWARD_SECRET || '' }}
+      - name: Find how the host is served
         id: served
         working-directory: apps/realtime
         run: |
-          served="$(bun run --silent realtime-ops served)"
+          served="$(bun run --silent realtime-ops --target "$TARGET" served)"
           echo "served=$served" >> "$GITHUB_OUTPUT"
           case "$served" in
-            realtime) echo "Realtime serves cloud.codevisor.dev and forwards the rest to Fly; deploying it." ;;
-            combined) echo "::notice::cloud.codevisor.dev still runs the combined Worker; realtime goes live there only through the Cloud realtime workflow's go-live." ;;
-            *) echo "::error::cloud.codevisor.dev answers as neither the combined Worker nor realtime ($served)."; exit 1 ;;
+            realtime) echo "Realtime serves $host and forwards the rest to Fly; deploying it." ;;
+            combined) echo "::notice::$host still runs the combined Worker; realtime goes live there only through the Cloud realtime workflow's go-live." ;;
+            *) echo "::error::$host answers as neither the combined Worker nor realtime ($served)."; exit 1 ;;
           esac
       - name: Deploy realtime to Cloudflare
         if: steps.served.outputs.served == 'realtime'
         working-directory: apps/realtime
-        run: RELAY_MAP="$(node ../relay/relay-map.mjs)" bun run --silent realtime-ops deploy
+        run: |
+          if [ "$TARGET" = rehearsal ]; then
+            export RELAY_MAP="[]" REALTIME_SIGNING_KEY="$REHEARSAL_SIGNING_KEY" FORWARD_SECRET="$REHEARSAL_FORWARD_SECRET"
+          else
+            RELAY_MAP="$(node ../relay/relay-map.mjs)"
+            export RELAY_MAP REALTIME_SIGNING_KEY="$PRODUCTION_SIGNING_KEY" FORWARD_SECRET="$PRODUCTION_FORWARD_SECRET"
+          fi
+          unset PRODUCTION_SIGNING_KEY PRODUCTION_FORWARD_SECRET REHEARSAL_FORWARD_SECRET
+          bun run --silent realtime-ops --target "$TARGET" deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
-          FORWARD_SECRET: ${{ secrets.CLOUD_FORWARD_SECRET }}
-          RELAY_AUTHORIZE_TOKEN: ${{ secrets.RELAY_AUTHORIZE_TOKEN }}
-          LINEAR_WEBHOOK_SECRET: ${{ secrets.LINEAR_WEBHOOK_SECRET }}
-          SENTRY_WEBHOOK_SECRET: ${{ secrets.SENTRY_WEBHOOK_SECRET }}
+          PRODUCTION_SIGNING_KEY: ${{ (inputs.target || 'production') == 'production' && secrets.REALTIME_SIGNING_KEY || '' }}
+          PRODUCTION_FORWARD_SECRET: ${{ (inputs.target || 'production') == 'production' && secrets.CLOUD_FORWARD_SECRET || '' }}
+          REHEARSAL_FORWARD_SECRET: ${{ inputs.target == 'rehearsal' && secrets.REHEARSAL_FORWARD_SECRET || '' }}
+          RELAY_AUTHORIZE_TOKEN: ${{ (inputs.target || 'production') == 'production' && secrets.RELAY_AUTHORIZE_TOKEN || '' }}
+          LINEAR_WEBHOOK_SECRET: ${{ (inputs.target || 'production') == 'production' && secrets.LINEAR_WEBHOOK_SECRET || '' }}
+          SENTRY_WEBHOOK_SECRET: ${{ (inputs.target || 'production') == 'production' && secrets.SENTRY_WEBHOOK_SECRET || '' }}
           WRANGLER_BUILD_CONDITIONS: "@codevisor/source,workerd,worker,browser"
       - name: Import pre-split inboxes and relay endpoints into realtime
         working-directory: apps/cloud
-        run: bun run realtime:import
-        env:
-          CLOUD_DATABASE_URL: ${{ secrets.CLOUD_DATABASE_MIGRATION_URL }}
-          REALTIME_SIGNING_KEY: ${{ secrets.REALTIME_SIGNING_KEY }}
-          REALTIME_URL: https://cloud.codevisor.dev
-      - name: Verify cloud.codevisor.dev
         run: |
-          curl --fail --silent --show-error "https://cloud.codevisor.dev/health?deploy=$GITHUB_RUN_ID"
+          if [ "$TARGET" = rehearsal ]; then
+            export CLOUD_DATABASE_URL="$REHEARSAL_DATABASE_URL" REALTIME_SIGNING_KEY="$REHEARSAL_SIGNING_KEY"
+          else
+            export CLOUD_DATABASE_URL="$PRODUCTION_DATABASE_URL" REALTIME_SIGNING_KEY="$PRODUCTION_SIGNING_KEY"
+          fi
+          unset PRODUCTION_DATABASE_URL REHEARSAL_DATABASE_URL PRODUCTION_SIGNING_KEY
+          REALTIME_URL="https://$host" bun run realtime:import
+        env:
+          PRODUCTION_DATABASE_URL: ${{ (inputs.target || 'production') == 'production' && secrets.CLOUD_DATABASE_MIGRATION_URL || '' }}
+          PRODUCTION_SIGNING_KEY: ${{ (inputs.target || 'production') == 'production' && secrets.REALTIME_SIGNING_KEY || '' }}
+          REHEARSAL_DATABASE_URL: ${{ inputs.target == 'rehearsal' && secrets.REHEARSAL_DATABASE_MIGRATION_URL || '' }}
+      - name: Verify the host
+        run: |
+          curl --fail --silent --show-error "https://$host/health?deploy=$GITHUB_RUN_ID"
           for path in /api/ops/secret-transfer /api/ops/secret-check; do
-            status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "https://cloud.codevisor.dev$path")"
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "https://$host$path")"
             if [ "$status" != "404" ]; then
-              echo "::error::$path answered $status on cloud.codevisor.dev; it must be gone."
+              echo "::error::$path answered $status on $host; it must be gone."
               exit 1
             fi
           done

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -5,6 +6,7 @@ import { describe, expect, it } from "vitest"
 import {
   baseConfig,
   customDomains,
+  flyConfig,
   realtimeConfig,
   standInConfig
 } from "../../ops/deploy-config.js"
@@ -76,5 +78,30 @@ describe("Worker configs for a deploy", () => {
         vars
       )
     ).toThrow(/No realtime-rehearsal\.codevisor\.dev counterpart for elsewhere\.codevisor\.dev/)
+  })
+})
+
+describe("Fly configs for a deploy", () => {
+  const cloudToml = readFileSync(join(import.meta.dirname, "../../../cloud/fly.toml"), "utf8")
+
+  it("deploys production's fly.toml as written", () => {
+    expect(flyConfig(cloudToml, PRODUCTION, "codevisor-cloud")).toBe(cloudToml)
+    expect(() => flyConfig(cloudToml, PRODUCTION, "codevisor-mcp")).toThrow(/doesn't name/)
+  })
+
+  it("points the rehearsal at its own app and hostnames and turns its scheduled work off", () => {
+    const rehearsal = flyConfig(cloudToml, REHEARSAL, REHEARSAL.flyApp)
+    expect(rehearsal).toContain('app = "codevisor-realtime-rehearsal"')
+    expect(rehearsal).toContain('PUBLIC_BASE_URL = "https://realtime-rehearsal.codevisor.dev"')
+    expect(rehearsal).toContain('REALTIME_URL = "https://realtime-rehearsal.codevisor.dev"')
+    expect(rehearsal).toContain('SCHEDULED_WORK = "off"')
+    expect(rehearsal).not.toContain("cloud.codevisor.dev")
+    expect(rehearsal).not.toContain('"codevisor-cloud"')
+  })
+
+  it("refuses a rehearsal config that still names production", () => {
+    expect(() =>
+      flyConfig(`${cloudToml}\nEXTRA = "https://api.codevisor.dev"\n`, REHEARSAL, REHEARSAL.flyApp)
+    ).toThrow(/mentions production's api\.codevisor\.dev/)
   })
 })
