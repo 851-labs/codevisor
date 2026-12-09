@@ -12,7 +12,7 @@ on:
           - rehearsal
           - production
       action:
-        description: "preflight changes nothing; go-live deploys realtime onto the host's Worker (no DNS or domain change) and rolls itself back if a check fails; deploy is the everyday deploy from main; rollback redeploys a Worker version; fly-rollback redeploys an earlier release of the Node cloud or hosted MCP on Fly; measure times the hop to Fly; rehearsal-setup and rehearsal-teardown create and delete the rehearsal's Worker and Fly deploy"
+        description: "preflight changes nothing; go-live deploys realtime onto the host's Worker (no DNS or domain change) and rolls itself back if a check fails; deploy is the everyday deploy from main; rollback redeploys a Worker version; fly-rollback puts an earlier release of the Node cloud or hosted MCP back on Fly one machine at a time; measure times the hop to Fly; rehearsal-setup and rehearsal-teardown create and delete the rehearsal's Worker and Fly deploy"
         required: true
         type: choice
         options:
@@ -32,7 +32,7 @@ on:
           - advertise
           - unadvertise
       rollback_to:
-        description: "rollback: the Worker version id to roll back to; fly-rollback: the Fly release number of the Node cloud to redeploy"
+        description: "rollback: the Worker version id to roll back to; fly-rollback: the Fly release number to roll back to"
         required: false
         type: string
       hostname:

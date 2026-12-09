@@ -89,8 +89,11 @@ any rehearsal config that still names production), and deploys realtime. It
 skips the build and tests to keep the shared deploy queue short. Production
 deploys only from main; `inject_failure: cloud-unhealthy` (rehearsal only)
 starts the new release on a port it can't open, to prove the old one keeps
-serving. `fly-rollback --to <release>` redeploys an earlier Node cloud
-release's image, for either target.
+serving. `fly-rollback --to <release>` puts an earlier Node cloud release's
+image back one machine at a time, for either target: it takes a machine out
+of traffic, moves it to the old image, waits for its health checks to pass and
+puts it back before touching the next. A machine that doesn't get healthy stops
+the rollback and stays out of traffic.
 
 **The hosted MCP** goes live when this merges: it turns the `/mcp` forward on
 (`FORWARD_MCP_TO` in `wrangler.jsonc`, mapped to each target's MCP app) and
