@@ -47,6 +47,7 @@ const postgresOnlyTables = new Set([
   "oauth_consent",
   "jwks",
   "sandbox_consent",
+  "sandbox_device",
   "sandbox_secret",
   "sandbox_record",
   "sandbox_profile",
