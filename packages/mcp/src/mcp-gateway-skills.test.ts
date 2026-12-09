@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -124,7 +124,7 @@ describe("skill catalog", () => {
       )
     )
     expect(await entries[0]?.read()).toBe(
-      "Steps\n\nSkill folder: /store/deploy\n\nSupporting files (relative to the skill folder; open them with your file tools): scripts/run.sh"
+      "Steps\n\nSkill folder: /store/deploy\n\nSupporting files (relative to the skill folder; read one with this tool's `file` argument, or open it with your file tools): scripts/run.sh"
     )
     expect(await entries[1]?.read()).toBe("Just a body")
   })
@@ -191,16 +191,25 @@ describe("skills tool", () => {
     expect((await skillsToolResult(entries, "gone")).isError).toBe(true)
   })
 
-  it("points to the skill folder for supporting files of saved skills", async () => {
+  it("reads a saved skill's listed supporting files, and only those", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "codevisor-saved-skill-"))
+    directories.push(folder)
+    mkdirSync(join(folder, "scripts"))
+    writeFileSync(join(folder, "scripts", "run.sh"), "echo ship")
+    writeFileSync(join(folder, "private.txt"), "not listed")
     const entries = await skillEntries(
       [],
       allEnabled,
-      source([{ directoryName: "deploy", name: "Deploy" }])
+      source([{ directoryName: "deploy", name: "Deploy" }], {
+        deploy: { content: "Steps\n", files: ["scripts/run.sh"], path: folder }
+      })
     )
 
-    expect(await skillsToolResult(entries, "deploy", "notes.md")).toEqual({
-      isError: true,
-      text: "Couldn't read deploy: its supporting files are in its skill folder; open them with your file tools"
+    expect(await skillsToolResult(entries, "deploy", "scripts/run.sh")).toEqual({
+      isError: false,
+      text: "echo ship"
     })
+    expect((await skillsToolResult(entries, "deploy", "private.txt")).isError).toBe(true)
+    expect((await skillsToolResult(entries, "deploy", "../escape")).isError).toBe(true)
   })
 })

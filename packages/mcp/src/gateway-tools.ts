@@ -48,7 +48,7 @@ const skillsInput = z.object({
     .string()
     .optional()
     .describe(
-      "A supporting file of a plugin skill, by the path its instructions list, e.g. references/checklist.md. Needs name."
+      "A supporting file of a skill, by the path its instructions list, e.g. references/checklist.md. Needs name."
     )
 })
 

@@ -88,10 +88,15 @@ const emptySearch = {
   note: 'Codevisor Cloud runs no tools itself. Search a machine with (await machines.get("<name>")).tools.search({ query }), or every online machine with machines.current.tools.search({ query, machines: "all" }).'
 }
 
-const origin = (deps: HostedCallDeps): MachineCallOrigin => ({
-  machineId: deps.runtime.grant.deviceId,
-  machineName: deps.runtime.grant.clientName
+export const grantOrigin = (runtime: GrantRuntime): MachineCallOrigin => ({
+  machineId: runtime.grant.deviceId,
+  machineName: runtime.grant.clientName
 })
+
+const origin = (deps: HostedCallDeps): MachineCallOrigin => grantOrigin(deps.runtime)
+
+export const accountMachine = (runtime: GrantRuntime): FleetPeer | undefined =>
+  reachablePeers(runtime.fleet.peers())[0]
 
 const onMachine = (deps: HostedCallDeps, machine: string, path: string, args: unknown) => {
   const { fleet } = deps.runtime
@@ -103,7 +108,7 @@ const onMachine = (deps: HostedCallDeps, machine: string, path: string, args: un
 }
 
 const onAnyMachine = (deps: HostedCallDeps, path: string, args: unknown) => {
-  const peer = reachablePeers(deps.runtime.fleet.peers())[0]
+  const peer = accountMachine(deps.runtime)
   if (peer === undefined) {
     throw new CodeExecutionToolError(
       `${path.slice(CODEVISOR_PREFIX.length)} needs one of your machines online with a Codevisor version that takes calls from apps. ${machineList(deps)}`

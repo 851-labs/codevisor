@@ -3,6 +3,7 @@ import { createServer } from "node:http"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { DESCRIBE_SKILL_PATH, DESCRIBE_SKILLS_PATH, SkillListing } from "./gateway-skill-calls.js"
 import {
   cleanupMcpManagerTests,
   run,
@@ -158,6 +159,33 @@ describe("MCP manager gateway", () => {
     } finally {
       await first.client.close().catch(() => undefined)
     }
+  })
+
+  it("tells a remote caller the same skills a local session sees, and reads them", async () => {
+    const { manager } = await testManager({
+      skillSource: {
+        document: async (directoryName) =>
+          directoryName === "deploy"
+            ? { content: "---\nname: Deploy\n---\nRun deploy.sh", files: [], path: "/store/deploy" }
+            : undefined,
+        list: async () => ({
+          skills: [{ description: "Ships it", directoryName: "deploy", name: "Deploy" }]
+        }),
+        subscribe: () => () => undefined
+      }
+    })
+    const origin = { machineId: "connected-agent:grant-1", machineName: "Claude" }
+    const names = async () =>
+      SkillListing.parse(
+        await manager.invokeRemoteGatewayCall(origin, DESCRIBE_SKILLS_PATH, {})
+      ).skills.map((skill) => `${skill.name} ${skill.builtin ? "built-in" : "saved"}`)
+
+    expect(await names()).toEqual(expect.arrayContaining(["browser-use built-in", "deploy saved"]))
+    expect(
+      await manager.invokeRemoteGatewayCall(origin, DESCRIBE_SKILL_PATH, { name: "deploy" })
+    ).toEqual({ isError: false, text: "Run deploy.sh" })
+    await manager.update("browser", { enabled: false })
+    expect(await names()).not.toContain("browser-use built-in")
   })
 
   it("serves skills next to execute and refreshes them when the store changes", async () => {

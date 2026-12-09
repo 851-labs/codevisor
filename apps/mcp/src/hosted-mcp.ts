@@ -14,8 +14,6 @@ import {
   pollJobInstructions,
   registerGatewayTools,
   runningJobFields,
-  skillsToolDescription,
-  skillsToolResult,
   type ExecuteSession,
   type ExecutionJobs,
   type SkillEntry
@@ -33,10 +31,21 @@ import {
 import { FLY_REPLAY_HEADER, FLY_REPLAY_SOURCE_HEADER, type Affinity } from "./affinity.js"
 import type { GrantRuntime, Grants } from "./grants.js"
 import { CODEVISOR_CLOUD, makeHostedInvoker } from "./hosted-calls.js"
+import {
+  bundledSkills,
+  catalogAnswer,
+  catalogDescription,
+  firstCatalog,
+  machineSkills,
+  type SkillCatalog,
+  type SkillCatalogSource
+} from "./hosted-skills.js"
 
 const ROOT_RESOURCE_PATH = "/.well-known/oauth-protected-resource"
 
 export const HOSTED_MCP_VERSION = "1.0.0"
+
+const SKILL_CATALOG_TTL_MS = 30_000
 
 export const hostedServerInfo = (publicBaseUrl: string) => ({
   name: "codevisor",
@@ -54,6 +63,7 @@ export interface HostedMcpOptions {
   readonly jobs: ExecutionJobs
   readonly codeExecutor: CodeExecutor
   readonly skills: ReadonlyArray<SkillEntry>
+  readonly skillSources?: ReadonlyArray<SkillCatalogSource>
   readonly affinity?: Affinity
   readonly now?: () => number
 }
@@ -61,7 +71,19 @@ export interface HostedMcpOptions {
 export const makeHostedMcp = (options: HostedMcpOptions) => {
   const now = options.now ?? Date.now
   const executeTool = makeExecuteTool({ codeExecutor: options.codeExecutor, jobs: options.jobs })
-  const skillsDescription = skillsToolDescription(options.skills)
+  const skillSources = options.skillSources ?? [machineSkills, bundledSkills(options.skills)]
+  const catalogs = new Map<
+    string,
+    { readonly at: number; readonly catalog: Promise<SkillCatalog> }
+  >()
+
+  const skillCatalog = (runtime: GrantRuntime): Promise<SkillCatalog> => {
+    const cached = catalogs.get(runtime.grant.id)
+    if (cached !== undefined && now() - cached.at < SKILL_CATALOG_TTL_MS) return cached.catalog
+    const catalog = firstCatalog(skillSources, runtime)
+    catalogs.set(runtime.grant.id, { at: now(), catalog })
+    return catalog
+  }
 
   const session = (runtime: GrantRuntime): ExecuteSession => ({
     sessionId: runtime.grant.id,
@@ -83,12 +105,13 @@ export const makeHostedMcp = (options: HostedMcpOptions) => {
     response: ServerResponse
   ): Promise<void> => {
     const server = new McpServer(hostedServerInfo(options.publicBaseUrl))
+    const catalog = await skillCatalog(runtime)
     registerGatewayTools(server, {
       executeDescription: cloudExecuteDescription({ name: runtime.grant.clientName }),
       execute: executeTool(session(runtime)),
-      skillsDescription,
+      skillsDescription: catalogDescription(catalog),
       skills: async ({ name, file }) => {
-        const result = await skillsToolResult(options.skills, name, file)
+        const result = await catalogAnswer(catalog, name, file)
         return {
           ...(result.isError ? { isError: true } : {}),
           content: [{ type: "text" as const, text: result.text }]

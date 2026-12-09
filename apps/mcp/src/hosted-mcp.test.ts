@@ -121,6 +121,67 @@ describe("the hosted MCP", () => {
     expect(chat.text).toContain("agents.subscribe belongs to a Codevisor chat")
   })
 
+  it("serves the skills one of the user's machines has, with their files, keeping the cloud's execute guide", async () => {
+    const { connect, account } = await hosted()
+    account.skills = [
+      { name: "execute", summary: "Machine execute guide", builtin: true, text: "machine execute" },
+      { name: "browser-use", summary: "Browse", builtin: true, text: "browser guide" },
+      {
+        name: "deploy",
+        summary: "Ship the app",
+        builtin: false,
+        text: "Steps\n\nSupporting files: scripts/run.sh",
+        files: { "scripts/run.sh": "echo ship" }
+      },
+      {
+        name: "linear:triage",
+        summary: "Triage Linear issues",
+        builtin: false,
+        text: "triage steps"
+      }
+    ]
+    const client = await connect("token-claude")
+
+    const { tools } = await client.listTools()
+    const description = tools.find((tool) => tool.name === "skills")?.description ?? ""
+    const text = async (args: Record<string, string>) => {
+      const result = await client.callTool({ name: "skills", arguments: args })
+      return JSON.stringify(result.content)
+    }
+
+    expect(description).toContain("- browser-use — Browse")
+    expect(description).toContain("The user's skills:\n- deploy — Ship the app\n- linear:triage")
+    expect(description).not.toContain("None of your machines is online")
+    expect(await text({})).toContain("- linear:triage — Triage Linear issues")
+    expect(await text({ name: "deploy" })).toContain("Supporting files: scripts/run.sh")
+    expect(await text({ name: "deploy", file: "scripts/run.sh" })).toContain("echo ship")
+    expect(await text({ name: "linear:triage" })).toContain("triage steps")
+    expect(await text({ name: "execute" })).toContain("Codevisor Cloud, which runs no tools itself")
+    expect(account.skillCalls.map(({ deviceId, path }) => `${deviceId} ${path}`)).toEqual([
+      "device-studio describe.skills",
+      "device-studio describe.skill",
+      "device-studio describe.skill",
+      "device-studio describe.skill"
+    ])
+  })
+
+  it("falls back to Codevisor's built-in guides, and says so, when no machine is online", async () => {
+    const { connect, account } = await hosted()
+    account.machines = [presence({ online: false })]
+    const client = await connect("token-claude")
+
+    const { tools } = await client.listTools()
+    const description = tools.find((tool) => tool.name === "skills")?.description ?? ""
+    const listed = await client.callTool({ name: "skills", arguments: {} })
+    const guide = await client.callTool({ name: "skills", arguments: { name: "codevisor" } })
+
+    expect(description).toContain("None of your machines is online")
+    expect(description).not.toContain("The user's skills:")
+    expect(JSON.stringify(listed.content)).toContain("None of your machines is online")
+    expect(guide.isError).not.toBe(true)
+    expect(account.skillCalls).toEqual([])
+  })
+
   it("reports a machine that goes offline mid-call", async () => {
     const { connect, account } = await hosted()
     account.answer = () => Promise.reject(new GatewayChannelError("in-flight", "peer-gone"))
