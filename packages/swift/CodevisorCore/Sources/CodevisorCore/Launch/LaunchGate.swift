@@ -30,7 +30,7 @@ public struct LaunchGate: Equatable, Sendable {
   }
 
   private func upgradePhase(_ upgrade: LocalDataUpgradeProgress) -> LaunchPhase {
-    guard upgrade.state == "failed" else { return .updatingData(upgrade) }
+    guard upgrade.resolvedState == .failed else { return .updatingData(upgrade) }
 
     let failure = LaunchFailure(stage: .dataUpgrade, message: upgradeError(upgrade))
     return failure == dismissed ? .ready : .failed(failure)

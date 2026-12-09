@@ -36,7 +36,7 @@ public final class SandboxRestoreProgress: SandboxSetupDisplay {
 
   static func show(_ sandbox: ServerSandbox, in tracker: SandboxSetupTracker) {
     tracker.apply(sandbox)
-    if sandbox.state == "ready" { tracker.begin(.connect) }
+    if sandbox.resolvedState == .ready { tracker.begin(.connect) }
   }
 
   func showSetupStatus(_ text: String) {}

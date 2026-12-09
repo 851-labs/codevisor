@@ -274,6 +274,12 @@ public struct ServerHarnessAccount: Codable, Equatable, Identifiable, Sendable {
   public var canLogout: Bool
   public var lastCheckedAt: String?
   public var detail: String?
+
+  public var resolvedAuthState: ServerHarnessAuthenticationState { .init(rawValue: authState) }
+
+  public var isSatisfied: Bool {
+    resolvedAuthState == .authenticated || resolvedAuthState == .notRequired
+  }
 }
 
 public struct ServerHarnessNotice: Codable, Equatable, Sendable {
@@ -350,6 +356,8 @@ public struct ServerPiAuthFlow: Codable, Equatable, Identifiable, Sendable {
   public var prompt: ServerPiAuthPrompt?
   public var event: ServerPiAuthEvent?
   public var error: String?
+
+  public var resolvedState: ServerHarnessAuthFlowState { .init(rawValue: state) }
 }
 
 public struct ServerOpenCodeAuthPromptCondition: Codable, Equatable, Sendable {
@@ -406,6 +414,8 @@ public struct ServerOpenCodeAuthFlow: Codable, Equatable, Identifiable, Sendable
   public var authorization: ServerOpenCodeAuthAuthorization?
   public var error: String?
   public var harnessName: String?
+
+  public var resolvedState: ServerHarnessAuthFlowState { .init(rawValue: state) }
 }
 
 public struct ServerHarnessCapability: Codable, Equatable, Sendable {

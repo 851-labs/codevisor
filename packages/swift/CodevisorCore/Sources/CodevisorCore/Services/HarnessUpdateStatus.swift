@@ -23,12 +23,12 @@ struct HarnessUpdateStatus: Equatable, Sendable {
     run: ServerUpdateRunState,
     pauseIsHarnessScoped: Bool
   ) -> HarnessUpdateStatus? {
-    switch run.state {
-    case "pausing":
+    switch run.resolvedState {
+    case .pausing:
       HarnessUpdateStatus(isActive: true, message: pausingMessage(run.pausing), canCancel: pauseIsHarnessScoped)
-    case "updating" where waitsForItsTurn(harness, run: run):
+    case .updating where waitsForItsTurn(harness, run: run):
       HarnessUpdateStatus(isActive: true, message: "Waiting to update…", canCancel: false)
-    case "continuing":
+    case .continuing:
       HarnessUpdateStatus(isActive: true, message: "Continuing chats…", canCancel: false)
     default:
       nil
@@ -47,7 +47,10 @@ struct HarnessUpdateStatus: Equatable, Sendable {
   }
 
   private static func isUpdating(_ harness: ServerHarness) -> Bool {
-    ["installing", "updating", "pendingUpdate"].contains(harness.lifecycle?.phase ?? "")
+    switch harness.lifecycle?.resolvedPhase {
+    case .installing, .updating, .pendingUpdate: true
+    default: false
+    }
   }
 
   private static func pausingMessage(_ chats: Int) -> String {

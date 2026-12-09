@@ -20,7 +20,7 @@ struct HarnessInstallHintRow: View {
     (harness.installMethods ?? []).filter(\.available)
   }
 
-  private var lifecyclePhase: String? { harness.lifecycle?.phase }
+  private var lifecyclePhase: ServerHarnessLifecyclePhase? { harness.lifecycle?.resolvedPhase }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -49,7 +49,7 @@ struct HarnessInstallHintRow: View {
 
   @ViewBuilder
   private var trailingContent: some View {
-    if lifecyclePhase == "installing" || isStarting {
+    if lifecyclePhase == .installing || isStarting {
       HStack(spacing: 6) {
         ProgressView().controlSize(.small)
         Text(installingLabel)
@@ -57,7 +57,7 @@ struct HarnessInstallHintRow: View {
           .foregroundStyle(.secondary)
       }
     } else if !availableMethods.isEmpty {
-      Button(lifecyclePhase == "failed" ? "Try Again" : "Install") {
+      Button(lifecyclePhase == .failed ? "Try Again" : "Install") {
         showsConfirm = true
       }
       .popover(isPresented: $showsConfirm, arrowEdge: .bottom) {
@@ -83,7 +83,7 @@ struct HarnessInstallHintRow: View {
   }
 
   private var failureMessage: String? {
-    startError ?? (lifecyclePhase == "failed" ? harness.lifecycle?.error : nil)
+    startError ?? (lifecyclePhase == .failed ? harness.lifecycle?.error : nil)
   }
 
   private func install(methodId: String) async {

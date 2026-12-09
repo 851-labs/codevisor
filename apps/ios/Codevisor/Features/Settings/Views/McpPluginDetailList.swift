@@ -97,7 +97,7 @@ struct McpPluginDetailList: View {
   private func save(_ body: UpdateMcpServerBody) async throws -> ServerMcpServer {
     let updated = try await client.updateMcpServer(id: server.id, request: body)
     await model.load(in: environment)
-    if updated.authType == "oauth" && updated.connectionState == "needsAuthorization" {
+    if updated.authType == "oauth" && updated.resolvedConnectionState == .needsAuthorization {
       Task { await model.connect(serverId: server.id, on: machineId, in: environment) }
     }
     return updated

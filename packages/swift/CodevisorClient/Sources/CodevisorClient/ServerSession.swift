@@ -180,6 +180,8 @@ public struct ServerHarnessUsageLimits: Decodable, Equatable, Sendable {
   public var credits: ServerHarnessUsageCredits?
   public var detail: String?
   public var fetchedAt: String
+
+  public var isAvailable: Bool { state == "available" }
 }
 
 public struct ServerSession: Codable, Equatable, Sendable {

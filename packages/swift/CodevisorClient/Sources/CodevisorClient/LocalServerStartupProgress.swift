@@ -39,6 +39,8 @@ public struct LocalServerStartupProgress: Codable, Equatable, Sendable {
     ].firstIndex(of: stage) ?? -1
   }
 
+  public var hasFailed: Bool { state == "failed" }
+
   public var fractionCompleted: Double {
     Double(min(7, max(0, completed))) / 7
   }

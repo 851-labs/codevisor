@@ -115,7 +115,7 @@ struct HarnessDetailSheet: View {
             .foregroundStyle(.secondary)
         }
         Spacer()
-        if isUpdatingBundledApp || harness.lifecycle?.phase == "updating" {
+        if isUpdatingBundledApp || harness.lifecycle?.resolvedPhase == .updating {
           ProgressView().controlSize(.small)
         } else if app.updateAvailable {
           Button("Update \(app.appName)…") { Task { await updateBundledApp() } }

@@ -42,7 +42,7 @@ public final class PluginSetupModel {
 
     switch auth {
     case .fields, .oauth2: return (accounts?.accounts.isEmpty ?? true) ? .signIn : .ready
-    case .mcpOAuth: return server.connectionState == "connected" ? .ready : .signIn
+    case .mcpOAuth: return server.resolvedConnectionState == .connected ? .ready : .signIn
     case .none: return .ready
     }
   }

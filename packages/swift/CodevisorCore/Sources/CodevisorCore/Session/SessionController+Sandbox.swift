@@ -93,7 +93,7 @@ extension SessionController {
         throw SandboxSetupError(message: failure)
       }
       tracker.apply(machine)
-      if machine.state == "ready" { return machine }
+      if machine.resolvedState == .ready { return machine }
       try await Task.sleep(for: .seconds(1))
     }
     throw SandboxSetupError(message: "The \(tracker.steps.target.machineNoun) took too long to start")
@@ -110,9 +110,9 @@ extension SessionController {
   }
 
   private static func sandboxFailure(_ machine: ServerSandbox) -> String? {
-    switch machine.state {
-    case "failed": machine.error ?? "The sandbox could not be set up"
-    case "destroying": "The sandbox is being destroyed"
+    switch machine.resolvedState {
+    case .failed: machine.error ?? "The sandbox could not be set up"
+    case .destroying: "The sandbox is being destroyed"
     default: nil
     }
   }

@@ -14,7 +14,7 @@ public struct RestoringWorkspace: Equatable, Sendable {
 
   static func byWorkspace(_ sandboxes: [ServerSandbox]) -> [UUID: RestoringWorkspace] {
     var restoring: [UUID: RestoringWorkspace] = [:]
-    for sandbox in sandboxes where sandbox.restoresWorkspace == true && sandbox.state != "archived" {
+    for sandbox in sandboxes where sandbox.restoresWorkspace == true && sandbox.resolvedState != .archived {
       guard let workspaceId = sandbox.workspaceId.flatMap(UUID.init(uuidString:)) else { continue }
       restoring[workspaceId] = RestoringWorkspace(
         sandboxId: sandbox.id, vendorId: sandbox.vendor,

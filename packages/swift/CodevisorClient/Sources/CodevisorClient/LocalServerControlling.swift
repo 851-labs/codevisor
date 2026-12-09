@@ -41,6 +41,8 @@ public struct LocalDataUpgradeProgress: Codable, Equatable, Sendable {
     self.updatedAt = updatedAt
   }
 
+  public var resolvedState: LocalDataUpgradeState { .init(rawValue: state) }
+
   public var fractionCompleted: Double? {
     guard total > 0 else { return nil }
     return min(1, max(0, Double(completed) / Double(total)))

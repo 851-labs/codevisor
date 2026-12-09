@@ -123,7 +123,7 @@ final class CloudLocalMachineRegistration {
   }
 
   private nonisolated static func isRevokedAppRegistration(_ registration: ServerCloudRegistration) -> Bool {
-    registration.connected && registration.state == "revoked" && registration.managedBy == "app"
+    registration.connected && registration.isRevoked && registration.managedBy == "app"
   }
 
   private nonisolated static func appManagedDeviceId(_ registration: ServerCloudRegistration) -> String? {

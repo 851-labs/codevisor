@@ -74,6 +74,6 @@ public final class WorkspaceInspectorHarnessModel {
   }
 
   private nonisolated static func shown(_ limits: ServerHarnessUsageLimits) -> ServerHarnessUsageLimits? {
-    limits.state == "available" && !limits.windows.isEmpty ? limits : nil
+    limits.isAvailable && !limits.windows.isEmpty ? limits : nil
   }
 }

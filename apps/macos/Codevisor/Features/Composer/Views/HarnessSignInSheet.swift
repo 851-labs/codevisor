@@ -56,7 +56,7 @@ struct HarnessSignInSheet: View {
         harness: harness,
         onChange: { updated in
           self.harness = updated
-          if updated.auth?.state == "authenticated" {
+          if updated.auth?.resolvedState == .authenticated {
             finish()
           }
         },
