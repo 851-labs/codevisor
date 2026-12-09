@@ -3,7 +3,6 @@ import { bootstrapMachine, type SandboxProvider } from "@codevisor/sandboxes/cor
 
 import { pushEnvironment } from "./environment-push.js"
 import { messageOf } from "./errors.js"
-import { CLOUD_INVITER } from "./invites.js"
 import {
   connectFor,
   isoNow,
@@ -100,8 +99,7 @@ const installAndJoin = async (
 ): Promise<{ readonly deviceId: string; readonly machineId: string }> => {
   const sandbox = record.current()
   const steps = stepper(deps, record)
-  const before = new Set((await deps.account.presences()).map((presence) => presence.deviceId))
-  const inviteCode = await deps.account.invite(provider.definition.id)
+  const inviteCode = await deps.account.invite(provider.definition.id, sandbox.id)
   if (!preinstalled) await steps.begin("install")
   const providerMachineId = sandbox.providerMachineId
   if (providerMachineId === undefined) throw new Error("The provider didn't return a sandbox")
@@ -116,7 +114,7 @@ const installAndJoin = async (
   if (!preinstalled) await steps.end("install")
   await steps.begin("signIn")
   await say(`Waiting for ${sandbox.name} to join your account`)
-  const joined = await waitForJoined(deps, sandbox.name, before)
+  const joined = await waitForJoined(deps, sandbox.id)
   await say(`${sandbox.name} joined your account`)
   await steps.end("signIn")
   return joined
@@ -124,15 +122,12 @@ const installAndJoin = async (
 
 const waitForJoined = async (
   deps: ManagerDeps,
-  name: string,
-  before: ReadonlySet<string>
+  sandboxId: string
 ): Promise<{ readonly deviceId: string; readonly machineId: string }> => {
   const { clock } = deps.services.runtime
   const deadline = clock.now() + JOIN_TIMEOUT_MS
   while (clock.now() < deadline) {
-    const joined = (await deps.account.presences()).find((presence) =>
-      isNewlyJoined(presence, name, before)
-    )
+    const joined = await joinedPresence(deps, sandboxId)
     if (joined !== undefined) {
       return { deviceId: joined.deviceId, machineId: joined.serverId ?? `cloud:${joined.deviceId}` }
     }
@@ -141,15 +136,16 @@ const waitForJoined = async (
   throw new Error("Codevisor was installed, but the sandbox never came online on your account")
 }
 
-const isNewlyJoined = (
-  presence: CloudMachinePresence,
-  name: string,
-  before: ReadonlySet<string>
-): boolean =>
-  presence.online &&
-  presence.name === name &&
-  presence.addedBy?.deviceId === CLOUD_INVITER.deviceId &&
-  !before.has(presence.deviceId)
+const joinedPresence = async (
+  deps: ManagerDeps,
+  sandboxId: string
+): Promise<CloudMachinePresence | undefined> => {
+  const deviceId = (await deps.account.redeemedDevices([sandboxId])).get(sandboxId)
+  if (deviceId === undefined) return undefined
+  return (await deps.account.presences()).find(
+    (presence) => presence.deviceId === deviceId && presence.online
+  )
+}
 
 const outputTail = (output: string): ReadonlyArray<string> =>
   output

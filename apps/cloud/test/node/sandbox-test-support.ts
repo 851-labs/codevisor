@@ -32,9 +32,11 @@ export interface FakeSandboxWorld {
   readonly provider: FakeSandboxProvider
   readonly calls: Array<SandboxServerCall>
   readonly presences: Array<CloudMachinePresence>
+  readonly redeemed: Map<string, string>
   readonly removed: Array<string>
   readonly settled: () => Promise<void>
   archiveStores: boolean
+  saved: { readonly chats: number; readonly work: boolean }
 }
 
 const ok = (stdout = ""): ExecResult => ({ exitCode: 0, stdout, stderr: "" })
@@ -63,11 +65,17 @@ export const fakeSandboxWorld = async (): Promise<FakeSandboxWorld> => {
     }
   ]
   const removed: Array<string> = []
+  const redeemed = new Map<string, string>()
+  let invitedSandboxId: string | undefined
   let now = Date.parse("2026-12-07T12:00:00.000Z")
-  const world: { archiveStores: boolean } = { archiveStores: true }
+  const world: Pick<FakeSandboxWorld, "archiveStores" | "saved"> = {
+    archiveStores: true,
+    saved: { chats: 2, work: true }
+  }
 
   const serve = async (request: ExecRequest): Promise<ExecResult> => {
     if (request.script.includes("auth login --invite")) {
+      if (invitedSandboxId !== undefined) redeemed.set(invitedSandboxId, "sandbox-device")
       presences.push({
         deviceId: "sandbox-device",
         name: request.script.match(/--name '([^']+)'/)?.[1] ?? "?",
@@ -96,7 +104,7 @@ export const fakeSandboxWorld = async (): Promise<FakeSandboxWorld> => {
         return { exitCode: 22, stdout: JSON.stringify({ error: "disk full" }), stderr: "" }
       const sandboxId = String(field(body, "sandboxId"))
       await store.putArchive(userId, sandboxId, "sealed-for-your-machines")
-      return ok(JSON.stringify({ chats: 2, work: true }))
+      return ok(JSON.stringify(world.saved))
     }
     if (path !== "/v1/gateway/invoke") return ok("{}")
     const toolPath = field(body, "path")
@@ -148,7 +156,14 @@ export const fakeSandboxWorld = async (): Promise<FakeSandboxWorld> => {
     environment: machineEnvironment(store, userId),
     account: {
       presences: () => Promise.resolve([...presences]),
-      invite: () => Promise.resolve("cvi1.aW52aXRl.invite-token-that-is-long-enough"),
+      invite: (_provider, sandboxId) => {
+        invitedSandboxId = sandboxId
+        return Promise.resolve("cvi1.aW52aXRl.invite-token-that-is-long-enough")
+      },
+      redeemedDevices: (sandboxIds) =>
+        Promise.resolve(
+          new Map([...redeemed].filter(([sandboxId]) => sandboxIds.includes(sandboxId)))
+        ),
       remove: (deviceId) => {
         removed.push(deviceId)
         return Promise.resolve()
@@ -164,6 +179,7 @@ export const fakeSandboxWorld = async (): Promise<FakeSandboxWorld> => {
     provider,
     calls,
     presences,
+    redeemed,
     removed,
     settled: async () => {
       while (pending.length > 0) await Promise.allSettled(pending.splice(0))

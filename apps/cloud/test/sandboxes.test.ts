@@ -1,5 +1,7 @@
+import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import {
+  machineInvite,
   sandboxArchive,
   sandboxConsent,
   sandboxRecord,
@@ -10,6 +12,7 @@ import { eq } from "drizzle-orm"
 import { beforeEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
+import { sha256Hex } from "../src/tokens.js"
 import { authed, BASE, connectMachine, devLogin } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
 import { readJson, SessionUserBody } from "./json-test-support.js"
@@ -170,6 +173,48 @@ describe("sandbox settings in Codevisor Cloud", () => {
     expect(await listed.json()).toEqual([
       { ...record("on-daytona", "daytona"), createdOn: "codevisor-cloud" }
     ])
+  })
+
+  it("tells apps which machine a sandbox is as soon as it redeems its invite, before it comes online", async () => {
+    const session = await devLogin()
+    const machine = await connectMachine(session, "mac-studio")
+    await agree(session)
+    const sandboxes = [record("joining", "daytona"), record("other", "daytona")]
+    const handoff = json({ accounts: [], profiles: [], sandboxes }, { "x-api-key": machine.apiKey })
+    await call("/api/sandboxes/import", { method: "POST", ...handoff })
+    const token = "sandbox-invite-token-that-is-long-enough"
+    await testDb()
+      .insert(machineInvite)
+      .values({
+        tokenHash: await sha256Hex(token),
+        userId: await userIdOf(session),
+        createdByDeviceId: "codevisor-cloud",
+        createdByName: "Codevisor Cloud",
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        ephemeralProvider: "daytona",
+        sandboxId: "joining"
+      })
+    const deviceId = crypto.randomUUID()
+
+    const redeemed = await call("/api/machine/invites/redeem", {
+      method: "POST",
+      ...json(
+        { token, name: "joining", deviceId, publicKey: generateDeviceKeyPair().publicKey },
+        {}
+      )
+    })
+    const listed = z
+      .array(z.object({ id: z.string(), deviceId: z.string().optional() }))
+      .parse(await (await call("/api/sandboxes", { headers: authed(session) })).json())
+    const one = await (await call("/api/sandboxes/joining", { headers: authed(session) })).json()
+
+    expect(redeemed.status).toBe(200)
+    expect(listed.map((sandbox) => [sandbox.id, sandbox.deviceId])).toEqual([
+      ["joining", deviceId],
+      ["other", undefined]
+    ])
+    expect(one).toMatchObject({ id: "joining", deviceId })
   })
 
   it("hands a destroyed sandbox's sealed package to one of the machines it was sealed for", async () => {

@@ -3,7 +3,7 @@ import { removeMachine } from "../machine-removal.js"
 import { accountRealtime } from "../realtime.js"
 import { catalog } from "./catalog.js"
 import { machineEnvironment } from "./environment.js"
-import { mintSandboxInvite } from "./invites.js"
+import { mintSandboxInvite, redeemedSandboxDevices } from "./invites.js"
 import type { CloudBootstrap, ManagerDeps } from "./manager-deps.js"
 import { sandboxManager, type SandboxManager } from "./manager.js"
 import { isStanding, sandboxRecords } from "./records.js"
@@ -43,7 +43,9 @@ export const managerContext = (
     environment: machineEnvironment(services.store, userId),
     account: {
       presences: () => realtime.listMachines(),
-      invite: (provider) => mintSandboxInvite(env, userId, provider, services.runtime.clock.now()),
+      invite: (provider, sandboxId) =>
+        mintSandboxInvite(env, userId, provider, sandboxId, services.runtime.clock.now()),
+      redeemedDevices: (sandboxIds) => redeemedSandboxDevices(env, userId, sandboxIds),
       remove: async (deviceId) => {
         await removeMachine(env, userId, deviceId)
       }

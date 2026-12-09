@@ -14,7 +14,10 @@ import type { SandboxServices } from "./services.js"
 
 export interface SandboxAccountLink {
   readonly presences: () => Promise<ReadonlyArray<CloudMachinePresence>>
-  readonly invite: (provider: string) => Promise<string>
+  readonly invite: (provider: string, sandboxId: string) => Promise<string>
+  readonly redeemedDevices: (
+    sandboxIds: ReadonlyArray<string>
+  ) => Promise<ReadonlyMap<string, string>>
   readonly remove: (deviceId: string) => Promise<void>
 }
 

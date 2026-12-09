@@ -1,5 +1,5 @@
 {
-  "id": "2af8894e-fc36-4640-9302-16a4d842debf",
+  "id": "ab1cee88-272f-4bf7-ab2b-48a6aea5a8dd",
   "prevId": "ed00ce23-7bf2-422f-8c48-81580de89e73",
   "version": "7",
   "dialect": "postgresql",
@@ -681,6 +681,12 @@
         },
         "ephemeral_provider": {
           "name": "ephemeral_provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sandbox_id": {
+          "name": "sandbox_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
