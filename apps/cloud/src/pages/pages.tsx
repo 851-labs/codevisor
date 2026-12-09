@@ -1,3 +1,4 @@
+import { codevisorIconPath } from "@codevisor/cloud-realtime"
 import type { Context } from "hono"
 import { html, raw } from "hono/html"
 
@@ -18,6 +19,8 @@ export const page = (c: Ctx, title: string, body: unknown, script?: string) =>
             <meta name="robots" content="noindex" />
             <meta name="referrer" content="no-referrer" />
             <title>{`${title} · ${c.env.INSTANCE_NAME}`}</title>
+            <link rel="icon" type="image/png" sizes="64x64" href={codevisorIconPath(64)} />
+            <link rel="apple-touch-icon" href={codevisorIconPath(256)} />
             <style dangerouslySetInnerHTML={{ __html: styles }} />
           </head>
           <body class="min-h-screen bg-zinc-950 font-sans text-zinc-100 antialiased">

@@ -6,6 +6,7 @@ import { Hono } from "hono"
 
 import { hasAppleAuth } from "./apple-auth.js"
 import { createAuth } from "./auth.js"
+import { brandRoutes } from "./brand-routes.js"
 import { credentialRoutes } from "./credential-routes.js"
 import { EDGE_TRUSTED_HEADER, EDGE_VIA_HEADER } from "./edge-trust.js"
 import { hasEmailAuth } from "./email-auth.js"
@@ -17,6 +18,7 @@ import { machineInviteRoutes } from "./machine-invites.js"
 import { metadataDeviceId, verifyMachineKey } from "./machine-keys.js"
 import { oauthClientRoutes } from "./oauth-clients.js"
 import { oauthRelayRoutes } from "./oauth-relay.js"
+import { oauthServerRoutes } from "./oauth-server-routes.js"
 import { connectAccount, nativeHandoff, nativeScheme } from "./pages/account.js"
 import { loginURL, validAuthRedirect } from "./pages/auth-navigation.js"
 import { loginPage } from "./pages/login.js"
@@ -39,6 +41,7 @@ const sessionUserId = async (env: CloudEnv, headers: Headers): Promise<string | 
 
 export const cloudApp = new Hono<HonoEnv>()
 const app = cloudApp
+app.route("/", brandRoutes)
 app.route("/", pluginModeration)
 app.route("/", pluginCatalog)
 app.route("/", credentialRoutes)
@@ -48,6 +51,7 @@ app.route("/", inboxRoutes)
 app.route("/", pluginOAuthCallback)
 app.route("/", oauthClientRoutes)
 app.route("/", oauthRelayRoutes)
+app.route("/", oauthServerRoutes)
 app.route("/", roleRoutes)
 
 app.get("/.well-known/codevisor", (c) => {

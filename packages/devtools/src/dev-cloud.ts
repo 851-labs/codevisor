@@ -141,6 +141,8 @@ function spawnRealtime(options: CloudDevOptions): ChildProcess {
       String(cloud.cloudPort),
       "--persist-to",
       cloud.cloudPersistPath,
+      "--local-upstream",
+      new URL(cloud.cloudUrl).host,
       "--var",
       "DEV_AUTH:1",
       "--var",

@@ -24,6 +24,7 @@ import { HubTunnelEndpoints, type EndpointRegistration } from "./hub-endpoints.j
 import { HubInbox, type IngestOutcome, type SubscribeOutcome } from "./hub-inbox.js"
 import { HubInboxRegistry, type InboxTarget, type ProvisionOutcome } from "./hub-inboxes.js"
 import { HubMetrics } from "./hub-metrics.js"
+import { migrateHubStorage } from "./hub-migrations.js"
 import { abandonSession, type HubNoticesPort } from "./hub-notices.js"
 import {
   listHubMachines,
@@ -35,7 +36,7 @@ import {
 } from "./hub-registry.js"
 import { HubRevocations } from "./hub-revocations.js"
 import { HubRoles, isRoleFrame } from "./hub-roles.js"
-import { HUB_MIGRATIONS, machinePresence, machineRow, type SocketAttachment } from "./hub-schema.js"
+import { machinePresence, machineRow, type SocketAttachment } from "./hub-schema.js"
 import { HubSockets } from "./hub-sockets.js"
 import { supersedeStale } from "./hub-supersede.js"
 import { hubTunnel } from "./hub-tunnel-events.js"
@@ -97,13 +98,7 @@ export class UserHub extends DurableObject<RealtimeBindings> {
     void ctx
       .blockConcurrencyWhile(async () => {
         this.#accountDeleted = (await ctx.storage.get<boolean>("account_deleted")) === true
-        const version = (await ctx.storage.get<number>("schema_version")) ?? 0
-        for (let step = version; step < HUB_MIGRATIONS.length; step += 1) {
-          ctx.storage.sql.exec(HUB_MIGRATIONS[step]!)
-        }
-        if (version !== HUB_MIGRATIONS.length) {
-          await ctx.storage.put("schema_version", HUB_MIGRATIONS.length)
-        }
+        migrateHubStorage(ctx.storage)
       })
       .catch((cause: unknown) => console.error("hub storage setup failed", cause))
     ctx.setWebSocketAutoResponse(
