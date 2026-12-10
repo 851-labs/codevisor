@@ -8,7 +8,7 @@ import type {
 import { messageOf, SandboxFailure } from "./errors.js"
 import { connectProfile, isoNow, type ManagerDeps } from "./manager-deps.js"
 import { provision } from "./pipeline.js"
-import { startSandbox, stopSandbox } from "./power.js"
+import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding } from "./records.js"
 import { destroySandbox, recipientsFor, resumeDestroy } from "./teardown.js"
 import { tendSandbox } from "./tend.js"
@@ -187,7 +187,11 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       return claimed
     },
     tend: async () => {
-      for (const sandbox of await deps.records.list()) {
+      for (const listed of await deps.records.list()) {
+        let sandbox = listed
+        if (listed.createdOn === CLOUD_CREATOR && !busy.has(key(listed.id))) {
+          sandbox = await discardLeftoverSnapshots(deps, listed)
+        }
         if (
           !isStanding(sandbox) ||
           sandbox.createdOn !== CLOUD_CREATOR ||

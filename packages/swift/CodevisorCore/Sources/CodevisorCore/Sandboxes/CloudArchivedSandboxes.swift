@@ -13,6 +13,8 @@ public final class CloudArchivedSandboxes {
   public private(set) var errorMessage: String?
 
   @ObservationIgnored private var provider: () -> (any CloudMachineProviding)? = { nil }
+  @ObservationIgnored private var isRefreshing = false
+  @ObservationIgnored private var sharedWith: [String: Set<String>] = [:]
   public init() {}
 
   public func connect(to provider: @escaping () -> (any CloudMachineProviding)?) {
@@ -24,17 +26,38 @@ public final class CloudArchivedSandboxes {
   }
 
   public func refresh() async {
-    guard let cloud = provider(), let client = cloud.sandboxClient else { return }
+    guard !isRefreshing, let cloud = provider(), let client = cloud.sandboxClient else { return }
+    isRefreshing = true
+    defer { isRefreshing = false }
     if let identity = cloud.appDeviceIdentity {
       try? await client.registerSandboxDevice(
         CloudSandboxDevice(deviceId: identity.deviceId, publicKey: identity.publicKey, name: ThisDevice.name))
     }
     guard let all = try? await client.sandboxes() else { return }
     archived = all.filter { $0.resolvedState == .archived && $0.keptInCloud == true }
-    for sandbox in archived where namesBySandbox[sandbox.id] == nil {
-      if let name = await openPackage(of: sandbox)?.workspaceName { namesBySandbox[sandbox.id] = name }
+    guard let identity = cloud.appDeviceIdentity, !archived.isEmpty else { return }
+    let devices = await accountDevices(cloud: cloud, client: client)
+    for sandbox in archived {
+      await catchUp(on: sandbox, devices: devices, identity: identity, client: client)
     }
-    await shareWithOtherDevices(cloud: cloud, client: client)
+  }
+
+  private func catchUp(
+    on sandbox: ServerSandbox, devices: [SealedPackage.Device], identity: CloudAppDeviceIdentity,
+    client: CloudSandboxClient
+  ) async {
+    let readingName = namesBySandbox[sandbox.id] == nil
+    let deviceIds = Set(devices.map(\.deviceId))
+    let sharing = sharedWith[sandbox.id] != deviceIds
+    guard readingName || sharing, let raw = try? await client.sandboxArchive(id: sandbox.id),
+      let opened = await SandboxPackageOpener.open(
+        raw, as: identity, readingName: readingName, sharingWith: sharing ? devices : [])
+    else { return }
+    if let name = opened.workspaceName { namesBySandbox[sandbox.id] = name }
+    if !opened.sharedWith.isEmpty, let body = try? JSONEncoder().encode(["recipients": opened.sharedWith]) {
+      guard (try? await client.addSandboxArchiveRecipients(id: sandbox.id, recipients: body)) != nil else { return }
+    }
+    sharedWith[sandbox.id] = deviceIds
   }
 
   public func name(of sandbox: ServerSandbox) -> String {
@@ -43,10 +66,16 @@ public final class CloudArchivedSandboxes {
 
   public func chats(of sandbox: ServerSandbox) async -> [SavedSandboxChat] {
     if let opened = chatsBySandbox[sandbox.id] { return opened }
-    guard let payload = await openPackage(of: sandbox) else { return [] }
-    let chats = SavedSandboxChat.parse(payload)
-    chatsBySandbox[sandbox.id] = chats
-    return chats
+    guard let cloud = provider(), let client = cloud.sandboxClient, let identity = cloud.appDeviceIdentity
+    else { return [] }
+    do {
+      let chats = try await SandboxPackageOpener.chats(try await client.sandboxArchive(id: sandbox.id), as: identity)
+      chatsBySandbox[sandbox.id] = chats
+      return chats
+    } catch {
+      errorMessage = error.localizedDescription
+      return []
+    }
   }
 
   public func restore(_ sandbox: ServerSandbox) async -> ServerSandbox? {
@@ -68,35 +97,6 @@ public final class CloudArchivedSandboxes {
     } catch {
       errorMessage = error.localizedDescription
       return nil
-    }
-  }
-
-  private func openPackage(of sandbox: ServerSandbox) async -> SandboxPackagePayload? {
-    guard let cloud = provider(), let client = cloud.sandboxClient,
-      let identity = cloud.appDeviceIdentity
-    else { return nil }
-    do {
-      let sealed = try SealedPackage.parse(try await client.sandboxArchive(id: sandbox.id))
-      let opened = try sealed.open(secretKey: identity.secretKey, deviceId: identity.deviceId)
-      return try JSONDecoder().decode(SandboxPackagePayload.self, from: opened)
-    } catch {
-      errorMessage = error.localizedDescription
-      return nil
-    }
-  }
-
-  private func shareWithOtherDevices(cloud: any CloudMachineProviding, client: CloudSandboxClient) async {
-    guard let identity = cloud.appDeviceIdentity, !archived.isEmpty else { return }
-    let devices = await accountDevices(cloud: cloud, client: client)
-    for sandbox in archived {
-      guard let raw = try? await client.sandboxArchive(id: sandbox.id),
-        let sealed = try? SealedPackage.parse(raw), sealed.isSealed(for: identity.deviceId),
-        let added = try? sealed.reshare(
-          secretKey: identity.secretKey, deviceId: identity.deviceId, with: devices),
-        !added.isEmpty,
-        let body = try? JSONEncoder().encode(["recipients": added])
-      else { continue }
-      try? await client.addSandboxArchiveRecipients(id: sandbox.id, recipients: body)
     }
   }
 

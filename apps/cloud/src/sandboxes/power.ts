@@ -49,13 +49,21 @@ export const startSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise
     })
     if (started.exitCode !== 0) throw new Error(`Codevisor didn't start: ${started.stderr.trim()}`)
     await waitUntilOnline(deps, sandbox)
-    const { power: _power, pausedSnapshot: _snapshot, expiresAt: _expired, ...rest } = sandbox
+    const {
+      power: _power,
+      pausedSnapshot: _snapshot,
+      leftoverSnapshots: _leftover,
+      expiresAt: _expired,
+      ...rest
+    } = sandbox
     await deps.log(sandbox.id, [`Woke ${sandbox.name}`])
+    const kept = await discardSnapshots(deps, sandbox, snapshotsOf(sandbox))
     return await record.replace({
       ...rest,
       providerMachineId: awake.providerMachineId,
       lastActiveAt: isoNow(deps),
-      ...(awake.expiresAt === undefined ? {} : { expiresAt: awake.expiresAt })
+      ...(awake.expiresAt === undefined ? {} : { expiresAt: awake.expiresAt }),
+      ...(kept.length === 0 ? {} : { leftoverSnapshots: kept })
     })
   } catch (cause) {
     await deps.log(sandbox.id, [`Waking ${sandbox.name} failed: ${messageOf(cause)}`])
@@ -81,4 +89,44 @@ const runningId = (sandbox: Sandbox): string => {
     throw new SandboxFailure(409, `${sandbox.name} isn't set up yet`)
   }
   return sandbox.providerMachineId
+}
+
+export const snapshotsOf = (sandbox: Sandbox): ReadonlyArray<string> => [
+  ...(sandbox.pausedSnapshot === undefined ? [] : [sandbox.pausedSnapshot]),
+  ...(sandbox.leftoverSnapshots ?? [])
+]
+
+export const discardSnapshots = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox,
+  snapshots: ReadonlyArray<string>
+): Promise<ReadonlyArray<string>> => {
+  if (snapshots.length === 0) return []
+  const discard = await connectFor(deps, sandbox).then(
+    ({ provider }) => provider.pausing?.discard,
+    () => undefined
+  )
+  if (discard === undefined) return snapshots
+  const kept: string[] = []
+  for (const snapshot of snapshots) {
+    await discard(snapshot).catch(() => kept.push(snapshot))
+  }
+  if (kept.length < snapshots.length) {
+    await deps.log(sandbox.id, [`Deleted ${snapshots.length - kept.length} paused snapshot(s)`])
+  }
+  return kept
+}
+
+export const discardLeftoverSnapshots = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox
+): Promise<Sandbox> => {
+  const leftover = sandbox.leftoverSnapshots ?? []
+  if (leftover.length === 0) return sandbox
+  const kept = await discardSnapshots(deps, sandbox, leftover)
+  if (kept.length === leftover.length) return sandbox
+  const { leftoverSnapshots: _leftover, ...rest } = sandbox
+  const cleaned = kept.length === 0 ? rest : { ...rest, leftoverSnapshots: kept }
+  await deps.records.put(cleaned)
+  return cleaned
 }

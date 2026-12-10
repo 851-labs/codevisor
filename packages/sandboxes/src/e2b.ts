@@ -1,4 +1,4 @@
-import { secretField, stringValue, textField } from "./fields.js"
+import { numberField, numberValue, secretField, stringValue, textField } from "./fields.js"
 import { pauseAfterField, type SandboxPausing } from "./pausing.js"
 import type {
   ExecResult,
@@ -26,8 +26,20 @@ export const E2B_DEFINITION: SandboxProviderDefinition = {
       default: "base",
       help: "An E2B template name or ID. Each template is its own profile."
     }),
+    numberField("cpu", "CPUs", { default: 2, min: 1, max: 8 }),
+    numberField("memoryGiB", "Memory (GiB)", {
+      default: 4,
+      min: 1,
+      max: 8,
+      help: "E2B sizes sandboxes by template, so Codevisor makes a copy of the template at this size once."
+    }),
     pauseAfterField({ never: true })
   ]
+}
+
+export interface E2bSize {
+  readonly cpuCount: number
+  readonly memoryMB: number
 }
 
 export interface E2bSandboxInfo {
@@ -53,8 +65,10 @@ export interface E2bClient {
   readonly setTimeout: (sandboxId: string, timeoutMs: number) => Promise<void>
   readonly kill: (sandboxId: string) => Promise<void>
   readonly list: (metadata: Record<string, string>) => Promise<ReadonlyArray<E2bSandboxInfo>>
+  readonly sizedTemplate: (template: string, size: E2bSize) => Promise<string>
 }
 
+const mebibytesPerGiB = 1024
 const defaultExecTimeoutMs = 10 * 60 * 1000
 const vendorWindowMs = 60 * 60 * 1000
 
@@ -75,7 +89,11 @@ export const makeE2bProvider = (
   provisionStages: ["create"],
   streamsOutput: false,
   create: async (spec, options) => {
-    const sandbox = await client.create(stringValue(options, "template"), {
+    const template = await client.sizedTemplate(stringValue(options, "template"), {
+      cpuCount: numberValue(options, "cpu", 2),
+      memoryMB: numberValue(options, "memoryGiB", 4) * mebibytesPerGiB
+    })
+    const sandbox = await client.create(template, {
       timeoutMs: vendorWindowMs,
       metadata: tagsToRecord(spec.tags)
     })
@@ -118,3 +136,11 @@ const e2bPausing = (client: E2bClient, now: () => number): SandboxPausing => ({
 
 const expiry = (sandbox: E2bSandboxInfo): { readonly expiresAt?: string } =>
   sandbox.endAt === undefined ? {} : { expiresAt: sandbox.endAt.toISOString() }
+
+export const sizedTemplateName = (template: string, size: E2bSize): string => {
+  const base = template
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+  return `codevisor-${base}-${size.cpuCount}c-${Math.round(size.memoryMB / 1024)}g`
+}

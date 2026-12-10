@@ -59,6 +59,8 @@ export interface FakeSandboxProvider extends SandboxProvider {
   readonly machines: Map<string, FakeMachine>
   readonly execs: Array<{ readonly providerMachineId: string; readonly request: ExecRequest }>
   readonly keptAlive: Array<{ readonly providerMachineId: string; readonly untilMs: number }>
+  readonly snapshots: Set<string>
+  readonly discarding: { refuses: boolean }
 }
 
 const succeeded: ExecResult = { exitCode: 0, stdout: "", stderr: "" }
@@ -67,6 +69,8 @@ export const makeFakeSandboxProvider = (options: FakeProviderOptions = {}): Fake
   const machines = new Map<string, FakeMachine>()
   const execs: FakeSandboxProvider["execs"] = []
   const keptAlive: FakeSandboxProvider["keptAlive"] = []
+  const snapshots = new Set<string>()
+  const discarding = { refuses: false }
   const onExec = options.onExec ?? (() => succeeded)
   const resume = (providerMachineId: string): Promise<void> => {
     const machine = machines.get(providerMachineId)
@@ -80,13 +84,15 @@ export const makeFakeSandboxProvider = (options: FakeProviderOptions = {}): Fake
     ...(options.prepares === true ? preparesImage(provisionStages) : {}),
     ...(options.pauses === undefined
       ? {}
-      : { pausing: fakePausing(options.pauses, machines, keptAlive) }),
+      : { pausing: fakePausing(options.pauses, { machines, keptAlive, snapshots, discarding }) }),
     definition: fakeDefinition(options.id, options.platform, options.pauses !== undefined),
     provisionStages,
     streamsOutput: options.streams === true,
     machines,
     execs,
     keptAlive,
+    snapshots,
+    discarding,
     create: (spec, machineOptions, progress) => {
       const providerMachineId = `fake-${machines.size + 1}`
       machines.set(providerMachineId, { spec, options: machineOptions, state: "running" })
@@ -123,8 +129,7 @@ export const makeFakeSandboxProvider = (options: FakeProviderOptions = {}): Fake
 
 const fakePausing = (
   pauses: FakePauses,
-  machines: Map<string, FakeMachine>,
-  keptAlive: FakeSandboxProvider["keptAlive"]
+  { machines, keptAlive, snapshots, discarding }: FakePausingState
 ): SandboxPausing => ({
   pause: (providerMachineId) => {
     const machine = machines.get(providerMachineId)
@@ -134,6 +139,7 @@ const fakePausing = (
       return Promise.resolve({ providerMachineId })
     }
     machines.delete(providerMachineId)
+    snapshots.add(`snapshot-of-${providerMachineId}`)
     return Promise.resolve({ providerMachineId, snapshot: `snapshot-of-${providerMachineId}` })
   },
   wake: (paused, spec, options) => {
@@ -146,8 +152,25 @@ const fakePausing = (
     machines.set(providerMachineId, { spec, options, state: "running" })
     return Promise.resolve({ providerMachineId })
   },
-  ...(pauses === "in-place" ? { keepAlive: recordKeepAlive(keptAlive) } : {})
+  ...(pauses === "in-place"
+    ? { keepAlive: recordKeepAlive(keptAlive) }
+    : { discard: discardSnapshot(snapshots, discarding) })
 })
+
+interface FakePausingState {
+  readonly machines: Map<string, FakeMachine>
+  readonly keptAlive: FakeSandboxProvider["keptAlive"]
+  readonly snapshots: Set<string>
+  readonly discarding: { refuses: boolean }
+}
+
+const discardSnapshot =
+  (snapshots: Set<string>, discarding: { refuses: boolean }) =>
+  (snapshot: string): Promise<void> => {
+    if (discarding.refuses) return Promise.reject(new Error(`Couldn't delete ${snapshot}`))
+    snapshots.delete(snapshot)
+    return Promise.resolve()
+  }
 
 const recordKeepAlive =
   (keptAlive: FakeSandboxProvider["keptAlive"]) =>

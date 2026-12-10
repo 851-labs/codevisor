@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto"
 
-import { CommandExitError, NotFoundError, Sandbox, type SandboxInfo } from "e2b"
+import { CommandExitError, NotFoundError, Sandbox, Template, type SandboxInfo } from "e2b"
 
 import { shellQuote } from "./bootstrap.js"
-import type { E2bClient, E2bSandboxInfo } from "./e2b.js"
+import { sizedTemplateName, type E2bClient, type E2bSandboxInfo } from "./e2b.js"
 import type { ExecResult } from "./provider.js"
 
 export const e2bSdkClient = (apiKey: string): E2bClient => ({
+  sizedTemplate: async (template, size) => {
+    const name = sizedTemplateName(template, size)
+    if (await Template.exists(name, { apiKey })) return name
+    await Template.build(Template().fromTemplate(template), name, { apiKey, ...size })
+    return name
+  },
   create: async (template, options) => {
     const sandbox = await Sandbox.create(template, {
       apiKey,

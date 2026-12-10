@@ -111,6 +111,43 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
     expect(world.provider.machines.get(woken.providerMachineId ?? "")?.state).toBe("running")
   })
 
+  it("deletes a pause snapshot once the sandbox has woken from it", async () => {
+    const world = await fakeSandboxWorld("snapshot")
+    const sandbox = await readySandbox(world)
+
+    await world.manager.stop(sandbox.id)
+    await world.settled()
+    expect(world.provider.snapshots.size).toBe(1)
+
+    await world.manager.start(sandbox.id)
+    await world.settled()
+
+    const woken = await world.deps.records.existing(sandbox.id)
+    expect(woken.pausedSnapshot).toBeUndefined()
+    expect(woken.leftoverSnapshots).toBeUndefined()
+    expect(world.provider.snapshots.size).toBe(0)
+  })
+
+  it("keeps a snapshot it couldn't delete on the record, and deletes it on a later check, even once archived", async () => {
+    const world = await fakeSandboxWorld("snapshot")
+    const sandbox = await readySandbox(world)
+    await world.manager.stop(sandbox.id)
+    await world.settled()
+    world.provider.discarding.refuses = true
+
+    await world.manager.destroy(sandbox.id)
+    await world.settled()
+    const archived = await world.deps.records.existing(sandbox.id)
+    expect(archived.state).toBe("archived")
+    expect(archived.leftoverSnapshots).toEqual([...world.provider.snapshots])
+
+    world.provider.discarding.refuses = false
+    await world.manager.tend()
+
+    expect(world.provider.snapshots.size).toBe(0)
+    expect((await world.deps.records.existing(sandbox.id)).leftoverSnapshots).toBeUndefined()
+  })
+
   it("pauses a sandbox on its own once it has been idle for its profile's pause-after", async () => {
     const world = await fakeSandboxWorld()
     const sandbox = await readySandbox(world)

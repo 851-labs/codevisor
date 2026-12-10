@@ -43,7 +43,9 @@ const ok = (stdout = ""): ExecResult => ({ exitCode: 0, stdout, stderr: "" })
 const tool = (value: unknown) =>
   ok(JSON.stringify({ result: { content: [{ type: "text", text: JSON.stringify(value) }] } }))
 
-export const fakeSandboxWorld = async (): Promise<FakeSandboxWorld> => {
+export const fakeSandboxWorld = async (
+  pauses: "in-place" | "snapshot" = "in-place"
+): Promise<FakeSandboxWorld> => {
   const { connection } = await freshDatabase()
   const userId = crypto.randomUUID()
   await connection.db
@@ -120,7 +122,7 @@ export const fakeSandboxWorld = async (): Promise<FakeSandboxWorld> => {
 
   const provider = makeFakeSandboxProvider({
     id: "daytona",
-    pauses: "in-place",
+    pauses,
     onExec: (_id, request) => serve(request)
   })
   const adapter: SandboxAdapter = { definition: provider.definition, connect: () => provider }

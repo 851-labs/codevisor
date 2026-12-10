@@ -22,6 +22,7 @@ export interface SandboxPausing {
     options: SandboxFieldValues
   ) => Promise<WokenMachine>
   readonly keepAlive?: (providerMachineId: string, untilMs: number) => Promise<string | undefined>
+  readonly discard?: (snapshot: string) => Promise<void>
 }
 
 const defaultPauseAfter = "30"

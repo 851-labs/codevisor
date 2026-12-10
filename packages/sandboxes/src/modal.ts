@@ -147,9 +147,9 @@ const modalPausing = (client: ModalClient, now: () => number): SandboxPausing =>
       ...createRequest(spec, options),
       snapshot: paused.snapshot
     })
-    await client.deleteImage(paused.snapshot).catch(() => undefined)
     return { providerMachineId: sandboxId, expiresAt: isoAfter(now(), maxLifetimeMs) }
-  }
+  },
+  discard: (snapshot) => client.deleteImage(snapshot)
 })
 
 const createRequest = (spec: CreateSpec, options: SandboxFieldValues): ModalCreateRequest => ({

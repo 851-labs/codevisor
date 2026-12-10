@@ -2,7 +2,7 @@ import type { Sandbox } from "@codevisor/api"
 
 import { messageOf, SandboxFailure } from "./errors.js"
 import { connectFor, isoNow, type ManagerDeps } from "./manager-deps.js"
-import { startSandbox, stopSandbox } from "./power.js"
+import { discardSnapshots, snapshotsOf, startSandbox, stopSandbox } from "./power.js"
 import { field, sandboxReach } from "./sandbox-reach.js"
 
 export const SANDBOX_ARCHIVE_PATH = "/v1/sandbox-archive"
@@ -109,12 +109,14 @@ const destroySaved = async (deps: ManagerDeps, saved: SavedSandbox): Promise<San
   await provider.destroy(providerMachineId)
   if (running.deviceId !== undefined) await deps.account.remove(running.deviceId)
   await deps.log(running.id, [`Destroyed ${running.name}`])
+  const kept = await discardSnapshots(deps, running, snapshotsOf(running))
   const {
     providerMachineId: _gone,
     deviceId: _device,
     machineId: _machine,
     power: _power,
     pausedSnapshot: _snapshot,
+    leftoverSnapshots: _leftover,
     expiresAt: _expires,
     error: _error,
     destroyingSince: _since,
@@ -125,7 +127,13 @@ const destroySaved = async (deps: ManagerDeps, saved: SavedSandbox): Promise<San
   if (running.workspaceId === undefined || (!hasSavedChats && !hasSavedWork)) {
     await deps.services.store.removeArchive(deps.userId, running.id)
   }
-  return { ...rest, state: "archived", hasSavedChats, hasSavedWork }
+  return {
+    ...rest,
+    state: "archived",
+    hasSavedChats,
+    hasSavedWork,
+    ...(kept.length === 0 ? {} : { leftoverSnapshots: kept })
+  }
 }
 
 export const resumeDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
@@ -136,18 +144,26 @@ export const resumeDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promis
   if (sandbox.deviceId !== undefined) await deps.account.remove(sandbox.deviceId)
   const kept = (await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined
   await deps.log(sandbox.id, [`Destroyed ${sandbox.name}`])
+  const leftover = await discardSnapshots(deps, sandbox, snapshotsOf(sandbox))
   const {
     providerMachineId: _gone,
     deviceId: _device,
     machineId: _machine,
     power: _power,
     pausedSnapshot: _snapshot,
+    leftoverSnapshots: _leftover,
     expiresAt: _expires,
     error: _error,
     destroyingSince: _since,
     ...rest
   } = sandbox
-  await deps.records.put({ ...rest, state: "archived", hasSavedChats: kept, hasSavedWork: kept })
+  await deps.records.put({
+    ...rest,
+    state: "archived",
+    hasSavedChats: kept,
+    hasSavedWork: kept,
+    ...(leftover.length === 0 ? {} : { leftoverSnapshots: leftover })
+  })
 }
 
 const providerStillHas = async (deps: ManagerDeps, sandbox: Sandbox): Promise<boolean> => {
