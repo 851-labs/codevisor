@@ -85,6 +85,7 @@ const messageBot = async (route: RouteContext, botId: string): Promise<boolean> 
     machineId: payload.sentByAgentMachineId,
     botId: payload.sentByBotId,
     name: payload.sentByName,
+    harnessId: payload.sentByHarnessId,
     createdByAgentId: payload.senderCreatedByAgentId,
     createdByAgentMachineId: payload.senderCreatedByAgentMachineId
   })

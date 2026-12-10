@@ -194,10 +194,17 @@ const remoteSenderFields = ({ remoteCaller }: AutomationProviderContext): Unknow
     {
       sentByBotId: remoteCaller?.botId,
       sentByName: remoteCaller?.name,
+      sentByHarnessId: remoteCaller?.harnessId,
       senderCreatedByAgentId: remoteCaller?.createdByAgentId,
       senderCreatedByAgentMachineId: remoteCaller?.createdByAgentMachineId
     },
-    ["sentByBotId", "sentByName", "senderCreatedByAgentId", "senderCreatedByAgentMachineId"]
+    [
+      "sentByBotId",
+      "sentByName",
+      "sentByHarnessId",
+      "senderCreatedByAgentId",
+      "senderCreatedByAgentMachineId"
+    ]
   )
 
 const senderFields = (sessionId: string): UnknownRecord => {

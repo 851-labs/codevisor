@@ -59,7 +59,7 @@ describe("threads", () => {
     expect(await run(db.findThread(release.party, remoteAgent))).toBeUndefined()
   })
 
-  it("names an agent by its chat title and keeps the machine it runs on", async () => {
+  it("names an agent by its chat title and harness and keeps the machine it runs on", async () => {
     const { db, release } = await seedTwoBots()
     await run(
       db.createSession({
@@ -78,7 +78,8 @@ describe("threads", () => {
       kind: "agent",
       name: "Fix login",
       agentId: "agent-near",
-      machineId: "machine-a"
+      machineId: "machine-a",
+      harnessId: "codex"
     })
     expect(withFar.participants[0]).toEqual({
       kind: "agent",
@@ -192,9 +193,9 @@ describe("threads", () => {
     expect((await run(db.openThread(far, release.party))).threadId).toBe("thread-from-b")
   })
 
-  it("names an agent on another machine by the name it came with", async () => {
+  it("names an agent on another machine by the name and harness it came with", async () => {
     const { db, release } = await seedTwoBots()
-    const named: ThreadParty = { ...remoteAgent, name: "Fix login" }
+    const named: ThreadParty = { ...remoteAgent, name: "Fix login", harnessId: "claude-code" }
 
     const thread = await run(db.openThread(named, release.party))
 
@@ -202,7 +203,8 @@ describe("threads", () => {
       kind: "agent",
       name: "Fix login",
       agentId: "agent-far",
-      machineId: "machine-b"
+      machineId: "machine-b",
+      harnessId: "claude-code"
     })
   })
 

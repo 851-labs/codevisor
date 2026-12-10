@@ -11,13 +11,22 @@ public struct ServerThreadParticipant: Codable, Equatable, Hashable, Sendable {
   public var agentId: String
   public var botId: String?
   public var machineId: String?
+  public var harnessId: String?
 
-  public init(kind: Kind, name: String, agentId: String, botId: String? = nil, machineId: String? = nil) {
+  public init(
+    kind: Kind,
+    name: String,
+    agentId: String,
+    botId: String? = nil,
+    machineId: String? = nil,
+    harnessId: String? = nil
+  ) {
     self.kind = kind
     self.name = name
     self.agentId = agentId
     self.botId = botId
     self.machineId = machineId
+    self.harnessId = harnessId
   }
 }
 

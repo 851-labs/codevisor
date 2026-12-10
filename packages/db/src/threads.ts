@@ -21,6 +21,7 @@ export type ThreadParty =
       readonly agentId: string
       readonly machineId: string
       readonly name?: string | undefined
+      readonly harnessId?: string | undefined
     }
   | {
       readonly kind: "remoteBot"
@@ -216,7 +217,8 @@ const partyColumns = (party: ThreadParty) => {
     agentId: isLocalBot ? null : key.agentId,
     machineId: isLocalBot ? null : key.machineId,
     remoteBotId: party.kind === "remoteBot" ? canonicalUuid(party.botId) : null,
-    name: party.kind === "bot" ? null : (party.name ?? null)
+    name: party.kind === "bot" ? null : (party.name ?? null),
+    harnessId: party.kind === "agent" ? (party.harnessId ?? null) : null
   }
 }
 
@@ -229,7 +231,8 @@ const participantColumns = {
   agent_machine_id: nullable(text),
   remote_bot_id: nullable(text),
   chat_id: text,
-  name: text
+  name: text,
+  harness_id: nullable(text)
 }
 
 const participantRows = rowReader({ id: text, ...participantColumns })
@@ -245,7 +248,7 @@ const messageRows = rowReader({
 
 type ParticipantFields = Pick<
   ReturnType<typeof participantRows.one>,
-  "kind" | "bot_id" | "agent_machine_id" | "remote_bot_id" | "chat_id" | "name"
+  "kind" | "bot_id" | "agent_machine_id" | "remote_bot_id" | "chat_id" | "name" | "harness_id"
 >
 
 const participantFromRow = (row: ParticipantFields): ThreadParticipant => ({
@@ -253,7 +256,8 @@ const participantFromRow = (row: ParticipantFields): ThreadParticipant => ({
   name: row.name,
   agentId: row.chat_id,
   ...botIdOf(row),
-  ...(row.agent_machine_id === null ? {} : { machineId: row.agent_machine_id })
+  ...(row.agent_machine_id === null ? {} : { machineId: row.agent_machine_id }),
+  ...(row.kind !== "agent" || row.harness_id === null ? {} : { harnessId: row.harness_id })
 })
 
 const botIdOf = (row: ParticipantFields): { readonly botId?: string } => {
@@ -273,7 +277,9 @@ const messageFromRow = (row: ReturnType<typeof messageRows.one>): ThreadMessage 
 const participantSelect = `p.kind, p.bot_id, p.agent_id, p.agent_machine_id, p.remote_bot_id,
       coalesce(p.agent_id, (select session_id from bots where bots.id = p.bot_id), '') as chat_id,
       coalesce((select name from bots where bots.id = p.bot_id), p.name,
-        (select title from sessions where sessions.id = p.agent_id), '') as name`
+        (select title from sessions where sessions.id = p.agent_id), '') as name,
+      coalesce(nullif((select harness_id from sessions where sessions.id = p.agent_id), ''),
+        p.harness_id) as harness_id`
 
 const matches = (side: "a" | "b") => `exists (
         select 1 from conversation_participants p
@@ -289,9 +295,11 @@ const messageSelect = `select m.id, m.conversation_id, m.sequence, m.text, m.cre
 const threadSql = {
   insert: "insert into conversations (id, server_id, created_at) values (?, ?, ?)",
   addParticipant: `insert into conversation_participants (
-        id, conversation_id, kind, bot_id, agent_id, agent_machine_id, remote_bot_id, name, created_at
+        id, conversation_id, kind, bot_id, agent_id, agent_machine_id, remote_bot_id, name, harness_id,
+        created_at
       ) values (
-        @id, @threadId, @kind, @botId, @agentId, @machineId, @remoteBotId, @name, @createdAt
+        @id, @threadId, @kind, @botId, @agentId, @machineId, @remoteBotId, @name, @harnessId,
+        @createdAt
       )`,
   between: `select c.id from conversations c
       where (select count(*) from conversation_participants p where p.conversation_id = c.id) = 2

@@ -50,6 +50,7 @@ export interface GatewayOrigin {
   readonly machineName: string
   readonly sessionId?: string
   readonly sessionTitle?: string
+  readonly sessionHarnessId?: string
   readonly botId?: string
   readonly createdByAgentId?: string
   readonly createdByAgentMachineId?: string

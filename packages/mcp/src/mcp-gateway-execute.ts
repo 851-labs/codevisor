@@ -201,6 +201,7 @@ const describedOrigin = async (
   return {
     ...origin,
     sessionTitle: session.title,
+    ...(session.harnessId === "" ? {} : { sessionHarnessId: session.harnessId }),
     ...(isBotChat ? { botId: bot.id } : {}),
     ...starterOf(session, origin.machineId)
   }

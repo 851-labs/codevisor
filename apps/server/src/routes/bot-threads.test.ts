@@ -150,7 +150,13 @@ describe("bot threads", () => {
       threads: [
         {
           threadId,
-          with: { kind: "agent", name: "Fix login", agentId, machineId: "server-a" },
+          with: {
+            kind: "agent",
+            name: "Fix login",
+            agentId,
+            machineId: "server-a",
+            harnessId: "codex"
+          },
           lastMessage: { from: "Release", mine: true, text: "Thanks.", sentAt: expect.any(String) }
         }
       ]
@@ -184,7 +190,13 @@ describe("bot threads", () => {
       threads: [
         {
           threadId: opened.threadId,
-          with: { kind: "agent", name: "Fix login", agentId, machineId: "server-a" }
+          with: {
+            kind: "agent",
+            name: "Fix login",
+            agentId,
+            machineId: "server-a",
+            harnessId: "codex"
+          }
         }
       ]
     })

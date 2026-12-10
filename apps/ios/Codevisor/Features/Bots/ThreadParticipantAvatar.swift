@@ -1,4 +1,5 @@
 import CodevisorCore
+import CodevisorUI
 import SwiftUI
 
 struct ThreadParticipantAvatar: View {
@@ -10,7 +11,7 @@ struct ThreadParticipantAvatar: View {
     if let bot {
       BotAvatar(bot: bot, size: size)
     } else {
-      Image(systemName: "bubble.and.pencil")
+      CodevisorSymbol.harness(participant.harnessId, fallback: "bubble.and.pencil")
         .font(.system(size: size * 0.42))
         .foregroundStyle(.secondary)
         .frame(width: size, height: size)
