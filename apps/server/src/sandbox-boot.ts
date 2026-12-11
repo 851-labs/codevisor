@@ -13,24 +13,15 @@ import { makeGitHosts } from "@codevisor/git-hosts"
 import {
   appleContainerAdapter,
   containerCliHost,
-  daytonaAdapter,
-  daytonaSdkClient,
   downloadTart,
-  e2bAdapter,
-  e2bSdkClient,
   managedContainerToolchain,
   managedTart,
-  modalAdapter,
-  modalSdkClient,
   systemContainerCandidates,
   systemTart,
   tartAdapter,
   tartCliHost,
   tartOrchardAdapter,
   tartOrchardApiClient,
-  vercelAccountApi,
-  vercelAdapter,
-  vercelSdkClient,
   type ContainerHost,
   type ContainerImages,
   type SandboxAdapter,
@@ -41,17 +32,24 @@ import {
 import type { BlobStore } from "@codevisor/sync"
 import { machineGitEnvironment } from "@codevisor/worktrees"
 
+import { makeCloudSandboxClient } from "./infra/cloud-sandbox-client.js"
+import { signsInFromCloud } from "./infra/credential-pointers.js"
+import { scheduleEnvironmentUpload } from "./infra/environment-upload.js"
 import { makeSavedGitSignIns } from "./infra/git-sign-ins.js"
 import type { MachineEnrollment } from "./infra/machine-enrollment.js"
 import type { MachineLink } from "./infra/machine-link.js"
 import { FIRST_AGENT_WAIT, pushRemainingAgents } from "./infra/sandbox-agents.js"
+import { importSandboxArchives } from "./infra/sandbox-archive-import.js"
+import { storeSandboxArchive } from "./infra/sandbox-archive.js"
 import type { SandboxCatalogDeps } from "./infra/sandbox-catalog.js"
+import { restoreFromCloud } from "./infra/sandbox-cloud-restore.js"
 import {
   hostsLocally,
   makeSandboxAdapters,
   makeSandboxConnections
 } from "./infra/sandbox-connections.js"
 import { makeSandboxCredentials } from "./infra/sandbox-credentials.js"
+import { handOffCloudSandboxes } from "./infra/sandbox-handoff.js"
 import {
   appBundleOf,
   containerImages,
@@ -61,13 +59,19 @@ import {
 } from "./infra/sandbox-image.js"
 import { makeSandboxLocalWorkspaces, type SandboxEvents } from "./infra/sandbox-local-workspaces.js"
 import { joinSandboxManagerElection, makeSandboxManagement } from "./infra/sandbox-manager-link.js"
+import { restoreSandboxPackage } from "./infra/sandbox-package-restore.js"
 import { makeRetainedAccounts } from "./infra/sandbox-retained-accounts.js"
 import { makeSavedChatsStore } from "./infra/sandbox-saved-chats-store.js"
 import { makeSavedWorkStore } from "./infra/sandbox-saved-work.js"
 import { makeSandboxSettings } from "./infra/sandbox-settings.js"
-import { makeSandboxRecordStore, SANDBOX_RECORDS_NAMESPACE } from "./infra/sandbox-store.js"
+import {
+  awaitingHandoff,
+  makeSandboxRecordStore,
+  managedHere,
+  SANDBOX_RECORDS_NAMESPACE
+} from "./infra/sandbox-store.js"
 import { pushOneWaySync } from "./infra/sandbox-sync.js"
-import { makeSandboxes } from "./infra/sandboxes.js"
+import { makeSandboxes, type SandboxDeps } from "./infra/sandboxes.js"
 import type { SandboxesService } from "./routes/sandboxes.js"
 import type { CloudServerControl } from "./server-context-types.js"
 import { run } from "./server-context.js"
@@ -124,8 +128,22 @@ export const startSandboxes = (
     makeGitHosts({ toolsDir: join(options.dataDir, "tools") }),
     machineGitEnvironment
   )
+  const managed = managedHere(records)
+  const localWorkspaces = makeSandboxLocalWorkspaces(options.db, projects, events)
+  const savedWork = makeSavedWorkStore(options.dataDir)
+  const savedChats = makeSavedChatsStore(options.dataDir)
+  const remoteTools: SandboxDeps["remoteTools"] = {
+    call: async (machineId, tool, args, sessionId) =>
+      toolJson(
+        await options.link.invoke(machineId, tool, args, {
+          machineId: options.serverId,
+          machineName: options.machineName(),
+          ...(sessionId === undefined ? {} : { sessionId })
+        })
+      )
+  }
   const machines = makeSandboxes({
-    records,
+    records: managed,
     management: makeSandboxManagement({
       roles: options.roles,
       cloud: options.cloud,
@@ -144,20 +162,11 @@ export const startSandboxes = (
       invite: async (provider) => inviteFor(options, provider),
       remove: async (deviceId) => removeQuietly(options, deviceId)
     },
-    remoteTools: {
-      call: async (machineId, tool, args, sessionId) =>
-        toolJson(
-          await options.link.invoke(machineId, tool, args, {
-            machineId: options.serverId,
-            machineName: options.machineName(),
-            ...(sessionId === undefined ? {} : { sessionId })
-          })
-        )
-    },
+    remoteTools,
     projects,
-    localWorkspaces: makeSandboxLocalWorkspaces(options.db, projects, events),
-    savedWork: makeSavedWorkStore(options.dataDir),
-    savedChats: makeSavedChatsStore(options.dataDir),
+    localWorkspaces,
+    savedWork,
+    savedChats,
     sync: (remote, firstHarness) =>
       pushOneWaySync({ db: options.db, blobs: options.syncBlobs }, remote, firstHarness),
     syncDeferred: (remote, order) =>
@@ -201,18 +210,79 @@ export const startSandboxes = (
     connections,
     serverId: options.serverId,
     sandboxesUsing: async (accountId) =>
-      (await records.list()).filter((record) => record.accountId === accountId).length,
+      (await managed.list()).filter((record) => record.accountId === accountId).length,
     retireSandboxes: machines.retireProvider,
     newId: randomUUID,
     now: Date.now
   }
+  const cloudSandboxes = makeCloudSandboxClient({ dataDir: options.dataDir, env: options.env })
   return {
     sandboxes: machines,
+    storeArchive: (request, local) =>
+      storeSandboxArchive(
+        {
+          cloud: cloudSandboxes,
+          local,
+          serverId: options.serverId,
+          clock: { now: Date.now, sleep: (ms) => delay(ms) },
+          log: (line) => console.log(line)
+        },
+        request
+      ),
+    restorePackage: (request, local) =>
+      restoreSandboxPackage(
+        {
+          cloud: cloudSandboxes,
+          local,
+          serverId: options.serverId,
+          clock: { now: Date.now, sleep: (ms) => delay(ms) },
+          log: (line) => console.log(line)
+        },
+        request
+      ),
     catalog,
+    cloud: {
+      exchange: cloudSandboxes.exchange,
+      awaitingHandoff: () => awaitingHandoff(records),
+      restore: (workspaceId, sandboxId, workspaceName) =>
+        restoreFromCloud(
+          {
+            cloud: cloudSandboxes,
+            savedWork,
+            savedChats,
+            localWorkspaces,
+            remoteTools,
+            clock: { now: Date.now, sleep: (ms) => delay(ms) },
+            log: (line) => console.log(line)
+          },
+          workspaceId,
+          sandboxId,
+          workspaceName
+        )
+    },
     bindEvents: (publish) => {
       events.publish = publish
     },
     start: () => {
+      if (!signsInFromCloud(options.dataDir, options.env))
+        scheduleEnvironmentUpload(
+          { db: options.db, blobs: options.syncBlobs, gitSignIns, cloud: cloudSandboxes },
+          (line) => console.log(line),
+          async () => {
+            const handed = await handOffCloudSandboxes({ settings, records, cloud: cloudSandboxes })
+            for (const change of handed.changes) {
+              void events.publish("sync.changed", change.namespace, change)
+            }
+            await importSandboxArchives({
+              cloud: cloudSandboxes,
+              dataDir: options.dataDir,
+              savedWork,
+              hasProject: async (projectId) => (await projects.get(projectId)) !== undefined,
+              localWorkspaces,
+              log: (line) => console.log(line)
+            })
+          }
+        )
       tick()
       setInterval(tick, watchIntervalMs).unref()
       const joining = setInterval(() => {
@@ -239,11 +309,7 @@ const sandboxAdapters = (
 ): ReadonlyArray<SandboxAdapter> => [
   tartAdapter(tartCliHost(tart.install), tart.images),
   appleContainerAdapter(containers.host, containers.images),
-  tartOrchardAdapter(tartOrchardApiClient),
-  e2bAdapter(e2bSdkClient),
-  modalAdapter(modalSdkClient),
-  vercelAdapter(vercelSdkClient, vercelAccountApi),
-  daytonaAdapter(daytonaSdkClient)
+  tartOrchardAdapter(tartOrchardApiClient)
 ]
 
 const tartInstall = (options: SandboxBootOptions): TartInstall => {

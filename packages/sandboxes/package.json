@@ -4,8 +4,19 @@
   "type": "module",
   "exports": {
     ".": {
+      "@codevisor/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./core": {
+      "@codevisor/source": "./src/core.ts",
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.js"
+    },
+    "./cloud-providers": {
+      "@codevisor/source": "./src/cloud-providers.ts",
+      "types": "./dist/cloud-providers.d.ts",
+      "import": "./dist/cloud-providers.js"
     }
   },
   "scripts": {

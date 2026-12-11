@@ -43,6 +43,41 @@ describe("session workspaces service", () => {
     }
   })
 
+  it("archives a workspace at the time it was archived elsewhere, and keeps that time when restated", async () => {
+    const db = await Effect.runPromise(
+      makeDatabase({ filename: tempDatabase(), serverId: "local" })
+    )
+    try {
+      const project = await run(db.createProject({ folderPath: "/tmp/archived-elsewhere" }))
+      const archivedAt = "2026-12-02T10:00:00.000Z"
+      const kept = await run(
+        db.upsertWorkspace({
+          id: "c0ffee00-0000-4000-8000-0000000000aa",
+          projectId: project.id,
+          name: "Fix README",
+          hasCustomName: true,
+          isArchived: true,
+          archivedAt
+        })
+      )
+      expect(kept).toMatchObject({ isArchived: true, archivedAt })
+
+      const restated = await run(
+        db.upsertWorkspace({
+          id: kept.id,
+          projectId: project.id,
+          name: "Fix README",
+          hasCustomName: true,
+          isArchived: true,
+          archivedAt: "2026-12-03T10:00:00.000Z"
+        })
+      )
+      expect(restated.archivedAt).toBe(archivedAt)
+    } finally {
+      await Effect.runPromise(db.close)
+    }
+  })
+
   it("keeps a chat's tab slot when its current workspace is restated", async () => {
     const db = await run(makeDatabase({ filename: tempDatabase(), serverId: "local" }))
     try {

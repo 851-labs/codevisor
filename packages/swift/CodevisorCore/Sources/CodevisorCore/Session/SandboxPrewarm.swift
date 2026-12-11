@@ -10,7 +10,7 @@ final class SandboxPrewarm {
 
   let key: Key
   let machineId: String
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   private(set) var creationFailed = false
   private var creation: Task<Result<Void, any Error>, Never>?
   private var follow: Task<Void, Never>?
@@ -20,14 +20,16 @@ final class SandboxPrewarm {
   private weak var tracker: SandboxSetupTracker?
   private static let bufferLimit = 2000
 
-  init(key: Key, project: Project, harnessId: String?, client: any CodevisorServerClienting) {
+  init(key: Key, project: Project, harnessId: String?, client: any SandboxClienting) {
     self.key = key
     self.client = client
     self.harnessId = harnessId
     machineId = UUID().uuidString.lowercased()
-    let log = SandboxSetupLogLine.liveLog(client, machineId: machineId)
-    follow = Task { [weak self] in
-      for await line in log { self?.receive(line) }
+    if let machine = client as? any CodevisorServerClienting {
+      let log = SandboxSetupLogLine.liveLog(machine, machineId: machineId)
+      follow = Task { [weak self] in
+        for await line in log { self?.receive(line) }
+      }
     }
     let request = ServerSandboxRequest(
       id: machineId, profileId: key.target.profileId, projectId: key.projectId,
@@ -90,7 +92,7 @@ final class SandboxPrewarm {
 
   private static func create(
     _ request: ServerSandboxRequest,
-    client: any CodevisorServerClienting
+    client: any SandboxClienting
   ) async -> Result<Void, any Error> {
     do {
       _ = try await client.createSandbox(request)

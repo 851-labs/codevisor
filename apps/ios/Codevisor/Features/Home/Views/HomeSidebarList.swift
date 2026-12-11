@@ -95,6 +95,11 @@ struct HomeSidebarList: View {
       .overlay {
         if showsBotsEmptyOverlay(content) { botsEmptyState }
       }
+      .alert("Couldn’t Restore Workspace", isPresented: restoreFailed) {
+        Button("OK", role: .cancel) { environment.cloudArchives.clearError() }
+      } message: {
+        Text(environment.cloudArchives.errorMessage ?? "")
+      }
       .onAppear { followSelection(from: nil, to: selected, in: content) }
       .onChange(of: selected) { previous, next in
         pendingSelection = nil
@@ -109,7 +114,9 @@ struct HomeSidebarList: View {
         }
       }
       .onChange(of: scenePhase) { _, phase in
-        if phase == .active { refreshDetails(detailedWorkspaceIDs(content), rowDetails) }
+        guard phase == .active else { return }
+        refreshDetails(detailedWorkspaceIDs(content), rowDetails)
+        Task { await environment.cloudArchives.refresh() }
       }
   }
 
@@ -123,7 +130,10 @@ struct HomeSidebarList: View {
       animates: !reduceMotion,
       onMove: outline.move,
       onSelect: { open($0, in: content) },
-      onRefresh: actions.actions.refresh)
+      onRefresh: {
+        await actions.actions.refresh()
+        await environment.cloudArchives.refresh()
+      })
   }
 
   private func gitRefreshKey(_ content: HomeSidebarContent) -> SidebarGitLookups.RefreshKey? {
@@ -135,6 +145,12 @@ struct HomeSidebarList: View {
   }
 
   private var isConversation: Bool { mode.wrappedValue == .bots }
+
+  private var restoreFailed: Binding<Bool> {
+    Binding(
+      get: { environment.cloudArchives.errorMessage != nil },
+      set: { if !$0 { environment.cloudArchives.clearError() } })
+  }
 
   private var showsCode: Bool { !isConversation }
 

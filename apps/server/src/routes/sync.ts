@@ -6,6 +6,7 @@ import type { BlobStore, SyncEntryRecord, SyncMergeResult } from "@codevisor/syn
 
 import { ACCOUNTS_SYNC_NAMESPACE, publishAccountsRoster } from "../infra/config-sync.js"
 import type { AccountsRosterDeps } from "../infra/config-sync.js"
+import { admittedSyncEntries } from "../infra/credential-pointers.js"
 import { MCP_OVERLAYS_NAMESPACE } from "../infra/mcp-fleet.js"
 import { harnessesSignedInBy, SHARED_ACCOUNTS_NAMESPACE } from "../infra/shared-account-store.js"
 import { verifySkillArchive } from "../infra/skills-sync.js"
@@ -146,7 +147,8 @@ const readNamespace = async (
 const mergeNamespace = async (route: RouteContext, namespace: string): Promise<boolean> => {
   const { services, fanout, request, response, config } = route
   const body = await readSchema(request, PutSyncRequestSchema)
-  const result = await run(services.db.mergeSyncEntries(namespace, body.entries))
+  const entries = admittedSyncEntries(config.signInsFromCloud === true, body.entries)
+  const result = await run(services.db.mergeSyncEntries(namespace, entries))
 
   if (namespace === SHARED_ACCOUNTS_NAMESPACE) {
     await services.sharedAccounts?.reconcileRemote()

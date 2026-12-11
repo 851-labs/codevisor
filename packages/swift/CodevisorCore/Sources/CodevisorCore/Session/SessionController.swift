@@ -107,6 +107,7 @@ final public class SessionController {
     }
   }
   public internal(set) var sandboxWakeFailure: String?
+  var isStartingSandbox = false
   public internal(set) var isReconnectingAfterWake = false
   public internal(set) var pendingSendStartedAt: Date?
   public internal(set) var presentsBotConversation = false {

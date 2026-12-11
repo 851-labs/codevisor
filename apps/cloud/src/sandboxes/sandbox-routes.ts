@@ -1,0 +1,242 @@
+import {
+  ChooseSandboxHarnessRequest,
+  ClaimSandboxWorkspaceRequest,
+  CreateSandboxRequest,
+  DEFAULT_SANDBOX_WAIT_TIMEOUT_MS,
+  isCloudHostedSandboxProvider,
+  Sandbox,
+  SandboxProfile,
+  WaitForSandboxRequest
+} from "@codevisor/api"
+import { parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
+import { Schema } from "effect"
+import { Hono } from "hono"
+import { bodyLimit } from "hono/body-limit"
+
+import type { CloudEnv } from "../env.js"
+import { machineCallerOf } from "./caller.js"
+import { SandboxFailure } from "./errors.js"
+import { withJoinedDevices, withKeptPackages } from "./joined-devices.js"
+import { managerContext } from "./manager-context.js"
+import { CLOUD_CREATOR } from "./manager.js"
+import { sandboxServices } from "./services.js"
+import {
+  openSandboxRequest,
+  requireConsent,
+  sandboxBody,
+  settledSandboxRequest
+} from "./settings-routes.js"
+
+export const sandboxRoutes = new Hono<{ Bindings: CloudEnv }>()
+
+const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+const ARCHIVE_CLAIM_MS = 10 * 60 * 1000
+
+const sealedFor = (sealed: string, deviceId: string): boolean => {
+  try {
+    return parseSealedPackage(sealed).recipients.some(
+      (recipient) => recipient.deviceId === deviceId
+    )
+  } catch {
+    return false
+  }
+}
+
+const ImportRequest = Schema.Struct({
+  accounts: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      provider: Schema.String,
+      label: Schema.optional(Schema.String),
+      identity: Schema.optional(Schema.String),
+      values: Schema.Record(Schema.String, Schema.Unknown),
+      createdAt: Schema.String
+    })
+  ),
+  profiles: Schema.Array(SandboxProfile),
+  sandboxes: Schema.Array(Sandbox)
+})
+
+sandboxRoutes.get("/api/sandboxes", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    const joined = await withJoinedDevices(context.deps.account, await context.deps.records.list())
+    return c.json(await withKeptPackages(() => services.store.archivedIds(caller.userId), joined))
+  })
+)
+
+sandboxRoutes.get("/api/sandboxes/:id", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    const joined = await withJoinedDevices(context.deps.account, [
+      await context.deps.records.existing(c.req.param("id"))
+    ])
+    const [sandbox] = await withKeptPackages(
+      () => services.store.archivedIds(caller.userId),
+      joined
+    )
+    return c.json(sandbox)
+  })
+)
+
+sandboxRoutes.get("/api/sandboxes/:id/log", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    const sandbox = await context.deps.records.existing(c.req.param("id"))
+    const last = Math.min(Math.max(Number(c.req.query("last") ?? 200) || 200, 1), 2000)
+    const stage = sandbox.steps?.at(-1)?.stage ?? "create"
+    const lines = await services.store.log(caller.userId, sandbox.id, last)
+    return c.json({
+      lines: lines.map((entry) => ({
+        machineId: sandbox.id,
+        stage,
+        stream: "stdout",
+        line: entry.line
+      }))
+    })
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes", bodyLimit({ maxSize: 256_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    const request = await sandboxBody(c, CreateSandboxRequest)
+    return c.json(await context.manager.create(request), 201)
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/wake", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    return c.json(await context.manager.start(c.req.param("id")))
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/pause", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    return c.json(await context.manager.stop(c.req.param("id")))
+  })
+)
+
+sandboxRoutes.delete("/api/sandboxes/:id", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    return c.json(await context.manager.destroy(c.req.param("id")), 202)
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/retry", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    return c.json(await context.manager.retry(c.req.param("id")), 202)
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/wait", bodyLimit({ maxSize: 4_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { context } = await openSandboxRequest(c)
+    const { timeoutMs } = await sandboxBody(c, WaitForSandboxRequest)
+    return c.json(
+      await context.manager.wait(c.req.param("id"), timeoutMs ?? DEFAULT_SANDBOX_WAIT_TIMEOUT_MS)
+    )
+  })
+)
+
+sandboxRoutes.put("/api/sandboxes/:id/harness", bodyLimit({ maxSize: 4_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { context } = await openSandboxRequest(c)
+    const { harnessId } = await sandboxBody(c, ChooseSandboxHarnessRequest)
+    return c.json(await context.manager.chooseHarness(c.req.param("id"), harnessId))
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/workspace", bodyLimit({ maxSize: 4_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { context } = await openSandboxRequest(c)
+    const { workspaceId } = await sandboxBody(c, ClaimSandboxWorkspaceRequest)
+    return c.json(await context.manager.claimWorkspace(c.req.param("id"), workspaceId))
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/import", bodyLimit({ maxSize: 4_000_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    const request = await sandboxBody(c, ImportRequest)
+    const { store } = services
+    for (const account of request.accounts) {
+      if ((await store.secret(caller.userId, "provider-account", account.id)) === undefined) {
+        await store.putSecret(caller.userId, "provider-account", account.id, account)
+      }
+    }
+    for (const profile of request.profiles) {
+      if ((await store.profile(caller.userId, profile.id)) === undefined) {
+        await store.putProfile(caller.userId, profile.id, profile)
+      }
+    }
+    let adopted = 0
+    for (const sandbox of request.sandboxes) {
+      if (!isCloudHostedSandboxProvider(sandbox.provider)) continue
+      if ((await context.deps.records.get(sandbox.id)) !== undefined) continue
+      await context.deps.records.put({ ...sandbox, createdOn: CLOUD_CREATOR })
+      adopted += 1
+    }
+    return c.json({ adopted })
+  })
+)
+
+sandboxRoutes.put(
+  "/api/machine/sandbox-archive/:sandboxId",
+  bodyLimit({ maxSize: MAX_ARCHIVE_BYTES }),
+  (c) =>
+    settledSandboxRequest(c, async () => {
+      const machine = await machineCallerOf(c.env, c.req.raw.headers)
+      const services = sandboxServices(c.env)
+      const { deps } = managerContext(c.env, services, machine.userId)
+      const sandbox = await deps.records.existing(c.req.param("sandboxId"))
+      if (sandbox.deviceId !== machine.deviceId) {
+        throw new SandboxFailure(403, "Only the sandbox itself can store its package")
+      }
+      const sealed = await c.req.text()
+      if (sealed.length === 0) throw new SandboxFailure(400, "That package is empty")
+      await services.store.putArchive(machine.userId, sandbox.id, sealed)
+      return c.body(null, 204)
+    })
+)
+
+sandboxRoutes.post("/api/machine/sandbox-archives/:sandboxId/claim", (c) =>
+  settledSandboxRequest(c, async () => {
+    const machine = await machineCallerOf(c.env, c.req.raw.headers)
+    const services = sandboxServices(c.env)
+    const sandboxId = c.req.param("sandboxId")
+    const stored = await services.store.archive(machine.userId, sandboxId)
+    if (stored === undefined) throw new SandboxFailure(404, "No saved package for that sandbox")
+    if (!sealedFor(stored.sealed, machine.deviceId)) {
+      throw new SandboxFailure(403, "That package wasn't sealed for this machine")
+    }
+    const staleBefore = services.runtime.clock.now() - ARCHIVE_CLAIM_MS
+    const claimed = await services.store.claimArchive(
+      machine.userId,
+      sandboxId,
+      machine.deviceId,
+      staleBefore
+    )
+    if (claimed === undefined) throw new SandboxFailure(409, "Another machine is saving it")
+    return c.json(claimed)
+  })
+)
+
+sandboxRoutes.delete("/api/machine/sandbox-archives/:sandboxId", (c) =>
+  settledSandboxRequest(c, async () => {
+    const machine = await machineCallerOf(c.env, c.req.raw.headers)
+    const services = sandboxServices(c.env)
+    await services.store.removeArchive(machine.userId, c.req.param("sandboxId"))
+    return c.body(null, 204)
+  })
+)

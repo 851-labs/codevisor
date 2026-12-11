@@ -40,9 +40,14 @@ extension SessionController {
     sandboxPrewarm = SandboxPrewarm(key: wanted, project: project, harnessId: selectedHarnessId, client: client)
   }
 
-  func sandboxClient(for target: SandboxTarget) -> (any CodevisorServerClienting)? {
+  func sandboxClient(for target: SandboxTarget) -> (any SandboxClienting)? {
+    if target.runsInCloud, let cloud = machines?.cloudProvider?.sandboxClient { return cloud }
     guard let host = target.hostMachineId else { return serverClient }
     return machines?.client(forServerId: host)
+  }
+
+  var sandboxRunsInCloud: Bool {
+    sandboxTarget?.runsInCloud == true && machines?.cloudProvider?.sandboxClient != nil
   }
 
   public var sandboxSignInPlan: ProjectMachineSetup.Plan? {
@@ -64,7 +69,7 @@ extension SessionController {
 
   func takeSandboxPrewarm(
     for target: SandboxTarget,
-    client: any CodevisorServerClienting
+    client: any SandboxClienting
   ) -> SandboxPrewarm? {
     guard let key = prewarmKey(for: target) else { return nil }
     if let prewarm = sandboxPrewarm, prewarm.key == key, !prewarm.creationFailed {

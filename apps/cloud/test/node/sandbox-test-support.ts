@@ -1,0 +1,192 @@
+import type { CloudMachinePresence } from "@codevisor/api"
+import { user } from "@codevisor/cloud-db/schema"
+import {
+  makeFakeSandboxProvider,
+  type ExecRequest,
+  type ExecResult,
+  type FakeSandboxProvider,
+  type SandboxAdapter
+} from "@codevisor/sandboxes/core"
+
+import { catalog } from "../../src/sandboxes/catalog.ts"
+import { machineEnvironment } from "../../src/sandboxes/environment.ts"
+import { CLOUD_INVITER } from "../../src/sandboxes/invites.ts"
+import type { ManagerDeps } from "../../src/sandboxes/manager-deps.ts"
+import { sandboxManager, type SandboxManager } from "../../src/sandboxes/manager.ts"
+import { isStanding, sandboxRecords } from "../../src/sandboxes/records.ts"
+import { field } from "../../src/sandboxes/sandbox-reach.ts"
+import { parseMasterKeys, secretBox } from "../../src/sandboxes/secret-box.ts"
+import type { SandboxServices } from "../../src/sandboxes/services.ts"
+import { sandboxStore } from "../../src/sandboxes/store.ts"
+import { freshDatabase } from "./node-database.ts"
+
+export interface SandboxServerCall {
+  readonly method: string
+  readonly path: string
+  readonly body: unknown
+}
+
+export interface FakeSandboxWorld {
+  readonly deps: ManagerDeps
+  readonly manager: SandboxManager
+  readonly provider: FakeSandboxProvider
+  readonly calls: Array<SandboxServerCall>
+  readonly presences: Array<CloudMachinePresence>
+  readonly redeemed: Map<string, string>
+  readonly removed: Array<string>
+  readonly settled: () => Promise<void>
+  archiveStores: boolean
+  saved: { readonly chats: number; readonly work: boolean }
+}
+
+const ok = (stdout = ""): ExecResult => ({ exitCode: 0, stdout, stderr: "" })
+const tool = (value: unknown) =>
+  ok(JSON.stringify({ result: { content: [{ type: "text", text: JSON.stringify(value) }] } }))
+
+export const fakeSandboxWorld = async (
+  pauses: "in-place" | "snapshot" = "in-place"
+): Promise<FakeSandboxWorld> => {
+  const { connection } = await freshDatabase()
+  const userId = crypto.randomUUID()
+  await connection.db
+    .insert(user)
+    .values({ id: userId, name: "Sandbox Tester", email: `${userId}@example.test` })
+  const store = sandboxStore(
+    connection.db,
+    secretBox(parseMasterKeys(`1:${Buffer.alloc(32, 7).toString("base64url")}`))
+  )
+  const pending: Array<Promise<unknown>> = []
+  const calls: Array<SandboxServerCall> = []
+  const presences: Array<CloudMachinePresence> = [
+    {
+      deviceId: "mac-1",
+      name: "Mac",
+      publicKey: "mac-public-key",
+      online: false,
+      lastSeenAt: new Date(0).toISOString()
+    }
+  ]
+  const removed: Array<string> = []
+  const redeemed = new Map<string, string>()
+  let invitedSandboxId: string | undefined
+  let now = Date.parse("2026-12-07T12:00:00.000Z")
+  const world: Pick<FakeSandboxWorld, "archiveStores" | "saved"> = {
+    archiveStores: true,
+    saved: { chats: 2, work: true }
+  }
+
+  const serve = async (request: ExecRequest): Promise<ExecResult> => {
+    if (request.script.includes("auth login --invite")) {
+      if (invitedSandboxId !== undefined) redeemed.set(invitedSandboxId, "sandbox-device")
+      presences.push({
+        deviceId: "sandbox-device",
+        name: request.script.match(/--name '([^']+)'/)?.[1] ?? "?",
+        publicKey: "sandbox-public-key",
+        online: true,
+        lastSeenAt: new Date(now).toISOString(),
+        serverId: "sandbox-server",
+        addedBy: CLOUD_INVITER,
+        ephemeral: { provider: "daytona", ownerDeviceId: "codevisor-cloud" }
+      })
+      return ok("installed")
+    }
+    const target = /-X '([A-Z]+)'.*'http:\/\/127\.0\.0\.1:49361([^']*)'/.exec(request.script)
+    if (target === null) return ok()
+    const [, method = "", path = ""] = target
+    const body: unknown = method === "GET" ? undefined : JSON.parse(request.stdin ?? "{}")
+    calls.push({ method, path, body })
+    return answer(path, body)
+  }
+  const answer = async (path: string, body: unknown): Promise<ExecResult> => {
+    if (path === "/v1/harnesses")
+      return ok(JSON.stringify([{ id: "codex", readiness: { state: "ready" } }]))
+    if (path === "/v1/sync/skills/reconcile") return ok(JSON.stringify({ missingBlobs: [] }))
+    if (path === "/v1/sandbox-archive") {
+      if (!world.archiveStores)
+        return { exitCode: 22, stdout: JSON.stringify({ error: "disk full" }), stderr: "" }
+      const sandboxId = String(field(body, "sandboxId"))
+      await store.putArchive(userId, sandboxId, "sealed-for-your-machines")
+      return ok(JSON.stringify(world.saved))
+    }
+    if (path === "/v1/sandbox-restore")
+      return ok(JSON.stringify({ workspaceId: "ws-1", chats: true, work: true }))
+    if (path !== "/v1/gateway/invoke") return ok("{}")
+    const toolPath = field(body, "path")
+    if (toolPath === "codevisor.projects.clone") return tool({ projectId: "remote-project" })
+    if (toolPath === "codevisor.agents.start")
+      return tool({ agentId: "agent-1", workspaceId: "WS-1" })
+    if (toolPath === "codevisor.agents.list") return tool({ items: [] })
+    if (toolPath === "codevisor.shell.activity") return tool({ running: 0 })
+    return tool({})
+  }
+
+  const provider = makeFakeSandboxProvider({
+    id: "daytona",
+    pauses,
+    onExec: (_id, request) => serve(request)
+  })
+  const adapter: SandboxAdapter = { definition: provider.definition, connect: () => provider }
+  const services: SandboxServices = {
+    store,
+    runtime: {
+      adapters: [adapter],
+      detach: (work) => pending.push(work),
+      clock: {
+        now: () => now,
+        sleep: (ms) => {
+          now += ms
+          return Promise.resolve()
+        }
+      },
+      newId: () => crypto.randomUUID()
+    },
+    adapter: (id) => (id === "daytona" ? adapter : undefined)
+  }
+  const records = sandboxRecords(store, userId)
+  let manager: SandboxManager | undefined
+  const deps: ManagerDeps = {
+    services,
+    userId,
+    records,
+    catalog: catalog({
+      services,
+      userId,
+      sandboxesUsing: async (accountId) =>
+        (await records.list()).filter(
+          (sandbox) => sandbox.accountId === accountId && isStanding(sandbox)
+        ).length,
+      retireSandboxes: async () => undefined
+    }),
+    environment: machineEnvironment(store, userId),
+    account: {
+      presences: () => Promise.resolve([...presences]),
+      invite: (_provider, sandboxId) => {
+        invitedSandboxId = sandboxId
+        return Promise.resolve("cvi1.aW52aXRl.invite-token-that-is-long-enough")
+      },
+      redeemedDevices: (sandboxIds) =>
+        Promise.resolve(
+          new Map([...redeemed].filter(([sandboxId]) => sandboxIds.includes(sandboxId)))
+        ),
+      remove: (deviceId) => {
+        removed.push(deviceId)
+        return Promise.resolve()
+      }
+    },
+    bootstrap: {},
+    log: (sandboxId, lines) => store.appendLog(userId, sandboxId, lines)
+  }
+  manager = sandboxManager(deps)
+  return Object.assign(world, {
+    deps,
+    manager,
+    provider,
+    calls,
+    presences,
+    redeemed,
+    removed,
+    settled: async () => {
+      while (pending.length > 0) await Promise.allSettled(pending.splice(0))
+    }
+  })
+}

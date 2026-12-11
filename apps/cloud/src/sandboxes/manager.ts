@@ -1,0 +1,247 @@
+import type {
+  CreateSandboxRequest,
+  Sandbox,
+  SandboxSetupStage,
+  WaitForSandboxResponse
+} from "@codevisor/api"
+
+import { messageOf, SandboxFailure } from "./errors.js"
+import { connectProfile, isoNow, type ManagerDeps } from "./manager-deps.js"
+import { provision } from "./pipeline.js"
+import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
+import { isStanding } from "./records.js"
+import { destroySandbox, recipientsFor, resumeDestroy } from "./teardown.js"
+import { tendSandbox } from "./tend.js"
+
+export const CLOUD_CREATOR = "codevisor-cloud"
+
+export interface SandboxManager {
+  readonly create: (request: CreateSandboxRequest) => Promise<Sandbox>
+  readonly start: (id: string) => Promise<Sandbox>
+  readonly stop: (id: string) => Promise<Sandbox>
+  readonly destroy: (id: string) => Promise<Sandbox>
+  readonly resumeDestroy: (id: string) => Promise<void>
+  readonly retry: (id: string) => Promise<Sandbox>
+  readonly wait: (id: string, timeoutMs: number) => Promise<WaitForSandboxResponse>
+  readonly chooseHarness: (id: string, harnessId: string) => Promise<Sandbox>
+  readonly claimWorkspace: (id: string, workspaceId: string) => Promise<Sandbox>
+  readonly tend: () => Promise<void>
+}
+
+export const MAX_CLOUD_WAIT_MS = 50_000
+const WAIT_POLL_MS = 1000
+const SETTLED: ReadonlySet<Sandbox["state"]> = new Set(["ready", "failed", "archived"])
+
+const busy = new Set<string>()
+
+export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
+  const { runtime } = deps.services
+  const key = (id: string) => `${deps.userId}\n${id}`
+  const exclusively = (id: string, work: () => Promise<unknown>): void => {
+    if (busy.has(key(id)))
+      throw new SandboxFailure(409, "That sandbox is busy; try again in a moment")
+    busy.add(key(id))
+    runtime.detach(
+      work()
+        .catch((cause: unknown) => deps.log(id, [messageOf(cause)]))
+        .finally(() => busy.delete(key(id)))
+    )
+  }
+  const standing = async (id: string): Promise<Sandbox> => {
+    const sandbox = await deps.records.existing(id)
+    if (sandbox.createdOn !== CLOUD_CREATOR) {
+      throw new SandboxFailure(409, `${sandbox.name} is managed by one of your Macs`)
+    }
+    return sandbox
+  }
+
+  const create = async (asked: CreateSandboxRequest): Promise<Sandbox> => {
+    const request = await withArchivedOrigin(deps, asked)
+    const profile = await deps.catalog.profile(request.profileId)
+    if (profile === undefined)
+      throw new SandboxFailure(404, `No sandbox profile ${request.profileId}`)
+    const { provider, options } = await connectProfile(deps, profile)
+    const plan = (await provider.plan?.(options)) ?? {
+      stages: provider.provisionStages,
+      preinstalled: false
+    }
+    const id = request.id?.toLowerCase() ?? runtime.newId()
+    if ((await deps.records.get(id)) !== undefined) {
+      throw new SandboxFailure(409, `A sandbox ${id} already exists`)
+    }
+    const stages: ReadonlyArray<SandboxSetupStage> = [
+      ...plan.stages,
+      ...(plan.preinstalled ? [] : ["install" as const]),
+      "signIn",
+      "sync",
+      "clone"
+    ]
+    const sandbox: Sandbox = {
+      id,
+      provider: profile.provider,
+      name: request.name?.trim() || `${profile.name} ${id.slice(0, 8)}`,
+      projectId: request.projectId,
+      ...(request.projectName === undefined ? {} : { projectName: request.projectName }),
+      ...(request.repoUrl === undefined ? {} : { repoUrl: request.repoUrl }),
+      profileId: profile.id,
+      profileName: profile.name,
+      ...(profile.accountId === undefined ? {} : { accountId: profile.accountId }),
+      state: "creating",
+      createdAt: isoNow(deps),
+      createdOn: CLOUD_CREATOR,
+      plan: stages,
+      ...(request.workspaceId === undefined
+        ? {}
+        : { workspaceId: request.workspaceId.toLowerCase() }),
+      ...(request.defersWorkspace === true ? { defersWorkspace: true } : {}),
+      ...(request.harnessId === undefined ? {} : { harnessId: request.harnessId }),
+      ...(request.agent === undefined ? {} : { agent: request.agent }),
+      ...(request.restoresWorkspace === true ? { restoresWorkspace: true } : {}),
+      ...(request.hasSavedWork === true ? { hasSavedWork: true } : {}),
+      ...(request.hasSavedChats === true ? { hasSavedChats: true } : {}),
+      ...(request.restoreFrom === undefined ? {} : { restoreFrom: request.restoreFrom })
+    }
+    await deps.records.put(sandbox)
+    exclusively(id, () => provision(deps, sandbox))
+    return sandbox
+  }
+
+  return {
+    create,
+    start: async (id) => {
+      const sandbox = await standing(id)
+      if (sandbox.power === undefined) return sandbox
+      exclusively(id, () => startSandbox(deps, sandbox))
+      return { ...sandbox, power: "waking" }
+    },
+    stop: async (id) => {
+      const sandbox = await standing(id)
+      if (sandbox.power !== undefined) return sandbox
+      exclusively(id, () => stopSandbox(deps, sandbox))
+      return sandbox
+    },
+    destroy: async (id) => {
+      const sandbox = await standing(id)
+      if (sandbox.state === "archived") {
+        await destroySandbox(deps, sandbox)
+        return sandbox
+      }
+      exclusively(id, () => destroySandbox(deps, sandbox))
+      return { ...sandbox, state: "destroying" }
+    },
+    resumeDestroy: async (id) => {
+      const sandbox = await deps.records.existing(id)
+      if (sandbox?.state !== "destroying") return
+      exclusively(id, () => resumeDestroy(deps, sandbox))
+    },
+    retry: async (id) => {
+      const failed = await standing(id)
+      if (failed.state !== "failed") throw new SandboxFailure(409, `${failed.name} hasn't failed`)
+      if (failed.profileId === undefined) {
+        throw new SandboxFailure(409, `${failed.name} has no profile to start from again`)
+      }
+      await deps.records.remove(id)
+      try {
+        return await create({
+          id: failed.id,
+          profileId: failed.profileId,
+          projectId: failed.projectId,
+          name: failed.name,
+          ...(failed.projectName === undefined ? {} : { projectName: failed.projectName }),
+          ...(failed.repoUrl === undefined ? {} : { repoUrl: failed.repoUrl }),
+          ...(failed.workspaceId === undefined ? {} : { workspaceId: failed.workspaceId }),
+          ...(failed.harnessId === undefined ? {} : { harnessId: failed.harnessId }),
+          ...(failed.agent === undefined ? {} : { agent: failed.agent }),
+          ...(failed.defersWorkspace === true ? { defersWorkspace: true } : {})
+        })
+      } catch (cause) {
+        await deps.records.put(failed)
+        throw cause
+      }
+    },
+    wait: async (id, timeoutMs) => {
+      const deadline = runtime.clock.now() + Math.min(timeoutMs, MAX_CLOUD_WAIT_MS)
+      for (;;) {
+        const sandbox = await deps.records.existing(id)
+        if (SETTLED.has(sandbox.state)) return { ...sandbox, timedOut: false }
+        const left = deadline - runtime.clock.now()
+        if (left <= 0) return { ...sandbox, timedOut: true }
+        await runtime.clock.sleep(Math.min(WAIT_POLL_MS, left))
+      }
+    },
+    chooseHarness: async (id, harnessId) => {
+      const sandbox = await standing(id)
+      const chosen = { ...sandbox, harnessId }
+      await deps.records.put(chosen)
+      return chosen
+    },
+    claimWorkspace: async (id, workspaceId) => {
+      const sandbox = await standing(id)
+      const wanted = workspaceId.toLowerCase()
+      if (sandbox.workspaceId === wanted) return sandbox
+      if (sandbox.state !== "ready" || sandbox.workspaceId !== undefined) {
+        throw new SandboxFailure(409, `${sandbox.name} can't move to another workspace`)
+      }
+      const claimed = { ...sandbox, workspaceId: wanted }
+      await deps.records.put(claimed)
+      return claimed
+    },
+    tend: async () => {
+      for (const listed of await deps.records.list()) {
+        let sandbox = listed
+        if (listed.createdOn === CLOUD_CREATOR && !busy.has(key(listed.id))) {
+          sandbox = await discardLeftoverSnapshots(deps, listed)
+        }
+        if (
+          !isStanding(sandbox) ||
+          sandbox.createdOn !== CLOUD_CREATOR ||
+          busy.has(key(sandbox.id))
+        ) {
+          continue
+        }
+        busy.add(key(sandbox.id))
+        const tended = sandbox.destroyWaitsForDevice === true ? finishWaitingDestroy : tendSandbox
+        await tended(deps, sandbox)
+          .catch((cause: unknown) =>
+            deps.log(sandbox.id, [`Checking on it failed: ${messageOf(cause)}`])
+          )
+          .finally(() => busy.delete(key(sandbox.id)))
+      }
+    }
+  }
+}
+
+const finishWaitingDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  if ((await recipientsFor(deps, sandbox)).length === 0) return
+  const { destroyWaitsForDevice: _waiting, ...rest } = sandbox
+  await destroySandbox(deps, rest)
+}
+
+const withArchivedOrigin = async (
+  deps: ManagerDeps,
+  request: CreateSandboxRequest
+): Promise<CreateSandboxRequest> => {
+  if (request.restoreFrom === undefined) return request
+  const archived = await deps.records.existing(request.restoreFrom)
+  if (archived.state !== "archived" || archived.workspaceId === undefined) {
+    throw new SandboxFailure(409, `${archived.name} isn't archived with a workspace to restore`)
+  }
+  if ((await deps.services.store.archive(deps.userId, archived.id)) === undefined) {
+    throw new SandboxFailure(
+      409,
+      `${archived.name}'s chats and work are on one of your Macs; restore it from there`
+    )
+  }
+  return {
+    ...request,
+    projectId: archived.projectId,
+    name: archived.name,
+    workspaceId: archived.workspaceId,
+    restoresWorkspace: true,
+    ...(archived.projectName === undefined ? {} : { projectName: archived.projectName }),
+    ...(archived.repoUrl === undefined ? {} : { repoUrl: archived.repoUrl }),
+    ...(archived.harnessId === undefined ? {} : { harnessId: archived.harnessId }),
+    ...(archived.hasSavedWork === true ? { hasSavedWork: true } : {}),
+    ...(archived.hasSavedChats === true ? { hasSavedChats: true } : {})
+  }
+}

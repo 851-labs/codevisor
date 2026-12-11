@@ -5,9 +5,10 @@ import type {
   UpdateHarnessAccountAuthRequest
 } from "@codevisor/db"
 import { SharedCredentialError } from "@codevisor/harness-manager"
-import type { SharedCredentialVault, SharedTokenBundle } from "@codevisor/harness-manager"
+import type { SharedTokenBundle } from "@codevisor/harness-manager"
 import { Effect } from "effect"
 
+import type { PointerVault } from "./credential-pointers.js"
 import { publicAccount } from "./shared-account-local-rows.js"
 import type { SharedAccountLocalState } from "./shared-account-local-state.js"
 import {
@@ -19,7 +20,7 @@ import {
 export interface SharedAccountCredentialsDeps {
   readonly db: CodevisorDatabaseService
   readonly store: SharedAccountStore
-  readonly vault: SharedCredentialVault
+  readonly vault: PointerVault
   readonly localState: SharedAccountLocalState
 }
 

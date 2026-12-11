@@ -19,6 +19,7 @@ struct CloudEmailClientTests {
   func requests(operation: CloudEmailAuthRequest) async throws {
     let client = CloudAccountClient(baseURL: base, endpoints: .isolated(skippingDiscoveryOf: base)) { request in
       let url = try #require(request.url)
+      if url.path == "/.well-known/codevisor" { throw URLError(.cannotConnectToHost) }
       #expect(url.host == "cloud.example")
       #expect(url.query == nil)
       #expect(request.httpMethod == "POST")

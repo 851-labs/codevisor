@@ -1,6 +1,8 @@
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import {
+  credentialPointer,
   sharedOAuthIdentity,
+  type CredentialPointer,
   type SharedCredentialReference,
   type SharedOAuthHarness,
   type SharedTokenBundle
@@ -21,7 +23,7 @@ export interface SharedHarnessAccount {
   readonly email?: string
   readonly organizationId?: string
   readonly createdAt: number
-  readonly credential?: SharedCredentialReference
+  readonly credential?: CredentialPointer
   readonly sourceMachineId?: string
   readonly sourceExpiresAt?: number
 }
@@ -77,16 +79,7 @@ const isSharedAccount = (value: unknown): value is SharedHarnessAccount => {
     !Number.isFinite(createdAt)
   )
     return false
-  const credentialId = field(credential, "id")
-  const credentialKey = field(credential, "key")
-  if (
-    credential !== undefined &&
-    (typeof credentialId !== "string" ||
-      !/^[a-zA-Z0-9_-]{16,100}$/.test(credentialId) ||
-      typeof credentialKey !== "string" ||
-      !/^[a-zA-Z0-9_-]{43}$/.test(credentialKey))
-  )
-    return false
+  if (credential !== undefined && credentialPointer(credential) === undefined) return false
   return [value.subject, value.email, value.organizationId, value.sourceMachineId].every(
     (optional) => optional === undefined || typeof optional === "string"
   )

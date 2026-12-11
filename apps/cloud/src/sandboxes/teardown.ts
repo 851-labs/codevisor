@@ -1,0 +1,225 @@
+import type { Sandbox } from "@codevisor/api"
+
+import { messageOf, SandboxFailure } from "./errors.js"
+import { connectFor, isoNow, type ManagerDeps } from "./manager-deps.js"
+import { discardSnapshots, snapshotsOf, startSandbox, stopSandbox } from "./power.js"
+import { field, sandboxReach } from "./sandbox-reach.js"
+
+export const SANDBOX_ARCHIVE_PATH = "/v1/sandbox-archive"
+
+export interface ArchiveRecipient {
+  readonly deviceId: string
+  readonly publicKey: string
+}
+
+interface SavedSandbox {
+  readonly sandbox: Sandbox
+  readonly answer: unknown
+}
+
+export const destroySandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  if (sandbox.state === "archived") {
+    await forgetArchived(deps, sandbox)
+    return
+  }
+  if (sandbox.deviceId === undefined || sandbox.state === "failed") {
+    await discardUnplaced(deps, sandbox)
+    return
+  }
+  if ((await recipientsFor(deps, sandbox)).length === 0) {
+    await waitForADevice(deps, sandbox)
+    return
+  }
+  const destroyingSince = isoNow(deps)
+  await deps.records.put({ ...sandbox, state: "destroying", destroyingSince })
+  const saved = await failingWith(
+    deps,
+    sandbox,
+    "couldn't save its chats and work, so nothing was destroyed",
+    () => saveFirst(deps, sandbox, destroyingSince)
+  )
+  const archived = await failingWith(
+    deps,
+    saved.sandbox,
+    "its chats and work are saved, but destroying it failed",
+    () => destroySaved(deps, saved)
+  )
+  await deps.records.put(archived)
+}
+
+const failingWith = async <A>(
+  deps: ManagerDeps,
+  sandbox: Sandbox,
+  what: string,
+  work: () => Promise<A>
+): Promise<A> => {
+  try {
+    return await work()
+  } catch (cause) {
+    const reason = `${sandbox.name}: ${what}: ${messageOf(cause)}`
+    await deps.log(sandbox.id, [reason])
+    await deps.records.put({ ...sandbox, error: reason })
+    throw new SandboxFailure(409, reason)
+  }
+}
+
+const saveFirst = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox,
+  destroyingSince: string
+): Promise<SavedSandbox> => {
+  let running = sandbox
+  if (sandbox.power !== undefined) {
+    running = await startSandbox(deps, sandbox)
+    await deps.records.put({ ...running, state: "destroying", destroyingSince })
+  }
+  const providerMachineId = running.providerMachineId
+  if (providerMachineId === undefined) throw new Error("the provider no longer has it")
+  const recipients = await recipientsFor(deps, running)
+  if (recipients.length === 0) throw new Error("none of your devices can receive them")
+  const { provider } = await connectFor(deps, running)
+  await deps.services.store.removeArchive(deps.userId, running.id)
+  const answer = await sandboxReach(provider, providerMachineId).request(
+    "POST",
+    SANDBOX_ARCHIVE_PATH,
+    {
+      sandboxId: running.id,
+      name: running.name,
+      provider: running.provider,
+      ...(running.workspaceId === undefined ? {} : { workspaceId: running.workspaceId }),
+      ...(running.remoteProjectId === undefined
+        ? {}
+        : { remoteProjectId: running.remoteProjectId }),
+      recipients
+    }
+  )
+  const stored = await deps.services.store.archive(deps.userId, running.id)
+  if (stored === undefined) throw new Error("the sandbox's package never reached Codevisor Cloud")
+  await deps.log(running.id, [
+    `Saved chats and work, sealed to your machines (${stored.bytes} bytes)`
+  ])
+  return { sandbox: running, answer }
+}
+
+const destroySaved = async (deps: ManagerDeps, saved: SavedSandbox): Promise<Sandbox> => {
+  const running = saved.sandbox
+  const providerMachineId = running.providerMachineId
+  if (providerMachineId === undefined) throw new Error("the provider no longer has it")
+  const { provider } = await connectFor(deps, running)
+  await provider.destroy(providerMachineId)
+  if (running.deviceId !== undefined) await deps.account.remove(running.deviceId)
+  await deps.log(running.id, [`Destroyed ${running.name}`])
+  const kept = await discardSnapshots(deps, running, snapshotsOf(running))
+  const {
+    providerMachineId: _gone,
+    deviceId: _device,
+    machineId: _machine,
+    power: _power,
+    pausedSnapshot: _snapshot,
+    leftoverSnapshots: _leftover,
+    expiresAt: _expires,
+    error: _error,
+    destroyingSince: _since,
+    ...rest
+  } = running
+  const hasSavedChats = field(saved.answer, "chats") !== 0
+  const hasSavedWork = field(saved.answer, "work") === true
+  if (running.workspaceId === undefined || (!hasSavedChats && !hasSavedWork)) {
+    await deps.services.store.removeArchive(deps.userId, running.id)
+  }
+  return {
+    ...rest,
+    state: "archived",
+    archivedAt: isoNow(deps),
+    hasSavedChats,
+    hasSavedWork,
+    ...(kept.length === 0 ? {} : { leftoverSnapshots: kept })
+  }
+}
+
+export const resumeDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  if (await providerStillHas(deps, sandbox)) {
+    await destroySandbox(deps, { ...sandbox, state: "ready" })
+    return
+  }
+  if (sandbox.deviceId !== undefined) await deps.account.remove(sandbox.deviceId)
+  const kept = (await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined
+  await deps.log(sandbox.id, [`Destroyed ${sandbox.name}`])
+  const leftover = await discardSnapshots(deps, sandbox, snapshotsOf(sandbox))
+  const {
+    providerMachineId: _gone,
+    deviceId: _device,
+    machineId: _machine,
+    power: _power,
+    pausedSnapshot: _snapshot,
+    leftoverSnapshots: _leftover,
+    expiresAt: _expires,
+    error: _error,
+    destroyingSince: _since,
+    ...rest
+  } = sandbox
+  await deps.records.put({
+    ...rest,
+    state: "archived",
+    archivedAt: isoNow(deps),
+    hasSavedChats: kept,
+    hasSavedWork: kept,
+    ...(leftover.length === 0 ? {} : { leftoverSnapshots: leftover })
+  })
+}
+
+const providerStillHas = async (deps: ManagerDeps, sandbox: Sandbox): Promise<boolean> => {
+  if (sandbox.providerMachineId === undefined) return false
+  const { provider } = await connectFor(deps, sandbox)
+  return (await provider.status(sandbox.providerMachineId)).state !== "gone"
+}
+
+export const recipientsFor = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox
+): Promise<ReadonlyArray<ArchiveRecipient>> => {
+  const machines = (await deps.account.presences())
+    .filter(
+      (presence) => presence.ephemeral === undefined && presence.deviceId !== sandbox.deviceId
+    )
+    .map((presence) => ({ deviceId: presence.deviceId, publicKey: presence.publicKey }))
+  const known = new Set(machines.map((machine) => machine.deviceId))
+  const devices = (await deps.services.store.devices(deps.userId))
+    .filter((device) => !known.has(device.deviceId) && device.deviceId !== sandbox.deviceId)
+    .map((device) => ({ deviceId: device.deviceId, publicKey: device.publicKey }))
+  return [...machines, ...devices]
+}
+
+const waitForADevice = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  let stopped = sandbox
+  if (sandbox.power === undefined) stopped = await stopSandbox(deps, sandbox)
+  const { error: _error, ...rest } = stopped
+  await deps.records.put({ ...rest, destroyWaitsForDevice: true })
+  await deps.log(sandbox.id, [
+    `${sandbox.name} is paused and will be destroyed once one of your devices can keep its chats`
+  ])
+}
+
+const forgetArchived = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  if ((await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined) {
+    throw new SandboxFailure(
+      409,
+      `${sandbox.name}'s chats and work haven't reached one of your machines yet, so it's kept until they do`
+    )
+  }
+  await deps.records.remove(sandbox.id)
+}
+
+const discardUnplaced = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  if (sandbox.providerMachineId !== undefined) {
+    const { provider } = await connectFor(deps, sandbox)
+    await provider.destroy(sandbox.providerMachineId)
+  }
+  if (sandbox.deviceId !== undefined) {
+    if (sandbox.restoreFrom !== undefined) {
+      await deps.services.store.releaseArchive(deps.userId, sandbox.restoreFrom, sandbox.deviceId)
+    }
+    await deps.account.remove(sandbox.deviceId)
+  }
+  await deps.records.remove(sandbox.id)
+}

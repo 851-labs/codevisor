@@ -55,6 +55,7 @@ export * from "./feature-flags.js"
 export * from "./voice.js"
 export * from "./sandbox-chats.js"
 export * from "./sandboxes.js"
+export * from "./machine-environment.js"
 
 export * from "./workspace-position.js"
 

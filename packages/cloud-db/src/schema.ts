@@ -246,7 +246,8 @@ export const machineInvite = pgTable(
     expiresAt: epochMilliseconds("expires_at").notNull(),
     redeemedAt: epochMilliseconds("redeemed_at"),
     redeemedDeviceId: text("redeemed_device_id"),
-    ephemeralProvider: text("ephemeral_provider")
+    ephemeralProvider: text("ephemeral_provider"),
+    sandboxId: text("sandbox_id")
   },
   (table) => [index("machine_invite_user_expires").on(table.userId, table.expiresAt)]
 )
@@ -316,3 +317,4 @@ export const authRateLimit = pgTable(
 )
 
 export * from "./oauth-server-schema.js"
+export * from "./sandbox-schema.js"

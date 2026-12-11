@@ -10,6 +10,11 @@
     "./gateway-core": {
       "types": "./dist/gateway-core.d.ts",
       "import": "./dist/gateway-core.js"
+    },
+    "./oauth-grant": {
+      "@codevisor/source": "./src/mcp-oauth-grant.ts",
+      "types": "./dist/mcp-oauth-grant.d.ts",
+      "import": "./dist/mcp-oauth-grant.js"
     }
   },
   "scripts": {

@@ -4,6 +4,7 @@ import type { HarnessAuthManager, SharedCredentialVault } from "@codevisor/harne
 import { Effect } from "effect"
 
 import type { MachineClaudeLogin } from "./claude-login-takeover.js"
+import { pointerVault, type CloudSignIns } from "./credential-pointers.js"
 import { makeSharedAccountCredentials } from "./shared-account-credentials.js"
 import { makeSharedAccountImports } from "./shared-account-imports.js"
 import { makeSharedAccountLifecycle } from "./shared-account-lifecycle.js"
@@ -42,12 +43,13 @@ export interface SharedAccountsOptions {
   readonly forgetProfileLogin?: ForgetProfileLogin
   readonly claudeMachine?: (env: NodeJS.ProcessEnv) => MachineClaudeLogin
   readonly openCode2?: OpenCode2Deps
+  readonly cloud?: CloudSignIns | undefined
 }
 
 export const makeSharedAccounts = (options: SharedAccountsOptions) => {
   const { db, auth, dataDir, serverId } = options
   const store = makeSharedAccountStore(db, serverId)
-  const vault = options.vault ?? sharedAccountVault(dataDir)
+  const vault = pointerVault(options.vault ?? sharedAccountVault(dataDir), options.cloud)
   const environment = options.environment ?? resolveShellEnv
   const localState = new SharedAccountLocalState(db, serverId)
   const credentials = makeSharedAccountCredentials({ db, store, vault, localState })

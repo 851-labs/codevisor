@@ -107,10 +107,16 @@ export interface VercelTeam {
   readonly plan?: string
 }
 
+export interface VercelProjectScope {
+  readonly teamId: string
+  readonly projectId: string
+}
+
 export interface VercelAccount {
   readonly user: () => Promise<VercelUser>
   readonly teams: () => Promise<ReadonlyArray<VercelTeam>>
   readonly project: (teamId: string, name: string) => Promise<string>
+  readonly scopedProject: (name: string) => Promise<VercelProjectScope | undefined>
 }
 
 const defaultExecTimeoutMs = 10 * 60 * 1000
@@ -132,17 +138,35 @@ export const vercelAdapter = (
   verify: async (account) => {
     const token = stringValue(account, "token")
     const vercel = connectAccount(token)
-    const [user, teams] = await Promise.all([vercel.user(), vercel.teams()])
-    const teamId = teamFor(teams, user.defaultTeamId, optionalString(account, "teamId"))
-    const projectId = await vercel.project(teamId, VERCEL_PROJECT_NAME)
+    const found = await accountScope(vercel, optionalString(account, "teamId"))
+    const { teamId, projectId } = found
     await connectClient({ token, teamId, projectId }).list(ownerFilter("codevisor-verify"))
-    return { ...identityFor(user.email), resolved: { teamId, projectId } }
+    return { ...identityFor(found.email), resolved: { teamId, projectId } }
   },
   accountMaximums: async (account) => {
-    const teams = await connectAccount(stringValue(account, "token")).teams()
+    const teams = await connectAccount(stringValue(account, "token"))
+      .teams()
+      .catch(() => [])
     return maximumsFor(teams.find((team) => team.id === stringValue(account, "teamId"))?.plan)
   }
 })
+
+const accountScope = async (
+  vercel: VercelAccount,
+  chosenTeamId: string | undefined
+): Promise<VercelProjectScope & { readonly email?: string }> => {
+  try {
+    const [user, teams] = await Promise.all([vercel.user(), vercel.teams()])
+    const teamId = teamFor(teams, user.defaultTeamId, chosenTeamId)
+    const projectId = await vercel.project(teamId, VERCEL_PROJECT_NAME)
+    return { teamId, projectId, ...(user.email === undefined ? {} : { email: user.email }) }
+  } catch (error) {
+    if (error instanceof SandboxChoiceNeeded) throw error
+    const scoped = await vercel.scopedProject(VERCEL_PROJECT_NAME).catch(() => undefined)
+    if (scoped === undefined) throw error
+    return scoped
+  }
+}
 
 export const makeVercelProvider = (client: VercelClient): SandboxProvider => ({
   definition: VERCEL_DEFINITION,

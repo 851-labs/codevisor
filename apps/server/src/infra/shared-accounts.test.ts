@@ -6,6 +6,7 @@ import {
 import { Effect } from "effect"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { sealedCredential } from "./credential-pointers.js"
 import { fleet, native } from "./shared-accounts-test-support.js"
 afterEach(() => vi.useRealTimers())
 describe("automatic shared accounts", () => {
@@ -173,7 +174,7 @@ describe("automatic shared accounts", () => {
     await a.shared.reconcile()
     await f.sync(a, b)
     const id = sharedOAuthIdentity(native("alice"))
-    const credential = (await b.shared.store.get(id))!.credential!
+    const credential = sealedCredential((await b.shared.store.get(id))!.credential!)
     expect((await b.vault.token(credential)).subject).toBe("alice")
     await a.vault.revoke(credential)
     expect((await b.vault.token(credential)).subject).toBe("alice")

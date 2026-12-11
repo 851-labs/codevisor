@@ -1,6 +1,7 @@
 import { parseProviderOAuth } from "@codevisor/harness-manager"
 import { describe, expect, it, afterEach, beforeEach, vi } from "vitest"
 
+import { sealedCredential } from "./credential-pointers.js"
 import { fleet } from "./shared-accounts-test-support.js"
 import { providerRecord, providerSlot } from "./shared-provider-store.js"
 
@@ -74,7 +75,9 @@ describe("provider account replica validation", () => {
     const original = (await store.get(slot))!
     await store.save(value, "default", false)
     expect((await store.get(slot))?.credential.id).toBe(original.credential.id)
-    expect((await host.vault.token(original.credential)).accessToken).toBe("github-token")
+    expect((await host.vault.token(sealedCredential(original.credential))).accessToken).toBe(
+      "github-token"
+    )
     await store.save(
       { ...value, subject: "machine-only", accessToken: "machine" },
       "default",
@@ -84,9 +87,13 @@ describe("provider account replica validation", () => {
     await store.save({ ...value, subject: "chosen", accessToken: "chosen" }, "default", true)
     const chosen = (await store.get(slot))!
     expect(chosen.subject).toBe("chosen")
-    await expect(host.vault.token(original.credential)).rejects.toThrow("signed out")
+    await expect(host.vault.token(sealedCredential(original.credential))).rejects.toThrow(
+      "signed out"
+    )
     expect(await store.remove("opencode", "default", "github-copilot")).toBe(true)
-    await expect(host.vault.token(chosen.credential)).rejects.toThrow("signed out")
+    await expect(host.vault.token(sealedCredential(chosen.credential))).rejects.toThrow(
+      "signed out"
+    )
     await store.save(value, "default", false)
     expect(await store.get(slot)).toBeUndefined()
     expect(await store.remove("opencode", "default", "github-copilot")).toBe(false)

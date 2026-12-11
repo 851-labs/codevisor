@@ -17,6 +17,7 @@ import { SAVED_CHAT_FORMAT } from "@codevisor/db"
 import { appendAndPublish, HttpFailure, run } from "../server-context.js"
 import { receiveImportFile } from "./bot-import-files.js"
 import type { FleetCall } from "./fleet-calls.js"
+import { applySavedWork } from "./project-saved-work.js"
 import type { RouteContext } from "./route-context.js"
 import {
   readResumeFile,
@@ -62,6 +63,10 @@ export const receiveSandboxChats = async (
     return { restored: true }
   }
   if (action.action === "restore_pane") return restorePane(route, action)
+  if (action.action === "restore_work") {
+    await applySavedWork(route.services, route.config.id, action.projectId, action.work)
+    return { restored: true }
+  }
   return finishChat(route, action)
 }
 

@@ -62,20 +62,22 @@ public final class NavigationWorkspaces {
   @ObservationIgnored private var botProjectIndex: Set<UUID> = []
   @ObservationIgnored private var closedChatIndex: [UUID: UUID] = [:]
   @ObservationIgnored private var placements: [UUID: WorkspaceSidebarPlacement] = [:]
+  @ObservationIgnored private var projectedArchived: [Workspace] = []
+  @ObservationIgnored private var kept: [UUID: Workspace] = [:]
   @ObservationIgnored var lookup: (UUID) -> Workspace? = { _ in nil }
 
   init() {}
 
   public func entry(_ id: UUID) -> WorkspaceEntry {
     if let existing = entries[id] { return existing }
-    let created = WorkspaceEntry(id: id, workspace: lookup(id))
+    let created = WorkspaceEntry(id: id, workspace: lookup(id) ?? kept[id])
     entries[id] = created
     return created
   }
 
   func apply(_ projection: NavigationProjection, changed: Set<UUID>, removed: Set<UUID>) {
-    for id in changed { entries[id]?.update(projection.workspacesById[id]) }
-    for id in removed { entries[id]?.update(nil) }
+    for id in changed { entries[id]?.update(projection.workspacesById[id] ?? kept[id]) }
+    for id in removed { entries[id]?.update(kept[id]) }
     let moved = updatePlacements(projection, changed: changed, removed: removed)
     let parents = Self.parentLinks(in: projection)
     let botProjects = Self.botProjectIds(in: projection)
@@ -90,8 +92,28 @@ public final class NavigationWorkspaces {
     closedChatIndex = closedChats
     let live = Self.live(from: projection, parents: parents, closedChats: closedChats, placements: placements)
     if live != sidebar { sidebar = live }
-    let nextArchived = Self.archived(from: projection)
+    projectedArchived = projection.workspaces.filter(\.isArchived)
+    let nextArchived = Self.archived(projectedArchived + keptOnly, botProjects: botProjects)
     if nextArchived != archived { archived = nextArchived }
+  }
+
+  func setKept(_ workspaces: [Workspace]) {
+    let next = Dictionary(workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    guard next != kept else { return }
+    let touched = Set(kept.keys).union(next.keys)
+    kept = next
+    for id in touched { entries[id]?.update(lookup(id) ?? kept[id]) }
+    let nextArchived = Self.archived(projectedArchived + keptOnly, botProjects: botProjectIndex)
+    if nextArchived != archived { archived = nextArchived }
+  }
+
+  public func holds(_ id: UUID) -> Bool {
+    lookup(id) != nil
+  }
+
+  private var keptOnly: [Workspace] {
+    let projected = Set(projectedArchived.map(\.id))
+    return kept.values.filter { !projected.contains($0.id) && lookup($0.id) == nil }
   }
 
   private func updatePlacements(_ projection: NavigationProjection, changed: Set<UUID>, removed: Set<UUID>) -> Bool {
@@ -105,9 +127,8 @@ public final class NavigationWorkspaces {
     return moved
   }
 
-  static func archived(from projection: NavigationProjection) -> [WorkspaceSidebarItem] {
-    let botProjects = botProjectIds(in: projection)
-    return projection.workspaces.filter(\.isArchived)
+  static func archived(_ workspaces: [Workspace], botProjects: Set<UUID>) -> [WorkspaceSidebarItem] {
+    workspaces
       .sorted { lhs, rhs in
         let lhsArchivedAt = lhs.archivedAt ?? lhs.createdAt
         let rhsArchivedAt = rhs.archivedAt ?? rhs.createdAt
@@ -118,7 +139,7 @@ public final class NavigationWorkspaces {
         WorkspaceSidebarItem(
           id: workspace.id, serverId: workspace.serverId, projectId: workspace.projectId,
           routingChatIds: workspace.mainFirstChatSessionIds,
-          isBotHome: botProjects.contains(workspace.projectId))
+          isBotHome: botProjects.contains(workspace.projectId), isRestoring: workspace.isRestoring)
       }
   }
 

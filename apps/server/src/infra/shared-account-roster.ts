@@ -66,7 +66,7 @@ export const makeSharedAccountRoster = (deps: SharedAccountRosterDeps) => {
     if (account.harnessId !== harnessId) throw new Error("Account belongs to another harness")
     if (!account.credential) throw new Error("Sign in to this account first")
 
-    await deps.vault.token(account.credential)
+    await credentials.token(account.id)
     await store.select(harnessId, account.id)
     await localRows.applySelection(harnessId)
     await credentials.probe(account.id)

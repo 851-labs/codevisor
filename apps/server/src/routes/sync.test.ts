@@ -93,6 +93,32 @@ describe("/v1/sync", () => {
     expect((await jsonRequest(server, "/v1/sync/settings", { method: "POST" })).status).toBe(405)
   })
 
+  it("keeps sealing keys off a cloud sandbox and cloud pointers off every other machine", async () => {
+    const sealed = { id: "credential-0123456789", key: "k".repeat(43) }
+    const pointer = { id: sealed.id, cloud: true }
+    const signIn = (credential: unknown) =>
+      JSON.stringify({ entries: [entry("account", { label: "me", credential }, 10)] })
+    const sandbox = await startWithApp((await makeServices("server-sandbox")).services, undefined, {
+      signInsFromCloud: true
+    })
+    const mac = await startWithApp((await makeServices("server-mac")).services)
+
+    const onSandbox = await jsonRequest(sandbox, "/v1/sync/harness-shared-accounts", {
+      body: signIn(sealed),
+      method: "PUT"
+    })
+    const onMac = await jsonRequest(mac, "/v1/sync/harness-shared-accounts", {
+      body: signIn(pointer),
+      method: "PUT"
+    })
+
+    expect(onSandbox.body).toMatchObject({
+      entries: [entry("account", { label: "me", credential: pointer }, 10)]
+    })
+    expect(JSON.stringify(onSandbox.body)).not.toContain(sealed.key)
+    expect(onMac.body).toMatchObject({ entries: [] })
+  })
+
   it("merges bot sections per entity: edits to a section never touch a bot's membership", async () => {
     const { services } = await makeServices("server-bot-sections")
     const server = await startWithApp(services)

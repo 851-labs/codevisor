@@ -28,10 +28,17 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
   public var power: String?
   public var error: String?
   public var restoresWorkspace: Bool?
+  public var projectId: String?
+  public var workspaceName: String?
+  public var keptInCloud: Bool?
+  public var destroyWaitsForDevice: Bool?
+  public var createdAt: String?
+  public var archivedAt: String?
 
   private enum CodingKeys: String, CodingKey {
     case id, name, state, profileId, profileName, accountId, deviceId, remoteProjectId, workspaceId, plan, steps
-    case power, error, restoresWorkspace
+    case power, error, restoresWorkspace, projectId, workspaceName, keptInCloud, destroyWaitsForDevice
+    case createdAt, archivedAt
     case vendor = "provider"
   }
 
@@ -50,7 +57,12 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
     steps: [ServerSandboxSetupStep]? = nil,
     power: String? = nil,
     error: String? = nil,
-    restoresWorkspace: Bool? = nil
+    restoresWorkspace: Bool? = nil,
+    projectId: String? = nil,
+    workspaceName: String? = nil,
+    keptInCloud: Bool? = nil,
+    createdAt: String? = nil,
+    archivedAt: String? = nil
   ) {
     self.id = id
     self.vendor = vendor
@@ -67,6 +79,11 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
     self.power = power
     self.error = error
     self.restoresWorkspace = restoresWorkspace
+    self.projectId = projectId
+    self.workspaceName = workspaceName
+    self.keptInCloud = keptInCloud
+    self.createdAt = createdAt
+    self.archivedAt = archivedAt
   }
 
   public var resolvedState: ServerSandboxState { .init(rawValue: state) }

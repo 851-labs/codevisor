@@ -114,6 +114,12 @@ export const Sandbox = Schema.Struct({
   power: Schema.optional(SandboxPower),
   lastActiveAt: Schema.optional(Schema.String),
   pausedSnapshot: Schema.optional(Schema.String),
+  leftoverSnapshots: Schema.optional(Schema.Array(Schema.String)),
+  keptInCloud: Schema.optional(Schema.Boolean),
+  destroyWaitsForDevice: Schema.optional(Schema.Boolean),
+  destroyingSince: Schema.optional(Schema.String),
+  archivedAt: Schema.optional(Schema.String),
+  restoreFrom: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String)
 })
 export type Sandbox = typeof Sandbox.Type
@@ -146,9 +152,19 @@ export const CreateSandboxRequest = Schema.Struct({
   workspaceId: Schema.optional(Schema.String),
   defersWorkspace: Schema.optional(Schema.Boolean),
   harnessId: Schema.optional(Schema.String),
-  agent: Schema.optional(SandboxAgentStart)
+  agent: Schema.optional(SandboxAgentStart),
+  restoresWorkspace: Schema.optional(Schema.Boolean),
+  hasSavedWork: Schema.optional(Schema.Boolean),
+  hasSavedChats: Schema.optional(Schema.Boolean),
+  restoreFrom: Schema.optional(Schema.String)
 })
 export type CreateSandboxRequest = typeof CreateSandboxRequest.Type
+
+export const SandboxDeviceRequest = Schema.Struct({
+  publicKey: Schema.String,
+  name: Schema.optional(Schema.String)
+})
+export type SandboxDeviceRequest = typeof SandboxDeviceRequest.Type
 
 export const ClaimSandboxWorkspaceRequest = Schema.Struct({ workspaceId: Schema.String })
 export type ClaimSandboxWorkspaceRequest = typeof ClaimSandboxWorkspaceRequest.Type
@@ -286,3 +302,22 @@ export const SandboxAvailabilityResponse = Schema.Struct({
   profiles: Schema.Array(SandboxProfileAvailability)
 })
 export type SandboxAvailabilityResponse = typeof SandboxAvailabilityResponse.Type
+
+export const CLOUD_HOSTED_SANDBOX_PROVIDERS = ["daytona", "e2b", "vercel", "modal"] as const
+
+export const isCloudHostedSandboxProvider = (provider: string): boolean =>
+  (CLOUD_HOSTED_SANDBOX_PROVIDERS as ReadonlyArray<string>).includes(provider)
+
+export const SANDBOX_STATEMENT_VERSION = 1
+export const SANDBOX_CONSENT_NEEDED = "sandboxConsentNeeded"
+export const SANDBOX_CONSENT_NEEDED_MESSAGE = "Enable sandboxes in Settings › Sandboxes first"
+
+export const SandboxConsentResponse = Schema.Struct({
+  agreed: Schema.Boolean,
+  statementVersion: Schema.Number,
+  agreedVersion: Schema.optional(Schema.Number)
+})
+export type SandboxConsentResponse = typeof SandboxConsentResponse.Type
+
+export const SandboxConsentRequest = Schema.Struct({ statementVersion: Schema.Number })
+export type SandboxConsentRequest = typeof SandboxConsentRequest.Type

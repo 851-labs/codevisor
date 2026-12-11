@@ -4,7 +4,7 @@ import SwiftUI
 struct SandboxNewProviderPage: View {
   let vendor: ServerSandboxVendor
   let model: SandboxSettingsModel
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   let onAdded: (ServerSandboxProvider) -> Void
   @State private var draft: SandboxProviderDraft
   @State private var status: String?
@@ -12,7 +12,7 @@ struct SandboxNewProviderPage: View {
   init(
     vendor: ServerSandboxVendor,
     model: SandboxSettingsModel,
-    client: any CodevisorServerClienting,
+    client: any SandboxClienting,
     onAdded: @escaping (ServerSandboxProvider) -> Void
   ) {
     self.vendor = vendor

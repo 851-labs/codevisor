@@ -7,6 +7,7 @@ import {
 } from "@codevisor/harness-manager"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { sealedCredential } from "./credential-pointers.js"
 import { sharedAccountFor } from "./shared-account-store.js"
 import { fakeClaudeMachine, fleet, native } from "./shared-accounts-test-support.js"
 
@@ -35,7 +36,7 @@ const quietLogs = () => {
 }
 
 const vaultLogin = async (m: Awaited<ReturnType<ReturnType<typeof fleet>["machine"]>>) =>
-  m.vault.token((await m.shared.store.get(accountId))!.credential!)
+  m.vault.token(sealedCredential((await m.shared.store.get(accountId))!.credential!))
 
 describe("transferring this machine's Claude Code login", () => {
   it("never signs Claude Code out on its own, on any machine", async () => {

@@ -190,7 +190,7 @@ struct HomeView: View {
     #endif
     .modifier(
       ClientControlModifier(
-        name: UIDevice.current.name, platform: "ios",
+        name: ThisDevice.name, platform: "ios",
         context: clientControlContext, navigate: navigateClient, control: controlClient
       )
     )

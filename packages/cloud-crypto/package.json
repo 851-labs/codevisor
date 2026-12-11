@@ -7,6 +7,11 @@
       "@codevisor/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./sealed-package": {
+      "@codevisor/source": "./src/sealed-package.ts",
+      "types": "./dist/sealed-package.d.ts",
+      "import": "./dist/sealed-package.js"
     }
   },
   "scripts": {

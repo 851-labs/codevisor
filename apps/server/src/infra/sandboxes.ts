@@ -22,6 +22,7 @@ import { forgetAbandoned, makeAbandonments, type Abandonments } from "./sandbox-
 import { joinAccount, requireOwner, teardownMachine } from "./sandbox-account.js"
 import { startRequestedAgent } from "./sandbox-agent-start.js"
 import type { AgentOrder } from "./sandbox-agents.js"
+import type { ArchivedWorkspace } from "./sandbox-archived-workspace.js"
 import { placementOf, runsElsewhere } from "./sandbox-catalog.js"
 import type { SandboxConnections } from "./sandbox-connections.js"
 import { refreshCredentials, type SandboxCredentials } from "./sandbox-credentials.js"
@@ -108,13 +109,6 @@ export interface SandboxDeps {
   readonly clock: { readonly now: () => number; readonly sleep: (ms: number) => Promise<void> }
   readonly newId: () => string
   readonly log: (line: string) => void
-}
-
-export interface ArchivedWorkspace {
-  readonly workspaceId: string
-  readonly name: string
-  readonly projectId: string
-  readonly sandboxId: string
 }
 
 export interface Sandboxes extends SandboxRouting {

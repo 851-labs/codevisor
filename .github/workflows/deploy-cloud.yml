@@ -92,14 +92,6 @@ jobs:
           bunx turbo run typecheck test
           --filter=@codevisor/cloud --filter=@codevisor/realtime
           --filter=@codevisor/cloud-db --filter=@codevisor/cloud-realtime
-      - name: Migrate the cloud database
-        working-directory: packages/cloud-db
-        run: |
-          if [ "$TARGET" = rehearsal ]; then export CLOUD_DATABASE_URL="$REHEARSAL_DATABASE_URL"; else export CLOUD_DATABASE_URL="$PRODUCTION_DATABASE_URL"; fi
-          bun run db:migrate
-        env:
-          PRODUCTION_DATABASE_URL: ${{ (inputs.target || 'production') == 'production' && secrets.CLOUD_DATABASE_MIGRATION_URL || '' }}
-          REHEARSAL_DATABASE_URL: ${{ inputs.target == 'rehearsal' && secrets.REHEARSAL_DATABASE_MIGRATION_URL || '' }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
       - name: Check the Fly cloud app is set up
         id: fly
@@ -111,6 +103,10 @@ jobs:
             printf '%s\n' "$names" | grep -qx "$name" || missing="$missing $name"
           done
           if [ -n "$FLY_API_TOKEN" ] && [ -z "$missing" ]; then
+            if ! printf '%s\n' "$names" | grep -qx SANDBOX_SECRETS_KEY; then
+              echo "::error::The $fly_app Fly app has no SANDBOX_SECRETS_KEY, and the Node cloud won't start without it. Generate one with \`bun run --cwd apps/cloud sandbox:keygen\`, set it with \`flyctl secrets set --stage --app $fly_app SANDBOX_SECRETS_KEY=<that line>\`, keep a copy in the team password manager, then rerun. Nothing was migrated or deployed."
+              exit 1
+            fi
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           else
             echo "The $fly_app Fly app isn't set up yet (missing secrets:$missing); the Node cloud isn't deployed."
@@ -119,6 +115,14 @@ jobs:
         env:
           PRODUCTION_FLY_API_TOKEN: ${{ (inputs.target || 'production') == 'production' && secrets.FLY_API_TOKEN || '' }}
           REHEARSAL_FLY_API_TOKEN: ${{ inputs.target == 'rehearsal' && secrets.FLY_REHEARSAL_API_TOKEN || '' }}
+      - name: Migrate the cloud database
+        working-directory: packages/cloud-db
+        run: |
+          if [ "$TARGET" = rehearsal ]; then export CLOUD_DATABASE_URL="$REHEARSAL_DATABASE_URL"; else export CLOUD_DATABASE_URL="$PRODUCTION_DATABASE_URL"; fi
+          bun run db:migrate
+        env:
+          PRODUCTION_DATABASE_URL: ${{ (inputs.target || 'production') == 'production' && secrets.CLOUD_DATABASE_MIGRATION_URL || '' }}
+          REHEARSAL_DATABASE_URL: ${{ inputs.target == 'rehearsal' && secrets.REHEARSAL_DATABASE_MIGRATION_URL || '' }}
       - name: Deploy the Node cloud to Fly
         if: steps.fly.outputs.deploy == 'true'
         run: |

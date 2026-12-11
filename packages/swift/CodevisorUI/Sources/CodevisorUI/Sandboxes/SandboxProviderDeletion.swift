@@ -5,7 +5,7 @@ public struct SandboxProviderDeletion: ViewModifier {
   @Environment(AppEnvironment.self) private var environment
   @Binding var provider: ServerSandboxProvider?
   let model: SandboxSettingsModel
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   @Binding var status: String?
   let onDeleted: () -> Void
   @State private var removal: SandboxProviderRemoval?
@@ -13,7 +13,7 @@ public struct SandboxProviderDeletion: ViewModifier {
   public init(
     provider: Binding<ServerSandboxProvider?>,
     model: SandboxSettingsModel,
-    client: any CodevisorServerClienting,
+    client: any SandboxClienting,
     status: Binding<String?> = .constant(nil),
     onDeleted: @escaping () -> Void = {}
   ) {
@@ -42,8 +42,7 @@ public struct SandboxProviderDeletion: ViewModifier {
   }
 
   private var reachableMachines: [SandboxMachine] {
-    let reachable = SandboxMachine.reachable(in: environment.machines)
-    return reachable.isEmpty ? [SandboxMachine(name: "", client: client)] : reachable
+    SandboxMachine.reachable(in: environment.machines)
   }
 
   private func prepare() async {
@@ -51,7 +50,7 @@ public struct SandboxProviderDeletion: ViewModifier {
 
     let offline = SandboxMachine.offlineNames(in: environment.machines)
     status = "Checking…"
-    removal = await model.removal(of: provider, on: reachableMachines, offline: offline)
+    removal = await model.removal(of: provider, on: reachableMachines, offline: offline, cloud: client)
     status = nil
   }
 
@@ -63,7 +62,7 @@ public struct SandboxProviderDeletion: ViewModifier {
   private func delete(_ provider: ServerSandboxProvider) {
     status = "Deleting…"
     Task {
-      let deleted = await model.delete(provider, on: reachableMachines)
+      let deleted = await model.delete(provider, on: reachableMachines, cloud: client)
       status = nil
       if deleted { onDeleted() }
     }

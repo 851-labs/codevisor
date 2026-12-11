@@ -6,18 +6,44 @@ import {
   MAX_SANDBOX_WAIT_TIMEOUT_MS,
   WaitForSandboxRequest
 } from "@codevisor/api"
+import { FLEET_SANDBOX_CHATS_PATH, type Sandbox } from "@codevisor/api"
 
+import type { CloudSandboxClient } from "../infra/cloud-sandbox-client.js"
+import {
+  localRequest,
+  SandboxArchiveRequest,
+  type LocalServer,
+  type StoredArchive
+} from "../infra/sandbox-archive.js"
 import type { SandboxCatalogDeps } from "../infra/sandbox-catalog.js"
 import type { SandboxEventPublisher } from "../infra/sandbox-local-workspaces.js"
-import type { SandboxSetupPublisher } from "../infra/sandbox-setup-log.js"
+import { SandboxRestoreRequest, type RestoredPackage } from "../infra/sandbox-package-restore.js"
 import type { Sandboxes } from "../infra/sandboxes.js"
 import { appendAndPublish, HttpFailure, readSchema, writeJson } from "../server-context.js"
+import { isLocalhost } from "../server-http.js"
 import { isRoute, methodRouteId, type RouteContext } from "./route-context.js"
+import { receiveSandboxChats } from "./sandbox-chats.js"
+import { routeCloudSandboxes } from "./sandbox-cloud.js"
+import { createSandboxHere, setupPublisher } from "./sandbox-creation.js"
 import { routeSandboxSettings } from "./sandbox-settings.js"
+
+export interface CloudSandboxes extends Pick<CloudSandboxClient, "exchange"> {
+  readonly awaitingHandoff: () => Promise<ReadonlyArray<Sandbox>>
+  readonly restore: (workspaceId: string, sandboxId: string, workspaceName: string) => Promise<void>
+}
 
 export interface SandboxesService {
   readonly sandboxes: Sandboxes
+  readonly storeArchive?: (
+    request: SandboxArchiveRequest,
+    local: LocalServer
+  ) => Promise<StoredArchive>
+  readonly restorePackage?: (
+    request: SandboxRestoreRequest,
+    local: LocalServer
+  ) => Promise<RestoredPackage>
   readonly catalog: SandboxCatalogDeps
+  readonly cloud?: CloudSandboxes
   readonly bindEvents?: (publish: SandboxEventPublisher) => void
 }
 
@@ -26,7 +52,10 @@ export const routeSandboxes = async (route: RouteContext): Promise<boolean> => {
   const service = route.services.sandboxes
   if (service === undefined) throw new HttpFailure(501, "Sandboxes are unavailable here")
 
+  if (await routeCloudSandboxes(route, service)) return true
   if (await routeSandboxSettings(route, service.catalog)) return true
+  if (await routeSandboxArchive(route, service)) return true
+  if (await routeSandboxRestore(route, service)) return true
   return dispatchSandboxes(route, service.sandboxes)
 }
 
@@ -43,9 +72,7 @@ const dispatchSandboxes = async (route: RouteContext, sandboxes: Sandboxes): Pro
     return true
   }
   if (isRoute(url, request, "/v1/sandboxes", "POST")) {
-    const body = await readSchema(request, CreateSandboxRequest)
-    writeJson(response, 202, await sandboxes.create(body, setupPublisher(route)))
-    return true
+    return createSandboxHere(route, sandboxes, await readSchema(request, CreateSandboxRequest))
   }
   const destroyId = methodRouteId(route, "DELETE", "/v1/sandboxes/:id")
   if (destroyId !== undefined) {
@@ -114,8 +141,48 @@ const lastLines = (url: URL): number | undefined => {
   return last
 }
 
-export const setupPublisher =
-  (route: RouteContext): SandboxSetupPublisher =>
-  async (log) => {
-    await appendAndPublish(route.services.db, route.fanout, "sandbox.setup", log.machineId, log)
+const routeSandboxArchive = async (
+  route: RouteContext,
+  service: SandboxesService
+): Promise<boolean> => {
+  const { request, response, url } = route
+  if (!isRoute(url, request, "/v1/sandbox-archive", "POST")) return false
+  if (!isLocalhost(request.socket.remoteAddress) || service.storeArchive === undefined) {
+    throw new HttpFailure(403, "Only Codevisor Cloud, through this sandbox's provider, can do this")
   }
+  const body = await readSchema(request, SandboxArchiveRequest)
+  writeJson(response, 200, await service.storeArchive(body, thisServer(route)))
+  return true
+}
+
+const routeSandboxRestore = async (
+  route: RouteContext,
+  service: SandboxesService
+): Promise<boolean> => {
+  const { request, response, url } = route
+  if (!isRoute(url, request, "/v1/sandbox-restore", "POST")) return false
+  if (!isLocalhost(request.socket.remoteAddress) || service.restorePackage === undefined) {
+    throw new HttpFailure(403, "Only Codevisor Cloud, through this sandbox's provider, can do this")
+  }
+  const body = await readSchema(request, SandboxRestoreRequest)
+  writeJson(response, 200, await service.restorePackage(body, thisServer(route)))
+  return true
+}
+
+const thisServer = (route: RouteContext): LocalServer => {
+  const request = localRequest(`http://127.0.0.1:${String(route.request.socket.localPort)}`)
+  const self = { machineId: route.config.id, machineName: route.config.name }
+  return {
+    request,
+    invoke: async (tool, args) => {
+      if (tool === FLEET_SANDBOX_CHATS_PATH) {
+        return receiveSandboxChats(
+          route,
+          { origin: self, verified: true, fromConnectedAgent: false },
+          args
+        )
+      }
+      throw new HttpFailure(400, `Can't restore or package with ${tool}`)
+    }
+  }
+}

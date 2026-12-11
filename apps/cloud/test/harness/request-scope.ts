@@ -4,6 +4,7 @@ import type { RealtimeTransport } from "@codevisor/cloud-realtime"
 import type { CloudBindings, CloudEnv } from "../../src/env.js"
 import { postgresRateLimitStorage } from "../../src/postgres-rate-limit.js"
 import { cloudRealtimeSigner, realtimeClient } from "../../src/realtime.js"
+import { testSandboxRuntime } from "./sandbox-runtime.js"
 
 export const withRequestScope = async <T>(
   bindings: CloudBindings,
@@ -20,7 +21,8 @@ export const withRequestScope = async <T>(
     DB: database.db,
     realtimeSigner,
     realtime: realtimeClient(bindings, realtimeSigner, realtime),
-    rateLimitStorage: postgresRateLimitStorage(database.db)
+    rateLimitStorage: postgresRateLimitStorage(database.db),
+    sandboxRuntime: testSandboxRuntime
   }
   try {
     return await handle(

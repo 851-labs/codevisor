@@ -6,6 +6,7 @@ import type {
   SaveSandboxAccountRequest,
   SaveSandboxProfileRequest
 } from "@codevisor/api"
+import { isCloudHostedSandboxProvider, SANDBOX_CONSENT_NEEDED_MESSAGE } from "@codevisor/api"
 import {
   keepingSecrets,
   readAccountValues,
@@ -256,6 +257,8 @@ const disabledReasonFor = async (
   profile: SandboxProfile
 ): Promise<string | undefined> => {
   const adapter = deps.adapters.get(profile.provider)
+  if (adapter === undefined && isCloudHostedSandboxProvider(profile.provider))
+    return SANDBOX_CONSENT_NEEDED_MESSAGE
   if (adapter === undefined) return `Update Codevisor to use ${profile.provider} sandboxes`
 
   const { definition } = adapter

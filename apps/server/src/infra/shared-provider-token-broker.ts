@@ -4,13 +4,13 @@ import {
   MANAGED_REFRESH_PREFIX,
   providerCredential,
   SharedCredentialError,
-  type SharedCredentialVault,
   type SharedTokenBundle
 } from "@codevisor/harness-manager"
 import { Schema } from "effect"
 
 import { BoundedBody, isLocalhost } from "../server-http.js"
 import { field, isRecord } from "../unknown-values.js"
+import type { PointerVault } from "./credential-pointers.js"
 import type { SharedProviderRecord, SharedProviderStore } from "./shared-provider-store.js"
 
 const Capability = Schema.Struct({
@@ -30,7 +30,7 @@ type LocalEntries = Awaited<ReturnType<SharedProviderStore["localEntries"]>>
 const maxTokenRequestBytes = 16_384
 
 export const makeProviderTokenBroker =
-  (store: SharedProviderStore, vault: SharedCredentialVault) =>
+  (store: SharedProviderStore, vault: PointerVault) =>
   async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     response.setHeader("Cache-Control", "no-store")
     if (isForeignCaller(request)) return reply(response, 403)

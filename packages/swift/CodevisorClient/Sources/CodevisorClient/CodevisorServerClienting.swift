@@ -3,7 +3,9 @@ import CodevisorProtocol
 import Foundation
 import TranscriptKit
 
-public protocol CodevisorServerClienting: BrowserStateClienting, BrowserFaviconClienting, SimulatorClienting {
+public protocol CodevisorServerClienting: BrowserStateClienting, BrowserFaviconClienting, SimulatorClienting,
+  SandboxClienting
+{
   func waitUntilConnected() async -> Bool
   var isReconnecting: Bool { get }
   func sharedHarnessAccount(
@@ -206,23 +208,6 @@ public protocol CodevisorServerClienting: BrowserStateClienting, BrowserFaviconC
   func createDirectory(path: String) async throws -> String
   func createProjectFromGit(id: UUID, url: String, name: String?) async throws -> ServerProject
   func projectSetupSource(projectId: UUID) async throws -> ServerProjectSetupSource
-  func sandboxVendors() async throws -> ServerSandboxVendors
-  func sandboxProviders() async throws -> [ServerSandboxProvider]
-  func createSandboxProvider(_ request: ServerSandboxProviderRequest) async throws -> ServerSandboxProvider
-  func updateSandboxProvider(id: String, _ request: ServerSandboxProviderRequest) async throws -> ServerSandboxProvider
-  func sandboxProviderMaximums(id: String) async throws -> [String: Double]
-  func deleteSandboxProviderAndProfiles(id: String) async throws
-  func sandboxProfiles() async throws -> [ServerSandboxProfile]
-  func createSandboxProfile(_ request: ServerSandboxProfileRequest) async throws -> ServerSandboxProfile
-  func updateSandboxProfile(id: String, _ request: ServerSandboxProfileRequest) async throws -> ServerSandboxProfile
-  func deleteSandboxProfile(id: String) async throws
-  func sandboxAvailability() async throws -> [ServerSandboxAvailability]
-  func sandboxes() async throws -> [ServerSandbox]
-  func destroySandbox(id: String) async throws
-  func wakeSandbox(id: String) async throws -> ServerSandbox
-  func createSandbox(_ request: ServerSandboxRequest) async throws -> ServerSandbox
-  func claimSandboxWorkspace(id: String, workspaceId: UUID) async throws -> ServerSandbox
-  func chooseSandboxHarness(id: String, harnessId: String) async throws
   func readProjectEnvFiles(projectId: UUID, paths: [String]) async throws -> [ServerProjectEnvFileContent]
   func publishProjectRemote(projectId: UUID, url: String, initialize: Bool) async throws -> ServerProject
   func setUpProjectFromGit(_ request: ServerProjectSetupRequest) async throws -> ServerProject

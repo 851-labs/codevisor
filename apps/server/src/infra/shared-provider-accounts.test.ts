@@ -8,6 +8,7 @@ import { Schema } from "effect"
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest"
 
 import { run } from "../test-support.js"
+import { sealedCredential } from "./credential-pointers.js"
 import { fleet } from "./shared-accounts-test-support.js"
 import { providerSlot } from "./shared-provider-store.js"
 
@@ -66,7 +67,7 @@ describe("provider accounts across machines", () => {
     await sync(a, b)
     expect(await b.shared.providers.configured("grok-build", "default")).toEqual(["xai"])
     const row = await b.shared.providers.store.get(providerSlot("grok-build", "default", "xai"))
-    const bundle = await b.vault.token(row!.credential)
+    const bundle = await b.vault.token(sealedCredential(row!.credential))
     expect(bundle).toMatchObject({
       accessToken: jwt("grok-user"),
       ownership: "external",
@@ -176,7 +177,7 @@ describe("provider accounts across machines", () => {
     const row = (await host.shared.providers.store.get(
       providerSlot("grok-build", "default", "xai")
     ))!
-    expect(await host.vault.token(row.credential)).toMatchObject({
+    expect(await host.vault.token(sealedCredential(row.credential))).toMatchObject({
       ownership: "external",
       organizationId: "team"
     })
@@ -255,8 +256,12 @@ describe("provider accounts across machines", () => {
     expect((await host.shared.providers.store.get(slot))?.credential.id).toBe(
       original.credential.id
     )
-    expect((await host.vault.token(original.credential)).accessToken).toBe("opaque-next")
-    expect((await host.vault.token(original.credential)).refreshToken).toBeUndefined()
+    expect((await host.vault.token(sealedCredential(original.credential))).accessToken).toBe(
+      "opaque-next"
+    )
+    expect(
+      (await host.vault.token(sealedCredential(original.credential))).refreshToken
+    ).toBeUndefined()
   })
 
   it("clears the previous shared API key after OAuth succeeds and leaves unrelated keys alone", async () => {
@@ -364,7 +369,7 @@ describe("provider accounts across machines", () => {
     await sync(a, b)
     const slot = providerSlot("pi", "default", "anthropic")
     const row = (await b.shared.providers.store.get(slot))!
-    const mirrored = await b.vault.token(row.credential)
+    const mirrored = await b.vault.token(sealedCredential(row.credential))
     expect(mirrored.ownership).toBe("external")
     expect(mirrored.refreshToken).toBeUndefined()
     expect(JSON.stringify(mirrored)).not.toContain("refresh-alice")
@@ -372,7 +377,7 @@ describe("provider accounts across machines", () => {
     await atomicWriteJson(path, { anthropic: { ...credential(), access, expires: 7_200_000 } })
     await a.shared.providers.reconcile()
     vi.setSystemTime(Date.now() + 5 * 60_000)
-    expect((await b.vault.token(row.credential)).accessToken).toBe(access)
+    expect((await b.vault.token(sealedCredential(row.credential))).accessToken).toBe(access)
     await atomicWriteJson(join(b.dataDir, ".pi", "agent", "auth.json"), {
       anthropic: credential("bob")
     })

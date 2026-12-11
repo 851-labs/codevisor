@@ -1,4 +1,5 @@
 import type { CreateMcpServerRequest, UpdateMcpServerRequest } from "@codevisor/api"
+import { credentialPointer } from "@codevisor/harness-manager"
 import type { McpCredentialReference } from "@codevisor/mcp"
 
 import { field } from "../unknown-values.js"
@@ -188,16 +189,8 @@ const stdioSecretsUpdate = (local: McpLike, wanted: SyncedMcpValue): UpdateMcpSe
   }
 }
 
-const oauthCredential = (value: unknown): McpCredentialReference | null | undefined => {
-  if (value === null) return null
-  if (typeof value !== "object") return undefined
-  const candidate = value as Partial<McpCredentialReference>
-  if (typeof candidate.id !== "string" || !/^[a-zA-Z0-9_-]{16,100}$/.test(candidate.id))
-    return undefined
-  if (typeof candidate.key !== "string" || !/^[a-zA-Z0-9_-]{43}$/.test(candidate.key))
-    return undefined
-  return { id: candidate.id, key: candidate.key }
-}
+const oauthCredential = (value: unknown): McpCredentialReference | null | undefined =>
+  value === null ? null : credentialPointer(value)
 
 const sortedRecord = (
   value: Readonly<Record<string, string>> | undefined

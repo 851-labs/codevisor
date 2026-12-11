@@ -118,6 +118,53 @@ been removed; CI checks that `/api/ops/*` answers 404. To change one, update
 it with `flyctl secrets set` and in 1Password. `REALTIME_SIGNING_KEY` is also
 an Actions secret, because CI signs with it.
 
+## Sandboxes
+
+The cloud manages cloud-provider sandboxes (Daytona, E2B, Vercel, Modal), so
+none of the user's devices has to be online to create, wake, pause or destroy
+one. The code is in `src/sandboxes/`; the provider interface every provider
+implements is `SandboxLifecycle` in `packages/sandboxes/src/lifecycle.ts`
+(create, start, stop, destroy, status, plus exec). Every input and output is
+plain data (`serveLifecycleCall`), so a Mac can later serve the same calls for
+Tart and Apple containers over its realtime connection.
+
+- **Consent.** Nothing is stored until the person agrees to the statement
+  (`PUT /api/sandbox-consent`, apps only; a machine key can't agree). Removing
+  the last provider deletes everything stored for sandboxes.
+- **What's stored.** Provider keys; the user's machine environment, exactly the
+  namespaces the apps sync to every machine (`MACHINE_ENVIRONMENT_NAMESPACES` in
+  `@codevisor/api`, checked against the app's list), the skill files they
+  reference, and git sign-ins. All of it is in `sandbox_secret`, sealed with
+  AES-256-GCM under a per-user key derived (HKDF-SHA256) from
+  `SANDBOX_SECRETS_KEY`, bound to its user, kind and name. Values are opened
+  only to use them and are never logged or returned to any client.
+- **`SANDBOX_SECRETS_KEY`** is `<version>:<32 bytes, base64url>` entries,
+  comma-separated; the highest version seals and every listed version opens,
+  so rotating is adding a version. Generate an entry with
+  `bun run --cwd apps/cloud sandbox:keygen` (pass a higher version to rotate).
+  It's required on Fly: the Node cloud refuses to start without a valid one,
+  and the deploy stops before migrating if the Fly app doesn't have it. Locally
+  it's optional, and sandbox storage answers 503 without it.
+- **Create** runs in the cloud: the provider's sandbox, Codevisor installed with
+  a cloud-minted invite, the machine environment copied in, the repository
+  cloned and the agent started, all through the provider's exec API (`curl` to
+  the sandbox's own server), so the cloud never holds a socket. A sandbox never
+  gets a sign-in's sealing key: `credential: {id, key}` becomes
+  `{id, cloud: true}`, and the sandbox asks
+  `POST /api/machine/sandbox-credentials/:id/token` for the current token. The
+  cloud refreshes it under the same hub lease machines use.
+- **Destroy** saves first: the sandbox packages its chats and git work sealed to
+  the user's machines, uploads it, and only once Codevisor Cloud has it stored
+  is the sandbox destroyed. If the package can't be stored, nothing is
+  destroyed and the sandbox says why.
+- **Tending** (every 2 minutes, behind an advisory lock): pauses a sandbox
+  idle for its profile's pause-after, keeps alive or renews providers with time
+  limits, and marks setup interrupted by a restart.
+- `SANDBOX_INSTALL_URL`, `SANDBOX_SERVER_ARCHIVE_BASE` and `SANDBOX_DEV_INSTANCE`
+  point sandboxes at a development build; unset in production.
+- `SANDBOX_CLOUD_URL` is the address a sandbox on a provider's network uses to
+  reach this cloud, when that differs from the advertised API address.
+
 ## Data
 
 Accounts, sessions, api keys and everything else shared across hubs live in

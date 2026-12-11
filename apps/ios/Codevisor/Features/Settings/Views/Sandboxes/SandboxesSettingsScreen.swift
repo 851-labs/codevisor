@@ -15,13 +15,13 @@ struct SandboxesSettingsScreen: View {
     return ready?.id ?? machines.selectedMachineId
   }
 
-  private var client: any CodevisorServerClienting {
-    environment.machines.client(for: Self.machineId(in: environment.machines))
+  private var client: any SandboxClienting {
+    environment.sandboxClient(onMachine: Self.machineId(in: environment.machines))
   }
 
   var body: some View {
     List {
-      if !model.hasNothingSetUp {
+      if !model.hasNothingSetUp && !model.needsEnabling {
         SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting) {
           navigate(.push(.editProfile(profileId: $0.id)))
         }
@@ -29,7 +29,9 @@ struct SandboxesSettingsScreen: View {
     }
     .environment(\.defaultMinListRowHeight, SandboxProviderTitleRow.height)
     .overlay {
-      if model.hasNothingSetUp {
+      if model.needsEnabling {
+        SandboxEnableScreen(model: model, client: client)
+      } else if model.hasNothingSetUp {
         SandboxEmptyState()
       }
     }
@@ -37,8 +39,10 @@ struct SandboxesSettingsScreen: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        SandboxAddProviderButton(isPrimary: model.hasNothingSetUp) { sheet = .newProvider }
-          .disabled(!model.hasLoaded)
+        if !model.needsEnabling {
+          SandboxAddProviderButton(isPrimary: model.hasNothingSetUp) { sheet = .newProvider }
+            .disabled(!model.hasLoaded)
+        }
       }
     }
     .modifier(SandboxSettingsSheets(sheet: $sheet, model: model, client: client))
@@ -50,7 +54,7 @@ struct SandboxesSettingsScreen: View {
 
   private var reloadKey: [String] {
     let revisions = SandboxSettingsModel.syncNamespaces.map { environment.configSync.revisionsByNamespace[$0] ?? 0 }
-    return reachableMachines.map(\.id) + revisions.map(String.init)
+    return reachableMachines.map(\.id) + revisions.map(String.init) + [String(environment.cloud.sandboxClient != nil)]
   }
 
   private var reachableMachines: [CodevisorMachine] {

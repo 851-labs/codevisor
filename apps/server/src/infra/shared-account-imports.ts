@@ -6,6 +6,7 @@ import type { SharedCredentialVault, SharedTokenBundle } from "@codevisor/harnes
 import { Effect } from "effect"
 
 import { makeClaudeLoginTakeover, type MachineClaudeLogin } from "./claude-login-takeover.js"
+import { sealedCredential } from "./credential-pointers.js"
 import { machineLoginReplacesDeadGrant } from "./shared-account-dead-grants.js"
 import type { LocalAccountRows } from "./shared-account-local-rows.js"
 import type { SharedAccountLocalState } from "./shared-account-local-state.js"
@@ -53,12 +54,14 @@ export const makeSharedAccountImports = (deps: SharedAccountImportsDeps) => {
       explicit = true
     }
 
-    const keptGrant = explicit ? undefined : previous?.credential
+    const previousGrant =
+      previous?.credential === undefined ? undefined : sealedCredential(previous.credential)
+    const keptGrant = explicit ? undefined : previousGrant
     if (keptGrant) {
       if (bundle.ownership === "external") await vault.publishExternal(keptGrant, bundle)
     } else {
       const credential = await vault.create(bundle)
-      if (previous?.credential) await vault.revoke(previous.credential)
+      if (previousGrant) await vault.revoke(previousGrant)
       await store.save(sharedAccountFor(bundle, credential, previous, serverId, label))
     }
 

@@ -5,6 +5,7 @@ import type { HarnessAccountContext } from "@codevisor/agent-runtime"
 import type { HarnessAccount } from "@codevisor/api"
 import type { CodevisorDatabaseService, HarnessAccountRecord } from "@codevisor/db"
 import {
+  isCloudCredential,
   removeAntigravityAuth,
   removeMuseAuth,
   SharedCredentialError
@@ -95,7 +96,9 @@ export const makeSharedAccountLifecycle = (deps: SharedAccountLifecycleDeps) => 
     const account = await credentials.resolve(id)
     if (!account) return undefined
 
-    if (account.credential) await deps.vault.revoke(account.credential)
+    if (account.credential && !isCloudCredential(account.credential)) {
+      await deps.vault.revoke(account.credential)
+    }
     await store.remove(account.id)
     gateway.forget(account.id)
 

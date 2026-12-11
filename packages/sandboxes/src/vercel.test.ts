@@ -220,11 +220,20 @@ const fakeAccount = (teams: ReadonlyArray<VercelTeam>, user: VercelUser = {}) =>
       project: (teamId, name) => {
         projects.push({ teamId, name })
         return Promise.resolve(`prj_${teamId}`)
-      }
+      },
+      scopedProject: () => Promise.resolve(undefined)
     }
   }
   return { connect, tokens, projects }
 }
+
+const projectScopedAccount =
+  (scope: { teamId: string; projectId: string } | undefined) => (): VercelAccount => ({
+    user: () => Promise.reject(new Error("User not found.")),
+    teams: () => Promise.reject(new Error("You don't have permission to list the team.")),
+    project: () => Promise.reject(new Error("unused")),
+    scopedProject: (name) => Promise.resolve(name === "codevisor-sandboxes" ? scope : undefined)
+  })
 
 describe("Vercel Sandbox adapter", () => {
   it("asks only for an access token, with the team offered when the token reaches several", () => {
@@ -246,6 +255,32 @@ describe("Vercel Sandbox adapter", () => {
 
     expect(provider.definition).toBe(VERCEL_DEFINITION)
     expect(credentials).toEqual([{ token: "tok-1", teamId: "team_me", projectId: "prj_1" }])
+  })
+
+  it("accepts a token limited to the codevisor-sandboxes project, taking the team and project from it", async () => {
+    const { client, calls } = fakeVercel()
+    const credentials: VercelCredentials[] = []
+    const adapter = vercelAdapter(
+      (given) => {
+        credentials.push(given)
+        return client
+      },
+      projectScopedAccount({ teamId: "team_labs", projectId: "prj_sandboxes" })
+    )
+
+    const verified = await adapter.verify?.({ token: "tok-scoped" })
+
+    expect(verified).toEqual({ resolved: { teamId: "team_labs", projectId: "prj_sandboxes" } })
+    expect(credentials).toEqual([
+      { token: "tok-scoped", teamId: "team_labs", projectId: "prj_sandboxes" }
+    ])
+    expect(calls).toEqual([{ list: { "codevisor-owner": "codevisor-verify" } }])
+  })
+
+  it("still refuses a token that can see neither its teams nor the codevisor-sandboxes project", async () => {
+    const adapter = vercelAdapter(() => fakeVercel().client, projectScopedAccount(undefined))
+
+    await expect(adapter.verify?.({ token: "tok-other" })).rejects.toThrow("User not found.")
   })
 
   it("finds the token's only team, keeps sandboxes in a codevisor-sandboxes project there and names the account by its email", async () => {

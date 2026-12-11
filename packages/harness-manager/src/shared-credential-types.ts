@@ -62,6 +62,29 @@ export interface SharedCredentialReference {
   readonly key: string
 }
 
+export interface CloudCredentialReference {
+  readonly id: string
+  readonly cloud: true
+}
+
+export type CredentialPointer = SharedCredentialReference | CloudCredentialReference
+
+const CREDENTIAL_ID = /^[\w-]{16,100}$/
+const CREDENTIAL_KEY = /^[\w-]{43}$/
+
+export const credentialPointer = (value: unknown): CredentialPointer | undefined => {
+  if (!isRecord(value) || typeof value.id !== "string" || !CREDENTIAL_ID.test(value.id))
+    return undefined
+  if (value.cloud === true) return { id: value.id, cloud: true }
+  return typeof value.key === "string" && CREDENTIAL_KEY.test(value.key)
+    ? { id: value.id, key: value.key }
+    : undefined
+}
+
+export const isCloudCredential = (
+  pointer: CredentialPointer
+): pointer is CloudCredentialReference => "cloud" in pointer
+
 export type CredentialCoordinator = (
   id: string,
   command: CredentialCommand
@@ -96,3 +119,48 @@ export class OAuthRefreshRejected extends SharedCredentialError {
     super("reauthenticate")
   }
 }
+
+const CREDENTIAL_FIELDS = new Set(["credential", "oauthCredential"])
+
+export const withCloudPointers = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withCloudPointers)
+  if (!isRecord(value)) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, inner]) => [
+      key,
+      CREDENTIAL_FIELDS.has(key) ? cloudPointerFor(inner) : withCloudPointers(inner)
+    ])
+  )
+}
+
+const cloudPointerFor = (credential: unknown): unknown => {
+  const pointer = credentialPointer(credential)
+  if (pointer === undefined) return withCloudPointers(credential)
+  return { id: pointer.id, cloud: true }
+}
+
+const pointersIn = (value: unknown): ReadonlyArray<CredentialPointer> => {
+  if (Array.isArray(value)) return value.flatMap(pointersIn)
+  if (!isRecord(value)) return []
+  return Object.entries(value).flatMap(([key, inner]) => {
+    const pointer = CREDENTIAL_FIELDS.has(key) ? credentialPointer(inner) : undefined
+    return pointer === undefined ? pointersIn(inner) : [pointer]
+  })
+}
+
+export const holdsCloudPointer = (value: unknown): boolean =>
+  pointersIn(value).some(isCloudCredential)
+
+export const sealedReferenceIn = (
+  value: unknown,
+  credentialId: string
+): SharedCredentialReference | undefined =>
+  pointersIn(value).find(
+    (pointer): pointer is SharedCredentialReference =>
+      pointer.id === credentialId && !isCloudCredential(pointer)
+  )
+
+export const withoutRefreshToken = ({
+  refreshToken: _refreshToken,
+  ...current
+}: SharedTokenBundle): SharedTokenBundle => current

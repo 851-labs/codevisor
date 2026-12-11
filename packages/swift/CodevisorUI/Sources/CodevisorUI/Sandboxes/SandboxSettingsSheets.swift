@@ -4,11 +4,10 @@ import SwiftUI
 public struct SandboxSettingsSheets: ViewModifier {
   @Binding var sheet: SandboxSettingsSheet?
   let model: SandboxSettingsModel
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   @State private var addedProvider: ServerSandboxProvider?
 
-  public init(sheet: Binding<SandboxSettingsSheet?>, model: SandboxSettingsModel, client: any CodevisorServerClienting)
-  {
+  public init(sheet: Binding<SandboxSettingsSheet?>, model: SandboxSettingsModel, client: any SandboxClienting) {
     _sheet = sheet
     self.model = model
     self.client = client

@@ -88,6 +88,7 @@ export interface CodevisorServerConfig {
   readonly cloud?: CloudServerControl | undefined
   readonly icon?: string | undefined
   readonly workspaceGit?: boolean | undefined
+  readonly signInsFromCloud?: boolean | undefined
   readonly firstRunProjects?: FirstRunProjectsConfig | undefined
 }
 

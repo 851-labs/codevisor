@@ -5,6 +5,7 @@ import {
   E2B_DEFINITION,
   e2bAdapter,
   makeE2bProvider,
+  sizedTemplateName,
   type E2bClient,
   type E2bSandboxInfo
 } from "./e2b.js"
@@ -67,28 +68,55 @@ const fakeE2b = (sandboxes: E2bSandboxInfo[] = []) => {
     list: (metadata) => {
       calls.push({ list: metadata })
       return Promise.resolve(sandboxes)
+    },
+    sizedTemplate: (template, size) => {
+      calls.push({ sizedTemplate: template, ...size })
+      return Promise.resolve(`${template}-${size.cpuCount}c-${size.memoryMB}m`)
     }
   }
   return { client, calls }
 }
 
 describe("E2B provider", () => {
-  it("creates a tagged sandbox from the template with an hour the manager extends", async () => {
+  it("creates a tagged sandbox from the template at the profile's size, with an hour the manager extends", async () => {
     const { client, calls } = fakeE2b()
     const provider = makeE2bProvider(client)
 
-    const created = await provider.create(spec, { template: "base", pauseAfter: "30" })
+    const created = await provider.create(spec, {
+      template: "base",
+      cpu: 2,
+      memoryGiB: 4,
+      pauseAfter: "30"
+    })
 
     expect(created).toEqual({
       providerMachineId: "sbx-1",
       platform: "linux",
       expiresAt: "2026-10-23T12:00:00.000Z"
     })
-    expect(calls[0]).toEqual({
-      create: "base",
-      timeoutMs: 3_600_000,
-      metadata: { "codevisor-owner": "device-a", "codevisor-machine": "m1" }
-    })
+    expect(calls).toEqual([
+      { sizedTemplate: "base", cpuCount: 2, memoryMB: 4096 },
+      {
+        create: "base-2c-4096m",
+        timeoutMs: 3_600_000,
+        metadata: { "codevisor-owner": "device-a", "codevisor-machine": "m1" }
+      }
+    ])
+  })
+
+  it("sizes a profile saved before it had a size at 2 CPUs and 4 GiB, like the other providers", async () => {
+    const { client, calls } = fakeE2b()
+
+    await makeE2bProvider(client).create(spec, { template: "base", pauseAfter: "30" })
+
+    expect(calls[0]).toEqual({ sizedTemplate: "base", cpuCount: 2, memoryMB: 4096 })
+  })
+
+  it("names a sized template after the template it copies and its size", () => {
+    expect(sizedTemplateName("base", { cpuCount: 2, memoryMB: 4096 })).toBe("codevisor-base-2c-4g")
+    expect(sizedTemplateName("Team/My_Template:v1", { cpuCount: 4, memoryMB: 8192 })).toBe(
+      "codevisor-team-my-template-v1-4c-8g"
+    )
   })
 
   it("runs scripts as root with a default timeout and forwards stdin", async () => {
@@ -191,7 +219,11 @@ const fakeModal = (running: Record<string, boolean>) => {
         { sandboxId: "sb-2", tags: {} }
       ])
     },
-    snapshot: (sandboxId) => Promise.resolve(`im-${sandboxId}`)
+    snapshot: (sandboxId) => Promise.resolve(`im-${sandboxId}`),
+    deleteImage: (imageId) => {
+      calls.push({ deleteImage: imageId })
+      return Promise.resolve()
+    }
   }
   return { client, calls }
 }
@@ -236,6 +268,14 @@ describe("Modal provider", () => {
       { terminate: "sb-1" },
       expect.objectContaining({ snapshot: "im-sb-1", cpu: 4, timeoutMs: 86_400_000 })
     ])
+  })
+
+  it("discards a snapshot by deleting its image", async () => {
+    const { client, calls } = fakeModal({})
+
+    await makeModalProvider(client).pausing?.discard?.("im-sb-1")
+
+    expect(calls).toEqual([{ deleteImage: "im-sb-1" }])
   })
 
   it("can't wake a sandbox without a snapshot, and offers no Never", async () => {
@@ -338,7 +378,7 @@ describe("provider catalog", () => {
         },
         secrets: 1
       },
-      E2B: { defaults: { template: "base", pauseAfter: "30" }, secrets: 1 },
+      E2B: { defaults: { template: "base", cpu: 2, memoryGiB: 4, pauseAfter: "30" }, secrets: 1 },
       Modal: {
         defaults: { image: "debian:bookworm-slim", cpu: 2, memoryGiB: 4, pauseAfter: "30" },
         secrets: 1

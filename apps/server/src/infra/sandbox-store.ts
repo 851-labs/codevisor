@@ -1,4 +1,4 @@
-import { Sandbox } from "@codevisor/api"
+import { isCloudHostedSandboxProvider, Sandbox } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { latestSyncTimestamp, nextSyncTimestamp, type SyncEntryRecord } from "@codevisor/sync"
 import { Option, Schema } from "effect"
@@ -106,3 +106,16 @@ const migrateLegacyRecords = async (
 
 const byCreation = (a: Sandbox, b: Sandbox): number =>
   a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
+
+export const managedHere = (store: SandboxRecordStore): SandboxRecordStore => {
+  const list = async () =>
+    (await store.list()).filter((sandbox) => !isCloudHostedSandboxProvider(sandbox.provider))
+  return {
+    ...store,
+    list,
+    get: async (id) => (await list()).find((sandbox) => sandbox.id === id)
+  }
+}
+
+export const awaitingHandoff = async (store: SandboxRecordStore): Promise<ReadonlyArray<Sandbox>> =>
+  (await store.list()).filter((sandbox) => isCloudHostedSandboxProvider(sandbox.provider))

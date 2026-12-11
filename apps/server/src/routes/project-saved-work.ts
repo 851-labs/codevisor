@@ -36,15 +36,23 @@ export const restoreProjectWork = async (
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<boolean> => {
-  const work = await readSchema(request, SavedProjectWork)
+  await applySavedWork(services, serverId, projectId, await readSchema(request, SavedProjectWork))
+  writeJson(response, 204, undefined)
+  return true
+}
+
+export const applySavedWork = async (
+  services: CodevisorServerServices,
+  serverId: string,
+  projectId: string,
+  work: SavedProjectWork
+): Promise<void> => {
   const checkout = await projectCheckout(services, serverId, projectId)
   await services.checkouts.restoreSavedWork(
     checkout.folderPath,
     savedWorkOf(work),
     checkout.environment
   )
-  writeJson(response, 204, undefined)
-  return true
 }
 
 const projectCheckout = async (

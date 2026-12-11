@@ -19,7 +19,9 @@ struct HomeSidebarArchivedRows {
     guard !bots.isEmpty || !workspaces.isEmpty else { return [] }
     guard isExpanded.wrappedValue else { return [header] }
 
-    return [header] + carded(bots.flatMap(archivedBotRows) + workspaces.map(workspaceRow) + showMoreRows)
+    return [header]
+      + carded(
+        bots.flatMap(archivedBotRows) + workspaces.map(workspaceRow) + showMoreRows)
   }
 
   private var header: Row {

@@ -1,7 +1,5 @@
 import { CLOUD_PROTOCOL_VERSION } from "@codevisor/api"
-import { apikey } from "@codevisor/cloud-db/schema"
 import { isMachineIcon, relayMap, type MachineUpdate } from "@codevisor/cloud-realtime"
-import { eq, inArray } from "drizzle-orm"
 import { Hono } from "hono"
 
 import { hasAppleAuth } from "./apple-auth.js"
@@ -14,9 +12,9 @@ import { hasEmailAuth } from "./email-auth.js"
 import { advertisedEndpoints } from "./endpoints.js"
 import { DEV_USER, isDevAuthEnabled, type CloudEnv } from "./env.js"
 import { inboxRoutes } from "./inbox-routes.js"
-import { forgetLegacyTunnelEndpoints } from "./legacy-inboxes.js"
 import { machineInviteRoutes } from "./machine-invites.js"
-import { metadataDeviceId, verifyMachineKey } from "./machine-keys.js"
+import { verifyMachineKey } from "./machine-keys.js"
+import { removeMachine } from "./machine-removal.js"
 import { oauthClientRoutes } from "./oauth-clients.js"
 import { oauthRelayRoutes } from "./oauth-relay.js"
 import { oauthServerRoutes } from "./oauth-server-routes.js"
@@ -30,6 +28,11 @@ import { pluginOAuthCallback } from "./plugin-oauth-callback.js"
 import { realtimeTickets } from "./realtime-tickets.js"
 import { accountRealtime } from "./realtime.js"
 import { roleRoutes } from "./role-routes.js"
+import { sandboxArchiveRoutes } from "./sandboxes/archive-routes.js"
+import { sandboxEnvironmentRoutes } from "./sandboxes/environment-routes.js"
+import { sandboxRoutes } from "./sandboxes/sandbox-routes.js"
+import { sandboxSettingsRoutes } from "./sandboxes/settings-routes.js"
+import { sandboxTokenRoutes } from "./sandboxes/token-routes.js"
 import { CLOUD_VERSION } from "./version.js"
 import { webhookReceiverDocument } from "./webhook-receivers.js"
 
@@ -55,6 +58,11 @@ app.route("/", oauthRelayRoutes)
 app.route("/", oauthServerRoutes)
 app.route("/", connectedAgentRoutes)
 app.route("/", roleRoutes)
+app.route("/", sandboxSettingsRoutes)
+app.route("/", sandboxEnvironmentRoutes)
+app.route("/", sandboxRoutes)
+app.route("/", sandboxArchiveRoutes)
+app.route("/", sandboxTokenRoutes)
 
 app.get("/.well-known/codevisor", (c) => {
   const endpoints = advertisedEndpoints(c.env)
@@ -212,22 +220,6 @@ app.post("/api/machines/:deviceId/rename", async (c) => {
   return renamed ? c.json({ ok: true }) : c.json({ error: "unknown machine" }, 404)
 })
 
-const removeMachine = async (
-  env: CloudEnv,
-  userId: string,
-  deviceId: string,
-  request: Request
-): Promise<boolean> => {
-  const keys = await userApiKeys(env, userId)
-  const revoked = keys.filter((row) => metadataDeviceId(row.metadata) === deviceId)
-  await deleteApiKeys(
-    env,
-    revoked.map((row) => row.id)
-  )
-  await forgetLegacyTunnelEndpoints(env.DB, userId, deviceId)
-  return accountRealtime(env, userId, request).removeMachine(deviceId)
-}
-
 app.delete("/api/machines/:deviceId", async (c) => {
   const userId = await sessionUserId(c.env, c.req.raw.headers)
   if (userId === undefined) return c.json({ error: "unauthorized" }, 401)
@@ -265,14 +257,3 @@ app.get("/login", (c) => loginPage(c))
 app.get("/dev-login", (c) => devLoginPage(c))
 app.get("/device", async (c) => devicePage(c))
 app.get("/auth/handoff", nativeHandoff)
-
-const userApiKeys = (env: CloudEnv, userId: string) =>
-  env.DB.select({ id: apikey.id, metadata: apikey.metadata })
-    .from(apikey)
-    .where(eq(apikey.referenceId, userId))
-
-const deleteApiKeys = async (env: CloudEnv, ids: ReadonlyArray<string>): Promise<void> => {
-  if (ids.length === 0) return
-
-  await env.DB.delete(apikey).where(inArray(apikey.id, [...ids]))
-}

@@ -1,4 +1,4 @@
-import { decode, SandboxSetupLogResponse } from "@codevisor/api"
+import { decode, FLEET_SANDBOX_CHATS_PATH, SandboxSetupLogResponse } from "@codevisor/api"
 import { machineField } from "@codevisor/sandboxes"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -216,19 +216,21 @@ describe("sandbox profiles", () => {
       id: "studio",
       values: { machineId: "server-studio" }
     })
-    await harness.settings.putProfile({ ...FAKE_PROFILE, id: "newer", provider: "vercel" })
+    await harness.settings.putProfile({ ...FAKE_PROFILE, id: "newer", provider: "tart" })
+    await harness.settings.putProfile({ ...FAKE_PROFILE, id: "waiting", provider: "vercel" })
 
     const availability = await jsonRequest(server, "/v1/sandbox-profiles/availability")
 
     expect(availability.body).toEqual({
       profiles: [
-        { profileId: "newer", disabledReason: "Update Codevisor to use vercel sandboxes" },
+        { profileId: "newer", disabledReason: "Update Codevisor to use tart sandboxes" },
         { profileId: "orphan", disabledReason: "Its Fake provider was removed" },
         {
           profileId: "profile-1",
           disabledReason: "This Mac already runs 2 macOS VMs"
         },
-        { profileId: "studio", disabledReason: "Runs on another Mac" }
+        { profileId: "studio", disabledReason: "Runs on another Mac" },
+        { profileId: "waiting", disabledReason: "Enable sandboxes in Settings › Sandboxes first" }
       ]
     })
   })
@@ -410,5 +412,37 @@ describe("sandbox routes", () => {
 
     expect((await jsonRequest(bare, "/v1/sandboxes")).status).toBe(501)
     expect((await jsonRequest(bare, "/v1/sandbox-profiles")).status).toBe(501)
+  })
+
+  it("lets a sandbox package its own chats before it's destroyed", async () => {
+    const harness = await sandboxHarness()
+    const listed: unknown[] = []
+    const server = await startWithApp({
+      ...harness.services,
+      sandboxes: {
+        sandboxes: harness.machines,
+        catalog: harness.catalog,
+        storeArchive: async (_request, local) => {
+          listed.push(
+            await local.invoke(FLEET_SANDBOX_CHATS_PATH, { action: "list", workspaceId: "ws-1" })
+          )
+          return { chats: 0, work: false }
+        }
+      }
+    })
+
+    const stored = await jsonRequest(server, "/v1/sandbox-archive", {
+      method: "POST",
+      body: JSON.stringify({
+        sandboxId: "box",
+        name: "Box",
+        provider: "daytona",
+        workspaceId: "ws-1",
+        recipients: [{ deviceId: "mac", publicKey: "key" }]
+      })
+    })
+
+    expect(stored.status).toBe(200)
+    expect(listed).toEqual([expect.objectContaining({ chats: [] })])
   })
 })

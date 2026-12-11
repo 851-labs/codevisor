@@ -3,7 +3,7 @@ import SwiftUI
 
 struct SandboxNewProfilePage: View {
   let model: SandboxSettingsModel
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   let provider: ServerSandboxProvider
   let vendor: ServerSandboxVendor
   let onAdded: () -> Void
@@ -12,7 +12,7 @@ struct SandboxNewProfilePage: View {
 
   init(
     model: SandboxSettingsModel,
-    client: any CodevisorServerClienting,
+    client: any SandboxClienting,
     provider: ServerSandboxProvider,
     vendor: ServerSandboxVendor,
     onAdded: @escaping () -> Void

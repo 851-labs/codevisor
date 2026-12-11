@@ -29,6 +29,7 @@ import { errorCode } from "../unknown-values.js"
 import type { MachineClaudeLogin } from "./claude-login-takeover.js"
 import { claudeMachineLocation } from "./claude-machine-location.js"
 import { makeCredentialCoordinator } from "./credential-coordinator.js"
+import { pointerVault, type CloudSignIns, type PointerVault } from "./credential-pointers.js"
 
 const Receipt = Schema.Struct({ operationId: Schema.String, sealed: Schema.String })
 
@@ -97,13 +98,17 @@ export const mcpCredentialVault = (
   dataDir: string,
   provided?: CredentialCoordinator,
   now: () => number = Date.now,
-  leaseWait: Partial<Pick<SharedCredentialVaultConfig, "elapsed" | "wait">> = {}
-) =>
-  sharedAccountVault(dataDir, provided, {
-    rotate: (bundle) => rotateOAuthGrant(bundle, now),
-    now,
-    ...leaseWait
-  })
+  leaseWait: Partial<Pick<SharedCredentialVaultConfig, "elapsed" | "wait">> = {},
+  cloud?: CloudSignIns
+): PointerVault =>
+  pointerVault(
+    sharedAccountVault(dataDir, provided, {
+      rotate: (bundle) => rotateOAuthGrant(bundle, now),
+      now,
+      ...leaseWait
+    }),
+    cloud
+  )
 
 const nativeExec: ClaudeMachineLoginOptions["exec"] = (command, args, { input, ...options }) =>
   new Promise((resolve, reject) => {

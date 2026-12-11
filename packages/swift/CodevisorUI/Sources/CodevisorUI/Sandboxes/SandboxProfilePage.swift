@@ -4,7 +4,7 @@ import SwiftUI
 struct SandboxProfilePage: View {
   let profile: ServerSandboxProfile
   let model: SandboxSettingsModel
-  let client: any CodevisorServerClienting
+  let client: any SandboxClienting
   let navigate: (SandboxSettingsNavigation) -> Void
   @State private var draft: SandboxProfileDraft
   @State private var saved: SandboxProfileDraft
@@ -13,7 +13,7 @@ struct SandboxProfilePage: View {
   init(
     profile: ServerSandboxProfile,
     model: SandboxSettingsModel,
-    client: any CodevisorServerClienting,
+    client: any SandboxClienting,
     navigate: @escaping (SandboxSettingsNavigation) -> Void
   ) {
     self.profile = profile
@@ -30,12 +30,11 @@ struct SandboxProfilePage: View {
       SandboxSheetError(message: model.error(outside: draft.fieldKeys))
       if let vendor = draft.vendor {
         SandboxProfileFields(draft: $draft, vendor: vendor, model: model, onCommit: commit) {
+          if let provider {
+            LabeledContent("Provider", value: model.title(of: provider))
+          }
+        } footer: {
           SandboxDeleteFooter(title: "Delete…", help: "Delete this profile") { confirmingDelete = true }
-        }
-      }
-      if let provider {
-        Section {
-          LabeledContent("Provider", value: model.title(of: provider))
         }
       }
       SandboxDeleteSection(title: "Delete Profile") { confirmingDelete = true }

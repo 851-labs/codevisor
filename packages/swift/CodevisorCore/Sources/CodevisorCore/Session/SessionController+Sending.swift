@@ -64,7 +64,7 @@ extension SessionController {
 
   var isReadyToSubmit: Bool {
     !isConnecting
-      && isServerReady
+      && (isServerReady || sandboxRunsInCloud)
       && !isPausedForUpdate
       && configurationValidationState == .ready
       && !requiresModelSelection

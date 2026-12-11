@@ -149,6 +149,9 @@ final class HomeSidebarCollectionController: NSObject, UICollectionViewDelegate 
     guard let dataSource else { return }
     guard archived.items.isEmpty, rows[.archivedHeader] == nil else {
       dataSource.apply(archived, to: .archived, animatingDifferences: animated)
+      var snapshot = dataSource.snapshot()
+      snapshot.reconfigureItems(snapshot.itemIdentifiers(inSection: .archived))
+      dataSource.apply(snapshot, animatingDifferences: false)
       return
     }
 

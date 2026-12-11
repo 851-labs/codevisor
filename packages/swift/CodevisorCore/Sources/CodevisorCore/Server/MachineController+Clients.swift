@@ -54,9 +54,12 @@ extension MachineController {
   }
 
   public func loadSandboxMachineProfiles() async {
-    let owners = sandboxOwnerMachineIds.compactMap { deviceId, machineId -> SandboxOwner? in
+    var owners = sandboxOwnerMachineIds.compactMap { deviceId, machineId -> SandboxOwner? in
       guard let machineId, availability(for: machineId) == .ready else { return nil }
       return SandboxOwner(deviceId: deviceId, client: client(for: machineId))
+    }
+    if let cloud = cloudProvider?.sandboxClient {
+      owners.append(SandboxOwner(deviceId: CloudSandboxClient.ownerDeviceId, client: cloud))
     }
     await sandboxMachineProfiles.load(from: owners)
     navigationStore?.setRestoring(sandboxMachineProfiles.restoringWorkspaces)
@@ -74,12 +77,12 @@ extension MachineController {
   public func wakeSandbox(forMachineId id: String) async throws {
     guard let paused = sandboxPower(forMachineId: id), paused.power == .paused else { return }
     guard let cloud = cloudMachine(forMachineId: id), let origin = cloud.ephemeral,
-      let ownerMachineId = ownerMachineId(of: origin)
+      let owner = sandboxOwnerClient(of: origin)
     else { return }
 
     sandboxMachineProfiles.markWaking(device: cloud.deviceId, ownedBy: origin.ownerDeviceId)
     do {
-      _ = try await client(for: ownerMachineId).wakeSandbox(id: paused.sandboxId)
+      _ = try await owner.wakeSandbox(id: paused.sandboxId)
     } catch {
       sandboxSettingsRevision += 1
       throw error
@@ -89,9 +92,14 @@ extension MachineController {
   public func keepSandboxAwake(forMachineId id: String) async {
     guard let cloud = cloudMachine(forMachineId: id), let origin = cloud.ephemeral,
       let sandboxId = sandboxMachineProfiles.sandboxId(forDevice: cloud.deviceId, ownedBy: origin.ownerDeviceId),
-      let ownerMachineId = ownerMachineId(of: origin)
+      let owner = sandboxOwnerClient(of: origin)
     else { return }
-    _ = try? await client(for: ownerMachineId).wakeSandbox(id: sandboxId)
+    _ = try? await owner.wakeSandbox(id: sandboxId)
+  }
+
+  private func sandboxOwnerClient(of origin: CloudEphemeralOrigin) -> (any SandboxClienting)? {
+    if origin.ownerDeviceId == CloudSandboxClient.ownerDeviceId { return cloudProvider?.sandboxClient }
+    return ownerMachineId(of: origin).map { client(for: $0) }
   }
 
   public func sandboxOwnerMachineId(forMachineId id: String) -> String? {

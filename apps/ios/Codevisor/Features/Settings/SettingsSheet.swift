@@ -153,8 +153,8 @@ struct SettingsSheet: View {
     }
   }
 
-  private var sandboxClient: any CodevisorServerClienting {
-    environment.machines.client(for: SandboxesSettingsScreen.machineId(in: environment.machines))
+  private var sandboxClient: any SandboxClienting {
+    environment.sandboxClient(onMachine: SandboxesSettingsScreen.machineId(in: environment.machines))
   }
 
   private func navigateSandboxes(_ navigation: SandboxSettingsNavigation) {
@@ -185,6 +185,7 @@ struct SettingsSheet: View {
       }
       NavigationLink(value: SettingsDestination.section("sandboxes")) {
         sectionLabel("Sandboxes", icon: .sandboxes)
+          .badge(environment.sandboxSettings.enablementBadge(environment.configSync))
       }
     }
     Section {

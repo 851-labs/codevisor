@@ -10,13 +10,15 @@ struct SandboxesSettingsView: View {
 
   private var router: SettingsRouter { SettingsRouter.shared }
 
-  private var client: any CodevisorServerClienting {
-    environment.machines.client(for: CodevisorMachine.local.id)
+  private var client: any SandboxClienting {
+    environment.sandboxClient(onMachine: CodevisorMachine.local.id)
   }
 
   var body: some View {
     Group {
-      if model.hasNothingSetUp {
+      if model.needsEnabling {
+        SandboxEnableScreen(model: model, client: client)
+      } else if model.hasNothingSetUp {
         SandboxEmptyState { sheet = .newProvider }
       } else {
         Form { SandboxProviderSections(model: model, sheet: $sheet, deleting: $deleting) }
@@ -24,8 +26,10 @@ struct SandboxesSettingsView: View {
       }
     }
     .settingsAddToolbarItem {
-      SettingsAddButton("Add Provider") { sheet = .newProvider }
-        .disabled(!model.hasLoaded)
+      if !model.needsEnabling {
+        SettingsAddButton("Add Provider") { sheet = .newProvider }
+          .disabled(!model.hasLoaded)
+      }
     }
     .modifier(SandboxSettingsSheets(sheet: $sheet, model: model, client: client))
     .modifier(SandboxProviderDeletion(provider: $deleting, model: model, client: client))
@@ -42,6 +46,7 @@ struct SandboxesSettingsView: View {
   private var reloadKey: [String] {
     let revisions = SandboxSettingsModel.syncNamespaces.map { environment.configSync.revisionsByNamespace[$0] ?? 0 }
     return environment.machines.allMachines.map(\.id) + revisions.map(String.init)
+      + [String(environment.cloud.sandboxClient != nil)]
   }
 
   private var reachableMachines: [SandboxMachine] {

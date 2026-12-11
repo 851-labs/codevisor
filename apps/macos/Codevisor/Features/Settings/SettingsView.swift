@@ -77,7 +77,7 @@ struct SettingsView: View {
                 SettingsSidebarRow(
                   tab: tab,
                   isSelected: router.selectedTab == tab,
-                  badgeCount: tab == .updates ? environment.updateCenter.availableCount : 0
+                  badgeCount: badgeCount(for: tab)
                 ) {
                   selectSidebarTab(tab)
                 }
@@ -105,7 +105,7 @@ struct SettingsView: View {
             case let .sandbox(page):
               SandboxSettingsPageView(
                 page: page, model: environment.sandboxSettings,
-                client: environment.machines.client(for: CodevisorMachine.local.id),
+                client: environment.sandboxClient(onMachine: CodevisorMachine.local.id),
                 navigate: router.navigate
               )
               .navigationBarBackButtonHidden(true)
@@ -159,6 +159,14 @@ struct SettingsView: View {
 
   private var pluginCatalog: PluginCatalogModel {
     plugins.catalog(using: localClient)
+  }
+
+  private func badgeCount(for tab: SettingsTab) -> Int {
+    switch tab {
+    case .updates: environment.updateCenter.availableCount
+    case .sandboxes: environment.sandboxSettings.enablementBadge(environment.configSync)
+    default: 0
+    }
   }
 
   private func selectSidebarTab(_ tab: SettingsTab) {
