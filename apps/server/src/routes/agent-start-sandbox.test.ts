@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { readyHarness, sandboxHarness } from "../infra/sandbox-test-support.js"
 import { jsonRequest, run, startWithApp, tempDirs } from "../test-support.js"
 import { idOf } from "./response-test-support.js"
+import type { SandboxesService } from "./sandboxes.js"
 
 afterEach(() => {
   delete process.env["CODEVISOR_WORKTREES_ROOT"]
@@ -17,12 +18,22 @@ afterEach(() => {
 const scratchFolders = (): ReadonlyArray<string> =>
   existsSync(scratchWorkspacesRoot()) ? readdirSync(scratchWorkspacesRoot()) : []
 
-const sandboxServer = async (callerSelections?: Record<string, string>) => {
+const sandboxServer = async (
+  callerSelections?: Record<string, string>,
+  cloud?: SandboxesService["cloud"]
+) => {
   process.env["CODEVISOR_WORKTREES_ROOT"] = mkdtempSync(join(tmpdir(), "codevisor-sandbox-trees-"))
   tempDirs.push(process.env["CODEVISOR_WORKTREES_ROOT"])
   const harness = await sandboxHarness({ onCurl: readyHarness("codex") })
   const server = await startWithApp(
-    { ...harness.services, sandboxes: { sandboxes: harness.machines, catalog: harness.catalog } },
+    {
+      ...harness.services,
+      sandboxes: {
+        sandboxes: harness.machines,
+        catalog: harness.catalog,
+        ...(cloud === undefined ? {} : { cloud })
+      }
+    },
     undefined,
     { id: "server-owner" }
   )
@@ -164,6 +175,51 @@ describe("POST /v1/agents with a sandbox profile", () => {
       status: 422,
       body: { error: "There are no sandbox profiles yet; create one first" }
     })
+  })
+
+  it("hands a profile kept in Codevisor Cloud to the cloud, then starts the agent itself so it stays linked to its caller", async () => {
+    const sent: Array<{ method: string; path: string; body: unknown }> = []
+    const followed: Array<string> = []
+    const cloud: SandboxesService["cloud"] = {
+      exchange: async (method, path, body) => {
+        sent.push({ method, path, body })
+        return {
+          status: 202,
+          body: {
+            sandboxId: "cloud-1",
+            title: "Fix flake",
+            projectId: "p",
+            profileId: "d",
+            state: "creating"
+          }
+        }
+      },
+      awaitingHandoff: async () => [],
+      restore: async () => undefined,
+      startAgentWhenReady: (sandboxId) => followed.push(sandboxId)
+    }
+    const { harness, caller, startAgent } = await sandboxServer({ model: "gpt-6" }, cloud)
+
+    const response = await startAgent({ sandbox: "Daytona small" })
+
+    expect(response).toMatchObject({ status: 202, body: { sandboxId: "cloud-1" } })
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        path: "/api/agents",
+        body: expect.objectContaining({
+          prompt: "Fix the flaky test",
+          sandbox: "Daytona small",
+          harness: "codex",
+          model: "gpt-6",
+          callerAgentId: caller,
+          callerAgentMachineId: "server-owner",
+          project: harness.storedProjectId
+        })
+      }
+    ])
+    expect(followed).toEqual(["cloud-1"])
+    expect(await harness.machines.list()).toEqual([])
   })
 
   it("answers 501 when the server has no sandbox support", async () => {

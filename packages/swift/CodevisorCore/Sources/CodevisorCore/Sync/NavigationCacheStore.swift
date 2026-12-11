@@ -47,6 +47,29 @@ final class NavigationCacheStore {
     }
   }
 
+  func useCloudCopies(_ copies: [MachineNavigationCache]) -> Bool {
+    let wanted = Dictionary(copies.map { ($0.machineId, $0) }, uniquingKeysWith: { first, _ in first })
+    var changed = false
+    for (machineId, cache) in caches where cache.isCloudCopy && wanted[machineId] == nil {
+      caches.removeValue(forKey: machineId)
+      generations[machineId, default: 0] &+= 1
+      changed = true
+    }
+    for (machineId, copy) in wanted {
+      guard let current = caches[machineId] else {
+        caches[machineId] = copy
+        generations[machineId, default: 0] &+= 1
+        changed = true
+        continue
+      }
+      guard current.isCloudCopy, current.snapshot != copy.snapshot else { continue }
+      caches[machineId] = copy
+      generations[machineId, default: 0] &+= 1
+      changed = true
+    }
+    return changed
+  }
+
   func set(_ cache: MachineNavigationCache) {
     caches[cache.machineId] = cache
     generations[cache.machineId, default: 0] &+= 1

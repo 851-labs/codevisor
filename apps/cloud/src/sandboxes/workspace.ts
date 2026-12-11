@@ -47,9 +47,13 @@ export const startRequestedAgent = async (
   const { agent } = sandbox
   if (agent === undefined) return {}
 
-  await log(`Waiting for ${agent.harness} to be ready on ${sandbox.name}`)
+  await log(`Waiting for ${agent.harness} to be installed and signed in on ${sandbox.name}`)
   await waitForHarness(reach, agent.harness, clock)
-  const started = await reach.invoke("codevisor.agents.start", {
+  if (agent.createdByAgentMachineId !== undefined) {
+    await log(`${agent.title} starts from the machine of the agent that asked for it`)
+    return {}
+  }
+  const started = await reach.request("POST", "/v1/agents", {
     prompt: agent.prompt,
     title: agent.title,
     checkout: "project",
@@ -94,12 +98,19 @@ const waitForHarness = async (
   }
 }
 
+const SIGNED_IN = new Set(["authenticated", "notRequired"])
+
 const isReady = (harnesses: unknown, harnessId: string): boolean =>
   Array.isArray(harnesses) &&
   harnesses.some(
     (harness: unknown) =>
-      field(harness, "id") === harnessId && field(field(harness, "readiness"), "state") === "ready"
+      field(harness, "id") === harnessId &&
+      field(field(harness, "readiness"), "state") === "ready" &&
+      isSignedIn(field(field(harness, "auth"), "state"))
   )
+
+const isSignedIn = (state: unknown): boolean =>
+  state === undefined || (typeof state === "string" && SIGNED_IN.has(state))
 
 const idOf = (value: unknown, namedKey: string): string => {
   const id = field(value, namedKey) ?? field(value, "id")

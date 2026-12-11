@@ -46,6 +46,7 @@ export {
   type JobWait
 } from "./mcp-gateway-jobs.js"
 export { AUTOMATION_SKILLS, type AutomationSkillName } from "./gateway-skill-catalog.js"
+export { archivedSkillEntry, skillArchiveFiles } from "./gateway-skill-archive.js"
 export {
   DESCRIPTION_GUIDANCE,
   executeSkill,

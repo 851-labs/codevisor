@@ -3,22 +3,16 @@ import {
   CONNECT_TICKET_LIFETIME_MS,
   CONNECTED_AGENT_TICKET_PATH,
   CONNECTED_AGENTS_PATH,
-  verifyMcpAccessToken,
   type ConnectedAgent,
   type ConnectedAgentsBody,
   type ConnectedAgentTicketBody,
   type McpAccessToken
 } from "@codevisor/cloud-realtime"
 import { type Context, Hono } from "hono"
-import { createLocalJWKSet } from "jose"
 
 import { createAuth } from "./auth.js"
-import {
-  findGrant,
-  listGrants,
-  revokeGrant,
-  type ConnectedAgentGrant
-} from "./connected-agent-grants.js"
+import { connectedAgentAccess } from "./connected-agent-access.js"
+import { listGrants, revokeGrant, type ConnectedAgentGrant } from "./connected-agent-grants.js"
 import type { CloudEnv } from "./env.js"
 import { hostedMcpResource } from "./hosted-mcp.js"
 import { accountRealtime } from "./realtime.js"
@@ -29,13 +23,10 @@ export const connectedAgentRoutes = new Hono<{ Bindings: CloudEnv }>()
 
 connectedAgentRoutes.post(CONNECTED_AGENT_TICKET_PATH, async (c) => {
   c.header("Cache-Control", "no-store")
-  const access = await presentedAccess(c)
-  if (access === undefined) return c.json({ error: "invalid_token" }, 401)
+  const presented = await connectedAgentAccess(c.env, c.req.header("authorization"))
+  if (presented === undefined) return c.json({ error: "invalid_token" }, 401)
 
-  const grant = await findGrant(c.env.DB, access.userId, access.clientId)
-  if (grant === undefined) return c.json({ error: "invalid_token" }, 401)
-
-  return c.json(await grantTicket(c, access, grant))
+  return c.json(await grantTicket(c, presented.access, presented.grant))
 })
 
 connectedAgentRoutes.get(CONNECTED_AGENTS_PATH, async (c) => {
@@ -60,19 +51,6 @@ connectedAgentRoutes.delete(`${CONNECTED_AGENTS_PATH}/:clientId`, async (c) => {
   await accountRealtime(c.env, userId).revokeSessions([grantId])
   return c.body(null, 204)
 })
-
-const presentedAccess = async (c: Ctx): Promise<McpAccessToken | undefined> => {
-  const token = bearerToken(c.req.header("authorization"))
-  if (token === undefined) return undefined
-
-  const jwks = await createAuth(c.env).api.getJwks()
-  return verifyMcpAccessToken(token, createLocalJWKSet(jwks), c.env.PUBLIC_BASE_URL)
-}
-
-const bearerToken = (header: string | undefined): string | undefined => {
-  const match = /^Bearer\s+(\S+)$/i.exec(header ?? "")
-  return match?.[1]
-}
 
 const grantTicket = async (
   c: Ctx,

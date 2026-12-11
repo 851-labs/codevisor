@@ -23,7 +23,7 @@ const RecipientsRequest = Schema.Struct({ recipients: Schema.Array(Schema.Unknow
 
 sandboxArchiveRoutes.put("/api/sandbox-devices/:deviceId", bodyLimit({ maxSize: 4_000 }), (c) =>
   settledSandboxRequest(c, async () => {
-    const { caller, services } = await openSandboxRequest(c)
+    const { caller, services } = await withoutConnectedAgents(c)
     if (caller.deviceId !== undefined) {
       throw new SandboxFailure(403, "Machines are reached through their own keys")
     }
@@ -44,14 +44,14 @@ sandboxArchiveRoutes.put("/api/sandbox-devices/:deviceId", bodyLimit({ maxSize: 
 
 sandboxArchiveRoutes.get("/api/sandbox-devices", (c) =>
   settledSandboxRequest(c, async () => {
-    const { caller, services } = await openSandboxRequest(c)
+    const { caller, services } = await withoutConnectedAgents(c)
     return c.json({ devices: await services.store.devices(caller.userId) })
   })
 )
 
 sandboxArchiveRoutes.get("/api/sandbox-archives/:sandboxId", (c) =>
   settledSandboxRequest(c, async () => {
-    const { caller, services } = await openSandboxRequest(c)
+    const { caller, services } = await withoutConnectedAgents(c)
     const stored = await services.store.archive(caller.userId, c.req.param("sandboxId"))
     if (stored === undefined) throw new SandboxFailure(404, "No saved package for that sandbox")
     return c.json({ sealed: stored.sealed })
@@ -63,7 +63,7 @@ sandboxArchiveRoutes.post(
   bodyLimit({ maxSize: 64_000 }),
   (c) =>
     settledSandboxRequest(c, async () => {
-      const { caller, services } = await openSandboxRequest(c)
+      const { caller, services } = await withoutConnectedAgents(c)
       const { recipients } = await sandboxBody(c, RecipientsRequest)
       if (recipients.length > MAX_NEW_RECIPIENTS) {
         throw new SandboxFailure(400, "Too many devices at once")
@@ -86,4 +86,12 @@ const validRecipient = (raw: unknown): SealedRecipient => {
   } catch {
     throw new SandboxFailure(400, "That device's key isn't valid")
   }
+}
+
+const withoutConnectedAgents = async (c: Parameters<typeof openSandboxRequest>[0]) => {
+  const opened = await openSandboxRequest(c)
+  if (opened.caller.connectedAgent !== undefined) {
+    throw new SandboxFailure(403, "Connected agents can't reach saved sandbox chats or devices")
+  }
+  return opened
 }

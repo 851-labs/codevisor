@@ -7,7 +7,9 @@ import {
 } from "@codevisor/api"
 import {
   budgetedCodevisorWait,
+  callCodevisorToolOnCloud,
   CodeExecutionToolError,
+  codevisorToolRunsOnCloud,
   codevisorToolNames,
   codevisorToolScopes,
   shapedCodevisorAnswer,
@@ -67,12 +69,13 @@ const route = async (deps: HostedCallDeps, { path, args, target }: CodeToolCall)
   if (local !== undefined) return local
   switch (scopes[tool]) {
     case "account":
-      return onAnyMachine(deps, path, args)
+      return onAccount(deps, tool, args)
     case "chat":
       throw new CodeExecutionToolError(
         `${tool} belongs to a Codevisor chat, and ${deps.runtime.grant.clientName} reaches Codevisor without one`
       )
     case "machine":
+      if (startsOnSandbox(tool, args)) return onAccount(deps, tool, args)
       throw new CodeExecutionToolError(
         `${tool} runs on one of your machines; pass machine (an id or name). ${machineList(deps)}`
       )
@@ -107,19 +110,38 @@ const onMachine = (deps: HostedCallDeps, machine: string, path: string, args: un
   return fleet.invoke(peer, path, args, origin(deps), deps.execution.signal)
 }
 
-const onAnyMachine = (deps: HostedCallDeps, path: string, args: unknown) => {
+const onAccount = (deps: HostedCallDeps, tool: string, args: unknown) => {
+  const path = `${CODEVISOR_PREFIX}${tool}`
   const peer = accountMachine(deps.runtime)
-  if (peer === undefined) {
-    throw new CodeExecutionToolError(
-      `${path.slice(CODEVISOR_PREFIX.length)} needs one of your machines online with a Codevisor version that takes calls from apps. ${machineList(deps)}`
-    )
+  if (peer !== undefined) {
+    return deps.runtime.fleet.invoke(peer, path, args, origin(deps), deps.execution.signal)
   }
-  return deps.runtime.fleet.invoke(peer, path, args, origin(deps), deps.execution.signal)
+  if (codevisorToolRunsOnCloud(tool)) {
+    const cloud = deps.runtime.cloud()
+    return callCodevisorToolOnCloud(tool, args, {
+      cloudUrl: cloud.url,
+      token: cloud.token,
+      clientId: deps.runtime.grant.deviceId,
+      signal: deps.execution.signal,
+      deadline: deps.execution.deadline()
+    })
+  }
+  throw new CodeExecutionToolError(
+    `${tool} needs one of your machines online with a Codevisor version that takes calls from apps. ${machineList(deps)}`
+  )
 }
+
+const startsOnSandbox = (tool: string, args: unknown): boolean =>
+  tool === "agents.start" && isRecord(args) && args["sandbox"] !== undefined
 
 const reachablePeers = (peers: ReadonlyArray<FleetPeer>): ReadonlyArray<FleetPeer> =>
   peers
-    .filter((peer) => peer.presence.online && peer.presence.connectedAgents === true)
+    .filter(
+      (peer) =>
+        peer.presence.online &&
+        peer.presence.connectedAgents === true &&
+        peer.presence.ephemeral === undefined
+    )
     .toSorted((left, right) => left.id.localeCompare(right.id))
 
 const notOnCloud = (deps: HostedCallDeps, path: string): CodeExecutionToolError =>

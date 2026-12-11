@@ -36,7 +36,7 @@ const scratchProjectId = async (
   return scratch.project.id
 }
 
-const matchesProject = (project: Project, wanted: string | undefined): boolean => {
+export const matchesProject = (project: Project, wanted: string | undefined): boolean => {
   const key = wanted?.toLowerCase()
   return project.id.toLowerCase() === key || project.name.toLowerCase() === key
 }

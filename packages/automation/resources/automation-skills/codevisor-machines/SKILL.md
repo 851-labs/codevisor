@@ -128,9 +128,11 @@ The CLI does the same things through the same routes: `codevisor machines add|in
   - `sandboxes.wait({ sandboxId, timeoutMs? })` blocks until it is `ready` or `failed`, or returns `timedOut: true` (call it again), since execute code has no `setTimeout` to poll with. On the way `state` moves through `creating`, `bootstrapping`, `syncing` and `cloning`, and `steps` time each stage.
   - A ready sandbox has `machineId` (use it with `machines.get(machineId)`), `remoteProjectId` and `workspaceId`; a failed one has `error`.
   - `sandboxes.get({ sandboxId })` reads it without waiting, `sandboxes.log({ sandboxId, last? })` reads its start log, `sandboxes.retry({ sandboxId })` starts a failed one again, and `sandboxes.list()` lists them all.
+  - `sandboxes.pause({ sandboxId })` pauses a sandbox Codevisor Cloud runs now instead of after its profile's Pause after time; `power` reads `paused`, and `sandboxes.wake({ sandboxId })` brings it back with its files. Sandboxes a Mac runs pause on their own only.
   - Archiving its workspace, or `sandboxes.destroy({ sandboxId, confirm })`, deletes the vendor's machine. Unpushed work is lost, so confirm with the user first.
 - **An agent on a new sandbox:** `agents.start({ sandbox, project, harness?, title, prompt })` creates the sandbox and starts the agent there once it's ready (see `codevisor-agents`). Pass `checkout: "none"` instead of `project` for a chat with no project. On a sandbox that already runs, `agents.start({ machine, checkout: "none", … })` works like on any machine. The agent belongs to you like one on any other machine: it sits in your agents pill with no workspace of its own (unless `standalone: true`), and archiving it deletes its sandbox.
 - Sandboxes and `machines.*` are shared by all your machines, so they take no `machine`.
+- With none of your machines online (an app connected through Codevisor Cloud), `sandboxes.*` and `agents.start({ sandbox, project, harness, … })` run on Codevisor Cloud: `project` is an id or name from the projects your machines last uploaded, and `harness` is required. Talk to the agent with `agents.message`, `agents.status` and `agents.wait` passing `machine` set to the sandbox's `machineId` from `sandboxes.wait()`.
 
 ```js
 ;async () => {

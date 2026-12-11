@@ -1,5 +1,6 @@
 import type {
   CreateSandboxRequest,
+  RecordSandboxAgentRequest,
   Sandbox,
   SandboxSetupStage,
   WaitForSandboxResponse
@@ -25,6 +26,11 @@ export interface SandboxManager {
   readonly wait: (id: string, timeoutMs: number) => Promise<WaitForSandboxResponse>
   readonly chooseHarness: (id: string, harnessId: string) => Promise<Sandbox>
   readonly claimWorkspace: (id: string, workspaceId: string) => Promise<Sandbox>
+  readonly recordAgent: (
+    id: string,
+    machineId: string,
+    started: RecordSandboxAgentRequest
+  ) => Promise<Sandbox>
   readonly tend: () => Promise<void>
 }
 
@@ -140,7 +146,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       if (failed.profileId === undefined) {
         throw new SandboxFailure(409, `${failed.name} has no profile to start from again`)
       }
-      await deps.records.remove(id)
+      await destroySandbox(deps, failed)
       try {
         return await create({
           id: failed.id,
@@ -155,7 +161,8 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
           ...(failed.defersWorkspace === true ? { defersWorkspace: true } : {})
         })
       } catch (cause) {
-        await deps.records.put(failed)
+        const { providerMachineId: _gone, deviceId: _removed, ...unplaced } = failed
+        await deps.records.put(unplaced)
         throw cause
       }
     },
@@ -174,6 +181,25 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       const chosen = { ...sandbox, harnessId }
       await deps.records.put(chosen)
       return chosen
+    },
+    recordAgent: async (id, machineId, started) => {
+      const sandbox = await standing(id)
+      if (sandbox.agent?.createdByAgentMachineId !== machineId) {
+        throw new SandboxFailure(403, `${sandbox.name}'s agent starts from another machine`)
+      }
+      if (sandbox.agentId === started.agentId) return sandbox
+      if (sandbox.state !== "ready" || sandbox.agentId !== undefined) {
+        throw new SandboxFailure(409, `${sandbox.name} already has its agent`)
+      }
+      const recorded: Sandbox = {
+        ...sandbox,
+        agentId: started.agentId,
+        ...(started.workspaceId === undefined
+          ? {}
+          : { workspaceId: started.workspaceId.toLowerCase(), workspaceOpenedAt: isoNow(deps) })
+      }
+      await deps.records.put(recorded)
+      return recorded
     },
     claimWorkspace: async (id, workspaceId) => {
       const sandbox = await standing(id)

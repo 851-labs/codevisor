@@ -30,6 +30,7 @@ import { routeSandboxSettings } from "./sandbox-settings.js"
 export interface CloudSandboxes extends Pick<CloudSandboxClient, "exchange"> {
   readonly awaitingHandoff: () => Promise<ReadonlyArray<Sandbox>>
   readonly restore: (workspaceId: string, sandboxId: string, workspaceName: string) => Promise<void>
+  readonly startAgentWhenReady?: (sandboxId: string) => void
 }
 
 export interface SandboxesService {
@@ -45,6 +46,7 @@ export interface SandboxesService {
   readonly catalog: SandboxCatalogDeps
   readonly cloud?: CloudSandboxes
   readonly bindEvents?: (publish: SandboxEventPublisher) => void
+  readonly projectsChanged?: () => void
 }
 
 export const routeSandboxes = async (route: RouteContext): Promise<boolean> => {
@@ -91,6 +93,14 @@ const dispatchSandboxes = async (route: RouteContext, sandboxes: Sandboxes): Pro
   if (wakeId !== undefined) {
     writeJson(response, 202, await sandboxes.wake(wakeId))
     return true
+  }
+  const pauseId = methodRouteId(route, "POST", "/v1/sandboxes/:id/pause")
+  if (pauseId !== undefined) {
+    const machine = await sandboxes.get(pauseId)
+    throw new HttpFailure(
+      409,
+      `${machine.name} runs on one of your Macs, which pauses it on its own after its profile's Pause after time; pausing by hand works for sandboxes Codevisor Cloud runs`
+    )
   }
   const retryId = methodRouteId(route, "POST", "/v1/sandboxes/:id/retry")
   if (retryId !== undefined) {

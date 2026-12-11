@@ -24,6 +24,12 @@ export interface GrantRuntime {
   readonly ready: () => Promise<void>
   readonly revoked: () => boolean
   readonly fleet: Fleet
+  readonly cloud: () => CloudAccess
+}
+
+export interface CloudAccess {
+  readonly url: string
+  readonly token: string
 }
 
 export interface GrantsOptions {
@@ -145,7 +151,8 @@ export const makeGrants = (options: GrantsOptions): Grants => {
           await entry.connection.machines()
         },
         revoked: () => entry.connection.revoked,
-        fleet: entry.fleet
+        fleet: entry.fleet,
+        cloud: () => ({ url: options.cloudUrl, token: entry.token })
       }
     },
     sweep: () => {

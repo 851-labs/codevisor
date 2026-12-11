@@ -82,7 +82,8 @@ const failureOf = (result: ExecResult): string => {
   let answered = ""
   try {
     const error = field(JSON.parse(result.stdout) as unknown, "error")
-    answered = typeof error === "string" ? error : ""
+    const message = typeof error === "string" ? error : field(error, "message")
+    answered = typeof message === "string" ? message : ""
   } catch {
     answered = ""
   }

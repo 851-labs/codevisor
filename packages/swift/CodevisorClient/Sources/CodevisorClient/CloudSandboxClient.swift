@@ -130,6 +130,11 @@ public struct CloudSandboxClient: SandboxClienting {
       body: ["profileId": profileId, "projectId": projectId, "restoreFrom": archived.id])
   }
 
+  public func accountProjects() async throws -> [CloudAccountProject] {
+    let response: Projects = try await get("/api/sandbox-projects")
+    return response.projects
+  }
+
   public func sandbox(id: String) async throws -> ServerSandbox {
     try await get("/api/sandboxes/\(component(id))")
   }
@@ -168,6 +173,29 @@ public struct CloudSandboxClient: SandboxClienting {
   private struct Maximums: Decodable { var maximums: [String: Double] }
   private struct Profiles: Decodable { var profiles: [ServerSandboxProfile] }
   private struct Availability: Decodable { var profiles: [ServerSandboxAvailability] }
+  private struct Projects: Decodable { var projects: [CloudAccountProject] }
+}
+
+public struct CloudAccountProject: Decodable, Equatable, Sendable {
+  public var id: String
+  public var name: String
+  public var repoUrl: String?
+  public var repoKey: String?
+  public var machineId: String
+
+  public init(id: String, name: String, repoUrl: String? = nil, repoKey: String? = nil, machineId: String) {
+    self.id = id
+    self.name = name
+    self.repoUrl = repoUrl
+    self.repoKey = repoKey
+    self.machineId = machineId
+  }
+
+  public var serverProject: ServerProject {
+    ServerProject(
+      id: id, name: name, origin: .codevisor, createdAt: "1970-01-01T00:00:00.000Z", locations: [],
+      repoUrl: repoUrl, repoKey: repoKey)
+  }
 }
 
 public struct CloudSandboxConsent: Decodable, Equatable, Sendable {
