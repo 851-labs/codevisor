@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises"
 import { join, resolve as resolvePath } from "node:path"
 
 import { describeExit, waitForExit } from "./child-processes.ts"
+import { compilationCacheSettings, prepareCompilationCache } from "./compilation-cache.ts"
 import { type DevelopmentLayout, developmentLayout } from "./dev-layout.ts"
 import { prepareSwiftArtifacts } from "./swift-artifacts.ts"
 
@@ -12,6 +13,7 @@ export interface XcodebuildOptions {
   readonly layout?: DevelopmentLayout
   readonly environment?: NodeJS.ProcessEnv
   readonly stdio?: StdioOptions
+  readonly compilationCache?: boolean
 }
 
 type Environment = Readonly<Record<string, string | undefined>>
@@ -37,7 +39,8 @@ const nonBuildingOperations = new Set([
 export function xcodebuildArguments(
   layout: DevelopmentLayout,
   platform: string,
-  args: ReadonlyArray<string>
+  args: ReadonlyArray<string>,
+  { compilationCache = false }: { readonly compilationCache?: boolean } = {}
 ): Array<string> {
   if (!isPlatform(platform)) throw new Error(`Unknown Xcode platform ${platform}`)
   if (args.some((argument) => standaloneOperations.has(argument))) return [...args]
@@ -52,6 +55,7 @@ export function xcodebuildArguments(
     layout.build.packageCache,
     "-skipMacroValidation",
     "COMPILER_INDEX_STORE_ENABLE=NO",
+    ...(compilationCache ? compilationCacheSettings(layout) : []),
     ...args
   ]
 }
@@ -90,7 +94,7 @@ export async function runXcodebuild(
   options: XcodebuildOptions = {}
 ): Promise<void> {
   const layout = options.layout ?? developmentLayout(repoRoot, options.environment)
-  const xcodeArguments = xcodebuildArguments(layout, platform, args)
+  const xcodeArguments = xcodebuildArguments(layout, platform, args, options)
   if (!isPlatform(platform)) return
 
   const platformLayout = layout.build[platform]
@@ -114,6 +118,7 @@ export async function runXcodebuild(
     })
     if (args.includes("-resolvePackageDependencies")) return
   }
+  if (options.compilationCache === true) await prepareCompilationCache(layout)
   await spawnXcodebuild(repoRoot, xcodeArguments, options)
 }
 

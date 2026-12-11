@@ -44,7 +44,7 @@ if (target === "macos") {
       ...forwardedArguments,
       "build"
     ],
-    { environment, layout }
+    { environment, layout, compilationCache: true }
   )
   console.log(
     `\nBuilt macOS app: ${join(layout.build.macos.derivedData, "Build/Products/Debug/Codevisor.app")}`
@@ -68,7 +68,7 @@ if (target === "macos") {
       ...forwardedArguments,
       "build"
     ],
-    { environment, layout }
+    { environment, layout, compilationCache: true }
   )
   console.log(
     `\nBuilt iOS simulator app: ${join(layout.build.ios.derivedData, "Build/Products/Debug-iphonesimulator/Codevisor.app")}`
@@ -88,7 +88,7 @@ if (target === "macos") {
       ...forwardedArguments,
       "build"
     ],
-    { environment, layout }
+    { environment, layout, compilationCache: true }
   )
   console.log(
     `\nBuilt PixelBook app: ${join(layout.build.pixelbook.derivedData, "Build/Products/Debug/PixelBook.app")}`

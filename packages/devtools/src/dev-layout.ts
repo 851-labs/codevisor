@@ -25,6 +25,7 @@ export interface AppBuildRoots {
 }
 
 export interface DevelopmentLayout {
+  readonly repoRoot: string
   readonly tmpRoot: string
   readonly local: ServiceRoots
   readonly remoteCloud: ServiceRoots
@@ -35,6 +36,7 @@ export interface DevelopmentLayout {
     readonly pixelbook: AppBuildRoots
     readonly packageCache: string
     readonly swiftArtifactStore: string
+    readonly compilationCache: string
     readonly bunCache: string
     readonly legacyBunCache: string
     readonly nodeGyp: string
@@ -65,6 +67,7 @@ export function developmentLayout(
   const tmpRoot = join(repoRoot, "tmp")
   const buildRoot = join(tmpRoot, "build")
   return {
+    repoRoot,
     tmpRoot,
     local: localRoots(repoRoot, tmpRoot, environment),
     remoteCloud: remoteCloudRoots(tmpRoot),
@@ -77,6 +80,8 @@ export function developmentLayout(
         environment.CODEVISOR_SWIFT_PACKAGE_CACHE ?? sharedArtifact("swift-package-cache"),
       swiftArtifactStore:
         environment.CODEVISOR_SWIFT_ARTIFACT_STORE ?? sharedArtifact("swift-artifacts"),
+      compilationCache:
+        environment.CODEVISOR_COMPILATION_CACHE ?? sharedArtifact("xcode-compilation-cache"),
       bunCache: environment.CODEVISOR_BUN_CACHE ?? sharedArtifact("bun-cache"),
       legacyBunCache: join(buildRoot, "bun-cache"),
       nodeGyp: join(buildRoot, "node-gyp"),

@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process"
 
 export function terminateExactDevelopmentApp(executable: string): void {
-  for (const processID of processesMatching(executable)) {
-    if (commandOf(processID) === executable) signalQuietly(processID)
-  }
+  for (const processID of developmentAppProcessIDs(executable)) signalQuietly(processID)
+}
+
+export function developmentAppProcessIDs(executable: string): Array<number> {
+  return processesMatching(executable).filter((processID) => commandOf(processID) === executable)
 }
 
 function processesMatching(executable: string): Array<number> {

@@ -16,6 +16,7 @@ import {
   spawnCloudDev
 } from "./dev-cloud.ts"
 import { prepareDevContainers } from "./dev-containers.ts"
+import { describeAppDebugging } from "./dev-debugger.ts"
 import {
   devEphemeralEnvironment,
   type EphemeralArtifactsServer,
@@ -211,7 +212,7 @@ export async function runDevelopmentWorker(
           ...developmentSigningArguments,
           "build"
         ],
-        { environment: process.env, layout }
+        { environment: process.env, layout, compilationCache: true }
       )
     } finally {
       await rm(generatedIconDirectory, { recursive: true, force: true })
@@ -404,7 +405,8 @@ export async function runDevelopmentWorker(
     }
     const launchEnvironment = Object.entries({
       ...withoutCloudToken(sharedEnvironment),
-      CODEVISOR_DEV_SIGN_IN_TICKET: macSignInTicket
+      CODEVISOR_DEV_SIGN_IN_TICKET: macSignInTicket,
+      CODEVISOR_SERVER_ENTRYPOINT: join(repoRoot, "apps/server/dist/main.js")
     }).filter(
       ([key, value]) =>
         value !== undefined &&
@@ -440,6 +442,7 @@ export async function runDevelopmentWorker(
     }
     console.log(`\nCodevisor dev is ready: ${targetSummary(target, iosTarget?.simulator.name)}.`)
     console.log("Press Ctrl+C to stop the apps and their development services.\n")
+    console.log(await describeAppDebugging(appExecutable))
     const result = await waitForExit(app)
     if (!stopping) await stop(result.code ?? 0)
     await serverExit

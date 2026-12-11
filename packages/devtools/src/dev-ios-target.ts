@@ -55,7 +55,7 @@ export async function buildIOSDevelopmentApp(options: {
         "CODEVISOR_APP_ICON_NAME=AppIconDevGenerated",
         "build"
       ],
-      { environment: options.environment ?? process.env, layout }
+      { environment: options.environment ?? process.env, layout, compilationCache: true }
     )
   } finally {
     await rm(icon, { recursive: true, force: true })

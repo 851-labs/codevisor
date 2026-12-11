@@ -9,21 +9,43 @@ import {
   xcodebuildArguments
 } from "./xcodebuild.ts"
 
-test("xcodebuild builds pin worktree-local caches", () => {
+test("xcodebuild builds pin worktree-local caches and leave the compilation cache off", () => {
   const layout = developmentLayout("/repo/codevisor", {})
-  const xcodeArguments = xcodebuildArguments(layout, "macos", ["-scheme", "Codevisor", "build"])
+  const xcodeArguments = xcodebuildArguments(layout, "ios", ["-scheme", "Codevisor", "archive"])
 
-  assert.deepEqual(xcodeArguments.slice(0, 8), [
+  assert.deepEqual(xcodeArguments, [
     "-derivedDataPath",
-    layout.build.macos.derivedData,
+    layout.build.ios.derivedData,
     "-clonedSourcePackagesDirPath",
-    layout.build.macos.sourcePackages,
+    layout.build.ios.sourcePackages,
     "-packageCachePath",
     layout.build.packageCache,
     "-skipMacroValidation",
-    "COMPILER_INDEX_STORE_ENABLE=NO"
+    "COMPILER_INDEX_STORE_ENABLE=NO",
+    "-scheme",
+    "Codevisor",
+    "archive"
   ])
-  assert.deepEqual(xcodeArguments.slice(8), ["-scheme", "Codevisor", "build"])
+})
+
+test("development builds share one compilation cache across worktrees", () => {
+  const layout = developmentLayout("/repo/worktrees/cayenne", {
+    CODEVISOR_COMPILATION_CACHE: "/shared/xcode-compilation-cache"
+  })
+  const xcodeArguments = xcodebuildArguments(layout, "macos", ["-scheme", "Codevisor", "build"], {
+    compilationCache: true
+  })
+
+  for (const setting of [
+    "COMPILATION_CACHE_ENABLE_CACHING=YES",
+    "COMPILATION_CACHE_CAS_PATH=/shared/xcode-compilation-cache",
+    "SWIFT_ENABLE_PREFIX_MAPPING=YES",
+    "CLANG_ENABLE_PREFIX_MAPPING=YES",
+    'SWIFT_OTHER_PREFIX_MAPPINGS="/repo/worktrees/cayenne=/^root"',
+    'CLANG_OTHER_PREFIX_MAPPINGS="/repo/worktrees/cayenne=/^root"'
+  ])
+    assert.ok(xcodeArguments.includes(setting), setting)
+  assert.deepEqual(xcodeArguments.slice(-3), ["-scheme", "Codevisor", "build"])
 })
 
 test("standalone Xcode operations omit incompatible build flags", () => {

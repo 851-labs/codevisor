@@ -43,6 +43,9 @@ describe("developmentLayout", () => {
     expect(layout.build.bunCache).toBe(
       join(homedir(), ".codevisor-development/artifacts/bun-cache")
     )
+    expect(layout.build.compilationCache).toBe(
+      join(homedir(), ".codevisor-development/artifacts/xcode-compilation-cache")
+    )
     expect(layout.build.nodeGyp).toBe(join(root, "tmp/build/node-gyp"))
     expect(layout.wrangler).toBe(join(root, "tmp/.wrangler"))
     expect(IOS_DEVELOPMENT_BUNDLE_IDENTIFIER).toBe("com.851labs.Codevisor.Development.iOS")
