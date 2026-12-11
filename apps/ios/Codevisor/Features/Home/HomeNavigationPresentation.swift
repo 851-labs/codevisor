@@ -8,7 +8,8 @@ struct HomeNavigationPresentation: Equatable {
   @MainActor
   static func current(in environment: AppEnvironment) -> Self {
     let knownMachineIDs = Set(environment.machines.allMachines.map(\.id))
-    let hasVisibleContent = environment.navigationStore.workspaceEntries.sidebar.contains {
+    let entries = environment.navigationStore.workspaceEntries
+    let hasVisibleContent = (entries.sidebar + entries.archived).contains {
       knownMachineIDs.contains($0.serverId)
     }
     return HomeNavigationPresentation(
