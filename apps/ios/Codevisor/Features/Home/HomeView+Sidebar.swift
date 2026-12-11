@@ -26,7 +26,7 @@ extension HomeView {
         }
       },
       restoreWorkspace: { ref in
-        guard let workspace = environment.workspaces.workspace(id: ref.id) else { return }
+        guard let workspace = environment.navigationStore.workspaceEntries.entry(ref.id).workspace else { return }
         withSidebarReflow { environment.unarchiveWorkspace(workspace) }
       },
       workspaceSections: sectionActions(for: environment.workspaceSections, prompt: $sectionPrompt),
