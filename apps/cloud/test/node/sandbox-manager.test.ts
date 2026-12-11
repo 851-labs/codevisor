@@ -167,6 +167,7 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
 
     const archived = await world.deps.records.existing(sandbox.id)
     expect(archived).toMatchObject({ state: "archived", hasSavedChats: true, hasSavedWork: true })
+    expect(Date.parse(archived.archivedAt ?? "")).not.toBeNaN()
     expect(archived.deviceId).toBeUndefined()
     expect(await world.deps.services.store.archive(world.deps.userId, sandbox.id)).toMatchObject({
       sealed: "sealed-for-your-machines"

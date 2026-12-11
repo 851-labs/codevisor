@@ -30,12 +30,11 @@ struct SandboxProfilePage: View {
       SandboxSheetError(message: model.error(outside: draft.fieldKeys))
       if let vendor = draft.vendor {
         SandboxProfileFields(draft: $draft, vendor: vendor, model: model, onCommit: commit) {
+          if let provider {
+            LabeledContent("Provider", value: model.title(of: provider))
+          }
+        } footer: {
           SandboxDeleteFooter(title: "Delete…", help: "Delete this profile") { confirmingDelete = true }
-        }
-      }
-      if let provider {
-        Section {
-          LabeledContent("Provider", value: model.title(of: provider))
         }
       }
       SandboxDeleteSection(title: "Delete Profile") { confirmingDelete = true }

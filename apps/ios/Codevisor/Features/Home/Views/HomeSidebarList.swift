@@ -77,7 +77,6 @@ struct HomeSidebarList: View {
   @ClientPreference(Self.expandedWorkspacesKey, default: []) private var expandedWorkspaceIDs: [String]
   @State private var archivedLimit = sidebarArchivedPageSize
   @State private var pendingSelection: UUID?
-  @State private var shownCloudArchive: ServerSandbox?
 
   private var rowDetails: [SidebarRowDetail] { ClientPreferences.shared.sidebarRowDetails }
   private var grouping: SidebarGrouping { SidebarGroupingChoice(environment: environment).effective }
@@ -96,7 +95,11 @@ struct HomeSidebarList: View {
       .overlay {
         if showsBotsEmptyOverlay(content) { botsEmptyState }
       }
-      .sheet(item: $shownCloudArchive) { CloudArchivedSandboxScreen(sandbox: $0) }
+      .alert("Couldn’t Restore Workspace", isPresented: restoreFailed) {
+        Button("OK", role: .cancel) { environment.cloudArchives.clearError() }
+      } message: {
+        Text(environment.cloudArchives.errorMessage ?? "")
+      }
       .onAppear { followSelection(from: nil, to: selected, in: content) }
       .onChange(of: selected) { previous, next in
         pendingSelection = nil
@@ -142,6 +145,12 @@ struct HomeSidebarList: View {
   }
 
   private var isConversation: Bool { mode.wrappedValue == .bots }
+
+  private var restoreFailed: Binding<Bool> {
+    Binding(
+      get: { environment.cloudArchives.errorMessage != nil },
+      set: { if !$0 { environment.cloudArchives.clearError() } })
+  }
 
   private var showsCode: Bool { !isConversation }
 
@@ -203,8 +212,6 @@ struct HomeSidebarList: View {
     HomeSidebarArchivedRows(
       bots: isConversation ? content.archivedBots : [],
       workspaces: showsCode ? content.archived : [],
-      cloudArchived: showsCode ? environment.cloudArchives.archived : [],
-      cloudArchiveName: environment.cloudArchives.name(of:),
       hasMoreWorkspaces: showsCode && content.archivedCount > content.archived.count,
       isExpanded: animated($archivedExpanded), isConversation: isConversation, actions: actions, isSelectable: true,
       botRows: { bot, template in botRows.rows(bot, template: template, sections: nil) },
@@ -287,10 +294,6 @@ struct HomeSidebarList: View {
   }
 
   private func open(_ id: UUID, in content: HomeSidebarContent) {
-    if let archived = environment.cloudArchives.archived.first(where: { UUID(uuidString: $0.id) == id }) {
-      shownCloudArchive = archived
-      return
-    }
     guard !isSelectable else { return select(id, in: content) }
 
     if let bot = content.bot(id) ?? content.archivedBots.first(where: { $0.id == id }) {

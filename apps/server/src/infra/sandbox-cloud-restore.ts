@@ -117,7 +117,8 @@ const archiveAgain = async (deps: CloudRestoreDeps, archived: Sandbox, workspace
     workspaceId,
     name: archived.workspaceName ?? archived.name,
     projectId: archived.projectId,
-    sandboxId: archived.id
+    sandboxId: archived.id,
+    ...(archived.archivedAt === undefined ? {} : { archivedAt: archived.archivedAt })
   })
 }
 

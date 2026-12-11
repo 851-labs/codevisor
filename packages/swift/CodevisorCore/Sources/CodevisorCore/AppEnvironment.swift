@@ -131,7 +131,11 @@ public final class AppEnvironment {
 
   private func configureServices() {
     machines.cloudProvider = cloud
-    cloudArchives.connect { [weak self] in self?.cloud }
+    cloudArchives.connect(
+      to: { [weak self] in self?.cloud },
+      machineHolds: { [weak self] in self?.navigationStore.workspaceEntries.holds($0) ?? false },
+      machineOf: { [weak self] in self?.machineHolding(project: $0) ?? "" },
+      publish: { [weak self] in self?.navigationStore.workspaceEntries.setKept($0) })
     if localServer != nil {
       cloud.localServerClient = machines.client(for: CodevisorMachine.local.id)
     }

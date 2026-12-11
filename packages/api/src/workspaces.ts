@@ -50,6 +50,7 @@ export const UpsertWorkspaceRequest = Schema.Struct({
   hasCustomName: Schema.Boolean,
   rootDirectory: Schema.optional(Schema.String),
   isArchived: Schema.optional(Schema.Boolean),
+  archivedAt: Schema.optional(Schema.String),
   createdAt: Schema.optional(Schema.String),
   labels: Schema.optional(Labels)
 })

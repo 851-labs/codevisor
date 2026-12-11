@@ -2,8 +2,9 @@ import type { Project } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 
 import { run } from "../server-context.js"
+import type { ArchivedWorkspace } from "./sandbox-archived-workspace.js"
 import { SANDBOX_RESTORE_LABEL } from "./sandbox-watch.js"
-import type { ArchivedWorkspace, SandboxDeps } from "./sandboxes.js"
+import type { SandboxDeps } from "./sandboxes.js"
 
 export type SandboxEventPublisher = (
   kind: "workspace.updated" | "workspace.deleted" | "sync.changed",
@@ -48,5 +49,6 @@ const archivedPlaceholder = (placeholder: ArchivedWorkspace, project: Project) =
   name: placeholder.name,
   hasCustomName: true,
   isArchived: true,
+  ...(placeholder.archivedAt === undefined ? {} : { archivedAt: placeholder.archivedAt }),
   labels: { [SANDBOX_RESTORE_LABEL]: placeholder.sandboxId }
 })

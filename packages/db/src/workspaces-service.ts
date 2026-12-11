@@ -51,7 +51,7 @@ export const upsertWorkspaceRow = (
   const stamp = archivedStamp(
     request.isArchived,
     existing?.is_archived === 1,
-    existing?.archived_at ?? undefined
+    existing?.archived_at ?? request.archivedAt
   )
   sqlite.transaction(() => {
     writeWorkspace(

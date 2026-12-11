@@ -9,7 +9,7 @@ import { describe, expect, it, onTestFinished } from "vitest"
 
 import { importSandboxArchives } from "./sandbox-archive-import.js"
 import type { SandboxArchivePayload } from "./sandbox-archive.js"
-import type { ArchivedWorkspace } from "./sandboxes.js"
+import type { ArchivedWorkspace } from "./sandbox-archived-workspace.js"
 
 const sandboxKeys = generateDeviceKeyPair()
 const macKeys = generateDeviceKeyPair()
@@ -25,7 +25,8 @@ const archived: Sandbox = {
   workspaceId: "workspace-1",
   workspaceName: "Fix README",
   hasSavedChats: true,
-  hasSavedWork: true
+  hasSavedWork: true,
+  archivedAt: "2026-12-02T10:00:00.000Z"
 }
 
 const sealed = (payload: SandboxArchivePayload) =>
@@ -78,7 +79,7 @@ const machine = async (packaged: string, projects = ["project-1"]) => {
 }
 
 describe("turning a destroyed sandbox's sealed package into an archived workspace", () => {
-  it("opens the package on a machine it was sealed for, keeps the work and chats, then lets the cloud forget it", async () => {
+  it("opens the package on a machine it was sealed for, keeps the work and chats as a workspace archived when the sandbox was, then lets the cloud forget it", async () => {
     const packaged = sealed({
       format: 1,
       sandboxId: "sandbox-1",
@@ -102,7 +103,8 @@ describe("turning a destroyed sandbox's sealed package into an archived workspac
         workspaceId: "workspace-1",
         name: "Identify OS and hostname",
         projectId: "project-1",
-        sandboxId: "sandbox-1"
+        sandboxId: "sandbox-1",
+        archivedAt: "2026-12-02T10:00:00.000Z"
       }
     ])
     expect(mac.calls.at(-1)).toBe("DELETE /api/machine/sandbox-archives/sandbox-1")

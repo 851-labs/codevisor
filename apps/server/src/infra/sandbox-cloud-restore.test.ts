@@ -4,9 +4,9 @@ import { join } from "node:path"
 import type { Sandbox } from "@codevisor/api"
 import { describe, expect, it } from "vitest"
 
+import type { ArchivedWorkspace } from "./sandbox-archived-workspace.js"
 import { restoreFromCloud, type CloudRestoreDeps } from "./sandbox-cloud-restore.js"
 import { makeSavedChatsStore } from "./sandbox-saved-chats-store.js"
-import type { ArchivedWorkspace } from "./sandboxes.js"
 
 const work = { head: "abc", snapshot: "def", bundle: "Zm9v" }
 

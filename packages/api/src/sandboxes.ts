@@ -118,6 +118,7 @@ export const Sandbox = Schema.Struct({
   keptInCloud: Schema.optional(Schema.Boolean),
   destroyWaitsForDevice: Schema.optional(Schema.Boolean),
   destroyingSince: Schema.optional(Schema.String),
+  archivedAt: Schema.optional(Schema.String),
   restoreFrom: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String)
 })

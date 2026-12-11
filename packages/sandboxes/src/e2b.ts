@@ -27,12 +27,7 @@ export const E2B_DEFINITION: SandboxProviderDefinition = {
       help: "An E2B template name or ID. Each template is its own profile."
     }),
     numberField("cpu", "CPUs", { default: 2, min: 1, max: 8 }),
-    numberField("memoryGiB", "Memory (GiB)", {
-      default: 4,
-      min: 1,
-      max: 8,
-      help: "E2B sizes sandboxes by template, so Codevisor makes a copy of the template at this size once."
-    }),
+    numberField("memoryGiB", "Memory (GiB)", { default: 4, min: 1, max: 8 }),
     pauseAfterField({ never: true })
   ]
 }

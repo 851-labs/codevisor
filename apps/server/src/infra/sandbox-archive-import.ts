@@ -100,7 +100,8 @@ const keepLocally = async (
     workspaceId: sandbox.workspaceId,
     name: payload.workspaceName ?? sandbox.workspaceName ?? sandbox.name,
     projectId: sandbox.projectId,
-    sandboxId: sandbox.id
+    sandboxId: sandbox.id,
+    ...(sandbox.archivedAt === undefined ? {} : { archivedAt: sandbox.archivedAt })
   })
   if (!kept) throw new Error(`couldn't keep the archived workspace for ${sandbox.id}`)
 }

@@ -130,6 +130,7 @@ const destroySaved = async (deps: ManagerDeps, saved: SavedSandbox): Promise<San
   return {
     ...rest,
     state: "archived",
+    archivedAt: isoNow(deps),
     hasSavedChats,
     hasSavedWork,
     ...(kept.length === 0 ? {} : { leftoverSnapshots: kept })
@@ -160,6 +161,7 @@ export const resumeDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promis
   await deps.records.put({
     ...rest,
     state: "archived",
+    archivedAt: isoNow(deps),
     hasSavedChats: kept,
     hasSavedWork: kept,
     ...(leftover.length === 0 ? {} : { leftoverSnapshots: leftover })

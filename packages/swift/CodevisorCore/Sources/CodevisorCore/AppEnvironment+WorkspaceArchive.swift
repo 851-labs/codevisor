@@ -27,7 +27,15 @@ extension AppEnvironment {
   }
 
   public func unarchiveWorkspace(_ workspace: Workspace) {
+    if let kept = cloudArchives.sandbox(forWorkspace: workspace.id) {
+      Task { await cloudArchives.restore(kept) }
+      return
+    }
     setWorkspaceArchived(workspace, false)
+  }
+
+  func machineHolding(project projectId: UUID) -> String {
+    projectList.projects.first { $0.id == projectId }?.serverId ?? defaultComposerServerId
   }
 
   private func setWorkspaceArchived(_ workspace: Workspace, _ isArchived: Bool) {
