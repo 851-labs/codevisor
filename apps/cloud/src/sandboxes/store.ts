@@ -13,7 +13,12 @@ import { and, asc, desc, eq, isNull, lt, or } from "drizzle-orm"
 
 import type { SecretBox } from "./secret-box.js"
 
-export type SecretKind = "provider-account" | "environment" | "skill-blob" | "git-sign-in"
+export type SecretKind =
+  | "provider-account"
+  | "environment"
+  | "skill-blob"
+  | "git-sign-in"
+  | "project-list"
 
 export interface StoredConsent {
   readonly statementVersion: number

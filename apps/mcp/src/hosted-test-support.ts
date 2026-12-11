@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs"
-import { createServer, type Server } from "node:http"
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -41,7 +41,21 @@ export interface MachineCall {
   readonly origin: unknown
 }
 
+export interface CloudCall {
+  readonly method: string
+  readonly path: string
+  readonly body: unknown
+  readonly authorization: string | undefined
+}
+
 export class FakeAccount {
+  cloudUrl = ""
+  cloudCalls: Array<CloudCall> = []
+  cloudSkills: Array<{ name: string; hash: string; archive: Uint8Array }> | undefined
+  cloudAnswer: (call: CloudCall) => { status: number; body?: unknown } = () => ({
+    status: 409,
+    body: { error: "Turn on sandboxes first" }
+  })
   machines: Array<CloudMachinePresence> = [presence()]
   calls: Array<MachineCall> = []
   revoked = new Set<string>()
@@ -82,6 +96,7 @@ export class FakeAccount {
         if (this.unreachable) throw new AppConnectionError("unreachable", "the cloud relay closed")
       },
       revoked: () => this.revoked.has(grant.id),
+      cloud: () => ({ url: this.cloudUrl, token: `cloud-token-${grant.id}` }),
       fleet: makeFleet({
         cloud: {
           machines: () => this.machines,
@@ -150,9 +165,61 @@ export interface Hosted {
   readonly close: () => Promise<void>
 }
 
+const serveCloud = (account: FakeAccount, request: IncomingMessage, response: ServerResponse) => {
+  const chunks: Array<Buffer> = []
+  request.on("data", (chunk: Buffer) => chunks.push(chunk))
+  request.on("end", () => {
+    const path = request.url ?? ""
+    const text = Buffer.concat(chunks).toString("utf8")
+    if (path.startsWith("/api/sandbox-skills")) {
+      if (account.cloudSkills === undefined) {
+        response.writeHead(409).end()
+        return
+      }
+      const hash = path.split("/")[3]
+      if (hash === undefined) {
+        const skills = account.cloudSkills.map(({ name, hash: archived }) => ({
+          name,
+          hash: archived
+        }))
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ skills }))
+        return
+      }
+      const found = account.cloudSkills.find((skill) => skill.hash === hash)
+      response.writeHead(found === undefined ? 404 : 200).end(found?.archive)
+      return
+    }
+    const call: CloudCall = {
+      method: request.method ?? "GET",
+      path,
+      body: text === "" ? undefined : (JSON.parse(text) as unknown),
+      authorization: request.headers.authorization
+    }
+    account.cloudCalls.push(call)
+    const answer = account.cloudAnswer(call)
+    if (answer.body === undefined) response.writeHead(answer.status).end()
+    else {
+      response
+        .writeHead(answer.status, { "content-type": "application/json" })
+        .end(JSON.stringify(answer.body))
+    }
+  })
+}
+
+const listening = async (server: Server): Promise<string> => {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  if (address === null || typeof address === "string") throw new Error("no port")
+  return `http://127.0.0.1:${address.port}`
+}
+
 export const startHosted = async (affinity?: Affinity): Promise<Hosted> => {
   const dataDir = mkdtempSync(join(tmpdir(), "codevisor-hosted-"))
   const account = new FakeAccount()
+  const cloudServer = createServer((request, response) => serveCloud(account, request, response))
+  account.cloudUrl = await listening(cloudServer)
   const jobs = makeExecutionJobs({ dataDir, timers: systemExecutionTimers })
   const grants: Grants = {
     open: async (token) => {
@@ -174,10 +241,7 @@ export const startHosted = async (affinity?: Affinity): Promise<Hosted> => {
     ...(affinity === undefined ? {} : { affinity })
   })
   const server: Server = createServer((request, response) => void handler(request, response))
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
-  if (address === null || typeof address === "string") throw new Error("no port")
-  const url = `http://127.0.0.1:${address.port}`
+  const url = await listening(server)
   const clients: Array<Client> = []
   return {
     url,
@@ -197,6 +261,7 @@ export const startHosted = async (affinity?: Affinity): Promise<Hosted> => {
       for (const grant of Object.values(GRANTS)) jobs.cancelSession(grant.id)
       await Promise.all(clients.map((client) => client.close()))
       await new Promise<void>((resolve) => server.close(() => resolve()))
+      await new Promise<void>((resolve) => cloudServer.close(() => resolve()))
       rmSync(dataDir, { recursive: true, force: true })
     }
   }

@@ -32,6 +32,7 @@ public final class AppEnvironment {
 
   @ObservationIgnored var projectRecommendationCache: [String: [ProjectRecommendation]] = [:]
   @ObservationIgnored var failedDialRefresh = CloudRosterRefreshThrottle()
+  @ObservationIgnored let cloudProjects = CloudProjectCopy()
   @ObservationIgnored public var onSessionStateChanged: ((ChatSession, Int?) -> Void)?
   @ObservationIgnored public var onDeleteAllData: (@MainActor () -> Void)?
   @ObservationIgnored var clientPreferenceSync: ClientPreferenceSync?
@@ -136,6 +137,9 @@ public final class AppEnvironment {
       machineHolds: { [weak self] in self?.navigationStore.workspaceEntries.holds($0) ?? false },
       machineOf: { [weak self] in self?.machineHolding(project: $0) ?? "" },
       publish: { [weak self] in self?.navigationStore.workspaceEntries.setKept($0) })
+    cloudProjects.connect(
+      to: { [weak self] in self?.cloud },
+      publish: { [weak self] in self?.navigationStore.useCloudProjects($0) })
     if localServer != nil {
       cloud.localServerClient = machines.client(for: CodevisorMachine.local.id)
     }
@@ -188,6 +192,7 @@ public final class AppEnvironment {
       self?.machines.reconcileCloudSelection()
       self?.machines.pruneDeadCloudRecords()
       self?.machines.applyCloudPresence()
+      if let projects = self?.cloudProjects { Task { await projects.refresh() } }
       if let self, self.directMachineAdoption.hasPendingMachines {
         Task { await self.directMachineAdoption.adoptPendingMachines(cloud: self.cloud) }
       }

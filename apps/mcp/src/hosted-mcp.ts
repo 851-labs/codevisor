@@ -33,6 +33,7 @@ import type { GrantRuntime, Grants } from "./grants.js"
 import { CODEVISOR_CLOUD, makeHostedInvoker } from "./hosted-calls.js"
 import {
   bundledSkills,
+  cloudSkills,
   catalogAnswer,
   catalogDescription,
   firstCatalog,
@@ -71,7 +72,11 @@ export interface HostedMcpOptions {
 export const makeHostedMcp = (options: HostedMcpOptions) => {
   const now = options.now ?? Date.now
   const executeTool = makeExecuteTool({ codeExecutor: options.codeExecutor, jobs: options.jobs })
-  const skillSources = options.skillSources ?? [machineSkills, bundledSkills(options.skills)]
+  const skillSources = options.skillSources ?? [
+    machineSkills,
+    cloudSkills(options.skills),
+    bundledSkills(options.skills)
+  ]
   const catalogs = new Map<
     string,
     { readonly at: number; readonly catalog: Promise<SkillCatalog> }

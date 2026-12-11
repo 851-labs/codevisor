@@ -14,6 +14,7 @@ import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 
 import type { CloudEnv } from "../env.js"
+import { withProjectSource } from "./agent-routes.js"
 import { machineCallerOf } from "./caller.js"
 import { SandboxFailure } from "./errors.js"
 import { withJoinedDevices, withKeptPackages } from "./joined-devices.js"
@@ -101,7 +102,7 @@ sandboxRoutes.post("/api/sandboxes", bodyLimit({ maxSize: 256_000 }), (c) =>
   settledSandboxRequest(c, async () => {
     const { caller, services, context } = await openSandboxRequest(c)
     await requireConsent(services, caller.userId)
-    const request = await sandboxBody(c, CreateSandboxRequest)
+    const request = await withProjectSource(context, await sandboxBody(c, CreateSandboxRequest))
     return c.json(await context.manager.create(request), 201)
   })
 )

@@ -182,6 +182,14 @@ export const codevisorSandboxApiTools: ReadonlyArray<CodevisorApiToolSpec> = [
     "/v1/sandboxes/:id/wake"
   ),
   apiTool(
+    "sandboxes.pause",
+    "Pause a running sandbox now instead of waiting for its profile's Pause after time, so " +
+      "it stops costing compute; files are kept. power reads paused once it has stopped; " +
+      "wake it with sandboxes.wake().",
+    "POST",
+    "/v1/sandboxes/:id/pause"
+  ),
+  apiTool(
     "sandboxes.destroy",
     "Destroy a sandbox now: remove it from the account and delete the vendor's machine. A " +
       "sandbox still being set up stops at its next step. Its workspace's unpushed work is lost; " +

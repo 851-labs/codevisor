@@ -140,7 +140,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       if (failed.profileId === undefined) {
         throw new SandboxFailure(409, `${failed.name} has no profile to start from again`)
       }
-      await deps.records.remove(id)
+      await destroySandbox(deps, failed)
       try {
         return await create({
           id: failed.id,
@@ -155,7 +155,8 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
           ...(failed.defersWorkspace === true ? { defersWorkspace: true } : {})
         })
       } catch (cause) {
-        await deps.records.put(failed)
+        const { providerMachineId: _gone, deviceId: _removed, ...unplaced } = failed
+        await deps.records.put(unplaced)
         throw cause
       }
     },

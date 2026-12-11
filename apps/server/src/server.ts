@@ -168,6 +168,9 @@ export const makeCodevisorServerApp = (
   const unsubscribeUsageHoldRelease = fanout.subscribe(
     makeUsageHoldReleaseListener(services, fanout, routeState, config.id)
   )
+  const unsubscribeProjectUploads = fanout.subscribe((event) => {
+    if (event.kind.startsWith("project.")) services.sandboxes?.projectsChanged?.()
+  })
   const remoteCreators = makeRemoteCreatorEvents(services, config.id, fleetLinkFor(services))
   const outbox = makeSessionEventOutbox(services, fanout, routeState, config.id)
   const deferredArchives = startDeferredArchives({ services, fanout, config, turns: routeState })
@@ -319,6 +322,7 @@ export const makeCodevisorServerApp = (
       unsubscribeTurns()
       unsubscribeBotConversations()
       unsubscribeUsageHoldRelease()
+      unsubscribeProjectUploads()
       unsubscribeSessionEvents()
       stopPlugins()
       unsubscribeJobEvents?.()

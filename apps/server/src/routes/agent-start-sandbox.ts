@@ -5,8 +5,10 @@ import type {
   StartedSandboxAgent
 } from "@codevisor/api"
 
+import { CloudSandboxError } from "../infra/cloud-sandbox-client.js"
 import type { SandboxSettings } from "../infra/sandbox-settings.js"
-import { HttpFailure, writeJson } from "../server-context.js"
+import { HttpFailure, run, writeJson } from "../server-context.js"
+import { matchesProject } from "./agent-start-project.js"
 import type { RouteContext } from "./route-context.js"
 import { setupPublisher } from "./sandbox-creation.js"
 
@@ -46,15 +48,22 @@ export const startAgentOnSandbox = async (
   return true
 }
 
+const profileMatching = (
+  profiles: ReadonlyArray<SandboxProfile>,
+  wanted: string
+): SandboxProfile | undefined => {
+  const key = wanted.toLowerCase()
+  return profiles.find(
+    (profile) => profile.id.toLowerCase() === key || profile.name.toLowerCase() === key
+  )
+}
+
 const profileNamed = async (
   settings: Pick<SandboxSettings, "profiles">,
   wanted: string
 ): Promise<SandboxProfile> => {
   const profiles = await settings.profiles()
-  const key = wanted.toLowerCase()
-  const found = profiles.find(
-    (profile) => profile.id.toLowerCase() === key || profile.name.toLowerCase() === key
-  )
+  const found = profileMatching(profiles, wanted)
   if (found !== undefined) return found
   throw new HttpFailure(422, profileHint(wanted, profiles))
 }
@@ -75,5 +84,69 @@ const sandboxAgent = (request: StartAgentRequest, plan: SandboxAgentPlan): Sandb
     ...(request.labels === undefined ? {} : { labels: request.labels }),
     ...(request.standalone === true ? { standalone: true } : {}),
     ...(plan.callerSessionId === undefined ? {} : { createdByAgentId: plan.callerSessionId })
+  }
+}
+
+export const profileIsInCloud = async (route: RouteContext, wanted: string): Promise<boolean> => {
+  const service = route.services.sandboxes
+  if (service?.cloud === undefined) return false
+  return profileMatching(await service.catalog.settings.profiles(), wanted) === undefined
+}
+
+export interface CloudSandboxAgentPlan {
+  readonly harnessId: string
+  readonly callerSessionId: string | undefined
+  readonly callerModel: string | undefined
+  readonly callerProjectId: string | undefined
+}
+
+export const startAgentOnCloudSandbox = async (
+  route: RouteContext,
+  request: StartAgentRequest,
+  plan: CloudSandboxAgentPlan
+): Promise<boolean> => {
+  const cloud = route.services.sandboxes?.cloud
+  if (cloud === undefined) throw new HttpFailure(501, "Sandboxes are unavailable here")
+  const model = request.model ?? plan.callerModel
+  const project = await cloudProject(route, request, plan)
+  const answer = await cloud
+    .exchange("POST", "/api/agents", {
+      prompt: request.prompt,
+      title: request.title,
+      sandbox: request.sandbox,
+      harness: plan.harnessId,
+      ...(model === undefined ? {} : { model }),
+      ...(request.labels === undefined ? {} : { labels: request.labels }),
+      ...(request.standalone === true ? { standalone: true } : {}),
+      ...(request.checkout === undefined ? {} : { checkout: request.checkout }),
+      ...(plan.callerSessionId === undefined ? {} : { callerAgentId: plan.callerSessionId }),
+      ...project
+    })
+    .catch((cause: unknown) => {
+      if (cause instanceof CloudSandboxError)
+        throw new HttpFailure(cause.status, cause.message, cause.code, cause.details)
+      throw cause
+    })
+  writeJson(route.response, answer.status, answer.body)
+  return true
+}
+
+const cloudProject = async (
+  route: RouteContext,
+  request: StartAgentRequest,
+  plan: CloudSandboxAgentPlan
+): Promise<Partial<Pick<StartAgentRequest, "project" | "callerDefaults">>> => {
+  if (request.checkout === "none") return {}
+  const wanted = request.project ?? plan.callerProjectId
+  if (wanted === undefined) return {}
+  const projects = await run(route.services.db.listProjects)
+  const found = projects.find((project) => matchesProject(project, wanted))
+  if (found?.repoUrl === undefined) return { project: found?.id ?? wanted }
+  return {
+    project: found.id,
+    callerDefaults: {
+      harness: plan.harnessId,
+      project: { name: found.name, repoUrl: found.repoUrl }
+    }
   }
 }

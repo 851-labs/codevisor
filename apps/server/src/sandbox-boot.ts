@@ -34,7 +34,7 @@ import { machineGitEnvironment } from "@codevisor/worktrees"
 
 import { makeCloudSandboxClient } from "./infra/cloud-sandbox-client.js"
 import { signsInFromCloud } from "./infra/credential-pointers.js"
-import { scheduleEnvironmentUpload } from "./infra/environment-upload.js"
+import { scheduleEnvironmentUpload, uploadedProjects } from "./infra/environment-upload.js"
 import { makeSavedGitSignIns } from "./infra/git-sign-ins.js"
 import type { MachineEnrollment } from "./infra/machine-enrollment.js"
 import type { MachineLink } from "./infra/machine-link.js"
@@ -96,6 +96,7 @@ export const startSandboxes = (
   options: SandboxBootOptions
 ): SandboxesService & { readonly start: () => void } => {
   const events: SandboxEvents = { publish: () => Promise.resolve() }
+  let environmentUpload: { readonly nudge: () => void } | undefined
   const records = makeSandboxRecordStore(options.db, {
     serverId: options.serverId,
     changed: (entries) => {
@@ -263,10 +264,17 @@ export const startSandboxes = (
     bindEvents: (publish) => {
       events.publish = publish
     },
+    projectsChanged: () => environmentUpload?.nudge(),
     start: () => {
       if (!signsInFromCloud(options.dataDir, options.env))
-        scheduleEnvironmentUpload(
-          { db: options.db, blobs: options.syncBlobs, gitSignIns, cloud: cloudSandboxes },
+        environmentUpload = scheduleEnvironmentUpload(
+          {
+            db: options.db,
+            blobs: options.syncBlobs,
+            gitSignIns,
+            cloud: cloudSandboxes,
+            projects: async () => uploadedProjects(await run(options.db.listProjects))
+          },
           (line) => console.log(line),
           async () => {
             const handed = await handOffCloudSandboxes({ settings, records, cloud: cloudSandboxes })

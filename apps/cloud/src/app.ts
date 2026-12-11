@@ -28,6 +28,7 @@ import { pluginOAuthCallback } from "./plugin-oauth-callback.js"
 import { realtimeTickets } from "./realtime-tickets.js"
 import { accountRealtime } from "./realtime.js"
 import { roleRoutes } from "./role-routes.js"
+import { sandboxAgentRoutes } from "./sandboxes/agent-routes.js"
 import { sandboxArchiveRoutes } from "./sandboxes/archive-routes.js"
 import { sandboxEnvironmentRoutes } from "./sandboxes/environment-routes.js"
 import { sandboxRoutes } from "./sandboxes/sandbox-routes.js"
@@ -61,6 +62,7 @@ app.route("/", roleRoutes)
 app.route("/", sandboxSettingsRoutes)
 app.route("/", sandboxEnvironmentRoutes)
 app.route("/", sandboxRoutes)
+app.route("/", sandboxAgentRoutes)
 app.route("/", sandboxArchiveRoutes)
 app.route("/", sandboxTokenRoutes)
 

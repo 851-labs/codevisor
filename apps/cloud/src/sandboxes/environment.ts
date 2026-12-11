@@ -1,5 +1,8 @@
 import {
+  AccountProject,
+  type AccountSkill,
   GitSignIn,
+  UploadedProject,
   isMachineEnvironmentNamespace,
   MACHINE_ENVIRONMENT_NAMESPACES,
   SKILLS_NAMESPACE
@@ -25,11 +28,13 @@ export const SyncEntries = Schema.Array(SyncEntry)
 const decodeEntries = Schema.decodeUnknownSync(SyncEntries)
 
 const decodeGitSignIn = Schema.decodeUnknownOption(GitSignIn)
+const decodeProjects = Schema.decodeUnknownOption(Schema.Array(UploadedProject))
 
 export interface EnvironmentStatus {
   readonly namespaces: ReadonlyArray<{ readonly namespace: string; readonly entries: number }>
   readonly missingBlobs: ReadonlyArray<string>
   readonly gitHosts: ReadonlyArray<string>
+  readonly holdsProjects: boolean
 }
 
 export interface MachineEnvironment {
@@ -39,7 +44,13 @@ export interface MachineEnvironment {
   readonly blob: (hash: string) => Promise<Uint8Array | undefined>
   readonly replaceGitSignIns: (signIns: ReadonlyArray<GitSignIn>) => Promise<void>
   readonly gitSignIns: () => Promise<ReadonlyArray<GitSignIn>>
-  readonly status: () => Promise<EnvironmentStatus>
+  readonly replaceProjects: (
+    machineId: string,
+    projects: ReadonlyArray<UploadedProject>
+  ) => Promise<void>
+  readonly projects: () => Promise<ReadonlyArray<AccountProject>>
+  readonly status: (machineId?: string) => Promise<EnvironmentStatus>
+  readonly skills: () => Promise<ReadonlyArray<AccountSkill>>
 }
 
 const BLOB_HASH = /^[a-f0-9]{64}$/
@@ -91,7 +102,26 @@ export const machineEnvironment = (store: SandboxStore, userId: string): Machine
         await store.putSecret(userId, "git-sign-in", signIn.host, signIn)
     },
     gitSignIns,
-    status: async () => {
+    replaceProjects: async (machineId, projects) => {
+      await store.putSecret(userId, "project-list", machineId, projects.map(uploadedProject))
+    },
+    projects: async () => {
+      const machines = await store.secretNames(userId, "project-list")
+      const lists = await Promise.all(
+        machines.map(async (machineId) => {
+          const decoded = decodeProjects(await store.secret(userId, "project-list", machineId))
+          const projects = decoded._tag === "Some" ? decoded.value : []
+          return projects.map((project): AccountProject => ({ ...project, machineId }))
+        })
+      )
+      return lists.flat()
+    },
+    skills: async () =>
+      (await entries(SKILLS_NAMESPACE)).flatMap((entry) => {
+        const hash = blobHashOf(entry)
+        return hash === undefined ? [] : [{ name: entry.key, hash }]
+      }),
+    status: async (machineId) => {
       const stored = new Set(await store.secretNames(userId, "skill-blob"))
       const namespaces = await Promise.all(
         MACHINE_ENVIRONMENT_NAMESPACES.map(async (namespace) => ({
@@ -102,7 +132,10 @@ export const machineEnvironment = (store: SandboxStore, userId: string): Machine
       return {
         namespaces,
         missingBlobs: (await referencedBlobs()).filter((hash) => !stored.has(hash)),
-        gitHosts: (await gitSignIns()).map((signIn) => signIn.host)
+        gitHosts: (await gitSignIns()).map((signIn) => signIn.host),
+        holdsProjects:
+          machineId !== undefined &&
+          (await store.secretNames(userId, "project-list")).includes(machineId)
       }
     }
   }
@@ -131,3 +164,9 @@ const base64 = (bytes: Uint8Array): string => {
 
 const unbase64 = (encoded: string): Uint8Array =>
   Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0))
+
+const uploadedProject = (project: UploadedProject): UploadedProject => ({
+  id: project.id,
+  name: project.name,
+  ...(project.repoUrl === undefined ? {} : { repoUrl: project.repoUrl })
+})

@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto"
 
-import { MACHINE_ENVIRONMENT_NAMESPACES, SandboxConsentResponse } from "@codevisor/api"
+import {
+  MACHINE_ENVIRONMENT_NAMESPACES,
+  SandboxConsentResponse,
+  type UploadedProject
+} from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { holdsCloudPointer } from "@codevisor/harness-manager"
 import type { BlobStore } from "@codevisor/sync"
@@ -15,6 +19,7 @@ export interface EnvironmentUploadDeps {
   readonly blobs: Pick<BlobStore, "has" | "read">
   readonly gitSignIns: SavedGitSignIns
   readonly cloud: Pick<CloudSandboxClient, "request" | "putBytes">
+  readonly projects: () => Promise<ReadonlyArray<UploadedProject>>
 }
 
 export type EnvironmentUploadResult = "waiting-for-consent" | "uploaded"
@@ -22,7 +27,8 @@ export type EnvironmentUploadResult = "waiting-for-consent" | "uploaded"
 const EnvironmentStatus = Schema.Struct({
   namespaces: Schema.Array(Schema.Struct({ namespace: Schema.String, entries: Schema.Number })),
   missingBlobs: Schema.Array(Schema.String),
-  gitHosts: Schema.Array(Schema.String)
+  gitHosts: Schema.Array(Schema.String),
+  holdsProjects: Schema.optional(Schema.Boolean)
 })
 const decodeConsent = Schema.decodeUnknownSync(SandboxConsentResponse)
 const decodeStatus = Schema.decodeUnknownSync(EnvironmentStatus)
@@ -74,6 +80,15 @@ export const makeEnvironmentUpload = (deps: EnvironmentUploadDeps) => {
     )
   }
 
+  const uploadProjects = async (held: boolean | undefined) => {
+    if (held === undefined) return
+    if (!held) sent.delete("projects")
+    const projects = await deps.projects()
+    await sendOnce("projects", projects, () =>
+      deps.cloud.request("PUT", "/api/sandbox-environment/projects", { projects })
+    )
+  }
+
   return {
     upload: async (): Promise<EnvironmentUploadResult> => {
       const consent = decodeConsent(await deps.cloud.request("GET", "/api/sandbox-consent"))
@@ -87,6 +102,7 @@ export const makeEnvironmentUpload = (deps: EnvironmentUploadDeps) => {
       )
       await uploadMissingBlobs()
       await uploadGitSignIns(before.gitHosts)
+      await uploadProjects(before.holdsProjects)
       return "uploaded"
     }
   }
@@ -94,12 +110,13 @@ export const makeEnvironmentUpload = (deps: EnvironmentUploadDeps) => {
 
 const UPLOAD_EVERY_MS = 2 * 60 * 1000
 const FIRST_UPLOAD_AFTER_MS = 15 * 1000
+const NUDGE_AFTER_MS = 2 * 1000
 
 export const scheduleEnvironmentUpload = (
   deps: EnvironmentUploadDeps,
   log: (line: string) => void,
   afterAgreed: () => Promise<void>
-): void => {
+): { readonly nudge: () => void } => {
   const environment = makeEnvironmentUpload(deps)
   let running = false
   let lastFailure: string | undefined
@@ -124,4 +141,29 @@ export const scheduleEnvironmentUpload = (
   }
   setTimeout(tick, FIRST_UPLOAD_AFTER_MS).unref()
   setInterval(tick, UPLOAD_EVERY_MS).unref()
+  let soon: ReturnType<typeof setTimeout> | undefined
+  return {
+    nudge: () => {
+      if (soon !== undefined) clearTimeout(soon)
+      soon = setTimeout(tick, NUDGE_AFTER_MS)
+      soon.unref()
+    }
+  }
 }
+
+export const uploadedProjects = (
+  projects: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly repoUrl?: string | undefined
+    readonly isScratch?: boolean | undefined
+    readonly isBot?: boolean | undefined
+  }>
+): ReadonlyArray<UploadedProject> =>
+  projects
+    .filter((project) => project.isScratch !== true && project.isBot !== true)
+    .map((project) => ({
+      id: project.id,
+      name: project.name,
+      ...(project.repoUrl === undefined ? {} : { repoUrl: project.repoUrl })
+    }))

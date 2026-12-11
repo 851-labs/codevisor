@@ -1,4 +1,5 @@
 import {
+  archivedSkillEntry,
   cloudExecuteSkill,
   DESCRIBE_SKILL_PATH,
   DESCRIBE_SKILLS_PATH,
@@ -11,7 +12,7 @@ import {
   type SkillSummary
 } from "@codevisor/mcp/gateway-core"
 
-import type { GrantRuntime } from "./grants.js"
+import type { CloudAccess, GrantRuntime } from "./grants.js"
 import { accountMachine, grantOrigin } from "./hosted-calls.js"
 
 export interface SkillCatalog {
@@ -68,6 +69,77 @@ export const machineSkills: SkillCatalogSource = async (runtime) => {
     }
   }
 }
+
+export const CLOUD_COPY_NOTE =
+  "None of your machines is online, so these are Codevisor's built-in guides and your own skills as your machines last uploaded them to Codevisor Cloud. Your plugins' skills appear here when one of your machines is online."
+
+const ARCHIVE_CACHE_LIMIT = 500
+
+export const cloudSkills = (builtins: ReadonlyArray<SkillEntry>): SkillCatalogSource => {
+  const archives = new Map<string, Promise<SkillEntry | undefined>>()
+  const archived = (cloud: CloudAccess, name: string, hash: string) => {
+    const key = `${name}\n${hash}`
+    const cached = archives.get(key)
+    if (cached !== undefined) return cached
+    if (archives.size >= ARCHIVE_CACHE_LIMIT) archives.clear()
+    const entry = cloudGet(cloud, `/api/sandbox-skills/${hash}`)
+      .then(async (response) => {
+        if (response === undefined) return undefined
+        return archivedSkillEntry(name, new Uint8Array(await response.arrayBuffer()))
+      })
+      .catch(() => undefined)
+    void entry.then((found) => {
+      if (found === undefined) archives.delete(key)
+    })
+    archives.set(key, entry)
+    return entry
+  }
+  return async (runtime) => {
+    const cloud = runtime.cloud()
+    const response = await cloudGet(cloud, "/api/sandbox-skills")
+    if (response === undefined) return undefined
+    const listed = accountSkills(await response.json().catch(() => undefined))
+    if (listed === undefined) return undefined
+    const builtinNames = new Set(builtins.map((entry) => entry.name))
+    const own = await Promise.all(
+      listed
+        .filter((skill) => !builtinNames.has(skill.name))
+        .map((skill) => archived(cloud, skill.name, skill.hash))
+    )
+    const entries = [...builtins, ...own.filter((entry) => entry !== undefined)]
+    return {
+      skills: entries.map((entry) => ({
+        name: entry.name,
+        summary: entry.summary,
+        builtin: entry.builtin
+      })),
+      note: CLOUD_COPY_NOTE,
+      read: (name, file) => skillsToolResult(entries, name, file)
+    }
+  }
+}
+
+const cloudGet = async (cloud: CloudAccess, path: string): Promise<Response | undefined> => {
+  const response = await fetch(`${cloud.url}${path}`, {
+    headers: { authorization: `Bearer ${cloud.token}` },
+    signal: AbortSignal.timeout(SKILL_LISTING_TIMEOUT_MS)
+  })
+  return response.ok ? response : undefined
+}
+
+const accountSkills = (
+  body: unknown
+): ReadonlyArray<{ readonly name: string; readonly hash: string }> | undefined => {
+  if (!isRecord(body) || !Array.isArray(body["skills"])) return undefined
+  return body["skills"].flatMap((skill: unknown) =>
+    isRecord(skill) && typeof skill["name"] === "string" && typeof skill["hash"] === "string"
+      ? [{ name: skill["name"], hash: skill["hash"] }]
+      : []
+  )
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
 
 export const bundledSkills =
   (entries: ReadonlyArray<SkillEntry>): SkillCatalogSource =>

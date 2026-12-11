@@ -11,7 +11,7 @@ import { Hono, type Context } from "hono"
 import { bodyLimit } from "hono/body-limit"
 
 import type { CloudEnv } from "../env.js"
-import { callerOf } from "./caller.js"
+import { callerOf, isPerson } from "./caller.js"
 import { answerFailure, SandboxFailure } from "./errors.js"
 import { managerContext } from "./manager-context.js"
 import { sandboxServices, type SandboxServices } from "./services.js"
@@ -72,7 +72,7 @@ sandboxSettingsRoutes.get("/api/sandbox-consent", (c) =>
 sandboxSettingsRoutes.put("/api/sandbox-consent", limit, (c) =>
   settled(c, async () => {
     const { caller, services } = await opened(c)
-    if (caller.deviceId !== undefined) {
+    if (!isPerson(caller)) {
       throw new SandboxFailure(403, "Only you can agree, from one of your apps")
     }
     const request = await body(c, SandboxConsentRequest)

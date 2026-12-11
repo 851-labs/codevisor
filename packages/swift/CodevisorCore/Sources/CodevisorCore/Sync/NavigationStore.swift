@@ -165,6 +165,14 @@ public final class NavigationStore {
     rebuild()
   }
 
+  public func useCloudProjects(_ projects: [CloudAccountProject]) {
+    let copies = Dictionary(grouping: projects, by: \.machineId).map { machineId, listed in
+      MachineNavigationCache(machineId: machineId, cloudProjects: listed.map(\.serverProject))
+    }
+    guard caches.useCloudCopies(copies) else { return }
+    rebuild()
+  }
+
   public func forget(machineId: String) {
     cacheGenerations[machineId, default: 0] &+= 1
     caches.remove(machineId: machineId)

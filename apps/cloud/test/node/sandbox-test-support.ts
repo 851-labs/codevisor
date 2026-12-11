@@ -37,6 +37,7 @@ export interface FakeSandboxWorld {
   readonly settled: () => Promise<void>
   archiveStores: boolean
   saved: { readonly chats: number; readonly work: boolean }
+  harnessAuth: Array<string>
 }
 
 const ok = (stdout = ""): ExecResult => ({ exitCode: 0, stdout, stderr: "" })
@@ -70,9 +71,10 @@ export const fakeSandboxWorld = async (
   const redeemed = new Map<string, string>()
   let invitedSandboxId: string | undefined
   let now = Date.parse("2026-12-07T12:00:00.000Z")
-  const world: Pick<FakeSandboxWorld, "archiveStores" | "saved"> = {
+  const world: Pick<FakeSandboxWorld, "archiveStores" | "saved" | "harnessAuth"> = {
     archiveStores: true,
-    saved: { chats: 2, work: true }
+    saved: { chats: 2, work: true },
+    harnessAuth: []
   }
 
   const serve = async (request: ExecRequest): Promise<ExecResult> => {
@@ -98,8 +100,11 @@ export const fakeSandboxWorld = async (
     return answer(path, body)
   }
   const answer = async (path: string, body: unknown): Promise<ExecResult> => {
-    if (path === "/v1/harnesses")
-      return ok(JSON.stringify([{ id: "codex", readiness: { state: "ready" } }]))
+    if (path === "/v1/harnesses") {
+      const state = world.harnessAuth.shift()
+      const auth = state === undefined ? {} : { auth: { state } }
+      return ok(JSON.stringify([{ id: "codex", readiness: { state: "ready" }, ...auth }]))
+    }
     if (path === "/v1/sync/skills/reconcile") return ok(JSON.stringify({ missingBlobs: [] }))
     if (path === "/v1/sandbox-archive") {
       if (!world.archiveStores)
@@ -108,13 +113,13 @@ export const fakeSandboxWorld = async (
       await store.putArchive(userId, sandboxId, "sealed-for-your-machines")
       return ok(JSON.stringify(world.saved))
     }
+    if (path === "/v1/agents")
+      return ok(JSON.stringify({ agentId: "agent-1", workspaceId: "WS-1" }))
     if (path === "/v1/sandbox-restore")
       return ok(JSON.stringify({ workspaceId: "ws-1", chats: true, work: true }))
     if (path !== "/v1/gateway/invoke") return ok("{}")
     const toolPath = field(body, "path")
     if (toolPath === "codevisor.projects.clone") return tool({ projectId: "remote-project" })
-    if (toolPath === "codevisor.agents.start")
-      return tool({ agentId: "agent-1", workspaceId: "WS-1" })
     if (toolPath === "codevisor.agents.list") return tool({ items: [] })
     if (toolPath === "codevisor.shell.activity") return tool({ running: 0 })
     return tool({})

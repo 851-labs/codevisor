@@ -82,6 +82,19 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
     expect(JSON.stringify(world.calls)).toContain("ghp_secret")
   })
 
+  it("starts the agent only once its harness is signed in on the sandbox, not just installed", async () => {
+    const world = await fakeSandboxWorld()
+    await signedInEnvironment(world)
+    world.harnessAuth = ["checking", "checking", "authenticated"]
+
+    await readySandbox(world)
+
+    const order = world.calls
+      .filter((call) => call.path === "/v1/harnesses" || call.path === "/v1/agents")
+      .map((call) => (call.path === "/v1/harnesses" ? "harnesses" : "start"))
+    expect(order).toEqual(["harnesses", "harnesses", "harnesses", "start"])
+  })
+
   it("never gives a sandbox the key that opens a sign-in, only a pointer to ask Codevisor Cloud", async () => {
     const world = await fakeSandboxWorld()
     await signedInEnvironment(world)
@@ -400,7 +413,7 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
     expect(sandbox.error).toContain("never came online")
   })
 
-  it("retries a failed sandbox from the same request, and waits until it settles", async () => {
+  it("retries a failed sandbox from the same request on a fresh machine, deleting the failed one, and waits until it settles", async () => {
     const world = await fakeSandboxWorld()
     const original = world.deps.account.presences
     Object.assign(world.deps.account, {
@@ -420,6 +433,7 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
 
     expect(failed.state).toBe("failed")
     expect(waited.id).toBe(failed.id)
+    expect([...world.provider.machines.keys()]).toEqual([waited.providerMachineId])
     expect(await world.deps.records.existing(failed.id)).toMatchObject({
       state: "ready",
       repoUrl: failed.repoUrl
