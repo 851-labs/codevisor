@@ -100,6 +100,35 @@ After any input, look at the screen again; a delivered tap does not prove the
 app reacted. Never quit Simulator, DeviceHub, or Xcode to recover; restart the
 dev runner instead.
 
+## Debugging with LLDB
+
+Once the Mac app is up, the dev runner prints the command that attaches to
+it:
+
+```
+Debug the macOS app with: lldb -p 12345 (file:line breakpoints resolve to this worktree's sources)
+```
+
+Run it as is; nothing else needs to be set up. Breakpoints by file and line
+(full path or file name), `source list`, `frame variable`, `po`, and
+`expression` work in the app target and in `packages/swift`. The iOS
+simulator app attaches the same way; find its pid with
+`pgrep -fl "$PWD/tmp/build/ios/"`. In Xcode, open this worktree's
+`apps/macos/Codevisor.xcodeproj`, set breakpoints in the editor, and use
+Debug > Attach to Process by PID or Name.
+
+A stopped app does not draw or answer Computer Use, so `detach` (or
+continue) before driving it again. The runner keeps running while a debugger
+is attached.
+
+Dev builds share one compilation cache across worktrees (see `running-dev`),
+so their debug info names sources `/^root/...` instead of this worktree's
+path. Every dev build writes `tmp/build/compilation-prefix-map.json`, which
+LLDB finds above the binary and uses to map `/^root` back to this worktree.
+If a breakpoint stays pending (`locations = 0`), that file is missing; run
+`bun run dev` again to rebuild it, or map the path by hand in the session
+with `settings set target.source-map /^root "$PWD"`.
+
 ## Getting past a fresh install
 
 A fresh dev instance signs into the development account by itself on its

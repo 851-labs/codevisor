@@ -123,7 +123,12 @@ failed (...)`: the dev cloud then reports itself unavailable and the apps
 A first run in a fresh worktree does a full Xcode build, which measured
 from 3 to 10 minutes on a 14-core Mac depending on how busy it was. Later
 runs in the same worktree only rebuild what changed. `build:macos` and
-`build:ios` pay the same first-run cost.
+`build:ios` pay the same first-run cost. When another worktree on this Mac
+has already built the same code, most of that build is replayed from the
+shared compilation cache instead (see
+[Shared artifacts and disk](#shared-artifacts-and-disk)): on a lightly
+loaded Mac a fresh worktree's Mac build took 92 s instead of 125 s, and its
+iOS build 56 s instead of 190 s.
 
 The Rust networking library is normally not part of that cost: every
 worktree whose networking inputs match reuses one build per machine (see
@@ -488,6 +493,26 @@ serializes concurrent first-time provisioning:
   that imports it. `bun run check:noop-build` builds the Mac app twice and
   fails when the second build compiles any Swift; CI runs it when the build
   pipeline changes.
+
+- Xcode's compilation cache (`xcode-compilation-cache/`). The dev runners,
+  `build:macos`, `build:ios`, and `check:noop-build` build with
+  `COMPILATION_CACHE_ENABLE_CACHING` and store the results here, so a
+  fresh worktree replays what any worktree on this Mac already compiled.
+  Swift and Clang map the worktree's path to `/^root`
+  (`*_OTHER_PREFIX_MAPPINGS`, set in
+  `packages/devtools/src/compilation-cache.ts`), which keeps cache keys the
+  same at every worktree path; each build writes
+  `tmp/build/compilation-prefix-map.json` so LLDB maps `/^root` back (see
+  "Debugging with LLDB" in `driving-dev-apps`). Release archives and the
+  screenshot builds do not use it. Targets that load a package macro (the
+  app target, `CodevisorCoreMac`, TCA, swift-navigation, CasePaths,
+  Perception, Dependencies) still compile in every new worktree, because
+  each worktree's macro plugin embeds its own build path. Xcode keeps the
+  store near 10 GB (`COMPILATION_CACHE_LIMIT_SIZE`) by dropping its oldest
+  data, and a store no build used for 30 days is deleted before the next
+  build. The first edit to a module whose code came from the cache
+  recompiles that whole module once; later edits are incremental again.
+  Deleting the folder is always safe; the next build repopulates it.
 
 Only a worktree that compiles the networking library has a
 `packages/net/target` (about 6 GB of cargo output, kept so its next Rust
