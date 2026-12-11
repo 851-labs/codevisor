@@ -27,7 +27,8 @@ struct MachineNavigationCache: Sendable {
   init(machineId: String, cloudProjects: [ServerProject]) {
     self.init(
       machineId: machineId,
-      snapshot: ServerNavigationSnapshot(eventCursor: 0, projects: cloudProjects, sessions: [], workspaces: [], panes: []),
+      snapshot: ServerNavigationSnapshot(
+        eventCursor: 0, projects: cloudProjects, sessions: [], workspaces: [], panes: []),
       isLaunchPreview: true, omitsArchivedWorkspaces: false, isCloudCopy: true)
   }
 

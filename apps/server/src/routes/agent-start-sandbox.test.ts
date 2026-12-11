@@ -177,8 +177,9 @@ describe("POST /v1/agents with a sandbox profile", () => {
     })
   })
 
-  it("hands a profile kept in Codevisor Cloud to the cloud, with the project's remote", async () => {
+  it("hands a profile kept in Codevisor Cloud to the cloud, then starts the agent itself so it stays linked to its caller", async () => {
     const sent: Array<{ method: string; path: string; body: unknown }> = []
+    const followed: Array<string> = []
     const cloud: SandboxesService["cloud"] = {
       exchange: async (method, path, body) => {
         sent.push({ method, path, body })
@@ -194,7 +195,8 @@ describe("POST /v1/agents with a sandbox profile", () => {
         }
       },
       awaitingHandoff: async () => [],
-      restore: async () => undefined
+      restore: async () => undefined,
+      startAgentWhenReady: (sandboxId) => followed.push(sandboxId)
     }
     const { harness, caller, startAgent } = await sandboxServer({ model: "gpt-6" }, cloud)
 
@@ -211,10 +213,12 @@ describe("POST /v1/agents with a sandbox profile", () => {
           harness: "codex",
           model: "gpt-6",
           callerAgentId: caller,
+          callerAgentMachineId: "server-owner",
           project: harness.storedProjectId
         })
       }
     ])
+    expect(followed).toEqual(["cloud-1"])
     expect(await harness.machines.list()).toEqual([])
   })
 

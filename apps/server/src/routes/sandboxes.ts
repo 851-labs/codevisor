@@ -30,6 +30,7 @@ import { routeSandboxSettings } from "./sandbox-settings.js"
 export interface CloudSandboxes extends Pick<CloudSandboxClient, "exchange"> {
   readonly awaitingHandoff: () => Promise<ReadonlyArray<Sandbox>>
   readonly restore: (workspaceId: string, sandboxId: string, workspaceName: string) => Promise<void>
+  readonly startAgentWhenReady?: (sandboxId: string) => void
 }
 
 export interface SandboxesService {

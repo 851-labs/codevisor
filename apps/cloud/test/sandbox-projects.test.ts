@@ -315,3 +315,46 @@ describe("a connected agent reading your skills from Codevisor Cloud", () => {
     expect(unlisted.status).toBe(404)
   })
 })
+
+describe("an agent on one of your machines starting an agent on a cloud sandbox", () => {
+  it("keeps the link to the parent only when the parent's own machine asks", async () => {
+    const session = await devLogin()
+    const mac = await connectMachine(session, "mac-studio", undefined, { serverId: "machine-mac" })
+    const other = await connectMachine(session, "laptop", undefined, { serverId: "machine-laptop" })
+    await agree(session)
+    await daytonaProfile(session)
+    const start = (headers: Record<string, string>) =>
+      post(
+        "/api/agents",
+        {
+          prompt: "Go",
+          title: "Child",
+          sandbox: "Small",
+          checkout: "none",
+          harness: "codex",
+          callerAgentId: "parent-agent",
+          callerAgentMachineId: "machine-mac"
+        },
+        headers
+      )
+
+    const fromMac = await start({ "x-api-key": mac.apiKey })
+    const fromOther = await start({ "x-api-key": other.apiKey })
+    const fromPerson = await start(authed(session))
+
+    expect(fromMac.status).toBe(202)
+    const { sandboxId } = startedSandbox.parse(await fromMac.json())
+    expect((await sandboxNamed(sandboxId, session))["agent"]).toMatchObject({
+      createdByAgentId: "parent-agent",
+      createdByAgentMachineId: "machine-mac"
+    })
+    expect(fromOther.status).toBe(403)
+    expect(fromPerson.status).toBe(403)
+    const recordedByOther = await post(
+      `/api/sandboxes/${sandboxId}/agent`,
+      { agentId: "child" },
+      { "x-api-key": other.apiKey }
+    )
+    expect(recordedByOther.status).toBe(403)
+  })
+})

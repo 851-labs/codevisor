@@ -1,3 +1,4 @@
+import type { SandboxAgentStart } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import { describe, expect, it, vi } from "vitest"
@@ -28,7 +29,10 @@ const signedInEnvironment = async (world: FakeSandboxWorld) => {
   await world.deps.environment.replaceGitSignIns([{ host: "github.com", token: "ghp_secret" }])
 }
 
-const readySandbox = async (world: FakeSandboxWorld) => {
+const readySandbox = async (
+  world: FakeSandboxWorld,
+  creator: Pick<SandboxAgentStart, "createdByAgentId" | "createdByAgentMachineId"> = {}
+) => {
   const account = await world.deps.catalog.createAccount({
     provider: "daytona",
     label: "Work",
@@ -45,7 +49,7 @@ const readySandbox = async (world: FakeSandboxWorld) => {
     projectId: "project-1",
     projectName: "Hello-World",
     repoUrl: "https://github.com/octocat/Hello-World.git",
-    agent: { prompt: "Fix the README", title: "Readme", harness: "codex" }
+    agent: { prompt: "Fix the README", title: "Readme", harness: "codex", ...creator }
   })
   await world.settled()
   return world.deps.records.existing(created.id)
@@ -93,6 +97,32 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
       .filter((call) => call.path === "/v1/harnesses" || call.path === "/v1/agents")
       .map((call) => (call.path === "/v1/harnesses" ? "harnesses" : "start"))
     expect(order).toEqual(["harnesses", "harnesses", "harnesses", "start"])
+  })
+
+  it("leaves an agent another machine's agent asked for to that machine, and lets only it record the agent", async () => {
+    const world = await fakeSandboxWorld()
+    await signedInEnvironment(world)
+
+    const sandbox = await readySandbox(world, {
+      createdByAgentId: "parent-agent",
+      createdByAgentMachineId: "machine-mac"
+    })
+
+    expect(sandbox).toMatchObject({ state: "ready", remoteProjectId: "remote-project" })
+    expect(sandbox.agentId).toBeUndefined()
+    expect(world.calls.some((call) => call.path === "/v1/agents")).toBe(false)
+    await expect(
+      world.manager.recordAgent(sandbox.id, "machine-other", { agentId: "child" })
+    ).rejects.toThrow("starts from another machine")
+    expect(
+      await world.manager.recordAgent(sandbox.id, "machine-mac", {
+        agentId: "child",
+        workspaceId: "WS-9"
+      })
+    ).toMatchObject({ agentId: "child", workspaceId: "ws-9" })
+    await expect(
+      world.manager.recordAgent(sandbox.id, "machine-mac", { agentId: "another" })
+    ).rejects.toThrow("already has its agent")
   })
 
   it("never gives a sandbox the key that opens a sign-in, only a pointer to ask Codevisor Cloud", async () => {

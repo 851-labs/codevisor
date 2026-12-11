@@ -3,6 +3,7 @@ import {
   StartAgentRequest,
   type AccountProject,
   type CreateSandboxRequest,
+  type SandboxAgentStart,
   type SandboxProfile,
   type StartedSandboxAgent
 } from "@codevisor/api"
@@ -10,6 +11,7 @@ import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 
 import type { CloudEnv } from "../env.js"
+import type { Caller } from "./caller.js"
 import { SandboxFailure } from "./errors.js"
 import type { ManagerContext } from "./manager-context.js"
 import {
@@ -31,6 +33,7 @@ sandboxAgentRoutes.post("/api/agents", bodyLimit({ maxSize: 256_000 }), (c) =>
     if (harness === undefined) {
       throw new SandboxFailure(422, "Pass harness: a harness id from harnesses.list")
     }
+    const creator = await creatorOf(context, caller, request)
     const profile = profileNamed(await context.deps.catalog.profiles(), sandbox)
     const project = projectFor(request, await accountProjects(context))
     const model = request.model
@@ -47,7 +50,7 @@ sandboxAgentRoutes.post("/api/agents", bodyLimit({ maxSize: 256_000 }), (c) =>
         ...(model === undefined ? {} : { model }),
         ...(request.labels === undefined ? {} : { labels: request.labels }),
         ...(request.standalone === true ? { standalone: true } : {}),
-        ...(request.callerAgentId === undefined ? {} : { createdByAgentId: request.callerAgentId })
+        ...creator
       }
     })
     const started: StartedSandboxAgent = {
@@ -60,6 +63,27 @@ sandboxAgentRoutes.post("/api/agents", bodyLimit({ maxSize: 256_000 }), (c) =>
     return c.json(started, 202)
   })
 )
+
+const creatorOf = async (
+  context: ManagerContext,
+  caller: Caller,
+  request: StartAgentRequest
+): Promise<Pick<SandboxAgentStart, "createdByAgentId" | "createdByAgentMachineId">> => {
+  const { callerAgentId, callerAgentMachineId } = request
+  if (callerAgentId === undefined || callerAgentMachineId === undefined) return {}
+  const own = (await context.deps.account.presences()).find(
+    (presence) => presence.deviceId === caller.deviceId
+  )
+  if (own === undefined || machineIdOf(own) !== callerAgentMachineId) {
+    throw new SandboxFailure(403, "Only the machine an agent runs on can start agents for it")
+  }
+  return { createdByAgentId: callerAgentId, createdByAgentMachineId: callerAgentMachineId }
+}
+
+export const machineIdOf = (presence: {
+  readonly deviceId: string
+  readonly serverId?: string | undefined
+}) => presence.serverId ?? `cloud:${presence.deviceId}`
 
 const placedOnSandbox = (request: StartAgentRequest): string => {
   if (request.sandbox === undefined) {
@@ -126,7 +150,7 @@ export const accountProjects = async (
   const machines = new Map(
     (await context.deps.account.presences()).map((presence) => [
       presence.deviceId,
-      presence.serverId ?? `cloud:${presence.deviceId}`
+      machineIdOf(presence)
     ])
   )
   return (await context.deps.environment.projects()).flatMap((project) => {

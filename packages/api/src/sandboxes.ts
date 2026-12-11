@@ -73,9 +73,16 @@ export const SandboxAgentStart = Schema.Struct({
   model: Schema.optional(Schema.String),
   labels: Schema.optional(Labels),
   standalone: Schema.optional(Schema.Boolean),
-  createdByAgentId: Schema.optional(Schema.String)
+  createdByAgentId: Schema.optional(Schema.String),
+  createdByAgentMachineId: Schema.optional(Schema.String)
 })
 export type SandboxAgentStart = typeof SandboxAgentStart.Type
+
+export const RecordSandboxAgentRequest = Schema.Struct({
+  agentId: Schema.String,
+  workspaceId: Schema.optional(Schema.String)
+})
+export type RecordSandboxAgentRequest = typeof RecordSandboxAgentRequest.Type
 
 export const Sandbox = Schema.Struct({
   id: Schema.String,

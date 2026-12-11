@@ -49,6 +49,10 @@ export const startRequestedAgent = async (
 
   await log(`Waiting for ${agent.harness} to be installed and signed in on ${sandbox.name}`)
   await waitForHarness(reach, agent.harness, clock)
+  if (agent.createdByAgentMachineId !== undefined) {
+    await log(`${agent.title} starts from the machine of the agent that asked for it`)
+    return {}
+  }
   const started = await reach.request("POST", "/v1/agents", {
     prompt: agent.prompt,
     title: agent.title,

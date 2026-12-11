@@ -119,7 +119,9 @@ export const startAgentOnCloudSandbox = async (
       ...(request.labels === undefined ? {} : { labels: request.labels }),
       ...(request.standalone === true ? { standalone: true } : {}),
       ...(request.checkout === undefined ? {} : { checkout: request.checkout }),
-      ...(plan.callerSessionId === undefined ? {} : { callerAgentId: plan.callerSessionId }),
+      ...(plan.callerSessionId === undefined
+        ? {}
+        : { callerAgentId: plan.callerSessionId, callerAgentMachineId: route.config.id }),
       ...project
     })
     .catch((cause: unknown) => {
@@ -127,9 +129,16 @@ export const startAgentOnCloudSandbox = async (
         throw new HttpFailure(cause.status, cause.message, cause.code, cause.details)
       throw cause
     })
+  const sandboxId = isRecord(answer.body) ? answer.body["sandboxId"] : undefined
+  if (plan.callerSessionId !== undefined && typeof sandboxId === "string") {
+    cloud.startAgentWhenReady?.(sandboxId)
+  }
   writeJson(route.response, answer.status, answer.body)
   return true
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null
 
 const cloudProject = async (
   route: RouteContext,

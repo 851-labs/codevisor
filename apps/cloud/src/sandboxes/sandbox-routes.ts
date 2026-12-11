@@ -4,6 +4,7 @@ import {
   CreateSandboxRequest,
   DEFAULT_SANDBOX_WAIT_TIMEOUT_MS,
   isCloudHostedSandboxProvider,
+  RecordSandboxAgentRequest,
   Sandbox,
   SandboxProfile,
   WaitForSandboxRequest
@@ -14,7 +15,7 @@ import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 
 import type { CloudEnv } from "../env.js"
-import { withProjectSource } from "./agent-routes.js"
+import { machineIdOf, withProjectSource } from "./agent-routes.js"
 import { machineCallerOf } from "./caller.js"
 import { SandboxFailure } from "./errors.js"
 import { withJoinedDevices, withKeptPackages } from "./joined-devices.js"
@@ -162,6 +163,20 @@ sandboxRoutes.post("/api/sandboxes/:id/workspace", bodyLimit({ maxSize: 4_000 })
     const { context } = await openSandboxRequest(c)
     const { workspaceId } = await sandboxBody(c, ClaimSandboxWorkspaceRequest)
     return c.json(await context.manager.claimWorkspace(c.req.param("id"), workspaceId))
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/agent", bodyLimit({ maxSize: 4_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, context } = await openSandboxRequest(c)
+    const own = (await context.deps.account.presences()).find(
+      (presence) => presence.deviceId === caller.deviceId
+    )
+    if (own === undefined) {
+      throw new SandboxFailure(403, "Only the machine that started this agent can record it")
+    }
+    const started = await sandboxBody(c, RecordSandboxAgentRequest)
+    return c.json(await context.manager.recordAgent(c.req.param("id"), machineIdOf(own), started))
   })
 )
 

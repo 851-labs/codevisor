@@ -32,6 +32,7 @@ import {
 import type { BlobStore } from "@codevisor/sync"
 import { machineGitEnvironment } from "@codevisor/worktrees"
 
+import { makeCloudSandboxAgents } from "./infra/cloud-sandbox-agents.js"
 import { makeCloudSandboxClient } from "./infra/cloud-sandbox-client.js"
 import { signsInFromCloud } from "./infra/credential-pointers.js"
 import { scheduleEnvironmentUpload, uploadedProjects } from "./infra/environment-upload.js"
@@ -217,6 +218,12 @@ export const startSandboxes = (
     now: Date.now
   }
   const cloudSandboxes = makeCloudSandboxClient({ dataDir: options.dataDir, env: options.env })
+  const cloudAgents = makeCloudSandboxAgents({
+    cloud: cloudSandboxes,
+    remoteTools,
+    serverId: options.serverId,
+    log: (line) => console.log(line)
+  })
   return {
     sandboxes: machines,
     storeArchive: (request, local) =>
@@ -259,7 +266,8 @@ export const startSandboxes = (
           workspaceId,
           sandboxId,
           workspaceName
-        )
+        ),
+      startAgentWhenReady: cloudAgents.startWhenReady
     },
     bindEvents: (publish) => {
       events.publish = publish
@@ -278,6 +286,7 @@ export const startSandboxes = (
           (line) => console.log(line),
           async () => {
             const handed = await handOffCloudSandboxes({ settings, records, cloud: cloudSandboxes })
+            await cloudAgents.startWaiting()
             for (const change of handed.changes) {
               void events.publish("sync.changed", change.namespace, change)
             }

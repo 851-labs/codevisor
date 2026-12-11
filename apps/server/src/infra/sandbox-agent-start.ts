@@ -36,7 +36,7 @@ export const startRequestedAgent = async (
   return { ...startedIds(started), workspaceOpenedAt: isoNow(deps) }
 }
 
-const startArguments = (agent: SandboxAgentStart, project: string) => ({
+export const startArguments = (agent: SandboxAgentStart, project: string) => ({
   prompt: agent.prompt,
   title: agent.title,
   checkout: "project",
@@ -47,7 +47,7 @@ const startArguments = (agent: SandboxAgentStart, project: string) => ({
   ...(agent.standalone === true ? { standalone: true } : {})
 })
 
-const startedIds = (started: unknown): Pick<Sandbox, "agentId" | "workspaceId"> => {
+export const startedIds = (started: unknown): Pick<Sandbox, "agentId" | "workspaceId"> => {
   const agentId = stringField(started, "agentId")
   if (agentId === undefined) throw new Error("The sandbox didn't say which agent it started")
 
