@@ -155,6 +155,7 @@ func makeHub(
     deviceOS: "macOS",
     releaseChannel: releaseChannel,
     webSocketTransport: FakeWebSocketTransport { _ in scripted.socket },
+    endpoints: .isolated(),
     readyTimeout: .seconds(2),
     sleep: TestClock().sleep,
     reconnectDelay: { _ in .seconds(1) }

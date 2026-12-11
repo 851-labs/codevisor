@@ -68,7 +68,7 @@ public actor CloudHubConnection {
     appVersion: String? = nil,
     releaseChannel: CloudReleaseChannel = .shared,
     webSocketTransport: any ServerWebSocketTransport = URLSessionWebSocketTransport(),
-    endpoints: CloudEndpointDirectory = .shared,
+    endpoints: CloudEndpointDirectory,
     discoverEndpoints: (@Sendable () async -> Void)? = nil,
     readyTimeout: Duration = .seconds(15),
     heartbeatInterval: Duration = .seconds(30),

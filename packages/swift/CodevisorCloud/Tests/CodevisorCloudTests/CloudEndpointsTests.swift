@@ -10,11 +10,6 @@ struct CloudEndpointsTests {
   static let api = URL(string: "https://api.codevisor.dev")!
   static let realtime = URL(string: "https://realtime.codevisor.dev")!
 
-  static func directory() -> CloudEndpointDirectory {
-    let suite = "CloudEndpointsTests.\(UUID().uuidString)"
-    return CloudEndpointDirectory(defaults: UserDefaults(suiteName: suite)!)
-  }
-
   static func discovery(advertising: Bool) -> Data {
     let endpoints =
       advertising
@@ -29,7 +24,7 @@ struct CloudEndpointsTests {
 
   @Test("Uses the server address until discovery advertises others, and again once it stops")
   func directoryChoosesAddresses() {
-    let directory = Self.directory()
+    let directory = CloudEndpointDirectory.isolated()
     #expect(directory.baseURL(.api, for: Self.server) == Self.server)
 
     directory.record(CloudEndpointAddresses(api: Self.api, realtime: Self.realtime), for: Self.server)
@@ -42,7 +37,7 @@ struct CloudEndpointsTests {
 
   @Test("Discovery is refreshed at most every ten minutes per server")
   func refreshIsThrottled() {
-    let directory = Self.directory()
+    let directory = CloudEndpointDirectory.isolated()
     let now = Date()
     #expect(directory.claimRefresh(for: Self.server, now: now))
     #expect(!directory.claimRefresh(for: Self.server, now: now.addingTimeInterval(60)))
@@ -51,7 +46,7 @@ struct CloudEndpointsTests {
 
   @Test("Discovery stays on the server and records what it advertises; API calls then go to the api address")
   func clientRoutesThroughDiscovery() async throws {
-    let directory = Self.directory()
+    let directory = CloudEndpointDirectory.isolated()
     let seen = EndpointRequestLog()
     let client = CloudAccountClient(baseURL: Self.server, endpoints: directory) { request in
       seen.append(request.url!.absoluteString)
@@ -73,9 +68,8 @@ struct CloudEndpointsTests {
 
   @Test("An unreachable api address is an error like an unreachable cloud, with no retry elsewhere")
   func clientDoesNotFallBack() async throws {
-    let directory = Self.directory()
+    let directory = CloudEndpointDirectory.isolated(skippingDiscoveryOf: Self.server)
     directory.record(CloudEndpointAddresses(api: Self.api, realtime: Self.realtime), for: Self.server)
-    _ = directory.claimRefresh(for: Self.server)
     let seen = EndpointRequestLog()
     let client = CloudAccountClient(baseURL: Self.server, endpoints: directory) { request in
       seen.append(request.url!.absoluteString)
@@ -88,7 +82,7 @@ struct CloudEndpointsTests {
 
   @Test("The hub connects to the realtime address and refreshes discovery while it reconnects")
   func hubUsesRealtime() async throws {
-    let directory = Self.directory()
+    let directory = CloudEndpointDirectory.isolated()
     directory.record(CloudEndpointAddresses(api: Self.api, realtime: Self.realtime), for: Self.server)
     let discovered = TestSignal()
     let scripted = ScriptedCloudHub()

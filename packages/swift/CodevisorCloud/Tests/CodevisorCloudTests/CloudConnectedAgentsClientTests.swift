@@ -10,19 +10,15 @@ struct CloudConnectedAgentsClientTests {
     (Data(body.utf8), try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)))
   }
 
-  private func clientAnsweringDiscoveryApart(
+  private func client(
     _ handle: @escaping @Sendable (URLRequest) throws -> (Data, HTTPURLResponse)
   ) -> CloudAccountClient {
-    CloudAccountClient(baseURL: base, endpoints: CloudEndpointsTests.directory()) { [self] request in
-      let url = try #require(request.url)
-      if url.path == "/.well-known/codevisor" { return try respond(url, status: 404) }
-      return try handle(request)
-    }
+    CloudAccountClient(baseURL: base, endpoints: .isolated(skippingDiscoveryOf: base)) { try handle($0) }
   }
 
   @Test("Lists the account's connected agents with their connection time and the MCP URL")
   func list() async throws {
-    let api = clientAnsweringDiscoveryApart { request in
+    let api = client { request in
       let url = try #require(request.url)
       #expect(url.path == "/api/connected-agents")
       #expect(request.httpMethod == "GET")
@@ -45,7 +41,7 @@ struct CloudConnectedAgentsClientTests {
 
   @Test("Leaves out the MCP URL for an account that can't use it")
   func noMcpURL() async throws {
-    let api = clientAnsweringDiscoveryApart { request in
+    let api = client { request in
       try respond(try #require(request.url), body: "{\"apps\":[]}")
     }
     let listing = try await api.connectedAgents(token: "session")
@@ -54,7 +50,7 @@ struct CloudConnectedAgentsClientTests {
 
   @Test("Disconnects an app by its client id, escaped into one path segment")
   func disconnect() async throws {
-    let api = clientAnsweringDiscoveryApart { request in
+    let api = client { request in
       let url = try #require(request.url)
       #expect(request.httpMethod == "DELETE")
       #expect(url.absoluteString == "https://cloud.example/api/connected-agents/a%2Fb")
@@ -65,7 +61,7 @@ struct CloudConnectedAgentsClientTests {
 
   @Test("A failed disconnect is reported")
   func failedDisconnect() async throws {
-    let api = clientAnsweringDiscoveryApart { request in
+    let api = client { request in
       try respond(try #require(request.url), status: 404, body: "{\"error\":\"not_found\"}")
     }
     await #expect(throws: CloudAccountClientError.httpStatus(404)) {

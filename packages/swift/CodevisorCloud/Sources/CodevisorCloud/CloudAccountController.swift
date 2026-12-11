@@ -52,12 +52,12 @@ public final class CloudAccountController {
   @ObservationIgnored var accountSyncRegistrations: [String: Task<Bool, Never>] = [:]
 
   public init(
-    clientFactory: @escaping ClientFactory = { CloudAccountClient(baseURL: $0) },
+    clientFactory: @escaping ClientFactory = { CloudAccountClient(baseURL: $0, endpoints: .shared) },
     credentialStore: any CloudCredentialStore,
     environmentCloud: CodevisorAppVariant.DevelopmentCloud? = CodevisorAppVariant.developmentCloud,
     developmentSignInTicket: URL? = CodevisorAppVariant.developmentSignInTicket,
     hubConnectionFactory: @escaping HubConnectionFactory = { serverURL, store in
-      CloudHubConnection(serverURL: serverURL, credentialStore: store)
+      CloudHubConnection(serverURL: serverURL, credentialStore: store, endpoints: .shared)
     },
     directPaths: CloudDirectPathController? = nil,
     presenceSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },

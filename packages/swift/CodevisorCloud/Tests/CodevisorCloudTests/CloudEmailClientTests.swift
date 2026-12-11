@@ -17,7 +17,7 @@ struct CloudEmailClientTests {
       .resetPassword(email: "person@example.com", code: "123456", password: "new-password"),
     ])
   func requests(operation: CloudEmailAuthRequest) async throws {
-    let client = CloudAccountClient(baseURL: base) { request in
+    let client = CloudAccountClient(baseURL: base, endpoints: .isolated(skippingDiscoveryOf: base)) { request in
       let url = try #require(request.url)
       #expect(url.host == "cloud.example")
       #expect(url.query == nil)
@@ -54,7 +54,7 @@ struct CloudEmailClientTests {
 
   @Test("Signup cannot adopt an unexpected session token")
   func signupSession() async throws {
-    let client = CloudAccountClient(baseURL: base) { request in
+    let client = CloudAccountClient(baseURL: base, endpoints: .isolated(skippingDiscoveryOf: base)) { request in
       let url = try #require(request.url)
       return (
         Data("{\"token\":\"unexpected\"}".utf8),
@@ -66,7 +66,7 @@ struct CloudEmailClientTests {
 
   @Test("Sign-in requires a session token")
   func missingToken() async throws {
-    let client = CloudAccountClient(baseURL: base) { request in
+    let client = CloudAccountClient(baseURL: base, endpoints: .isolated(skippingDiscoveryOf: base)) { request in
       let url = try #require(request.url)
       return (
         Data("{}".utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
@@ -88,7 +88,7 @@ struct CloudEmailClientTests {
       ("RATE_LIMITED", 429, .authenticationFailed("Too many attempts. Please wait a minute and try again.")),
     ])
   func errors(code: String, status: Int, expected: CloudAccountClientError) async throws {
-    let client = CloudAccountClient(baseURL: base) { request in
+    let client = CloudAccountClient(baseURL: base, endpoints: .isolated(skippingDiscoveryOf: base)) { request in
       let url = try #require(request.url)
       return (
         Data("{\"code\":\"\(code)\",\"message\":\"private provider detail\"}".utf8),

@@ -151,7 +151,7 @@ public final class CloudAccountClient: CloudAccountClienting, Sendable {
   public init(
     baseURL: URL,
     urlSession: URLSession = CloudAccountClient.makeCookieFreeSession(),
-    endpoints: CloudEndpointDirectory = .shared
+    endpoints: CloudEndpointDirectory
   ) {
     self.baseURL = baseURL
     self.endpoints = endpoints
@@ -160,7 +160,7 @@ public final class CloudAccountClient: CloudAccountClienting, Sendable {
 
   init(
     baseURL: URL,
-    endpoints: CloudEndpointDirectory = .shared,
+    endpoints: CloudEndpointDirectory,
     send: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse)
   ) {
     self.baseURL = baseURL

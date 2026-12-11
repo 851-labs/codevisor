@@ -63,6 +63,7 @@ struct CloudHubConnectionTests {
       deviceName: "Test App",
       deviceOS: "macOS",
       webSocketTransport: transport,
+      endpoints: .isolated(),
       readyTimeout: .seconds(2),
       heartbeatInterval: .seconds(30),
       heartbeatTimeout: .seconds(10),
@@ -111,6 +112,7 @@ struct CloudHubConnectionTests {
       deviceName: "Test App",
       deviceOS: "macOS",
       webSocketTransport: FakeWebSocketTransport { _ in scripted.socket },
+      endpoints: .isolated(),
       readyTimeout: .seconds(2),
       sleep: TestClock().sleep,
       reconnectDelay: { _ in .seconds(1) }
@@ -132,6 +134,7 @@ struct CloudHubConnectionTests {
       deviceName: "Test App",
       deviceOS: "macOS",
       webSocketTransport: transport,
+      endpoints: .isolated(),
       readyTimeout: .seconds(2),
       sleep: TestClock().sleep,
       reconnectDelay: { _ in .seconds(1) }
@@ -152,6 +155,7 @@ struct CloudHubConnectionTests {
       deviceName: "Test App",
       deviceOS: "macOS",
       webSocketTransport: transport,
+      endpoints: .isolated(),
       readyTimeout: .seconds(2),
       sleep: TestClock().sleep,
       reconnectDelay: { _ in .seconds(1) }
