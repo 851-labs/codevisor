@@ -1,5 +1,10 @@
 import { EventKind } from "@codevisor/api"
-import { applyChatBatch, isOrderedBatch, type ChatBatchOutcome } from "@codevisor/chat-store"
+import {
+  applyChatBatch,
+  isOrderedBatch,
+  noPlatformWork,
+  type ChatBatchOutcome
+} from "@codevisor/chat-core"
 import { fromBase64Url } from "@codevisor/cloud-crypto"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
@@ -15,14 +20,10 @@ import { requireMachine, type MachineEnv } from "../machine-auth.js"
 import { accountRealtime } from "../realtime.js"
 import { chatCipher, ChatKeyRejected, type ChatCipher } from "./chat-cipher.js"
 import { chatAddress } from "./chat-flush.js"
-import {
-  dispatchNextPrompt,
-  followTurns,
-  type PromptCommand,
-  type TurnState
-} from "./chat-prompts.js"
+import { dispatchNextPrompt, type PromptCommand, type TurnState } from "./chat-prompts.js"
 import { renderTouchedItems } from "./chat-render.js"
-import { postgresChatRows } from "./postgres-chat-rows.js"
+import { cloudChatStore } from "./cloud-chat-store.js"
+import { postgresChatRows, type PostgresChatRows } from "./postgres-chat-rows.js"
 
 export const CHAT_KEY_HEADER = "x-codevisor-chat-key"
 
@@ -36,8 +37,7 @@ const BatchBody = z.object({
       z.object({
         seq: z.number().int().positive(),
         kind: z.string().refine(isEventKind),
-        payload: z.unknown(),
-        createdAt: z.string().min(1).max(64)
+        payload: z.unknown()
       })
     )
     .max(2_000)
@@ -69,6 +69,11 @@ const lockedChat = async (tx: CloudQueries, chatId: string, machine: Authenticat
   }
   return chat
 }
+
+const rowReceipts = (rows: PostgresChatRows) => ({
+  stored: rows.receipt,
+  record: rows.setReceipt
+})
 
 export const saveTurnState = async (
   tx: CloudQueries,
@@ -124,11 +129,16 @@ chatRoutes.post(
         const chat = await lockedChat(tx, chatId, machine)
         if (chat === undefined) return { status: "notYours" }
         const rows = postgresChatRows(tx, cipher, chat)
-        const outcome = await Effect.runPromise(applyChatBatch(rows, machine.deviceId, batch))
+        const state: TurnState = { turnLive: chat.turnLive, livePromptId: chat.livePromptId }
+        const context = {
+          store: cloudChatStore(tx, rows, state, machine.deviceId),
+          serverId: machine.deviceId,
+          sessionId: chatId,
+          platform: noPlatformWork
+        }
+        const outcome = await applyChatBatch(context, rowReceipts(rows), batch)
         let command: PromptCommand | undefined
         if (outcome.kind === "applied") {
-          const state: TurnState = { turnLive: chat.turnLive, livePromptId: chat.livePromptId }
-          await followTurns(tx, chatId, state, outcome.applied)
           command = await Effect.runPromise(
             dispatchNextPrompt(tx, cipher, rows, state, machine.deviceId)
           )

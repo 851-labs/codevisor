@@ -2,6 +2,7 @@ export {
   applyRuntimeEvent,
   applyRuntimeEvents,
   type ChatEventContext,
+  noPlatformWork,
   type ChatPlatform,
   type ReceiptedEvent
 } from "./apply-event.js"
@@ -13,13 +14,7 @@ export {
   writeTextRewrites,
   type TextRewrite
 } from "./assistant-messages.js"
-export {
-  appendAndPublish,
-  writeEventsTogether,
-  type ChatPublisher,
-  type EventWrites
-} from "./chat-writes.js"
-export { ExecutionAnnotator } from "./execution-annotator.js"
+export type { ChatStore, ChatWrites, OpenAssistantText } from "./chat-writes.js"
 export {
   escaped,
   markdownCode,
@@ -34,3 +29,12 @@ export { isEchoedUserPrompt, objectPayload, writeRuntimeEvent } from "./runtime-
 export { settleSteeredPrompt } from "./steered-prompts.js"
 export { usageAfterTurn } from "./turn-usage.js"
 export { queuedPrompt, writeUserPrompt, type RecordedPrompt } from "./user-prompts.js"
+export {
+  applyChatBatch,
+  isOrderedBatch,
+  type BatchReceipts,
+  type ChatBatch,
+  type ChatBatchEvent,
+  type ChatBatchOutcome
+} from "./chat-batch.js"
+export { rowsChatStore, sessionUsageOf, type RowsStoreHooks } from "./rows-store.js"

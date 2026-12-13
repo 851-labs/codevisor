@@ -1,5 +1,5 @@
+import { applyChatBatch, noPlatformWork, rowsChatStore } from "@codevisor/chat-core"
 import {
-  applyChatBatch,
   conformanceScript,
   emptyMemoryChat,
   memoryChatRows,
@@ -119,7 +119,7 @@ describe("a sandbox sending its chat's events", () => {
 
     const read = (apiKey: string, query = "") =>
       SELF.fetch(`${BASE}/api/chats/${chatId}/items${query}`, { headers: { "x-api-key": apiKey } })
-    const first = await read(runner.apiKey, "?limit=3")
+    const first = await read(runner.apiKey, "?limit=2")
     expect(first.status).toBe(200)
     const page = decodePage(await first.json())
     const older = decodePage(
@@ -134,12 +134,15 @@ describe("a sandbox sending its chat's events", () => {
 
     const reference = emptyMemoryChat()
     const rows = memoryChatRows(reference, chatId)
-    Effect.runSync(
-      applyChatBatch(rows, runner.deviceId, {
-        journal: "journal-1",
-        after: 0,
-        events: batch(0, seqs).events
-      })
+    await applyChatBatch(
+      {
+        store: rowsChatStore(rows, runner.deviceId),
+        serverId: runner.deviceId,
+        sessionId: chatId,
+        platform: noPlatformWork
+      },
+      { stored: rows.receipt, record: rows.setReceipt },
+      { journal: "journal-1", after: 0, events: batch(0, seqs).events }
     )
     const expected = [...reference.items.values()]
       .toSorted((left, right) => left.position - right.position)
@@ -148,7 +151,8 @@ describe("a sandbox sending its chat's events", () => {
         return rendered?.renderable === true ? [rendered.item] : []
       })
 
-    expect(page.items).toHaveLength(3)
+    expect(page.items).toHaveLength(2)
+    expect((await read(runner.apiKey, "?before=soon")).status).toBe(400)
     expect(stored.map((item) => item.sequence)).toEqual(expected.map((item) => item.sequence))
     expect(comparable(stored)).toEqual(comparable(expected))
 

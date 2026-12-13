@@ -114,6 +114,13 @@ export const memoryChatRows = (chat: MemoryChat, chatId = "chat"): ChatRows => {
           .filter((item) => item.role === "assistant" && item.status === "streaming")
           .toSorted((left, right) => right.position - left.position)[0]?.id
     ),
+    recentItemIds: (limit) =>
+      sync(() =>
+        [...chat.items.values()]
+          .toSorted((left, right) => right.position - left.position)
+          .slice(0, limit)
+          .map((item) => item.id)
+      ),
     userItemForMessage: (messageId) =>
       sync(
         () =>
@@ -217,6 +224,7 @@ export const memoryChatRows = (chat: MemoryChat, chatId = "chat"): ChatRows => {
       sync(() => {
         chat.values.set(name, value)
       }),
+    usage: sync(() => chat.usage),
     addUsage: (usage) =>
       sync(() => {
         chat.usage = mergeUsage(chat.usage, usage)

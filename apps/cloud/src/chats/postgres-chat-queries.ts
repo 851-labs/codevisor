@@ -21,6 +21,7 @@ export const chatQueries = (
 ): Pick<
   ChatRows,
   | "latestStreamingAssistant"
+  | "recentItemIds"
   | "userItemForMessage"
   | "latestTextEntryKey"
   | "textEntries"
@@ -31,6 +32,17 @@ export const chatQueries = (
   | "textChunks"
   | "bodyFields"
 > => ({
+  recentItemIds: (limit) =>
+    flushed(async () => {
+      const item = schema.cloudChatItem
+      const rows = await tx
+        .select({ itemId: item.itemId })
+        .from(item)
+        .where(eq(item.chatId, chatId))
+        .orderBy(desc(item.position))
+        .limit(limit)
+      return rows.map((row) => row.itemId)
+    }),
   latestStreamingAssistant: flushed(async () => {
     const item = schema.cloudChatItem
     const [row] = await tx

@@ -196,6 +196,7 @@ export const postgresChatRows = (
     ...chatQueries(tx, chatId, { entryFrom, chunkFrom, flushed }),
     touchedItems: () => [...unit.touched].filter((id) => id.length > 0),
     revision: () => unit.revision,
+    usage: io(async () => (await values()).usage),
     chatState: Effect.sync(() => unit.state),
     setChatState: (state) =>
       Effect.sync(() => {

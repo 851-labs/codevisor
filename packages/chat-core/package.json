@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": {
+      "@codevisor/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     }
@@ -18,7 +19,6 @@
     "@codevisor/agent-runtime": "workspace:*",
     "@codevisor/api": "workspace:*",
     "@codevisor/chat-store": "workspace:*",
-    "@codevisor/db": "workspace:*",
     "effect": "4.0.0-beta.92"
   },
   "devDependencies": {

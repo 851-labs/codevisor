@@ -77,7 +77,7 @@ export const assertLocationFolderExists = async (
   }
 }
 
-export { appendAndPublish } from "@codevisor/chat-core"
+export { appendAndPublish } from "./routes/mac-chat-store.js"
 
 export const readSchema = async <S extends Schema.ConstraintDecoder<unknown>>(
   request: IncomingMessage,

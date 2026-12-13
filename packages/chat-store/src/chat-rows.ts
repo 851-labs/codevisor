@@ -97,6 +97,7 @@ export interface ChatRows {
   readonly insertItem: (row: ChatItemRow) => Op<boolean>
   readonly putItem: (row: ChatItemRow) => Op
   readonly latestStreamingAssistant: Op<string | undefined>
+  readonly recentItemIds: (limit: number) => Op<ReadonlyArray<string>>
   readonly userItemForMessage: (messageId: string) => Op<string | undefined>
 
   readonly part: (itemId: string, kind: "text" | "plan") => Op<string | undefined>
@@ -142,6 +143,7 @@ export interface ChatRows {
 
   readonly sessionValue: (name: SessionValue) => Op<string | null>
   readonly setSessionValue: (name: SessionValue, value: string | null) => Op
+  readonly usage: Op<ChatUsage>
   readonly addUsage: (usage: ChatUsage) => Op
   readonly sessionState: (key: string) => Op<string | undefined>
   readonly saveSessionState: (key: string, revision: number, payload: string) => Op

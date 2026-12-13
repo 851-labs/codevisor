@@ -28,7 +28,11 @@ chatReadRoutes.get("/api/chats/:chatId/items", async (c) => {
     if (chat === undefined || chat.userId !== caller.userId) {
       return c.json({ error: "No such chat" }, 404)
     }
-    const before = c.req.query("before")
+    const rawBefore = c.req.query("before")
+    const before = rawBefore === undefined ? undefined : Number(rawBefore)
+    if (before !== undefined && !Number.isSafeInteger(before)) {
+      return c.json({ error: "before must be a position" }, 400)
+    }
     const limit = pageLimit(c.req.query("limit"))
     const item = schema.cloudChatItem
     const rows = await c.env.DB.select({
@@ -44,7 +48,7 @@ chatReadRoutes.get("/api/chats/:chatId/items", async (c) => {
           eq(item.chatId, chatId),
           eq(item.renderable, true),
           isNotNull(item.rendered),
-          ...(before === undefined ? [] : [lt(item.position, Number(before))])
+          ...(before === undefined ? [] : [lt(item.position, before)])
         )
       )
       .orderBy(desc(item.position))

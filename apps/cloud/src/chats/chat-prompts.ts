@@ -1,13 +1,5 @@
 import { AttachmentRef, type PromptOrigin } from "@codevisor/api"
-import {
-  endsTurn,
-  jsonRecord,
-  projectChatEvent,
-  startsTurn,
-  userPromptPayload,
-  type ChatBatchEvent,
-  type ChatEventRow
-} from "@codevisor/chat-store"
+import { writeUserPrompt } from "@codevisor/chat-core"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { and, asc, eq } from "drizzle-orm"
@@ -15,6 +7,7 @@ import { Effect, Schema } from "effect"
 
 import type { ChatCipher } from "./chat-cipher.js"
 import { chatAddress } from "./chat-flush.js"
+import { cloudChatStore } from "./cloud-chat-store.js"
 import type { PostgresChatRows } from "./postgres-chat-rows.js"
 
 export interface ChatPrompt {
@@ -60,27 +53,6 @@ export const enqueuePrompt = async (
   })
 }
 
-export const followTurns = async (
-  tx: CloudQueries,
-  chatId: string,
-  state: TurnState,
-  applied: ReadonlyArray<ChatBatchEvent>
-): Promise<void> => {
-  for (const event of applied) {
-    const payload = jsonRecord(event.payload) ?? {}
-    if (startsTurn(event.kind, payload)) state.turnLive = true
-    if (!endsTurn(event.kind, payload)) continue
-    state.turnLive = false
-    if (state.livePromptId !== null) {
-      const prompt = schema.cloudChatPrompt
-      await tx
-        .delete(prompt)
-        .where(and(eq(prompt.chatId, chatId), eq(prompt.promptId, state.livePromptId)))
-      state.livePromptId = null
-    }
-  }
-}
-
 export const dispatchNextPrompt = (
   tx: CloudQueries,
   cipher: ChatCipher,
@@ -115,32 +87,19 @@ export const dispatchNextPrompt = (
         .where(and(eq(prompt.chatId, rows.chatId), eq(prompt.promptId, next.promptId)))
     )
     state.livePromptId = next.promptId
-    const now = new Date().toISOString()
-    const event: ChatEventRow = {
-      session_id: rows.chatId,
-      revision: yield* rows.nextRevision,
-      global_event_id: null,
-      server_id: serverId,
-      kind: "session.output",
-      created_at: now,
-      payload: JSON.stringify({
-        ...userPromptPayload(
-          {
-            messageId: next.promptId,
-            text: stored.text,
-            attachments: attachments.length === 0 ? undefined : attachments,
-            origin: stored.origin === "system" ? "system" : undefined,
-            sentAt: next.createdAt,
-            startsTurn: true
-          },
-          now
-        ),
-        serverId
-      }),
-      chat_item_id: null
-    }
-    yield* rows.insertEvent(event)
-    yield* projectChatEvent(rows, event)
+    const store = cloudChatStore(tx, rows, state, serverId)
+    yield* Effect.promise(() =>
+      store.together((writes) =>
+        writeUserPrompt(writes, serverId, {
+          messageId: next.promptId,
+          text: stored.text,
+          attachments: attachments.length === 0 ? undefined : attachments,
+          origin: stored.origin === "system" ? "system" : undefined,
+          sentAt: next.createdAt,
+          startsTurn: true
+        })
+      )
+    )
     const command: PromptCommand = {
       type: "prompt",
       promptId: next.promptId,

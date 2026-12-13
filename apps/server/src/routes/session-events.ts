@@ -6,19 +6,20 @@ import {
 } from "@codevisor/agent-runtime"
 import {
   applyRuntimeEvent,
-  ExecutionAnnotator,
-  writeEventsTogether,
   writeRuntimeEvent,
   type ChatEventContext,
   type ChatPlatform
 } from "@codevisor/chat-core"
 import type { CodevisorDatabaseService } from "@codevisor/db"
+import { Effect } from "effect"
 
 import { usageLimitsKey } from "../infra/usage-limits-cache.js"
 import { run, type CodevisorServerServices, type EventFanout } from "../server-context.js"
 import { parksQuestionForUpdate, withUpdatePauseStop } from "../update-pauses.js"
 import { captureAssistantTexts, prepareTextRewrites } from "./assistant-artifacts.js"
+import { ExecutionAnnotator } from "./execution-annotator.js"
 import { persistGeneratedImage } from "./generated-images.js"
+import { macChatStore } from "./mac-chat-store.js"
 import { persistToolImages, toolImageCandidates } from "./tool-images.js"
 import { reportTurnFailure, turnFailureOf } from "./turn-failure-reports.js"
 
@@ -65,6 +66,8 @@ const machinePlatform = ({ services, fanout, serverId }: SessionEventContext): C
     if (images.size === 0) return event
     return persistToolImages(services, event, payload, images)
   },
+  annotate: (sessionId, event) => executionAnnotator(services).annotate(sessionId, event),
+  turnEnding: (sessionId) => executionAnnotator(services).endSession(sessionId),
   finishTurn: async (sessionId) => {
     await services.mcp?.finishTurn(sessionId).catch((cause: unknown) => {
       console.error(`Browser tab cleanup failed for ${sessionId}: ${messageOf(cause)}`)
@@ -91,12 +94,10 @@ const machinePlatform = ({ services, fanout, serverId }: SessionEventContext): C
 })
 
 const chatEventContext = (context: SessionEventContext): ChatEventContext => ({
-  db: context.services.db,
-  publisher: context.fanout,
+  store: macChatStore(context.services.db, context.fanout, context.sessionId),
   serverId: context.serverId,
   sessionId: context.sessionId,
-  platform: machinePlatform(context),
-  annotator: executionAnnotator(context.services)
+  platform: machinePlatform(context)
 })
 
 export const sessionEventSink = (
@@ -113,7 +114,12 @@ export const saveSessionEvent = (
   context: SessionEventContext,
   event: RuntimeEvent,
   saveReceipt?: () => void
-): Promise<void> => applyRuntimeEvent(chatEventContext(context), event, saveReceipt)
+): Promise<void> =>
+  applyRuntimeEvent(
+    chatEventContext(context),
+    event,
+    saveReceipt === undefined ? undefined : Effect.sync(saveReceipt)
+  )
 
 export const materializeRuntimeEvent = (
   db: CodevisorDatabaseService,
@@ -122,7 +128,9 @@ export const materializeRuntimeEvent = (
   event: RuntimeEvent,
   subjectId: string
 ): Promise<void> =>
-  writeEventsTogether(db, fanout, (writes) => writeRuntimeEvent(writes, serverId, event, subjectId))
+  macChatStore(db, fanout, subjectId).together((writes) =>
+    writeRuntimeEvent(writes, serverId, event)
+  )
 
 const messageOf = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause)

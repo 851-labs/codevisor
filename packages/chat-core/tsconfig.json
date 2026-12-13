@@ -6,10 +6,5 @@
     "rootDir": "src"
   },
   "include": ["src/**/*.ts"],
-  "references": [
-    { "path": "../agent-runtime" },
-    { "path": "../api" },
-    { "path": "../chat-store" },
-    { "path": "../db" }
-  ]
+  "references": [{ "path": "../agent-runtime" }, { "path": "../api" }, { "path": "../chat-store" }]
 }

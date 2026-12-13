@@ -1,7 +1,7 @@
 import { EventKind } from "@codevisor/api"
+import { applyChatBatch, noPlatformWork } from "@codevisor/chat-core"
 import {
   agentStatus,
-  applyChatBatch,
   messageAgent,
   conformanceScript,
   emptyMemoryChat,
@@ -23,6 +23,7 @@ import { describe, expect, it } from "vitest"
 import { chatCipher, ChatKeyRejected, type ChatCipher } from "../../src/chats/chat-cipher.ts"
 import { chatAddress } from "../../src/chats/chat-flush.ts"
 import { cloudAgentHost } from "../../src/chats/cloud-agent-host.ts"
+import { cloudChatStore } from "../../src/chats/cloud-chat-store.ts"
 import {
   decodeChatValues,
   isItemRow,
@@ -272,25 +273,30 @@ describe("the cloud's encrypted chat rows", () => {
           .where(eq(schema.cloudChat.chatId, chatId))
           .for("update")
         const rows = postgresChatRows(tx, cipher, record!)
-        const events = seqs.map((seq, index) => ({
-          seq,
-          ...conformanceScript[index]!,
-          createdAt
-        }))
-        return Effect.runPromise(
-          Effect.tap(
-            applyChatBatch(rows, "sandbox", { journal: "j", after: 0, events }),
-            () => rows.flush
-          )
+        const events = seqs.map((seq, index) => ({ seq, ...conformanceScript[index]! }))
+        const state = { turnLive: false, livePromptId: null }
+        const context = {
+          store: cloudChatStore(tx, rows, state, "sandbox"),
+          serverId: "sandbox",
+          sessionId: chatId,
+          platform: noPlatformWork
+        }
+        const outcome = await applyChatBatch(
+          context,
+          { stored: rows.receipt, record: rows.setReceipt },
+          { journal: "j", after: 0, events }
         )
+        await Effect.runPromise(rows.flush)
+        return outcome
       })
 
     const outcomes = await Promise.all([send([1, 2, 3, 4, 5]), send([1, 2, 3, 4, 5, 6, 7])])
     const stored = await load(db, cipher, chatId)
 
     expect(outcomes.map((outcome) => outcome.kind)).toEqual(["applied", "applied"])
-    expect(stored.events.map((event) => event.revision)).toEqual([1, 2, 3, 4, 5, 6, 7])
-    expect(stored.revision).toBe(7)
+    expect(stored.events.map((event) => event.revision)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(stored.events.some((event) => event.payload.includes("Plan the change"))).toBe(false)
+    expect(stored.revision).toBe(6)
   })
 
   it("answers the shared agent commands for a sandbox chat from its encrypted rows", async () => {
