@@ -121,6 +121,29 @@ describe("chat uploads", () => {
     expect(texts(sent[3]!.batch)).toEqual(["a2"])
   })
 
+  it("sends neighbouring text chunks of a message as one event", async () => {
+    const journal = testJournal()
+    const { sent, post } = cloud()
+    start(journal, post)
+    const textChunk = (text: string) =>
+      journal.accept("a", {
+        kind: "session.output",
+        subjectId: "a",
+        payload: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } }
+      })
+    await textChunk("Hel")
+    await textChunk("lo")
+
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]!.batch.events).toEqual([
+      {
+        seq: 2,
+        kind: "session.output",
+        payload: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hello" } }
+      }
+    ])
+  })
+
   it("splits a backlog into bounded batches", async () => {
     const journal = testJournal()
     const { sent, post } = cloud()

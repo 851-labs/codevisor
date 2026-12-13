@@ -1,3 +1,5 @@
+import { mergeTextChunks } from "@codevisor/chat-store"
+
 import type { EventJournal } from "../event-journal.js"
 import type { JournaledEvent } from "../journal-records.js"
 
@@ -127,11 +129,13 @@ export const uploadChatEvents = (options: ChatUploadsOptions): ChatUploads => {
     const batch: UploadBatch = {
       journal: journal.id,
       after: queue.after,
-      events: records.map((record) => ({
-        seq: record.seq,
-        kind: record.event.kind,
-        payload: record.event.payload
-      }))
+      events: mergeTextChunks(
+        records.map((record) => ({
+          seq: record.seq,
+          kind: record.event.kind,
+          payload: record.event.payload
+        }))
+      )
     }
     try {
       const answer = await post(queue.chatId, batch)
