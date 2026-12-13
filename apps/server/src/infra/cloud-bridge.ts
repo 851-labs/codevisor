@@ -25,21 +25,21 @@ import {
   type MachineRoles,
   type PeerKeyPinStore
 } from "@codevisor/cloud-client"
+import {
+  byteStreamChannelHandler,
+  httpChannelHandler,
+  wsChannelHandler
+} from "@codevisor/cloud-client/node-proxy"
 import { nodeSocketFactory } from "@codevisor/cloud-client/node-socket"
 
 import type { CloudServerControl } from "../server-context-types.js"
 import { field, stringField } from "../unknown-values.js"
 import { removeMachineFromCloudAccount } from "./cloud-account-removal.js"
-import { byteStreamChannelHandler } from "./cloud-byte-stream.js"
 import { endpointAwareFetch, watchCloudEndpoints } from "./cloud-endpoints.js"
 import { inboxFrameHandler, machineApiRequest, type CloudInbox } from "./cloud-inbox.js"
 import { cloudOriginAllowed, refusalOf, requireAllowedCloudOrigin } from "./cloud-origin-policy.js"
 import { loadPeerKeyPins, peerPinsPath } from "./cloud-peer-pins.js"
-import {
-  gatewayLoopbackHandler,
-  httpChannelHandler,
-  wsChannelHandler
-} from "./cloud-proxy-handlers.js"
+import { gatewayLoopbackHandler } from "./cloud-proxy-handlers.js"
 import { prepareMachineTunnel, tunnelKeyPath, tunnelPinsPath } from "./cloud-tunnel.js"
 import type { TicketBook } from "./fleet-tickets.js"
 

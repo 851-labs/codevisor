@@ -1,22 +1,33 @@
 import { createHash } from "node:crypto"
 import { once } from "node:events"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
 
 import type { ChannelCloseReason } from "@codevisor/api"
+import { afterEach, describe, expect, it } from "vitest"
+
 import {
   MAX_REQUEST_BODY_BYTES,
   PROXY_INITIAL_CREDIT_BYTES,
   type IncomingChannel
-} from "@codevisor/cloud-client"
-import { afterEach, describe, expect, it } from "vitest"
+} from "./index.js"
+import { httpChannelHandler, streamedRequestBody, wsChannelHandler } from "./node-proxy.js"
 
-import { listeningPort } from "../test-support-net.js"
-import { field, stringField } from "../unknown-values.js"
-import {
-  httpChannelHandler,
-  streamedRequestBody,
-  wsChannelHandler
-} from "./cloud-proxy-handlers.js"
+const listeningPort = (server: { address(): string | AddressInfo | null }): number => {
+  const address = server.address()
+  if (address === null || typeof address === "string") throw new Error("not listening on TCP")
+  return address.port
+}
+
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? Reflect.get(value, key)
+    : undefined
+
+const stringField = (value: unknown, key: string): string | undefined => {
+  const found = field(value, key)
+  return typeof found === "string" ? found : undefined
+}
 
 class FakeChannel implements IncomingChannel {
   channelId = "channel-1"
