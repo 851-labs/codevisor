@@ -1,8 +1,8 @@
 import { PluginSetupRequest, PluginSetupState, type TranscriptPluginSetup } from "@codevisor/api"
+import { parseJsonRecord, type JsonRecord } from "@codevisor/chat-store"
 import { Schema } from "effect"
 
 import { payloadRows } from "./common-rows.js"
-import { parseJsonRecord, type JsonRecord } from "./event-payloads.js"
 import type { ServiceContext } from "./service-context.js"
 
 export const itemPluginSetups = (

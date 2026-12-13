@@ -5,9 +5,9 @@ import { chmod, copyFile, mkdir, open, readFile, rename, rm, stat } from "node:f
 import { dirname, join } from "node:path"
 
 import type { DataUpgradeProgress, FileMetadata } from "@codevisor/api"
+import { jsonRecord } from "@codevisor/chat-store"
 import { Effect } from "effect"
 
-import { jsonRecord } from "./event-payloads.js"
 import type { CodevisorDatabaseService } from "./index.js"
 import type { FileStorageState } from "./rows.js"
 

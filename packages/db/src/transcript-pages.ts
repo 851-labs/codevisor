@@ -1,12 +1,12 @@
 import type { TranscriptPage } from "@codevisor/api"
-
-import { chatAssistantSummary, sessionGoalSnapshot } from "./chat-items.js"
-import { entryKeyRows, payloadRows } from "./common-rows.js"
 import {
   backgroundTasksFromRaw,
   pendingQuestionFromRaw,
   sessionPlanFromRaw
-} from "./event-payloads.js"
+} from "@codevisor/chat-store"
+
+import { chatAssistantSummary, sessionGoalSnapshot } from "./chat-items.js"
+import { entryKeyRows, payloadRows } from "./common-rows.js"
 import { canonicalUuid } from "./ids.js"
 import { itemCompaction } from "./item-compaction.js"
 import { itemPluginApps } from "./item-plugin-apps.js"

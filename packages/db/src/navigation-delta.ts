@@ -1,7 +1,7 @@
 import type { EventEnvelope, NavigationSnapshot } from "@codevisor/api"
+import { jsonRecord } from "@codevisor/chat-store"
 
 import { checkoutRow } from "./checkouts.js"
-import { jsonRecord } from "./event-payloads.js"
 import {
   checkoutFromRow,
   projectFromRow,

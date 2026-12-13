@@ -1,8 +1,8 @@
 import { TranscriptPluginApp } from "@codevisor/api"
+import { jsonRecord, parseJsonRecord, type JsonRecord } from "@codevisor/chat-store"
 import { Schema } from "effect"
 
 import { payloadRows } from "./common-rows.js"
-import { jsonRecord, parseJsonRecord, type JsonRecord } from "./event-payloads.js"
 import type { ServiceContext } from "./service-context.js"
 
 const isPluginApp = Schema.is(TranscriptPluginApp)

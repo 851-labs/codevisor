@@ -4,13 +4,13 @@ import type {
   TranscriptQuestionInteraction
 } from "@codevisor/api"
 import { QuestionAnswerEntry, QuestionSpec } from "@codevisor/api"
+import { parseJsonRecord, type JsonRecord } from "@codevisor/chat-store"
+import { setupQuestionPresentation } from "@codevisor/chat-store"
+import { asksInTranscript } from "@codevisor/chat-store"
 import { Schema } from "effect"
 
 import { payloadRows } from "./common-rows.js"
-import { parseJsonRecord, type JsonRecord } from "./event-payloads.js"
 import type { ServiceContext } from "./service-context.js"
-import { setupQuestionPresentation } from "./setup-questions.js"
-import { asksInTranscript } from "./transcript-questions.js"
 
 export interface SetupRequestSummary {
   readonly questionId: string

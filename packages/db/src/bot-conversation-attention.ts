@@ -1,8 +1,8 @@
 import type { BotMessagePreview } from "@codevisor/api"
+import type { JsonRecord } from "@codevisor/chat-store"
+import { jsonRecord } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 
-import type { JsonRecord } from "./event-payloads.js"
-import { jsonRecord } from "./event-payloads.js"
 import { parseAttachments } from "./message-row-codecs.js"
 import type { SessionEventRow } from "./rows.js"
 

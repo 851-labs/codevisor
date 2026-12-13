@@ -1,8 +1,8 @@
+import { parseJsonColumn } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 import { Schema } from "effect"
 
 import { readInstanceMeta } from "./common-rows.js"
-import { parseJsonColumn } from "./json-column.js"
 import { integer, rowReader, text } from "./row-reader.js"
 import { projectSetupState } from "./setup-state.js"
 import { appendTranscriptText } from "./transcript-state.js"

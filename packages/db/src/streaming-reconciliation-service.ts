@@ -1,4 +1,5 @@
 import type { EventEnvelope } from "@codevisor/api"
+import { isAgentQuestion, setupQuestionPresentation } from "@codevisor/chat-store"
 import { Effect } from "effect"
 
 import { attempt, type DatabaseError } from "./errors.js"
@@ -6,7 +7,6 @@ import { makeEventsService } from "./events-service.js"
 import { canonicalUuid } from "./ids.js"
 import type { ServiceContext } from "./service-context.js"
 import type { CodevisorDatabaseService } from "./service.js"
-import { isAgentQuestion, setupQuestionPresentation } from "./setup-questions.js"
 import { makeTranscriptService } from "./transcript-service.js"
 
 export type ReconcileQuietStreamingSession = (

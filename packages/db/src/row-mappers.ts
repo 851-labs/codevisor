@@ -12,12 +12,12 @@ import type {
   WorkspacePane,
   Worktree
 } from "@codevisor/api"
+import { sessionConfigSelectionsFromRaw } from "@codevisor/chat-store"
+import { StringArray, parseJsonColumn } from "@codevisor/chat-store"
 import { Schema } from "effect"
 
 import { agentReferencesFromRow } from "./agent-references.js"
 import { botMessagePreview } from "./bot-conversation-attention.js"
-import { sessionConfigSelectionsFromRaw } from "./event-payloads.js"
-import { StringArray, parseJsonColumn } from "./json-column.js"
 import { isBotFolder, isScratchFolder, resolveSessionCwd, worktreePath } from "./paths.js"
 import type {
   ArchivedWorktreeRow,

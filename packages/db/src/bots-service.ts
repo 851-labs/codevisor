@@ -1,5 +1,6 @@
 import type { Bot, BotMascot } from "@codevisor/api"
 import { isoTimestamp } from "@codevisor/api"
+import { sessionConfigSelectionsFromRaw } from "@codevisor/chat-store"
 
 import {
   botProjectRows,
@@ -10,7 +11,6 @@ import {
 } from "./bot-rows.js"
 import { closeBotConversation, openBotConversation } from "./conversations.js"
 import { attempt } from "./errors.js"
-import { sessionConfigSelectionsFromRaw } from "./event-payloads.js"
 import { canonicalUuid } from "./ids.js"
 import { botPath } from "./paths.js"
 import type { ServiceContext } from "./service-context.js"

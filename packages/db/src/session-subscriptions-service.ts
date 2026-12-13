@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto"
 
 import { isoTimestamp, SessionEventType, type SessionSubscription } from "@codevisor/api"
+import { parseJsonColumn } from "@codevisor/chat-store"
 import { Schema, type Effect } from "effect"
 
 import { attempt, type DatabaseError } from "./errors.js"
 import { canonicalUuid } from "./ids.js"
-import { parseJsonColumn } from "./json-column.js"
 import { integer, rowReader, text } from "./row-reader.js"
 import type { ServiceContext } from "./service-context.js"
 

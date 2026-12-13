@@ -1,4 +1,6 @@
 import type { TurnFailure } from "@codevisor/api"
+import type { JsonRecord } from "@codevisor/chat-store"
+import { conversationEventPayload, jsonRecord } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 
 import {
@@ -7,8 +9,6 @@ import {
   projectBotConversationAttention
 } from "./bot-conversation-attention.js"
 import { sessionGoalSnapshot } from "./chat-items.js"
-import type { JsonRecord } from "./event-payloads.js"
-import { conversationEventPayload, jsonRecord } from "./event-payloads.js"
 import { integer, nullable, rowReader, text } from "./row-reader.js"
 import type { SessionEventRow } from "./rows.js"
 import { projectAgentCalls } from "./session-agent-calls.js"

@@ -1,6 +1,6 @@
+import { jsonRecord, type JsonRecord } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 
-import { jsonRecord, type JsonRecord } from "./event-payloads.js"
 import type { SessionEventRow } from "./rows.js"
 
 interface FileChange {

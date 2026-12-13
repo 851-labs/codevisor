@@ -1,9 +1,9 @@
 import { SessionSkills } from "@codevisor/api"
+import { jsonRecord } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 import { Schema } from "effect"
 
 import { payloadRows } from "./common-rows.js"
-import { jsonRecord } from "./event-payloads.js"
 
 const isSkillList = Schema.is(SessionSkills.fields.skills)
 

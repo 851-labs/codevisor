@@ -1,8 +1,8 @@
+import { jsonRecord, type JsonRecord } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 import { Effect } from "effect"
 
 import { attempt, type DatabaseError } from "./errors.js"
-import { jsonRecord, type JsonRecord } from "./event-payloads.js"
 import { canonicalUuid } from "./ids.js"
 import { nullable, rowReader, text } from "./row-reader.js"
 import type { SessionEventRow } from "./rows.js"
