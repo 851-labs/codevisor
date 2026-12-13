@@ -38,6 +38,10 @@ const Page = Schema.Struct({
 
 const decodePage = Schema.decodeUnknownSync(Page)
 
+const decodeAccepted = Schema.decodeUnknownSync(
+  Schema.Struct({ promptId: Schema.String, delivered: Schema.Literals(["sent", "queued"]) })
+)
+
 const comparable = (items: ReadonlyArray<Record<string, unknown>>) =>
   items.map(
     ({
@@ -51,6 +55,13 @@ const comparable = (items: ReadonlyArray<Record<string, unknown>>) =>
       ...item
     }) => item
   )
+
+const turn = (seq: number, payload: Record<string, unknown>) => ({
+  seq,
+  kind: "session.updated",
+  payload,
+  createdAt: "2026-01-01T00:00:00.000Z"
+})
 
 const send = (apiKey: string, key: string, chatId: string, body: unknown) =>
   SELF.fetch(`${BASE}/api/machine/chats/${chatId}/events`, {
@@ -154,5 +165,77 @@ describe("a sandbox sending its chat's events", () => {
     })
     expect(foreign.status).toBe(404)
     expect((await send(runner.apiKey, key, theirs, batch(0, [1]))).status).toBe(403)
+  })
+
+  it("sends a prompt to an idle chat, queues the next, and sends it when the turn ends", async () => {
+    const runner = await connectMachine(await devLogin(), "sandbox-runner")
+    const key = chatKey()
+    const chatId = crypto.randomUUID()
+    const headers = {
+      "x-api-key": runner.apiKey,
+      [CHAT_KEY_HEADER]: key,
+      "content-type": "application/json"
+    }
+    const prompt = async (text: string) => {
+      const response = await SELF.fetch(`${BASE}/api/chats/${chatId}/prompts`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text })
+      })
+      return { status: response.status, body: decodeAccepted(await response.json()) }
+    }
+    expect(
+      (await send(runner.apiKey, key, chatId, { journal: "j", after: 0, events: [] })).status
+    ).toBe(200)
+
+    const first = await prompt("First prompt")
+    const second = await prompt("Second prompt")
+    expect([first.status, first.body.delivered, second.body.delivered]).toEqual([
+      202,
+      "sent",
+      "queued"
+    ])
+
+    const ended = await send(runner.apiKey, key, chatId, {
+      journal: "j",
+      after: 0,
+      events: [
+        turn(1, { turnId: "t1", turnState: "started" }),
+        turn(2, { turnId: "t1", turnState: "ended", stopReason: "end_turn" })
+      ]
+    })
+    expect(ended.status).toBe(200)
+    expect((await prompt("Third prompt")).body.delivered).toBe("queued")
+
+    const page = decodePage(
+      await (
+        await SELF.fetch(`${BASE}/api/chats/${chatId}/items`, {
+          headers: { "x-api-key": runner.apiKey }
+        })
+      ).json()
+    )
+    const cipher = await chatCipher(fromBase64Url(key))
+    const items = await Promise.all(
+      page.items.map(async (item) =>
+        JSON.parse(await cipher.open(chatAddress(chatId, "rendered", item.itemId), item.rendered))
+      )
+    )
+    expect(
+      items.map((item) => [item.role, item.role === "user" ? item.text : item.isGenerating])
+    ).toEqual([
+      ["user", "First prompt"],
+      ["assistant", false],
+      ["user", "Second prompt"],
+      ["assistant", true]
+    ])
+    expect(
+      (
+        await SELF.fetch(`${BASE}/api/chats/${crypto.randomUUID()}/prompts`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ text: "nowhere" })
+        })
+      ).status
+    ).toBe(404)
   })
 })

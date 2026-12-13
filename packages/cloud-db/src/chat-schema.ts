@@ -20,10 +20,28 @@ export const cloudChat = pgTable(
     revision: integer("revision").notNull().default(0),
     nextPosition: integer("next_position").notNull().default(0),
     currentItemId: text("current_item_id"),
+    turnLive: boolean("turn_live").notNull().default(false),
+    livePromptId: text("live_prompt_id"),
     sealedValues: text("sealed_values"),
     updatedAt: epochMilliseconds("updated_at").notNull()
   },
   (table) => [index("cloud_chat_user").on(table.userId)]
+)
+
+export const cloudChatPrompt = pgTable(
+  "cloud_chat_prompt",
+  {
+    chatId: chatId(),
+    promptId: text("prompt_id").notNull(),
+    position: bigint("position", { mode: "number" }).notNull(),
+    state: text("state").notNull(),
+    createdAt: text("created_at").notNull(),
+    sealed: text("sealed").notNull()
+  },
+  (table) => [
+    primaryKey({ columns: [table.chatId, table.promptId] }),
+    index("cloud_chat_prompt_next").on(table.chatId, table.state, table.position)
+  ]
 )
 
 export const cloudChatReceipt = pgTable(

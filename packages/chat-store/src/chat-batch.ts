@@ -18,7 +18,12 @@ export interface ChatBatch {
 }
 
 export type ChatBatchOutcome =
-  | { readonly kind: "applied"; readonly through: number; readonly itemIds: ReadonlyArray<string> }
+  | {
+      readonly kind: "applied"
+      readonly through: number
+      readonly itemIds: ReadonlyArray<string>
+      readonly applied: ReadonlyArray<ChatBatchEvent>
+    }
   | { readonly kind: "resend"; readonly after: number }
 
 export const isOrderedBatch = (batch: ChatBatch): boolean =>
@@ -34,9 +39,12 @@ export const applyChatBatch = (rows: ChatRows, serverId: string, batch: ChatBatc
       return outcome
     }
     const itemIds = new Set<string>()
+    const applied: Array<ChatBatchEvent> = []
     let through = stored
-    for (const { seq, kind, payload, createdAt } of batch.events) {
+    for (const next of batch.events) {
+      const { seq, kind, payload, createdAt } = next
       if (seq <= stored) continue
+      applied.push(next)
       const revision = yield* rows.nextRevision
       const event: ChatEventRow = {
         session_id: rows.chatId,
@@ -57,6 +65,6 @@ export const applyChatBatch = (rows: ChatRows, serverId: string, batch: ChatBatc
       through = seq
     }
     if (through > stored) yield* rows.setReceipt(batch.journal, through)
-    const outcome: ChatBatchOutcome = { kind: "applied", through, itemIds: [...itemIds] }
+    const outcome: ChatBatchOutcome = { kind: "applied", through, itemIds: [...itemIds], applied }
     return outcome
   })

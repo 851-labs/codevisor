@@ -5,6 +5,7 @@ import { Hono } from "hono"
 import { hasAppleAuth } from "./apple-auth.js"
 import { createAuth } from "./auth.js"
 import { brandRoutes } from "./brand-routes.js"
+import { chatPromptRoutes } from "./chats/chat-prompt-routes.js"
 import { chatReadRoutes } from "./chats/chat-read-routes.js"
 import { chatRoutes } from "./chats/chat-routes.js"
 import { connectedAgentRoutes } from "./connected-agent-routes.js"
@@ -69,6 +70,7 @@ app.route("/", sandboxArchiveRoutes)
 app.route("/", sandboxTokenRoutes)
 app.route("/", chatRoutes)
 app.route("/", chatReadRoutes)
+app.route("/", chatPromptRoutes)
 
 app.get("/.well-known/codevisor", (c) => {
   const endpoints = advertisedEndpoints(c.env)

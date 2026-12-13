@@ -9,10 +9,18 @@ import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
 
+import type { CloudEnv } from "../env.js"
 import type { AuthenticatedMachine } from "../machine-auth.js"
 import { requireMachine, type MachineEnv } from "../machine-auth.js"
 import { accountRealtime } from "../realtime.js"
-import { chatCipher, ChatKeyRejected } from "./chat-cipher.js"
+import { chatCipher, ChatKeyRejected, type ChatCipher } from "./chat-cipher.js"
+import { chatAddress } from "./chat-flush.js"
+import {
+  dispatchNextPrompt,
+  followTurns,
+  type PromptCommand,
+  type TurnState
+} from "./chat-prompts.js"
 import { renderTouchedItems } from "./chat-render.js"
 import { postgresChatRows } from "./postgres-chat-rows.js"
 
@@ -36,8 +44,15 @@ const BatchBody = z.object({
 })
 
 type BatchResult =
-  | { readonly status: "applied"; readonly outcome: ChatBatchOutcome; readonly revision: number }
+  | {
+      readonly status: "applied"
+      readonly outcome: ChatBatchOutcome
+      readonly revision: number
+      readonly command: PromptCommand | undefined
+    }
   | { readonly status: "notYours" }
+
+type ChatRecordRow = typeof schema.cloudChat.$inferSelect
 
 const lockedChat = async (tx: CloudQueries, chatId: string, machine: AuthenticatedMachine) => {
   await tx
@@ -53,6 +68,33 @@ const lockedChat = async (tx: CloudQueries, chatId: string, machine: Authenticat
     return undefined
   }
   return chat
+}
+
+export const saveTurnState = async (
+  tx: CloudQueries,
+  chatId: string,
+  state: TurnState
+): Promise<void> => {
+  await tx
+    .update(schema.cloudChat)
+    .set({ turnLive: state.turnLive, livePromptId: state.livePromptId })
+    .where(eq(schema.cloudChat.chatId, chatId))
+}
+
+export const afterCommit = async (
+  env: CloudEnv,
+  request: Request,
+  chat: Pick<ChatRecordRow, "chatId" | "userId" | "deviceId">,
+  cipher: ChatCipher,
+  revision: number,
+  command: PromptCommand | undefined
+): Promise<void> => {
+  const account = accountRealtime(env, chat.userId, request)
+  if (command !== undefined) {
+    const sealed = await cipher.seal(chatAddress(chat.chatId, "command"), JSON.stringify(command))
+    await account.queueChatCommand(chat.deviceId, { chatId: chat.chatId, sealed })
+  }
+  await account.chatChanged(chat.chatId, revision).catch(() => undefined)
 }
 
 export const chatRoutes = new Hono<MachineEnv>()
@@ -75,28 +117,41 @@ chatRoutes.post(
       )
     }
     if (!isOrderedBatch(batch)) return c.json({ error: "the events are out of order" }, 400)
+    const { machine } = c.var
     try {
       const cipher = await chatCipher(key)
       const result = await c.env.DB.transaction(async (tx): Promise<BatchResult> => {
-        const chat = await lockedChat(tx, chatId, c.var.machine)
+        const chat = await lockedChat(tx, chatId, machine)
         if (chat === undefined) return { status: "notYours" }
         const rows = postgresChatRows(tx, cipher, chat)
-        const outcome = await Effect.runPromise(
-          Effect.tap(applyChatBatch(rows, c.var.machine.deviceId, batch), () =>
-            renderTouchedItems(tx, cipher, rows)
+        const outcome = await Effect.runPromise(applyChatBatch(rows, machine.deviceId, batch))
+        let command: PromptCommand | undefined
+        if (outcome.kind === "applied") {
+          const state: TurnState = { turnLive: chat.turnLive, livePromptId: chat.livePromptId }
+          await followTurns(tx, chatId, state, outcome.applied)
+          command = await Effect.runPromise(
+            dispatchNextPrompt(tx, cipher, rows, state, machine.deviceId)
           )
-        )
-        return { status: "applied", outcome, revision: rows.revision() }
+          await saveTurnState(tx, chatId, state)
+          await Effect.runPromise(renderTouchedItems(tx, cipher, rows))
+        }
+        return { status: "applied", outcome, revision: rows.revision(), command }
       })
-      if (result.status === "notYours")
+      if (result.status === "notYours") {
         return c.json({ error: "another machine runs this chat" }, 403)
+      }
       if (result.outcome.kind === "resend") {
         return c.json({ resendAfter: result.outcome.after }, 409)
       }
-      if (result.outcome.itemIds.length > 0 || result.outcome.through > batch.after) {
-        await accountRealtime(c.env, c.var.machine.userId, c.req.raw)
-          .chatChanged(chatId, result.revision)
-          .catch(() => undefined)
+      if (result.outcome.applied.length > 0 || result.command !== undefined) {
+        await afterCommit(
+          c.env,
+          c.req.raw,
+          { chatId, userId: machine.userId, deviceId: machine.deviceId },
+          cipher,
+          result.revision,
+          result.command
+        )
       }
       return c.json({ through: result.outcome.through })
     } catch (cause) {
@@ -106,7 +161,7 @@ chatRoutes.post(
   }
 )
 
-const decodedKey = (header: string | undefined): Uint8Array | undefined => {
+export const decodedKey = (header: string | undefined): Uint8Array | undefined => {
   if (header === undefined) return undefined
   try {
     const key = fromBase64Url(header)

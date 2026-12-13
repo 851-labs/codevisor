@@ -1,27 +1,10 @@
-import {
-  sentByAgentFields,
-  sentByAgentOf,
-  type AgentRef,
-  type AttachmentRef,
-  type PromptAttribution,
-  type PromptOrigin,
-  type PromptQueueItem
-} from "@codevisor/api"
+import { sentByAgentOf, type PromptQueueItem } from "@codevisor/api"
+import { userPromptPayload, type RecordedPrompt } from "@codevisor/chat-store"
+
+export type { RecordedPrompt } from "@codevisor/chat-store"
 
 import type { EventWrites } from "./chat-writes.js"
-import { transcriptOrigin } from "./prompt-origin.js"
 import { writeRuntimeEvent } from "./runtime-events.js"
-
-export interface RecordedPrompt {
-  readonly messageId: string
-  readonly text: string
-  readonly attachments: ReadonlyArray<AttachmentRef> | undefined
-  readonly origin: PromptOrigin | undefined
-  readonly attribution?: PromptAttribution | undefined
-  readonly sentByAgent?: AgentRef | undefined
-  readonly sentAt?: string
-  readonly startsTurn: boolean
-}
 
 export const writeUserPrompt = (
   writes: EventWrites,
@@ -29,25 +12,13 @@ export const writeUserPrompt = (
   sessionId: string,
   prompt: RecordedPrompt
 ): void => {
-  const { messageId, text, startsTurn } = prompt
-  const refs = prompt.attachments ?? []
   writeRuntimeEvent(
     writes,
     serverId,
     {
       kind: "session.output",
       subjectId: sessionId,
-      payload: {
-        role: "user",
-        messageId,
-        sentAt: prompt.sentAt ?? new Date().toISOString(),
-        ...(startsTurn ? { startsTurn: true } : {}),
-        text,
-        ...(refs.length === 0 ? {} : { attachments: refs }),
-        ...transcriptOrigin(prompt.origin),
-        ...(prompt.attribution === undefined ? {} : { attribution: prompt.attribution }),
-        ...sentByAgentFields(prompt.sentByAgent)
-      }
+      payload: userPromptPayload(prompt, new Date().toISOString())
     },
     sessionId
   )

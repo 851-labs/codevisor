@@ -1,5 +1,5 @@
 {
-  "id": "c59bf828-7afa-47a6-816b-e3c6718448c7",
+  "id": "7f96ba53-25b7-494e-9a2d-e67e14108c90",
   "prevId": "b7e261a1-6f57-4af8-8357-32aa7d9bd157",
   "version": "7",
   "dialect": "postgresql",
@@ -2130,6 +2130,19 @@
           "primaryKey": false,
           "notNull": false
         },
+        "turn_live": {
+          "name": "turn_live",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "live_prompt_id": {
+          "name": "live_prompt_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "sealed_values": {
           "name": "sealed_values",
           "type": "text",
@@ -2816,6 +2829,98 @@
         "cloud_chat_part_chat_id_item_id_kind_pk": {
           "name": "cloud_chat_part_chat_id_item_id_kind_pk",
           "columns": ["chat_id", "item_id", "kind"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.cloud_chat_prompt": {
+      "name": "cloud_chat_prompt",
+      "schema": "",
+      "columns": {
+        "chat_id": {
+          "name": "chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prompt_id": {
+          "name": "prompt_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sealed": {
+          "name": "sealed",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "cloud_chat_prompt_next": {
+          "name": "cloud_chat_prompt_next",
+          "columns": [
+            {
+              "expression": "chat_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "cloud_chat_prompt_chat_id_cloud_chat_chat_id_fk": {
+          "name": "cloud_chat_prompt_chat_id_cloud_chat_chat_id_fk",
+          "tableFrom": "cloud_chat_prompt",
+          "tableTo": "cloud_chat",
+          "columnsFrom": ["chat_id"],
+          "columnsTo": ["chat_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "cloud_chat_prompt_chat_id_prompt_id_pk": {
+          "name": "cloud_chat_prompt_chat_id_prompt_id_pk",
+          "columns": ["chat_id", "prompt_id"]
         }
       },
       "uniqueConstraints": {},

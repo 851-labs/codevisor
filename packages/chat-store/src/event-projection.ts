@@ -9,12 +9,8 @@ import {
   sessionPlanFromPayload,
   type JsonRecord
 } from "./event-payloads.js"
+import { endsTurn } from "./prompts.js"
 import { projectTranscriptState } from "./transcript-state.js"
-
-const endsTurn = (event: ChatEventRow, payload: JsonRecord): boolean =>
-  event.kind === "session.error" ||
-  (event.kind === "session.updated" &&
-    (payload.turnState === "ended" || typeof payload.stopReason === "string"))
 
 const startAssistantTurn = (rows: ChatRows, event: ChatEventRow, payload: JsonRecord) =>
   Effect.gen(function* () {
@@ -68,7 +64,7 @@ export const projectChatEvent = (rows: ChatRows, event: ChatEventRow) =>
       itemId = yield* startAssistantTurn(rows, event, payload)
     } else if (event.kind === "session.output") {
       itemId = yield* projectChatOutput(rows, event, payload)
-    } else if (endsTurn(event, payload)) {
+    } else if (endsTurn(event.kind, payload)) {
       itemId = yield* projectTerminalChat(rows, event, payload)
     }
     if (itemId !== undefined) yield* rows.linkEventItem(event.revision, itemId)

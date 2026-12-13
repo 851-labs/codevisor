@@ -1,4 +1,4 @@
-import { jsonRecord, type JsonRecord } from "@codevisor/chat-store"
+import { endsTurn, jsonRecord } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 import { Effect } from "effect"
 
@@ -34,11 +34,6 @@ export interface SessionTurnsService {
   ) => Effect.Effect<boolean, DatabaseError>
 }
 
-export const endsTurn = (event: Pick<SessionEventRow, "kind">, payload: JsonRecord): boolean =>
-  event.kind === "session.error" ||
-  (event.kind === "session.updated" &&
-    (payload.turnState === "ended" || typeof payload.stopReason === "string"))
-
 export const projectSessionTurn = (sqlite: Database.Database, event: SessionEventRow): void => {
   const payload = jsonRecord(JSON.parse(event.payload))
   if (payload === undefined) return
@@ -48,7 +43,7 @@ export const projectSessionTurn = (sqlite: Database.Database, event: SessionEven
     sqlite.prepare(turnSql.start).run(sessionId, turnId, event.created_at)
     return
   }
-  if (!endsTurn(event, payload)) return
+  if (!endsTurn(event.kind, payload)) return
   const turnId = typeof payload.turnId === "string" ? payload.turnId : null
   const queueItemId = typeof payload.queueItemId === "string" ? payload.queueItemId : null
   if (isStale(sqlite, sessionId, turnId, queueItemId)) return

@@ -43,7 +43,7 @@ describe("applying a batch of a chat's events", () => {
     expect(chat.events).toHaveLength(1)
     expect(
       Effect.runSync(applyChatBatch(rows, "sandbox", { journal: "k", after: 0, events: [] }))
-    ).toEqual({ kind: "applied", through: 0, itemIds: [] })
+    ).toEqual({ kind: "applied", through: 0, itemIds: [], applied: [] })
   })
 
   it("accepts only batches whose sequence numbers rise after the previous event", () => {

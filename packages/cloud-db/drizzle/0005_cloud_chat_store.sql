@@ -5,6 +5,8 @@ CREATE TABLE "cloud_chat" (
 	"revision" integer DEFAULT 0 NOT NULL,
 	"next_position" integer DEFAULT 0 NOT NULL,
 	"current_item_id" text,
+	"turn_live" boolean DEFAULT false NOT NULL,
+	"live_prompt_id" text,
 	"sealed_values" text,
 	"updated_at" bigint NOT NULL
 );
@@ -87,6 +89,16 @@ CREATE TABLE "cloud_chat_part" (
 	CONSTRAINT "cloud_chat_part_chat_id_item_id_kind_pk" PRIMARY KEY("chat_id","item_id","kind")
 );
 --> statement-breakpoint
+CREATE TABLE "cloud_chat_prompt" (
+	"chat_id" text NOT NULL,
+	"prompt_id" text NOT NULL,
+	"position" bigint NOT NULL,
+	"state" text NOT NULL,
+	"created_at" text NOT NULL,
+	"sealed" text NOT NULL,
+	CONSTRAINT "cloud_chat_prompt_chat_id_prompt_id_pk" PRIMARY KEY("chat_id","prompt_id")
+);
+--> statement-breakpoint
 CREATE TABLE "cloud_chat_receipt" (
 	"chat_id" text NOT NULL,
 	"journal_id" text NOT NULL,
@@ -127,6 +139,7 @@ ALTER TABLE "cloud_chat_event" ADD CONSTRAINT "cloud_chat_event_chat_id_cloud_ch
 ALTER TABLE "cloud_chat_head" ADD CONSTRAINT "cloud_chat_head_chat_id_cloud_chat_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."cloud_chat"("chat_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cloud_chat_item" ADD CONSTRAINT "cloud_chat_item_chat_id_cloud_chat_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."cloud_chat"("chat_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cloud_chat_part" ADD CONSTRAINT "cloud_chat_part_chat_id_cloud_chat_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."cloud_chat"("chat_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cloud_chat_prompt" ADD CONSTRAINT "cloud_chat_prompt_chat_id_cloud_chat_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."cloud_chat"("chat_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cloud_chat_receipt" ADD CONSTRAINT "cloud_chat_receipt_chat_id_cloud_chat_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."cloud_chat"("chat_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cloud_chat_route" ADD CONSTRAINT "cloud_chat_route_chat_id_cloud_chat_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."cloud_chat"("chat_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cloud_chat_session_state" ADD CONSTRAINT "cloud_chat_session_state_chat_id_cloud_chat_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."cloud_chat"("chat_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -137,4 +150,5 @@ CREATE INDEX "cloud_chat_item_rendered" ON "cloud_chat_item" USING btree ("chat_
 CREATE INDEX "cloud_chat_item_position" ON "cloud_chat_item" USING btree ("chat_id","position");--> statement-breakpoint
 CREATE INDEX "cloud_chat_item_streaming" ON "cloud_chat_item" USING btree ("chat_id","role","status","position");--> statement-breakpoint
 CREATE INDEX "cloud_chat_item_message" ON "cloud_chat_item" USING btree ("chat_id","role","message_id");--> statement-breakpoint
+CREATE INDEX "cloud_chat_prompt_next" ON "cloud_chat_prompt" USING btree ("chat_id","state","position");--> statement-breakpoint
 CREATE INDEX "cloud_chat_route_item" ON "cloud_chat_route" USING btree ("chat_id","item_id");
