@@ -43,7 +43,7 @@ export const deliverQueuedPrompt = async (
   delivery: PromptDelivery,
   inOrder = false
 ): Promise<PromptDeliveryOutcome> => {
-  if (!hasLiveTurn(routeState, sessionId)) {
+  if (!hasLiveTurn(services, sessionId)) {
     return idleOutcome(services, routeState, sessionId, queueItemId)
   }
   if (!(await steersRunningTurn(services, sessionId, delivery))) return { delivered: "queued" }
@@ -53,7 +53,7 @@ export const deliverQueuedPrompt = async (
   if (await steer(services, fanout, serverId, sessionId, queueItemId)) {
     return { delivered: "steered" }
   }
-  if (!hasLiveTurn(routeState, sessionId)) {
+  if (!hasLiveTurn(services, sessionId)) {
     return idleOutcome(services, routeState, sessionId, queueItemId)
   }
   return steerDeclined

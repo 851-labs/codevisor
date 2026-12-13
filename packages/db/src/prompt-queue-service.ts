@@ -216,7 +216,8 @@ const queueSql = {
   setPosition:
     "update prompt_queue_items set position = ? where session_id = ? and state = 'pending' and id = ?",
   delete: "delete from prompt_queue_items where session_id = ? and id = ?",
-  claim: "update prompt_queue_items set state = 'processing' where id = ?",
+  claim: `update prompt_queue_items set state = 'processing',
+    claim_order = (select coalesce(max(claim_order), 0) + 1 from prompt_queue_items) where id = ?`,
   complete:
     "delete from prompt_queue_items where session_id = ? and id = ? and state = 'processing'",
   release:

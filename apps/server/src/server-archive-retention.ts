@@ -1,3 +1,5 @@
+import { Effect } from "effect"
+
 import { retentionPause, startArchiveRetention } from "./archive-retention.js"
 import { finishInterruptedErasures } from "./interrupted-erasures.js"
 import { removeBot } from "./routes/bot-remove.js"
@@ -17,7 +19,9 @@ export const startServerArchiveRetention = (
   routeState: RouteState
 ): (() => void) => {
   const isBusy = (): boolean =>
-    routeState.activeTurnSessions.size > 0 || routeState.activePromptSessions.size > 0
+    routeState.promptTurnReleases.size > 0 ||
+    Effect.runSync(Effect.orElseSucceed(services.db.listLiveTurnSessions, () => ["unknown"]))
+      .length > 0
   const pause = retentionPause(isBusy)
 
   return startArchiveRetention({

@@ -1,5 +1,6 @@
 import type { CancelResult } from "@codevisor/agent-runtime"
 import type { RestartDrainState, SessionUpdateGate, TranscriptPage } from "@codevisor/api"
+import { Effect } from "effect"
 
 import { makePauseFinalizer } from "./pause-finalizer.js"
 import { allChats, sameScope, scopeIncludes, widenScope, type PauseScope } from "./pause-scope.js"
@@ -45,8 +46,6 @@ export interface RestartCoordinatorDeps {
   readonly services: CodevisorServerServices
   readonly fanout: EventFanout
   readonly turns: {
-    readonly activePromptSessions: Set<string>
-    readonly activeTurnSessions: Set<string>
     readonly restartHeldSessions: Map<string, SessionUpdateGate>
   }
   readonly snapshot: RestartSnapshotStore
@@ -71,8 +70,7 @@ export const makeRestartCoordinator = (deps: RestartCoordinatorDeps): RestartCoo
   let graceTimer: NodeJS.Timeout | undefined
   let generation = 0
 
-  const liveSessions = (): Set<string> =>
-    new Set([...turns.activePromptSessions, ...turns.activeTurnSessions])
+  const liveSessions = (): Set<string> => new Set(Effect.runSync(services.db.listLiveTurnSessions))
 
   const harnessName = (harnessId: string): string =>
     services.agents.catalog.find((candidate) => candidate.id === harnessId)?.name ?? harnessId

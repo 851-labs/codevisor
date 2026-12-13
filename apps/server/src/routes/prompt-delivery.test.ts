@@ -13,6 +13,8 @@ import {
   jsonRequest,
   listSubjectEvents,
   makeServices,
+  markTurnEnded,
+  markTurnLive,
   run,
   tempDirs,
   waitFor
@@ -62,7 +64,7 @@ const runningTurn = async () => {
     })
   )
   const state = idleRouteState()
-  state.activeTurnSessions.add("chat")
+  markTurnLive(services, "chat")
   const fanout = await run(makeEventFanout)
   return { agents, services, state, fanout }
 }
@@ -222,7 +224,7 @@ describe("prompt delivery", () => {
     const item = await run(services.db.createPromptQueueItem("chat", "after the agent's turn"))
     vi.spyOn(agents, "steer").mockImplementation(() =>
       Effect.sync(() => {
-        state.activeTurnSessions.delete("chat")
+        markTurnEnded(services, "chat")
         return false
       })
     )
@@ -239,6 +241,7 @@ describe("prompt delivery", () => {
 
     expect(outcome).toEqual({ delivered: "sent" })
     await drainPromptQueue(services, fanout, state, "server-a", "chat")
+    await waitFor(() => agents.prompts.length === 1)
     expect(agents.prompts.map(([, input]) => textOf(input))).toEqual(["after the agent's turn"])
   })
 
@@ -253,7 +256,7 @@ describe("prompt delivery", () => {
     expect(
       await deliverQueuedPrompt(services, fanout, gated, "server-a", "chat", steer.id, "steer")
     ).toEqual({ delivered: "queued", steerDeclined: true })
-    gated.activeTurnSessions.delete("chat")
+    markTurnEnded(services, "chat")
     expect(
       await deliverQueuedPrompt(services, fanout, gated, "server-a", "chat", steer.id, "steer")
     ).toEqual({ delivered: "queued" })

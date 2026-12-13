@@ -205,16 +205,18 @@ export interface CodevisorServerApp {
   readonly close: Effect.Effect<void, ServerError>
 }
 
+export interface PromptTurnRelease {
+  queueItemId?: string
+  readonly release: () => void
+}
+
 export interface RouteState {
   readonly clientControl: ClientControlBroker
   readonly browserProxy: BrowserProxy
   readonly pendingSessionCreates: Map<string, Promise<SessionSummary>>
   readonly pendingPromptActions: Set<string>
-  readonly activePromptSessions: Set<string>
-  readonly promptTurnReleases: Map<string, () => void>
+  readonly promptTurnReleases: Map<string, PromptTurnRelease>
   readonly gatedSessions: Map<string, string>
-  readonly activeTurnSessions: Set<string>
-  readonly turnHeldSessions: Set<string>
   readonly restartHeldSessions: Map<string, SessionUpdateGate>
   readonly restart: RestartCoordinator
   readonly updateRun: UpdateRun

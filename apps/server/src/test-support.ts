@@ -41,17 +41,15 @@ import { idleRestartCoordinator, idleUpdateRun, testCheckouts } from "./test-sup
 export * from "./test-support-agents.js"
 export { databases, runningServers, tempDirs } from "./test-support-resources.js"
 export * from "./test-support-stubs.js"
+export * from "./turn-test-support.js"
 
 export const idleRouteState = (): RouteState => ({
   clientControl: new ClientControlBroker(),
   browserProxy: new BrowserProxy(),
-  activePromptSessions: new Set(),
   promptTurnReleases: new Map(),
-  activeTurnSessions: new Set(),
   gatedSessions: new Map(),
   pendingPromptActions: new Set(),
   pendingSessionCreates: new Map(),
-  turnHeldSessions: new Set(),
   updateSignature: {},
   oauthReturns: makeOAuthReturns(),
   signInHandoffs: makeSignInHandoffs(),

@@ -7,7 +7,15 @@ import { Effect } from "effect"
 import { describe, expect, it, vi } from "vitest"
 
 import { makeEventFanout } from "../server.js"
-import { idleRouteState, makeServices, run, tempDirs, waitFor } from "../test-support.js"
+import {
+  idleRouteState,
+  makeServices,
+  markTurnEnded,
+  markTurnLive,
+  run,
+  tempDirs,
+  waitFor
+} from "../test-support.js"
 import { drainPromptQueue } from "./prompt-queue.js"
 
 const liveBotTurn = async () => {
@@ -35,7 +43,7 @@ const liveBotTurn = async () => {
     })
   )
   const state = idleRouteState()
-  state.activeTurnSessions.add("chat-bot")
+  markTurnLive(services, "chat-bot")
   const fanout = await run(makeEventFanout)
   const drain = () => drainPromptQueue(services, fanout, state, "server-a", "chat-bot")
   return { agents, services, state, drain }
@@ -61,11 +69,11 @@ describe("steering a bot's running turn", () => {
   })
 
   it("runs a prompt the harness declined once the turn it raced has ended", async () => {
-    const { agents, services, state, drain } = await liveBotTurn()
+    const { agents, services, drain } = await liveBotTurn()
     await run(services.db.createPromptQueueItem("chat-bot", "also this"))
     vi.spyOn(agents, "steer").mockImplementation(() =>
       Effect.sync(() => {
-        state.activeTurnSessions.delete("chat-bot")
+        markTurnEnded(services, "chat-bot")
         return false
       })
     )

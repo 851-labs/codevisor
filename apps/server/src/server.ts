@@ -67,6 +67,7 @@ import type {
   CodevisorServerConfig,
   CodevisorServerServices,
   EventFanout,
+  PromptTurnRelease,
   RouteState,
   RunningCodevisorServer
 } from "./server-context.js"
@@ -89,10 +90,9 @@ export const makeCodevisorServerApp = (
   fanout: EventFanout,
   webSocketServer = new WebSocketServer({ noServer: true })
 ): CodevisorServerApp => {
+  Effect.runSync(services.db.forgetEarlierServerTurns)
   const turns = {
-    activePromptSessions: new Set<string>(),
-    promptTurnReleases: new Map<string, () => void>(),
-    activeTurnSessions: new Set<string>(),
+    promptTurnReleases: new Map<string, PromptTurnRelease>(),
     restartHeldSessions: new Map<string, SessionUpdateGate>()
   }
   const restartSnapshot =
@@ -146,7 +146,6 @@ export const makeCodevisorServerApp = (
     gatedSessions: new Map(),
     pendingPromptActions: new Set(),
     pendingSessionCreates: new Map(),
-    turnHeldSessions: new Set(),
     updateSignature: {},
     oauthReturns: makeOAuthReturns(),
     signInHandoffs: makeSignInHandoffs(),

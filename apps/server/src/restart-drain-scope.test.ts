@@ -11,7 +11,7 @@ import {
 } from "./restart-drain.js"
 import { makeMemoryRestartSnapshotStore } from "./restart-snapshot.js"
 import { makeEventFanout } from "./server-context.js"
-import { idleRouteState, makeServices, run } from "./test-support.js"
+import { idleRouteState, makeServices, markTurnEnded, markTurnLive, run } from "./test-support.js"
 
 const makeWorld = async (loaded: ReadonlyArray<LoadedAgentSessionInfo>) => {
   const { agents, services } = await makeServices("server-a")
@@ -44,7 +44,7 @@ const makeWorld = async (loaded: ReadonlyArray<LoadedAgentSessionInfo>) => {
         interrupted.push(agentSessionId)
         if (holdInterrupts.has(agentSessionId)) return { runtimeState: "reusable" as const }
         for (const session of [claude, codex]) {
-          if (session.agentSessionId === agentSessionId) turns.activeTurnSessions.delete(session.id)
+          if (session.agentSessionId === agentSessionId) markTurnEnded(services, session.id)
         }
         return { runtimeState: "reusable" as const }
       }),
@@ -68,6 +68,7 @@ const makeWorld = async (loaded: ReadonlyArray<LoadedAgentSessionInfo>) => {
   })
   return {
     coordinator,
+    services,
     turns,
     snapshot,
     interrupted,
@@ -95,8 +96,8 @@ describe("pausing chats for a harness update", () => {
       { sessionId: "agent-claude-acp", harnessId: "claude-code", resumable: false },
       { sessionId: "agent-codex", harnessId: "codex", resumable: true }
     ])
-    world.turns.activeTurnSessions.add(world.sessions.claude.id)
-    world.turns.activeTurnSessions.add(world.sessions.codex.id)
+    markTurnLive(world.services, world.sessions.claude.id)
+    markTurnLive(world.services, world.sessions.codex.id)
 
     const paused = await world.coordinator.begin(harnessChats(["claude-code"]))
 
@@ -133,8 +134,8 @@ describe("pausing chats for a harness update", () => {
       { sessionId: "agent-claude", harnessId: "claude-code", resumable: true },
       { sessionId: "agent-codex", harnessId: "codex", resumable: true }
     ])
-    world.turns.activeTurnSessions.add(world.sessions.claude.id)
-    world.turns.activeTurnSessions.add(world.sessions.codex.id)
+    markTurnLive(world.services, world.sessions.claude.id)
+    markTurnLive(world.services, world.sessions.codex.id)
     await world.coordinator.begin(harnessChats(["claude-code"]))
 
     await expect(world.coordinator.begin(harnessChats(["claude-code"]))).resolves.toMatchObject({
@@ -158,13 +159,13 @@ describe("pausing chats for a harness update", () => {
   it("widens a pause that is still settling and only reports the wider pause as done", async () => {
     const world = await makeWorld([])
     world.holdInterrupts.add("agent-claude")
-    world.turns.activeTurnSessions.add(world.sessions.claude.id)
+    markTurnLive(world.services, world.sessions.claude.id)
 
     const first = world.coordinator.begin(harnessChats(["claude-code"]))
     await vi.advanceTimersByTimeAsync(250)
     expect(world.coordinator.state()).toMatchObject({ state: "draining", remaining: 1 })
     const second = world.coordinator.begin(harnessChats(["codex"]))
-    world.turns.activeTurnSessions.delete(world.sessions.claude.id)
+    markTurnEnded(world.services, world.sessions.claude.id)
     await vi.advanceTimersByTimeAsync(PAUSE_SETTLE_MS)
 
     await expect(second).resolves.toMatchObject({
@@ -179,7 +180,7 @@ describe("pausing chats for a harness update", () => {
   it("continues every chat once when cancelled while a widened pause waits its turn", async () => {
     const world = await makeWorld([])
     world.holdInterrupts.add("agent-claude")
-    world.turns.activeTurnSessions.add(world.sessions.claude.id)
+    markTurnLive(world.services, world.sessions.claude.id)
 
     const first = world.coordinator.begin(harnessChats(["claude-code"]))
     await vi.advanceTimersByTimeAsync(250)

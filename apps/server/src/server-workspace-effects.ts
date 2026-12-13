@@ -16,6 +16,7 @@ import {
 } from "@codevisor/db"
 import type { OwnedBranch } from "@codevisor/git-hosts"
 import { type CheckoutService } from "@codevisor/worktrees"
+import { Effect } from "effect"
 
 import type { CodevisorServerServices, RouteState } from "./server-context-types.js"
 import {
@@ -94,15 +95,15 @@ export const retireSessionRuntime = async (
   if (failure !== undefined) throw failure
 }
 
-export type RetiredTurnState = Pick<
-  RouteState,
-  "activeTurnSessions" | "promptTurnReleases" | "turnHeldSessions"
->
+export type RetiredTurnState = Pick<RouteState, "promptTurnReleases">
 
-export const forgetRetiredSessionTurn = (turns: RetiredTurnState, sessionId: string): void => {
-  turns.promptTurnReleases.get(sessionId)?.()
-  turns.activeTurnSessions.delete(sessionId)
-  turns.turnHeldSessions.delete(sessionId)
+export const forgetRetiredSessionTurn = (
+  services: CodevisorServerServices,
+  turns: RetiredTurnState,
+  sessionId: string
+): void => {
+  turns.promptTurnReleases.get(sessionId)?.release()
+  Effect.runSync(services.db.forgetSessionTurn(sessionId))
 }
 
 export const forgetTurnIfArchived = async (
@@ -112,7 +113,7 @@ export const forgetTurnIfArchived = async (
 ): Promise<void> => {
   const session = await run(services.db.getSessionSummary(sessionId)).catch(swallowError)
   if (session === undefined || !(await sessionIsArchived(services, session))) return
-  forgetRetiredSessionTurn(turns, sessionId)
+  forgetRetiredSessionTurn(services, turns, sessionId)
 }
 
 export interface WorkspaceRuntime {
@@ -128,7 +129,7 @@ export const captureWorkspaceRuntime = async (
   const sessions = (await run(services.db.listSessions)).filter(
     (session) => session.workspaceId?.toLowerCase() === workspace.id.toLowerCase()
   )
-  for (const session of sessions) forgetRetiredSessionTurn(turns, session.id)
+  for (const session of sessions) forgetRetiredSessionTurn(services, turns, session.id)
   return { sessions, terminalKeys: await workspaceTerminalKeys(services, [workspace.id]) }
 }
 

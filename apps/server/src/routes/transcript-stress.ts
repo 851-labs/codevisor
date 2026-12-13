@@ -71,7 +71,6 @@ export const routeTranscriptStress = async (
         title: body.title ?? "Transcript stress"
       })
     )
-    state.activePromptSessions.add(session.id)
     owned.add(session.id)
     for (let index = 0; index < turns; index++) {
       await run(
@@ -148,7 +147,6 @@ export const routeTranscriptStress = async (
         turnId: "stress-live",
         stopReason: "end_turn"
       })
-      state.activePromptSessions.delete(id)
       owned.delete(id)
     }
     writeJson(response, 200, { sessionId: id })

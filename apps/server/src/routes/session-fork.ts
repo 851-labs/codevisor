@@ -28,9 +28,9 @@ export const forkSession = async (route: RouteContext, sessionId: string): Promi
 }
 
 const forkableSource = async (route: RouteContext, sessionId: string): Promise<SessionSummary> => {
-  const { services, routeState } = route
+  const { services } = route
   const source = await run(services.db.getSessionSummary(sessionId))
-  if (hasLiveTurn(routeState, sessionId)) {
+  if (hasLiveTurn(services, sessionId)) {
     throw new HttpFailure(409, "Wait for the agent to finish before forking this chat")
   }
   return source

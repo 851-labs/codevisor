@@ -14,7 +14,7 @@ import {
   rememberConversationRecap,
   withConversationRecap
 } from "./conversation-recap.js"
-import { drainPromptQueue } from "./prompt-queue.js"
+import { drainPromptQueue, promptRunsSettled } from "./prompt-queue.js"
 
 const missingConversation = new AgentRuntimeError({
   operation: "loadSession",
@@ -39,6 +39,7 @@ const setUp = async () => {
   const send = async (text: string) => {
     await run(services.db.createPromptQueueItem(session.id, text))
     await drainPromptQueue(services, fanout, state, "server-a", session.id)
+    await promptRunsSettled(session.id)
   }
   const loseConversation = () => {
     const load = agents.loadAgentSession

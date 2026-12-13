@@ -37,6 +37,7 @@ import type { CodevisorDatabaseConfig, CodevisorDatabaseService } from "./servic
 import { makeSessionErasureService } from "./session-erasure-service.js"
 import { makeSessionForkService } from "./session-fork-service.js"
 import { makeSessionSubscriptionsService } from "./session-subscriptions-service.js"
+import { makeSessionTurnsService } from "./session-turns.js"
 import { makeSessionsService } from "./sessions-service.js"
 import { makeSteeredPromptQueueService } from "./steered-prompt-queue-service.js"
 import { makeStreamingReconciliationService } from "./streaming-reconciliation-service.js"
@@ -85,6 +86,7 @@ export const createService = (
     ...makeEventsService(context),
     ...makePromptQueueService(context),
     ...makeSteeredPromptQueueService(context),
+    ...makeSessionTurnsService(context),
     ...makeSessionSubscriptionsService(context),
     ...makePluginEventSubscriptionsService(context),
     ...makePluginAppContextsService(context),

@@ -15,7 +15,12 @@ import {
   settleOnFakeTimers,
   tempDirs
 } from "../test-support.js"
-import { drainPromptQueue, reconcileStaleStreamingTurns } from "./prompt-queue.js"
+import {
+  drainPromptQueue,
+  hasLiveTurn,
+  makeTurnDispatchListener,
+  reconcileStaleStreamingTurns
+} from "./prompt-queue.js"
 import { applySessionConfigPick } from "./session-config.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
 
@@ -33,6 +38,7 @@ const setup = async () => {
   )
   const fanout = await run(makeEventFanout)
   const state = idleRouteState()
+  fanout.subscribe(makeTurnDispatchListener(fixture.services, fanout, state, "server-a"))
   return { ...fixture, session, fanout, state }
 }
 
@@ -80,16 +86,18 @@ it("retirement during a summary lookup cannot release the replacement drain", as
   let replacement: Promise<void> | undefined
   try {
     await entered.promise
-    forgetRetiredSessionTurn(state, session.id)
-    expect(state.activePromptSessions.has(session.id)).toBe(false)
+    forgetRetiredSessionTurn(services, state, session.id)
+    expect(state.promptTurnReleases.has(session.id)).toBe(false)
     replacement = drainPromptQueue(services, fanout, state, "server-a", session.id)
-    await prompting.promise
     release.resolve()
     await old
-    expect(state.activePromptSessions.has(session.id)).toBe(true)
-    finishPrompt.resolve()
+    await prompting.promise
     await replacement
-    expect(state.activePromptSessions.has(session.id)).toBe(false)
+    expect(state.promptTurnReleases.has(session.id)).toBe(true)
+    expect(hasLiveTurn(services, session.id)).toBe(true)
+    finishPrompt.resolve()
+    await vi.waitFor(() => expect(state.promptTurnReleases.has(session.id)).toBe(false))
+    expect(hasLiveTurn(services, session.id)).toBe(false)
     expect(agents.prompts).toHaveLength(1)
   } finally {
     release.resolve()
@@ -106,7 +114,6 @@ it("a missing session releases its dispatch claim after failing", async () => {
   } finally {
     vi.useRealTimers()
   }
-  expect(state.activePromptSessions.size).toBe(0)
   expect(state.promptTurnReleases.size).toBe(0)
   expect(listSubjectEvents(services, "missing")).toEqual([])
 })
@@ -158,8 +165,8 @@ it("a second drain cannot dispatch while the first prompt is held", async () => 
     await Promise.race([second, overlapping.promise])
     release.resolve()
     await Promise.all([first, second])
+    await vi.waitFor(() => expect(agents.prompts).toHaveLength(2))
     expect(maximum).toBe(1)
-    expect(agents.prompts).toHaveLength(2)
   } finally {
     release.resolve()
     await Promise.all([first, second])
@@ -176,14 +183,13 @@ it("a stale sweep preserves a turn that starts after candidate lookup", async ()
       services.db.appendEvent("session.output", session.id, { role: "assistant", text: "old" })
     )
     vi.setSystemTime("2026-01-01T00:10:00.000Z")
-    const has = state.activePromptSessions.has.bind(state.activePromptSessions)
+    const has = services.db.hasLiveTurn
     let queued = false
-    vi.spyOn(state.activePromptSessions, "has").mockImplementation((id) => {
+    vi.spyOn(services.db, "hasLiveTurn").mockImplementation((id) => {
       const live = has(id)
       if (!queued && id === session.id) {
         queued = true
         queueMicrotask(() => {
-          state.activeTurnSessions.add(session.id)
           Effect.runSync(
             services.db.appendEvent("session.updated", session.id, {
               turnState: "started",

@@ -20,6 +20,7 @@ import { integer, rowReader } from "./row-reader.js"
 import type { ServiceContext } from "./service-context.js"
 import { projectSessionAttention, projectSessionSidebarState } from "./session-attention.js"
 import { linkSessionFiles } from "./session-files.js"
+import { projectSessionTurn } from "./session-turns.js"
 import { projectSetupState } from "./setup-state.js"
 import { readSyncBatch, trimSyncJournal, type SyncBatch } from "./sync-journal.js"
 import { readToolSnapshot, transcriptTextResource } from "./transcript-bodies.js"
@@ -190,6 +191,7 @@ const projectSessionViews = (
   sessionEvent: SessionEventRow
 ): void => {
   projectSessionAttention(sqlite, sessionEvent)
+  projectSessionTurn(sqlite, sessionEvent)
   projectSessionSidebarState(sqlite, event.subjectId, event.createdAt)
   linkSessionFiles(sqlite, event.subjectId, event.encoded)
   if (event.kind === "session.output") touchSession(sqlite, event)

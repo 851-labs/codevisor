@@ -212,7 +212,7 @@ export const archiveChatAndOwned = async (
 ): Promise<void> => {
   const { services, fanout, config, turns } = context
   await clearPromptQueue(services, fanout, chat.id)
-  forgetRetiredSessionTurn(turns, chat.id)
+  forgetRetiredSessionTurn(services, turns, chat.id)
   await run(services.db.archiveSession(chat.id))
   await closeChatTabs(services, fanout, chat.id)
   await reclaimArchivedChat(services, fanout, config, chat)
