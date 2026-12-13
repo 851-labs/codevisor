@@ -452,6 +452,23 @@ export const postgresChatRows = (
         unit.sessionStates.set(key, { revision, payload })
         unit.dirtySessionStates.add(key)
       }),
+    receipt: (journal) =>
+      io(async () => {
+        if (!unit.receipts.has(journal)) {
+          const receipt = schema.cloudChatReceipt
+          const [row] = await tx
+            .select({ sequence: receipt.sequence })
+            .from(receipt)
+            .where(and(eq(receipt.chatId, chatId), eq(receipt.journalId, journal)))
+          unit.receipts.set(journal, row?.sequence ?? 0)
+        }
+        return unit.receipts.get(journal) ?? 0
+      }),
+    setReceipt: (journal, sequence) =>
+      Effect.sync(() => {
+        unit.receipts.set(journal, Math.max(unit.receipts.get(journal) ?? 0, sequence))
+        unit.dirtyReceipts.add(journal)
+      }),
     nextRevision: Effect.sync(() => {
       unit.revision += 1
       unit.stateDirty = true

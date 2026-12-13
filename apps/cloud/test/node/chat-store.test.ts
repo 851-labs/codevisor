@@ -1,5 +1,6 @@
 import { EventKind } from "@codevisor/api"
 import {
+  applyChatBatch,
   conformanceScript,
   emptyMemoryChat,
   memoryChatRows,
@@ -65,7 +66,7 @@ const setUp = async () => {
   const userId = `user-${crypto.randomUUID()}`
   await db.insert(schema.user).values({ id: userId, name: "Chat", email: `${userId}@example.test` })
   const chatId = crypto.randomUUID()
-  await db.insert(schema.cloudChat).values({ chatId, userId, sandboxId: "sandbox-1", updatedAt: 0 })
+  await db.insert(schema.cloudChat).values({ chatId, userId, deviceId: "sandbox-1", updatedAt: 0 })
   const cipher = await chatCipher(crypto.getRandomValues(new Uint8Array(32)))
   return { db, chatId, cipher }
 }
@@ -256,5 +257,36 @@ describe("the cloud's encrypted chat rows", () => {
       cipher.open(chatAddress(chatId, "entry", entry!.itemId, "other"), entry!.sealed)
     ).rejects.toThrow(ChatKeyRejected)
     await expect(chatCipher(new Uint8Array(16))).rejects.toThrow(ChatKeyRejected)
+  })
+
+  it("serializes two machines' overlapping batches for one chat on its row lock", async () => {
+    const { db, chatId, cipher } = await setUp()
+    const send = (seqs: ReadonlyArray<number>) =>
+      db.transaction(async (tx) => {
+        const [record] = await tx
+          .select()
+          .from(schema.cloudChat)
+          .where(eq(schema.cloudChat.chatId, chatId))
+          .for("update")
+        const rows = postgresChatRows(tx, cipher, record!)
+        const events = seqs.map((seq, index) => ({
+          seq,
+          ...conformanceScript[index]!,
+          createdAt
+        }))
+        return Effect.runPromise(
+          Effect.tap(
+            applyChatBatch(rows, "sandbox", { journal: "j", after: 0, events }),
+            () => rows.flush
+          )
+        )
+      })
+
+    const outcomes = await Promise.all([send([1, 2, 3, 4, 5]), send([1, 2, 3, 4, 5, 6, 7])])
+    const stored = await load(db, cipher, chatId)
+
+    expect(outcomes.map((outcome) => outcome.kind)).toEqual(["applied", "applied"])
+    expect(stored.events.map((event) => event.revision)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    expect(stored.revision).toBe(7)
   })
 })

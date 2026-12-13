@@ -141,6 +141,9 @@ export interface ChatRows {
   readonly sessionState: (key: string) => Op<string | undefined>
   readonly saveSessionState: (key: string, revision: number, payload: string) => Op
 
+  readonly receipt: (journal: string) => Op<number>
+  readonly setReceipt: (journal: string, sequence: number) => Op
+
   readonly nextRevision: Op<number>
   readonly insertEvent: (row: ChatEventRow) => Op
   readonly linkEventItem: (revision: number, itemId: string) => Op

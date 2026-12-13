@@ -5,6 +5,7 @@ import { Hono } from "hono"
 import { hasAppleAuth } from "./apple-auth.js"
 import { createAuth } from "./auth.js"
 import { brandRoutes } from "./brand-routes.js"
+import { chatRoutes } from "./chats/chat-routes.js"
 import { connectedAgentRoutes } from "./connected-agent-routes.js"
 import { credentialRoutes } from "./credential-routes.js"
 import { EDGE_TRUSTED_HEADER, EDGE_VIA_HEADER } from "./edge-trust.js"
@@ -65,6 +66,7 @@ app.route("/", sandboxRoutes)
 app.route("/", sandboxAgentRoutes)
 app.route("/", sandboxArchiveRoutes)
 app.route("/", sandboxTokenRoutes)
+app.route("/", chatRoutes)
 
 app.get("/.well-known/codevisor", (c) => {
   const endpoints = advertisedEndpoints(c.env)

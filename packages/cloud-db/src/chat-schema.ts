@@ -16,7 +16,7 @@ export const cloudChat = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    sandboxId: text("sandbox_id").notNull(),
+    deviceId: text("device_id").notNull(),
     revision: integer("revision").notNull().default(0),
     nextPosition: integer("next_position").notNull().default(0),
     currentItemId: text("current_item_id"),

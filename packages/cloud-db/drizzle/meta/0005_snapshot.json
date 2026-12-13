@@ -1,5 +1,5 @@
 {
-  "id": "92379727-43ff-4e46-b96d-e31fd17f6a45",
+  "id": "8f9e6951-8ca7-49be-84e0-68add306006e",
   "prevId": "b7e261a1-6f57-4af8-8357-32aa7d9bd157",
   "version": "7",
   "dialect": "postgresql",
@@ -2104,8 +2104,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "sandbox_id": {
-          "name": "sandbox_id",
+        "device_id": {
+          "name": "device_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true

@@ -313,6 +313,23 @@ const writeEvents = async (
   await tx.insert(schema.cloudChatEvent).values(rows)
 }
 
+const writeReceipts = async (tx: CloudQueries, chatId: string, unit: ChatUnit) => {
+  const rows = [...unit.dirtyReceipts].map((journalId) => ({
+    chatId,
+    journalId,
+    sequence: unit.receipts.get(journalId) ?? 0
+  }))
+  if (rows.length === 0) return
+  const receipt = schema.cloudChatReceipt
+  await tx
+    .insert(receipt)
+    .values(rows)
+    .onConflictDoUpdate({
+      target: [receipt.chatId, receipt.journalId],
+      set: { sequence: sql`greatest(${receipt.sequence}, excluded."sequence")` }
+    })
+}
+
 const writeChat = async (tx: CloudQueries, cipher: ChatCipher, chatId: string, unit: ChatUnit) => {
   if (!unit.stateDirty && !unit.valuesDirty) return
   let sealedValues: string | undefined
@@ -348,6 +365,7 @@ export const flushChatUnit = async (
   await writeBodies(tx, cipher, chatId, unit)
   await writeSessionStates(tx, cipher, chatId, unit)
   await writeEvents(tx, cipher, chatId, unit)
+  await writeReceipts(tx, chatId, unit)
   await writeChat(tx, cipher, chatId, unit)
   unit.flushed()
 }

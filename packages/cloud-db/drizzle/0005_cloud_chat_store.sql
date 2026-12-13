@@ -1,7 +1,7 @@
 CREATE TABLE "cloud_chat" (
 	"chat_id" text PRIMARY KEY NOT NULL,
 	"user_id" text NOT NULL,
-	"sandbox_id" text NOT NULL,
+	"device_id" text NOT NULL,
 	"revision" integer DEFAULT 0 NOT NULL,
 	"next_position" integer DEFAULT 0 NOT NULL,
 	"current_item_id" text,

@@ -69,6 +69,8 @@ const valueRows = rowReader({ value: nullable(text) })
 
 const revisionRows = rowReader({ revision: integer })
 
+const seqRows = rowReader({ seq: integer })
+
 const bodyFieldRows = rowReader({
   field: text,
   revision: integer,
@@ -280,6 +282,9 @@ export const sqliteChatRows = (connection: Database.Database, chatId: string): C
       get(() => payloadRows.maybe(sqlite.prepare(sessionSql.state).get(chatId, key))?.payload),
     saveSessionState: (key, revision, payload) =>
       run(sessionSql.saveState, chatId, key, revision, payload),
+    receipt: (journal) =>
+      get(() => seqRows.maybe(sqlite.prepare(receiptSql.read).get(journal, chatId))?.seq ?? 0),
+    setReceipt: (journal, sequence) => run(receiptSql.record, journal, chatId, sequence),
     nextRevision: get(
       () => revisionRows.one(sqlite.prepare(sessionSql.bumpRevision).get(chatId)).revision
     ),
@@ -449,6 +454,12 @@ const sessionSql = {
     on conflict(session_id, state_key) do update set
       revision = excluded.revision, payload = excluded.payload`,
   bumpRevision: "update sessions set revision = revision + 1 where id = ? returning revision"
+}
+
+const receiptSql = {
+  read: "select seq from runner_event_receipts where journal_id = ? and route = ?",
+  record: `insert into runner_event_receipts (journal_id, route, seq) values (?, ?, ?)
+    on conflict(journal_id, route) do update set seq = max(seq, excluded.seq)`
 }
 
 const eventSql = {

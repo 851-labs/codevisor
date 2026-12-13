@@ -29,6 +29,7 @@ export interface MemoryChat {
   usage: ChatUsage
   readonly sessionState: Map<string, { readonly revision: number; readonly payload: string }>
   readonly events: Array<ChatEventRow>
+  readonly receipts: Map<string, number>
 }
 
 const noUsage: ChatUsage = {
@@ -57,7 +58,8 @@ export const emptyMemoryChat = (): MemoryChat => ({
   values: new Map(),
   usage: noUsage,
   sessionState: new Map(),
-  events: []
+  events: [],
+  receipts: new Map()
 })
 
 const pair = (left: string, right: string) => `${left}\u0000${right}`
@@ -212,6 +214,11 @@ export const memoryChatRows = (chat: MemoryChat, chatId = "chat"): ChatRows => {
     saveSessionState: (key, revision, payload) =>
       sync(() => {
         chat.sessionState.set(key, { revision, payload })
+      }),
+    receipt: (journal) => sync(() => chat.receipts.get(journal) ?? 0),
+    setReceipt: (journal, sequence) =>
+      sync(() => {
+        chat.receipts.set(journal, sequence)
       }),
     nextRevision: sync(() => ++chat.revision),
     insertEvent: (row) =>

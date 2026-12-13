@@ -52,6 +52,8 @@ export class ChatUnit {
   readonly sessionStates = new Map<string, { revision: number; payload: string } | null>()
   readonly dirtySessionStates = new Set<string>()
   readonly events: Array<ChatEventRow> = []
+  readonly receipts = new Map<string, number>()
+  readonly dirtyReceipts = new Set<string>()
 
   constructor(state: ChatState, revision: number) {
     this.state = state
@@ -74,6 +76,7 @@ export class ChatUnit {
       this.pendingBodies.size > 0 ||
       this.deletedBodies.size > 0 ||
       this.dirtySessionStates.size > 0 ||
+      this.dirtyReceipts.size > 0 ||
       this.events.length > 0
     )
   }
@@ -93,6 +96,7 @@ export class ChatUnit {
     this.pendingBodies.clear()
     this.deletedBodies.clear()
     this.dirtySessionStates.clear()
+    this.dirtyReceipts.clear()
     this.events.length = 0
   }
 }
