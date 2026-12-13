@@ -5,7 +5,12 @@ import { Schema } from "effect"
 import { describe, expect, it } from "vitest"
 
 import { BASE, authed, connectMachine, devLogin, type MachineSetup } from "./cloud-test-support.js"
-import { openInboxItem, signUpUser } from "./inbox-test-support.js"
+import {
+  connectInboxMachine,
+  machineIdentity,
+  openInboxItem,
+  signUpUser
+} from "./inbox-test-support.js"
 
 const rawKey = new Uint8Array(32).fill(3)
 const chatKey = toBase64Url(rawKey)
@@ -74,5 +79,25 @@ describe("commands for a chat a runner runs", () => {
 
     const stranger = await signUpUser()
     expect((await post(stranger, `/api/chats/${chatId}/cancel`, {})).status).toBe(404)
+  })
+
+  it("refuses to start a chat on a machine that hasn't connected yet, and leaves nothing behind", async () => {
+    const token = await devLogin()
+    const identity = await machineIdentity(token)
+    const start = {
+      chatId: crypto.randomUUID(),
+      deviceId: identity.deviceId,
+      harnessId: "claude",
+      cwd: "/w"
+    }
+
+    const early = await post(token, "/api/chats", start)
+    expect(early.status).toBe(409)
+    expect(await early.json()).toEqual({
+      error: "That machine hasn't connected to Codevisor Cloud yet"
+    })
+
+    await connectInboxMachine(identity)
+    expect((await post(token, "/api/chats", start)).status).toBe(201)
   })
 })

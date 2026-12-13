@@ -50,10 +50,16 @@ const sendCommand = async (
 ): Promise<void> => {
   const cipher = await chatCipher(key)
   const sealed = await cipher.seal(chatAddress(chat.chatId, "command"), JSON.stringify(command))
-  await accountRealtime(env, chat.userId, request).queueChatCommand(chat.deviceId, {
-    chatId: chat.chatId,
-    sealed
-  })
+  const { outcome } = await accountRealtime(env, chat.userId, request).queueChatCommand(
+    chat.deviceId,
+    { chatId: chat.chatId, sealed }
+  )
+  if (outcome === "unknown-device") {
+    throw new SandboxFailure(409, "That machine hasn't connected to Codevisor Cloud yet")
+  }
+  if (outcome === "full") {
+    throw new SandboxFailure(503, "That machine has too many commands waiting; try again soon")
+  }
 }
 
 export const chatCommandRoutes = new Hono<{ Bindings: CloudEnv }>()
@@ -95,19 +101,18 @@ chatCommandRoutes.post("/api/chats", (c) =>
       .onConflictDoNothing()
       .returning({ chatId: schema.cloudChat.chatId })
     if (inserted.length === 0) return c.json({ error: "that chat already exists" }, 409)
-    await sendCommand(
-      c.env,
-      c.req.raw,
-      { chatId: body.chatId, userId: caller.userId, deviceId: body.deviceId },
-      key,
-      {
-        type: "start",
-        commandId: crypto.randomUUID(),
-        harnessId: body.harnessId,
-        cwd: body.cwd,
-        ...(body.configSelections === undefined ? {} : { configSelections: body.configSelections })
-      }
-    )
+    const start: RunnerChatCommand = {
+      type: "start",
+      commandId: crypto.randomUUID(),
+      harnessId: body.harnessId,
+      cwd: body.cwd,
+      ...(body.configSelections === undefined ? {} : { configSelections: body.configSelections })
+    }
+    const chat = { chatId: body.chatId, userId: caller.userId, deviceId: body.deviceId }
+    await sendCommand(c.env, c.req.raw, chat, key, start).catch(async (cause: unknown) => {
+      await c.env.DB.delete(schema.cloudChat).where(eq(schema.cloudChat.chatId, body.chatId))
+      throw cause
+    })
     return c.json({ chatId: body.chatId }, 201)
   })
 )
