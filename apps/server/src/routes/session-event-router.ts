@@ -9,10 +9,10 @@ import {
   type TranscriptBodyResource,
   type TranscriptItem
 } from "@codevisor/api"
+import type { SessionAnnouncement } from "@codevisor/db"
 import type { ExecutionJobFinished } from "@codevisor/mcp"
 
 import { run, swallowError, type CodevisorServerServices } from "../server-context.js"
-import { isRecord } from "../unknown-values.js"
 import { botForChat } from "./bot-turns.js"
 import type { RemoteCreatorEvents } from "./remote-creator-events.js"
 import {
@@ -64,7 +64,6 @@ export const makeSessionEventRouter = (
   remoteCreators: RemoteCreatorEvents,
   onTurnAnnounced: (sessionId: string) => void = () => undefined
 ): SessionEventRouter => {
-  const actionKinds = new Map<string, string | undefined>()
   const publish = makePublisher(services, outbox, remoteCreators)
   const announcements = new Map<string, Promise<void>>()
 
@@ -81,12 +80,20 @@ export const makeSessionEventRouter = (
       { occurrence: `${finished.revision}` }
     )
     await run(services.db.markTurnAnnounced(sessionId, finished.revision))
-    outbox.forgetWake(sessionId)
+    await outbox.forgetWake(sessionId)
     onTurnAnnounced(sessionId)
+  }
+
+  const announcePending = async (sessionId: string) => {
+    for (const announcement of await run(services.db.listSessionAnnouncements(sessionId))) {
+      await announce(sessionId, announcement).catch(swallowError)
+      await run(services.db.forgetSessionAnnouncement(announcement.id))
+    }
   }
 
   const announceInOrder = (sessionId: string): Promise<void> => {
     const next = (announcements.get(sessionId) ?? Promise.resolve())
+      .then(() => announcePending(sessionId))
       .then(() => announceFinishedTurn(sessionId))
       .catch(swallowError)
     announcements.set(sessionId, next)
@@ -96,33 +103,33 @@ export const makeSessionEventRouter = (
     return next
   }
 
-  const onError = async (sessionId: string, message: string) => {
+  const announce = async (sessionId: string, announcement: SessionAnnouncement) => {
     const target = await run(services.db.getSessionSummary(sessionId))
-    await publish(target, "errored", (subscriptionId) =>
-      erroredMessage(target, message, subscriptionId)
-    )
-  }
-
-  const onAttention = async (summary: Record<string, unknown>, sessionId: string) => {
-    const kind =
-      typeof summary.actionRequiredKind === "string" ? summary.actionRequiredKind : undefined
-    const previous = actionKinds.get(sessionId)
-    actionKinds.set(sessionId, kind)
-    if (kind === undefined || kind === previous) return
-
-    const target = await run(services.db.getSessionSummary(sessionId))
-    const question = await run(services.db.getSessionPendingQuestion(sessionId))
-    await publish(target, "waiting_for_user", (subscriptionId) =>
-      waitingForUserMessage(target, kind, question, subscriptionId)
-    )
-  }
-
-  const onUserMessage = async (sessionId: string, payload: Record<string, unknown>) => {
-    const target = await run(services.db.getSessionSummary(sessionId))
+    const occurrence = `announcement-${announcement.id}`
+    if (announcement.type === "errored") {
+      await publish(
+        target,
+        "errored",
+        (subscriptionId) => erroredMessage(target, announcement.message, subscriptionId),
+        { occurrence }
+      )
+      return
+    }
+    if (announcement.type === "waiting_for_user") {
+      const question = await run(services.db.getSessionPendingQuestion(sessionId))
+      await publish(
+        target,
+        "waiting_for_user",
+        (subscriptionId) =>
+          waitingForUserMessage(target, announcement.kind, question, subscriptionId),
+        { occurrence }
+      )
+      return
+    }
     if (target.createdByAgentId === undefined || target.isDetached === true) return
-
-    const text = typeof payload.text === "string" ? payload.text : ""
-    await publish(target, "user_message", () => userMessageMessage(target, text))
+    await publish(target, "user_message", () => userMessageMessage(target, announcement.text), {
+      occurrence
+    })
   }
 
   const onJobFinished = async ({ job, collected }: ExecutionJobFinished) => {
@@ -155,23 +162,8 @@ export const makeSessionEventRouter = (
     )
   }
 
-  const routeEvent = async (event: EventEnvelope, payload: Record<string, unknown>) => {
-    if (event.kind === "session.error") {
-      await onError(event.subjectId, String(payload.message))
-      return
-    }
-    if (event.kind === "session.attention.updated") {
-      await onAttention(payload, event.subjectId)
-      return
-    }
-    if (isTypedUserPrompt(event, payload)) outbox.forgetWake(event.subjectId)
-    if (isFromTheUser(event, payload)) await onUserMessage(event.subjectId, payload)
-  }
-
   return {
     listener: (event) => {
-      const payload = isRecord(event.payload) ? event.payload : {}
-      void routeEvent(event, payload).catch(swallowError)
       if (event.kind.startsWith("session.")) void announceInOrder(event.subjectId)
     },
     onJobFinished: (finished) => {
@@ -182,7 +174,9 @@ export const makeSessionEventRouter = (
     },
     recover: async () => {
       const finished = await run(services.db.listFinishedTurns)
-      await Promise.all(finished.map((turn) => announceInOrder(turn.sessionId)))
+      const announcing = await run(services.db.listAnnouncingSessions)
+      const sessions = new Set([...announcing, ...finished.map((turn) => turn.sessionId)])
+      await Promise.all([...sessions].map(announceInOrder))
     }
   }
 }
@@ -225,7 +219,7 @@ const makePublisher =
     }
     const recipients = await recipientsFor(services, target, type, options.extra ?? [])
     for (const recipient of recipients) {
-      if (pingPong(outbox, target, type, recipient)) continue
+      if (await pingPong(outbox, target, type, recipient)) continue
       if (recipient.subscription?.once === true) {
         await run(services.db.deleteSessionSubscription(recipient.subscription.id))
       }
@@ -276,21 +270,13 @@ const ownerRecipients = (
   return [{ subscriberId: ownerId }]
 }
 
-const pingPong = (
+const pingPong = async (
   outbox: SessionEventOutbox,
   target: SessionSummary,
   type: SessionEventType,
   recipient: Recipient
-): boolean => type === "turn_ended" && outbox.wokenBy(target.id).has(recipient.subscriberId)
-
-const isTypedUserPrompt = (event: EventEnvelope, payload: Record<string, unknown>): boolean =>
-  event.kind === "session.output" && payload.role === "user" && payload.origin !== "event"
-
-const isFromTheUser = (event: EventEnvelope, payload: Record<string, unknown>): boolean =>
-  event.kind === "session.output" &&
-  payload.role === "user" &&
-  payload.origin === undefined &&
-  payload.sentByAgentId === undefined
+): Promise<boolean> =>
+  type === "turn_ended" && (await outbox.wokenBy(target.id)).has(recipient.subscriberId)
 
 const lastAssistantItem = async (
   services: CodevisorServerServices,

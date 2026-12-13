@@ -18,6 +18,7 @@ import { canonicalUuid } from "./ids.js"
 import { materializeNavigationDelta } from "./navigation-delta.js"
 import { integer, rowReader } from "./row-reader.js"
 import type { ServiceContext } from "./service-context.js"
+import { projectSessionAnnouncements } from "./session-announcements.js"
 import { projectSessionAttention, projectSessionSidebarState } from "./session-attention.js"
 import { linkSessionFiles } from "./session-files.js"
 import { projectSessionTurn } from "./session-turns.js"
@@ -192,6 +193,7 @@ const projectSessionViews = (
 ): void => {
   projectSessionAttention(sqlite, sessionEvent)
   projectSessionTurn(sqlite, sessionEvent)
+  projectSessionAnnouncements(sqlite, sessionEvent)
   projectSessionSidebarState(sqlite, event.subjectId, event.createdAt)
   linkSessionFiles(sqlite, event.subjectId, event.encoded)
   if (event.kind === "session.output") touchSession(sqlite, event)

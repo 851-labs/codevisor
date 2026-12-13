@@ -166,7 +166,11 @@ describe("plugin setup broker", () => {
       services,
       await run(makeEventFanout),
       undefined,
-      { deliver: async () => undefined, wokenBy: () => new Set(), forgetWake: () => undefined },
+      {
+        deliver: async () => undefined,
+        wokenBy: async () => new Set(),
+        forgetWake: async () => undefined
+      },
       { id: "server-a", name: "Studio" }
     )!
 
