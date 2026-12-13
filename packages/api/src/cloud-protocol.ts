@@ -300,7 +300,20 @@ export const HubMachineReset = Schema.Struct({
   machineId: Schema.String
 })
 
-export const HubToApp = Schema.Union([HubWelcome, HubPresence, HubMachineReset, HubError, HubPong])
+export const HubChatChanged = Schema.Struct({
+  t: Schema.Literal("chat-changed"),
+  chatId: Schema.String,
+  revision: Schema.Number
+})
+
+export const HubToApp = Schema.Union([
+  HubWelcome,
+  HubPresence,
+  HubMachineReset,
+  HubError,
+  HubPong,
+  HubChatChanged
+])
 export type HubToApp = typeof HubToApp.Type
 
 export const MACHINE_PEERS_FEATURE = "machine-peers-v1"
@@ -361,7 +374,7 @@ export const HubPeerGone = Schema.Struct({
 export const HubInboxItem = Schema.Struct({
   t: Schema.Literal("inbox-item"),
   itemId: Schema.String,
-  kind: Schema.Literals(["webhook", "oauth"]),
+  kind: Schema.Literals(["webhook", "oauth", "chat-command"]),
   sender: Schema.String,
   ephemeralKey: Schema.String,
   sealed: Schema.String

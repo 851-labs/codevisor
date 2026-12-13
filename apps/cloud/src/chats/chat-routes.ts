@@ -11,6 +11,7 @@ import { z } from "zod"
 
 import type { AuthenticatedMachine } from "../machine-auth.js"
 import { requireMachine, type MachineEnv } from "../machine-auth.js"
+import { accountRealtime } from "../realtime.js"
 import { chatCipher, ChatKeyRejected } from "./chat-cipher.js"
 import { renderTouchedItems } from "./chat-render.js"
 import { postgresChatRows } from "./postgres-chat-rows.js"
@@ -35,7 +36,7 @@ const BatchBody = z.object({
 })
 
 type BatchResult =
-  | { readonly status: "applied"; readonly outcome: ChatBatchOutcome }
+  | { readonly status: "applied"; readonly outcome: ChatBatchOutcome; readonly revision: number }
   | { readonly status: "notYours" }
 
 const lockedChat = async (tx: CloudQueries, chatId: string, machine: AuthenticatedMachine) => {
@@ -85,12 +86,17 @@ chatRoutes.post(
             renderTouchedItems(tx, cipher, rows)
           )
         )
-        return { status: "applied", outcome }
+        return { status: "applied", outcome, revision: rows.revision() }
       })
       if (result.status === "notYours")
         return c.json({ error: "another machine runs this chat" }, 403)
       if (result.outcome.kind === "resend") {
         return c.json({ resendAfter: result.outcome.after }, 409)
+      }
+      if (result.outcome.itemIds.length > 0 || result.outcome.through > batch.after) {
+        await accountRealtime(c.env, c.var.machine.userId, c.req.raw)
+          .chatChanged(chatId, result.revision)
+          .catch(() => undefined)
       }
       return c.json({ through: result.outcome.through })
     } catch (cause) {

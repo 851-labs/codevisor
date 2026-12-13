@@ -26,6 +26,7 @@ export interface ChatRecord {
 export interface PostgresChatRows extends ChatRows {
   readonly flush: Effect.Effect<void>
   readonly touchedItems: () => ReadonlyArray<string>
+  readonly revision: () => number
 }
 
 const noUsage: ChatUsage = {
@@ -194,6 +195,7 @@ export const postgresChatRows = (
     flush: io(flush),
     ...chatQueries(tx, chatId, { entryFrom, chunkFrom, flushed }),
     touchedItems: () => [...unit.touched].filter((id) => id.length > 0),
+    revision: () => unit.revision,
     chatState: Effect.sync(() => unit.state),
     setChatState: (state) =>
       Effect.sync(() => {

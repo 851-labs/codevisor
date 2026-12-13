@@ -1,4 +1,9 @@
-import { OAUTH_ITEM_TTL_MS } from "@codevisor/cloud-realtime"
+import {
+  CHAT_COMMAND_TTL_MS,
+  OAUTH_ITEM_TTL_MS,
+  type ChatCommand,
+  type ChatCommandOutcome
+} from "@codevisor/cloud-realtime"
 
 import { DeviceQueue, type QueuedItem } from "./device-queue.js"
 import { machineRow } from "./hub-schema.js"
@@ -98,6 +103,20 @@ export class HubInbox {
 
     const result = this.#confirmations.expect(queued.itemId)
     return { delivery: { outcome: "unconfirmed", machineName }, result }
+  }
+
+  queueChatCommand(deviceId: string, command: ChatCommand, now: number): ChatCommandOutcome {
+    const machine = machineRow(this.sql, deviceId)
+    if (machine === undefined) return { outcome: "unknown-device" }
+    const itemId = crypto.randomUUID()
+    const queued: QueuedItem = {
+      deviceId,
+      itemId,
+      inboxId: null,
+      frame: JSON.stringify(sealInboxItem(machine.public_key, itemId, "chat-command", command)),
+      expiresAt: now + CHAT_COMMAND_TTL_MS
+    }
+    return { outcome: this.#queue.enqueue([queued]) ? "queued" : "full" }
   }
 
   async confirmed(queued: QueuedOAuth): Promise<OAuthDelivery> {

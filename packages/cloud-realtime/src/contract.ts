@@ -10,6 +10,21 @@ export const CONNECT_TICKET_PATH = "/api/realtime/tickets"
 
 export const OAUTH_ITEM_TTL_MS = 5 * 60 * 1000
 
+export const CHAT_COMMAND_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+export const ChatChangedBody = z.object({ revision: z.number().int().nonnegative() })
+
+export const ChatCommandBody = z.object({
+  chatId: z.string().min(1).max(200),
+  sealed: z.string().min(1).max(4_000_000)
+})
+export type ChatCommand = z.infer<typeof ChatCommandBody>
+
+export const ChatCommandOutcomeBody = z.object({
+  outcome: z.enum(["queued", "unknown-device", "full"])
+})
+export type ChatCommandOutcome = z.infer<typeof ChatCommandOutcomeBody>
+
 const MACHINE_ICON = /^[a-z0-9]+(?:\.[a-z0-9]+)*$/
 
 export const isMachineIcon = (value: unknown): value is string =>
