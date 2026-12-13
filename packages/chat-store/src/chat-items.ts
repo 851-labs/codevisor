@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto"
-
 import type {
   AgentRef,
   AttachmentRef,
@@ -57,7 +55,7 @@ export const createChatItem = (
 ) =>
   Effect.gen(function* () {
     const state = yield* rows.chatState
-    const id = options.id ?? randomUUID()
+    const id = options.id ?? crypto.randomUUID()
     const position = options.position ?? state.nextPosition
     yield* rows.insertItem(newItemRow(id, position, role, createdAt, options))
     yield* seedChatItemText(rows, id, options)

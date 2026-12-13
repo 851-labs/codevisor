@@ -1,5 +1,7 @@
 import type { EventKind } from "@codevisor/api"
 
+import type { MemoryChat } from "./memory-chat-rows.js"
+
 export interface ScriptedEvent {
   readonly kind: EventKind
   readonly payload: Readonly<Record<string, unknown>>
@@ -113,3 +115,102 @@ export const conformanceScript: ReadonlyArray<ScriptedEvent> = [
   updated({ initiatedBy: "agent", turnId: "turn-3", turnState: "started" }),
   updated({ turnId: "turn-3", stopReason: "cancelled", stopKind: "interrupted", retryable: true })
 ]
+
+const byKey = <A>(rows: ReadonlyArray<A>, key: (row: A) => string) =>
+  rows.toSorted((left, right) => key(left).localeCompare(key(right)))
+
+const splitAddress = (address: string) => address.split("\u0000")
+
+export const normalizedChatDump = (chat: MemoryChat) => {
+  const base = Math.min(...chat.events.map((event) => event.revision)) - 1
+  const items = [...chat.items.values()].toSorted((left, right) => left.position - right.position)
+  const position = new Map(items.map((item) => [item.id, item.position]))
+  const ref = (id: string) => position.get(id) ?? `missing:${id}`
+  const rebase = (key: string) =>
+    key
+      .replace(/^text:(\d+)$/, (_, revision: string) => `text:${Number(revision) - base}`)
+      .replace(/^steered:(.+)$/, (_, id: string) => `steered:${String(ref(id))}`)
+  const relative = (revision: number) => (revision <= 1 ? revision : revision - base)
+  return {
+    state: {
+      nextPosition: chat.state.nextPosition,
+      current: chat.state.currentItemId === null ? null : ref(chat.state.currentItemId)
+    },
+    items: items.map(({ id: _id, createdAt: _created, updatedAt: _updated, ...item }) => ({
+      ...item,
+      startedAt: item.startedAt !== null,
+      completedAt: item.completedAt !== null,
+      planProposedAt: item.planProposedAt !== null,
+      planResumedAt: item.planResumedAt !== null
+    })),
+    parts: byKey(
+      [...chat.parts.entries()].map(([address, part]) => {
+        const [itemId = "", kind = ""] = splitAddress(address)
+        return { item: ref(itemId), kind, ...part }
+      }),
+      (part) => `${String(part.item)}:${part.kind}`
+    ),
+    routes: byKey(
+      [...chat.routes.entries()].map(([key, itemId]) => ({ key: rebase(key), item: ref(itemId) })),
+      (route) => route.key
+    ),
+    entries: byKey(
+      [...chat.entries.values()].map((entry) => ({
+        ...entry,
+        itemId: ref(entry.itemId),
+        key: rebase(entry.key),
+        position: relative(entry.position),
+        revision: relative(entry.revision)
+      })),
+      (entry) => `${String(entry.itemId)}:${entry.key}`
+    ),
+    heads: byKey(
+      [...chat.heads.entries()].map(([address, key]) => {
+        const [itemId = "", parent = ""] = splitAddress(address)
+        return { item: ref(itemId), parent, key: rebase(key) }
+      }),
+      (head) => `${String(head.item)}:${head.parent}`
+    ),
+    texts: byKey(
+      [...chat.chunks.entries()]
+        .filter(([, chunks]) => chunks.length > 0)
+        .map(([address, chunks]) => {
+          const [itemId = "", key = ""] = splitAddress(address)
+          return { item: ref(itemId), key: rebase(key), chunks }
+        }),
+      (text) => `${String(text.item)}:${text.key}`
+    ),
+    bodies: byKey(
+      [...chat.bodies.entries()].map(([address, body]) => {
+        const [itemId = "", key = "", field = ""] = splitAddress(address)
+        return {
+          item: ref(itemId),
+          key,
+          field,
+          revision: relative(body.field.revision),
+          encoding: body.field.encoding,
+          sizeBytes: body.field.sizeBytes,
+          chunks: body.chunks
+        }
+      }),
+      (body) => `${String(body.item)}:${body.key}:${body.field}`
+    ),
+    values: Object.fromEntries(
+      [...chat.values.entries()]
+        .filter(([name]) => name !== "lastEventAt")
+        .toSorted(([left], [right]) => left.localeCompare(right))
+    ),
+    usage: chat.usage,
+    sessionState: Object.fromEntries(
+      [...chat.sessionState.entries()]
+        .map(([key, state]) => [key, { ...state, revision: relative(state.revision) }] as const)
+        .toSorted(([left], [right]) => left.localeCompare(right))
+    ),
+    events: chat.events.map((event) => ({
+      revision: relative(event.revision),
+      kind: event.kind,
+      payload: event.payload,
+      item: event.chat_item_id === null ? null : ref(event.chat_item_id)
+    }))
+  }
+}

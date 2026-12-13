@@ -7,6 +7,23 @@ import { appendTranscriptText } from "./transcript-text.js"
 
 const blockSize = 8192
 
+export const utf8Length = (text: string): number => {
+  let bytes = 0
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4
+        index++
+      } else bytes += 3
+    } else bytes += 3
+  }
+  return bytes
+}
+
 export const mergeTranscriptFields = (
   rows: ChatRows,
   itemId: string,
@@ -21,7 +38,7 @@ export const mergeTranscriptFields = (
     for (const [field, value] of Object.entries(changes)) {
       if (value === undefined) continue
       const encoded = typeof value === "string" ? value : JSON.stringify(value)
-      const bytes = Buffer.byteLength(encoded)
+      const bytes = utf8Length(encoded)
       yield* rows.deleteBodyField(itemId, key, field)
       if (bytes <= 16 * 1024 && (inlineBytes + bytes <= 32 * 1024 || bytes < 512)) {
         payload[field] = value
@@ -95,7 +112,7 @@ const save = (
           !(typeof value === "object" && value !== null && "transcriptBodyField" in value)
       )
     )
-    if (Buffer.byteLength(JSON.stringify(changes)) > 32 * 1024) {
+    if (utf8Length(JSON.stringify(changes)) > 32 * 1024) {
       const compact = yield* mergeTranscriptFields(
         rows,
         itemId,

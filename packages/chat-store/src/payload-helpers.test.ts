@@ -62,3 +62,12 @@ describe("conversation payloads", () => {
     expect(isSessionShellEvent("session.output", {})).toBe(false)
   })
 })
+
+describe("utf-8 length", () => {
+  it("matches the encoded byte length, lone surrogates included", async () => {
+    const { utf8Length } = await import("./transcript-state.js")
+    for (const sample of ["", "ascii", "é", "€", "😀", "a\ud800b", "\udc00", "x\ud83d"]) {
+      expect(utf8Length(sample)).toBe(new TextEncoder().encode(sample).length)
+    }
+  })
+})
