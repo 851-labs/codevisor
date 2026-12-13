@@ -6,6 +6,12 @@ import {
   type ChatBatchOutcome
 } from "@codevisor/chat-core"
 import { fromBase64Url } from "@codevisor/cloud-crypto"
+import {
+  chatAddress,
+  chatCipher,
+  ChatKeyRejected,
+  type ChatCipher
+} from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
@@ -18,8 +24,6 @@ import type { CloudEnv } from "../env.js"
 import type { AuthenticatedMachine } from "../machine-auth.js"
 import { requireMachine, type MachineEnv } from "../machine-auth.js"
 import { accountRealtime } from "../realtime.js"
-import { chatCipher, ChatKeyRejected, type ChatCipher } from "./chat-cipher.js"
-import { chatAddress } from "./chat-flush.js"
 import { dispatchNextPrompt, type PromptCommand, type TurnState } from "./chat-prompts.js"
 import { renderTouchedItems } from "./chat-render.js"
 import { cloudChatStore } from "./cloud-chat-store.js"

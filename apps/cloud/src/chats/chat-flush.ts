@@ -1,13 +1,10 @@
+import { chatAddress, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { and, eq, sql } from "drizzle-orm"
 
 import { encodeAttention } from "./chat-attention.js"
-import type { ChatCipher } from "./chat-cipher.js"
 import { splitKey, type ChatUnit } from "./chat-unit.js"
-
-export const chatAddress = (chatId: string, ...parts: ReadonlyArray<string | number>): string =>
-  [chatId, ...parts].join("/")
 
 const excluded = (column: string) => sql.raw(`excluded."${column}"`)
 

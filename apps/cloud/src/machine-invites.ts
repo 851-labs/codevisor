@@ -20,7 +20,7 @@ const inviterStillTrusted = (env: CloudEnv, userId: string, inviter: string): Pr
     ? Promise.resolve(true)
     : deviceHasCredential(env, userId, inviter)
 
-const deviceHasCredential = async (
+export const deviceHasCredential = async (
   env: CloudEnv,
   userId: string,
   deviceId: string

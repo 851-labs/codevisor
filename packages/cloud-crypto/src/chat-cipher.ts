@@ -1,6 +1,11 @@
-import { fromBase64Url, toBase64Url } from "@codevisor/cloud-crypto"
+import { fromBase64Url, toBase64Url } from "./index.js"
+
+export { fromBase64Url, toBase64Url } from "./index.js"
 
 const NONCE_BYTES = 12
+
+export const chatAddress = (chatId: string, ...parts: ReadonlyArray<string | number>): string =>
+  [chatId, ...parts].join("/")
 
 export interface ChatCipher {
   readonly seal: (address: string, plaintext: string) => Promise<string>
@@ -20,7 +25,10 @@ const decoder = new TextDecoder()
 
 export const chatCipher = async (rawKey: Uint8Array): Promise<ChatCipher> => {
   if (rawKey.length !== 32) throw new ChatKeyRejected()
-  const key = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["encrypt", "decrypt"])
+  const key = await crypto.subtle.importKey("raw", Uint8Array.from(rawKey), "AES-GCM", false, [
+    "encrypt",
+    "decrypt"
+  ])
   return {
     seal: async (address, plaintext) => {
       const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES))
@@ -37,7 +45,7 @@ export const chatCipher = async (rawKey: Uint8Array): Promise<ChatCipher> => {
       return toBase64Url(combined)
     },
     open: async (address, sealed) => {
-      const combined = fromBase64Url(sealed)
+      const combined = Uint8Array.from(fromBase64Url(sealed))
       try {
         const plaintext = await crypto.subtle.decrypt(
           {

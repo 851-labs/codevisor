@@ -1,4 +1,5 @@
 import { AttachmentRef, CHAT_KEY_HEADER } from "@codevisor/api"
+import { chatCipher, ChatKeyRejected, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
@@ -10,7 +11,6 @@ import { z } from "zod"
 import type { CloudEnv } from "../env.js"
 import { callerOf } from "../sandboxes/caller.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
-import { chatCipher, ChatKeyRejected, type ChatCipher } from "./chat-cipher.js"
 import {
   dispatchNextPrompt,
   enqueuePrompt,
