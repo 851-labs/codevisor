@@ -14,6 +14,9 @@
       "path": "../chat-store"
     },
     {
+      "path": "../navigation-store"
+    },
+    {
       "path": "../sync"
     }
   ]

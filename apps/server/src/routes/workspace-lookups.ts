@@ -3,10 +3,6 @@ import type { Workspace } from "@codevisor/api"
 import { HttpFailure, run } from "../server-context.js"
 import type { CodevisorServerServices } from "../server-context.js"
 
-interface IdentifiedBody {
-  readonly id?: string | undefined
-}
-
 export const findWorkspace = async (
   services: CodevisorServerServices,
   workspaceId: string
@@ -26,21 +22,5 @@ export const requireWorkspace = (
   return workspace
 }
 
-export const refuseMismatchedBodyId = (
-  resource: string,
-  body: IdentifiedBody,
-  pathId: string
-): void => {
-  if (bodyIdDiffers(body, pathId)) {
-    throw new HttpFailure(
-      400,
-      `${resource} id in the body (${body.id}) does not match the path (${pathId})`
-    )
-  }
-}
-
 export const sameId = (left: string, right: string): boolean =>
   left.toLowerCase() === right.toLowerCase()
-
-const bodyIdDiffers = (body: IdentifiedBody, pathId: string): boolean =>
-  body.id !== undefined && !sameId(body.id, pathId)

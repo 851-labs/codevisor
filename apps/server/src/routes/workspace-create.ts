@@ -5,11 +5,11 @@ import {
   CreateWorkspaceRequest as CreateWorkspaceRequestSchema,
   type CreateSessionRequest
 } from "@codevisor/api"
+import { checkSameProject, requireWorkspaceId } from "@codevisor/navigation-store"
 
 import {
   appendAndPublish,
   getProjectOrFail,
-  HttpFailure,
   readSchema,
   run,
   writeJson,
@@ -31,14 +31,9 @@ export const routeWorkspaceCreate = async (
 ): Promise<boolean> => {
   if (request.method !== "POST" || url.pathname !== "/v1/workspaces") return false
   const payload = await readSchema(request, CreateWorkspaceRequestSchema)
-  if (payload.workspace.id === undefined) {
-    throw new HttpFailure(400, "Workspace id is required")
-  }
+  const workspaceId = requireWorkspaceId(payload.workspace)
   const project = await getProjectOrFail(services.db, payload.session.projectId)
-  if (payload.workspace.projectId.toLowerCase() !== project.id.toLowerCase()) {
-    throw new HttpFailure(409, "Chat and workspace must belong to the same project")
-  }
-  const workspaceId = payload.workspace.id.toLowerCase()
+  checkSameProject(payload.workspace.projectId, project.id)
   assertAgentVerified(config.id, creatorOf(payload.session), undefined)
   const sessionId = (payload.session.id ?? randomUUID()).toLowerCase()
   const existing = await findSession(services.db, sessionId)

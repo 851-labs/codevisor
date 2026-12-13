@@ -14,6 +14,11 @@ import {
   type SessionSummary
 } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
+import {
+  checkWorkspaceProject,
+  ensureWorkspace,
+  type WorkspaceDefaults
+} from "@codevisor/navigation-store"
 
 import {
   appendAndPublish,
@@ -34,6 +39,7 @@ import { withBotSessionOption } from "./bot-session-modes.js"
 import { isConversationMissing, rememberConversationRecap } from "./conversation-recap.js"
 import { captureSubAgentCreated } from "./feature-analytics.js"
 import { assertAgentVerified } from "./fleet-calls.js"
+import { applyNavigation } from "./navigation-changes.js"
 import { restoreSessionConfigSelections } from "./session-config-restore.js"
 import {
   forChat,
@@ -169,15 +175,11 @@ export const applySessionUpdate = async (
   const before = await findSession(services.db, sessionId)
   if (payload.workspaceId !== undefined && before !== undefined) {
     const project = await getProjectOrFail(services.db, payload.projectId ?? before.projectId)
-    await ensureSessionWorkspace(
-      services,
-      fanout,
-      payload.workspaceId,
-      project,
-      payload.worktreeName ?? before.worktreeName ?? project.name,
-      before.cwd,
-      workspaceOrder(payload)
-    )
+    await ensureSessionWorkspace(services, fanout, payload.workspaceId, project, {
+      ...workspaceOrder(payload),
+      name: payload.worktreeName ?? before.worktreeName ?? project.name,
+      rootDirectory: before.cwd
+    })
   }
   let session = await run(services.db.updateSession(sessionId, payload))
   if (payload.workspaceId !== undefined) {
@@ -202,44 +204,21 @@ const assertWorkspaceProject = async (
   project: Project
 ): Promise<boolean> => {
   if (workspaceId === undefined) return false
-  const canonical = workspaceId.toLowerCase()
-  const existing = (await run(services.db.listWorkspaces)).find(
-    (workspace) => workspace.id.toLowerCase() === canonical
+  return run(
+    services.db.navigate((navigation) => checkWorkspaceProject(navigation, workspaceId, project.id))
   )
-  if (existing === undefined) return false
-  if (existing.projectId.toLowerCase() !== project.id.toLowerCase()) {
-    throw new HttpFailure(
-      409,
-      `Workspace ${workspaceId} belongs to project ${existing.projectId}, not ${project.id}`
-    )
-  }
-  return true
 }
 
-const ensureSessionWorkspace = async (
+const ensureSessionWorkspace = (
   services: CodevisorServerServices,
   fanout: EventFanout,
   workspaceId: string,
   project: Project,
-  workspaceName: string,
-  rootDirectory: string | undefined,
-  order: WorkspaceOrder
-): Promise<void> => {
-  if (await assertWorkspaceProject(services, workspaceId, project)) return
-  const canonical = workspaceId.toLowerCase()
-  const workspace = await run(
-    services.db.upsertWorkspace({
-      ...order,
-      id: canonical,
-      projectId: project.id,
-      name: workspaceName,
-      hasCustomName: false,
-      /* v8 ignore next */
-      ...(rootDirectory === undefined ? {} : { rootDirectory })
-    })
+  defaults: WorkspaceDefaults
+): Promise<unknown> =>
+  applyNavigation(services, fanout, (navigation) =>
+    ensureWorkspace(navigation, workspaceId, project.id, defaults)
   )
-  await appendAndPublish(services.db, fanout, "workspace.updated", workspace.id, workspace)
-}
 
 export const resolveSessionCwdOrFail = async (
   services: CodevisorServerServices,

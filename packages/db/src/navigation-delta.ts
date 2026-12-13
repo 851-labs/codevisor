@@ -13,8 +13,7 @@ import { rowReader, text } from "./row-reader.js"
 import { projectRows, sessionRows } from "./rows.js"
 import { sessionByIdSql, type ServiceContext } from "./service-context.js"
 import type { SyncBatch } from "./sync-journal.js"
-import { paneRow } from "./workspace-pane-operations.js"
-import { readWorkspaceRow } from "./workspaces-service.js"
+import { paneRow, readWorkspaceRow } from "./workspaces-service.js"
 
 export const materializeNavigationDelta = (
   context: ServiceContext,

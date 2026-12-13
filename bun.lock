@@ -133,6 +133,7 @@
         "@codevisor/harness-manager": "workspace:*",
         "@codevisor/machine-routes": "workspace:*",
         "@codevisor/mcp": "workspace:*",
+        "@codevisor/navigation-store": "workspace:*",
         "@codevisor/net": "workspace:*",
         "@codevisor/plugins": "workspace:*",
         "@codevisor/processes": "workspace:*",
@@ -466,6 +467,7 @@
       "dependencies": {
         "@codevisor/api": "workspace:*",
         "@codevisor/chat-store": "workspace:*",
+        "@codevisor/navigation-store": "workspace:*",
         "@codevisor/sync": "workspace:*",
         "better-sqlite3": "12.9.0",
         "effect": "4.0.0-beta.92",
@@ -572,6 +574,17 @@
       "devDependencies": {
         "@codevisor/vitest-config": "workspace:*",
         "@types/ws": "8.18.1",
+        "vitest": "4.1.6",
+      },
+    },
+    "packages/navigation-store": {
+      "name": "@codevisor/navigation-store",
+      "dependencies": {
+        "@codevisor/api": "workspace:*",
+        "effect": "4.0.0-beta.92",
+      },
+      "devDependencies": {
+        "@codevisor/vitest-config": "workspace:*",
         "vitest": "4.1.6",
       },
     },
@@ -1050,6 +1063,8 @@
     "@codevisor/mascot-playground": ["@codevisor/mascot-playground@workspace:apps/mascot-playground"],
 
     "@codevisor/mcp": ["@codevisor/mcp@workspace:packages/mcp"],
+
+    "@codevisor/navigation-store": ["@codevisor/navigation-store@workspace:packages/navigation-store"],
 
     "@codevisor/net": ["@codevisor/net@workspace:packages/net"],
 

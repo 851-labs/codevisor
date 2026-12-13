@@ -11,8 +11,7 @@ import { projectLocationRows, projectRows, sessionRows, type ProjectLocationRow 
 import type { ServiceContext } from "./service-context.js"
 import { readSessionSkills } from "./session-skills.js"
 import { sessionListSql } from "./sessions-service.js"
-import { listWorkspacePanes } from "./workspace-pane-operations.js"
-import { listWorkspaceRows } from "./workspaces-service.js"
+import { listWorkspacePanes, listWorkspaceRows } from "./workspaces-service.js"
 
 const sessionStateRows = rowReader({ state_key: text, payload: text })
 

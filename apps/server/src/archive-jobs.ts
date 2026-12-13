@@ -201,6 +201,7 @@ const archiveChild = (context: ArchiveContext): ArchiveOwned => ({
   workspace: async (child) => {
     const { services, fanout, config, turns } = context
     const archived = await run(services.db.updateWorkspace(child.id, { isArchived: true }))
+    await appendAndPublish(services.db, fanout, "workspace.updated", archived.id, archived)
     await applyWorkspaceArchiveEffects(services, fanout, config, turns, archived, false)
   },
   chat: (chat) => archiveChatAndOwned(context, chat)
@@ -275,7 +276,6 @@ export const applyWorkspaceArchiveEffects = async (
   wasArchived: boolean
 ): Promise<Workspace> => {
   const context = { services, fanout, config, turns }
-  await appendAndPublish(services.db, fanout, "workspace.updated", workspace.id, workspace)
   if (workspace.isArchived === wasArchived) return workspace
 
   if (workspace.isArchived) {

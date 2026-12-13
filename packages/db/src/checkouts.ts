@@ -1,12 +1,11 @@
-import { randomUUID } from "node:crypto"
-
 import { isoTimestamp } from "@codevisor/api"
+import { ensureCheckout as ensureNavigationCheckout } from "@codevisor/navigation-store"
 import type Database from "better-sqlite3"
 
 import { checkoutRows, type CheckoutRow } from "./checkout-rows.js"
-import { canonicalUuid } from "./ids.js"
-import { resolveSessionCwd, worktreeNameAt } from "./paths.js"
+import { resolveSessionCwd } from "./paths.js"
 import { integer, rowReader, text } from "./row-reader.js"
+import { checkoutNaming, runNavigation, sqliteNavigationRows } from "./sqlite-navigation-rows.js"
 
 export interface CheckoutPlace {
   readonly serverId: string
@@ -15,25 +14,8 @@ export interface CheckoutPlace {
   readonly worktreeName?: string | undefined
 }
 
-export const ensureCheckout = (sqlite: Database.Database, place: CheckoutPlace): string => {
-  const existing = checkoutAt(sqlite, place.serverId, place.path)
-  if (existing !== undefined) return existing.id
-
-  const id = randomUUID()
-  const worktreeName = place.worktreeName ?? worktreeNameAt(place.projectId, place.path)
-  sqlite
-    .prepare(checkoutSql.insert)
-    .run(
-      id,
-      place.serverId,
-      canonicalUuid(place.projectId),
-      worktreeId(sqlite, place, worktreeName),
-      worktreeName ?? null,
-      place.path,
-      isoTimestamp()
-    )
-  return id
-}
+export const ensureCheckout = (sqlite: Database.Database, place: CheckoutPlace): string =>
+  runNavigation(ensureNavigationCheckout(sqliteNavigationRows(sqlite), checkoutNaming, place))
 
 export const sessionCheckoutPlace = (
   serverId: string,
@@ -59,52 +41,12 @@ export const checkoutRow = (sqlite: Database.Database, id: string): CheckoutRow 
 export const listCheckoutRows = (sqlite: Database.Database): ReadonlyArray<CheckoutRow> =>
   checkoutRows.all(sqlite.prepare(checkoutSql.list).all())
 
-export const sessionCheckoutId = (sqlite: Database.Database, sessionId: string): string | null =>
-  checkoutIdRows.maybe(sqlite.prepare(checkoutSql.sessionCheckout).get(sessionId))?.checkout_id ??
-  null
-
 export const workspaceDefaultCheckoutId = (
   sqlite: Database.Database,
   workspaceId: string
 ): string | null =>
   checkoutIdRows.maybe(sqlite.prepare(checkoutSql.workspaceDefault).get(workspaceId))
     ?.checkout_id ?? null
-
-export const paneCheckoutId = (
-  sqlite: Database.Database,
-  workspaceId: string,
-  resourceKind: string | null | undefined,
-  resourceId: string | null,
-  requested: string | null | undefined
-): string | null => {
-  if (resourceKind === "session" && resourceId !== null)
-    return sessionCheckoutId(sqlite, resourceId)
-  if (requested != null) return canonicalUuid(requested)
-  return workspaceDefaultCheckoutId(sqlite, workspaceId)
-}
-
-export const adoptDefaultCheckout = (
-  sqlite: Database.Database,
-  workspaceId: string,
-  sessionId: string
-): void => {
-  sqlite.prepare(checkoutSql.adoptDefault).run(sessionId, workspaceId)
-}
-
-const worktreeId = (
-  sqlite: Database.Database,
-  place: CheckoutPlace,
-  worktreeName: string | undefined
-): string | null => {
-  if (worktreeName === undefined) return null
-  return (
-    idRows.maybe(
-      sqlite
-        .prepare(checkoutSql.worktreeId)
-        .get(canonicalUuid(place.projectId), place.serverId, worktreeName)
-    )?.id ?? null
-  )
-}
 
 export interface WorktreePlace {
   readonly id: string
@@ -136,8 +78,6 @@ export const checkoutInUse = (sqlite: Database.Database, checkoutId: string): bo
   inUseRows.one(sqlite.prepare(checkoutSql.inUse).get({ id: checkoutId })).in_use === 1
 
 const inUseRows = rowReader({ in_use: integer })
-
-const idRows = rowReader({ id: text })
 
 const checkoutIdRows = rowReader({ checkout_id: text })
 
@@ -174,13 +114,6 @@ const checkoutSql = {
              id, server_id, project_id, worktree_id, worktree_name, path, created_at
            ) values (?, ?, ?, ?, ?, ?, ?)`,
   worktreeId: "select id from worktrees where project_id = ? and server_id = ? and name = ?",
-  sessionCheckout: "select checkout_id from sessions where id = ? and checkout_id is not null",
   workspaceDefault:
-    "select default_checkout_id as checkout_id from workspaces where id = ? and default_checkout_id is not null",
-  adoptDefault: `update workspaces
-      set default_checkout_id = coalesce(
-        (select checkout_id from sessions where sessions.id = workspaces.main_session_id),
-        (select checkout_id from sessions where sessions.id = ?)
-      )
-      where id = ? and default_checkout_id is null`
+    "select default_checkout_id as checkout_id from workspaces where id = ? and default_checkout_id is not null"
 }

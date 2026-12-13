@@ -1,21 +1,21 @@
 import type { ServerResponse } from "node:http"
 
-import type {
-  EventEnvelope,
-  GitHead,
-  SessionSummary,
-  Workspace,
-  WorkspaceGit
-} from "@codevisor/api"
+import type { GitHead, Workspace, WorkspaceGit } from "@codevisor/api"
 import {
   UpdateWorkspaceRequest as UpdateWorkspaceRequestSchema,
   UpsertWorkspaceRequest as UpsertWorkspaceRequestSchema
 } from "@codevisor/api"
 import { cachedPullRequest } from "@codevisor/machine-routes"
+import {
+  archiveForRemoval,
+  checkBodyId,
+  patchWorkspace,
+  putWorkspace,
+  removeArchivedWorkspace
+} from "@codevisor/navigation-store"
 import type { CheckoutService } from "@codevisor/worktrees"
 
 import {
-  appendAndPublish,
   applyWorkspaceArchiveEffects,
   captureWorkspaceRuntime,
   enqueueWorkspaceArchive,
@@ -29,6 +29,7 @@ import {
 import type { CodevisorServerServices, WorkspaceGitCheckout } from "../server-context.js"
 import { assertNotOwnedByBot } from "./bot-guards.js"
 import { matchesLabelFilters } from "./label-filters.js"
+import { applyNavigation } from "./navigation-changes.js"
 import { rejectSyncThrows } from "./route-context.js"
 import type { RouteContext } from "./route-context.js"
 import { routeParam } from "./route-params.js"
@@ -36,12 +37,7 @@ import { restoreSandboxWhenUnarchived } from "./sandbox-restore.js"
 import { routeWorkspaceArchive } from "./workspace-archive.js"
 import { routeWorkspaceCreate } from "./workspace-create.js"
 import { routeWorkspaceFiles } from "./workspace-files.js"
-import {
-  findWorkspace,
-  refuseMismatchedBodyId,
-  requireWorkspace,
-  sameId
-} from "./workspace-lookups.js"
+import { findWorkspace, requireWorkspace } from "./workspace-lookups.js"
 import { routeWorkspaceMedia } from "./workspace-media.js"
 import { routeWorkspacePanes } from "./workspace-panes.js"
 import { routeWorkspaceSize } from "./workspace-size.js"
@@ -145,13 +141,14 @@ const readWorkspaceSnapshot = async ({ services, response }: RouteContext): Prom
 }
 
 const upsertWorkspace = async (route: RouteContext, workspaceId: string): Promise<boolean> => {
-  const { services, request, response } = route
+  const { services, fanout, request, response } = route
   const payload = await readSchema(request, UpsertWorkspaceRequestSchema)
-  refuseMismatchedBodyId("Workspace", payload, workspaceId)
+  checkBodyId("Workspace", payload, workspaceId)
   if (payload.isArchived === true) await refuseBotArchive(services, workspaceId)
 
-  const wasArchived = isArchivedIn(await run(services.db.listWorkspaces), workspaceId)
-  const workspace = await run(services.db.upsertWorkspace({ ...payload, id: workspaceId }))
+  const { workspace, wasArchived } = await applyNavigation(services, fanout, (navigation) =>
+    putWorkspace(navigation, workspaceId, payload)
+  )
   const settled = await applyArchiveEffects(route, workspace, wasArchived)
   restoreSandboxWhenUnarchived(route, settled, wasArchived)
   writeJson(response, 200, settled)
@@ -159,13 +156,14 @@ const upsertWorkspace = async (route: RouteContext, workspaceId: string): Promis
 }
 
 const updateWorkspace = async (route: RouteContext, workspaceId: string): Promise<boolean> => {
-  const { services, request, response } = route
+  const { services, fanout, request, response } = route
   const payload = await readSchema(request, UpdateWorkspaceRequestSchema)
-  const existing = requireWorkspace(await findWorkspace(services, workspaceId), workspaceId)
+  requireWorkspace(await findWorkspace(services, workspaceId), workspaceId)
   if (payload.isArchived === true) await refuseBotArchive(services, workspaceId)
 
-  const wasArchived = existing.isArchived
-  const workspace = await run(services.db.updateWorkspace(workspaceId, payload))
+  const { workspace, wasArchived } = await applyNavigation(services, fanout, (navigation) =>
+    patchWorkspace(navigation, workspaceId, payload)
+  )
   const settled = await applyArchiveEffects(route, workspace, wasArchived)
   restoreSandboxWhenUnarchived(route, settled, wasArchived)
   writeJson(response, 200, settled)
@@ -175,16 +173,15 @@ const updateWorkspace = async (route: RouteContext, workspaceId: string): Promis
 const deleteWorkspace = async (route: RouteContext, workspaceId: string): Promise<boolean> => {
   const { services, fanout, routeState, response, config } = route
   await refuseBotDelete(services, workspaceId)
-  if ((await findWorkspace(services, workspaceId)) === undefined) return noContent(response)
+  const workspace = await applyNavigation(services, fanout, (navigation) =>
+    archiveForRemoval(navigation, workspaceId)
+  )
+  if (workspace === undefined) return noContent(response)
 
-  const workspace = await archiveWorkspace(services, workspaceId)
-  await publishWorkspaceUpdated(route, workspace)
   const runtime = await captureWorkspaceRuntime(services, routeState, workspace)
-  for (const session of await allSessions(services)) {
-    if (isInWorkspace(session, workspaceId)) await detachSession(services, session)
-  }
-  await run(services.db.deleteWorkspace(workspaceId))
-  await publishWorkspaceDeleted(route, workspaceId)
+  await applyNavigation(services, fanout, (navigation) =>
+    removeArchivedWorkspace(navigation, workspaceId)
+  )
   void enqueueWorkspaceArchive(services, fanout, config, workspace, runtime)
   return noContent(response)
 }
@@ -230,31 +227,11 @@ const checkoutHead = (
   return Promise.resolve({ branch: checkout.branch })
 }
 
-const isArchivedIn = (workspaces: ReadonlyArray<Workspace>, workspaceId: string): boolean =>
-  workspaces.some((candidate) => isArchivedWorkspace(candidate, workspaceId))
-
-const isArchivedWorkspace = (candidate: Workspace, workspaceId: string): boolean =>
-  sameId(candidate.id, workspaceId) && candidate.isArchived
-
-const isInWorkspace = (session: SessionSummary, workspaceId: string): boolean =>
-  session.workspaceId?.toLowerCase() === workspaceId.toLowerCase()
-
 const refuseBotDelete = (services: CodevisorServerServices, workspaceId: string): Promise<void> =>
   assertNotOwnedByBot(services, { workspaceId }, "delete this workspace")
 
 const refuseBotArchive = (services: CodevisorServerServices, workspaceId: string): Promise<void> =>
   assertNotOwnedByBot(services, { workspaceId }, "archive this workspace")
-
-const archiveWorkspace = (
-  services: CodevisorServerServices,
-  workspaceId: string
-): Promise<Workspace> => run(services.db.updateWorkspace(workspaceId, { isArchived: true }))
-
-const allSessions = (services: CodevisorServerServices): Promise<ReadonlyArray<SessionSummary>> =>
-  run(services.db.listSessions)
-
-const detachSession = (services: CodevisorServerServices, session: SessionSummary): Promise<void> =>
-  run(services.db.setSessionWorkspace(session.id, null))
 
 const applyArchiveEffects = (
   { services, fanout, config, routeState }: RouteContext,
@@ -262,18 +239,6 @@ const applyArchiveEffects = (
   wasArchived: boolean
 ): Promise<Workspace> =>
   applyWorkspaceArchiveEffects(services, fanout, config, routeState, workspace, wasArchived)
-
-const publishWorkspaceUpdated = (
-  { services, fanout }: RouteContext,
-  workspace: Workspace
-): Promise<EventEnvelope> =>
-  appendAndPublish(services.db, fanout, "workspace.updated", workspace.id, workspace)
-
-const publishWorkspaceDeleted = (
-  { services, fanout }: RouteContext,
-  workspaceId: string
-): Promise<EventEnvelope> =>
-  appendAndPublish(services.db, fanout, "workspace.deleted", workspaceId, { id: workspaceId })
 
 const noContent = (response: ServerResponse): boolean => {
   writeJson(response, 204, undefined)

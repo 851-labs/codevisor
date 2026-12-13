@@ -15,6 +15,7 @@ import { sessionRows } from "./rows.js"
 import type { ServiceContext } from "./service-context.js"
 import type { CodevisorDatabaseService } from "./service.js"
 import { makeSessionAttentionService } from "./session-attention-service.js"
+import { navigationFor, runNavigation } from "./workspaces-service.js"
 
 export const insertSessionRow = (
   context: ServiceContext,
@@ -46,6 +47,9 @@ export const insertSessionRow = (
       serializeLabels(request.labels),
       JSON.stringify(request.configSelections ?? {})
     )
+  const nav = navigationFor(context)
+  const place = runNavigation(nav.rows.session(id))
+  if (place !== undefined) runNavigation(nav.sessionAdded(place))
   return getSession(id)
 }
 
@@ -95,7 +99,20 @@ export const makeSessionsService = (
       attempt("updateSession", () => {
         const id = canonicalUuid(rawId)
         const current = getSession(id)
-        sqlite.prepare(sessionSql.update).run(...sessionUpdateParams(context, id, request, current))
+        const nav = navigationFor(context)
+        sqlite.transaction(() => {
+          const before = runNavigation(nav.rows.session(id))
+          sqlite
+            .prepare(sessionSql.update)
+            .run(...sessionUpdateParams(context, id, request, current))
+          const after = runNavigation(nav.rows.session(id))
+          if (
+            before?.title !== after?.title ||
+            before?.title_is_user_set !== after?.title_is_user_set
+          ) {
+            runNavigation(nav.mainChat.sessionRetitled(id))
+          }
+        })()
         return getSession(id)
       }),
     replaceSessionConfigSelections: (rawId, selections, unavailable) =>
@@ -113,8 +130,9 @@ export const makeSessionsService = (
     updateSessionTitleFromHarness: (rawId, title) =>
       attempt("updateSessionTitleFromHarness", () => {
         const id = canonicalUuid(rawId)
-        const result = sqlite.prepare(sessionSql.setHarnessTitle).run(title, id, title)
-        if (result.changes === 0) {
+        const nav = navigationFor(context)
+        const changed = sqlite.transaction(() => runNavigation(nav.harnessTitle(id, title)))()
+        if (!changed) {
           getSession(id)
           return undefined
         }
@@ -123,9 +141,12 @@ export const makeSessionsService = (
     deleteSession: (rawId) =>
       attempt("deleteSession", () => {
         const id = canonicalUuid(rawId)
+        const nav = navigationFor(context)
         sqlite.transaction(() => {
-          sqlite.prepare(sessionSql.deletePanes).run(id)
+          const place = runNavigation(nav.rows.session(id))
+          runNavigation(nav.deleteSessionPanes(id))
           sqlite.prepare(sessionSql.delete).run(id)
+          runNavigation(nav.sessionDeleted(id, place?.workspace_id ?? null))
         })()
       })
   }
@@ -254,9 +275,6 @@ const sessionSql = {
               harness_id = ?, harness_account_id = ?, updated_at = ?,
               labels = case when ? then ? else labels end
              where id = ?`,
-  setHarnessTitle: `update sessions set title = ?
-             where id = ? and title_is_user_set = 0 and title <> ?`,
-  deletePanes: "delete from workspace_panes where resource_kind = 'session' and resource_id = ?",
   delete: "delete from sessions where id = ?"
 }
 

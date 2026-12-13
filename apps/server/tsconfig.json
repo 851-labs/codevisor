@@ -50,6 +50,9 @@
       "path": "../../packages/mcp"
     },
     {
+      "path": "../../packages/navigation-store"
+    },
+    {
       "path": "../../packages/plugins"
     },
     {

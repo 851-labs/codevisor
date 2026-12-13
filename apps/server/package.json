@@ -30,6 +30,7 @@
     "@codevisor/harness-manager": "workspace:*",
     "@codevisor/machine-routes": "workspace:*",
     "@codevisor/mcp": "workspace:*",
+    "@codevisor/navigation-store": "workspace:*",
     "@codevisor/net": "workspace:*",
     "@codevisor/plugins": "workspace:*",
     "@codevisor/processes": "workspace:*",

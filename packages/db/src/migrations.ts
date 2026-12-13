@@ -79,6 +79,7 @@ import { migrations118 } from "./migrations-118.js"
 import { migrations119 } from "./migrations-119.js"
 import { migrations120 } from "./migrations-120.js"
 import { migrations121 } from "./migrations-121.js"
+import { migrations122 } from "./migrations-122.js"
 
 export type { Migration } from "./migration-types.js"
 
@@ -162,5 +163,6 @@ export const migrations: ReadonlyArray<Migration> = [
   ...migrations118,
   ...migrations119,
   ...migrations120,
-  ...migrations121
+  ...migrations121,
+  ...migrations122
 ]

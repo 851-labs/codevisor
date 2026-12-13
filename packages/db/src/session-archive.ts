@@ -15,19 +15,11 @@ export interface SessionStandingService extends DeferredArchivesService {
   readonly detachSession: (id: string) => Effect.Effect<void, DatabaseError>
 }
 
-export interface ArchiveChange {
-  readonly from: string | null
-  readonly to: string | null
-}
-
-export const followWorkspaceArchive = (
+export const afterWorkspaceArchive = (
   sqlite: Database.Database,
   workspaceId: string,
-  change: ArchiveChange,
   changedAt: string
 ): void => {
-  if (change.to === null) sqlite.prepare(archiveSql.restoreWith).run(workspaceId, change.from)
-  else sqlite.prepare(archiveSql.archiveWith).run(change.to, workspaceId)
   forgetDeferredArchivesIn(sqlite, workspaceId)
   retireWorkspaceTurns(sqlite, workspaceId, changedAt)
 }
@@ -48,9 +40,5 @@ export const detachSession = (sqlite: Database.Database, sessionId: string): voi
 
 const archiveSql = {
   detach: "update sessions set is_detached = 1 where id = ? and is_detached = 0",
-  archive: "update sessions set is_archived = 1, archived_at = ? where id = ? and is_archived = 0",
-  archiveWith: `update sessions set is_archived = 1, archived_at = ?
-      where workspace_id = ? and is_archived = 0`,
-  restoreWith: `update sessions set is_archived = 0, archived_at = null
-      where workspace_id = ? and is_archived = 1 and archived_at is ?`
+  archive: "update sessions set is_archived = 1, archived_at = ? where id = ? and is_archived = 0"
 }

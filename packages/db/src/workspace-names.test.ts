@@ -136,6 +136,9 @@ describe("workspace names", () => {
           "insert into sessions (id, project_id, server_id, harness_id, title, origin, workspace_id, created_at, sidebar_state, sidebar_state_changed_at) select 'titled-chat', project_id, server_id, 'codex', 'Fix the login bug', 'codevisor', id, created_at, 'idle', created_at from workspaces where id = ?"
         )
         .run(titled.id)
+      sqlite
+        .prepare("update workspaces set main_session_id = 'titled-chat' where id = ?")
+        .run(titled.id)
     })
 
     expect(await nameOf(db, titled.id)).toBe("Fix the login bug")

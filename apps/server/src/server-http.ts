@@ -5,6 +5,7 @@ import { AttachmentStoreError } from "@codevisor/db"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { failureMessage, HttpFailure, run, writeJson } from "@codevisor/machine-routes"
 import { NativeMcpError } from "@codevisor/mcp"
+import { NavigationRefusal } from "@codevisor/navigation-store"
 import { SkillsError } from "@codevisor/skills"
 import { CloneError, GitError, type CheckoutService } from "@codevisor/worktrees"
 
@@ -110,6 +111,10 @@ export const writeFailure = (response: ServerResponse, cause: unknown): void => 
       ...(cause.code === undefined ? {} : { code: cause.code }),
       ...(cause.details === undefined ? {} : { details: cause.details })
     })
+    return
+  }
+  if (cause instanceof NavigationRefusal) {
+    writeJson(response, cause.status, { error: cause.message })
     return
   }
   if (cause instanceof AttachmentStoreError) {
