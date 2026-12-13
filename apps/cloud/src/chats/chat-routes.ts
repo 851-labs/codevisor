@@ -1,4 +1,4 @@
-import { EventKind } from "@codevisor/api"
+import { CHAT_KEY_HEADER, EventKind } from "@codevisor/api"
 import {
   applyChatBatch,
   isOrderedBatch,
@@ -24,8 +24,6 @@ import { dispatchNextPrompt, type PromptCommand, type TurnState } from "./chat-p
 import { renderTouchedItems } from "./chat-render.js"
 import { cloudChatStore } from "./cloud-chat-store.js"
 import { postgresChatRows, type PostgresChatRows } from "./postgres-chat-rows.js"
-
-export const CHAT_KEY_HEADER = "x-codevisor-chat-key"
 
 const isEventKind = Schema.is(EventKind)
 

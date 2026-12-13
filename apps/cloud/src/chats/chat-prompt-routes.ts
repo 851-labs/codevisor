@@ -1,4 +1,4 @@
-import { AttachmentRef } from "@codevisor/api"
+import { AttachmentRef, CHAT_KEY_HEADER } from "@codevisor/api"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
@@ -18,7 +18,7 @@ import {
   type PromptCommand
 } from "./chat-prompts.js"
 import { renderTouchedItems } from "./chat-render.js"
-import { afterCommit, CHAT_KEY_HEADER, decodedKey, saveTurnState } from "./chat-routes.js"
+import { afterCommit, decodedKey, saveTurnState } from "./chat-routes.js"
 import { postgresChatRows } from "./postgres-chat-rows.js"
 
 const isAttachmentRefs = Schema.is(Schema.Array(AttachmentRef))

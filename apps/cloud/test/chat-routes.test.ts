@@ -1,3 +1,4 @@
+import { CHAT_KEY_HEADER } from "@codevisor/api"
 import { applyChatBatch, noPlatformWork, rowsChatStore } from "@codevisor/chat-core"
 import {
   conformanceScript,
@@ -13,7 +14,6 @@ import { describe, expect, it } from "vitest"
 
 import { chatCipher } from "../src/chats/chat-cipher.js"
 import { chatAddress } from "../src/chats/chat-flush.js"
-import { CHAT_KEY_HEADER } from "../src/chats/chat-routes.js"
 import { BASE, connectMachine, devLogin } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
 
