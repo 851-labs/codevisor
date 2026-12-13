@@ -44,9 +44,9 @@ export const discoverEndpoints = async (
   try {
     const response = await fetchImpl(`${base}/.well-known/codevisor`)
     if (!response.ok) return { api: base, realtime: base }
-    const body: unknown = await response.json()
-    const api = origin(Reflect.get(Object(body), "api"))
-    const realtime = origin(Reflect.get(Object(body), "realtime"))
+    const advertised: unknown = Reflect.get(Object(await response.json()), "endpoints")
+    const api = origin(Reflect.get(Object(advertised), "api"))
+    const realtime = origin(Reflect.get(Object(advertised), "realtime"))
     if (api !== undefined && realtime !== undefined) return { api, realtime }
   } catch {
     return { api: base, realtime: base }

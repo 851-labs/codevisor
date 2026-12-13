@@ -89,7 +89,7 @@ export const uploadChatEvents = (options: ChatUploadsOptions): ChatUploads => {
     if (queue === undefined) {
       queue = {
         chatId,
-        after: journal.confirmed(),
+        after: 0,
         waiting: [],
         sending: false,
         timer: undefined,
