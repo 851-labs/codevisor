@@ -38,6 +38,21 @@ const Page = Schema.Struct({
 
 const decodePage = Schema.decodeUnknownSync(Page)
 
+const decodeRendered = Schema.decodeUnknownSync(
+  Schema.Struct({
+    text: Schema.String,
+    textResource: Schema.optional(Schema.Struct({ itemId: Schema.String, entryKey: Schema.String }))
+  })
+)
+
+const decodeBody = Schema.decodeUnknownSync(
+  Schema.Struct({
+    position: Schema.Number,
+    sealed: Schema.String,
+    nextPosition: Schema.optional(Schema.Number)
+  })
+)
+
 const decodeAccepted = Schema.decodeUnknownSync(
   Schema.Struct({ promptId: Schema.String, delivered: Schema.Literals(["sent", "queued"]) })
 )
@@ -241,5 +256,87 @@ describe("a sandbox sending its chat's events", () => {
         })
       ).status
     ).toBe(404)
+  })
+
+  it("pages long text and tool output back sealed, matching what was sent", async () => {
+    const runner = await connectMachine(await devLogin(), "sandbox-runner")
+    const key = chatKey()
+    const chatId = crypto.randomUUID()
+    const longText = "line of output\n".repeat(1500)
+    const rawOutput = { text: "x".repeat(40_000) }
+    const events = [
+      { seq: 1, kind: "session.updated", payload: { turnId: "t", turnState: "started" } },
+      {
+        seq: 2,
+        kind: "session.output",
+        payload: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: longText } }
+      },
+      {
+        seq: 3,
+        kind: "session.output",
+        payload: {
+          sessionUpdate: "tool_call",
+          toolCallId: "tool-1",
+          status: "completed",
+          rawOutput
+        }
+      },
+      {
+        seq: 4,
+        kind: "session.output",
+        payload: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: longText } }
+      }
+    ]
+    expect(
+      (await send(runner.apiKey, key, chatId, { journal: "j", after: 0, events })).status
+    ).toBe(200)
+    const cipher = await chatCipher(fromBase64Url(key))
+    const headers = { "x-api-key": runner.apiKey }
+    const page = decodePage(
+      await (await SELF.fetch(`${BASE}/api/chats/${chatId}/items?limit=64`, { headers })).json()
+    )
+    const rendered = await Promise.all(
+      page.items.map(async (item) =>
+        decodeRendered(
+          JSON.parse(await cipher.open(chatAddress(chatId, "rendered", item.itemId), item.rendered))
+        )
+      )
+    )
+    const reply = rendered.find((item) => item.textResource !== undefined)!
+    const readAll = async (path: string, address: (position: number) => string) => {
+      const parts: Array<string> = []
+      let position: number | undefined = 0
+      while (position !== undefined) {
+        const response = await SELF.fetch(
+          `${BASE}/api/chats/${chatId}/items/${path}?position=${position}`,
+          { headers }
+        )
+        const body = decodeBody(await response.json())
+        parts.push(await cipher.open(address(body.position), body.sealed))
+        position = body.nextPosition
+      }
+      return parts.join("")
+    }
+    const { itemId, entryKey } = reply.textResource!
+    const text = await readAll(
+      `${itemId}/bodies/${encodeURIComponent(entryKey)}/text`,
+      (position) => chatAddress(chatId, "chunk", itemId, entryKey, position)
+    )
+    expect(text).toBe(longText)
+    const tool = await readAll(
+      `${itemId}/bodies/${encodeURIComponent("tool:tool-1")}/rawOutput`,
+      (position) => chatAddress(chatId, "body", itemId, "tool:tool-1", "rawOutput", position)
+    )
+    expect(JSON.parse(tool)).toEqual(rawOutput)
+    const missing = await SELF.fetch(
+      `${BASE}/api/chats/${chatId}/items/${itemId}/bodies/nope/text`,
+      { headers }
+    )
+    expect(missing.status).toBe(404)
+    const bad = await SELF.fetch(
+      `${BASE}/api/chats/${chatId}/items/${itemId}/bodies/nope/text?position=-1`,
+      { headers }
+    )
+    expect(bad.status).toBe(400)
   })
 })
