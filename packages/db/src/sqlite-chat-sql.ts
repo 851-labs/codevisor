@@ -35,6 +35,9 @@ export const chatSql = {
     on conflict(session_id, route_key) do update set item_id = excluded.item_id`,
   moveTurnRoutes: `update chat_item_routes set item_id = ?
     where session_id = ? and item_id = ? and route_key like 'turn:%'`,
+  ensureAttention: "insert into session_attention (session_id) values (?) on conflict do nothing",
+  queued: "select 1 from prompt_queue_items where session_id = ? limit 1",
+  harness: "select harness_id from sessions where id = ?",
   migrated:
     "select 1 from backfill_jobs where id = 'persisted-transcript-state-v1' and state = 'completed'"
 }

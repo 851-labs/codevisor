@@ -1,5 +1,5 @@
 {
-  "id": "7f96ba53-25b7-494e-9a2d-e67e14108c90",
+  "id": "90b1da52-bc5d-45ae-9067-3ddfc4acf670",
   "prevId": "b7e261a1-6f57-4af8-8357-32aa7d9bd157",
   "version": "7",
   "dialect": "postgresql",
@@ -2137,6 +2137,31 @@
           "notNull": true,
           "default": false
         },
+        "harness_id": {
+          "name": "harness_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attention": {
+          "name": "attention",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attention_settle_at": {
+          "name": "attention_settle_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_seen_revision": {
+          "name": "last_seen_revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "live_prompt_id": {
           "name": "live_prompt_id",
           "type": "text",
@@ -2162,6 +2187,21 @@
           "columns": [
             {
               "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "cloud_chat_attention_settle": {
+          "name": "cloud_chat_attention_settle",
+          "columns": [
+            {
+              "expression": "attention_settle_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

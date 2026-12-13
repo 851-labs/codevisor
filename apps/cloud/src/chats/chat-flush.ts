@@ -2,6 +2,7 @@ import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { and, eq, sql } from "drizzle-orm"
 
+import { encodeAttention } from "./chat-attention.js"
 import type { ChatCipher } from "./chat-cipher.js"
 import { splitKey, type ChatUnit } from "./chat-unit.js"
 
@@ -342,6 +343,7 @@ const writeChat = async (tx: CloudQueries, cipher: ChatCipher, chatId: string, u
       revision: unit.revision,
       nextPosition: unit.state.nextPosition,
       currentItemId: unit.state.currentItemId,
+      ...encodeAttention(unit.attention),
       ...(sealedValues === undefined ? {} : { sealedValues }),
       updatedAt: Date.now()
     })

@@ -1,5 +1,6 @@
 import { Effect } from "effect"
 
+import { quietAttention, type AttentionState } from "./attention.js"
 import type {
   ChatBodyField,
   ChatEntryRow,
@@ -30,6 +31,7 @@ export interface MemoryChat {
   readonly sessionState: Map<string, { readonly revision: number; readonly payload: string }>
   readonly events: Array<ChatEventRow>
   readonly receipts: Map<string, number>
+  attention: AttentionState
 }
 
 const noUsage: ChatUsage = {
@@ -59,7 +61,8 @@ export const emptyMemoryChat = (): MemoryChat => ({
   usage: noUsage,
   sessionState: new Map(),
   events: [],
-  receipts: new Map()
+  receipts: new Map(),
+  attention: quietAttention
 })
 
 const pair = (left: string, right: string) => `${left}\u0000${right}`
@@ -239,6 +242,13 @@ export const memoryChatRows = (chat: MemoryChat, chatId = "chat"): ChatRows => {
       sync(() => {
         chat.receipts.set(journal, sequence)
       }),
+    attention: sync(() => chat.attention),
+    setAttention: (state) =>
+      sync(() => {
+        chat.attention = state
+      }),
+    hasQueuedPrompts: Effect.succeed(false),
+    harnessId: Effect.succeed(""),
     nextRevision: sync(() => ++chat.revision),
     insertEvent: (row) =>
       sync(() => {

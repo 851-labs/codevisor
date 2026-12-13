@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest"
 
 import { chatCipher, ChatKeyRejected, type ChatCipher } from "../../src/chats/chat-cipher.ts"
 import { chatAddress } from "../../src/chats/chat-flush.ts"
+import { settleCloudChats } from "../../src/chats/chat-settle.ts"
 import { cloudAgentHost } from "../../src/chats/cloud-agent-host.ts"
 import { cloudChatStore } from "../../src/chats/cloud-chat-store.ts"
 import {
@@ -334,5 +335,39 @@ describe("the cloud's encrypted chat rows", () => {
     await expect(withHost((host) => agentStatus(host, crypto.randomUUID()))).rejects.toThrow(
       "Agent not found"
     )
+  })
+
+  it("settles a finish held for its grace period once it's due, and leaves one still waiting", async () => {
+    const { db, chatId } = await setUp()
+    const waiting = {
+      revision: 3,
+      turnActive: false,
+      runtimeState: "idle",
+      hasRuntimeState: false,
+      currentModeId: null,
+      pendingPlanApproval: false,
+      errored: false,
+      pendingFinish: true,
+      settleDueAt: "2026-01-01T00:00:10.000Z",
+      lastTurnFailure: null,
+      held: false
+    }
+    await db
+      .update(schema.cloudChat)
+      .set({ attention: JSON.stringify(waiting), attentionSettleAt: waiting.settleDueAt })
+      .where(eq(schema.cloudChat.chatId, chatId))
+    const pushed: Array<number> = []
+    const chatChanged = async (_userId: string, _chatId: string, revision: number) =>
+      pushed.push(revision)
+    const stored = async () =>
+      (await db.select().from(schema.cloudChat).where(eq(schema.cloudChat.chatId, chatId)))[0]!
+
+    await settleCloudChats(db, chatChanged, "2026-01-01T00:00:05.000Z")
+    expect((await stored()).attentionSettleAt).toBe(waiting.settleDueAt)
+    await settleCloudChats(db, chatChanged, "2026-01-01T00:00:20.000Z")
+    const after = await stored()
+    expect(after.attentionSettleAt).toBeNull()
+    expect(JSON.parse(after.attention!)).toMatchObject({ revision: 4, pendingFinish: false })
+    expect(pushed).toHaveLength(1)
   })
 })

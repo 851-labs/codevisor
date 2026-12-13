@@ -6,6 +6,10 @@ CREATE TABLE "cloud_chat" (
 	"next_position" integer DEFAULT 0 NOT NULL,
 	"current_item_id" text,
 	"turn_live" boolean DEFAULT false NOT NULL,
+	"harness_id" text,
+	"attention" text,
+	"attention_settle_at" text,
+	"last_seen_revision" integer DEFAULT 0 NOT NULL,
 	"live_prompt_id" text,
 	"sealed_values" text,
 	"updated_at" bigint NOT NULL
@@ -145,6 +149,7 @@ ALTER TABLE "cloud_chat_route" ADD CONSTRAINT "cloud_chat_route_chat_id_cloud_ch
 ALTER TABLE "cloud_chat_session_state" ADD CONSTRAINT "cloud_chat_session_state_chat_id_cloud_chat_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."cloud_chat"("chat_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cloud_chat_text_chunk" ADD CONSTRAINT "cloud_chat_text_chunk_chat_id_cloud_chat_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."cloud_chat"("chat_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "cloud_chat_user" ON "cloud_chat" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "cloud_chat_attention_settle" ON "cloud_chat" USING btree ("attention_settle_at");--> statement-breakpoint
 CREATE INDEX "cloud_chat_entry_text" ON "cloud_chat_entry" USING btree ("chat_id","item_id","parent_id","category","position");--> statement-breakpoint
 CREATE INDEX "cloud_chat_item_rendered" ON "cloud_chat_item" USING btree ("chat_id","renderable","position");--> statement-breakpoint
 CREATE INDEX "cloud_chat_item_position" ON "cloud_chat_item" USING btree ("chat_id","position");--> statement-breakpoint

@@ -1,5 +1,6 @@
 import {
   jsonRecord,
+  quietAttention,
   type ChatBodyField,
   type ChatEntryRow,
   type ChatItemRow,
@@ -13,6 +14,7 @@ import { Effect } from "effect"
 import { recordToolFileChanges } from "./file-change-projection.js"
 import { clearFreshAgentSessionSql } from "./fresh-agent-sessions-service.js"
 import { integer, nullable, real, rowReader, text } from "./row-reader.js"
+import { readAttentionState, writeAttentionState } from "./session-attention.js"
 import {
   bodySql,
   chatSql,
@@ -84,6 +86,8 @@ const seqRows = rowReader({ seq: integer })
 const textRows = rowReader({ text: nullable(text) })
 
 const countRows = rowReader({ count: integer })
+
+const harnessRows = rowReader({ harness_id: text })
 
 const usageRows = rowReader({
   usage_used: nullable(real),
@@ -341,6 +345,15 @@ export const sqliteChatRows = (connection: Database.Database, chatId: string): C
     receipt: (journal) =>
       get(() => seqRows.maybe(sqlite.prepare(receiptSql.read).get(journal, chatId))?.seq ?? 0),
     setReceipt: (journal, sequence) => run(receiptSql.record, journal, chatId, sequence),
+    attention: get(() => {
+      sqlite.prepare(chatSql.ensureAttention).run(chatId)
+      return readAttentionState(connection, chatId) ?? quietAttention
+    }),
+    setAttention: (state) => Effect.sync(() => writeAttentionState(connection, chatId, state)),
+    hasQueuedPrompts: get(() => sqlite.prepare(chatSql.queued).get(chatId) !== undefined),
+    harnessId: get(
+      () => harnessRows.maybe(sqlite.prepare(chatSql.harness).get(chatId))?.harness_id ?? ""
+    ),
     nextRevision: get(
       () => revisionRows.one(sqlite.prepare(sessionSql.bumpRevision).get(chatId)).revision
     ),

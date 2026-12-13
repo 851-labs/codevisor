@@ -1,6 +1,8 @@
 import type { EventKind } from "@codevisor/api"
 import type { Effect } from "effect"
 
+import type { AttentionState } from "./attention.js"
+
 export type ChatRole = "user" | "assistant" | "system" | "tool"
 
 export type ChatItemStatus = "streaming" | "complete" | "failed"
@@ -150,6 +152,11 @@ export interface ChatRows {
 
   readonly receipt: (journal: string) => Op<number>
   readonly setReceipt: (journal: string, sequence: number) => Op
+
+  readonly attention: Op<AttentionState>
+  readonly setAttention: (state: AttentionState, held: boolean) => Op
+  readonly hasQueuedPrompts: Op<boolean>
+  readonly harnessId: Op<string>
 
   readonly nextRevision: Op<number>
   readonly insertEvent: (row: ChatEventRow) => Op

@@ -53,6 +53,18 @@ const decodeBody = Schema.decodeUnknownSync(
   })
 )
 
+const decodeAttentionBody = Schema.decodeUnknownSync(
+  Schema.Struct({
+    attention: Schema.Struct({
+      revision: Schema.Number,
+      lastSeenRevision: Schema.Number,
+      unread: Schema.Number,
+      working: Schema.Boolean,
+      errored: Schema.Boolean
+    })
+  })
+)
+
 const decodeAccepted = Schema.decodeUnknownSync(
   Schema.Struct({ promptId: Schema.String, delivered: Schema.Literals(["sent", "queued"]) })
 )
@@ -338,5 +350,40 @@ describe("a sandbox sending its chat's events", () => {
       { headers }
     )
     expect(bad.status).toBe(400)
+  })
+
+  it("counts a finished turn as unread until a device marks it read", async () => {
+    const runner = await connectMachine(await devLogin(), "sandbox-runner")
+    const key = chatKey()
+    const chatId = crypto.randomUUID()
+    const headers = { "x-api-key": runner.apiKey }
+    const events = [
+      { seq: 1, kind: "session.updated", payload: { turnId: "t", turnState: "started" } },
+      {
+        seq: 2,
+        kind: "session.updated",
+        payload: { turnId: "t", turnState: "ended", stopReason: "end_turn" }
+      }
+    ]
+    expect(
+      (await send(runner.apiKey, key, chatId, { journal: "j", after: 0, events })).status
+    ).toBe(200)
+    const attention = async () =>
+      decodeAttentionBody(
+        await (await SELF.fetch(`${BASE}/api/chats/${chatId}/items`, { headers })).json()
+      ).attention
+    const unread = await attention()
+    expect(unread).toMatchObject({ unread: 1, working: false, errored: false })
+
+    const read = (revision: unknown) =>
+      SELF.fetch(`${BASE}/api/chats/${chatId}/read`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ revision })
+      })
+    expect((await read(unread.revision)).status).toBe(200)
+    expect((await read(0)).status).toBe(200)
+    expect(await attention()).toMatchObject({ unread: 0, lastSeenRevision: unread.revision })
+    expect((await read("soon")).status).toBe(400)
   })
 })

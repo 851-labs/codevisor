@@ -2,6 +2,7 @@ import type { SessionUsage, TranscriptItem } from "@codevisor/api"
 import {
   endsTurn,
   jsonRecord,
+  projectChatAttention,
   projectChatEvent,
   readTranscriptText,
   renderChatItem,
@@ -64,7 +65,8 @@ const rowsWrites = (rows: ChatRows, serverId: string, hooks: RowsStoreHooks): Ch
         chat_item_id: null
       }
       yield* rows.insertEvent(event)
-      yield* projectChatEvent(rows, event)
+      const itemId = yield* projectChatEvent(rows, event)
+      yield* projectChatAttention(rows, event, itemId)
       if (startsTurn(kind, record)) yield* hooks.turnStarted
       if (endsTurn(kind, record)) yield* hooks.turnEnded
     }),

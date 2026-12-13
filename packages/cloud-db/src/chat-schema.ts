@@ -21,11 +21,18 @@ export const cloudChat = pgTable(
     nextPosition: integer("next_position").notNull().default(0),
     currentItemId: text("current_item_id"),
     turnLive: boolean("turn_live").notNull().default(false),
+    harnessId: text("harness_id"),
+    attention: text("attention"),
+    attentionSettleAt: text("attention_settle_at"),
+    lastSeenRevision: integer("last_seen_revision").notNull().default(0),
     livePromptId: text("live_prompt_id"),
     sealedValues: text("sealed_values"),
     updatedAt: epochMilliseconds("updated_at").notNull()
   },
-  (table) => [index("cloud_chat_user").on(table.userId)]
+  (table) => [
+    index("cloud_chat_user").on(table.userId),
+    index("cloud_chat_attention_settle").on(table.attentionSettleAt)
+  ]
 )
 
 export const cloudChatPrompt = pgTable(

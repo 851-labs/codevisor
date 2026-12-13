@@ -1,10 +1,11 @@
 import * as schema from "@codevisor/cloud-db/schema"
-import { and, asc, desc, eq, gte, inArray, isNotNull, lt } from "drizzle-orm"
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql } from "drizzle-orm"
 import { Hono } from "hono"
 
 import type { CloudEnv } from "../env.js"
 import { callerOf } from "../sandboxes/caller.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
+import { attentionSummary } from "./chat-attention.js"
 
 const pageStateKeys = ["available_commands_update", "config_option_update", "current_mode_update"]
 
@@ -33,6 +34,27 @@ const position = (raw: string | undefined): number | undefined => {
   const value = Number(raw)
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
+
+chatReadRoutes.post("/api/chats/:chatId/read", async (c) => {
+  try {
+    const chatId = c.req.param("chatId")
+    await ownedChat(c.env, c.req.raw.headers, chatId)
+    const body: unknown = await c.req.json().catch(() => undefined)
+    const revision =
+      typeof body === "object" && body !== null && "revision" in body ? body.revision : undefined
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
+      return c.json({ error: "revision must be the attention revision you've seen" }, 400)
+    }
+    const chat = schema.cloudChat
+    await c.env.DB.update(chat)
+      .set({ lastSeenRevision: sql`greatest(${chat.lastSeenRevision}, ${revision})` })
+      .where(eq(chat.chatId, chatId))
+    return c.json({ ok: true })
+  } catch (cause) {
+    if (cause instanceof SandboxFailure) return c.json({ error: cause.message }, cause.status)
+    throw cause
+  }
+})
 
 chatReadRoutes.get("/api/chats/:chatId/items/:itemId/bodies/:entryKey/:field", async (c) => {
   try {
@@ -175,6 +197,7 @@ chatReadRoutes.get("/api/chats/:chatId/items", async (c) => {
     return c.json({
       chatId,
       revision: chat.revision,
+      attention: attentionSummary(chat.attention, chat.lastSeenRevision),
       items: page,
       ...(rows.length > limit ? { nextBefore: page[0]!.position } : {}),
       values: chat.sealedValues,

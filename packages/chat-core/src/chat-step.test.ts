@@ -69,6 +69,7 @@ describe("the one chat event step", () => {
     expect(f.turns).toEqual(["started", "ended"])
     expect(f.calls).toContain("finishTurn")
     expect(f.chat.receipts.get("j")).toBe(4)
+    expect(f.chat.attention).toMatchObject({ revision: 1, turnActive: false, pendingFinish: false })
     expect(JSON.parse(f.chat.events[0]!.payload)).toMatchObject({ serverId: "runner" })
   })
 

@@ -10,6 +10,7 @@ import * as schema from "@codevisor/cloud-db/schema"
 import { and, desc, eq, like } from "drizzle-orm"
 import { Effect, Schema } from "effect"
 
+import { decodeAttention } from "./chat-attention.js"
 import type { ChatCipher } from "./chat-cipher.js"
 import { chatAddress, flushChatUnit } from "./chat-flush.js"
 import { ChatUnit, pairKey, type ChatValues } from "./chat-unit.js"
@@ -21,6 +22,8 @@ export interface ChatRecord {
   readonly nextPosition: number
   readonly currentItemId: string | null
   readonly sealedValues: string | null
+  readonly harnessId: string | null
+  readonly attention: string | null
 }
 
 export interface PostgresChatRows extends ChatRows {
@@ -92,7 +95,8 @@ export const postgresChatRows = (
   const { chatId } = record
   const unit = new ChatUnit(
     { nextPosition: record.nextPosition, currentItemId: record.currentItemId },
-    record.revision
+    record.revision,
+    decodeAttention(record.attention)
   )
   const flush = () => flushChatUnit(tx, cipher, chatId, unit)
 
@@ -399,6 +403,22 @@ export const postgresChatRows = (
         unit.receipts.set(journal, Math.max(unit.receipts.get(journal) ?? 0, sequence))
         unit.dirtyReceipts.add(journal)
       }),
+    attention: Effect.sync(() => unit.attention.state),
+    setAttention: (state, held) =>
+      Effect.sync(() => {
+        unit.attention = { state, held }
+        unit.stateDirty = true
+      }),
+    hasQueuedPrompts: io(async () => {
+      const prompt = schema.cloudChatPrompt
+      const [row] = await tx
+        .select({ promptId: prompt.promptId })
+        .from(prompt)
+        .where(and(eq(prompt.chatId, chatId), eq(prompt.state, "pending")))
+        .limit(1)
+      return row !== undefined
+    }),
+    harnessId: Effect.succeed(record.harnessId ?? ""),
     nextRevision: Effect.sync(() => {
       unit.revision += 1
       unit.stateDirty = true

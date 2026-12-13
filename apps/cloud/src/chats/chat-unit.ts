@@ -8,6 +8,8 @@ import type {
   ChatUsage
 } from "@codevisor/chat-store"
 
+import type { ChatAttention } from "./chat-attention.js"
+
 export const pairKey = (left: string, right: string): string => `${left}\u0000${right}`
 
 export const splitKey = (key: string): [string, string] => {
@@ -56,9 +58,12 @@ export class ChatUnit {
   readonly touched = new Set<string>()
   readonly dirtyReceipts = new Set<string>()
 
-  constructor(state: ChatState, revision: number) {
+  attention: ChatAttention
+
+  constructor(state: ChatState, revision: number, attention: ChatAttention) {
     this.state = state
     this.revision = revision
+    this.attention = attention
   }
 
   get pending(): boolean {

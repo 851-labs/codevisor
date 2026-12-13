@@ -1,9 +1,11 @@
 import type { CloudQueries } from "@codevisor/cloud-db"
 import { sql } from "drizzle-orm"
 
+import { settleCloudChats } from "../chats/chat-settle.js"
 import type { CloudEnv } from "../env.js"
 import { notifyPluginReports } from "../plugin-reports.js"
 import { forgetEndedWindows } from "../postgres-rate-limit.js"
+import { accountRealtime } from "../realtime.js"
 import { SANDBOX_TEND_INTERVAL_MS, tendAllSandboxes } from "../sandboxes/schedule.js"
 
 export interface Schedule {
@@ -21,7 +23,14 @@ export const startSchedule = (env: CloudEnv, intervalMs = REPORT_INTERVAL_MS): S
   timer.unref()
   let tending: Promise<void> = Promise.resolve()
   const tend = () => {
-    tending = tending.then(() => tendAllSandboxes(env)).catch(logFailure)
+    tending = tending
+      .then(() => tendAllSandboxes(env))
+      .then(() =>
+        settleCloudChats(env.DB, (userId, chatId, revision) =>
+          accountRealtime(env, userId).chatChanged(chatId, revision)
+        )
+      )
+      .catch(logFailure)
   }
   const sandboxTimer = setInterval(tend, SANDBOX_TEND_INTERVAL_MS)
   sandboxTimer.unref()

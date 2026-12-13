@@ -2,6 +2,7 @@ import {
   conformanceScript,
   emptyMemoryChat,
   memoryChatRows,
+  projectChatAttention,
   projectChatEvent,
   type ChatEventRow,
   type MemoryChat
@@ -10,6 +11,7 @@ import type Database from "better-sqlite3"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 
+import { readAttentionState } from "./session-attention.js"
 import { memoryDatabase, run } from "./test-support.js"
 
 interface ChatDump {
@@ -327,8 +329,14 @@ it("projects a scripted chat into the same rows in SQLite and in the reference b
       chat_item_id: null
     }
     Effect.runSync(rows.insertEvent(event))
-    Effect.runSync(projectChatEvent(rows, event))
+    const itemId = Effect.runSync(projectChatEvent(rows, event))
+    Effect.runSync(projectChatAttention(rows, event, itemId))
   }
 
   expect(memoryDump(chat, base)).toEqual(sqliteDump(sqlite, session.id, base))
+  const { settleDueAt: memorySettle, ...memoryAttention } = chat.attention
+  const { settleDueAt: sqliteSettle, ...sqliteAttention } = readAttentionState(sqlite, session.id)!
+  expect(memoryAttention).toEqual(sqliteAttention)
+  expect(memorySettle === null).toBe(sqliteSettle === null)
+  expect(memoryAttention.revision).toBeGreaterThan(0)
 })
