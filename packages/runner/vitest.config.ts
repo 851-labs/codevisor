@@ -11,7 +11,8 @@ export default defineTestConfig({
         "src/main.ts",
         "src/process-transport.ts",
         "src/runner-process.ts",
-        "src/runner-faults.ts"
+        "src/runner-faults.ts",
+        "src/standalone/standalone-main.ts"
       ],
       provider: "v8",
       thresholds: { branches: 70, functions: 80, lines: 80, statements: 80 }

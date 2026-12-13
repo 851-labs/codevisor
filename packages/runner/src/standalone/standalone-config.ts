@@ -1,0 +1,55 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+
+import { Schema } from "effect"
+
+export const StandaloneConfig = Schema.Struct({
+  name: Schema.String,
+  serverUrl: Schema.String,
+  deviceId: Schema.String,
+  publicKey: Schema.String,
+  secretKey: Schema.String,
+  apiKey: Schema.String,
+  chatKey: Schema.String
+})
+export type StandaloneConfig = typeof StandaloneConfig.Type
+
+export const STANDALONE_CONFIG_FILE = "runner.json"
+
+export const readStandaloneConfig = (dataDir: string): StandaloneConfig =>
+  Schema.decodeUnknownSync(StandaloneConfig)(
+    JSON.parse(readFileSync(join(dataDir, STANDALONE_CONFIG_FILE), "utf8"))
+  )
+
+export interface CloudEndpoints {
+  readonly api: string
+  readonly realtime: string
+}
+
+const origin = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined
+  try {
+    const url = new URL(value)
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export const discoverEndpoints = async (
+  serverUrl: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<CloudEndpoints> => {
+  const base = serverUrl.replace(/\/+$/, "")
+  try {
+    const response = await fetchImpl(`${base}/.well-known/codevisor`)
+    if (!response.ok) return { api: base, realtime: base }
+    const body: unknown = await response.json()
+    const api = origin(Reflect.get(Object(body), "api"))
+    const realtime = origin(Reflect.get(Object(body), "realtime"))
+    if (api !== undefined && realtime !== undefined) return { api, realtime }
+  } catch {
+    return { api: base, realtime: base }
+  }
+  return { api: base, realtime: base }
+}

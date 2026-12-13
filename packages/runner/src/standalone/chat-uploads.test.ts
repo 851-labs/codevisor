@@ -1,0 +1,146 @@
+import { describe, expect, it, onTestFinished, vi } from "vitest"
+
+import type { EventJournal } from "../event-journal.js"
+import { testJournal } from "../test-support.js"
+import {
+  uploadChatEvents,
+  type PostChatBatch,
+  type UploadAnswer,
+  type UploadBatch
+} from "./chat-uploads.js"
+
+const say = (journal: EventJournal, chatId: string, text: string) =>
+  journal.accept(chatId, { kind: "session.output", subjectId: chatId, payload: { text } })
+
+interface Sent {
+  readonly chatId: string
+  readonly batch: UploadBatch
+  readonly answer: (answer: UploadAnswer | Error) => void
+}
+
+const cloud = () => {
+  const sent: Array<Sent> = []
+  const post: PostChatBatch = (chatId, batch) =>
+    new Promise((resolve, reject) => {
+      sent.push({
+        chatId,
+        batch,
+        answer: (answer) => (answer instanceof Error ? reject(answer) : resolve(answer))
+      })
+    })
+  return { sent, post }
+}
+
+const start = (journal: EventJournal, post: PostChatBatch) => {
+  const uploads = uploadChatEvents({
+    journal,
+    post,
+    log: () => undefined,
+    windowMs: 1,
+    retryMs: () => 1
+  })
+  onTestFinished(uploads.close)
+  return uploads
+}
+
+const texts = (batch: UploadBatch) =>
+  batch.events.map((event) => Reflect.get(Object(event.payload), "text"))
+
+describe("chat uploads", () => {
+  it("sends each chat's events in order and confirms the journal only once the cloud commits them", async () => {
+    const journal = testJournal()
+    const { sent, post } = cloud()
+    start(journal, post)
+    await say(journal, "a", "a1")
+    await say(journal, "b", "b1")
+    await say(journal, "a", "a2")
+
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    const a = sent.find((entry) => entry.chatId === "a")!
+    const b = sent.find((entry) => entry.chatId === "b")!
+    expect(texts(a.batch)).toEqual(["a1", "a2"])
+    expect(a.batch).toMatchObject({ journal: journal.id, after: 0 })
+
+    b.answer({ kind: "committed", through: 2 })
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(2))
+    expect(journal.confirmed()).toBe(0)
+
+    a.answer({ kind: "committed", through: 3 })
+    await vi.waitFor(() => expect(journal.confirmed()).toBe(3))
+  })
+
+  it("keeps a chat's events and tries again when an upload fails", async () => {
+    const journal = testJournal()
+    const { sent, post } = cloud()
+    const uploads = start(journal, post)
+    await say(journal, "a", "a1")
+
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    sent[0]!.answer(new Error("the cloud is restarting"))
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(texts(sent[1]!.batch)).toEqual(["a1"])
+    expect(journal.confirmed()).toBe(0)
+
+    sent[1]!.answer({ kind: "committed", through: 1 })
+    await uploads.uploaded()
+    expect(journal.confirmed()).toBe(1)
+  })
+
+  it("batches what arrives while an upload is in flight into the next one", async () => {
+    const journal = testJournal()
+    const { sent, post } = cloud()
+    start(journal, post)
+    await say(journal, "a", "a1")
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    await say(journal, "a", "a2")
+    await say(journal, "a", "a3")
+
+    sent[0]!.answer({ kind: "committed", through: 1 })
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]!.batch).toMatchObject({ after: 1 })
+    expect(texts(sent[1]!.batch)).toEqual(["a2", "a3"])
+  })
+
+  it("sends again from where the cloud says it is", async () => {
+    const journal = testJournal()
+    const { sent, post } = cloud()
+    start(journal, post)
+    await say(journal, "a", "a1")
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    sent[0]!.answer({ kind: "committed", through: 1 })
+    await vi.waitFor(() => expect(journal.confirmed()).toBe(1))
+    await say(journal, "b", "b1")
+    await say(journal, "a", "a2")
+    await vi.waitFor(() => expect(sent).toHaveLength(3))
+    const a = sent.find((entry, index) => index > 0 && entry.chatId === "a")!
+    expect(a.batch).toMatchObject({ after: 1 })
+
+    a.answer({ kind: "resend", after: 0 })
+    await vi.waitFor(() => expect(sent).toHaveLength(4))
+    expect(sent[3]!.batch).toMatchObject({ after: 0 })
+    expect(texts(sent[3]!.batch)).toEqual(["a2"])
+  })
+
+  it("splits a backlog into bounded batches", async () => {
+    const journal = testJournal()
+    const { sent, post } = cloud()
+    const uploads = uploadChatEvents({
+      journal,
+      post,
+      log: () => undefined,
+      windowMs: 1,
+      maxBatchEvents: 2
+    })
+    onTestFinished(uploads.close)
+    for (const text of ["a1", "a2", "a3"]) await say(journal, "a", text)
+
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(texts(sent[0]!.batch)).toEqual(["a1", "a2"])
+    sent[0]!.answer({ kind: "committed", through: 2 })
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(texts(sent[1]!.batch)).toEqual(["a3"])
+    sent[1]!.answer({ kind: "committed", through: 3 })
+    await uploads.uploaded()
+    expect(uploads.outstanding()).toBe(0)
+  })
+})

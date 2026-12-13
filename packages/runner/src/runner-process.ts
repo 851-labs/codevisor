@@ -6,7 +6,8 @@ import {
   makeDirectoryShellEnvCache,
   makeShellEnvCache,
   resolveShellEnv,
-  type AgentRuntimeService
+  type AgentRuntimeService,
+  type ProviderFactory
 } from "@codevisor/agent-runtime"
 import { makeLocalFiles } from "@codevisor/files"
 import { makeGitHosts } from "@codevisor/git-hosts"
@@ -63,7 +64,11 @@ export const runRunnerProcess = async (
 
 const sessionCloseLimitMs = 5_000
 
-const machineServices = (host: RunnerHost, dataDir: string): RunnerServices => {
+export const machineServices = (
+  host: RunnerHost,
+  dataDir: string,
+  providerFactories: ReadonlyArray<ProviderFactory> = agentProviderFactories
+): RunnerServices => {
   const desktopResumed = host.desktopResumed()
   desktopResumed.catch(() => undefined)
   const terminals = makeTerminalManager({
@@ -82,7 +87,7 @@ const machineServices = (host: RunnerHost, dataDir: string): RunnerServices => {
   const environment = machineEnvironment()
   useGitEnvironment(environment.shell.current)
   return {
-    runtime: machineRuntime(host, environment),
+    runtime: machineRuntime(host, environment, providerFactories),
     terminals,
     saveTerminals: persistence.finish,
     checkouts: makeLocalCheckouts({
@@ -111,10 +116,11 @@ const machineEnvironment = (): MachineEnvironment => {
 
 const machineRuntime = (
   host: RunnerHost,
-  { shell: shellEnv, directory: directoryEnv }: MachineEnvironment
+  { shell: shellEnv, directory: directoryEnv }: MachineEnvironment,
+  providerFactories: ReadonlyArray<ProviderFactory>
 ): AgentRuntimeService =>
   makeAgentRuntime({
-    providerFactories: agentProviderFactories,
+    providerFactories,
     resolveEnv: () => {
       directoryEnv.clear()
       return shellEnv.refresh()
