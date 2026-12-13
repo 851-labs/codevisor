@@ -3,13 +3,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { EventEnvelope } from "@codevisor/api"
+import { markdownFileReferences } from "@codevisor/chat-core"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { makeEventFanout } from "../server.js"
 import { makeServices, run, tempDirs } from "../test-support.js"
 import { captureLeftoverTexts } from "./assistant-artifacts.js"
-import { localArtifactPath, markdownFileReferences } from "./markdown-artifacts.js"
+import { localArtifactPath } from "./markdown-artifacts.js"
 import { sessionEventSink } from "./session-events.js"
 
 afterEach(() => vi.restoreAllMocks())

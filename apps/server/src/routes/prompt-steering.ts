@@ -1,19 +1,15 @@
-import {
-  isCompactPrompt,
-  type AgentSessionMetadata,
-  type SteerSettlement
-} from "@codevisor/agent-runtime"
+import { isCompactPrompt, type AgentSessionMetadata } from "@codevisor/agent-runtime"
 import type { PromptQueueItem } from "@codevisor/api"
+import { queuedPrompt } from "@codevisor/chat-core"
 
-import type { EventWrites } from "../event-writes.js"
 import { run, type CodevisorServerServices, type EventFanout } from "../server-context.js"
 import { botForChat } from "./bot-turns.js"
 import { markAppContextsDelivered } from "./prompt-app-context.js"
 import { promptInput } from "./prompt-input.js"
-import { publishPromptQueue, writePromptQueue } from "./prompt-queue-publish.js"
+import { publishPromptQueue } from "./prompt-queue-publish.js"
 import { answeredPendingQuestion } from "./question-replies.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
-import { recordUserPrompt, queuedPrompt, writeUserPrompt } from "./user-prompts.js"
+import { recordUserPrompt } from "./user-prompts.js"
 
 export const steerClaimedPrompt = async (
   services: CodevisorServerServices,
@@ -49,28 +45,6 @@ export const interruptRunningStep = (
   const interrupt = services.agents.interruptStep
   if (interrupt === undefined) return Promise.resolve(false)
   return run(interrupt(agentSessionId))
-}
-
-export const settleSteeredPrompt = (
-  writes: EventWrites,
-  serverId: string,
-  sessionId: string,
-  settlement: SteerSettlement
-): void => {
-  if (settlement.outcome === "dropped") {
-    writes.read(writes.db.releaseSteeredPromptQueueItems(sessionId, settlement.id))
-    writePromptQueue(writes, sessionId)
-    return
-  }
-  const item = writes.read(writes.db.takeSteeredPromptQueueItem(sessionId, settlement.id))
-  if (item === undefined) return
-
-  writePromptQueue(writes, sessionId)
-  writeUserPrompt(writes, serverId, sessionId, {
-    ...queuedPrompt(item),
-    startsTurn: settlement.startsTurn
-  })
-  writes.read(writes.db.completePromptQueueItem(sessionId, item.id))
 }
 
 type SteerTiming = "immediate" | "nextStep" | "interruptsStep"

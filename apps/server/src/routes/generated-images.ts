@@ -2,10 +2,11 @@ import { createHash } from "node:crypto"
 
 import type { RuntimeEvent } from "@codevisor/agent-runtime"
 import type { AttachmentRef } from "@codevisor/api"
+import { attachmentRef } from "@codevisor/chat-core"
 
 import { run, type CodevisorServerServices } from "../server-context.js"
 import { field, isRecord } from "../unknown-values.js"
-import { attachmentRef, captureAssistantFile } from "./assistant-files.js"
+import { captureAssistantFile } from "./assistant-files.js"
 
 const generatedImageSource = (result: unknown, savedPath: unknown) => {
   if (typeof result === "string" && result !== "") {

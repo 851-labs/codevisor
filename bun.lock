@@ -122,6 +122,7 @@
         "@codevisor/api": "workspace:*",
         "@codevisor/automation": "workspace:*",
         "@codevisor/bot-mascot": "workspace:*",
+        "@codevisor/chat-core": "workspace:*",
         "@codevisor/cloud-client": "workspace:*",
         "@codevisor/db": "workspace:*",
         "@codevisor/files": "workspace:*",
@@ -378,6 +379,19 @@
       "devDependencies": {
         "@codevisor/vitest-config": "workspace:*",
         "@types/clipper-lib": "6.4.0",
+        "vitest": "4.1.6",
+      },
+    },
+    "packages/chat-core": {
+      "name": "@codevisor/chat-core",
+      "dependencies": {
+        "@codevisor/agent-runtime": "workspace:*",
+        "@codevisor/api": "workspace:*",
+        "@codevisor/db": "workspace:*",
+        "effect": "4.0.0-beta.92",
+      },
+      "devDependencies": {
+        "@codevisor/vitest-config": "workspace:*",
         "vitest": "4.1.6",
       },
     },
@@ -967,6 +981,8 @@
     "@codevisor/automation": ["@codevisor/automation@workspace:packages/automation"],
 
     "@codevisor/bot-mascot": ["@codevisor/bot-mascot@workspace:packages/bot-mascot"],
+
+    "@codevisor/chat-core": ["@codevisor/chat-core@workspace:packages/chat-core"],
 
     "@codevisor/cloud": ["@codevisor/cloud@workspace:apps/cloud"],
 

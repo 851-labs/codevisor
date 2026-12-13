@@ -1,4 +1,4 @@
-import type { EventWrites } from "../event-writes.js"
+import type { EventWrites } from "./chat-writes.js"
 
 const recentItems = 8
 

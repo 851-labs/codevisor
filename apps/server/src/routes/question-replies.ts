@@ -1,5 +1,6 @@
 import { isCompactPrompt, type PromptInput } from "@codevisor/agent-runtime"
 import type { PromptQueueItem } from "@codevisor/api"
+import { queuedPrompt } from "@codevisor/chat-core"
 
 import {
   resolvePromptAttachments,
@@ -9,7 +10,7 @@ import {
 } from "../server-context.js"
 import { pendingAgentQuestion } from "./parked-questions.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
-import { recordUserPrompt, queuedPrompt } from "./user-prompts.js"
+import { recordUserPrompt } from "./user-prompts.js"
 
 interface QuestionReplyTarget {
   readonly agentSessionId: string

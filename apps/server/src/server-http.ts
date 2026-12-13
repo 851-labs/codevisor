@@ -77,7 +77,7 @@ export const assertLocationFolderExists = async (
   }
 }
 
-export { appendAndPublish } from "./event-writes.js"
+export { appendAndPublish } from "@codevisor/chat-core"
 
 export const readSchema = async <S extends Schema.ConstraintDecoder<unknown>>(
   request: IncomingMessage,

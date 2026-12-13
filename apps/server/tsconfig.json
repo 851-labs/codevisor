@@ -26,6 +26,9 @@
       "path": "../../packages/bot-mascot"
     },
     {
+      "path": "../../packages/chat-core"
+    },
+    {
       "path": "../../packages/cloud-client"
     },
     {
