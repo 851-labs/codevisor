@@ -1,4 +1,5 @@
 import { AttachmentRef } from "@codevisor/api"
+import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
 import { Effect, Schema } from "effect"
@@ -9,7 +10,7 @@ import { z } from "zod"
 import type { CloudEnv } from "../env.js"
 import { callerOf } from "../sandboxes/caller.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
-import { chatCipher, ChatKeyRejected } from "./chat-cipher.js"
+import { chatCipher, ChatKeyRejected, type ChatCipher } from "./chat-cipher.js"
 import {
   dispatchNextPrompt,
   enqueuePrompt,
@@ -36,6 +37,26 @@ type PromptResult =
       readonly command: PromptCommand | undefined
     }
   | { readonly status: "missing" }
+
+export const sendChatPrompt = (
+  tx: CloudQueries,
+  cipher: ChatCipher,
+  chat: typeof schema.cloudChat.$inferSelect,
+  promptId: string,
+  prompt: ChatPrompt
+) =>
+  Effect.gen(function* () {
+    yield* Effect.promise(() => enqueuePrompt(tx, cipher, chat.chatId, promptId, prompt))
+    const rows = postgresChatRows(tx, cipher, chat)
+    const state = { turnLive: chat.turnLive, livePromptId: chat.livePromptId }
+    const command = yield* dispatchNextPrompt(tx, cipher, rows, state, "cloud")
+    yield* Effect.promise(() => saveTurnState(tx, chat.chatId, state))
+    yield* renderTouchedItems(tx, cipher, rows)
+    chat.turnLive = state.turnLive
+    chat.livePromptId = state.livePromptId
+    chat.revision = rows.revision()
+    return { revision: rows.revision(), command }
+  })
 
 export const chatPromptRoutes = new Hono<{ Bindings: CloudEnv }>()
 
@@ -69,15 +90,8 @@ chatPromptRoutes.post(
           .where(eq(schema.cloudChat.chatId, chatId))
           .for("update")
         if (chat === undefined || chat.userId !== caller.userId) return { status: "missing" }
-        await enqueuePrompt(tx, cipher, chatId, promptId, prompt)
-        const rows = postgresChatRows(tx, cipher, chat)
-        const state = { turnLive: chat.turnLive, livePromptId: chat.livePromptId }
-        const command = await Effect.runPromise(
-          dispatchNextPrompt(tx, cipher, rows, state, "cloud")
-        )
-        await saveTurnState(tx, chatId, state)
-        await Effect.runPromise(renderTouchedItems(tx, cipher, rows))
-        return { status: "accepted", chat, revision: rows.revision(), command }
+        const sent = await Effect.runPromise(sendChatPrompt(tx, cipher, chat, promptId, prompt))
+        return { status: "accepted", chat, ...sent }
       })
       if (result.status === "missing") return c.json({ error: "No such chat" }, 404)
       await afterCommit(c.env, c.req.raw, result.chat, cipher, result.revision, result.command)

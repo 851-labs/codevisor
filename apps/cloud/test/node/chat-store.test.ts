@@ -1,6 +1,8 @@
 import { EventKind } from "@codevisor/api"
 import {
+  agentStatus,
   applyChatBatch,
+  messageAgent,
   conformanceScript,
   emptyMemoryChat,
   memoryChatRows,
@@ -20,6 +22,7 @@ import { describe, expect, it } from "vitest"
 
 import { chatCipher, ChatKeyRejected, type ChatCipher } from "../../src/chats/chat-cipher.ts"
 import { chatAddress } from "../../src/chats/chat-flush.ts"
+import { cloudAgentHost } from "../../src/chats/cloud-agent-host.ts"
 import {
   decodeChatValues,
   isItemRow,
@@ -288,5 +291,42 @@ describe("the cloud's encrypted chat rows", () => {
     expect(outcomes.map((outcome) => outcome.kind)).toEqual(["applied", "applied"])
     expect(stored.events.map((event) => event.revision)).toEqual([1, 2, 3, 4, 5, 6, 7])
     expect(stored.revision).toBe(7)
+  })
+
+  it("answers the shared agent commands for a sandbox chat from its encrypted rows", async () => {
+    const { db, chatId, cipher } = await setUp()
+    await applyBatch(db, cipher, chatId, [
+      ...conformanceScript.slice(0, 29),
+      {
+        kind: "session.updated",
+        payload: { sessionUpdate: "session_info_update", title: "Ship it" }
+      }
+    ])
+    const withHost = <A>(work: (host: ReturnType<typeof cloudAgentHost>) => Effect.Effect<A>) =>
+      db.transaction(async (tx) => {
+        const [chat] = await tx
+          .select()
+          .from(schema.cloudChat)
+          .where(eq(schema.cloudChat.chatId, chatId))
+          .for("update")
+        const host = cloudAgentHost(tx, cipher, chat!)
+        return { result: await Effect.runPromise(work(host)), sent: host.sent() }
+      })
+
+    const status = await withHost((host) => agentStatus(host, chatId))
+    expect(status.result).toEqual({
+      agentId: chatId,
+      title: "Ship it",
+      state: "idle",
+      lastReply: "Checked the **tests**."
+    })
+    const first = await withHost((host) => messageAgent(host, chatId, { text: "Next step" }))
+    const second = await withHost((host) => messageAgent(host, chatId, { text: "After that" }))
+    expect([first.result.delivered, second.result.delivered]).toEqual(["sent", "queued"])
+    expect(first.sent[0]?.command).toMatchObject({ type: "prompt", text: "Next step" })
+    expect((await withHost((host) => agentStatus(host, chatId))).result.state).toBe("working")
+    await expect(withHost((host) => agentStatus(host, crypto.randomUUID()))).rejects.toThrow(
+      "Agent not found"
+    )
   })
 })

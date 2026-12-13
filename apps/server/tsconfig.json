@@ -29,6 +29,9 @@
       "path": "../../packages/chat-core"
     },
     {
+      "path": "../../packages/chat-store"
+    },
+    {
       "path": "../../packages/cloud-client"
     },
     {

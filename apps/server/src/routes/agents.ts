@@ -4,6 +4,7 @@ import {
   type SessionSummary,
   type TranscriptPage
 } from "@codevisor/api"
+import { agentStatusOf } from "@codevisor/chat-store"
 import { Schema } from "effect"
 
 import { HttpFailure, matchRoute, matchRouteParams, run, writeJson } from "../server-context.js"
@@ -17,7 +18,6 @@ import {
 import { detachAgent } from "./agent-detach.js"
 import { listAgents, waitForAgents } from "./agent-lifecycle.js"
 import { startAgent } from "./agent-start.js"
-import { agentState } from "./agent-state.js"
 import { rejectSyncThrows, type RouteContext } from "./route-context.js"
 import { routeParam } from "./route-params.js"
 import { finalAssistantText } from "./session-event-router.js"
@@ -92,14 +92,14 @@ const agentStatus = async (
   session: SessionSummary,
   page: TranscriptPage
 ): Promise<AgentStatus> => {
-  const lastReply = await finalAssistantText(services, session.id)
-  return {
-    agentId: session.id,
+  return agentStatusOf(session.id, {
     title: session.title,
-    state: agentState(session, page),
-    ...(lastReply.length === 0 ? {} : { lastReply }),
-    ...(page.pendingQuestion === undefined ? {} : { pendingQuestion: page.pendingQuestion })
-  }
+    errored: session.sidebarState === "errored",
+    working: session.sidebarState === "inProgress",
+    needsUser: session.actionRequired === true,
+    pendingQuestion: page.pendingQuestion,
+    lastReply: await finalAssistantText(services, session.id)
+  })
 }
 
 const knownAgent = async (
