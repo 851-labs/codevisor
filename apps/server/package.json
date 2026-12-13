@@ -28,6 +28,7 @@
     "@codevisor/files": "workspace:*",
     "@codevisor/git-hosts": "workspace:*",
     "@codevisor/harness-manager": "workspace:*",
+    "@codevisor/machine-routes": "workspace:*",
     "@codevisor/mcp": "workspace:*",
     "@codevisor/net": "workspace:*",
     "@codevisor/plugins": "workspace:*",

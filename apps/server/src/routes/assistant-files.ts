@@ -3,9 +3,9 @@ import { basename } from "node:path"
 
 import type { AttachmentRef } from "@codevisor/api"
 import { attachmentRef } from "@codevisor/chat-core"
+import { filesystemMimeType } from "@codevisor/machine-routes"
 
 import { run, type CodevisorServerServices } from "../server-context.js"
-import { filesystemMimeType } from "./fs.js"
 
 const storeAttachmentInput = async (
   services: CodevisorServerServices,

@@ -1,6 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 
+import { routeFs } from "@codevisor/machine-routes"
+
 import { isBrowserProxyRequest } from "./infra/browser-forward-proxy.js"
+import { machineRouteServices } from "./machine-route-services.js"
 import { routeAgents } from "./routes/agents.js"
 import { routeAutoResume } from "./routes/auto-resume-routes.js"
 import { refuseAgentVerbOnBot } from "./routes/bot-guards.js"
@@ -16,7 +19,6 @@ import { routeExec } from "./routes/exec.js"
 import { routeFeatureFlags } from "./routes/feature-flags.js"
 import { routeFiles } from "./routes/files.js"
 import { routeFirstRun } from "./routes/first-run.js"
-import { routeFs } from "./routes/fs.js"
 import { routeGatewayInvoke } from "./routes/gateway-invoke.js"
 import { routeGitAuth } from "./routes/git-auth.js"
 import { routeHarnesses } from "./routes/harnesses.js"
@@ -166,7 +168,8 @@ const resourceRouteFamilies: ReadonlyArray<RouteFamily> = [
   routePluginDiscovery,
   routeSessions,
   ({ services, request, response, url }) => routeFiles(services, request, response, url),
-  ({ services, request, response, url }) => routeFs(services, request, response, url),
+  ({ services, request, response, url }) =>
+    routeFs(machineRouteServices(services), request, response, url),
   ({ config, request, response, url }) => routeCloud(config, request, response, url)
 ]
 

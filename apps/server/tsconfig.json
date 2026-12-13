@@ -44,6 +44,9 @@
       "path": "../../packages/harness-manager"
     },
     {
+      "path": "../../packages/machine-routes"
+    },
+    {
       "path": "../../packages/mcp"
     },
     {

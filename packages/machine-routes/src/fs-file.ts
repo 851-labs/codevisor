@@ -4,16 +4,10 @@ import { fileURLToPath } from "node:url"
 
 import type { PathInfo } from "@codevisor/files"
 
-import {
-  HttpFailure,
-  requestedByteRange,
-  run,
-  type ByteRange,
-  type CodevisorServerServices
-} from "../server-context.js"
-import { stringField } from "../unknown-values.js"
 import { expandMachineHome } from "./fs-paths.js"
+import { type ByteRange, HttpFailure, requestedByteRange, stringField } from "./http.js"
 import { servedMediaPreview } from "./media-preview-response.js"
+import type { MachineRouteServices } from "./services.js"
 
 const filesystemMimeTypes: Readonly<Record<string, string>> = {
   ".aac": "audio/aac",
@@ -56,7 +50,7 @@ export const filesystemMimeType = (path: string): string =>
   filesystemMimeTypes[extname(path).toLowerCase()] ?? "application/octet-stream"
 
 const expandRequestedFilePath = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   url: URL
 ): Promise<string> => {
   const requested = url.searchParams.get("path")
@@ -87,7 +81,7 @@ const throwFilesystemFileFailure = (path: string, lastError: unknown): never => 
 }
 
 const serveFilesystemPreview = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   response: ServerResponse,
   resolved: string,
   info: PathInfo
@@ -131,7 +125,7 @@ const writeFilesystemFileHeaders = (
 }
 
 const streamFilesystemFile = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   request: IncomingMessage,
   response: ServerResponse,
   resolved: string,
@@ -161,17 +155,17 @@ const streamFilesystemFile = async (
   return true
 }
 
-const sessionDirectory = async (services: CodevisorServerServices, url: URL): Promise<string> => {
+const sessionDirectory = async (services: MachineRouteServices, url: URL): Promise<string> => {
   const sessionId = url.searchParams.get("sessionId")
   if (sessionId === null || sessionId.length === 0) {
     throw new HttpFailure(400, "sessionId is required for a relative file path", "invalid_path")
   }
-  const session = await run(services.db.getSessionSummary(sessionId.toLowerCase()))
+  const cwd = await services.sessionCwd(sessionId.toLowerCase())
   /* v8 ignore next */
-  if (session.cwd === undefined) {
+  if (cwd === undefined) {
     throw new HttpFailure(409, `Session has no working directory: ${sessionId}`, "missing_cwd")
   }
-  return session.cwd
+  return cwd
 }
 
 interface ResolvedFile {
@@ -179,10 +173,7 @@ interface ResolvedFile {
   readonly info: PathInfo
 }
 
-const resolveFile = async (
-  services: CodevisorServerServices,
-  path: string
-): Promise<ResolvedFile> => {
+const resolveFile = async (services: MachineRouteServices, path: string): Promise<ResolvedFile> => {
   const fallbacks = [
     path.replace(/#L\d+(?:-L?\d+)?$/, ""),
     path.replace(/:\d+(?::\d+)?$/, "")
@@ -201,7 +192,7 @@ const resolveFile = async (
 }
 
 const requestBase = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   url: URL,
   expanded: string
 ): Promise<string> => {
@@ -210,7 +201,7 @@ const requestBase = async (
 }
 
 export const serveFilesystemFile = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   request: IncomingMessage,
   response: ServerResponse,
   url: URL

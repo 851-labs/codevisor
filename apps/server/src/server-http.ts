@@ -1,13 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import type { Project, ProjectLocation } from "@codevisor/api"
-import { decode } from "@codevisor/api"
 import { AttachmentStoreError } from "@codevisor/db"
 import type { CodevisorDatabaseService } from "@codevisor/db"
+import { failureMessage, HttpFailure, run, writeJson } from "@codevisor/machine-routes"
 import { NativeMcpError } from "@codevisor/mcp"
 import { SkillsError } from "@codevisor/skills"
 import { CloneError, GitError, type CheckoutService } from "@codevisor/worktrees"
-import { Effect, Schema } from "effect"
 
 import { routeTag } from "./infra/diagnostics/route-tag.js"
 import { reportServerError } from "./infra/diagnostics/server-diagnostics.js"
@@ -78,44 +77,14 @@ export const assertLocationFolderExists = async (
 }
 
 export { appendAndPublish } from "./routes/mac-chat-store.js"
-
-export const readSchema = async <S extends Schema.ConstraintDecoder<unknown>>(
-  request: IncomingMessage,
-  schema: S
-): Promise<S["Type"]> => {
-  try {
-    return decode(schema)(await readJson(request))
-  } catch (cause) {
-    throw new HttpFailure(400, failureMessage(cause))
-  }
-}
-
-export const readJson = async (request: IncomingMessage): Promise<unknown> => {
-  const chunks: Array<Buffer> = []
-  for await (const chunk of request) {
-    /* v8 ignore next */
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-  }
-  const raw = Buffer.concat(chunks).toString("utf8")
-  if (raw.length === 0) {
-    return {}
-  }
-  try {
-    return JSON.parse(raw) as unknown
-  } catch {
-    throw new HttpFailure(400, "Request body must be valid JSON")
-  }
-}
-
-export const writeJson = (response: ServerResponse, status: number, body: unknown): void => {
-  if (status === 204) {
-    response.writeHead(status)
-    response.end()
-    return
-  }
-  response.writeHead(status, { "Content-Type": "application/json" })
-  response.end(JSON.stringify(body))
-}
+export {
+  failureMessage,
+  HttpFailure,
+  readJson,
+  readSchema,
+  run,
+  writeJson
+} from "@codevisor/machine-routes"
 
 const skillsFailureStatus = (cause: SkillsError) => {
   if (cause.code === "invalid") return 400
@@ -258,23 +227,6 @@ export class BoundedBody {
 
   text(): string {
     return this.bytes().toString("utf8")
-  }
-}
-
-/* v8 ignore next */
-export const failureMessage = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause)
-
-export const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect)
-
-export class HttpFailure extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly code?: string,
-    readonly details?: Readonly<Record<string, unknown>>
-  ) {
-    super(message)
   }
 }
 

@@ -2,7 +2,7 @@ import { join, resolve } from "node:path"
 
 import { FileError, type FileErrorCode, type FileService } from "@codevisor/files"
 
-import { HttpFailure } from "../server-context.js"
+import { HttpFailure } from "./http.js"
 
 export const expandMachineHome = async (
   files: Pick<FileService, "homeDirectory">,

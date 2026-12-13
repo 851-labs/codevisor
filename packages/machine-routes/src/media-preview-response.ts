@@ -1,7 +1,6 @@
 import { MediaPreviewBusy } from "@codevisor/files"
 
-import { HttpFailure } from "../server-context.js"
-import { errorCode } from "../unknown-values.js"
+import { errorCode, HttpFailure } from "./http.js"
 
 export const servedMediaPreview = async (preview: () => Promise<Buffer>): Promise<Buffer> => {
   try {

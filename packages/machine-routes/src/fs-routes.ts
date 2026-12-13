@@ -3,13 +3,6 @@ import { dirname } from "node:path"
 
 import { FsMkdirRequest, type FsListResponse } from "@codevisor/api"
 
-import {
-  HttpFailure,
-  readSchema,
-  writeJson,
-  type CodevisorServerServices
-} from "../server-context.js"
-import { stringField } from "../unknown-values.js"
 import { routeFileDocuments } from "./file-documents.js"
 import { sendFilesystemArchive } from "./fs-archive.js"
 import { deleteFilesystemItems, moveFilesystemItem } from "./fs-edit.js"
@@ -18,11 +11,13 @@ import { expandFsPath, fileFailure } from "./fs-paths.js"
 import { readTextFile } from "./fs-read.js"
 import { receiveFilesystemFile } from "./fs-upload.js"
 import { routeGitReview } from "./git-review.js"
+import { HttpFailure, readSchema, stringField, writeJson } from "./http.js"
+import type { MachineRouteServices } from "./services.js"
 
 export { filesystemMimeType } from "./fs-file.js"
 
 export const routeFs = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -62,7 +57,7 @@ const throwFilesystemMkdirFailure = (path: string, cause: unknown): never => {
 }
 
 const createFilesystemDirectory = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<boolean> => {
@@ -93,7 +88,7 @@ const throwFilesystemListFailure = (path: string, cause: unknown): never => {
 }
 
 const listFilesystemDirectory = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   response: ServerResponse,
   url: URL
 ): Promise<boolean> => {

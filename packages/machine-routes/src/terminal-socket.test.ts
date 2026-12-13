@@ -1,12 +1,11 @@
 import { once } from "node:events"
+import type { AddressInfo } from "node:net"
 
 import { makeTerminalManager, type TerminalManagerService } from "@codevisor/terminal"
 import { Effect } from "effect"
 import { describe, expect, it, onTestFinished } from "vitest"
 import { WebSocket, WebSocketServer } from "ws"
 
-import { listeningPort } from "../test-support-net.js"
-import { field } from "./response-test-support.js"
 import {
   attachTerminalSocket,
   BINARY_OUTPUT,
@@ -16,6 +15,15 @@ import {
   TerminalSocketSender,
   type TerminalSocketLike
 } from "./terminal-socket.js"
+
+const listeningPort = (server: { address(): string | AddressInfo | null }): number => {
+  const address = server.address()
+  if (address === null || typeof address === "string") throw new Error("not listening on TCP")
+  return address.port
+}
+
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined
 
 class FakeSocket implements TerminalSocketLike {
   bufferedAmount = 0

@@ -9,9 +9,9 @@ import {
 } from "@codevisor/worktrees"
 import { Schema } from "effect"
 
-import { HttpFailure, writeJson, type CodevisorServerServices } from "../server-context.js"
-import { folderOwnedBranch } from "../workspace-owned-branch.js"
 import { expandFsPath } from "./fs-paths.js"
+import { HttpFailure, writeJson } from "./http.js"
+import type { MachineRouteServices } from "./services.js"
 
 const failureStatus: Readonly<Record<GitReviewFailureCode, number>> = {
   not_git_repository: 422,
@@ -23,7 +23,7 @@ const failureStatus: Readonly<Record<GitReviewFailureCode, number>> = {
 const isGitDiffMode = Schema.is(GitDiffMode)
 
 const requestedDirectory = async (
-  services: Pick<CodevisorServerServices, "checkouts" | "files">,
+  services: Pick<MachineRouteServices, "checkouts" | "files">,
   url: URL
 ): Promise<string> => {
   const { checkouts } = services
@@ -80,7 +80,7 @@ const branchPullRequest = async (
 const gitReviewPaths = new Set(["/v1/fs/git/diff", "/v1/fs/git/refs", "/v1/fs/git/pull-request"])
 
 export const routeGitReview = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   request: IncomingMessage,
   response: ServerResponse,
   url: URL
@@ -96,7 +96,7 @@ export const routeGitReview = async (
       return true
     }
     if (url.pathname === "/v1/fs/git/pull-request") {
-      const owned = await folderOwnedBranch(services, directory)
+      const owned = await services.ownedBranch(directory)
       const pullRequest = await cachedPullRequest(checkouts, directory, env, { owned })
       writeJson(response, 200, { pullRequest })
       return true

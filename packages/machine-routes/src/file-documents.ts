@@ -3,9 +3,8 @@ import { isAbsolute, resolve } from "node:path"
 
 import type { FileService } from "@codevisor/files"
 
-import { HttpFailure, readJson, writeJson } from "../server-context.js"
-import { errorCode } from "../unknown-values.js"
 import { expandMachineHome, fileFailure } from "./fs-paths.js"
+import { errorCode, HttpFailure, readJson, writeJson } from "./http.js"
 
 const requestedPath = async (files: FileService, url: URL): Promise<string> => {
   const expanded = await expandMachineHome(files, url.searchParams.get("path") ?? "")

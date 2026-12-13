@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { MAX_UPLOAD_BYTES, type FileMetadata } from "@codevisor/api"
 import type { StoredAttachmentObject } from "@codevisor/db"
 import { mediaPreview } from "@codevisor/files"
+import { servedMediaPreview } from "@codevisor/machine-routes"
 
 import {
   attachmentDiskFile,
@@ -17,7 +18,6 @@ import {
   type ByteRange,
   type CodevisorServerServices
 } from "../server-context.js"
-import { servedMediaPreview } from "./media-preview-response.js"
 
 const IMAGE_MAGIC_BYTES: ReadonlyArray<readonly [ReadonlyArray<number>, number]> = [
   [[0x89, 0x50, 0x4e, 0x47], 0],

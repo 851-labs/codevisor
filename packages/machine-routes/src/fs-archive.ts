@@ -2,12 +2,12 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { basename } from "node:path"
 import type { Readable } from "node:stream"
 
-import { HttpFailure, type CodevisorServerServices } from "../server-context.js"
-import { stringField } from "../unknown-values.js"
 import { expandFsPath } from "./fs-paths.js"
+import { HttpFailure, stringField } from "./http.js"
+import type { MachineRouteServices } from "./services.js"
 
 export const sendFilesystemArchive = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   request: IncomingMessage,
   response: ServerResponse,
   url: URL

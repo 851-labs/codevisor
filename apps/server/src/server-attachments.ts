@@ -1,3 +1,4 @@
+export { requestedByteRange, type ByteRange } from "@codevisor/machine-routes"
 import { createHash, randomUUID } from "node:crypto"
 import { constants, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs"
 import { copyFile, rename } from "node:fs/promises"
@@ -60,38 +61,6 @@ export const attachmentDiskFile = async (
   }
   await restoreLegacyObject(services, fileId, record)
   return { path, metadata: record.metadata }
-}
-
-export type ByteRange = { readonly start: number; readonly end: number }
-
-export const requestedByteRange = (
-  header: string | undefined,
-  size: number
-): ByteRange | "invalid" | undefined => {
-  if (header === undefined) return undefined
-  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim())
-  if (match === null || size <= 0) return "invalid"
-  /* v8 ignore next */
-  const startText = match[1] ?? ""
-  /* v8 ignore next */
-  const endText = match[2] ?? ""
-  if (startText.length === 0) {
-    const suffix = Number(endText)
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return "invalid"
-    return { start: Math.max(0, size - suffix), end: size - 1 }
-  }
-  const start = Number(startText)
-  const requestedEnd = endText.length === 0 ? size - 1 : Number(endText)
-  if (
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(requestedEnd) ||
-    start < 0 ||
-    start >= size ||
-    requestedEnd < start
-  ) {
-    return "invalid"
-  }
-  return { start, end: Math.min(requestedEnd, size - 1) }
 }
 
 export const resolvePromptAttachments = async (

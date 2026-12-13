@@ -7,7 +7,7 @@ import {
 import type { TerminalManagerService } from "@codevisor/terminal"
 import { WebSocket } from "ws"
 
-import { failureMessage, run } from "../server-context.js"
+import { failureMessage, run } from "./http.js"
 
 export const TERMINAL_SOCKET_HIGH_WATER = 1024 * 1024
 export const TERMINAL_SOCKET_LOW_WATER = 256 * 1024
