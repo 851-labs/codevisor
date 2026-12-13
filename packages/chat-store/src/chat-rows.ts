@@ -99,6 +99,7 @@ export interface ChatRows {
   readonly latestStreamingAssistant: Op<string | undefined>
   readonly userItemForMessage: (messageId: string) => Op<string | undefined>
 
+  readonly part: (itemId: string, kind: "text" | "plan") => Op<string | undefined>
   readonly putPart: (itemId: string, kind: "text" | "plan", text: string) => Op
 
   readonly route: (key: string) => Op<string | undefined>
@@ -111,6 +112,10 @@ export interface ChatRows {
   readonly deleteEntry: (itemId: string, key: string) => Op
   readonly latestTextEntryKey: (itemId: string, parentId: string) => Op<string | undefined>
   readonly textEntries: (itemId: string, parentId: string) => Op<ReadonlyArray<ChatEntryRow>>
+  readonly entriesInCategory: (itemId: string, category: string) => Op<ReadonlyArray<ChatEntryRow>>
+  readonly entryCount: (itemId: string) => Op<number>
+  readonly firstEntryKey: (itemId: string, category: string) => Op<string | undefined>
+  readonly appToolEntries: (itemId: string) => Op<ReadonlyArray<ChatEntryRow>>
 
   readonly head: (itemId: string, parentId: string) => Op<string | undefined>
   readonly setHead: (itemId: string, parentId: string, key: string) => Op

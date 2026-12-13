@@ -1,4 +1,4 @@
-import { bigint, index, integer, pgTable, primaryKey, text } from "drizzle-orm/pg-core"
+import { bigint, boolean, index, integer, pgTable, primaryKey, text } from "drizzle-orm/pg-core"
 
 import { user } from "./schema.js"
 
@@ -60,10 +60,13 @@ export const cloudChatItem = pgTable(
     messageId: text("message_id"),
     revision: integer("revision").notNull(),
     updatedAt: text("updated_at").notNull(),
-    sealed: text("sealed").notNull()
+    sealed: text("sealed").notNull(),
+    renderable: boolean("renderable").notNull().default(false),
+    rendered: text("rendered")
   },
   (table) => [
     primaryKey({ columns: [table.chatId, table.itemId] }),
+    index("cloud_chat_item_rendered").on(table.chatId, table.renderable, table.position),
     index("cloud_chat_item_position").on(table.chatId, table.position),
     index("cloud_chat_item_streaming").on(table.chatId, table.role, table.status, table.position),
     index("cloud_chat_item_message").on(table.chatId, table.role, table.messageId)

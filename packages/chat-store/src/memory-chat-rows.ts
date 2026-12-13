@@ -82,6 +82,11 @@ const entriesOf = (chat: MemoryChat, itemId: string, parentId: string) =>
     (entry) => entry.itemId === itemId && entry.parentId === parentId && entry.category === "text"
   )
 
+const inCategory = (chat: MemoryChat, itemId: string, category: string) =>
+  [...chat.entries.values()]
+    .filter((entry) => entry.itemId === itemId && entry.category === category)
+    .toSorted((left, right) => left.position - right.position)
+
 const sync = <A>(read: () => A) => Effect.sync(read)
 
 export const memoryChatRows = (chat: MemoryChat, chatId = "chat"): ChatRows => {
@@ -116,6 +121,7 @@ export const memoryChatRows = (chat: MemoryChat, chatId = "chat"): ChatRows => {
             (item) => item.role === "user" && item.messageId === messageId
           )?.id
       ),
+    part: (itemId, kind) => sync(() => chat.parts.get(pair(itemId, kind))?.text),
     putPart: (itemId, kind, text) =>
       sync(() => {
         const key = pair(itemId, kind)
@@ -156,6 +162,11 @@ export const memoryChatRows = (chat: MemoryChat, chatId = "chat"): ChatRows => {
           )[0]?.key
       ),
     textEntries: (itemId, parentId) => sync(() => entriesOf(chat, itemId, parentId)),
+    entriesInCategory: (itemId, category) => sync(() => inCategory(chat, itemId, category)),
+    entryCount: (itemId) =>
+      sync(() => [...chat.entries.values()].filter((entry) => entry.itemId === itemId).length),
+    firstEntryKey: (itemId, category) => sync(() => inCategory(chat, itemId, category)[0]?.key),
+    appToolEntries: (itemId) => sync(() => inCategory(chat, itemId, "tool")),
     head: (itemId, parentId) => sync(() => chat.heads.get(pair(itemId, parentId))),
     setHead: (itemId, parentId, key) =>
       sync(() => {

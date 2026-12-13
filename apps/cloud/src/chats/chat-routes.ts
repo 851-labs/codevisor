@@ -12,6 +12,7 @@ import { z } from "zod"
 import type { AuthenticatedMachine } from "../machine-auth.js"
 import { requireMachine, type MachineEnv } from "../machine-auth.js"
 import { chatCipher, ChatKeyRejected } from "./chat-cipher.js"
+import { renderTouchedItems } from "./chat-render.js"
 import { postgresChatRows } from "./postgres-chat-rows.js"
 
 export const CHAT_KEY_HEADER = "x-codevisor-chat-key"
@@ -80,7 +81,9 @@ chatRoutes.post(
         if (chat === undefined) return { status: "notYours" }
         const rows = postgresChatRows(tx, cipher, chat)
         const outcome = await Effect.runPromise(
-          Effect.tap(applyChatBatch(rows, c.var.machine.deviceId, batch), () => rows.flush)
+          Effect.tap(applyChatBatch(rows, c.var.machine.deviceId, batch), () =>
+            renderTouchedItems(tx, cipher, rows)
+          )
         )
         return { status: "applied", outcome }
       })

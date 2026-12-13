@@ -355,6 +355,7 @@ export const flushChatUnit = async (
   unit: ChatUnit
 ): Promise<void> => {
   if (!unit.pending) return
+  unit.noteTouched()
   await deleteRemoved(tx, chatId, unit)
   await writeItems(tx, cipher, chatId, unit)
   await writeParts(tx, cipher, chatId, unit)

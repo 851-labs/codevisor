@@ -7,12 +7,13 @@ import type {
 } from "@codevisor/chat-store"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
-import { and, asc, desc, eq, gte, like } from "drizzle-orm"
+import { and, desc, eq, like } from "drizzle-orm"
 import { Effect, Schema } from "effect"
 
 import type { ChatCipher } from "./chat-cipher.js"
 import { chatAddress, flushChatUnit } from "./chat-flush.js"
 import { ChatUnit, pairKey, type ChatValues } from "./chat-unit.js"
+import { chatQueries } from "./postgres-chat-queries.js"
 
 export interface ChatRecord {
   readonly chatId: string
@@ -24,6 +25,7 @@ export interface ChatRecord {
 
 export interface PostgresChatRows extends ChatRows {
   readonly flush: Effect.Effect<void>
+  readonly touchedItems: () => ReadonlyArray<string>
 }
 
 const noUsage: ChatUsage = {
@@ -190,6 +192,8 @@ export const postgresChatRows = (
   return {
     chatId,
     flush: io(flush),
+    ...chatQueries(tx, chatId, { entryFrom, chunkFrom, flushed }),
+    touchedItems: () => [...unit.touched].filter((id) => id.length > 0),
     chatState: Effect.sync(() => unit.state),
     setChatState: (state) =>
       Effect.sync(() => {
@@ -210,27 +214,17 @@ export const postgresChatRows = (
         unit.items.set(row.id, row)
         unit.dirtyItems.add(row.id)
       }),
-    latestStreamingAssistant: flushed(async () => {
-      const item = schema.cloudChatItem
-      const [row] = await tx
-        .select({ itemId: item.itemId })
-        .from(item)
-        .where(
-          and(eq(item.chatId, chatId), eq(item.role, "assistant"), eq(item.status, "streaming"))
-        )
-        .orderBy(desc(item.position))
-        .limit(1)
-      return row?.itemId
-    }),
-    userItemForMessage: (messageId) =>
+    part: (itemId, kind) =>
       flushed(async () => {
-        const item = schema.cloudChatItem
+        const pending = unit.dirtyParts.get(pairKey(itemId, kind))
+        if (pending !== undefined) return pending
+        const part = schema.cloudChatPart
         const [row] = await tx
-          .select({ itemId: item.itemId })
-          .from(item)
-          .where(and(eq(item.chatId, chatId), eq(item.role, "user"), eq(item.messageId, messageId)))
-          .limit(1)
-        return row?.itemId
+          .select({ sealed: part.sealed })
+          .from(part)
+          .where(and(eq(part.chatId, chatId), eq(part.itemId, itemId), eq(part.kind, kind)))
+        if (row === undefined) return undefined
+        return cipher.open(chatAddress(chatId, "part", itemId, kind), row.sealed)
       }),
     putPart: (itemId, kind, text) =>
       io(async () => {
@@ -295,40 +289,6 @@ export const postgresChatRows = (
         unit.dirtyEntries.delete(address)
         unit.deletedEntries.add(address)
       }),
-    latestTextEntryKey: (itemId, parentId) =>
-      flushed(async () => {
-        const entry = schema.cloudChatEntry
-        const [row] = await tx
-          .select({ entryKey: entry.entryKey })
-          .from(entry)
-          .where(
-            and(
-              eq(entry.chatId, chatId),
-              eq(entry.itemId, itemId),
-              eq(entry.parentId, parentId),
-              eq(entry.category, "text")
-            )
-          )
-          .orderBy(desc(entry.position))
-          .limit(1)
-        return row?.entryKey
-      }),
-    textEntries: (itemId, parentId) =>
-      flushed(async () => {
-        const entry = schema.cloudChatEntry
-        const rows = await tx
-          .select()
-          .from(entry)
-          .where(
-            and(
-              eq(entry.chatId, chatId),
-              eq(entry.itemId, itemId),
-              eq(entry.parentId, parentId),
-              eq(entry.category, "text")
-            )
-          )
-        return Promise.all(rows.map(entryFrom))
-      }),
     head: (itemId, parentId) =>
       cached(unit.heads, pairKey(itemId, parentId), async () => {
         const head = schema.cloudChatHead
@@ -372,39 +332,6 @@ export const postgresChatRows = (
         unit.pendingChunks.delete(address)
         unit.clearedChunks.add(address)
         unit.lastChunks.set(address, null)
-      }),
-    textChunks: (itemId, key, from, limit) =>
-      flushed(async () => {
-        const chunk = schema.cloudChatTextChunk
-        const rows = await tx
-          .select()
-          .from(chunk)
-          .where(
-            and(
-              eq(chunk.chatId, chatId),
-              eq(chunk.itemId, itemId),
-              eq(chunk.entryKey, key),
-              gte(chunk.position, from)
-            )
-          )
-          .orderBy(asc(chunk.position))
-          .limit(limit)
-        return Promise.all(rows.map((row) => chunkFrom(itemId, key, row)))
-      }),
-    bodyFields: (itemId, key) =>
-      flushed(async () => {
-        const body = schema.cloudChatBodyField
-        const rows = await tx
-          .select()
-          .from(body)
-          .where(and(eq(body.chatId, chatId), eq(body.itemId, itemId), eq(body.entryKey, key)))
-          .orderBy(asc(body.field))
-        return rows.map((row) => ({
-          field: row.field,
-          revision: row.revision,
-          encoding: row.encoding === "json" ? ("json" as const) : ("text" as const),
-          sizeBytes: row.sizeBytes
-        }))
       }),
     deleteBodyField: (itemId, key, field) =>
       Effect.sync(() => {

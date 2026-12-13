@@ -71,6 +71,10 @@ const revisionRows = rowReader({ revision: integer })
 
 const seqRows = rowReader({ seq: integer })
 
+const textRows = rowReader({ text: nullable(text) })
+
+const countRows = rowReader({ count: integer })
+
 const bodyFieldRows = rowReader({
   field: text,
   revision: integer,
@@ -196,6 +200,8 @@ export const sqliteChatRows = (connection: Database.Database, chatId: string): C
     ),
     userItemForMessage: (messageId) =>
       get(() => idRows.maybe(sqlite.prepare(chatSql.userByMessage).get(chatId, messageId))?.id),
+    part: (itemId, kind) =>
+      get(() => textRows.maybe(sqlite.prepare(chatSql.part).get(itemId, kind))?.text ?? undefined),
     putPart: (itemId, kind, partText) =>
       run(chatSql.putPart, `${itemId}:${kind}`, itemId, kind === "text" ? 0 : 1, kind, partText),
     route: (key) =>
@@ -219,6 +225,16 @@ export const sqliteChatRows = (connection: Database.Database, chatId: string): C
       get(() =>
         entryRows.all(sqlite.prepare(entrySql.texts).all(itemId, parentId)).map(entryFromRow)
       ),
+    entriesInCategory: (itemId, category) =>
+      get(() =>
+        entryRows.all(sqlite.prepare(entrySql.inCategory).all(itemId, category)).map(entryFromRow)
+      ),
+    entryCount: (itemId) =>
+      get(() => countRows.one(sqlite.prepare(entrySql.count).get(itemId)).count),
+    firstEntryKey: (itemId, category) =>
+      get(() => keyRows.maybe(sqlite.prepare(entrySql.first).get(itemId, category))?.entry_key),
+    appToolEntries: (itemId) =>
+      get(() => entryRows.all(sqlite.prepare(entrySql.appTools).all(itemId)).map(entryFromRow)),
     head: (itemId, parentId) =>
       get(() => keyRows.maybe(sqlite.prepare(headSql.one).get(itemId, parentId))?.entry_key),
     setHead: (itemId, parentId, key) => run(headSql.set, itemId, parentId, key),
@@ -379,6 +395,7 @@ const chatSql = {
     on conflict(item_id, position) do update set
       kind = excluded.kind, text = excluded.text, revision = chat_parts.revision + 1`,
   route: "select item_id from chat_item_routes where session_id = ? and route_key = ?",
+  part: "select text from chat_parts where item_id = ? and kind = ? order by position limit 1",
   setRoute: `insert into chat_item_routes (session_id, route_key, item_id) values (?, ?, ?)
     on conflict(session_id, route_key) do update set item_id = excluded.item_id`,
   moveTurnRoutes: `update chat_item_routes set item_id = ?
@@ -401,6 +418,14 @@ const entrySql = {
   delete: "delete from transcript_entries where item_id = ? and entry_key = ?",
   latestText: `select entry_key from transcript_entries
     where item_id = ? and parent_id = ? and category = 'text' order by position desc limit 1`,
+  inCategory: `select ${entryColumns} from transcript_entries
+    where item_id = ? and category = ? order by position`,
+  count: "select count(*) as count from transcript_entries where item_id = ?",
+  first: `select entry_key from transcript_entries
+    where item_id = ? and category = ? order by position limit 1`,
+  appTools: `select ${entryColumns} from transcript_entries
+    where item_id = ? and category = 'tool' and payload like '%"codevisorExecution"%"apps"%'
+    order by position`,
   texts: `select ${entryColumns} from transcript_entries
     where item_id = ? and parent_id = ? and category = 'text'`
 }

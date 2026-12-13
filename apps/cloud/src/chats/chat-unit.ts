@@ -53,6 +53,7 @@ export class ChatUnit {
   readonly dirtySessionStates = new Set<string>()
   readonly events: Array<ChatEventRow> = []
   readonly receipts = new Map<string, number>()
+  readonly touched = new Set<string>()
   readonly dirtyReceipts = new Set<string>()
 
   constructor(state: ChatState, revision: number) {
@@ -79,6 +80,19 @@ export class ChatUnit {
       this.dirtyReceipts.size > 0 ||
       this.events.length > 0
     )
+  }
+
+  noteTouched(): void {
+    for (const id of this.dirtyItems) this.touched.add(id)
+    for (const key of [...this.dirtyParts.keys(), ...this.dirtyEntries, ...this.deletedEntries]) {
+      this.touched.add(splitKey(key)[0])
+    }
+    for (const key of [...this.pendingChunks.keys(), ...this.clearedChunks]) {
+      this.touched.add(splitKey(key)[0])
+    }
+    for (const key of [...this.pendingBodies.keys(), ...this.deletedBodies]) {
+      this.touched.add(splitKey(key)[0].split("\u0001")[0] ?? "")
+    }
   }
 
   flushed(): void {

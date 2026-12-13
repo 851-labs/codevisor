@@ -1,5 +1,5 @@
 {
-  "id": "8f9e6951-8ca7-49be-84e0-68add306006e",
+  "id": "c59bf828-7afa-47a6-816b-e3c6718448c7",
   "prevId": "b7e261a1-6f57-4af8-8357-32aa7d9bd157",
   "version": "7",
   "dialect": "postgresql",
@@ -2618,9 +2618,49 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "renderable": {
+          "name": "renderable",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "rendered": {
+          "name": "rendered",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
+        "cloud_chat_item_rendered": {
+          "name": "cloud_chat_item_rendered",
+          "columns": [
+            {
+              "expression": "chat_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "renderable",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "cloud_chat_item_position": {
           "name": "cloud_chat_item_position",
           "columns": [

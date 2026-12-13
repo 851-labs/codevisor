@@ -1,22 +1,56 @@
-import { conformanceScript } from "@codevisor/chat-store"
-import { toBase64Url } from "@codevisor/cloud-crypto"
+import {
+  applyChatBatch,
+  conformanceScript,
+  emptyMemoryChat,
+  memoryChatRows,
+  renderChatItem
+} from "@codevisor/chat-store"
+import { fromBase64Url, toBase64Url } from "@codevisor/cloud-crypto"
+import * as schema from "@codevisor/cloud-db/schema"
 import { SELF } from "cloudflare:test"
+import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 
+import { chatCipher } from "../src/chats/chat-cipher.js"
+import { chatAddress } from "../src/chats/chat-flush.js"
 import { CHAT_KEY_HEADER } from "../src/chats/chat-routes.js"
 import { BASE, connectMachine, devLogin } from "./cloud-test-support.js"
+import { testDb } from "./database-test-support.js"
 
 const chatKey = () => toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
 
 const batch = (after: number, seqs: ReadonlyArray<number>) => ({
   journal: "journal-1",
   after,
-  events: seqs.map((seq, index) => ({
+  events: seqs.map((seq) => ({
     seq,
-    ...conformanceScript[index]!,
+    ...conformanceScript[(seq - 1) % conformanceScript.length]!,
     createdAt: "2026-01-01T00:00:00.000Z"
   }))
 })
+
+const Page = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({ itemId: Schema.String, position: Schema.Number, rendered: Schema.String })
+  ),
+  nextBefore: Schema.optional(Schema.Number)
+})
+
+const decodePage = Schema.decodeUnknownSync(Page)
+
+const comparable = (items: ReadonlyArray<Record<string, unknown>>) =>
+  items.map(
+    ({
+      id: _id,
+      createdAt: _created,
+      updatedAt: _updated,
+      startedAt: _started,
+      endedAt: _ended,
+      textResource: _text,
+      planResource: _plan,
+      ...item
+    }) => item
+  )
 
 const send = (apiKey: string, key: string, chatId: string, body: unknown) =>
   SELF.fetch(`${BASE}/api/machine/chats/${chatId}/events`, {
@@ -61,5 +95,64 @@ describe("a sandbox sending its chat's events", () => {
       body: "{}"
     })
     expect(unsigned.status).toBe(401)
+  })
+
+  it("pages its rendered items back to the account's devices, sealed with the chat key", async () => {
+    const token = await devLogin()
+    const runner = await connectMachine(token, "sandbox-runner")
+    const key = chatKey()
+    const chatId = crypto.randomUUID()
+    const seqs = conformanceScript.map((_, index) => index + 1)
+    expect((await send(runner.apiKey, key, chatId, batch(0, seqs.slice(0, 20)))).status).toBe(200)
+    expect((await send(runner.apiKey, key, chatId, batch(20, seqs.slice(20)))).status).toBe(200)
+
+    const read = (apiKey: string, query = "") =>
+      SELF.fetch(`${BASE}/api/chats/${chatId}/items${query}`, { headers: { "x-api-key": apiKey } })
+    const first = await read(runner.apiKey, "?limit=3")
+    expect(first.status).toBe(200)
+    const page = decodePage(await first.json())
+    const older = decodePage(
+      await (await read(runner.apiKey, `?before=${String(page.nextBefore)}&limit=64`)).json()
+    )
+    const cipher = await chatCipher(fromBase64Url(key))
+    const stored = await Promise.all(
+      [...older.items, ...page.items].map(async (item) =>
+        JSON.parse(await cipher.open(chatAddress(chatId, "rendered", item.itemId), item.rendered))
+      )
+    )
+
+    const reference = emptyMemoryChat()
+    const rows = memoryChatRows(reference, chatId)
+    Effect.runSync(
+      applyChatBatch(rows, runner.deviceId, {
+        journal: "journal-1",
+        after: 0,
+        events: batch(0, seqs).events
+      })
+    )
+    const expected = [...reference.items.values()]
+      .toSorted((left, right) => left.position - right.position)
+      .flatMap((item) => {
+        const rendered = Effect.runSync(renderChatItem(rows, item.id, undefined))
+        return rendered?.renderable === true ? [rendered.item] : []
+      })
+
+    expect(page.items).toHaveLength(3)
+    expect(stored.map((item) => item.sequence)).toEqual(expected.map((item) => item.sequence))
+    expect(comparable(stored)).toEqual(comparable(expected))
+
+    const strangerId = `user-${crypto.randomUUID()}`
+    const theirs = crypto.randomUUID()
+    await testDb()
+      .insert(schema.user)
+      .values({ id: strangerId, name: "Stranger", email: `${strangerId}@example.test` })
+    await testDb()
+      .insert(schema.cloudChat)
+      .values({ chatId: theirs, userId: strangerId, deviceId: "elsewhere", updatedAt: 0 })
+    const foreign = await SELF.fetch(`${BASE}/api/chats/${theirs}/items`, {
+      headers: { "x-api-key": runner.apiKey }
+    })
+    expect(foreign.status).toBe(404)
+    expect((await send(runner.apiKey, key, theirs, batch(0, [1]))).status).toBe(403)
   })
 })

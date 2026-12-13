@@ -75,7 +75,15 @@ export const conformanceScript: ReadonlyArray<ScriptedEvent> = [
   output({
     sessionUpdate: "question",
     questionId: "q-1",
-    questions: [{ question: "Proceed?", header: "Go", options: [{ label: "Yes" }] }]
+    questions: [
+      {
+        id: "go",
+        question: "Proceed?",
+        header: "Go",
+        options: [{ label: "Yes" }],
+        allowsOther: false
+      }
+    ]
   }),
   output({ sessionUpdate: "question_resolved", questionId: "q-1", outcome: "answered" }),
   output({ sessionUpdate: "context_compaction", compactionId: "c-1", status: "started" }),
