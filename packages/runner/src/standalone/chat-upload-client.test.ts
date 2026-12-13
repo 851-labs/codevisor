@@ -1,6 +1,7 @@
+import { CHAT_KEY_HEADER } from "@codevisor/api"
 import { describe, expect, it } from "vitest"
 
-import { CHAT_KEY_HEADER, chatUploadClient, UploadRefused } from "./chat-upload-client.js"
+import { chatUploadClient, UploadRefused } from "./chat-upload-client.js"
 import { discoverEndpoints } from "./standalone-config.js"
 
 const answering = (status: number, body: unknown) => {
@@ -55,8 +56,7 @@ describe("chat upload client", () => {
 describe("cloud endpoints", () => {
   it("uses the advertised api and realtime origins, or the server itself", async () => {
     const advertised = answering(200, {
-      api: "https://api.example/x",
-      realtime: "https://realtime.example"
+      endpoints: { api: "https://api.example/x", realtime: "https://realtime.example" }
     })
     await expect(
       discoverEndpoints("https://cloud.example/", advertised.fetchImpl)
@@ -71,7 +71,10 @@ describe("cloud endpoints", () => {
       discoverEndpoints("https://cloud.example", answering(404, {}).fetchImpl)
     ).resolves.toEqual(plain)
     await expect(
-      discoverEndpoints("https://cloud.example", answering(200, { api: "ftp://x" }).fetchImpl)
+      discoverEndpoints(
+        "https://cloud.example",
+        answering(200, { endpoints: { api: "ftp://x" } }).fetchImpl
+      )
     ).resolves.toEqual(plain)
     await expect(
       discoverEndpoints("https://cloud.example", async () => {

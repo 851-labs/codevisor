@@ -1,8 +1,7 @@
+import { CHAT_KEY_HEADER } from "@codevisor/api"
 import { Schema } from "effect"
 
 import type { PostChatBatch } from "./chat-uploads.js"
-
-export const CHAT_KEY_HEADER = "x-codevisor-chat-key"
 
 const Committed = Schema.Struct({ through: Schema.Number })
 const Resend = Schema.Struct({ resendAfter: Schema.Number })
