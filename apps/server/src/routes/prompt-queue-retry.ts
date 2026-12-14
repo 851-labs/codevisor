@@ -33,7 +33,9 @@ export class ClaimedPromptFailure extends Error {
 }
 
 const pause = (milliseconds: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, milliseconds))
+  new Promise((resolve) => {
+    setTimeout(resolve, milliseconds).unref()
+  })
 
 const settleClaim = async (
   services: CodevisorServerServices,
@@ -108,7 +110,13 @@ const retryFailedDrain = async (
   }
 }
 
-const retryingDrains = new Map<string, Promise<void>>()
+const retryingDrains = new WeakMap<CodevisorServerServices, Map<string, Promise<void>>>()
+
+const retryingDrainsOf = (services: CodevisorServerServices): Map<string, Promise<void>> => {
+  const drains = retryingDrains.get(services) ?? new Map<string, Promise<void>>()
+  retryingDrains.set(services, drains)
+  return drains
+}
 
 export const drainWithRetries = async (
   services: CodevisorServerServices,
@@ -117,17 +125,18 @@ export const drainWithRetries = async (
   sessionId: string,
   drainOnce: () => Promise<void>
 ): Promise<void> => {
-  const retrying = retryingDrains.get(sessionId)
+  const drains = retryingDrainsOf(services)
+  const retrying = drains.get(sessionId)
   if (retrying !== undefined) return retrying
   try {
     await drainOnce()
   } catch (cause) {
     const retry = retryFailedDrain(services, fanout, serverId, sessionId, drainOnce, cause)
-    retryingDrains.set(sessionId, retry)
+    drains.set(sessionId, retry)
     try {
       await retry
     } finally {
-      if (retryingDrains.get(sessionId) === retry) retryingDrains.delete(sessionId)
+      if (drains.get(sessionId) === retry) drains.delete(sessionId)
     }
   }
 }

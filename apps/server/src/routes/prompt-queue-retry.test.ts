@@ -161,4 +161,23 @@ describe("draining a chat's queue when the database fails", () => {
     )
     expect(errors).toHaveLength(1)
   })
+  it("keeps one server's retry from holding up another server's drain of the same chat", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] })
+    const failing = await idleChat()
+    await run(failing.services.db.createPromptQueueItem("chat", "stuck on the first server"))
+    const firstClaim = Promise.withResolvers<void>()
+    vi.spyOn(failing.services.db, "claimPromptQueueItem").mockImplementation(() => {
+      firstClaim.resolve()
+      return locked("claimPromptQueueItem")
+    })
+    const retrying = failing.drain()
+    await firstClaim.promise
+    const other = await idleChat()
+    await run(other.services.db.createPromptQueueItem("chat", "sent by the second server"))
+
+    await other.drain()
+
+    expect(other.prompted()).toEqual(["sent by the second server"])
+    await settleOnFakeTimers(retrying)
+  })
 })
