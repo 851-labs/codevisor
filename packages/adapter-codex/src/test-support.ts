@@ -120,6 +120,8 @@ export class FakeCodexClient implements CodexClient {
           return { turn: { id: "turn-1", status: "inProgress" } }
         case "turn/interrupt":
           return {}
+        case "thread/backgroundTerminals/terminate":
+          return { terminated: true }
         case "thread/compact/start":
           if (this.failCompaction) throw new Error("nothing to compact")
           return {}

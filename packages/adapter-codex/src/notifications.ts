@@ -13,6 +13,7 @@ import {
 import { handleThreadNameUpdated } from "./session-title.js"
 import type { CodexSession } from "./session.js"
 import { refreshCodexSkills } from "./skills.js"
+import { noteTurnCommand } from "./turn-commands.js"
 import { completeNotificationTurn, startNotificationTurn } from "./turn-notifications.js"
 
 type NotificationHandler = (
@@ -56,6 +57,7 @@ const notificationHandlers: ReadonlyMap<string, NotificationHandler> = new Map<
   [
     "item/started",
     (session, payload, route) => {
+      noteTurnCommand(session, payload)
       handleItemNotification(session, payload, route, true)
     }
   ],

@@ -7,6 +7,7 @@ import { confirmSignedOut, rejectsReasoningSummaries } from "./notification-erro
 import { cancelPendingQuestions } from "./questions.js"
 import { refreshCodexSessionTitle } from "./session-title.js"
 import type { CodexSession } from "./session.js"
+import { forgetTurnCommands } from "./turn-commands.js"
 import { exhaustedWindowReset } from "./usage.js"
 
 type TurnError = CodexSession["pendingTurnError"]
@@ -36,6 +37,7 @@ export const startNotificationTurn = (
   const turn = isRecord(payload.turn) ? payload.turn : {}
   session.activeTurnId = typeof turn.id === "string" ? turn.id : randomUUID()
   session.pendingTurnError = undefined
+  forgetTurnCommands(session)
   if (session.heldTurnId !== undefined) return
 
   void session.emit({

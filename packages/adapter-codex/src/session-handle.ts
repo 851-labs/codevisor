@@ -14,6 +14,7 @@ import { isRecord } from "./internal.js"
 import { CODEX_MODES, configOptionsFor, currentCodexModelFor } from "./models.js"
 import { cancelPendingQuestions } from "./questions.js"
 import type { CodexSession } from "./session.js"
+import { endTurnCommands } from "./turn-commands.js"
 import { completeNotificationTurn } from "./turn-notifications.js"
 import { startCodexTurn } from "./turn-start.js"
 
@@ -32,6 +33,7 @@ const cancelTurn = (session: CodexSession) =>
         turnId
       })
     } catch {}
+    await endTurnCommands(session)
     return { runtimeState: "reusable" as const }
   })
 

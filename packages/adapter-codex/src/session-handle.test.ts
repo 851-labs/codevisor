@@ -209,6 +209,47 @@ describe("CodexProvider", () => {
     expect(events.every((event) => event.kind !== "session.error")).toBe(true)
   })
 
+  it("ends the commands the stopped turn started, and leaves earlier turns' commands running", async () => {
+    const { client, created, nextEvent } = await setup()
+    const commandStarted = (turnId: string, processId: string) => {
+      const shown = nextEvent((event) => payloadField(event, "sessionUpdate") === "tool_call")
+      client.emit("item/started", {
+        threadId: "thread-new",
+        turnId,
+        item: { type: "commandExecution", id: `exec-${processId}`, command: "sleep", processId }
+      })
+      return shown
+    }
+    const turn = async (turnId: string) => {
+      const requested = client.nextRequest("turn/start")
+      const prompt = run(created!.handle.prompt("work"))
+      await requested
+      const started = nextEvent((event) => payloadField(event, "turnState") === "started")
+      client.emit("turn/started", { threadId: "thread-new", turn: { id: turnId } })
+      await started
+      return { prompt }
+    }
+    const ended = (turnId: string, status: string) =>
+      client.emit("turn/completed", { threadId: "thread-new", turn: { id: turnId, status } })
+
+    const earlier = await turn("turn-dev-server")
+    await commandStarted("turn-dev-server", "dev-server")
+    ended("turn-dev-server", "completed")
+    await earlier.prompt
+    const stopped = await turn("turn-sleep")
+    await commandStarted("turn-sleep", "sleep-300")
+    await run(created!.handle.cancel)
+    ended("turn-sleep", "interrupted")
+    await stopped.prompt
+
+    const terminated = client.requests.filter(
+      (request) => request.method === "thread/backgroundTerminals/terminate"
+    )
+    expect(terminated.map((request) => request.params)).toEqual([
+      { threadId: "thread-new", processId: "sleep-300" }
+    ])
+  })
+
   it("steers the active turn by id and declines once it has ended", async () => {
     const { client, created, nextEvent } = await setup()
     const steer = created!.handle.steer
