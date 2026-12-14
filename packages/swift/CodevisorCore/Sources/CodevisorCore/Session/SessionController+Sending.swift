@@ -39,7 +39,6 @@ extension SessionController {
       queueSendSignal &+= 1
     } else {
       requestUserSendAnimation(for: message.id)
-      pendingSendStartedAt = Date()
     }
     sends.enqueue(message, attachmentIDs: sent.map(\.id), route: .agent(delivery, landsInQueue: landsInQueue))
     composerText = ""

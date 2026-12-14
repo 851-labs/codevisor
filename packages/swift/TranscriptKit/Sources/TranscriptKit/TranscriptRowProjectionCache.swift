@@ -129,7 +129,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
     case interaction(String)
     case setup
     case setupAfter(UUID)
-    case startingAgent
     case backgroundTask
     case updateGate
     case connecting
@@ -180,7 +179,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
       case let .interaction(id): "interaction:\(id)"
       case .setup: "special:setup"
       case let .setupAfter(id): "setup-after:\(id.uuidString)"
-      case .startingAgent: "special:starting-agent"
       case .backgroundTask: "special:background"
       case .updateGate: "special:update-gate"
       case .connecting: "special:connecting"
@@ -205,7 +203,7 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
       case .delivery, .botTyping, .active, .activePlanning, .activePlanHeader, .activePlanMarkdown,
         .activeResult, .activeWorkedHeader, .activeWorkedItem, .activeChrome,
         .activeMarkdown, .activeAttachment, .activePluginApps, .setupRequest, .interaction, .setup, .setupAfter,
-        .startingAgent, .backgroundTask, .updateGate, .connecting, .sandboxPower, .error,
+        .backgroundTask, .updateGate, .connecting, .sandboxPower, .error,
         .statusError, .bottomSpacer:
         false
       }
@@ -238,8 +236,7 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
         let .forkMarker(id), let .eventMarker(id):
         id
       case .botMessage, .botTimestamp, .botAuthorName, .delivery, .botTyping, .setupRequest, .interaction, .setup,
-        .setupAfter, .startingAgent,
-        .backgroundTask,
+        .setupAfter, .backgroundTask,
         .updateGate, .connecting, .sandboxPower, .error, .statusError, .bottomSpacer:
         nil
       }
@@ -275,7 +272,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
     case interaction(TranscriptInteraction, inBotConversation: Bool)
     case setup([SessionSetupPhase])
     case optimistic(UserMessage)
-    case startingAgent
     case backgroundTask(String)
     case updateGate(String)
     case connecting(String)
@@ -369,11 +365,5 @@ public actor TranscriptRowProjectionCache {
     options: TranscriptProjectionOptions
   ) throws -> [TranscriptPresentationRow] {
     try TranscriptRowAssembly.assemble(input, options: options)
-  }
-
-  static func showsOptimisticAgentActivity(_ input: TranscriptProjectionInput) -> Bool {
-    guard input.activityMessage == nil, input.sessionErrorMessage == nil, !input.awaitsConnection else { return false }
-    if case .failed = input.status { return false }
-    return input.setupPhases.allSatisfy(\.isSucceeded)
   }
 }

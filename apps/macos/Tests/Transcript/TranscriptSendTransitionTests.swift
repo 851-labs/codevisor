@@ -59,7 +59,7 @@ struct TranscriptSendTransitionTests {
     let history = try #require(view.mountedHosts[fixture.historyRow.layoutKey])
     let before = view.sendTransitionScreenY(of: history)
 
-    let status = TranscriptVirtualRow(id: .startingAgent, content: .startingAgent, estimatedHeight: 32)
+    let status = TranscriptVirtualRow(id: .connecting, content: .connecting("Connecting"), estimatedHeight: 32)
     view.sendTransitions.animatingContentShift {
       fixture.replaceRows(inserting: status)
     }
@@ -168,7 +168,7 @@ struct TranscriptSendTransitionTests {
     let pillBefore = pill.frame
     let bubbleSprings = springs(on: pill, matching: TranscriptSendMotion.bubble)
 
-    let status = TranscriptVirtualRow(id: .startingAgent, content: .startingAgent, estimatedHeight: 40)
+    let status = TranscriptVirtualRow(id: .connecting, content: .connecting("Connecting"), estimatedHeight: 40)
     view.sendTransitions.animatingContentShift {
       fixture.replaceRows(inserting: status)
     }

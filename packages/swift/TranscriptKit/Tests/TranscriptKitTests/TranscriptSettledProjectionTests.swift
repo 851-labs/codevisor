@@ -103,7 +103,7 @@ struct TranscriptSettledProjectionTests {
 
   nonisolated private static let sessionID = UUID()
   nonisolated private static let row = TranscriptPresentationRow(
-    id: .startingAgent, content: .startingAgent, estimatedHeight: 44)
+    id: .connecting, content: .connecting("Connecting"), estimatedHeight: 44)
 
   private static let input = TranscriptProjectionInput(
     settledConversation: [],

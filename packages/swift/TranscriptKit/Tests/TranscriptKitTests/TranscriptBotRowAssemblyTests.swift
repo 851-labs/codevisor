@@ -39,7 +39,7 @@ struct TranscriptBotRowAssemblyTests {
         .botTyping,
       ])
     #expect(groupTails(rows) == ["b1": false, "b2": true, "n1": true])
-    #expect(!rows.contains { $0.id.isActiveRow || $0.id == .startingAgent })
+    #expect(!rows.contains { $0.id.isActiveRow })
   }
 
   @Test func placesAPluginAppFromTheBotsWorkBetweenTheMessagesAroundIt() throws {

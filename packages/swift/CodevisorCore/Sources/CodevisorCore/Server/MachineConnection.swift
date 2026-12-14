@@ -10,7 +10,6 @@ public final class MachineConnection {
   public internal(set) var availability: ServerAvailability?
   public internal(set) var reportedIcon: String?
   public internal(set) var isWaitingForGit = false
-  public private(set) var connectedSince: Date?
 
   let navigationSync = MachineNavigationSync()
   let serverUpdate = ServerUpdateState()
@@ -85,7 +84,6 @@ public final class MachineConnection {
   }
 
   func markReady() {
-    if availability != .ready { connectedSince = Date() }
     availability = .ready
     reconnectNotice.update(isActive: false)
     awayNotice.update(isActive: false)

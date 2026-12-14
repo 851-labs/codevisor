@@ -9,11 +9,11 @@ extension SessionController {
     return TranscriptAutoResumeStamp.stamping(model?.autoResume, onto: settled)
   }
   public var activeItem: ConversationItem? {
-    guard !holdsTurnForConnection else { return nil }
+    guard model?.unacceptedTurnPromptID == nil else { return nil }
     return TranscriptAutoResumeStamp.stamping(model?.autoResume, onto: model?.activeItem)
   }
   public var activeItemRevision: UInt64 { model?.activeItemRevision ?? 0 }
-  public var hasActiveItem: Bool { (model?.hasActiveItem ?? false) && !holdsTurnForConnection }
+  public var hasActiveItem: Bool { (model?.hasActiveItem ?? false) && model?.unacceptedTurnPromptID == nil }
   public var transcriptProjectionKey: TranscriptProjectionKey {
     TranscriptProjectionKey(
       sessionID: transcriptProjectionID,
@@ -43,8 +43,7 @@ extension SessionController {
       botConversation: presentedBotConversation,
       outgoingMessages: outgoing.messages,
       deliveries: outgoing.deliveries,
-      sandboxPower: sandboxPower,
-      awaitsConnection: awaitsConnection
+      sandboxPower: sandboxPower
     )
   }
 
@@ -66,12 +65,11 @@ extension SessionController {
     let queued = unsentAgentSends
     var messages = (model?.transcriptPendingMessages ?? []) + queued.map(\.message)
     var deliveries = model?.transcriptDeliveries ?? [:]
-    for entry in sends.unsent where !entry.route.landsInPromptQueue {
-      guard case .agent = entry.route, deliveries[entry.message.id] == nil else { continue }
-      deliveries[entry.message.id] = entry.delivery
-    }
     var waiting = Set(messages.map(\.id)).intersection(pendingMessageIDs)
     if let turnPrompt = model?.unacceptedTurnPromptID { waiting.insert(turnPrompt) }
+    for entry in sends.unsent where waiting.contains(entry.message.id) && deliveries[entry.message.id] == nil {
+      deliveries[entry.message.id] = entry.delivery
+    }
     for id in waiting { deliveries[id] = sendingWhileReconnecting(deliveries[id]) }
     let opensChat = model.map { $0.settledConversation.isEmpty && $0.activeItem == nil } ?? true
     let opening = opensChat && !messages.isEmpty ? messages.removeFirst() : nil
@@ -110,11 +108,6 @@ extension SessionController {
 
   private var awaitsConnection: Bool {
     isWaitingForConnection && (model?.unacceptedTurnPromptID != nil || !pendingMessageIDs.isEmpty)
-  }
-
-  private var holdsTurnForConnection: Bool {
-    guard let model, model.unacceptedTurnPromptID != nil else { return false }
-    return model.turnPromptWaitedForConnection || isWaitingForConnection
   }
 
   private var pendingMessageIDs: Set<UUID> {
