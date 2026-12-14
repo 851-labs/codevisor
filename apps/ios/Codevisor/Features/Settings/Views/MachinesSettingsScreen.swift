@@ -18,7 +18,7 @@ struct MachinesSettingsScreen: View {
   }
 
   private var accountMachines: [CodevisorMachine] {
-    machines.allMachines.filter { !$0.isLocal }
+    machines.chatMachines.filter { !$0.isLocal }
   }
 
   var body: some View {
@@ -80,7 +80,6 @@ struct MachinesSettingsScreen: View {
     let presence = cloudMachine(for: machine)
     return MachineSettingsRowLabel(
       name: machine.name,
-      sandbox: presence?.ephemeral,
       icon: SidebarGroupIcon.machine(machine.id, in: machines).image,
       connection: MachineConnectionPresentation(machine, environment: environment),
       keyChanged: keyChanged(presence),

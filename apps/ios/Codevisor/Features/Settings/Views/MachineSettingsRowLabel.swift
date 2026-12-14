@@ -1,10 +1,8 @@
-import CodevisorCore
 import CodevisorUI
 import SwiftUI
 
 struct MachineSettingsRowLabel: View {
   let name: String
-  let sandbox: CloudEphemeralOrigin?
   let icon: Image
   let connection: MachineConnectionPresentation
   let keyChanged: Bool
@@ -12,7 +10,7 @@ struct MachineSettingsRowLabel: View {
 
   var body: some View {
     Label {
-      MachineNameText(name: name, sandbox: sandbox)
+      Text(name)
       status
     } icon: {
       icon.foregroundStyle(.secondary)
