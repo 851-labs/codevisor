@@ -132,15 +132,26 @@ test("a failure in any step stops the command and preserves its exit status", as
   assert.equal(await runSwiftTests([], killed), 1)
 })
 
-test("a test bundle that runs past its time limit is stopped and reported", async (t) => {
+test("a test bundle that runs past its time limit is stopped and names the tests still running", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "test-swift-"))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const helper = join(directory, "stuck-helper")
-  writeFileSync(helper, "#!/bin/sh\nexec sleep 60\n")
+  const output = [
+    "◇ Test run started.",
+    '◇ Test "Finishes" started.',
+    '◇ Test "Hangs" started.',
+    '◇ Test "Resends what failed after a restart" started.',
+    "◇ Test case passing 1 argument to retried(count:) started.",
+    "◇ Test retried(count:) started.",
+    '✔ Test "Finishes" passed after 0.001 seconds.',
+    '✔ Test "Resends what failed after a restart" passed after 0.001 seconds.',
+    "✔ Test retried(count:) with 2 test cases passed after 0.002 seconds."
+  ]
+  writeFileSync(helper, `#!/bin/sh\ncat <<'EOF'\n${output.join("\n")}\nEOF\nexec sleep 60\n`)
   chmodSync(helper, 0o755)
 
-  const result = await runBundle(helper, "Stuck.xctest", [], process.env, 100)
+  const result = await runBundle(helper, "Stuck.xctest", [], process.env, 500)
 
-  assert.equal(result.timedOut, true)
-  assert.equal(result.signal, "SIGKILL")
+  assert.deepEqual([result.timedOut, result.signal], [true, "SIGKILL"])
+  assert.deepEqual(result.stillRunning, ['"Hangs"'])
 })
