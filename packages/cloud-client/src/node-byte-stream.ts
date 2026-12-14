@@ -4,9 +4,9 @@ import {
   BYTE_STREAM_INITIAL_CREDIT_BYTES,
   BYTE_STREAM_MAX_CHUNK_BYTES,
   byteStreamSealedBytes,
-  parseByteStreamChannelParams,
-  type ChannelHandler
-} from "@codevisor/cloud-client"
+  parseByteStreamChannelParams
+} from "./byte-stream.js"
+import type { ChannelHandler } from "./incoming-channel.js"
 
 type LocalHalf = "open" | "fin-pending" | "fin-sent"
 

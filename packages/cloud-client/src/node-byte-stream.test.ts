@@ -1,18 +1,24 @@
 import { once } from "node:events"
+import type { AddressInfo } from "node:net"
 import { createServer, Socket } from "node:net"
 
 import type { ChannelCloseReason } from "@codevisor/api"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
 import {
   BYTE_STREAM_INITIAL_CREDIT_BYTES,
   BYTE_STREAM_MAX_CHUNK_BYTES,
   byteStreamSealedBytes,
   codevisorLoopbackParams,
   type IncomingChannel
-} from "@codevisor/cloud-client"
-import { afterEach, describe, expect, it, vi } from "vitest"
+} from "./index.js"
+import { byteStreamChannelHandler } from "./node-byte-stream.js"
 
-import { listeningPort } from "../test-support-net.js"
-import { byteStreamChannelHandler } from "./cloud-byte-stream.js"
+const listeningPort = (server: { address(): string | AddressInfo | null }): number => {
+  const address = server.address()
+  if (address === null || typeof address === "string") throw new Error("not listening on TCP")
+  return address.port
+}
 
 class FakeChannel implements IncomingChannel {
   channelId = "channel-1"

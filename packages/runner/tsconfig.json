@@ -18,8 +18,12 @@
     { "path": "../adapter-pi" },
     { "path": "../agent-runtime" },
     { "path": "../api" },
+    { "path": "../chat-store" },
+    { "path": "../cloud-client" },
+    { "path": "../cloud-crypto" },
     { "path": "../files" },
     { "path": "../git-hosts" },
+    { "path": "../machine-routes" },
     { "path": "../processes" },
     { "path": "../terminal" },
     { "path": "../worktrees" }

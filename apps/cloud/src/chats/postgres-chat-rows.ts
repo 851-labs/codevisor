@@ -5,14 +5,14 @@ import type {
   ChatTextChunk,
   ChatUsage
 } from "@codevisor/chat-store"
+import { chatAddress, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { and, desc, eq, like } from "drizzle-orm"
 import { Effect, Schema } from "effect"
 
 import { decodeAttention } from "./chat-attention.js"
-import type { ChatCipher } from "./chat-cipher.js"
-import { chatAddress, flushChatUnit } from "./chat-flush.js"
+import { flushChatUnit } from "./chat-flush.js"
 import { ChatUnit, pairKey, type ChatValues } from "./chat-unit.js"
 import { chatQueries } from "./postgres-chat-queries.js"
 

@@ -6,6 +6,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./standalone": {
+      "types": "./dist/standalone/standalone-runner.d.ts",
+      "import": "./dist/standalone/standalone-runner.js"
     }
   },
   "scripts": {
@@ -26,8 +30,12 @@
     "@codevisor/adapter-pi": "workspace:*",
     "@codevisor/agent-runtime": "workspace:*",
     "@codevisor/api": "workspace:*",
+    "@codevisor/chat-store": "workspace:*",
+    "@codevisor/cloud-client": "workspace:*",
+    "@codevisor/cloud-crypto": "workspace:*",
     "@codevisor/files": "workspace:*",
     "@codevisor/git-hosts": "workspace:*",
+    "@codevisor/machine-routes": "workspace:*",
     "@codevisor/processes": "workspace:*",
     "@codevisor/terminal": "workspace:*",
     "@codevisor/worktrees": "workspace:*",

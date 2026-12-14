@@ -3,6 +3,7 @@ import type { Socket } from "node:net"
 
 import { CODEVISOR_BROWSER_EXTENSION_ID } from "@codevisor/automation"
 import type { CodevisorDatabaseService } from "@codevisor/db"
+import { attachTerminalSocket } from "@codevisor/machine-routes"
 import type { WebSocket, WebSocketServer } from "ws"
 
 import type { ClientControlBroker } from "../infra/client-control.js"
@@ -17,7 +18,6 @@ import { attachLivePreviewSocket, LIVE_PREVIEW_SOCKET_PATH } from "./live-previe
 import { adaptDirectSocket } from "./net-direct.js"
 import { displayIdOf, spliceVNCSocket, VNC_SOCKET_PATH } from "./screen-sharing-vnc.js"
 import { attachSyncEventSocket } from "./sync-event-socket.js"
-import { attachTerminalSocket } from "./terminal-socket.js"
 
 export interface SocketUpgrade {
   readonly services: CodevisorServerServices

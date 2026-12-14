@@ -13,6 +13,12 @@ import {
   type MemoryChat,
   type SessionValue
 } from "@codevisor/chat-store"
+import {
+  chatAddress,
+  chatCipher,
+  ChatKeyRejected,
+  type ChatCipher
+} from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudDatabase } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { asc, eq } from "drizzle-orm"
@@ -20,8 +26,6 @@ import type { PgColumn } from "drizzle-orm/pg-core"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 
-import { chatCipher, ChatKeyRejected, type ChatCipher } from "../../src/chats/chat-cipher.ts"
-import { chatAddress } from "../../src/chats/chat-flush.ts"
 import { settleCloudChats } from "../../src/chats/chat-settle.ts"
 import { cloudAgentHost } from "../../src/chats/cloud-agent-host.ts"
 import { cloudChatStore } from "../../src/chats/cloud-chat-store.ts"

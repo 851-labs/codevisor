@@ -8,6 +8,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./chat-cipher": {
+      "@codevisor/source": "./src/chat-cipher.ts",
+      "types": "./dist/chat-cipher.d.ts",
+      "import": "./dist/chat-cipher.js"
+    },
     "./sealed-package": {
       "@codevisor/source": "./src/sealed-package.ts",
       "types": "./dist/sealed-package.d.ts",

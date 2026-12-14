@@ -1,12 +1,11 @@
-import { AttachmentRef, type PromptOrigin } from "@codevisor/api"
+import { AttachmentRef, type PromptOrigin, type RunnerChatPromptCommand } from "@codevisor/api"
 import { writeUserPrompt } from "@codevisor/chat-core"
+import { chatAddress, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { and, asc, eq } from "drizzle-orm"
 import { Effect, Schema } from "effect"
 
-import type { ChatCipher } from "./chat-cipher.js"
-import { chatAddress } from "./chat-flush.js"
 import { cloudChatStore } from "./cloud-chat-store.js"
 import type { PostgresChatRows } from "./postgres-chat-rows.js"
 
@@ -16,12 +15,7 @@ export interface ChatPrompt {
   readonly origin?: PromptOrigin
 }
 
-export interface PromptCommand {
-  readonly type: "prompt"
-  readonly promptId: string
-  readonly text: string
-  readonly attachments?: ReadonlyArray<AttachmentRef>
-}
+export type PromptCommand = typeof RunnerChatPromptCommand.Type
 
 export interface TurnState {
   turnLive: boolean

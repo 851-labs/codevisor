@@ -1,11 +1,10 @@
 import { parseJsonRecord, renderChatItem } from "@codevisor/chat-store"
+import { chatAddress, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { and, eq } from "drizzle-orm"
 import { Effect } from "effect"
 
-import type { ChatCipher } from "./chat-cipher.js"
-import { chatAddress } from "./chat-flush.js"
 import type { PostgresChatRows } from "./postgres-chat-rows.js"
 
 export const renderTouchedItems = (tx: CloudQueries, cipher: ChatCipher, rows: PostgresChatRows) =>

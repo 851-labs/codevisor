@@ -1,13 +1,13 @@
 import type { ServerResponse } from "node:http"
 
-import { HttpFailure, writeJson, type CodevisorServerServices } from "../server-context.js"
-import { stringField } from "../unknown-values.js"
 import { expandFsPath, fileFailure } from "./fs-paths.js"
+import { HttpFailure, stringField, writeJson } from "./http.js"
+import type { MachineRouteServices } from "./services.js"
 
 export const READ_DEFAULT_LINES = 2_000
 
 export const readTextFile = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   response: ServerResponse,
   url: URL
 ): Promise<boolean> => {

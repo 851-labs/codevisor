@@ -9,10 +9,10 @@ import {
   parseRemoteSessionKey,
   type ExecTaskEvent
 } from "@codevisor/api"
+import { expandFsPath } from "@codevisor/machine-routes"
 
 import type { ExecCommand, ExecTasks, FinishedExecTask } from "../infra/exec-tasks.js"
 import { HttpFailure, matchRoute, readSchema, swallowError, writeJson } from "../server-context.js"
-import { expandFsPath } from "./fs-paths.js"
 import type { RouteContext } from "./route-context.js"
 
 export const routeExec = async (route: RouteContext): Promise<boolean> => {

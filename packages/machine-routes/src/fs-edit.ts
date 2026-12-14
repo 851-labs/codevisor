@@ -3,17 +3,12 @@ import { dirname } from "node:path"
 
 import { FsDeleteRequest, FsMoveRequest } from "@codevisor/api"
 
-import {
-  HttpFailure,
-  readSchema,
-  writeJson,
-  type CodevisorServerServices
-} from "../server-context.js"
-import { stringField } from "../unknown-values.js"
 import { expandFsPath, fileFailure } from "./fs-paths.js"
+import { HttpFailure, readSchema, stringField, writeJson } from "./http.js"
+import type { MachineRouteServices } from "./services.js"
 
 export const moveFilesystemItem = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<boolean> => {
@@ -28,7 +23,7 @@ export const moveFilesystemItem = async (
 }
 
 export const deleteFilesystemItems = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<boolean> => {

@@ -5,12 +5,12 @@ import {
   readTranscriptText,
   type AgentHost
 } from "@codevisor/chat-store"
+import type { ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { and, desc, eq } from "drizzle-orm"
 import { Effect } from "effect"
 
-import type { ChatCipher } from "./chat-cipher.js"
 import { sendChatPrompt } from "./chat-prompt-routes.js"
 import type { PromptCommand } from "./chat-prompts.js"
 import { postgresChatRows, type PostgresChatRows } from "./postgres-chat-rows.js"

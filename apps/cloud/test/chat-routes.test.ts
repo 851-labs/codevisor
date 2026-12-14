@@ -7,13 +7,12 @@ import {
   renderChatItem
 } from "@codevisor/chat-store"
 import { fromBase64Url, toBase64Url } from "@codevisor/cloud-crypto"
+import { chatAddress, chatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import * as schema from "@codevisor/cloud-db/schema"
 import { SELF } from "cloudflare:test"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 
-import { chatCipher } from "../src/chats/chat-cipher.js"
-import { chatAddress } from "../src/chats/chat-flush.js"
 import { BASE, connectMachine, devLogin } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
 

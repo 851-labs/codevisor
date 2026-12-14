@@ -4,12 +4,12 @@ import { PassThrough, type Readable } from "node:stream"
 
 import type { UploadConflict } from "@codevisor/files"
 
-import { HttpFailure, writeJson, type CodevisorServerServices } from "../server-context.js"
-import { stringField } from "../unknown-values.js"
 import { expandFsPath, fileFailure } from "./fs-paths.js"
+import { HttpFailure, stringField, writeJson } from "./http.js"
+import type { MachineRouteServices } from "./services.js"
 
 export const receiveFilesystemFile = async (
-  services: CodevisorServerServices,
+  services: MachineRouteServices,
   request: IncomingMessage,
   response: ServerResponse,
   url: URL

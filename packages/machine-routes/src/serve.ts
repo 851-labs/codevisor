@@ -1,0 +1,101 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+
+import { WebSocketServer } from "ws"
+
+import { routeFs } from "./fs-routes.js"
+import { failureMessage, HttpFailure, writeJson } from "./http.js"
+import type { MachineRouteServices } from "./services.js"
+import { routeTerminals } from "./terminal-routes.js"
+import { attachTerminalSocket } from "./terminal-socket.js"
+
+export interface ServedMachineRoutes {
+  readonly baseUrl: string
+  readonly close: () => Promise<void>
+}
+
+const portOf = (address: string | AddressInfo | null): number => {
+  if (address === null || typeof address === "string") throw new Error("The routes aren't on TCP")
+  return address.port
+}
+
+const numberParam = (url: URL, name: string): number => {
+  const parsed = Number(url.searchParams.get(name) ?? "0")
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+}
+
+const terminalSocketId = (pathname: string): string | undefined => {
+  const parts = pathname.split("/").filter(Boolean)
+  return parts.length === 4 &&
+    parts[0] === "v1" &&
+    parts[1] === "terminals" &&
+    parts[3] === "socket"
+    ? decodeURIComponent(parts[2]!)
+    : undefined
+}
+
+const answer = async (
+  services: MachineRouteServices,
+  request: IncomingMessage,
+  response: ServerResponse
+): Promise<void> => {
+  const url = new URL(request.url ?? "/", "http://127.0.0.1")
+  try {
+    if (await routeFs(services, request, response, url)) return
+    if (await routeTerminals(services.terminal, request, response, url)) return
+    writeJson(response, 404, { error: `Not found: ${url.pathname}` })
+  } catch (cause) {
+    if (response.headersSent) {
+      response.end()
+      return
+    }
+    if (cause instanceof HttpFailure) {
+      writeJson(response, cause.status, {
+        error: cause.message,
+        ...(cause.code === undefined ? {} : { code: cause.code })
+      })
+      return
+    }
+    writeJson(response, 500, { error: failureMessage(cause) })
+  }
+}
+
+export const serveMachineRoutes = async (
+  services: MachineRouteServices
+): Promise<ServedMachineRoutes> => {
+  const sockets = new WebSocketServer({ noServer: true })
+  const server = createServer((request, response) => {
+    void answer(services, request, response)
+  })
+  server.on("upgrade", (request, socket, head) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1")
+    const terminalId = terminalSocketId(url.pathname)
+    if (terminalId === undefined || request.method !== "GET") {
+      socket.destroy()
+      return
+    }
+    sockets.handleUpgrade(request, socket, head, (webSocket) => {
+      webSocket.on("error", () => undefined)
+      void attachTerminalSocket(
+        services.terminal,
+        terminalId,
+        {
+          lastOutputSeq: numberParam(url, "lastOutputSeq"),
+          protocol: numberParam(url, "protocol")
+        },
+        webSocket
+      ).catch(() => webSocket.close())
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const port = portOf(server.address())
+  return {
+    baseUrl: `http://127.0.0.1:${String(port)}`,
+    close: () =>
+      new Promise((resolve) => {
+        for (const client of sockets.clients) client.terminate()
+        server.closeAllConnections()
+        server.close(() => resolve())
+      })
+  }
+}

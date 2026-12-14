@@ -7,6 +7,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./node-proxy": {
+      "types": "./dist/node-proxy.d.ts",
+      "import": "./dist/node-proxy.js"
+    },
     "./node-socket": {
       "types": "./dist/node-socket.d.ts",
       "import": "./dist/node-socket.js"

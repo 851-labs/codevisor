@@ -1,0 +1,169 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import type { AgentRuntimeService, RuntimeEvent } from "@codevisor/agent-runtime"
+import { Effect } from "effect"
+import { describe, expect, it, onTestFinished } from "vitest"
+
+import { idleRuntime } from "../test-support.js"
+import { openChatBindings } from "./chat-bindings.js"
+import { makeChatCommands } from "./chat-commands.js"
+
+const dataDir = () => {
+  const directory = mkdtempSync(join(tmpdir(), "runner-chats-"))
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
+  return directory
+}
+
+const recordingRuntime = () => {
+  const calls: Array<string> = []
+  const loaded = new Set<string>()
+  const turns: Array<() => void> = []
+  const runtime: AgentRuntimeService = {
+    ...idleRuntime(),
+    createAgentSession: (harnessId, cwd) =>
+      Effect.sync(() => {
+        calls.push(`create ${harnessId} ${cwd}`)
+        loaded.add("agent-1")
+        return "agent-1"
+      }),
+    loadAgentSession: (_harnessId, agentSessionId) =>
+      Effect.sync(() => {
+        calls.push(`load ${agentSessionId}`)
+        loaded.add(agentSessionId)
+        return { sessionId: agentSessionId, configOptions: [] }
+      }),
+    loadedAgentSessionIds: () => [...loaded],
+    prompt: (sessionId, input) =>
+      Effect.promise(
+        () =>
+          new Promise((resolve) => {
+            calls.push(`prompt ${sessionId} ${typeof input === "string" ? input : input.text}`)
+            turns.push(() => resolve({ stopReason: "end_turn" }))
+          })
+      ),
+    steer: (sessionId, input, steerId) =>
+      Effect.sync(() => {
+        calls.push(
+          `steer ${sessionId} ${typeof input === "string" ? input : input.text} ${String(steerId)}`
+        )
+        return true
+      }),
+    cancel: (sessionId) =>
+      Effect.sync(() => {
+        calls.push(`cancel ${sessionId}`)
+        return { runtimeState: "reusable" as const }
+      }),
+    answerQuestion: (sessionId, questionId, answer) =>
+      Effect.sync(() => {
+        calls.push(`answer ${sessionId} ${questionId} ${answer.outcome}`)
+      }),
+    setMode: (sessionId, modeId) =>
+      Effect.sync(() => {
+        calls.push(`mode ${sessionId} ${modeId}`)
+      }),
+    closeAgentSession: (sessionId) =>
+      Effect.sync(() => {
+        calls.push(`close ${sessionId}`)
+      })
+  }
+  return { runtime, calls, finishTurn: () => turns.shift()?.() }
+}
+
+const commandsFor = (directory: string, runtime: AgentRuntimeService) => {
+  const events: Array<readonly [string, RuntimeEvent]> = []
+  const bindings = openChatBindings(directory)
+  const commands = makeChatCommands({
+    runtime,
+    bindings,
+    sink: (chatId) => (event) => {
+      events.push([chatId, event])
+    },
+    log: () => undefined
+  })
+  return { commands, bindings, events }
+}
+
+const start = { type: "start", commandId: "s1", harnessId: "claude", cwd: "/work" } as const
+
+describe("chat commands", () => {
+  it("starts a chat's session, runs its prompts once, and remembers the turn until it ends", async () => {
+    const directory = dataDir()
+    const { runtime, calls, finishTurn } = recordingRuntime()
+    const { commands, bindings } = commandsFor(directory, runtime)
+
+    await commands.run("chat", start)
+    await commands.run("chat", { type: "prompt", promptId: "p1", text: "hello" })
+    await commands.run("chat", { type: "prompt", promptId: "p1", text: "hello" })
+
+    expect(calls).toEqual(["create claude /work", "prompt agent-1 hello"])
+    expect(bindings.get("chat")).toMatchObject({ agentSessionId: "agent-1", promptId: "p1" })
+    expect(bindings.cwdOf("AGENT-1")).toBe("/work")
+    finishTurn()
+    await commands.idle()
+    expect(bindings.get("chat")?.promptId).toBeUndefined()
+  })
+
+  it("loads the session again after a restart and settles a turn the restart cut off", async () => {
+    const directory = dataDir()
+    const before = recordingRuntime()
+    await commandsFor(directory, before.runtime).commands.run("chat", start)
+    await commandsFor(directory, before.runtime).commands.run("chat", {
+      type: "prompt",
+      promptId: "p1",
+      text: "first"
+    })
+
+    const after = recordingRuntime()
+    const restarted = commandsFor(directory, after.runtime)
+    await restarted.commands.settleLostTurns()
+    expect(restarted.events).toEqual([
+      [
+        "chat",
+        {
+          kind: "session.updated",
+          subjectId: "agent-1",
+          payload: { stopReason: "end_turn", stopKind: "interrupted" }
+        }
+      ]
+    ])
+    expect(restarted.bindings.get("chat")?.promptId).toBeUndefined()
+
+    await restarted.commands.run("chat", { type: "prompt", promptId: "p2", text: "second" })
+    expect(after.calls).toEqual(["load agent-1", "prompt agent-1 second"])
+  })
+
+  it("passes the other commands to the chat's session", async () => {
+    const { runtime, calls } = recordingRuntime()
+    const { commands } = commandsFor(dataDir(), runtime)
+    await commands.run("chat", start)
+    await commands.run("chat", { type: "steer", steerId: "st", text: "faster" })
+    await commands.run("chat", { type: "cancel", commandId: "c" })
+    await commands.run("chat", {
+      type: "answer",
+      commandId: "a",
+      questionId: "q",
+      outcome: "answered",
+      answers: { pick: { answers: ["yes"] } }
+    })
+    await commands.run("chat", { type: "setMode", commandId: "m", modeId: "plan" })
+    await commands.run("chat", { type: "close", commandId: "x" })
+
+    expect(calls.slice(1)).toEqual([
+      "steer agent-1 faster st",
+      "cancel agent-1",
+      "answer agent-1 q answered",
+      "mode agent-1 plan",
+      "close agent-1"
+    ])
+  })
+
+  it("refuses a command for a chat it never started", async () => {
+    const { commands } = commandsFor(dataDir(), recordingRuntime().runtime)
+
+    await expect(commands.run("other", { type: "cancel", commandId: "c" })).rejects.toThrow(
+      "hasn't started chat other"
+    )
+  })
+})

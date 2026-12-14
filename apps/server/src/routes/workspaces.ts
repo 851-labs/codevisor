@@ -11,6 +11,7 @@ import {
   UpdateWorkspaceRequest as UpdateWorkspaceRequestSchema,
   UpsertWorkspaceRequest as UpsertWorkspaceRequestSchema
 } from "@codevisor/api"
+import { cachedPullRequest } from "@codevisor/machine-routes"
 import type { CheckoutService } from "@codevisor/worktrees"
 
 import {
@@ -27,7 +28,6 @@ import {
 } from "../server-context.js"
 import type { CodevisorServerServices, WorkspaceGitCheckout } from "../server-context.js"
 import { assertNotOwnedByBot } from "./bot-guards.js"
-import { cachedPullRequest } from "./git-review.js"
 import { matchesLabelFilters } from "./label-filters.js"
 import { rejectSyncThrows } from "./route-context.js"
 import type { RouteContext } from "./route-context.js"

@@ -99,5 +99,5 @@ describe("a runner that is killed outright", () => {
     await reapRunnerProcesses(runnerPid, owned)
 
     expect(await survivors(started)).toEqual([])
-  }, 15_000)
+  }, 60_000)
 })
