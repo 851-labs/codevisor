@@ -56,6 +56,8 @@ struct SessionTranscriptView: View {
   @State var chatAreaWindowBottom: CGFloat = 0
   @State var offeredChatWindowFrame: CGRect = .zero
   @State var keyboardOverlap: CGFloat = 0
+  @State var voiceCallBarHeight: CGFloat = 0
+  @Environment(\.returnToVoiceCall) var returnToVoiceCall
   @State var keyboardFreeChatHeight: CGFloat = 0
   @State var keyboardAvoidingChatHeight: CGFloat = 0
   @State var chatBottomSafeArea: CGFloat = 0
@@ -104,7 +106,7 @@ struct SessionTranscriptView: View {
     isReadOnly || controller.hidesComposerForAnswer ? 0 : composerCardHeight + composerAccessoryHeight
   }
 
-  private var openBot: Bot? {
+  var openBot: Bot? {
     guard let session = controller.serverSession else { return nil }
     return environment.bots.bot(forSession: session.id, serverId: session.serverId)
   }
@@ -119,6 +121,8 @@ struct SessionTranscriptView: View {
       .modifier(ProjectCloneSheetPresenter(controller: controller))
       .environment(\.callableBot, callableBot)
       .botMascotOpen(openBot)
+      .overlay(alignment: .top) { voiceCallBar }
+      .toolbar { voiceCallTimer }
       .fileLightboxSheet(lightbox)
       .fileMenuPrompt(presentationSurface.fileMenuPrompt, share: IOSFileTransfers.transfers.share)
       .acknowledgesPresentedTurnAttention(
@@ -309,44 +313,42 @@ struct SessionTranscriptView: View {
         }
       }
 
-      VoiceCallComposerArea(metrics: ComposerBar.botCallMetrics) {
-        ComposerBar(
-          controller: controller,
-          maxHeight: composerMaxHeight,
-          collapsedHeight: $composerCardHeight,
-          isExpanded: $composerExpanded,
-          showsRunPickers: showsRunPickers,
-          initialFocusRequest: initialComposerFocusRequest,
-          onInitialFocusRequestFulfilled:
-            onInitialComposerFocusRequestFulfilled,
-          preservesFocusAfterSend: preservesComposerFocusOnSend,
-          textEditorHandoffRole: composerTextEditorHandoffRole,
-          textEditorHandoffID: composerTextEditorHandoffID,
-          sendAnimationsStarted: sendAnimationsStarted,
-          glassNamespace: composerGlassNamespace,
-          onSendSourceFrameChange: { frame in
-            sendAnimationSourceFrame = frame
-          },
-          onWillSend: { text, delivery in
-            if controller.sendLandsInQueue(delivery) {
-              TranscriptSendStaging.shared.cancel(session: ObjectIdentifier(controller))
-              holdsQueueEntrance = keyboardOverlap > 0 && !preservesComposerFocusOnSend
-              return
-            }
-            if !reduceMotion {
-              SentAttachmentThumbnails.prepare(controller.composerAttachments)
-              ComposerSendStaging.stage(
-                session: ObjectIdentifier(controller),
-                sourceFrame: sendAnimationSourceFrame ?? .zero,
-                style: userBubbleStyle,
-                followsComposer: !preservesComposerFocusOnSend,
-                attachmentIDs: flyingAttachmentIDs
-              )
-            }
-            onComposerWillSend?(text, sendAnimationSourceFrame ?? .zero)
+      ComposerBar(
+        controller: controller,
+        maxHeight: composerMaxHeight,
+        collapsedHeight: $composerCardHeight,
+        isExpanded: $composerExpanded,
+        showsRunPickers: showsRunPickers,
+        initialFocusRequest: initialComposerFocusRequest,
+        onInitialFocusRequestFulfilled:
+          onInitialComposerFocusRequestFulfilled,
+        preservesFocusAfterSend: preservesComposerFocusOnSend,
+        textEditorHandoffRole: composerTextEditorHandoffRole,
+        textEditorHandoffID: composerTextEditorHandoffID,
+        sendAnimationsStarted: sendAnimationsStarted,
+        glassNamespace: composerGlassNamespace,
+        onSendSourceFrameChange: { frame in
+          sendAnimationSourceFrame = frame
+        },
+        onWillSend: { text, delivery in
+          if controller.sendLandsInQueue(delivery) {
+            TranscriptSendStaging.shared.cancel(session: ObjectIdentifier(controller))
+            holdsQueueEntrance = keyboardOverlap > 0 && !preservesComposerFocusOnSend
+            return
           }
-        )
-      }
+          if !reduceMotion {
+            SentAttachmentThumbnails.prepare(controller.composerAttachments)
+            ComposerSendStaging.stage(
+              session: ObjectIdentifier(controller),
+              sourceFrame: sendAnimationSourceFrame ?? .zero,
+              style: userBubbleStyle,
+              followsComposer: !preservesComposerFocusOnSend,
+              attachmentIDs: flyingAttachmentIDs
+            )
+          }
+          onComposerWillSend?(text, sendAnimationSourceFrame ?? .zero)
+        }
+      )
     }
     .animation(Motion.quick(reduceMotion: reduceMotion), value: composerExpanded)
     .onChange(of: ObjectIdentifier(controller), initial: true) { installQueuedPromptFlight() }
@@ -365,7 +367,7 @@ extension SessionTranscriptView {
     )
   }
 
-  var topContentClearance: CGFloat {
+  var topChromeClearance: CGFloat {
     guard offeredChatWindowFrame.height > 0, topChromeWindowBottom > 0 else { return 0 }
     return max(0, topChromeWindowBottom - offeredChatWindowFrame.minY)
   }

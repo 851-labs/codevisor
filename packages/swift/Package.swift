@@ -26,6 +26,7 @@ let package = Package(
     .library(name: "CodevisorCoreMac", targets: ["CodevisorCoreMac"]),
     .library(name: "CodevisorUI", targets: ["CodevisorUI"]),
     .library(name: "CodevisorVoice", targets: ["CodevisorVoice"]),
+    .library(name: "CodevisorCallActivity", targets: ["CodevisorCallActivity"]),
     .library(name: "SimulatorPane", targets: ["SimulatorPane"]),
     .library(name: "ScreenSharingPane", targets: ["ScreenSharingPane"]),
     .library(name: "Autocomplete", targets: ["Autocomplete"]),
@@ -145,11 +146,10 @@ let package = Package(
       checksum: "dd26ba28fb9c8dbc82f4be3085e8d112a4e2a4e654e1786a9977a748c24c4912"
     ),
     .target(
-      name: "CodevisorVoice",
-      dependencies: ["CodevisorCore", "WebRTC"],
-      path: "CodevisorVoice/Sources/CodevisorVoice",
-      swiftSettings: strictSwiftSettings
+      name: "CodevisorVoice", dependencies: ["CodevisorCore", "WebRTC"],
+      path: "CodevisorVoice/Sources/CodevisorVoice", swiftSettings: strictSwiftSettings
     ),
+    .target(name: "CodevisorCallActivity", path: "CallActivity", swiftSettings: strictSwiftSettings),
     .target(
       name: "CodevisorNet",
       dependencies: ["CodevisorNetFFI"],

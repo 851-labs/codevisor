@@ -14,6 +14,9 @@
 		C1A0000000000000000000B1 /* SimulatorPane in Frameworks */ = {isa = PBXBuildFile; productRef = C1A0000000000000000000B2 /* SimulatorPane */; };
 		C1A0000000000000000000C1 /* ScreenSharingPane in Frameworks */ = {isa = PBXBuildFile; productRef = C1A0000000000000000000C2 /* ScreenSharingPane */; };
 		C1A0000000000000000000D1 /* CodevisorVoice in Frameworks */ = {isa = PBXBuildFile; productRef = C1A0000000000000000000D2 /* CodevisorVoice */; };
+		CA1100000000000000000151 /* CallActivityExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CA1100000000000000000121 /* CallActivityExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		CA1100000000000000000202 /* CodevisorCallActivity in Frameworks */ = {isa = PBXBuildFile; productRef = CA1100000000000000000201 /* CodevisorCallActivity */; };
+		CA1100000000000000000204 /* CodevisorCallActivity in Frameworks */ = {isa = PBXBuildFile; productRef = CA1100000000000000000203 /* CodevisorCallActivity */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -24,14 +27,41 @@
 			remoteGlobalIDString = 0C0000000000000100000000;
 			remoteInfo = Codevisor;
 		};
+		CA1100000000000000000161 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0C0000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CA1100000000000000000100;
+			remoteInfo = CallActivityExtension;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		CA1100000000000000000150 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			dstPath = "";
+			dstSubfolder = PlugIns;
+			files = (
+				CA1100000000000000000151 /* CallActivityExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0C0000000000000000000120 /* Codevisor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Codevisor.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		0D0000000000000000000001 /* NavigationTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = NavigationTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		CA1100000000000000000121 /* CallActivityExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CallActivityExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		CA1100000000000000000011 /* Exceptions for "CallActivity" folder in "CallActivityExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = CA1100000000000000000100 /* CallActivityExtension */;
+		};
 		FCCE981C3016C9D20044CC51 /* Exceptions for "Codevisor" folder in "Codevisor" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -60,6 +90,14 @@
 			path = ../shared/ScreenshotTests;
 			sourceTree = "<group>";
 		};
+		CA1100000000000000000010 /* CallActivity */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				CA1100000000000000000011 /* Exceptions for "CallActivity" folder in "CallActivityExtension" target */,
+			);
+			path = CallActivity;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -71,6 +109,7 @@
 				0C0000000000000200000008 /* CodevisorUI in Frameworks */,
 				C1A0000000000000000000B1 /* SimulatorPane in Frameworks */,
 				C1A0000000000000000000D1 /* CodevisorVoice in Frameworks */,
+				CA1100000000000000000204 /* CodevisorCallActivity in Frameworks */,
 				C1A0000000000000000000C1 /* ScreenSharingPane in Frameworks */,
 				0C0000000000000200000010 /* GhosttyTerminal in Frameworks */,
 			);
@@ -78,6 +117,12 @@
 		0D0000000000000000000006 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+			);
+		};
+		CA1100000000000000000130 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+				CA1100000000000000000202 /* CodevisorCallActivity in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -89,6 +134,7 @@
 				5C0000000000000000000001 /* ../shared/Screenshots */,
 				5C0000000000000000000002 /* ../shared/ScreenshotTests */,
 				0C0000000000000000000010 /* Codevisor */,
+				CA1100000000000000000010 /* CallActivity */,
 				0C0000000000000000000020 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -98,6 +144,7 @@
 			children = (
 				0C0000000000000000000120 /* Codevisor.app */,
 				0D0000000000000000000001 /* NavigationTests.xctest */,
+				CA1100000000000000000121 /* CallActivityExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -112,8 +159,12 @@
 				0C0000000000000120000000 /* Sources */,
 				0C0000000000000130000000 /* Frameworks */,
 				0C0000000000000140000000 /* Resources */,
+				CA1100000000000000000150 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
+			);
+			dependencies = (
+				CA1100000000000000000160 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				0C0000000000000000000010 /* Codevisor */,
@@ -126,6 +177,7 @@
 				0C0000000000000200000007 /* CodevisorUI */,
 				C1A0000000000000000000B2 /* SimulatorPane */,
 				C1A0000000000000000000D2 /* CodevisorVoice */,
+				CA1100000000000000000203 /* CodevisorCallActivity */,
 				C1A0000000000000000000C2 /* ScreenSharingPane */,
 				0C0000000000000200000009 /* GhosttyTerminal */,
 			);
@@ -152,6 +204,27 @@
 			productName = NavigationTests;
 			productReference = 0D0000000000000000000001 /* NavigationTests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		CA1100000000000000000100 /* CallActivityExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CA1100000000000000000110 /* Build configuration list for PBXNativeTarget "CallActivityExtension" */;
+			buildPhases = (
+				CA1100000000000000000120 /* Sources */,
+				CA1100000000000000000130 /* Frameworks */,
+				CA1100000000000000000140 /* Resources */,
+			);
+			buildRules = (
+			);
+			fileSystemSynchronizedGroups = (
+				CA1100000000000000000010 /* CallActivity */,
+			);
+			name = CallActivityExtension;
+			packageProductDependencies = (
+				CA1100000000000000000201 /* CodevisorCallActivity */,
+			);
+			productName = CallActivityExtension;
+			productReference = CA1100000000000000000121 /* CallActivityExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -187,12 +260,18 @@
 			targets = (
 				0C0000000000000100000000 /* Codevisor */,
 				0D0000000000000000000003 /* NavigationTests */,
+				CA1100000000000000000100 /* CallActivityExtension */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		0C0000000000000140000000 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		CA1100000000000000000140 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -210,6 +289,11 @@
 			files = (
 			);
 		};
+		CA1100000000000000000120 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -217,6 +301,11 @@
 			isa = PBXTargetDependency;
 			target = 0C0000000000000100000000 /* Codevisor */;
 			targetProxy = 0D0000000000000000000008 /* PBXContainerItemProxy */;
+		};
+		CA1100000000000000000160 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CA1100000000000000000100 /* CallActivityExtension */;
+			targetProxy = CA1100000000000000000161 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -454,6 +543,67 @@
 			};
 			name = Release;
 		};
+		CA1100000000000000000111 /* Debug configuration for PBXNativeTarget "CallActivityExtension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODEVISOR_IOS_BUNDLE_IDENTIFIER = com.dylanplayer.codevisor.ios;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = CallActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Codevisor Call";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CODEVISOR_IOS_BUNDLE_IDENTIFIER).CallActivity";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		CA1100000000000000000112 /* Release configuration for PBXNativeTarget "CallActivityExtension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = CallActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Codevisor Call";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dylanplayer.codevisor.ios.CallActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -478,6 +628,14 @@
 			buildConfigurations = (
 				0D0000000000000000000009 /* Debug configuration for PBXNativeTarget "NavigationTests" */,
 				0D0000000000000000000010 /* Release configuration for PBXNativeTarget "NavigationTests" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		CA1100000000000000000110 /* Build configuration list for PBXNativeTarget "CallActivityExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CA1100000000000000000111 /* Debug configuration for PBXNativeTarget "CallActivityExtension" */,
+				CA1100000000000000000112 /* Release configuration for PBXNativeTarget "CallActivityExtension" */,
 			);
 			defaultConfigurationName = Release;
 		};
@@ -529,6 +687,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 0C0000000000000200000000 /* XCLocalSwiftPackageReference "../../packages/swift" */;
 			productName = CodevisorVoice;
+		};
+		CA1100000000000000000201 /* CodevisorCallActivity */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0C0000000000000200000000 /* XCLocalSwiftPackageReference "../../packages/swift" */;
+			productName = CodevisorCallActivity;
+		};
+		CA1100000000000000000203 /* CodevisorCallActivity */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0C0000000000000200000000 /* XCLocalSwiftPackageReference "../../packages/swift" */;
+			productName = CodevisorCallActivity;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

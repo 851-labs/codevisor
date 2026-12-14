@@ -6,17 +6,25 @@ import Observation
 public final class VoiceCallCenter {
   public private(set) var call: VoiceCall?
   public private(set) var failure: VoiceCallFailure?
+  public let levels = VoiceCallLevels()
   @ObservationIgnored public var makeAudio: (@MainActor () -> any VoiceCallAudio)?
   @ObservationIgnored private let machines: MachineController
   @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+  @ObservationIgnored private let now: @Sendable () -> Date
   @ObservationIgnored private var line: VoiceCallLine?
 
   public init(
     machines: MachineController,
-    sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    now: @escaping @Sendable () -> Date = { Date() }
   ) {
     self.machines = machines
     self.sleep = sleep
+    self.now = now
+  }
+
+  public var status: VoiceCallStatus? {
+    call.map { VoiceCallStatus(call: $0, isBotSpeaking: levels.isBotSpeaking) }
   }
 
   public func activeCall(with bot: Bot) -> VoiceCall? {
@@ -38,10 +46,14 @@ public final class VoiceCallCenter {
     }
     let line = VoiceCallLine(audio: audio, client: machines.client(for: bot.serverId))
     self.line = line
-    call = VoiceCall(botSessionId: bot.sessionId, botName: bot.name)
+    call = VoiceCall(serverId: bot.serverId, botSessionId: bot.sessionId, botName: bot.name)
     audio.onEnded = { [weak self, weak line] reason in
       guard let self, let line, self.line === line else { return }
       self.finish(line, failure: reason)
+    }
+    audio.onLevel = { [weak self, weak line] level in
+      guard let self, let line, self.line === line else { return }
+      self.levels.take(level)
     }
 
     do {
@@ -82,10 +94,12 @@ public final class VoiceCallCenter {
     try await line.audio.accept(answer: started.sdp)
     guard self.line === line else { return }
     call?.phase = .live
+    call?.liveSince = now()
   }
 
   private func finish(_ line: VoiceCallLine, failure reason: String?) {
     line.audio.onEnded = nil
+    line.audio.onLevel = nil
     line.audio.hangUp()
     line.hangUpOnServer()
     guard self.line === line else { return }
@@ -95,5 +109,6 @@ public final class VoiceCallCenter {
     }
     self.line = nil
     call = nil
+    levels.reset()
   }
 }

@@ -10,7 +10,7 @@ struct BotCallToolbarItem: ToolbarContent {
 
   var body: some ToolbarContent {
     ToolbarSpacer(.flexible)
-    VoiceCallToolbarItem(bot: shownBot, placement: .primaryAction, duringCall: .showsControls)
+    VoiceCallToolbarItem(bot: shownBot, placement: .primaryAction)
   }
 
   private var shownBot: Bot? {

@@ -11,9 +11,11 @@ public final class NativeVoiceCallAudio: VoiceCallAudio {
   private static let longestConnecting: Duration = .seconds(10)
 
   public var onEnded: (@MainActor (String?) -> Void)?
+  public var onLevel: (@MainActor (VoiceCallLevel) -> Void)?
 
   private let gathered = VoiceCallMilestone()
   private let connected = VoiceCallMilestone()
+  private let meter = VoiceCallLevelMeter()
   private var events: VoiceCallPeerEvents?
   private var peer: RTCPeerConnection?
   private var channel: RTCDataChannel?
@@ -46,6 +48,7 @@ public final class NativeVoiceCallAudio: VoiceCallAudio {
     }
     guard await connected.wasReached(within: Self.longestConnecting) else { throw VoiceCallAudioError.notConnected }
     isLive = true
+    meter.start(on: peer) { [weak self] in self?.onLevel?($0) }
   }
 
   public func setMuted(_ isMuted: Bool) {
@@ -55,6 +58,7 @@ public final class NativeVoiceCallAudio: VoiceCallAudio {
   public func hangUp() {
     isHungUp = true
     isLive = false
+    meter.stop()
     gathered.settle(false)
     connected.settle(false)
     channel?.close()

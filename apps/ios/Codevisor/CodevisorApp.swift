@@ -106,6 +106,7 @@ struct CodevisorApp: App {
     ScreenSharingPaneModel.enableEngineV2(environment: environment)
     environment.startNetworkMonitoring()
     environment.voiceCalls.makeAudio = { NativeVoiceCallAudio() }
+    VoiceCallLiveActivity.shared.attach(to: environment)
     #if DEBUG
       if !HomeSidebarSampleData.isEnabled {
         environment.syncClientPreferences(SidebarPreferenceKey.synced)
