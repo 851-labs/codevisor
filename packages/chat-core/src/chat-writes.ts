@@ -2,7 +2,9 @@ import type { EventEnvelope, SessionSummary } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { Effect } from "effect"
 
-import type { EventFanout } from "./server-context-types.js"
+export interface ChatPublisher {
+  readonly publish: (event: EventEnvelope) => Effect.Effect<void>
+}
 
 export interface EventWrites {
   readonly db: CodevisorDatabaseService
@@ -16,7 +18,7 @@ export interface EventWrites {
 
 export const writeEventsTogether = async <A>(
   db: CodevisorDatabaseService,
-  fanout: EventFanout,
+  fanout: ChatPublisher,
   write: (writes: EventWrites) => A,
   alsoWrite?: () => void
 ): Promise<A> => {
@@ -43,7 +45,7 @@ export const writeEventsTogether = async <A>(
 
 export const appendAndPublish = (
   db: CodevisorDatabaseService,
-  fanout: EventFanout,
+  fanout: ChatPublisher,
   kind: EventEnvelope["kind"],
   subjectId: string,
   payload: unknown

@@ -1,18 +1,11 @@
 import { randomUUID } from "node:crypto"
 import { basename } from "node:path"
 
-import type { AttachmentRef, FileMetadata } from "@codevisor/api"
+import type { AttachmentRef } from "@codevisor/api"
+import { attachmentRef } from "@codevisor/chat-core"
 
 import { run, type CodevisorServerServices } from "../server-context.js"
 import { filesystemMimeType } from "./fs.js"
-
-export const attachmentRef = (file: FileMetadata): AttachmentRef => ({
-  fileId: file.id,
-  name: file.name,
-  mimeType: file.mimeType,
-  sizeBytes: file.sizeBytes,
-  kind: file.kind
-})
 
 const storeAttachmentInput = async (
   services: CodevisorServerServices,

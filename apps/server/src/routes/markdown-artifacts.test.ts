@@ -1,9 +1,10 @@
 import { homedir } from "node:os"
 import { resolve } from "node:path"
 
+import { markdownFileReferences } from "@codevisor/chat-core"
 import { describe, expect, it } from "vitest"
 
-import { localArtifactPath, markdownFileReferences } from "./markdown-artifacts.js"
+import { localArtifactPath } from "./markdown-artifacts.js"
 
 describe("Markdown artifact paths", () => {
   it("resolves local URLs and home paths without guessing a relative working directory", () => {

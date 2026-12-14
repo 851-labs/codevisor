@@ -4,12 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { EventEnvelope } from "@codevisor/api"
+import { writeEventsTogether } from "@codevisor/chat-core"
+import { finalizeAssistantMessage } from "@codevisor/chat-core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { writeEventsTogether } from "../event-writes.js"
 import { makeEventFanout } from "../server.js"
 import { makeServices, run, tempDirs } from "../test-support.js"
-import { finalizeAssistantMessage } from "./assistant-artifacts.js"
 import { field } from "./response-test-support.js"
 import { sessionEventSink } from "./session-events.js"
 

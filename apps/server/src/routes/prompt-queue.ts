@@ -1,5 +1,6 @@
 import { AgentRuntimeError, harnessFailureKind, plainFailureText } from "@codevisor/agent-runtime"
 import { type ConnectedClient, type EventEnvelope, type PromptQueueItem } from "@codevisor/api"
+import { queuedPrompt } from "@codevisor/chat-core"
 import { Effect } from "effect"
 
 import {
@@ -28,7 +29,7 @@ import { beginPromptTurn, recordTurnStart } from "./prompt-turn.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
 import { reportTurnFailure } from "./turn-failure-reports.js"
 import { pausedForUpdate, sessionHarnessId } from "./update-pause-gate.js"
-import { queuedPrompt, recordUserPrompt } from "./user-prompts.js"
+import { recordUserPrompt } from "./user-prompts.js"
 
 export const hasLiveTurn = (routeState: RouteState, sessionId: string): boolean =>
   routeState.activePromptSessions.has(sessionId) || routeState.activeTurnSessions.has(sessionId)

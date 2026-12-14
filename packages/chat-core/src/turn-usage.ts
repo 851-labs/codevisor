@@ -1,7 +1,7 @@
 import type { TurnTokens } from "@codevisor/agent-runtime"
 import type { SessionUsage } from "@codevisor/api"
 
-import type { EventWrites } from "../event-writes.js"
+import type { EventWrites } from "./chat-writes.js"
 
 const tokenFields = [
   "inputTokens",

@@ -1,5 +1,4 @@
-import { ATTACHMENT_URL_ORIGIN } from "./assistant-artifacts.js"
-import { escaped, markdownCode } from "./markdown-artifacts.js"
+import { ATTACHMENT_URL_ORIGIN, escaped, markdownCode } from "@codevisor/chat-core"
 
 export interface MarkdownLink {
   readonly url: string

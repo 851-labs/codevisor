@@ -1,4 +1,5 @@
 import type { EventEnvelope, PromptQueueItem, SessionSummary, TranscriptPage } from "@codevisor/api"
+import { transcriptOrigin } from "@codevisor/chat-core"
 import { setupQuestionPresentation } from "@codevisor/db"
 
 import { queueRestartResumeOnce, restartNotice, taskDescriptions } from "../restart-notice.js"
@@ -10,7 +11,6 @@ import {
   type EventFanout
 } from "../server-context.js"
 import { clearStoppedTasks } from "../stopped-tasks.js"
-import { transcriptOrigin } from "./prompt-origin.js"
 
 type RecoveryContext = {
   readonly services: CodevisorServerServices

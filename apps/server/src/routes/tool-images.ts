@@ -2,10 +2,11 @@ import { createHash } from "node:crypto"
 
 import type { RuntimeEvent } from "@codevisor/agent-runtime"
 import type { AttachmentRef } from "@codevisor/api"
+import { attachmentRef } from "@codevisor/chat-core"
 
 import { run, type CodevisorServerServices } from "../server-context.js"
 import { isRecord } from "../unknown-values.js"
-import { attachmentRef, captureAssistantFile } from "./assistant-files.js"
+import { captureAssistantFile } from "./assistant-files.js"
 
 const maxImagesPerEvent = 8
 const maxImageBytes = 20 * 1024 * 1024

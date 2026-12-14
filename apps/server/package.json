@@ -21,6 +21,7 @@
     "@codevisor/api": "workspace:*",
     "@codevisor/automation": "workspace:*",
     "@codevisor/bot-mascot": "workspace:*",
+    "@codevisor/chat-core": "workspace:*",
     "@codevisor/cloud-client": "workspace:*",
     "@codevisor/db": "workspace:*",
     "@codevisor/files": "workspace:*",
