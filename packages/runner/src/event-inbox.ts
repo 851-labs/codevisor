@@ -1,4 +1,4 @@
-import { setImmediate as nextTurn } from "node:timers/promises"
+import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises"
 
 import type { PromptResult, RuntimeEvent } from "@codevisor/agent-runtime"
 
@@ -66,10 +66,19 @@ export const makeEventInbox = (log: (line: string) => void): EventInbox => {
       answers.set(record.answers, { stopReason: stopReasonOf(record.event) })
     }
     if (saved) return
-    try {
-      saveReceipt()
-    } catch (cause) {
-      log(`Recording a runner event failed: ${messageOf(cause)}`)
+    await untilDone("Recording a runner event", saveReceipt)
+  }
+
+  const untilDone = async <A>(what: string, work: () => Promise<A> | A): Promise<A> => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await work()
+      } catch (cause) {
+        if (attempt === 1 || attempt % RETRY_LOG_EVERY === 0) {
+          log(`${what} failed (attempt ${String(attempt)}), retrying: ${messageOf(cause)}`)
+        }
+        await sleep(retryDelayMs(attempt))
+      }
     }
   }
 
@@ -79,17 +88,14 @@ export const makeEventInbox = (log: (line: string) => void): EventInbox => {
     saveReceipt: () => void
   ): Promise<boolean> => {
     if (sink === undefined) return false
-    let receiptSaved = false
-    try {
+    return untilDone("Saving a runner event", async () => {
+      let receiptSaved = false
       await sink(event, () => {
         saveReceipt()
         receiptSaved = true
       })
       return receiptSaved
-    } catch (cause) {
-      log(`Saving a runner event failed: ${messageOf(cause)}`)
-      return false
-    }
+    })
   }
 
   const apply = (journal: string, record: JournaledEvent): Promise<void> => {
@@ -147,6 +153,12 @@ export const makeEventInbox = (log: (line: string) => void): EventInbox => {
     }
   }
 }
+
+const RETRY_LOG_EVERY = 10
+const RETRY_MAX_DELAY_MS = 5_000
+
+const retryDelayMs = (attempt: number): number =>
+  Math.min(RETRY_MAX_DELAY_MS, 50 * 2 ** Math.min(attempt - 1, 10))
 
 const stopReasonOf = (event: RuntimeEvent): string =>
   typeof event.payload === "object" &&
