@@ -4,6 +4,14 @@ import QuartzCore
 import TranscriptKit
 
 extension VirtualizedTranscriptScrollView {
+  var visibleRowRange: Range<Int> {
+    virtualLayout.visibleRange(
+      distanceFromBottom: currentDistanceFromBottom(),
+      viewportHeight: contentView.bounds.height,
+      overscanCount: 0
+    )
+  }
+
   func mountViewportRows(
     at indices: [Int],
     budgetsInitialWindow: Bool,

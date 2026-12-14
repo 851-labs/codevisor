@@ -53,6 +53,8 @@ struct StuckTranscriptProbe {
   private var scrollViewState: String {
     guard let view = surface.existingScrollView else { return "scrollView=none" }
 
+    let visible = view.virtualLayout.keys(in: view.visibleRowRange)
+    let hosts = visible.compactMap { view.mountedHosts[$0] }
     return [
       "inWindow=\(view.window != nil)",
       "onScreen=\(view.isOnScreen)",
@@ -66,6 +68,12 @@ struct StuckTranscriptProbe {
       "viewAwaitingActive=\(view.isAwaitingFirstActiveProjection)",
       "pendingHeights=\(view.pendingMeasuredHeights.count)",
       "mountedHosts=\(view.mountedHosts.count)",
+      "visibleRows=\(visible.count)",
+      "unmounted=\(visible.count - hosts.count)",
+      "unmeasured=\(visible.count { view.measurements[$0] == nil })",
+      "stale=\(visible.count { view.measurements.isStale($0) })",
+      "awaitingLayout=\(hosts.count { !$0.isPresentationReady })",
+      "awaitingGeometry=\(hosts.count { !$0.isAttachmentGeometryReady })",
     ].joined(separator: " ")
   }
 }

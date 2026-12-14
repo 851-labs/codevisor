@@ -179,12 +179,7 @@ extension VirtualizedTranscriptScrollView {
     let targetRange = plannedMountedRange()
     let targetKeys = virtualLayout.keys(in: targetRange)
     if targetKeys != virtualWindowHandoff.targetKeys { return true }
-    let visibleRange = virtualLayout.visibleRange(
-      distanceFromBottom: currentDistanceFromBottom(),
-      viewportHeight: contentView.bounds.height,
-      overscanCount: 0
-    )
-    return visibleRange.contains { index in
+    return visibleRowRange.contains { index in
       guard virtualLayout.keys.indices.contains(index) else { return false }
       return mountedHosts[virtualLayout.keys[index]] == nil
     }
