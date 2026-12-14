@@ -9,6 +9,7 @@ import {
 } from "@codevisor/api"
 import { isScratchFolder, worktreesRoot } from "@codevisor/db"
 
+import { eraseProjectChats } from "../chat-erasure.js"
 import {
   appendAndPublish,
   archiveJobs,
@@ -237,6 +238,7 @@ const deleteProject = async (
     (candidate) => candidate.id.toLowerCase() === projectId.toLowerCase()
   )
   for (const target of targets) await discardProjectWorktrees(services, config.id, target)
+  await eraseProjectChats(services.db, projectId)
   await run(services.db.deleteProject(projectId))
   await appendAndPublish(services.db, fanout, "project.deleted", projectId, {
     id: projectId

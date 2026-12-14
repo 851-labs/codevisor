@@ -69,6 +69,7 @@ import type {
 import type { RunnerEventReceiptsService } from "./runner-event-receipts-service.js"
 import type { SavedChatService } from "./saved-chat-service.js"
 import type { SessionStandingService } from "./session-archive.js"
+import type { SessionErasureService } from "./session-erasure-service.js"
 import type { SessionForkService } from "./session-fork-service.js"
 import type { SessionStateService } from "./session-state-types.js"
 import type { SessionSubscriptionsService } from "./session-subscriptions-service.js"
@@ -112,7 +113,8 @@ export interface CodevisorDatabaseService
     RunnerEventReceiptsService,
     PendingTextCapturesService,
     SteeredPromptQueueService,
-    SessionStandingService {
+    SessionStandingService,
+    SessionErasureService {
   readonly getNavigationSnapshot: Effect.Effect<NavigationSnapshot, DatabaseError>
   readonly migrate: Effect.Effect<ReadonlyArray<string>, DatabaseError>
   readonly close: Effect.Effect<void>
