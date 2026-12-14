@@ -207,3 +207,32 @@ extension LocalCodevisorServer {
     }
   }
 }
+
+extension LocalCodevisorServer {
+  func liveDatabaseOwner() -> ServerProcessOwnership.Owner? {
+    guard let owner = ServerProcessOwnership.owner(databasePath: databasePath),
+      owner.pid != ProcessInfo.processInfo.processIdentifier,
+      ServerProcessOwnership.isAlive(owner.pid)
+    else { return nil }
+    return owner
+  }
+
+  func waitForLiveDatabaseOwner(_ clock: inout StepClock) async -> LocalCodevisorServerState? {
+    guard let owner = liveDatabaseOwner() else { return nil }
+    startupStep = "wait for the server that owns the database"
+    lifecycleLog.note(
+      "ensureRunning: server pid \(owner.pid) boot \(owner.bootId) owns the database but isn't answering yet; waiting for it instead of starting another (\(clock.lap()) ms)"
+    )
+    for _ in 0..<healthPollAttempts {
+      if Task.isCancelled { return fail("Server startup was cancelled.") }
+      try? await startupScheduler.sleep(healthPollInterval)
+      if await currentHealth() != nil { return await adoptOrStopAnsweringServer(&clock) }
+      guard liveDatabaseOwner() != nil else {
+        lifecycleLog.note("ensureRunning: the server that owned the database exited (\(clock.lap()) ms)")
+        return nil
+      }
+    }
+    startupCanRetry = true
+    return fail("Another Codevisor server owns this Mac's data and hasn't answered yet.")
+  }
+}
