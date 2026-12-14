@@ -55,6 +55,13 @@ export const completeNotificationTurn = (
   session: CodexSession,
   payload: Record<string, unknown>
 ): void => {
+  void endNotificationTurn(session, payload)
+}
+
+export const endNotificationTurn = (
+  session: CodexSession,
+  payload: Record<string, unknown>
+): Promise<void> => {
   const outcome = turnOutcome(session, payload)
   noteRejectedReasoningSummaries(session, outcome.reportedError)
   const sharedAuthRejected = session.client.authRejected?.() === true
@@ -63,13 +70,13 @@ export const completeNotificationTurn = (
   clearActiveTurn(session)
   if (awaitsAsyncAnswer(session, outcome)) {
     session.heldTurnId = turnId
-    return
+    return Promise.resolve()
   }
 
   session.heldTurnId = undefined
   const pending = takePendingPrompt(session)
   cancelPendingQuestions(session)
-  announceTurnEnd(session, { ...outcome, sharedAuthRejected, turnId, pending })
+  return announceTurnEnd(session, { ...outcome, sharedAuthRejected, turnId, pending })
 }
 
 const turnOutcome = (session: CodexSession, payload: Record<string, unknown>): TurnOutcome => {
@@ -144,8 +151,8 @@ const takePendingPrompt = (session: CodexSession): PendingPrompt => {
   return pending
 }
 
-const announceTurnEnd = (session: CodexSession, ending: TurnEnding): void => {
-  void refreshCodexSessionTitle(session)
+const announceTurnEnd = (session: CodexSession, ending: TurnEnding): Promise<void> =>
+  refreshCodexSessionTitle(session)
     .then(() => flushPendingGoalSnapshot(session))
     .then(() =>
       confirmSignedOut(session, ending.status, ending.reportedError, ending.sharedAuthRejected)
@@ -155,7 +162,6 @@ const announceTurnEnd = (session: CodexSession, ending: TurnEnding): void => {
     .then((terminalError) => {
       settlePendingPrompt(session, ending, terminalError)
     })
-}
 
 const classifiedFailure = (ending: TurnEnding, error: TurnError): TurnError => {
   if (!unclassifiedFailure(ending, error)) return error

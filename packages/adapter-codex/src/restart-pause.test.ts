@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { payloadField, run, setup } from "./test-support.js"
+import { type FakeCodexClient, payloadField, run, setup } from "./test-support.js"
 
 const runningTurn = async () => {
   const fixture = await setup()
@@ -15,6 +15,22 @@ const runningTurn = async () => {
   await started
   return { ...fixture, prompt }
 }
+
+const holdTitleRead = (client: FakeCodexClient) => {
+  const asked = Promise.withResolvers<void>()
+  const released = Promise.withResolvers<void>()
+  const request = client.request.bind(client)
+  client.request = async <T>(method: string, params?: unknown): Promise<T> => {
+    if (method === "thread/read") {
+      asked.resolve()
+      await released.promise
+    }
+    return request<T>(method, params)
+  }
+  return { asked: asked.promise, release: () => released.resolve() }
+}
+
+const everyQueuedCallback = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 const turnEnd = (fixture: Awaited<ReturnType<typeof setup>>) =>
   fixture.nextEvent(
@@ -37,6 +53,21 @@ describe("pausing Codex for a Codevisor restart", () => {
     expect(client.killed).toBe(true)
     expect(client.requests.map(({ method }) => method)).not.toContain("turn/interrupt")
     expect(events.every((event) => event.kind !== "session.error")).toBe(true)
+  })
+
+  it("reports the turn's end before it hands the session back to be closed", async () => {
+    const fixture = await runningTurn()
+    const { client, created, events } = fixture
+    const titleRead = holdTitleRead(client)
+    const reportedOnReturn = run(created!.handle.pauseForRestart!).then(() =>
+      events.some((event) => payloadField(event, "turnState") === "ended")
+    )
+
+    await titleRead.asked
+    await everyQueuedCallback()
+    titleRead.release()
+
+    await expect(reportedOnReturn).resolves.toBe(true)
   })
 
   it("interrupts like a cancel when it can't kill the app-server", async () => {
