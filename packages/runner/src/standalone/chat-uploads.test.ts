@@ -46,7 +46,54 @@ const start = (journal: EventJournal, post: PostChatBatch) => {
 const texts = (batch: UploadBatch) =>
   batch.events.map((event) => Reflect.get(Object(event.payload), "text"))
 
+const stream = (journal: EventJournal, chatId: string, text: string) =>
+  journal.accept(chatId, {
+    kind: "session.output",
+    subjectId: chatId,
+    payload: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } }
+  })
+
+const streamedText = (batch: UploadBatch) =>
+  batch.events
+    .map((event) => {
+      const content: unknown = Reflect.get(Object(event.payload), "content")
+      return String(Reflect.get(Object(content), "text"))
+    })
+    .join("")
+
 describe("chat uploads", () => {
+  it("sends a batch it lost the answer to again unchanged, so the cloud never applies merged text twice", async () => {
+    const journal = testJournal()
+    const { sent, post } = cloud()
+    start(journal, post)
+    await stream(journal, "a", "1\n")
+    await stream(journal, "a", "2\n")
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    await stream(journal, "a", "3\n")
+    let applied = ""
+    let receipt = 0
+    const apply = (batch: UploadBatch) => {
+      for (const event of batch.events) {
+        if (event.seq <= receipt) continue
+        applied += streamedText({ ...batch, events: [event] })
+        receipt = event.seq
+      }
+    }
+
+    apply(sent[0]!.batch)
+    sent[0]!.answer(new Error("the connection dropped before the answer came back"))
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]!.batch).toEqual(sent[0]!.batch)
+    apply(sent[1]!.batch)
+    sent[1]!.answer({ kind: "committed", through: receipt })
+    await vi.waitFor(() => expect(sent).toHaveLength(3))
+    apply(sent[2]!.batch)
+    sent[2]!.answer({ kind: "committed", through: receipt })
+
+    expect(applied).toBe("1\n2\n3\n")
+    await vi.waitFor(() => expect(journal.confirmed()).toBe(3))
+  })
+
   it("sends each chat's events in order and confirms the journal only once the cloud commits them", async () => {
     const journal = testJournal()
     const { sent, post } = cloud()

@@ -42,6 +42,7 @@ interface ChatQueue {
   after: number
   readonly waiting: Array<JournaledEvent>
   sending: boolean
+  inFlight: ReadonlyArray<JournaledEvent> | undefined
   timer: (() => void) | undefined
   attempt: number
 }
@@ -94,6 +95,7 @@ export const uploadChatEvents = (options: ChatUploadsOptions): ChatUploads => {
         after: 0,
         waiting: [],
         sending: false,
+        inFlight: undefined,
         timer: undefined,
         attempt: 0
       }
@@ -125,7 +127,8 @@ export const uploadChatEvents = (options: ChatUploadsOptions): ChatUploads => {
   const send = async (queue: ChatQueue): Promise<void> => {
     if (closed || queue.sending || queue.waiting.length === 0) return
     queue.sending = true
-    const records = batchOf(queue, maxEvents, maxBytes)
+    const records = queue.inFlight ?? batchOf(queue, maxEvents, maxBytes)
+    queue.inFlight = records
     const batch: UploadBatch = {
       journal: journal.id,
       after: queue.after,
@@ -140,6 +143,7 @@ export const uploadChatEvents = (options: ChatUploadsOptions): ChatUploads => {
     try {
       const answer = await post(queue.chatId, batch)
       queue.attempt = 0
+      queue.inFlight = undefined
       if (answer.kind === "resend") {
         resendFrom(queue, answer.after)
       } else {
