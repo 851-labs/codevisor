@@ -266,6 +266,11 @@ extension SessionController {
       optionBeforeChange.map(Self.isModelOption) ?? (configId == "model")
     let wasDraft = acceptsNewChatDefaults
     let harnessId = activeHarnessId
+    if value == "persistent", optionBeforeChange?.category == SessionConfigOption.Category.thoughtLevel,
+      let previousValue, previousValue != value, let harnessId, let modelValue = modelOption?.currentValue
+    {
+      effortBeforePersistent[Self.draftModelSettingsKey(harnessId: harnessId, model: modelValue)] = previousValue
+    }
     var accepted = true
     if let model, !isConnectingToHarness, let harnessId {
       pendingConfiguration.stage(value, for: configId, in: harnessId)

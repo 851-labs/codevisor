@@ -1,4 +1,5 @@
 import ACPKit
+import CodevisorTestSupport
 import Foundation
 import Testing
 
@@ -7,6 +8,36 @@ import Testing
 @MainActor
 @Suite("Per-model composer settings")
 struct PerModelComposerSettingsTests {
+  @Test("The persistent command toggles the model's reasoning and restores the previous level")
+  func persistentCommand() async throws {
+    let defaults = ComposerDefaultsStore(store: InMemoryStore())
+    defaults.rememberHarnessSelection(serverId: "machine-a", harnessId: "codex")
+    let controller = draft(
+      on: "machine-a", defaults: defaults,
+      client: client(effortLevels: ["low", "medium", "high", "persistent"]))
+    await controller.prepare()
+    await controller.chooseModel("gpt-5.6", name: "GPT-5.6", harnessId: "codex")
+    await controller.setConfigOption("effort", "high")
+
+    let enable = try #require(persistentItem(in: controller)?.action)
+    enable()
+    await awaitObserved { controller.thoughtLevelOptions.first?.currentValue != "high" }
+    #expect(controller.thoughtLevelOptions.first?.currentValue == "persistent")
+
+    let disable = try #require(persistentItem(in: controller)?.action)
+    disable()
+    await awaitObserved { controller.thoughtLevelOptions.first?.currentValue != "persistent" }
+    #expect(controller.thoughtLevelOptions.first?.currentValue == "high")
+  }
+
+  private func persistentItem(in controller: SessionController) throws -> ComposerSlashItem? {
+    let command = "/persistent"
+    let caret = NSRange(location: command.utf16.count, length: 0)
+    let token = try #require(ComposerSlashToken(in: command, selection: caret))
+    return ComposerSlashItem.matches(token, controller: controller, isSideChat: false, toggleGoal: {}, fork: {})
+      .first { $0.title == command }
+  }
+
   @Test("Switching models restores each model's own speed and thinking, and a new model gets its defaults")
   func draftSwitchRestoresEachModel() async {
     let defaults = ComposerDefaultsStore(store: InMemoryStore())
@@ -31,7 +62,7 @@ struct PerModelComposerSettingsTests {
   }
 
   @Test("Remembered picks apply on another machine, falling back where it doesn't offer them")
-  func rememberedPicksFollowAcrossMachines() async {
+  func rememberedPicksFollowAcrossMachines() async throws {
     let defaults = ComposerDefaultsStore(store: InMemoryStore())
     defaults.rememberHarnessSelection(serverId: "machine-b", harnessId: "codex")
     defaults.rememberConfigSelections(
@@ -44,6 +75,7 @@ struct PerModelComposerSettingsTests {
     await controller.prepare()
 
     #expect(controller.modelPickerPresentation.modelChip == .model(name: "GPT-5.6"))
+    #expect(try persistentItem(in: controller) == nil)
     #expect(controller.speedOption?.currentValue == "fast")
     #expect(controller.thoughtLevelOptions.first?.currentValue == "medium")
   }

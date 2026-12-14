@@ -4,29 +4,6 @@ import CodevisorUI
 import Foundation
 import SwiftUI
 
-struct IOSComposerSlashItem: Identifiable {
-  let name: String
-  let description: String
-  var source: SessionSkillSource? = nil
-  var insertion: String? = nil
-  var action: (@MainActor () -> Void)? = nil
-
-  var title: String { insertion ?? "/\(name)" }
-
-  var id: String { action == nil ? "skill:\(title)" : "command:\(name)" }
-}
-
-extension IOSComposerSlashItem {
-  init(skill: SessionSkill) {
-    self.init(
-      name: skill.name,
-      description: skill.description ?? "",
-      source: skill.source,
-      insertion: skill.invocation
-    )
-  }
-}
-
 extension ComposerBar {
   static let slashMenuMaxHeight: CGFloat = 286
 
@@ -35,72 +12,19 @@ extension ComposerBar {
     return ComposerSlashToken(in: text, selection: selection)
   }
 
-  var localSlashCommands: [IOSComposerSlashItem] {
-    var commands: [IOSComposerSlashItem] = []
-    if controller.hasPlanMode {
-      commands.append(
-        IOSComposerSlashItem(
-          name: "plan",
-          description: "Toggle plan mode"
-        ) {
-          Task { await controller.togglePlanMode() }
-        }
-      )
-    }
-    if controller.canEditGoal {
-      commands.append(
-        IOSComposerSlashItem(
-          name: "goal",
-          description: "Toggle goal mode"
-        ) {
-          withAnimation(Motion.quick(reduceMotion: reduceMotion)) {
-            controller.toggleGoalComposer()
-          }
-        }
-      )
-    }
-    if controller.supportsCompaction {
-      commands.append(
-        IOSComposerSlashItem(
-          name: "compact",
-          description: "Summarize the chat to free up context"
-        ) {
-          controller.compact()
-        }
-      )
-    }
-    if controller.supportsFork, !isSideChat {
-      commands.append(
-        IOSComposerSlashItem(
-          name: "fork",
-          description: "Continue this chat in a new chat"
-        ) {
-          Task {
-            guard let forked = await controller.fork() else { return }
-            await environment.workspaceSync.refreshFromServer(
-              serverId: forked.serverId, client: environment.machines.client(for: forked.serverId)
-            )
-            await openChat?(forked)
-          }
-        }
-      )
-    }
-    return commands
-  }
-
-  var slashMatches: [IOSComposerSlashItem] {
+  var slashMatches: [ComposerSlashItem] {
     guard let token = slashToken else { return [] }
-    let skills = ComposerSkillCatalog.matches(controller.composerSkills, query: token.query)
-      .map(IOSComposerSlashItem.init(skill:))
-    guard token.trigger == .slash else { return skills }
-    let commands = localSlashCommands
-    let query = token.query
-    let exact = commands.filter { $0.name.lowercased() == query }
-    let prefixed = commands.filter { command in
-      command.name.lowercased().hasPrefix(query)
-        && !exact.contains(where: { $0.id == command.id })
+    return ComposerSlashItem.matches(token, controller: controller, isSideChat: isSideChat) {
+      withAnimation(Motion.quick(reduceMotion: reduceMotion)) { controller.toggleGoalComposer() }
+    } fork: {
+      Task {
+        guard let forked = await controller.fork() else { return }
+        await environment.workspaceSync.refreshFromServer(
+          serverId: forked.serverId, client: environment.machines.client(for: forked.serverId)
+        )
+        await openChat?(forked)
+      }
     }
-    return exact + prefixed + skills
   }
 
   var isLoadingSlashCommands: Bool {
@@ -169,7 +93,7 @@ extension ComposerBar {
     }
   }
 
-  private func slashCommandRow(_ command: IOSComposerSlashItem) -> some View {
+  private func slashCommandRow(_ command: ComposerSlashItem) -> some View {
     Button {
       acceptSlashCommand(command)
     } label: {
@@ -212,7 +136,7 @@ extension ComposerBar {
     }
   }
 
-  func acceptSlashCommand(_ command: IOSComposerSlashItem) {
+  func acceptSlashCommand(_ command: ComposerSlashItem) {
     guard let range = slashToken?.range else { return }
     let replacement = command.action == nil ? "\(command.title) " : ""
     let edit = TranscriptQuotedPromptEdit(range: range, replacement: TranscriptQuotedPrompt(text: replacement))
