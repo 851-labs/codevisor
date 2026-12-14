@@ -1,9 +1,12 @@
-import { decode, DetachedAgent, SessionSummary, Workspace } from "@codevisor/api"
+import { existsSync } from "node:fs"
+
+import { decode, DetachedAgent, SessionSummary, Workspace, Worktree } from "@codevisor/api"
 import { Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { archiveJobs } from "../archive-jobs.js"
-import { jsonRequest } from "../test-support.js"
+import { jsonRequest, run } from "../test-support.js"
+import { withWorktreeLifecycle } from "../worktree-lifecycle.js"
 import { createBot, decodeBot, setUp, type Running } from "./bot-test-support.js"
 
 const chatIn = (running: Running, id: string, references: Record<string, string> = {}) =>
@@ -27,10 +30,11 @@ const archivedIds = async (running: Running): Promise<ReadonlyArray<string>> => 
   return workspaces.filter((workspace) => workspace.isArchived).map((workspace) => workspace.id)
 }
 
-const looseChat = (running: Running, id: string, ownerId: string) =>
+const looseChat = (running: Running, id: string, ownerId: string, worktreeName?: string) =>
   jsonRequest(running.server, "/v1/sessions", {
     body: JSON.stringify({
       id,
+      worktreeName,
       projectId: "api-project",
       harnessId: "codex",
       createdBy: "agent",
@@ -52,13 +56,13 @@ const archivedChats = async (running: Running): Promise<ReadonlyArray<string>> =
 
 const startedFamily = async () => {
   const running = await setUp()
-  await running.addProject("api-project", "api")
+  const folder = await running.addProject("api-project", "api")
   await chatIn(running, "lead")
   await chatIn(running, "child", { createdByAgentId: "lead" })
   await chatIn(running, "grandchild", { createdByAgentId: "child" })
   await chatIn(running, "fork", { forkedFromAgentId: "lead" })
   await chatIn(running, "unrelated")
-  return running
+  return { ...running, folder }
 }
 
 describe("archiving an agent's workspace", () => {
@@ -78,17 +82,28 @@ describe("archiving an agent's workspace", () => {
     ])
   })
 
-  it("archives the agents it owns that have no workspace, and what they own in turn", async () => {
+  it("archives descendants without waiting for the workspace cleanup queue", async () => {
     const running = await startedFamily()
     await looseChat(running, "loose", "lead")
     await looseChat(running, "loose-child", "loose")
     await chatIn(running, "loose-grandchild", { createdByAgentId: "loose-child" })
     await looseChat(running, "elsewhere", "unrelated")
 
-    await jsonRequest(running.server, "/v1/workspaces/ws-lead", {
-      body: JSON.stringify({ isArchived: true }),
-      method: "PATCH"
-    })
+    const gate = Promise.withResolvers<void>()
+    const held = withWorktreeLifecycle(running.services, running.folder, () => gate.promise)
+    try {
+      const result = await jsonRequest(running.server, "/v1/workspaces/ws-lead", {
+        body: JSON.stringify({ isArchived: true }),
+        method: "PATCH"
+      })
+      expect(result.status).toBe(200)
+      expect((await run(running.services.db.getSessionSummary("loose-child"))).isArchived).toBe(
+        true
+      )
+    } finally {
+      gate.resolve()
+      await held
+    }
 
     expect(await archivedChats(running)).toEqual([
       "child",
@@ -241,17 +256,35 @@ describe("archiving an agent's workspace", () => {
     expect(await archivedChats(running)).toEqual([])
   })
 
-  it("archives the agents a bot started when the bot is archived", async () => {
+  it("confirms the bot archive and retries a failed child snapshot without skipping descendants", async () => {
     const running = await setUp()
     await running.addProject("api-project", "api")
     const bot = decodeBot((await createBot(running, { projectIds: ["api-project"] })).body)
-    await chatIn(running, "bot-task", { createdByAgentId: bot.sessionId })
+    const tree = decode(Worktree)(
+      (
+        await jsonRequest(running.server, "/v1/projects/api-project/worktrees", {
+          body: JSON.stringify({ name: "sushi" }),
+          method: "POST"
+        })
+      ).body
+    )
+    await looseChat(running, "helper", bot.sessionId, tree.name)
+    await chatIn(running, "bot-task", { createdByAgentId: "helper" })
+    vi.spyOn(running.services.checkouts, "snapshotWorktree").mockRejectedValueOnce(
+      new Error("snapshot unavailable")
+    )
 
-    await jsonRequest(running.server, `/v1/bots/${bot.id}`, {
+    const result = await jsonRequest(running.server, `/v1/bots/${bot.id}`, {
       body: JSON.stringify({ isArchived: true }),
       method: "PATCH"
     })
 
+    expect(result.status).toBe(200)
+    expect(decodeBot(result.body).isArchived).toBe(true)
     expect(await archivedIds(running)).toEqual(["ws-bot-task"])
+    expect(existsSync(tree.path)).toBe(false)
+    expect(await run(running.services.db.listArchivedWorktrees("api-project"))).toMatchObject([
+      { id: tree.id, state: "complete" }
+    ])
   })
 })
