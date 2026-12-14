@@ -6,12 +6,17 @@ import type { ServiceContext } from "./service-context.js"
 import type { CodevisorDatabaseConfig } from "./service.js"
 
 export interface DatabaseSpaceService {
-  readonly releaseFreeSpace: Effect.Effect<void, DatabaseError>
+  readonly releaseFreeSpaceBatch: Effect.Effect<boolean, DatabaseError>
 }
 
 export const makeDatabaseSpaceService = ({ sqlite }: ServiceContext): DatabaseSpaceService => ({
-  releaseFreeSpace: attempt("releaseFreeSpace", () => {
-    sqlite.pragma("incremental_vacuum")
+  releaseFreeSpaceBatch: attempt("releaseFreeSpaceBatch", () => {
+    const before = freePages(sqlite)
+    if (before === 0) return false
+
+    sqlite.pragma(`incremental_vacuum(${pagesPerBatch})`)
+    const remaining = freePages(sqlite)
+    return remaining > 0 && remaining < before
   })
 })
 
@@ -33,6 +38,11 @@ export const compactOnceForIncrementalVacuum = (
   }
   reportCompaction(config, 1)
 }
+
+const pagesPerBatch = 16
+
+const freePages = (sqlite: Database.Database): number =>
+  Number(sqlite.pragma("freelist_count", { simple: true }))
 
 const incrementalAutoVacuum = 2
 

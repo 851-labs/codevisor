@@ -17,6 +17,8 @@ export const startServerArchiveRetention = (
 ): (() => void) =>
   startArchiveRetention({
     db: services.db,
+    isBusy: () =>
+      routeState.activeTurnSessions.size > 0 || routeState.activePromptSessions.size > 0,
     attachments: services.attachments,
     deleteChat: (chat) => deleteServerSession(services, fanout, chat.id),
     removeBot: (bot) => removeBot(services, config, fanout, routeState, bot),

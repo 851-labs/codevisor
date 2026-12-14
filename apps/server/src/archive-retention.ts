@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises"
+
 import type { Bot, SessionSummary } from "@codevisor/api"
 import {
   removeUnreferencedAttachments,
@@ -12,6 +14,7 @@ import {
 } from "./infra/archive-retention-policy.js"
 
 export interface ArchiveRetentionDeps {
+  readonly isBusy: () => boolean
   readonly db: CodevisorDatabaseService
   readonly attachments: AttachmentStore
   readonly deleteChat: (chat: SessionSummary) => Promise<void>
@@ -33,62 +36,120 @@ export const startArchiveRetention = (
   deps: ArchiveRetentionDeps,
   schedule: ArchiveRetentionSchedule = archiveRetentionSchedule
 ): (() => void) => {
-  const sweep = singleFlight(() => sweepArchives(deps, Date.now()))
+  const controller = new AbortController()
+  const sweep = singleFlight(() => sweepArchives(deps, Date.now(), controller.signal))
   const first = setTimeout(sweep, schedule.firstSweepMs)
   const repeat = setInterval(sweep, schedule.intervalMs)
   first.unref()
   repeat.unref()
   return () => {
+    controller.abort()
     clearTimeout(first)
     clearInterval(repeat)
   }
 }
 
-export const sweepArchives = async (deps: ArchiveRetentionDeps, now: number): Promise<void> => {
-  await expireByRetention(deps, now)
+export const sweepArchives = async (
+  deps: ArchiveRetentionDeps,
+  now: number,
+  signal = new AbortController().signal
+): Promise<void> => {
+  const sweep = { ...deps, now, signal }
+  await expireByRetention(sweep)
+  if (signal.aborted) return
   await deps.forgetUnrestorableSnapshots()
+  if (signal.aborted) return
   await removeUnreferencedAttachments(deps.db, deps.attachments)
-  await run(deps.db.releaseFreeSpace)
+  await reclaimSpace(sweep)
 }
 
-const expireByRetention = async (deps: ArchiveRetentionDeps, now: number): Promise<void> => {
-  const policy = await archiveRetentionPolicy(deps.db, now)
+interface ArchiveSweep extends ArchiveRetentionDeps {
+  readonly now: number
+  readonly signal: AbortSignal
+}
+
+const busyPauseMs = 64
+const idlePauseMs = 8
+const unusedFilesPerSweep = 128
+const vacuumBudgetMs = 30 * 60_000
+
+const reclaimSpace = async (sweep: ArchiveSweep): Promise<void> => {
+  const budget = AbortSignal.timeout(vacuumBudgetMs)
+  const stop = AbortSignal.any([sweep.signal, budget])
+  while (!stop.aborted) {
+    const more = await run(sweep.db.releaseFreeSpaceBatch)
+    if (!more) return
+    await pause(sweep)
+  }
+}
+
+const pause = (sweep: ArchiveSweep): Promise<void> =>
+  delay(sweep.isBusy() ? busyPauseMs : idlePauseMs)
+
+const expireByRetention = async (sweep: ArchiveSweep): Promise<void> => {
+  const policy = await currentPolicy(sweep)
   if (policy === undefined) return
 
-  await removeExpiredBots(deps, policy)
-  await deleteExpiredChats(deps, policy)
-  await deleteUnusedFiles(deps, policy)
+  await removeExpiredBots(sweep, policy)
+  if (sweep.signal.aborted) return
+  await deleteExpiredChats(sweep, policy)
+  await deleteUnusedFiles(sweep)
+}
+
+const currentPolicy = async (sweep: ArchiveSweep): Promise<ArchiveRetentionPolicy | undefined> => {
+  if (sweep.signal.aborted) return undefined
+  return archiveRetentionPolicy(sweep.db, sweep.now)
 }
 
 const removeExpiredBots = async (
-  deps: ArchiveRetentionDeps,
+  sweep: ArchiveSweep,
   policy: ArchiveRetentionPolicy
 ): Promise<void> => {
-  const expired = (await run(deps.db.listBots)).filter((bot) => isExpiredBot(bot, policy))
-  for (const bot of expired) await deps.removeBot(bot).catch(reportFailure)
+  const bots = await run(sweep.db.listBots)
+  for (const bot of bots.filter((item) => isExpiredBot(item, policy))) {
+    const current = await currentPolicy(sweep)
+    if (current === undefined) return
+    const latest = await run(sweep.db.getBot(bot.id))
+    if (latest === undefined || !isExpiredBot(latest, current)) continue
+    await sweep.removeBot(latest).catch(reportFailure)
+    await pause(sweep)
+  }
 }
 
 const deleteExpiredChats = async (
-  deps: ArchiveRetentionDeps,
+  sweep: ArchiveSweep,
   policy: ArchiveRetentionPolicy
 ): Promise<void> => {
-  const botHomes = new Set((await run(deps.db.listBots)).map((bot) => bot.projectId))
-  const expired = (await run(deps.db.listSessions)).filter(
+  const botHomes = new Set((await run(sweep.db.listBots)).map((bot) => bot.projectId))
+  const expired = (await run(sweep.db.listSessions)).filter(
     (chat) => !botHomes.has(chat.projectId) && isExpiredChat(chat, policy)
   )
-  for (const chat of expired) await deps.deleteChat(chat).catch(reportFailure)
+  for (const chat of expired) {
+    const current = await currentPolicy(sweep)
+    if (current === undefined) return
+    await deleteIfStillExpired(sweep, chat.id, current).catch(reportFailure)
+    await pause(sweep)
+  }
 }
 
-const deleteUnusedFiles = async (
-  deps: ArchiveRetentionDeps,
+const deleteIfStillExpired = async (
+  sweep: ArchiveSweep,
+  id: string,
   policy: ArchiveRetentionPolicy
 ): Promise<void> => {
-  const expired = (await run(deps.db.listUnusedFiles)).filter((file) =>
+  const chat = await run(sweep.db.getSessionSummary(id))
+  if (isExpiredChat(chat, policy)) await sweep.deleteChat(chat)
+}
+
+const deleteUnusedFiles = async (sweep: ArchiveSweep): Promise<void> => {
+  const policy = await currentPolicy(sweep)
+  if (policy === undefined) return
+  const expired = (await run(sweep.db.listUnusedFiles)).filter((file) =>
     policy.hasExpired(file.createdAt)
   )
-  if (expired.length === 0) return
-
-  await run(deps.db.deleteFiles(expired.map((file) => file.id)))
+  const batch = expired.slice(0, unusedFilesPerSweep)
+  if (batch.length === 0) return
+  await run(sweep.db.deleteFiles(batch.map((file) => file.id)))
 }
 
 const isExpiredBot = (bot: Bot, policy: ArchiveRetentionPolicy): boolean =>
