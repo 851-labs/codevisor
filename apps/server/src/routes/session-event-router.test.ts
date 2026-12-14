@@ -10,6 +10,7 @@ import {
   goalUpdate,
   idleRouteState,
   makeServices,
+  markTurnLive,
   run,
   tempDirs,
   waitFor
@@ -117,7 +118,7 @@ describe("turn ends", () => {
     const watcher = await router.chat()
     const worker = await router.chat()
     await router.watch(watcher, worker)
-    router.routeState.activeTurnSessions.add(watcher)
+    markTurnLive(router.services, watcher)
 
     await router.emit(worker, goalUpdate("active"))
     await turn(router, worker, "turn-1", "Waiting on the review")
@@ -140,7 +141,7 @@ describe("turn ends", () => {
     const watcher = await router.chat()
     const worker = await router.chat()
     await router.watch(watcher, worker)
-    router.routeState.activeTurnSessions.add(watcher)
+    markTurnLive(router.services, watcher)
 
     await router.emit(worker, { backgroundTasks: [subagent] })
     await turn(router, worker, "turn-1", "Started a review in the background")
@@ -237,7 +238,7 @@ describe("busy subscribers", () => {
     const watcher = await router.chat()
     const worker = await router.chat()
     await router.watch(watcher, worker)
-    router.routeState.activeTurnSessions.add(watcher)
+    markTurnLive(router.services, watcher, "w-1")
 
     await turn(router, worker, "turn-1", "First pass done")
     await waitFor(async () => (await router.queuedFor(watcher)).length === 1)
@@ -257,7 +258,7 @@ describe("busy subscribers", () => {
     const second = await router.chat()
     await router.watch(watcher, first)
     await router.watch(watcher, second)
-    router.routeState.activeTurnSessions.add(watcher)
+    markTurnLive(router.services, watcher, "w-1")
 
     await turn(router, first, "a-1", "one")
     await waitFor(async () => (await router.queuedFor(watcher)).length === 1)

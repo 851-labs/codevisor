@@ -7,6 +7,7 @@ import {
   type EventFanout,
   type RouteState
 } from "../server-context.js"
+import { hasLiveTurn } from "./prompt-queue.js"
 import { makeRuntimeAccountFollower } from "./runtime-account-follower.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
 
@@ -37,11 +38,10 @@ const staleChats = async (
 
 const isBusy = async (
   services: CodevisorServerServices,
-  routeState: RouteState,
+  _routeState: RouteState,
   chatId: string
 ): Promise<boolean> => {
-  if (routeState.activeTurnSessions.has(chatId)) return true
-  if (routeState.activePromptSessions.has(chatId)) return true
+  if (hasLiveTurn(services, chatId)) return true
 
   const page = await run(services.db.getTranscriptPage(chatId, undefined, 1))
   return (page.backgroundTasks ?? []).length > 0

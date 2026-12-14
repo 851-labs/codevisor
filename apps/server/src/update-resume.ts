@@ -87,7 +87,7 @@ export const continueAfterUpdate = async (
 ): Promise<void> => {
   const { sessionId } = turn
   forgetUpdatePause(services, sessionId)
-  if (!(await canContinue(services, routeState, sessionId))) return
+  if (!(await canContinue(services, sessionId))) return
   if (await waitsForAnswer(services, turn)) return
   if (await resumedNatively(services, fanout, serverId, turn)) {
     void drainPromptQueue(services, fanout, routeState, serverId, sessionId).catch(swallowError)
@@ -100,10 +100,9 @@ export const continueAfterUpdate = async (
 
 const canContinue = async (
   services: CodevisorServerServices,
-  routeState: RouteState,
   sessionId: string
 ): Promise<boolean> => {
-  if (hasLiveTurn(routeState, sessionId)) return false
+  if (hasLiveTurn(services, sessionId)) return false
   const session = await run(services.db.getSessionSummary(sessionId))
   return !(await sessionIsArchived(services, session))
 }

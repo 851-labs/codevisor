@@ -13,6 +13,8 @@ import {
   archiveSessionViaWorkspace,
   idleRouteState,
   makeServices,
+  markTurnEnded,
+  markTurnLive,
   run,
   tempDirs,
   waitFor
@@ -241,11 +243,11 @@ describe("continuing a paused chat", () => {
 
   it("leaves a chat alone once it is running again or archived", async () => {
     const chat = await makeChat()
-    chat.routeState.activeTurnSessions.add(chat.session.id)
+    markTurnLive(chat.services, chat.session.id)
     await chat.continueChat()
     expect(await chat.queuedTexts()).toEqual(["queued earlier"])
 
-    chat.routeState.activeTurnSessions.clear()
+    markTurnEnded(chat.services, chat.session.id)
     await archiveSessionViaWorkspace(chat.services, chat.project.id, chat.session.id)
     await chat.continueChat()
     expect(await chat.queuedTexts()).toEqual(["queued earlier"])

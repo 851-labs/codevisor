@@ -7,7 +7,7 @@ import { expect, it, vi } from "vitest"
 
 import { makeEventFanout } from "../server.js"
 import { idleRouteState, makeServices, run, tempDirs } from "../test-support.js"
-import { drainPromptQueue } from "./prompt-queue.js"
+import { drainPromptQueue, promptRunsSettled } from "./prompt-queue.js"
 
 it.each([false, true])(
   "history remains in progress during harness startup (failure=%s)",
@@ -35,7 +35,9 @@ it.each([false, true])(
         create(...args)
       )
     )
-    const drain = drainPromptQueue(services, fanout, state, "server-a", session.id)
+    const drain = drainPromptQueue(services, fanout, state, "server-a", session.id).then(() =>
+      promptRunsSettled(session.id)
+    )
     try {
       await Promise.race([
         entered.promise,

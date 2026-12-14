@@ -267,7 +267,7 @@ const answeredParkedQuestion = async (
   answer: QuestionAnswer
 ): Promise<boolean> => {
   const { services, fanout, routeState, config } = route
-  if (hasLiveTurn(routeState, sessionId)) return false
+  if (hasLiveTurn(services, sessionId)) return false
   const question = await pendingAgentQuestion(services, sessionId)
   if (question?.questionId !== questionId) return false
 

@@ -10,7 +10,15 @@ import {
 } from "./restart-drain.js"
 import { makeMemoryRestartSnapshotStore, type RestartSnapshotStore } from "./restart-snapshot.js"
 import { makeEventFanout } from "./server-context.js"
-import { archiveSessionViaWorkspace, idleRouteState, makeServices, run } from "./test-support.js"
+import {
+  archiveSessionViaWorkspace,
+  idleRouteState,
+  makeServices,
+  markAllTurnsEnded,
+  markTurnEnded,
+  markTurnLive,
+  run
+} from "./test-support.js"
 
 const makeHarness = async () => {
   const { agents, services } = await makeServices("server-a")
@@ -93,9 +101,9 @@ describe("restart coordinator", () => {
       const harness = await makeHarness()
       const entered = Promise.withResolvers<void>()
       const release = Promise.withResolvers<void>()
-      const { turns, services, sessions, agents } = harness
-      turns.activeTurnSessions.add(sessions.live.id)
-      turns.activeTurnSessions.add(sessions.fresh.id)
+      const { services, sessions, agents } = harness
+      markTurnLive(harness.services, sessions.live.id)
+      markTurnLive(harness.services, sessions.fresh.id)
       const summary = services.db.getSessionSummary
       if (stage === "lookup")
         vi.spyOn(services.db, "getSessionSummary").mockImplementation((id) =>
@@ -122,7 +130,7 @@ describe("restart coordinator", () => {
       try {
         await entered.promise
         const cancelling = coordinator.cancel()
-        turns.activeTurnSessions.clear()
+        markAllTurnsEnded(harness.services)
         if (stage === "issued cancel") {
           expect(coordinator.isActive()).toBe(true)
           expect(coordinator.cancel()).toBe(cancelling)
@@ -219,7 +227,7 @@ describe("restart coordinator", () => {
 
   it("pauses every live turn at once and records which turn it paused", async () => {
     const harness = await makeHarness()
-    const { sessions, turns, services } = harness
+    const { sessions, services } = harness
     await run(
       services.db.appendEvent("session.updated", sessions.live.id, {
         initiatedBy: "user",
@@ -227,15 +235,15 @@ describe("restart coordinator", () => {
         turnState: "started"
       })
     )
-    turns.activeTurnSessions.add(sessions.live.id)
-    turns.activePromptSessions.add(sessions.fresh.id)
+    markTurnLive(harness.services, sessions.live.id)
+    markTurnLive(harness.services, sessions.fresh.id)
     const cancelled: Array<string> = []
     const coordinator = harness.make({
       cancel: (agentSessionId) =>
         Effect.sync(() => {
           cancelled.push(agentSessionId)
-          turns.activeTurnSessions.delete(sessions.live.id)
-          turns.activePromptSessions.delete(sessions.fresh.id)
+          markTurnEnded(harness.services, sessions.live.id)
+          markTurnEnded(harness.services, sessions.fresh.id)
           return { runtimeState: "reusable" as const }
         }),
       loadedAgentSessionIds: () => ["agent-live"]
@@ -258,7 +266,7 @@ describe("restart coordinator", () => {
 
   it("records which background tasks a pause stops, including ones a retired harness dropped", async () => {
     const harness = await makeHarness()
-    const { sessions, turns, services } = harness
+    const { sessions, services } = harness
     const project = (await run(services.db.listProjects))[0]!
     const watcher = await run(
       services.db.createSession({
@@ -282,7 +290,7 @@ describe("restart coordinator", () => {
     await setTasks(sessions.live.id, ["npm run dev"])
     await setTasks(watcher.id, ["Monitor CI"])
     for (const sessionId of [sessions.live.id, sessions.fresh.id, watcher.id]) {
-      turns.activeTurnSessions.add(sessionId)
+      markTurnLive(harness.services, sessionId)
     }
     const retiring = new Map([
       ["agent-live", sessions.live.id],
@@ -291,7 +299,7 @@ describe("restart coordinator", () => {
     const coordinator = harness.make({
       cancel: (agentSessionId) =>
         Effect.promise(async () => {
-          turns.activeTurnSessions.clear()
+          markAllTurnsEnded(harness.services)
           const retired = retiring.get(agentSessionId)
           if (retired === undefined) return { runtimeState: "reusable" as const }
           await setTasks(retired, [])
@@ -321,9 +329,8 @@ describe("restart coordinator", () => {
 
   it("tolerates harnesses that refuse to stop and closes them after the settle time", async () => {
     const harness = await makeHarness()
-    const { sessions, turns } = harness
-    turns.activeTurnSessions.add(sessions.live.id)
-    turns.activePromptSessions.add("vanished-session")
+    const { sessions } = harness
+    markTurnLive(harness.services, sessions.live.id)
     const coordinator = harness.make({
       cancel: () => Effect.fail(new AgentRuntimeError({ message: "busy", operation: "cancel" })),
       closeAgentSession: (agentSessionId) =>
@@ -337,7 +344,7 @@ describe("restart coordinator", () => {
     const started = coordinator.begin()
     const joined = coordinator.begin()
     await vi.advanceTimersByTimeAsync(PAUSE_SETTLE_MS - 1)
-    expect(coordinator.state()).toMatchObject({ state: "draining", remaining: 2 })
+    expect(coordinator.state()).toMatchObject({ state: "draining", remaining: 1 })
     expect(harness.agents.closes).toEqual([])
     await vi.advanceTimersByTimeAsync(POLL_STEP_MS)
 
@@ -347,18 +354,15 @@ describe("restart coordinator", () => {
     expect(harness.pausedTurns.read().map((turn) => turn.sessionId)).toEqual([sessions.live.id])
     expect(harness.logs.some((line) => line.includes("could not interrupt"))).toBe(true)
     expect(harness.logs.some((line) => line.includes("could not close agent-live"))).toBe(true)
-    expect(harness.logs.some((line) => line.includes("could not pause vanished-session"))).toBe(
-      true
-    )
     coordinator.close()
-    turns.activeTurnSessions.clear()
-    turns.activePromptSessions.clear()
+    markAllTurnsEnded(harness.services)
+    markAllTurnsEnded(harness.services)
   })
 
   it("a cancel while turns are pausing continues them and releases held prompts", async () => {
     const harness = await makeHarness()
     const { sessions, turns } = harness
-    turns.activeTurnSessions.add(sessions.live.id)
+    markTurnLive(harness.services, sessions.live.id)
     turns.restartHeldSessions.set(sessions.fresh.id, codevisorGate)
     const coordinator = harness.make({
       cancel: () => Effect.succeed({ runtimeState: "reusable" as const })
@@ -376,7 +380,7 @@ describe("restart coordinator", () => {
     expect(harness.resumes).toEqual([[sessions.live.id]])
     expect(turns.restartHeldSessions.size).toBe(0)
     coordinator.close()
-    turns.activeTurnSessions.clear()
+    markAllTurnsEnded(harness.services)
   })
 
   it("a cancel during finalization does not mark the server drained", async () => {

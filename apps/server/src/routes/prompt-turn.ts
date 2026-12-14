@@ -2,6 +2,7 @@ import {
   run,
   swallowError,
   type CodevisorServerServices,
+  type PromptTurnRelease,
   type RouteState
 } from "../server-context.js"
 
@@ -9,6 +10,16 @@ export interface PromptTurn {
   readonly harnessId: string | undefined
   readonly release: () => void
   readonly isReleased: () => boolean
+  readonly runs: (queueItemId: string) => void
+}
+
+export const releasePromptTurn = (
+  routeState: RouteState,
+  sessionId: string,
+  queueItemIds: ReadonlyArray<string>
+): void => {
+  const turn = routeState.promptTurnReleases.get(sessionId)
+  if (turn?.queueItemId !== undefined && queueItemIds.includes(turn.queueItemId)) turn.release()
 }
 
 export const beginPromptTurn = async (
@@ -16,24 +27,32 @@ export const beginPromptTurn = async (
   routeState: RouteState,
   sessionId: string
 ): Promise<PromptTurn> => {
-  routeState.activePromptSessions.add(sessionId)
   let harnessId: string | undefined
   let released = false
   const release = (): void => {
     if (released) return
     released = true
-    routeState.promptTurnReleases.delete(sessionId)
-    routeState.activePromptSessions.delete(sessionId)
+    if (routeState.promptTurnReleases.get(sessionId) === entry) {
+      routeState.promptTurnReleases.delete(sessionId)
+    }
     /* v8 ignore next */
     if (harnessId !== undefined) services.lifecycle?.notifyTurnEnded(harnessId)
   }
-  routeState.promptTurnReleases.set(sessionId, release)
+  const entry: PromptTurnRelease = { release }
+  routeState.promptTurnReleases.set(sessionId, entry)
   const summary = await run(services.db.getSessionSummary(sessionId)).catch(swallowError)
   if (!released && summary !== undefined) {
     harnessId = summary.harnessId
     services.lifecycle?.notifyTurnStarted(harnessId)
   }
-  return { harnessId, isReleased: () => released, release }
+  return {
+    harnessId,
+    isReleased: () => released,
+    release,
+    runs: (queueItemId) => {
+      entry.queueItemId = queueItemId
+    }
+  }
 }
 
 const turnStartSnapshotBudgetMs = 2_000

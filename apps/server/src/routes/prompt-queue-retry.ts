@@ -25,7 +25,6 @@ const retryDelayMs = (failures: number): number | undefined => {
 export class ClaimedPromptFailure extends Error {
   constructor(
     readonly item: PromptQueueItem,
-    readonly sent: boolean,
     readonly failure: unknown
   ) {
     super(failureMessage(failure))
@@ -37,13 +36,26 @@ const pause = (milliseconds: number): Promise<void> =>
     setTimeout(resolve, milliseconds).unref()
   })
 
-const settleClaim = async (
+const settleClaim = (
   services: CodevisorServerServices,
   sessionId: string,
   claim: ClaimedPromptFailure
-): Promise<void> => {
-  if (claim.sent) await run(services.db.completePromptQueueItem(sessionId, claim.item.id))
-  else await run(services.db.releasePromptQueueItem(sessionId, claim.item.id))
+): Promise<void> => run(services.db.releasePromptQueueItem(sessionId, claim.item.id))
+
+export const retryUntilDone = async <A>(
+  sessionId: string,
+  task: () => Promise<A>
+): Promise<A | undefined> => {
+  for (let failures = 1; ; failures += 1) {
+    try {
+      return await task()
+    } catch (cause) {
+      if (failures === 1 || failures % 10 === 0) logPromptFailure(sessionId, cause)
+      const delayMs = retryDelayMs(failures)
+      if (delayMs === undefined) return undefined
+      await pause(delayMs)
+    }
+  }
 }
 
 const reportUnsentQueue = async (

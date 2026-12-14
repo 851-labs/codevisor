@@ -149,12 +149,12 @@ interface BotConversationWindow {
 
 const botConversationPage = async (
   services: CodevisorServerServices,
-  routeState: RouteState,
+  _routeState: RouteState,
   sessionId: string,
   window: BotConversationWindow
 ): Promise<BotConversationPage> => {
   const page = await run(services.db.listBotMessages(sessionId, window.before, window.limit))
-  return { ...page, working: hasLiveTurn(routeState, sessionId) }
+  return { ...page, working: hasLiveTurn(services, sessionId) }
 }
 
 const turnNotice = (event: EventEnvelope): string | undefined => {

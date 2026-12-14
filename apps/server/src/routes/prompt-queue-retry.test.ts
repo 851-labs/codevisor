@@ -17,7 +17,7 @@ import {
   settleOnFakeTimers,
   tempDirs
 } from "../test-support.js"
-import { drainPromptQueue } from "./prompt-queue.js"
+import { drainPromptQueue, promptRunsSettled } from "./prompt-queue.js"
 
 const locked = (operation: string) =>
   Effect.fail(new DatabaseError({ operation, message: "database is locked" }))
@@ -58,7 +58,7 @@ describe("draining a chat's queue when the database fails", () => {
       .mockImplementationOnce(() => locked("claimPromptQueueItem"))
       .mockImplementation(claim)
 
-    await settleOnFakeTimers(drain())
+    await settleOnFakeTimers(drain().then(() => promptRunsSettled("chat")))
 
     expect(prompted()).toEqual(["queued while busy"])
     expect(await queue()).toEqual([])
@@ -68,12 +68,12 @@ describe("draining a chat's queue when the database fails", () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] })
     const { services, drain, prompted, queue } = await idleChat()
     await run(services.db.createPromptQueueItem("chat", "sent once"))
-    const complete = services.db.completePromptQueueItem
-    vi.spyOn(services.db, "completePromptQueueItem")
-      .mockImplementationOnce(() => locked("completePromptQueueItem"))
-      .mockImplementation(complete)
+    const finish = services.db.finishPromptQueueItem
+    vi.spyOn(services.db, "finishPromptQueueItem")
+      .mockImplementationOnce(() => locked("finishPromptQueueItem"))
+      .mockImplementation(finish)
 
-    await settleOnFakeTimers(drain())
+    await settleOnFakeTimers(drain().then(() => promptRunsSettled("chat")))
 
     expect(prompted()).toEqual(["sent once"])
     expect(await queue()).toEqual([])
@@ -98,7 +98,7 @@ describe("draining a chat's queue when the database fails", () => {
       locked("claimPromptQueueItem")
     )
 
-    await settleOnFakeTimers(drain())
+    await settleOnFakeTimers(drain().then(() => promptRunsSettled("chat")))
 
     expect(prompted()).toEqual([])
     expect((await queue()).map((item) => item.text)).toEqual(["never sent"])
@@ -132,7 +132,7 @@ describe("draining a chat's queue when the database fails", () => {
       outage ? locked("writeTogether") : writeTogether(...args)
     )
 
-    await settleOnFakeTimers(drain())
+    await settleOnFakeTimers(drain().then(() => promptRunsSettled("chat")))
 
     expect(prompted()).toEqual(["sent after the outage"])
     expect(await queue()).toEqual([])
@@ -175,7 +175,7 @@ describe("draining a chat's queue when the database fails", () => {
     const other = await idleChat()
     await run(other.services.db.createPromptQueueItem("chat", "sent by the second server"))
 
-    await other.drain()
+    await other.drain().then(() => promptRunsSettled("chat"))
 
     expect(other.prompted()).toEqual(["sent by the second server"])
     await settleOnFakeTimers(retrying)

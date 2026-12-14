@@ -11,18 +11,23 @@ import {
   startCodevisorServer
 } from "../server.js"
 import {
+  idleRouteState,
   jsonRequest,
+  listSubjectEvents,
   makeServices,
+  markAllTurnsEnded,
+  markTurnEnded,
+  markTurnLive,
   run,
   runningServers,
   tempDirs,
-  idleRouteState,
-  waitFor,
-  listSubjectEvents
+  waitFor
 } from "../test-support.js"
 import {
   drainPromptQueue,
+  hasLiveTurn,
   makeTurnDispatchListener,
+  promptRunsSettled,
   reconcileStaleStreamingTurns
 } from "./prompt-queue.js"
 import { field, idOf } from "./response-test-support.js"
@@ -115,25 +120,15 @@ describe("streaming turn sweeps and prompt gating", () => {
 
     const fanout = await run(makeEventFanout)
 
-    const owned = idleRouteState()
-    owned.activePromptSessions.add(session.id)
-    owned.activePromptSessions.add(turnless.id)
-    owned.activePromptSessions.add(midTranscript.id)
-    expect(await reconcileStaleStreamingTurns(services, fanout, owned, "server-a")).toBe(0)
+    for (const id of [session.id, turnless.id, midTranscript.id]) markTurnLive(services, id)
+    expect(await reconcileStaleStreamingTurns(services, fanout, idleRouteState(), "server-a")).toBe(
+      0
+    )
     expect(await run(services.db.getTranscriptPage(session.id, undefined, 8))).toMatchObject({
       items: [{ role: "assistant", isGenerating: false }],
       pendingQuestion: { questionId: expect.any(String) }
     })
-
-    const liveTurn = idleRouteState()
-    liveTurn.activeTurnSessions.add(session.id)
-    liveTurn.activeTurnSessions.add(turnless.id)
-    liveTurn.activeTurnSessions.add(midTranscript.id)
-    expect(await reconcileStaleStreamingTurns(services, fanout, liveTurn, "server-a")).toBe(0)
-    expect(await run(services.db.getTranscriptPage(session.id, undefined, 8))).toMatchObject({
-      items: [{ role: "assistant", isGenerating: false }],
-      pendingQuestion: { questionId: expect.any(String) }
-    })
+    markAllTurnsEnded(services)
 
     const repaired = await reconcileStaleStreamingTurns(
       services,
@@ -231,24 +226,28 @@ describe("streaming turn sweeps and prompt gating", () => {
       turnId: "agent-turn-1",
       turnState: "started"
     })
-    expect(routeState.activeTurnSessions.has(session.id)).toBe(true)
+    expect(hasLiveTurn(services, session.id)).toBe(true)
 
     await run(services.db.createPromptQueueItem(session.id, "queued behind agent turn"))
     await drainPromptQueue(services, fanout, routeState, "server-a", session.id)
     expect(agents.prompts).toEqual([])
-    expect(routeState.turnHeldSessions.has(session.id)).toBe(true)
     expect(await run(services.db.listPromptQueue(session.id))).toMatchObject([
       { text: "queued behind agent turn" }
     ])
 
     const userTurnEnded = Promise.withResolvers<void>()
+    const queueSettled = Promise.withResolvers<void>()
+    let userTurnDone = false
     const stopWatching = fanout.subscribe((event) => {
+      if (userTurnDone && event.kind === "session.queue.updated") queueSettled.resolve()
       if (
         event.subjectId === session.id &&
         field(event.payload, "turnState") === "ended" &&
         field(event.payload, "turnId") !== "agent-turn-1"
-      )
+      ) {
+        userTurnDone = true
         userTurnEnded.resolve()
+      }
     })
     await appendAndPublish(services.db, fanout, "session.updated", session.id, {
       initiatedBy: "agent",
@@ -263,13 +262,13 @@ describe("streaming turn sweeps and prompt gating", () => {
     expect(agents.prompts[0]).toEqual(["agent-turn-hold", "queued behind agent turn"])
     await waitFor(async () => (await run(services.db.listPromptQueue(session.id))).length === 0)
     await userTurnEnded.promise
+    await queueSettled.promise
     stopWatching()
-    expect(routeState.activeTurnSessions.has(session.id)).toBe(false)
-    expect(routeState.turnHeldSessions.has(session.id)).toBe(false)
+    expect(hasLiveTurn(services, session.id)).toBe(false)
 
     const listener = makeTurnDispatchListener(services, fanout, routeState, "server-a")
+    markTurnLive(services, session.id)
     for (const malformed of ["boom", null, ["boom"]]) {
-      routeState.activeTurnSessions.add(session.id)
       listener({
         id: 999,
         serverId: "server-a",
@@ -278,8 +277,10 @@ describe("streaming turn sweeps and prompt gating", () => {
         createdAt: "2026-08-23T00:00:00.000Z",
         payload: malformed
       })
-      expect(routeState.activeTurnSessions.has(session.id)).toBe(false)
+      expect(hasLiveTurn(services, session.id)).toBe(true)
     }
+    markTurnEnded(services, session.id)
+    await promptRunsSettled(session.id)
     unsubscribe()
   })
 
@@ -299,17 +300,19 @@ describe("streaming turn sweeps and prompt gating", () => {
     const routeState = idleRouteState()
     const unsubscribe = fanout.subscribe((event) => {
       if (event.kind === "session.updated" && field(event.payload, "turnState") === "ended") {
-        routeState.activeTurnSessions.add(session.id)
+        markTurnLive(services, session.id, "next-turn")
       }
     })
 
     await run(services.db.createPromptQueueItem(session.id, "first"))
     await run(services.db.createPromptQueueItem(session.id, "second"))
     await drainPromptQueue(services, fanout, routeState, "server-a", session.id)
+    await waitFor(() => agents.prompts.length === 1)
+    await drainPromptQueue(services, fanout, routeState, "server-a", session.id)
 
     expect(agents.prompts).toEqual([["agent-middrain-hold", "first"]])
-    expect(routeState.turnHeldSessions.has(session.id)).toBe(true)
     expect(await run(services.db.listPromptQueue(session.id))).toMatchObject([{ text: "second" }])
+    await promptRunsSettled(session.id)
     unsubscribe()
   })
 

@@ -19,27 +19,26 @@ import { attachHandoff, heldForHandoff } from "./bot-handoff-queue.js"
 import { botForChat } from "./bot-turns.js"
 import { coalesceWakeUps, heldForUsageLimit } from "./bot-usage-hold.js"
 import { heldByParkedQuestion } from "./parked-questions.js"
-import { markAppContextsDelivered } from "./prompt-app-context.js"
 import { logPromptFailure } from "./prompt-failures.js"
 import { promptInput } from "./prompt-input.js"
 import { publishPromptQueue } from "./prompt-queue-publish.js"
-import { ClaimedPromptFailure, drainWithRetries } from "./prompt-queue-retry.js"
+import { ClaimedPromptFailure, drainWithRetries, retryUntilDone } from "./prompt-queue-retry.js"
 import { steerClaimedPrompt } from "./prompt-steering.js"
-import { beginPromptTurn, recordTurnStart } from "./prompt-turn.js"
+import { beginPromptTurn, recordTurnStart, releasePromptTurn } from "./prompt-turn.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
 import { reportTurnFailure } from "./turn-failure-reports.js"
 import { pausedForUpdate, sessionHarnessId } from "./update-pause-gate.js"
 import { recordUserPrompt } from "./user-prompts.js"
 
-export const hasLiveTurn = (routeState: RouteState, sessionId: string): boolean =>
-  routeState.activePromptSessions.has(sessionId) || routeState.activeTurnSessions.has(sessionId)
+export const hasLiveTurn = (services: CodevisorServerServices, sessionId: string): boolean =>
+  Effect.runSync(services.db.hasLiveTurn(sessionId))
 
 const staleStreamingTurnQuietMs = 2 * 60 * 1000
 
 export const reconcileStaleStreamingTurns = async (
   services: CodevisorServerServices,
   fanout: EventFanout,
-  routeState: RouteState,
+  _routeState: RouteState,
   _serverId: string
 ): Promise<number> => {
   const cutoff = new Date(Date.now() - staleStreamingTurnQuietMs).toISOString()
@@ -48,7 +47,7 @@ export const reconcileStaleStreamingTurns = async (
   for (const sessionId of staleSessions) {
     repaired += await run(
       Effect.suspend(() => {
-        if (hasLiveTurn(routeState, sessionId)) return Effect.succeed(0)
+        if (hasLiveTurn(services, sessionId)) return Effect.succeed(0)
         return Effect.flatMap(
           services.db.reconcileQuietStreamingSession(sessionId, cutoff),
           (result) =>
@@ -76,7 +75,6 @@ export const makeTurnDispatchListener =
     if (event.kind !== "session.updated" && event.kind !== "session.error") return
     const payload = isRecord(event.payload) ? event.payload : {}
     if (event.kind === "session.updated" && payload.turnState === "started") {
-      routeState.activeTurnSessions.add(event.subjectId)
       void forgetTurnIfArchived(services, routeState, event.subjectId).catch(swallowError)
       return
     }
@@ -85,12 +83,16 @@ export const makeTurnDispatchListener =
       payload.turnState === "ended" ||
       typeof payload.stopReason === "string"
     if (!terminal) return
-    routeState.activeTurnSessions.delete(event.subjectId)
-    if (routeState.turnHeldSessions.delete(event.subjectId)) {
-      void drainPromptQueue(services, fanout, routeState, serverId, event.subjectId).catch(
-        swallowError
-      )
-    }
+    const queueItemId = typeof payload.queueItemId === "string" ? payload.queueItemId : undefined
+    const completed =
+      queueItemId !== undefined &&
+      Effect.runSync(services.db.completeEndedPrompt(event.subjectId, queueItemId))
+    if (hasLiveTurn(services, event.subjectId)) return
+    if (completed) releasePromptTurn(routeState, event.subjectId, [queueItemId])
+    trackPromptRun(
+      event.subjectId,
+      drainPromptQueue(services, fanout, routeState, serverId, event.subjectId)
+    )
   }
 
 const sessionUpdateGate = async (
@@ -152,18 +154,41 @@ const drainPromptQueueOnce = async (
     await publishPromptQueue(services.db, fanout, sessionId)
     return
   }
-  if (routeState.activePromptSessions.has(sessionId)) {
+  if (hasLiveTurn(services, sessionId)) {
     await steerQueuedPrompts(services, fanout, routeState, serverId, sessionId)
     await publishPromptQueue(services.db, fanout, sessionId)
     return
   }
-  if (routeState.activeTurnSessions.has(sessionId)) {
-    routeState.turnHeldSessions.add(sessionId)
-    await steerQueuedPrompts(services, fanout, routeState, serverId, sessionId)
+  await onDispatchChain(sessionId, () =>
+    dispatchNextPrompt(services, fanout, routeState, serverId, sessionId)
+  )
+}
+
+const dispatchChains = new Map<string, Promise<unknown>>()
+
+const onDispatchChain = <A>(sessionId: string, task: () => Promise<A>): Promise<A> => {
+  const next = (dispatchChains.get(sessionId) ?? Promise.resolve()).then(task)
+  const settled = next.catch(swallowError)
+  dispatchChains.set(sessionId, settled)
+  void settled.finally(() => {
+    if (dispatchChains.get(sessionId) === settled) dispatchChains.delete(sessionId)
+  })
+  return next
+}
+
+const dispatchNextPrompt = async (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  routeState: RouteState,
+  serverId: string,
+  sessionId: string
+): Promise<void> => {
+  if (hasLiveTurn(services, sessionId)) {
     await publishPromptQueue(services.db, fanout, sessionId)
     return
   }
   const turn = await beginPromptTurn(services, routeState, sessionId)
+  let dispatched = false
   try {
     const gate = await sessionUpdateGate(services, sessionId)
     if (gate !== undefined) {
@@ -179,80 +204,86 @@ const drainPromptQueueOnce = async (
       }
       return
     }
-    while (true) {
-      if (turn.isReleased()) return
-      if (await sessionIsArchived(services, await run(services.db.getSessionSummary(sessionId))))
-        return
-      /* v8 ignore start */
-      if (
-        services.lifecycle !== undefined &&
-        turn.harnessId !== undefined &&
-        services.lifecycle.isGated(turn.harnessId)
-      ) {
-        const firstHold = !routeState.gatedSessions.has(sessionId)
-        routeState.gatedSessions.set(sessionId, turn.harnessId)
-        if (firstHold) {
-          const harnessName =
-            services.agents.catalog.find((definition) => definition.id === turn.harnessId)?.name ??
-            turn.harnessId
-          await appendAndPublish(services.db, fanout, "session.updateGate.updated", sessionId, {
-            harnessId: turn.harnessId,
-            harnessName,
-            state: "waiting"
-          }).catch(() => undefined)
-        }
-        return
+    if (turn.isReleased()) return
+    if (await sessionIsArchived(services, await run(services.db.getSessionSummary(sessionId))))
+      return
+    /* v8 ignore start */
+    if (
+      services.lifecycle !== undefined &&
+      turn.harnessId !== undefined &&
+      services.lifecycle.isGated(turn.harnessId)
+    ) {
+      const firstHold = !routeState.gatedSessions.has(sessionId)
+      routeState.gatedSessions.set(sessionId, turn.harnessId)
+      if (firstHold) {
+        const harnessName =
+          services.agents.catalog.find((definition) => definition.id === turn.harnessId)?.name ??
+          turn.harnessId
+        await appendAndPublish(services.db, fanout, "session.updateGate.updated", sessionId, {
+          harnessId: turn.harnessId,
+          harnessName,
+          state: "waiting"
+        }).catch(() => undefined)
       }
-      /* v8 ignore stop */
-      if (routeState.restart.gates(turn.harnessId)) {
-        await holdForRestartDrain(services, fanout, routeState, sessionId)
-        return
-      }
-      if (routeState.activeTurnSessions.has(sessionId)) {
-        routeState.turnHeldSessions.add(sessionId)
-        await publishPromptQueue(services.db, fanout, sessionId)
-        return
-      }
-      if (
-        (await heldForUsageLimit(services, sessionId)) ||
-        (await heldForHandoff(services, sessionId)) ||
-        (await heldByParkedQuestion(services, fanout, serverId, sessionId))
-      ) {
-        await publishPromptQueue(services.db, fanout, sessionId)
-        return
-      }
-      const item = await onSteerChain(sessionId, async () => {
-        await attachHandoff(services, sessionId)
-        await coalesceWakeUps(services, sessionId)
-        return run(services.db.claimPromptQueueItem(sessionId))
-      })
-      if (item === undefined) {
-        await publishPromptQueue(services.db, fanout, sessionId)
-        return
-      }
-      await sendClaimedPrompt(services, fanout, serverId, sessionId, item, routeState)
+      return
     }
+    /* v8 ignore stop */
+    if (routeState.restart.gates(turn.harnessId)) {
+      await holdForRestartDrain(services, fanout, routeState, sessionId)
+      return
+    }
+    if (
+      (await heldForUsageLimit(services, sessionId)) ||
+      (await heldForHandoff(services, sessionId)) ||
+      (await heldByParkedQuestion(services, fanout, serverId, sessionId))
+    ) {
+      await publishPromptQueue(services.db, fanout, sessionId)
+      return
+    }
+    const item = await onSteerChain(sessionId, async () => {
+      await attachHandoff(services, sessionId)
+      await coalesceWakeUps(services, sessionId)
+      return run(services.db.claimPromptQueueItem(sessionId))
+    })
+    await publishPromptQueue(services.db, fanout, sessionId).catch((cause: unknown) => {
+      throw item === undefined ? cause : new ClaimedPromptFailure(item, cause)
+    })
+    if (item === undefined) return
+    dispatched = true
+    turn.runs(item.id)
+    trackPromptRun(
+      sessionId,
+      runPromptInBackground(
+        services,
+        fanout,
+        routeState,
+        serverId,
+        sessionId,
+        item,
+        queuedClient(routeState, item)
+      )
+    )
   } finally {
-    turn.release()
+    if (!dispatched) turn.release()
   }
 }
 
-const sendClaimedPrompt = async (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  serverId: string,
-  sessionId: string,
-  item: PromptQueueItem,
-  routeState: RouteState
-): Promise<void> => {
-  const progress = { sent: false }
-  try {
-    await publishPromptQueue(services.db, fanout, sessionId)
-    const client = queuedClient(routeState, item)
-    await runPromptInBackground(services, fanout, serverId, sessionId, item, client, progress)
-    await run(services.db.completePromptQueueItem(sessionId, item.id))
-  } catch (cause) {
-    throw new ClaimedPromptFailure(item, progress.sent, cause)
+const promptRuns = new Map<string, Set<Promise<void>>>()
+
+const trackPromptRun = (sessionId: string, prompting: Promise<void>): void => {
+  const settled = prompting.catch(swallowError)
+  const runs = promptRuns.get(sessionId) ?? new Set<Promise<void>>()
+  promptRuns.set(sessionId, runs)
+  runs.add(settled)
+  void settled.finally(() => {
+    runs.delete(settled)
+    if (runs.size === 0 && promptRuns.get(sessionId) === runs) promptRuns.delete(sessionId)
+  })
+}
+
+export const promptRunsSettled = async (sessionId: string): Promise<void> => {
+  for (let runs = promptRuns.get(sessionId); runs !== undefined; runs = promptRuns.get(sessionId)) {
+    await Promise.allSettled(runs)
   }
 }
 
@@ -325,8 +356,8 @@ const steerPendingPrompts = async (
     if (item === undefined) return
     if (await steerClaimedPrompt(services, fanout, serverId, sessionId, item)) continue
 
-    if (!hasLiveTurn(routeState, sessionId)) {
-      void drainPromptQueue(services, fanout, routeState, serverId, sessionId).catch(swallowError)
+    if (!hasLiveTurn(services, sessionId)) {
+      trackPromptRun(sessionId, drainPromptQueue(services, fanout, routeState, serverId, sessionId))
     }
     return
   }
@@ -353,12 +384,13 @@ const queuedClient = (routeState: RouteState, item: PromptQueueItem): PromptClie
 const runPromptInBackground = async (
   services: CodevisorServerServices,
   fanout: EventFanout,
+  routeState: RouteState,
   serverId: string,
   sessionId: string,
   item: PromptQueueItem,
-  client: PromptClient | undefined,
-  progress: { sent: boolean }
+  client: PromptClient | undefined
 ): Promise<void> => {
+  let succeeded = false
   try {
     await recordUserPrompt(services, fanout, serverId, sessionId, {
       ...queuedPrompt(item),
@@ -384,32 +416,71 @@ const runPromptInBackground = async (
       },
       agentSession.skills
     )
+    await run(services.db.recordPromptAppContexts(sessionId, item.id, prompt.delivered))
     await run(services.agents.prompt(agentSession.sessionId, prompt.input))
-    progress.sent = true
-    await markAppContextsDelivered(services, sessionId, prompt.delivered)
+    succeeded = true
   } catch (cause) {
     logPromptFailure(sessionId, cause)
-    const signedOut = isAuthenticationFailure(cause)
-    if (signedOut) {
+    await reportPromptFailure(services, fanout, serverId, sessionId, item, cause)
+  } finally {
+    await finishPrompt(services, fanout, routeState, serverId, sessionId, item, succeeded)
+  }
+}
+
+const reportPromptFailure = async (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  serverId: string,
+  sessionId: string,
+  item: PromptQueueItem,
+  cause: unknown
+): Promise<void> => {
+  const signedOut = isAuthenticationFailure(cause)
+  if (signedOut) {
+    await retryUntilDone(sessionId, async () => {
       const session = await run(services.db.getSessionSummary(sessionId))
       /* v8 ignore next */
       if (session.harnessAccountId !== undefined) {
         await services.auth?.markAccountExpired(session.harnessAccountId, failureMessage(cause))
       }
-      await appendAndPublish(services.db, fanout, "session.authRequired", sessionId, {
+    })
+    await retryUntilDone(sessionId, () =>
+      appendAndPublish(services.db, fanout, "session.authRequired", sessionId, {
         detail: failureMessage(cause),
         serverId
       })
-    }
-    const message = plainFailureText(failureMessage(cause))
-    const stopKind = signedOut ? "authRequired" : harnessFailureKind({ message })
-    await appendAndPublish(services.db, fanout, "session.error", sessionId, {
+    )
+  }
+  const message = plainFailureText(failureMessage(cause))
+  const stopKind = signedOut ? "authRequired" : harnessFailureKind({ message })
+  await retryUntilDone(sessionId, () =>
+    appendAndPublish(services.db, fanout, "session.error", sessionId, {
       message,
       stopKind,
+      queueItemId: item.id,
       serverId
     })
-    await reportTurnFailure(services.db, sessionId, { cause, stopKind })
-  }
+  )
+  await retryUntilDone(sessionId, () =>
+    reportTurnFailure(services.db, sessionId, { cause, stopKind })
+  )
+}
+
+const finishPrompt = async (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  routeState: RouteState,
+  serverId: string,
+  sessionId: string,
+  item: PromptQueueItem,
+  delivered: boolean
+): Promise<void> => {
+  const finished = await retryUntilDone(sessionId, () =>
+    run(services.db.finishPromptQueueItem(sessionId, item.id, { delivered }))
+  )
+  if (finished !== true || hasLiveTurn(services, sessionId)) return
+  releasePromptTurn(routeState, sessionId, [item.id])
+  trackPromptRun(sessionId, drainPromptQueue(services, fanout, routeState, serverId, sessionId))
 }
 
 const isAuthenticationFailure = (cause: unknown): boolean => {

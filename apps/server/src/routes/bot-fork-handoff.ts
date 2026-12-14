@@ -37,7 +37,7 @@ const recentMessages = async (services: CodevisorServerServices, bot: Bot) => {
 
 const handoffAgents = async (
   services: CodevisorServerServices,
-  routeState: RouteState,
+  _routeState: RouteState,
   handoff: ForkHandoff
 ): Promise<ReadonlyArray<HandoffAgent>> => {
   const active: Array<HandoffAgent> = []
@@ -46,7 +46,7 @@ const handoffAgents = async (
     active.push({
       id: agent.id,
       title: agent.title,
-      isWorking: hasLiveTurn(routeState, agent.id),
+      isWorking: hasLiveTurn(services, agent.id),
       machineName: handoff.agentsMachineName
     })
   }
