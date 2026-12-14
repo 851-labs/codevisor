@@ -99,11 +99,27 @@ extension WorkspaceScreen {
     controller.onScratchProjectCreated = { [weak projectList = environment.projectList] scratch in
       projectList?.registerServerProject(scratch)
     }
+    controller.onSandboxReady = { [weak controller, environment] previous, relocated, project in
+      SandboxSessionRelocation.relocate(
+        previous, to: relocated, project: project,
+        projectList: environment.projectList, workspaces: environment.workspaces)
+      guard let controller else { return }
+      ChatControllerCache.shared.reregister(controller, from: previous, to: relocated)
+    }
     controller.onFirstSend = { [weak controller] submittedText in
       guard let controller else { return }
       adoptSession(for: controller, submittedText: submittedText)
     }
     draftController = controller
+  }
+
+  var rememberedSandboxTarget: SandboxTarget? {
+    guard isDraft, serverId == nil, let controller = draftController,
+      controller.sandboxTarget == nil, !controller.hasAcceptedFirstSend, !controller.isSubmitting,
+      let profileId = environment.composerDefaults.lastNewWorkspaceSandboxProfileId
+    else { return nil }
+    return environment.machines.sandboxProfiles.choices(for: controller.project.serverId)
+      .first { $0.id == profileId }?.target
   }
 
   private func adoptSession(
@@ -115,7 +131,7 @@ extension WorkspaceScreen {
     let session = startSession(for: controller, in: project, submittedText: submittedText)
     let workspace = draftWorkspace(for: session, in: project, awaitsOwnCheckout: controller.awaitsOwnCheckout)
     controller.hostWorkspaceId = workspace.id
-    rememberNewChatChoices(of: controller, in: project)
+    environment.rememberNewChatChoices(of: controller, in: project)
     let state = assignChatPane(to: session, in: workspace)
     if isNewChatPresentation {
       onDraftStarted?(session.id)
@@ -177,18 +193,6 @@ extension WorkspaceScreen {
       ),
       legacyGroups: environment.paneGroups
     )
-  }
-
-  private func rememberNewChatChoices(of controller: SessionController, in project: Project) {
-    environment.composerDefaults.performPersistenceBatch(flushImmediately: true) {
-      environment.composerDefaults.rememberNewWorkspaceProject(
-        serverId: project.serverId,
-        projectId: project.isScratch ? Project.runTargetPlaceholderID : project.id
-      )
-      if project.isGitRepository, !project.isScratch {
-        environment.rememberSentRunLocation(newWorktree: controller.wantsNewWorktree, for: project)
-      }
-    }
   }
 
   private func assignChatPane(to session: ChatSession, in workspace: Workspace) -> PaneGroupState {

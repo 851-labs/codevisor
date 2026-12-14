@@ -260,9 +260,9 @@
       "location": {
         "character": 11,
         "file": "apps/macos/Codevisor/Features/Session/NewChat/NewChatView.swift",
-        "line": 298
+        "line": 281
       },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 133 lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 120 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",

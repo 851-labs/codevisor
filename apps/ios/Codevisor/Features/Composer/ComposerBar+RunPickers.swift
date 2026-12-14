@@ -76,13 +76,9 @@ extension ComposerBar {
   }
 
   private func selectSandbox(_ choice: SandboxProfileChoice) {
-    controller.onSandboxReady = { [weak controller] previous, relocated, project in
-      SandboxSessionRelocation.relocate(
-        previous, to: relocated, project: project,
-        projectList: environment.projectList, workspaces: environment.workspaces)
-      guard let controller else { return }
-      ChatControllerCache.shared.reregister(controller, from: previous, to: relocated)
-    }
+    environment.composerDefaults.rememberNewWorkspaceServer(
+      serverId: controller.project.serverId, sandboxProfileId: choice.id
+    )
     controller.sandboxTarget = choice.target
   }
 
@@ -93,14 +89,11 @@ extension ComposerBar {
   }
 
   func selectTargetMachine(_ machine: CodevisorMachine) {
+    guard environment.machines.availability(for: machine.id) == .ready else { return }
+    environment.composerDefaults.rememberNewWorkspaceServer(serverId: machine.id)
     let current = controller.project
-    if controller.sandboxTarget != nil {
-      controller.sandboxTarget = nil
-      if machine.id == current.serverId { return }
-    }
-    guard machine.id != current.serverId,
-      environment.machines.availability(for: machine.id) == .ready
-    else { return }
+    controller.sandboxTarget = nil
+    guard machine.id != current.serverId else { return }
     let currentGroup =
       current.isRunTargetPlaceholder
       ? pendingSetupGroup : environment.projectList.fleetProjectGroup(containing: current)

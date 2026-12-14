@@ -199,7 +199,10 @@ public final class AppEnvironment {
       guard let self else { return }
       self.projectList.removeAllRecords(serverId: oldId)
       if let cloudId, self.composerDefaults.lastNewWorkspaceServerId == oldId {
-        self.composerDefaults.rememberNewWorkspaceServer(serverId: cloudId)
+        self.composerDefaults.rememberNewWorkspaceServer(
+          serverId: cloudId,
+          sandboxProfileId: self.composerDefaults.lastNewWorkspaceSandboxProfileId
+        )
       }
     }
   }

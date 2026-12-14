@@ -224,7 +224,8 @@ struct NewChatView: View {
       if let canonical = canonicalProjectTarget(for: controller), !environment.machines.isSandbox(canonical.serverId) {
         selectedProjectId = canonical.isRunTargetPlaceholder ? nil : canonical.id
         environment.composerDefaults.rememberNewWorkspaceServer(
-          serverId: canonical.serverId
+          serverId: canonical.serverId,
+          sandboxProfileId: environment.composerDefaults.lastNewWorkspaceSandboxProfileId
         )
         Task {
           await controller.retarget(
@@ -389,20 +390,7 @@ struct NewChatView: View {
       } else {
         let workspace = store.createWorkspace(for: session, project: project, startedBy: controller)
         controller.hostWorkspaceId = workspace.id
-        environment.composerDefaults.performPersistenceBatch(
-          flushImmediately: true
-        ) {
-          environment.composerDefaults.rememberNewWorkspaceProject(
-            serverId: project.serverId,
-            projectId: project.isScratch ? Project.runTargetPlaceholderID : project.id
-          )
-          if project.isGitRepository, !project.isScratch {
-            environment.rememberSentRunLocation(
-              newWorktree: controller.wantsNewWorktree,
-              for: project
-            )
-          }
-        }
+        environment.rememberNewChatChoices(of: controller, in: project)
         store.selectChat(session)
         selection = .session(serverId: session.serverId, id: session.id)
       }

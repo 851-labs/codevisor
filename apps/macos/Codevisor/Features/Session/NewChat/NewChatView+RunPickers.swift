@@ -182,12 +182,20 @@ extension NewChatView {
   }
 
   var initialSandbox: NewChatInitialSandbox {
-    let profileId = initialProjectTarget?.sandboxProfileId
-    let isChoosable = controller != nil && sandboxChoices.contains { $0.id == profileId }
+    let profileId = initialSandboxProfileId
+    let isChoosable = sandboxChoices.contains { $0.id == profileId }
     return NewChatInitialSandbox(request: .init(profileId: profileId, isChoosable: isChoosable)) { profileId in
-      guard let controller else { return }
+      guard let controller, initialSandboxProfileId == profileId else { return }
       selectMachineTarget(.sandbox(profileId), controller: controller)
     }
+  }
+
+  private var initialSandboxProfileId: String? {
+    guard showsRunPickers, let controller, !controller.hasAcceptedFirstSend, !controller.isSubmitting
+    else { return nil }
+    if let initialProjectTarget { return initialProjectTarget.sandboxProfileId }
+    guard controller.sandboxTarget == nil else { return nil }
+    return environment.composerDefaults.lastNewWorkspaceSandboxProfileId
   }
 
   private func machineSelection(_ controller: SessionController) -> Binding<MachinePickerTarget> {
@@ -212,6 +220,9 @@ extension NewChatView {
       selectTargetMachine(machine, controller: controller)
     case let .sandbox(profileId):
       guard let choice = sandboxChoices.first(where: { $0.id == profileId }) else { return }
+      environment.composerDefaults.rememberNewWorkspaceServer(
+        serverId: controller.project.serverId, sandboxProfileId: profileId
+      )
       controller.sandboxTarget = choice.target
       relocateWhenSandboxIsReady(controller)
     }
@@ -314,8 +325,8 @@ extension NewChatView {
 
   func selectTargetMachine(_ machine: CodevisorMachine, controller: SessionController) {
     let current = controller.project
-    guard machine.id != current.serverId else { return }
     environment.composerDefaults.rememberNewWorkspaceServer(serverId: machine.id)
+    guard machine.id != current.serverId else { return }
     let currentGroup =
       current.isRunTargetPlaceholder
       ? pendingSetupGroup : environment.projectList.fleetProjectGroup(containing: current)

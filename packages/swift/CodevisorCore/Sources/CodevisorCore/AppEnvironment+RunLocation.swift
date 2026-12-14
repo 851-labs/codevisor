@@ -34,6 +34,22 @@ extension AppEnvironment {
     )
   }
 
+  public func rememberNewChatChoices(of controller: SessionController, in project: Project) {
+    composerDefaults.performPersistenceBatch(flushImmediately: true) {
+      composerDefaults.rememberNewWorkspaceProject(
+        serverId: project.serverId,
+        projectId: project.isScratch ? Project.runTargetPlaceholderID : project.id
+      )
+      composerDefaults.rememberNewWorkspaceServer(
+        serverId: project.serverId,
+        sandboxProfileId: controller.sandboxTarget?.profileId
+      )
+      if project.isGitRepository, !project.isScratch {
+        rememberSentRunLocation(newWorktree: controller.wantsNewWorktree, for: project)
+      }
+    }
+  }
+
   public func rememberSentRunLocation(newWorktree: Bool, for project: Project) {
     composerDefaults.rememberNewWorkspaceWorktreePreference(
       serverId: project.serverId,
