@@ -6,11 +6,11 @@ import {
   type BrowserCookieEntry,
   type BrowserCookieMutation
 } from "@codevisor/api"
+import { parseJsonColumn } from "@codevisor/chat-store"
 import { Schema } from "effect"
 
 import { instanceMetaSql, readInstanceMeta } from "./common-rows.js"
 import { attempt } from "./errors.js"
-import { parseJsonColumn } from "./json-column.js"
 import type { ServiceContext } from "./service-context.js"
 import type { CodevisorDatabaseService } from "./service.js"
 

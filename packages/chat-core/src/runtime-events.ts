@@ -1,30 +1,27 @@
-import type { RuntimeEvent } from "@codevisor/agent-runtime"
+import type { RuntimeEvent } from "@codevisor/agent-runtime/events"
 import type { AttachmentRef } from "@codevisor/api"
+import { Effect } from "effect"
 
-import type { EventWrites } from "./chat-writes.js"
+import type { ChatWrites } from "./chat-writes.js"
 import { echoesHiddenPrompt } from "./hidden-prompt-titles.js"
 
-export const writeRuntimeEvent = (
-  writes: EventWrites,
-  serverId: string,
-  event: RuntimeEvent,
-  subjectId: string
-): void => {
-  const payload = objectPayload(event.payload)
-  const harnessTitle =
-    event.kind === "session.updated" &&
-    payload.sessionUpdate === "session_info_update" &&
-    typeof payload.title === "string"
-      ? payload.title.trim()
-      : undefined
-  if (harnessTitle !== undefined && harnessTitle.length > 0) {
-    if (echoesHiddenPrompt(writes, subjectId, harnessTitle)) return
-    const updated = writes.read(writes.db.updateSessionTitleFromHarness(subjectId, harnessTitle))
-    if (updated !== undefined) writes.append("session.updated", subjectId, updated)
-    return
-  }
-  writes.append(event.kind, subjectId, { ...payload, serverId })
-}
+export const writeRuntimeEvent = (writes: ChatWrites, serverId: string, event: RuntimeEvent) =>
+  Effect.gen(function* () {
+    const payload = objectPayload(event.payload)
+    const harnessTitle =
+      event.kind === "session.updated" &&
+      payload.sessionUpdate === "session_info_update" &&
+      typeof payload.title === "string"
+        ? payload.title.trim()
+        : undefined
+    if (harnessTitle !== undefined && harnessTitle.length > 0) {
+      if (yield* echoesHiddenPrompt(writes, harnessTitle)) return
+      const updated = yield* writes.titleFromHarness(harnessTitle)
+      if (updated !== undefined) yield* writes.append("session.updated", updated)
+      return
+    }
+    yield* writes.append(event.kind, { ...payload, serverId })
+  })
 
 const conversationRoles = new Set(["user", "assistant", "system"])
 

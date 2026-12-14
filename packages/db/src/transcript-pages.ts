@@ -1,17 +1,15 @@
-import type { TranscriptPage } from "@codevisor/api"
-
-import { chatAssistantSummary, sessionGoalSnapshot } from "./chat-items.js"
-import { entryKeyRows, payloadRows } from "./common-rows.js"
+import type { TranscriptItem, TranscriptPage } from "@codevisor/api"
 import {
   backgroundTasksFromRaw,
   pendingQuestionFromRaw,
+  renderChatItem,
   sessionPlanFromRaw
-} from "./event-payloads.js"
+} from "@codevisor/chat-store"
+import { Effect } from "effect"
+
+import { sessionGoalSnapshot } from "./chat-items.js"
+import { payloadRows } from "./common-rows.js"
 import { canonicalUuid } from "./ids.js"
-import { itemCompaction } from "./item-compaction.js"
-import { itemPluginApps } from "./item-plugin-apps.js"
-import { itemPluginSetups } from "./item-plugin-setups.js"
-import { itemQuestionSummaries } from "./item-question-summaries.js"
 import { renderableChatItem } from "./renderable-chat-item.js"
 import { transcriptFromChatRow } from "./row-mappers.js"
 import { integer, nullable, rowReader, text } from "./row-reader.js"
@@ -19,7 +17,7 @@ import { chatItemRows, type ChatItemRow } from "./rows.js"
 import type { ServiceContext } from "./service-context.js"
 import { readSessionSkills } from "./session-skills.js"
 import { sessionSetupState } from "./setup-state.js"
-import { transcriptTextResource } from "./transcript-bodies.js"
+import { sqliteChatRows } from "./sqlite-chat-rows.js"
 
 const renderableChatItemPredicate = renderableChatItem("chat_items")
 
@@ -82,47 +80,12 @@ const transcriptPageItem = (
   sessionId: string,
   row: ChatItemRow,
   pendingQuestionId: string | undefined
-) => {
-  const item = transcriptFromChatRow(row)
-  if (row.role !== "assistant") {
-    const entryKey = firstTextEntryKey(sqlite, row.id)
-    return { ...item, ...textResourceIfPresent(sqlite, row, entryKey) }
-  }
-  const summary = chatAssistantSummary(sqlite, sessionId, row.id)
-  const { setupRequests, interactions } = itemQuestionSummaries(sqlite, row.id, pendingQuestionId)
-  const pluginSetups = itemPluginSetups(sqlite, row.id)
-  const apps = itemPluginApps(sqlite, row.id)
-  const compaction = itemCompaction(sqlite, row.id)
-  return {
-    ...(setupRequests.length === 0 ? {} : { setupRequests }),
-    ...(interactions.length === 0 ? {} : { interactions }),
-    ...(pluginSetups.length === 0 ? {} : { pluginSetups }),
-    ...(apps.length === 0 ? {} : { apps }),
-    ...(compaction === undefined ? {} : { compaction }),
-    ...item,
-    text: summary.text,
-    textResource: summary.textResource,
-    planResource: summary.planResource,
-    textGeneration: summary.textGeneration,
-    textRevision: summary.textRevision,
-    textPosition: summary.textPosition,
-    ...(summary.planDocument === undefined ? {} : { planDocument: summary.planDocument }),
-    ...(summary.messageId === undefined ? {} : { messageId: summary.messageId }),
-    ...(summary.phase === undefined ? {} : { phase: summary.phase })
-  }
+): TranscriptItem => {
+  const rendered = Effect.runSync(
+    renderChatItem(sqliteChatRows(sqlite, sessionId), row.id, pendingQuestionId)
+  )
+  return rendered?.item ?? transcriptFromChatRow(row)
 }
-
-const textResourceIfPresent = (
-  sqlite: ServiceContext["sqlite"],
-  row: ChatItemRow,
-  entryKey: string | undefined
-) => {
-  if (entryKey === undefined) return {}
-  return { textResource: transcriptTextResource(sqlite, row.id, entryKey) }
-}
-
-const firstTextEntryKey = (sqlite: ServiceContext["sqlite"], itemId: string): string | undefined =>
-  entryKeyRows.maybe(sqlite.prepare(transcriptPageSql.firstTextEntry).get(itemId))?.entry_key
 
 const readTranscriptPageRows = (
   sqlite: ServiceContext["sqlite"],
@@ -238,8 +201,6 @@ const pageRowsSql = (forward: boolean): string =>
 const transcriptPageSql = {
   cursorItemPosition:
     "select position from chat_items where session_id = ? and (id = ? or lower(message_id) = ?)",
-  firstTextEntry:
-    "select entry_key from transcript_entries where item_id = ? and category = 'text' order by position limit 1",
   olderRenderableItem: `select 1 from chat_items where session_id = ? and role in ('user', 'assistant')
           and ${renderableChatItemPredicate} and position < ? limit 1`,
   newerRenderableItem: `select 1 from chat_items where session_id = ? and role in ('user', 'assistant')

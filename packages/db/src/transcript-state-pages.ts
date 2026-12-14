@@ -1,10 +1,10 @@
 import type { TranscriptItemDetails } from "@codevisor/api"
+import type { JsonRecord } from "@codevisor/chat-store"
+import { parseJsonObject } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 import { Schema } from "effect"
 
 import { payloadRows } from "./common-rows.js"
-import type { JsonRecord } from "./event-payloads.js"
-import { parseJsonObject } from "./json-column.js"
 import { integer, rowReader, text as textColumn } from "./row-reader.js"
 import {
   transcriptBodyResource,

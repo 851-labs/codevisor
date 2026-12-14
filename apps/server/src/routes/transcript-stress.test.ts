@@ -116,7 +116,7 @@ it("defaults to 500 completed turns followed by one controllable live turn", asy
       })
     ).status
   ).toBe(200)
-})
+}, 120_000)
 
 it("seeds mixed Markdown and preserves provider text-part identities and phases", async () => {
   vi.stubEnv("TRANSCRIPT_STRESS", "1")

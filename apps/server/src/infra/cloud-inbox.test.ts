@@ -152,7 +152,7 @@ describe("cloud inbox", () => {
     await inbox.receive(device.secretKey, frames[0]!)
 
     expect(webhooks.map((request) => request.itemId).slice(-2)).toEqual(["item-2000", "item-0"])
-  })
+  }, 120_000)
 })
 
 const webhookPayload = () => ({

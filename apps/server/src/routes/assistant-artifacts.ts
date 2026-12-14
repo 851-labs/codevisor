@@ -1,16 +1,13 @@
 import type { AttachmentRef } from "@codevisor/api"
-import {
-  ATTACHMENT_URL_ORIGIN,
-  writeEventsTogether,
-  writeTextRewrites,
-  type TextRewrite
-} from "@codevisor/chat-core"
+import { ATTACHMENT_URL_ORIGIN, writeTextRewrites, type TextRewrite } from "@codevisor/chat-core"
 import { markdownFileReferences } from "@codevisor/chat-core"
 import type { OpenAssistantText } from "@codevisor/db"
+import { Effect } from "effect"
 
 import { run, type CodevisorServerServices, type EventFanout } from "../server-context.js"
 import { captureAssistantFile } from "./assistant-files.js"
 import { capturablePath } from "./capture-scope.js"
+import { macChatStore } from "./mac-chat-store.js"
 import { localArtifactPath, shouldCaptureFile } from "./markdown-artifacts.js"
 
 export const prepareTextRewrites = async (
@@ -45,10 +42,11 @@ export const captureAssistantTexts = async (
     )
     return []
   })
-  await writeEventsTogether(services.db, fanout, (writes) => {
-    writeTextRewrites(writes, serverId, sessionId, rewrites)
-    writes.read(writes.db.clearTextCaptures(texts))
-  })
+  await macChatStore(services.db, fanout, sessionId).together((writes) =>
+    Effect.tap(writeTextRewrites(writes, serverId, rewrites), () =>
+      Effect.orDie(services.db.clearTextCaptures(texts))
+    )
+  )
 }
 
 export const captureLeftoverTexts = async (

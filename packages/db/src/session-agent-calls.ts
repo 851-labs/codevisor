@@ -1,7 +1,7 @@
+import { jsonRecord, type JsonRecord } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 
 import { isTurnEnd } from "./bot-conversation-attention.js"
-import { jsonRecord, type JsonRecord } from "./event-payloads.js"
 import { rowReader, text } from "./row-reader.js"
 import type { SessionEventRow } from "./rows.js"
 

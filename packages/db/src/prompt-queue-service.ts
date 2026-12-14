@@ -8,10 +8,10 @@ import type {
   PromptQueueItem
 } from "@codevisor/api"
 import { isoTimestamp, sentByAgentFields } from "@codevisor/api"
+import { serializeAttribution } from "@codevisor/chat-store"
 
 import { attempt } from "./errors.js"
 import { canonicalUuid } from "./ids.js"
-import { serializeAttribution } from "./prompt-attribution.js"
 import { listPromptQueueSync, promptQueueFromRow, serializeAttachments } from "./row-mappers.js"
 import { promptQueueRows } from "./rows.js"
 import type { ServiceContext } from "./service-context.js"

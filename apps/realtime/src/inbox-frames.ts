@@ -1,7 +1,8 @@
 import { generateDeviceKeyPair, openChannel, sealJson, toBase64Url } from "@codevisor/cloud-crypto"
+import type { ChatCommand } from "@codevisor/cloud-realtime"
 import { z } from "zod"
 
-export type InboxItemKind = "webhook" | "oauth"
+export type InboxItemKind = "webhook" | "oauth" | "chat-command"
 
 export interface InboxItemFrame {
   readonly t: "inbox-item"
@@ -39,7 +40,7 @@ export const sealInboxItem = (
   devicePublicKey: string,
   itemId: string,
   kind: InboxItemKind,
-  payload: WebhookItem | OAuthCallbackItem
+  payload: WebhookItem | OAuthCallbackItem | ChatCommand
 ): InboxItemFrame => {
   const sender = generateDeviceKeyPair()
   const channel = openChannel(sender.secretKey, devicePublicKey)

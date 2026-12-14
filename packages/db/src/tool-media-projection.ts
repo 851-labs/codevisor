@@ -1,6 +1,6 @@
+import { isAttachmentRefs, jsonRecord, type JsonRecord } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 
-import { isAttachmentRefs, jsonRecord, type JsonRecord } from "./event-payloads.js"
 import type { SessionEventRow } from "./rows.js"
 
 const executionImageIds = (payload: JsonRecord): ReadonlyArray<string> => {

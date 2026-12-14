@@ -4,8 +4,7 @@ import {
   usageLimitsObservation,
   type RuntimeEvent,
   type UsageLimitsObservation
-} from "@codevisor/agent-runtime"
-import type { CodevisorDatabaseService, OpenAssistantText } from "@codevisor/db"
+} from "@codevisor/agent-runtime/events"
 import { Effect } from "effect"
 
 import {
@@ -14,8 +13,7 @@ import {
   writeTextRewrites,
   type TextRewrite
 } from "./assistant-messages.js"
-import { writeEventsTogether, type ChatPublisher, type EventWrites } from "./chat-writes.js"
-import type { ExecutionAnnotator } from "./execution-annotator.js"
+import type { ChatStore, ChatWrites, OpenAssistantText } from "./chat-writes.js"
 import { isEchoedUserPrompt, objectPayload, writeRuntimeEvent } from "./runtime-events.js"
 import { settleSteeredPrompt } from "./steered-prompts.js"
 import { usageAfterTurn } from "./turn-usage.js"
@@ -30,6 +28,8 @@ export interface ChatPlatform {
   readonly parksQuestion: (sessionId: string, payload: Payload) => boolean
   readonly generatedImage: (event: RuntimeEvent) => Promise<RuntimeEvent>
   readonly toolImages: (event: RuntimeEvent, payload: Payload) => Promise<RuntimeEvent>
+  readonly annotate: (sessionId: string, event: RuntimeEvent) => ReadonlyArray<RuntimeEvent>
+  readonly turnEnding: (sessionId: string) => void
   readonly finishTurn: (sessionId: string) => Promise<void>
   readonly textRewrites: (
     sessionId: string,
@@ -45,46 +45,59 @@ export interface ChatPlatform {
   readonly reportError: (message: string) => void
 }
 
+export const noPlatformWork: ChatPlatform = {
+  observeUsageLimits: async () => undefined,
+  parksQuestion: () => false,
+  generatedImage: async (event) => event,
+  toolImages: async (event) => event,
+  annotate: (_sessionId, event) => [event],
+  turnEnding: () => undefined,
+  finishTurn: async () => undefined,
+  textRewrites: async () => [],
+  accountNeedsSignIn: async () => undefined,
+  turnEnded: (_sessionId, event) => event,
+  eventSaved: () => undefined,
+  textsClosed: async () => undefined,
+  reportError: () => undefined
+}
+
 export interface ChatEventContext {
-  readonly db: CodevisorDatabaseService
-  readonly publisher: ChatPublisher
+  readonly store: ChatStore
   readonly serverId: string
   readonly sessionId: string
   readonly platform: ChatPlatform
-  readonly annotator: ExecutionAnnotator
 }
 
-type Commit = (writes: EventWrites) => void
+type Commit = (writes: ChatWrites) => Effect.Effect<void>
 
 interface PreparedEvent {
   readonly commit: Commit
   readonly closesTexts?: boolean
 }
 
-const nothingToWrite: PreparedEvent = { commit: () => undefined }
+const nothingToWrite: PreparedEvent = { commit: () => Effect.void }
 
 export const applyRuntimeEvent = async (
   context: ChatEventContext,
   event: RuntimeEvent,
-  saveReceipt?: () => void
+  saveReceipt?: Effect.Effect<void>
 ): Promise<void> => {
-  const { db, publisher, platform, sessionId } = context
+  const { store, platform, sessionId } = context
   const prepared = await prepareEvent(context, event)
-  let closed: ReadonlyArray<OpenAssistantText> = []
-  await writeEventsTogether(
-    db,
-    publisher,
-    (writes) => {
-      if (prepared.closesTexts !== true) {
-        prepared.commit(writes)
-        return
-      }
-      const before = writes.read(writes.db.listOpenAssistantTexts(sessionId))
-      prepared.commit(writes)
-      if (before.length === 0) return
-      closed = closedTexts(before, writes.read(writes.db.listOpenAssistantTexts(sessionId)))
-      if (closed.length > 0) writes.read(writes.db.markTextCapturesPending(closed))
-    },
+  const closed = await store.together(
+    (writes) =>
+      Effect.gen(function* () {
+        if (prepared.closesTexts !== true) {
+          yield* prepared.commit(writes)
+          return []
+        }
+        const before = yield* writes.openAssistantTexts
+        yield* prepared.commit(writes)
+        if (before.length === 0) return []
+        const nowClosed = closedTexts(before, yield* writes.openAssistantTexts)
+        if (nowClosed.length > 0) yield* writes.markTextCapturesPending(nowClosed)
+        return nowClosed
+      }),
     saveReceipt
   )
   platform.eventSaved(sessionId, event)
@@ -93,7 +106,7 @@ export const applyRuntimeEvent = async (
 
 export interface ReceiptedEvent {
   readonly event: RuntimeEvent
-  readonly saveReceipt?: () => void
+  readonly saveReceipt?: Effect.Effect<void>
 }
 
 export const applyRuntimeEvents = async (
@@ -118,15 +131,15 @@ const prepareEvent = async (
   const turnTokens = event.kind === "session.updated" ? turnUsageOf(event.payload) : undefined
   if (turnTokens !== undefined) {
     return {
-      commit: (writes) => {
-        const payload = usageAfterTurn(writes, sessionId, turnTokens)
-        writeRuntimeEvent(writes, serverId, { ...event, payload }, sessionId)
-      }
+      commit: (writes) =>
+        Effect.flatMap(usageAfterTurn(writes, turnTokens), (payload) =>
+          writeRuntimeEvent(writes, serverId, { ...event, payload })
+        )
     }
   }
   const steer = event.kind === "session.updated" ? steerSettlementOf(event.payload) : undefined
   if (steer !== undefined) {
-    return { commit: (writes) => settleSteeredPrompt(writes, serverId, sessionId, steer) }
+    return { commit: (writes) => settleSteeredPrompt(writes, serverId, steer) }
   }
   const payload = objectPayload(event.payload)
   if (event.kind === "session.output" && platform.parksQuestion(sessionId, payload)) {
@@ -136,11 +149,11 @@ const prepareEvent = async (
   if (event.kind === "session.updated" && payload.turnState === "ended") {
     return prepareTurnEnd(context, event, payload)
   }
-  return { commit: (writes) => writeRuntimeEvent(writes, serverId, event, sessionId) }
+  return { commit: (writes) => writeRuntimeEvent(writes, serverId, event) }
 }
 
 const prepareOutput = async (
-  { platform, annotator, serverId, sessionId }: ChatEventContext,
+  { platform, serverId, sessionId }: ChatEventContext,
   event: RuntimeEvent,
   payload: Payload
 ): Promise<PreparedEvent> => {
@@ -148,27 +161,28 @@ const prepareOutput = async (
     const persisted = await platform.generatedImage(event)
     return {
       closesTexts: true,
-      commit: (writes) => writeRuntimeEvent(writes, serverId, persisted, sessionId)
+      commit: (writes) => writeRuntimeEvent(writes, serverId, persisted)
     }
   }
   const output = await platform.toolImages(event, payload)
-  const annotated = annotator.annotate(sessionId, output)
+  const annotated = platform.annotate(sessionId, output)
   return {
     closesTexts: true,
-    commit: (writes) => {
-      for (const next of annotated) writeRuntimeEvent(writes, serverId, next, sessionId)
-    }
+    commit: (writes) =>
+      Effect.forEach(annotated, (next) => writeRuntimeEvent(writes, serverId, next), {
+        discard: true
+      })
   }
 }
 
 const prepareTurnEnd = async (
-  { db, platform, annotator, serverId, sessionId }: ChatEventContext,
+  { store, platform, serverId, sessionId }: ChatEventContext,
   event: RuntimeEvent,
   payload: Payload
 ): Promise<PreparedEvent> => {
-  annotator.endSession(sessionId)
+  platform.turnEnding(sessionId)
   await platform.finishTurn(sessionId)
-  const rewrites = await Effect.runPromise(db.listOpenAssistantTexts(sessionId))
+  const rewrites = await Effect.runPromise(store.openAssistantTexts)
     .then((texts) => platform.textRewrites(sessionId, texts))
     .catch((cause: unknown) => {
       platform.reportError(
@@ -184,17 +198,19 @@ const prepareTurnEnd = async (
   }
   const ended = platform.turnEnded(sessionId, event, payload)
   return {
-    commit: (writes) => {
-      writeTextRewrites(writes, serverId, sessionId, rewrites)
-      try {
-        finalizeAssistantMessage(writes, serverId, sessionId)
-      } catch (cause) {
-        platform.reportError(
-          `Assistant artifact promotion failed for ${sessionId}: ${messageOf(cause)}`
+    commit: (writes) =>
+      Effect.gen(function* () {
+        yield* writeTextRewrites(writes, serverId, rewrites)
+        yield* Effect.catchDefect(finalizeAssistantMessage(writes, serverId), (cause) =>
+          Effect.sync(() => {
+            platform.reportError(
+              `Assistant artifact promotion failed for ${sessionId}: ${messageOf(cause)}`
+            )
+            return false
+          })
         )
-      }
-      writeRuntimeEvent(writes, serverId, ended, sessionId)
-    }
+        yield* writeRuntimeEvent(writes, serverId, ended)
+      })
   }
 }
 

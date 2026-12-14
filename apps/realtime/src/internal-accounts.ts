@@ -1,5 +1,7 @@
 import { CredentialCommand, decode } from "@codevisor/api"
 import {
+  ChatChangedBody,
+  ChatCommandBody,
   LegacyAccountBody,
   MachineOriginBody,
   MachineUpdateBody,
@@ -72,6 +74,25 @@ internalAccounts.get("/accounts/:userId/roles", async (c) => {
   c.header("Cache-Control", "no-store")
   return c.json({ roles: await hub(c).roleStatus() })
 })
+
+internalAccounts.post("/accounts/:userId/chats/:chatId/changed", async (c) => {
+  const body = await parsedBody(c, ChatChangedBody)
+  if (body === undefined) return invalid(c)
+
+  await hub(c).chatChanged(c.req.param("chatId"), body.revision)
+  return c.json({ ok: true })
+})
+
+internalAccounts.post(
+  "/accounts/:userId/machines/:deviceId/chat-commands",
+  bodyLimit({ maxSize: 4_200_000 }),
+  async (c) => {
+    const command = await parsedBody(c, ChatCommandBody)
+    if (command === undefined) return invalid(c)
+
+    return c.json(await hub(c).queueChatCommand(c.req.param("deviceId"), command))
+  }
+)
 
 internalAccounts.post("/accounts/:userId/sessions/revoke", async (c) => {
   const body = await parsedBody(c, SessionRevocationBody)

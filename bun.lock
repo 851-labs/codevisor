@@ -24,6 +24,8 @@
         "@better-auth/drizzle-adapter": "1.6.35",
         "@better-auth/oauth-provider": "1.6.35",
         "@codevisor/api": "workspace:*",
+        "@codevisor/chat-core": "workspace:*",
+        "@codevisor/chat-store": "workspace:*",
         "@codevisor/cloud-crypto": "workspace:*",
         "@codevisor/cloud-db": "workspace:*",
         "@codevisor/cloud-realtime": "workspace:*",
@@ -123,6 +125,7 @@
         "@codevisor/automation": "workspace:*",
         "@codevisor/bot-mascot": "workspace:*",
         "@codevisor/chat-core": "workspace:*",
+        "@codevisor/chat-store": "workspace:*",
         "@codevisor/cloud-client": "workspace:*",
         "@codevisor/db": "workspace:*",
         "@codevisor/files": "workspace:*",
@@ -387,7 +390,18 @@
       "dependencies": {
         "@codevisor/agent-runtime": "workspace:*",
         "@codevisor/api": "workspace:*",
-        "@codevisor/db": "workspace:*",
+        "@codevisor/chat-store": "workspace:*",
+        "effect": "4.0.0-beta.92",
+      },
+      "devDependencies": {
+        "@codevisor/vitest-config": "workspace:*",
+        "vitest": "4.1.6",
+      },
+    },
+    "packages/chat-store": {
+      "name": "@codevisor/chat-store",
+      "dependencies": {
+        "@codevisor/api": "workspace:*",
         "effect": "4.0.0-beta.92",
       },
       "devDependencies": {
@@ -450,6 +464,7 @@
       "name": "@codevisor/db",
       "dependencies": {
         "@codevisor/api": "workspace:*",
+        "@codevisor/chat-store": "workspace:*",
         "@codevisor/sync": "workspace:*",
         "better-sqlite3": "12.9.0",
         "effect": "4.0.0-beta.92",
@@ -983,6 +998,8 @@
     "@codevisor/bot-mascot": ["@codevisor/bot-mascot@workspace:packages/bot-mascot"],
 
     "@codevisor/chat-core": ["@codevisor/chat-core@workspace:packages/chat-core"],
+
+    "@codevisor/chat-store": ["@codevisor/chat-store@workspace:packages/chat-store"],
 
     "@codevisor/cloud": ["@codevisor/cloud@workspace:apps/cloud"],
 

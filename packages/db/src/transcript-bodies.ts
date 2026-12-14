@@ -1,12 +1,10 @@
 import type { TranscriptBodyPage, TranscriptBodyResource } from "@codevisor/api"
+import type { JsonRecord } from "@codevisor/chat-store"
+import { parseJsonObject, payloadGeneration } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 
-import type { JsonRecord } from "./event-payloads.js"
-import { parseJsonObject, payloadGeneration } from "./json-column.js"
 import { integer, literal, optional, rowReader, text } from "./row-reader.js"
 import { readSetupBodyPage } from "./setup-state.js"
-
-const blockSize = 8192
 
 const bodyFieldRows = rowReader<TranscriptBodyResource["fields"][number]>({
   name: text,
@@ -38,63 +36,6 @@ const textResourceRows = rowReader({
   payload: text,
   page_count: integer
 })
-
-export const mergeTranscriptFields = (
-  db: Database.Database,
-  itemId: string,
-  key: string,
-  revision: number,
-  previous: JsonRecord,
-  changes: JsonRecord
-): JsonRecord => {
-  const payload = { ...previous }
-  let inlineBytes = 0
-  for (const [field, value] of Object.entries(changes)) {
-    if (value === undefined) continue
-    const encoded = typeof value === "string" ? value : JSON.stringify(value)
-    const bytes = Buffer.byteLength(encoded)
-    db.prepare(bodyChunkSql.deleteField).run(itemId, key, field)
-    db.prepare(bodyFieldSql.delete).run(itemId, key, field)
-    if (bytes <= 16 * 1024 && (inlineBytes + bytes <= 32 * 1024 || bytes < 512)) {
-      payload[field] = value
-      inlineBytes += bytes
-      continue
-    }
-    db.prepare(bodyFieldSql.insert).run(
-      itemId,
-      key,
-      field,
-      revision,
-      typeof value === "string" ? "text" : "json",
-      bytes
-    )
-    writeTranscriptFieldChunks(db, itemId, key, field, encoded)
-    payload[field] = {
-      transcriptBodyField: field,
-      ...(typeof value === "string" ? { preview: value.slice(0, 512) } : {})
-    }
-  }
-  return payload
-}
-
-const writeTranscriptFieldChunks = (
-  db: Database.Database,
-  itemId: string,
-  key: string,
-  field: string,
-  encoded: string
-): void => {
-  const insert = db.prepare(bodyChunkSql.insert)
-  let offset = 0
-  let position = 0
-  while (offset < encoded.length) {
-    let end = Math.min(encoded.length, offset + blockSize)
-    const last = encoded.charCodeAt(end - 1)
-    if (end < encoded.length && last >= 0xd800 && last <= 0xdbff) end -= 1
-    insert.run(itemId, key, field, position++, encoded.slice(offset, end))
-    offset = end
-  }
-}
 
 export const transcriptBodyResource = (
   db: Database.Database,

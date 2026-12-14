@@ -1,6 +1,8 @@
-import type { EventWrites } from "./chat-writes.js"
+import { Effect } from "effect"
 
-export const writePromptQueue = (writes: EventWrites, sessionId: string): void => {
-  const queue = writes.read(writes.db.listVisiblePromptQueue(sessionId))
-  writes.append("session.queue.updated", sessionId, { queue })
-}
+import type { ChatWrites } from "./chat-writes.js"
+
+export const writePromptQueue = (writes: ChatWrites) =>
+  Effect.flatMap(writes.visiblePromptQueue, (queue) =>
+    writes.append("session.queue.updated", { queue })
+  )

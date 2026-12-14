@@ -40,6 +40,7 @@ export const makeCloudInbox = (): CloudInbox => {
 
   const dispatch = async (frame: HubInboxItem, payload: unknown): Promise<InboxReceipt> => {
     if (frame.kind === "oauth") return { oauth: await finishOAuth(oauthHandlers, payload) }
+    if (frame.kind === "chat-command") return {}
 
     const request = webhookRequestOf(payload)
     if (request !== undefined) await all(webhookHandlers, request)

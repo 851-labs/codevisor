@@ -1,4 +1,5 @@
-import { parseJsonRecord, sessionPlanFromPayload } from "./event-payloads.js"
+import { parseJsonRecord, sessionPlanFromPayload } from "@codevisor/chat-store"
+
 import type { Migration } from "./migration-types.js"
 import { integer, rowReader, text } from "./row-reader.js"
 

@@ -1,12 +1,13 @@
 import type { EventKind, TranscriptBodyPage } from "@codevisor/api"
+import { mergeTranscriptFields, type JsonRecord } from "@codevisor/chat-store"
+import { Effect } from "effect"
 import { expect, it } from "vitest"
 
-import type { JsonRecord } from "./event-payloads.js"
 import type { SessionEventRow } from "./rows.js"
 import { projectSetupState, sessionSetupState } from "./setup-state.js"
+import { sqliteChatRows } from "./sqlite-chat-rows.js"
 import { memoryDatabase, run } from "./test-support.js"
 import {
-  mergeTranscriptFields,
   readToolSnapshot,
   transcriptTextResource,
   inlineTranscriptFields
@@ -16,6 +17,11 @@ import {
   readTranscriptText,
   textPatchForEvent
 } from "./transcript-state.js"
+
+const mergeFields = (
+  sqlite: Parameters<typeof sqliteChatRows>[0],
+  ...args: Parameters<typeof mergeTranscriptFields> extends [unknown, ...infer Rest] ? Rest : never
+) => Effect.runSync(mergeTranscriptFields(sqliteChatRows(sqlite, ""), ...args))
 
 it("retains setup metadata and all Unicode log pages with session authorization", async () => {
   const { sqlite, db, project, session } = await memoryDatabase()
@@ -61,7 +67,7 @@ it("pages large tool fields losslessly and replaces them without retaining stale
   )
   const item = (await run(db.getTranscriptPage(session.id, undefined, 1))).items[0]!
   const large = "a".repeat(8191) + "😀" + "z".repeat(10000)
-  const payload = mergeTranscriptFields(
+  const payload = mergeFields(
     sqlite,
     item.id,
     "tool:t",
@@ -107,7 +113,7 @@ it("pages large tool fields losslessly and replaces them without retaining stale
   ).toBeUndefined()
   expect(readToolSnapshot(sqlite, item.id, "missing")).toBeUndefined()
   expect(transcriptTextResource(sqlite, item.id, "missing")).toBeUndefined()
-  const replaced = mergeTranscriptFields(sqlite, item.id, "tool:t", 8, payload, { output: "done" })
+  const replaced = mergeFields(sqlite, item.id, "tool:t", 8, payload, { output: "done" })
   expect(replaced.output).toBe("done")
   expect(
     await run(db.getTranscriptBodyPage(session.id, item.id, "tool:t", "output", 0))

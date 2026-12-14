@@ -1,4 +1,5 @@
-import { isRenderableWorkedEvent, parseJsonRecord } from "./event-payloads.js"
+import { isRenderableWorkedEvent, parseJsonRecord } from "@codevisor/chat-store"
+
 import type { Migration } from "./migration-types.js"
 import { integer, rowReader, text } from "./row-reader.js"
 

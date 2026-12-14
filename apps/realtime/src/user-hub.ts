@@ -12,7 +12,7 @@ import {
   type MachineHello,
   type CloudMachinePresence
 } from "@codevisor/api"
-import type { LegacyAccount, MachineOrigin } from "@codevisor/cloud-realtime"
+import type { ChatCommand, LegacyAccount, MachineOrigin } from "@codevisor/cloud-realtime"
 import { DurableObject } from "cloudflare:workers"
 
 import { deleteHubAccount, storeCredentialCommand } from "./credential-storage.js"
@@ -205,6 +205,14 @@ export class UserHub extends DurableObject<RealtimeBindings> {
   async ingestInbox(inboxId: string, request: InboxRequest): Promise<IngestOutcome> {
     if (!this.#registry.has(inboxId)) return "unknown-inbox"
     return this.#afterInboxChange(this.#inbox.ingest(inboxId, request, Date.now()))
+  }
+
+  async queueChatCommand(deviceId: string, command: ChatCommand) {
+    return this.#afterInboxChange(this.#inbox.queueChatCommand(deviceId, command, Date.now()))
+  }
+
+  chatChanged(chatId: string, revision: number): void {
+    this.#net.broadcastToApps({ t: "chat-changed", chatId, revision })
   }
 
   async deliverOAuthCallback(deviceId: string, callback: OAuthCallbackItem) {

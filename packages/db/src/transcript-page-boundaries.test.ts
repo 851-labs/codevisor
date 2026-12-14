@@ -1,7 +1,10 @@
+import { seedStandaloneText as seed } from "@codevisor/chat-store"
+import { Effect } from "effect"
 import { expect, it } from "vitest"
 
-import { createChatItem, seedStandaloneText, chatAssistantSummary } from "./chat-items.js"
+import { createChatItem, chatAssistantSummary } from "./chat-items.js"
 import type { SessionEventRow } from "./rows.js"
+import { sqliteChatRows } from "./sqlite-chat-rows.js"
 import { memoryDatabase, run } from "./test-support.js"
 import { projectTranscriptState, textPatchForEvent } from "./transcript-state.js"
 
@@ -71,8 +74,8 @@ it("exposes migrated text without streaming metadata and seeds standalone conten
     text: "answer",
     planDocument: "p".repeat(25000)
   })
-  seedStandaloneText(sqlite, itemId, "")
-  seedStandaloneText(sqlite, itemId, "answer")
+  Effect.runSync(seed(sqliteChatRows(sqlite, ""), itemId, ""))
+  Effect.runSync(seed(sqliteChatRows(sqlite, ""), itemId, "answer"))
   sqlite
     .prepare("update transcript_entries set payload = '{}' where item_id = ? and category = 'text'")
     .run(itemId)

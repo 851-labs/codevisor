@@ -4,7 +4,10 @@ import { z } from "zod"
 import {
   accountPath,
   LOCATION_HINT_HEADER,
+  ChatCommandOutcomeBody,
   OAuthDeliveryBody,
+  type ChatCommand,
+  type ChatCommandOutcome,
   sentryInstallationsPath,
   type LegacyAccount,
   type MachineOrigin,
@@ -38,6 +41,8 @@ export interface RealtimeAccount {
     deviceId: string,
     callback: OAuthCallbackItem
   ) => Promise<OAuthDelivery>
+  readonly chatChanged: (chatId: string, revision: number) => Promise<void>
+  readonly queueChatCommand: (deviceId: string, command: ChatCommand) => Promise<ChatCommandOutcome>
   readonly revokeSessions: (sessionIds: ReadonlyArray<string>) => Promise<void>
   readonly deleteAccount: () => Promise<void>
   readonly importLegacy: (account: LegacyAccount) => Promise<void>
@@ -80,6 +85,19 @@ export class RealtimeClient {
             jsonRequest("POST", callback),
             OAuthDeliveryBody
           )
+        ),
+      chatChanged: async (chatId, revision) => {
+        await json(
+          `/chats/${encodeURIComponent(chatId)}/changed`,
+          jsonRequest("POST", { revision }),
+          OkBody
+        )
+      },
+      queueChatCommand: async (deviceId, command) =>
+        json(
+          `${machinePath(deviceId)}/chat-commands`,
+          jsonRequest("POST", command),
+          ChatCommandOutcomeBody
         ),
       revokeSessions: async (sessionIds) => {
         if (sessionIds.length === 0) return

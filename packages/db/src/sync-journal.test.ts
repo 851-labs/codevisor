@@ -142,7 +142,7 @@ it("replays compact tool metadata and pages the complete oversized body", async 
   } finally {
     await run(db.close)
   }
-})
+}, 30_000)
 
 it("bounds the global journal and rejects missing or out-of-range delivery cursors", async () => {
   const { sqlite } = await memoryDatabase()

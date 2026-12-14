@@ -5,12 +5,18 @@ import {
   type RuntimeEvent
 } from "@codevisor/agent-runtime"
 import type { EventEnvelope } from "@codevisor/api"
+import {
+  applyRuntimeEvent,
+  applyRuntimeEvents,
+  type ChatEventContext,
+  type ChatPlatform
+} from "@codevisor/chat-core"
 import { makeDatabase, type OpenAssistantText } from "@codevisor/db"
 import { Effect } from "effect"
 import { describe, expect, it, onTestFinished } from "vitest"
 
-import { applyRuntimeEvent, applyRuntimeEvents, type ChatPlatform } from "./apply-event.js"
 import { ExecutionAnnotator } from "./execution-annotator.js"
+import { macChatStore } from "./mac-chat-store.js"
 
 const run = Effect.runPromise
 
@@ -23,7 +29,10 @@ const fixture = async (overrides: Partial<ChatPlatform> = {}) => {
   const calls: Array<string> = []
   const errors: Array<string> = []
   const closed: Array<ReadonlyArray<OpenAssistantText>> = []
+  const annotator = new ExecutionAnnotator()
   const platform: ChatPlatform = {
+    annotate: (sessionId, event) => annotator.annotate(sessionId, event),
+    turnEnding: (sessionId) => annotator.endSession(sessionId),
     observeUsageLimits: async () => {
       calls.push("observeUsageLimits")
     },
@@ -52,21 +61,24 @@ const fixture = async (overrides: Partial<ChatPlatform> = {}) => {
     },
     ...overrides
   }
-  const context = {
-    db,
-    publisher: {
-      publish: (event: EventEnvelope) =>
-        Effect.sync(() => {
-          published.push(event)
-        })
-    },
+  const publisher = {
+    publish: (event: EventEnvelope) =>
+      Effect.sync(() => {
+        published.push(event)
+      })
+  }
+  const context: ChatEventContext = {
+    store: macChatStore(db, publisher, session.id),
     serverId: "core",
     sessionId: session.id,
-    platform,
-    annotator: new ExecutionAnnotator()
+    platform
   }
   const apply = (event: RuntimeEvent, saveReceipt?: () => void) =>
-    applyRuntimeEvent(context, event, saveReceipt)
+    applyRuntimeEvent(
+      context,
+      event,
+      saveReceipt === undefined ? undefined : Effect.sync(saveReceipt)
+    )
   const out = (payload: Record<string, unknown>) =>
     apply({ kind: "session.output", subjectId: session.id, payload })
   const updated = (payload: Record<string, unknown>) =>
@@ -265,7 +277,7 @@ describe("applying a runtime event to a chat", () => {
           subjectId: f.session.id,
           payload: { turnId: "turn-1", turnState: "started" }
         },
-        saveReceipt: () => receipts.push(1)
+        saveReceipt: Effect.sync(() => receipts.push(1))
       },
       {
         event: {
@@ -273,7 +285,7 @@ describe("applying a runtime event to a chat", () => {
           subjectId: f.session.id,
           payload: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi" } }
         },
-        saveReceipt: () => receipts.push(2)
+        saveReceipt: Effect.sync(() => receipts.push(2))
       },
       {
         event: {

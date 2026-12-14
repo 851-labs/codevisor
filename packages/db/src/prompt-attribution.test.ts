@@ -1,7 +1,7 @@
+import { parseAttribution } from "@codevisor/chat-store"
 import { describe, expect, it, onTestFinished } from "vitest"
 
 import { makeDatabase } from "./index.js"
-import { parseAttribution } from "./prompt-attribution.js"
 import { run } from "./test-support.js"
 
 const viaZillow = { kind: "app", viewId: "view-1", plugin: "Zillow" } as const

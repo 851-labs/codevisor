@@ -1,7 +1,8 @@
-import type { TurnTokens } from "@codevisor/agent-runtime"
+import type { TurnTokens } from "@codevisor/agent-runtime/events"
 import type { SessionUsage } from "@codevisor/api"
+import { Effect } from "effect"
 
-import type { EventWrites } from "./chat-writes.js"
+import type { ChatWrites } from "./chat-writes.js"
 
 const tokenFields = [
   "inputTokens",
@@ -11,14 +12,11 @@ const tokenFields = [
   "totalTokens"
 ] as const
 
-export const usageAfterTurn = (
-  writes: EventWrites,
-  sessionId: string,
-  tokens: TurnTokens
-): Readonly<Record<string, unknown>> => {
-  const session = writes.read(writes.db.getSessionSummary(sessionId))
-  return { sessionUpdate: "usage_update", ...addedTokens(session.usage, tokens) }
-}
+export const usageAfterTurn = (writes: ChatWrites, tokens: TurnTokens) =>
+  Effect.map(writes.usage, (usage): Readonly<Record<string, unknown>> => ({
+    sessionUpdate: "usage_update",
+    ...addedTokens(usage, tokens)
+  }))
 
 const addedTokens = (
   usage: SessionUsage | undefined,

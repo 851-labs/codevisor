@@ -1,9 +1,9 @@
 import type { TranscriptPluginSetup } from "@codevisor/api"
+import { parseJsonRecord } from "@codevisor/chat-store"
+import { pluginSetupOf } from "@codevisor/chat-store"
 import type { Effect } from "effect"
 
 import { attempt, type DatabaseError } from "./errors.js"
-import { parseJsonRecord } from "./event-payloads.js"
-import { pluginSetupOf } from "./item-plugin-setups.js"
 import { rowReader, text } from "./row-reader.js"
 import type { ServiceContext } from "./service-context.js"
 

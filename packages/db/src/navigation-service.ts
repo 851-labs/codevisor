@@ -1,9 +1,9 @@
 import type { NavigationSnapshot } from "@codevisor/api"
+import { jsonRecord, parseJsonRecord } from "@codevisor/chat-store"
 
 import { listCheckoutRows } from "./checkouts.js"
 import { cursorRows, idRows } from "./common-rows.js"
 import { attempt } from "./errors.js"
-import { jsonRecord, parseJsonRecord } from "./event-payloads.js"
 import { canonicalUuid } from "./ids.js"
 import { checkoutFromRow, projectFromRow, sessionFromRow } from "./row-mappers.js"
 import { rowReader, text } from "./row-reader.js"

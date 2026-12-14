@@ -4,12 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { EventEnvelope } from "@codevisor/api"
-import { writeEventsTogether } from "@codevisor/chat-core"
 import { finalizeAssistantMessage } from "@codevisor/chat-core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { makeEventFanout } from "../server.js"
 import { makeServices, run, tempDirs } from "../test-support.js"
+import { macChatStore } from "./mac-chat-store.js"
 import { field } from "./response-test-support.js"
 import { sessionEventSink } from "./session-events.js"
 
@@ -126,8 +126,8 @@ describe("assistant artifact promotion", () => {
       }
     })
     await expect(
-      writeEventsTogether(services.db, fanout, (writes) =>
-        finalizeAssistantMessage(writes, "server-c", session.id)
+      macChatStore(services.db, fanout, session.id).together((writes) =>
+        finalizeAssistantMessage(writes, "server-c")
       )
     ).resolves.toBe(false)
   })

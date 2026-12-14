@@ -1,8 +1,8 @@
+import { isAgentQuestion, setupQuestionPresentation } from "@codevisor/chat-store"
+import { asksInTranscript, splitsWorkedSection } from "@codevisor/chat-store"
 import { expect, it } from "vitest"
 
-import { isAgentQuestion, setupQuestionPresentation } from "./setup-questions.js"
 import { memoryDatabase, run } from "./test-support.js"
-import { asksInTranscript, splitsWorkedSection } from "./transcript-questions.js"
 
 const questions = [
   {

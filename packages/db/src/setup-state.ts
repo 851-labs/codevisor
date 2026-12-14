@@ -1,8 +1,8 @@
 import type { TranscriptBodyPage } from "@codevisor/api"
+import { jsonRecord } from "@codevisor/chat-store"
+import { parseJsonObject } from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 
-import { jsonRecord } from "./event-payloads.js"
-import { parseJsonObject } from "./json-column.js"
 import { renderableChatItem } from "./renderable-chat-item.js"
 import { integer, nullable, rowReader, text } from "./row-reader.js"
 

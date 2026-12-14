@@ -1,17 +1,18 @@
 import type { EventEnvelope, EventKind } from "@codevisor/api"
 import { isoTimestamp } from "@codevisor/api"
-import { Effect } from "effect"
-
-import { chatState } from "./chat-items.js"
-import { cursorRows } from "./common-rows.js"
-import { attempt, type DatabaseError } from "./errors.js"
-import type { JsonRecord } from "./event-payloads.js"
+import type { JsonRecord } from "@codevisor/chat-store"
 import {
   isSessionShellEvent,
   withChatItemId,
   jsonRecord,
   payloadMarkdown
-} from "./event-payloads.js"
+} from "@codevisor/chat-store"
+import { splitsWorkedSection } from "@codevisor/chat-store"
+import { Effect } from "effect"
+
+import { chatState } from "./chat-items.js"
+import { cursorRows } from "./common-rows.js"
+import { attempt, type DatabaseError } from "./errors.js"
 import { insertSessionEvent, projectChatEvent } from "./event-projection.js"
 import type { SessionEventRow } from "./event-rows.js"
 import { canonicalUuid } from "./ids.js"
@@ -25,7 +26,6 @@ import { projectSessionTurn } from "./session-turns.js"
 import { projectSetupState } from "./setup-state.js"
 import { readSyncBatch, trimSyncJournal, type SyncBatch } from "./sync-journal.js"
 import { readToolSnapshot, transcriptTextResource } from "./transcript-bodies.js"
-import { splitsWorkedSection } from "./transcript-questions.js"
 import { textPatchForEvent } from "./transcript-state.js"
 
 export interface EventLogService {

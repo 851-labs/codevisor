@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto"
 
 import { isoTimestamp } from "@codevisor/api"
+import { parseJsonObject } from "@codevisor/chat-store"
 import type { Effect } from "effect"
 
 import { attempt, type DatabaseError } from "./errors.js"
 import { canonicalUuid } from "./ids.js"
-import { parseJsonObject } from "./json-column.js"
 import { integer, nullable, rowReader, text } from "./row-reader.js"
 import type { ServiceContext } from "./service-context.js"
 

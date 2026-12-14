@@ -24,6 +24,8 @@
     "@better-auth/drizzle-adapter": "1.6.35",
     "@better-auth/oauth-provider": "1.6.35",
     "@codevisor/api": "workspace:*",
+    "@codevisor/chat-core": "workspace:*",
+    "@codevisor/chat-store": "workspace:*",
     "@codevisor/cloud-crypto": "workspace:*",
     "@codevisor/cloud-db": "workspace:*",
     "@codevisor/cloud-realtime": "workspace:*",
