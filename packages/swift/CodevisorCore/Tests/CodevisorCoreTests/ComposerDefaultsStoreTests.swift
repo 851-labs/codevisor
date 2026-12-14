@@ -75,6 +75,25 @@ struct ComposerDefaultsStoreTests {
     #expect(reopened.lastProjectId(forServer: "remote-empty") == nil)
   }
 
+  @Test("New Chat remembers a sandbox profile until a machine is chosen")
+  func remembersNewWorkspaceSandboxProfile() {
+    let store = InMemoryStore()
+    let defaults = ComposerDefaultsStore(store: store)
+    let projectId = UUID()
+
+    defaults.rememberNewWorkspaceServer(serverId: "local", sandboxProfileId: "sandbox-profile")
+    defaults.rememberNewWorkspaceProject(serverId: "local", projectId: projectId)
+
+    let reopened = ComposerDefaultsStore(store: store)
+    #expect(reopened.lastNewWorkspaceSandboxProfileId == "sandbox-profile")
+    #expect(reopened.lastNewWorkspaceServerId == "local")
+    #expect(reopened.lastProjectId(forServer: "local") == projectId)
+
+    reopened.rememberNewWorkspaceServer(serverId: "local")
+
+    #expect(ComposerDefaultsStore(store: store).lastNewWorkspaceSandboxProfileId == nil)
+  }
+
   @Test("Keeps every harness configuration independent")
   func perHarnessSelections() {
     let defaults = ComposerDefaultsStore(store: InMemoryStore())

@@ -96,8 +96,13 @@ public final class ComposerDefaultsStore {
     defaults.lastNewWorkspaceServerId
   }
 
-  public func rememberNewWorkspaceServer(serverId: String) {
+  public var lastNewWorkspaceSandboxProfileId: String? {
+    defaults.lastNewWorkspaceSandboxProfileId
+  }
+
+  public func rememberNewWorkspaceServer(serverId: String, sandboxProfileId: String? = nil) {
     defaults.lastNewWorkspaceServerId = serverId
+    defaults.lastNewWorkspaceSandboxProfileId = sandboxProfileId
     persist()
   }
 

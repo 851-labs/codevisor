@@ -5,6 +5,7 @@ struct ComposerDefaults: Codable, Sendable {
 
   var version = Self.schemaVersion
   var lastNewWorkspaceServerId: String?
+  var lastNewWorkspaceSandboxProfileId: String?
   var machines: [String: Machine] = [:]
   var harnesses: [String: ComposerHarnessDefaults] = [:]
 

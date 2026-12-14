@@ -293,6 +293,9 @@ struct WorkspaceScreen: View {
     .onChange(of: isDraft ? environment.projectList.projects.map(\.id) : []) { _, _ in
       setUpDraftIfNeeded()
     }
+    .onChange(of: rememberedSandboxTarget, initial: true) { _, _ in
+      if let target = rememberedSandboxTarget { draftController?.sandboxTarget = target }
+    }
     .onChange(of: isDraft ? environment.machines.allMachines.map(\.id) : []) { _, _ in
       setUpDraftIfNeeded()
       guard isDraft, let controller = draftController,
