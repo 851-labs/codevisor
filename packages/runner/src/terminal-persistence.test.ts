@@ -194,6 +194,22 @@ describe("terminal persistence", () => {
     expect(existsSync(snapshotPath)).toBe(false)
   })
 
+  it("forgets the last terminal once it is closed, so a restart doesn't bring it back", () => {
+    const dataDir = makeDataDir()
+    const manager = makeTerminalManager()
+    const handle = manager.registerExternalTerminal({ sessionId: "agent:bg:last" }, noopProcess)
+    handle.output("output")
+    const persistence = makeTerminalPersistence({ dataDir, terminal: manager })
+    persistence.flush()
+
+    handle.remove()
+    persistence.finish()
+
+    const restarted = makeTerminalManager()
+    makeTerminalPersistence({ dataDir, terminal: restarted }).restore()
+    expect(restarted.snapshotTerminals().terminals).toEqual([])
+  })
+
   it("flushes periodically, but only after new output", () => {
     const dataDir = makeDataDir()
     const manager = makeTerminalManager()

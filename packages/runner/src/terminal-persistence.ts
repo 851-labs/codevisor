@@ -1,4 +1,4 @@
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { TerminalServerFrame } from "@codevisor/api"
@@ -104,7 +104,10 @@ export const makeTerminalPersistence = (
     if (finished) return
     try {
       const snapshot = options.terminal.snapshotTerminals()
-      if (snapshot.terminals.length === 0) return
+      if (snapshot.terminals.length === 0) {
+        rmSync(snapshotPath, { force: true })
+        return
+      }
       const temporaryPath = `${snapshotPath}.tmp`
       writeFileSync(temporaryPath, JSON.stringify(snapshot), { mode: 0o600 })
       renameSync(temporaryPath, snapshotPath)
