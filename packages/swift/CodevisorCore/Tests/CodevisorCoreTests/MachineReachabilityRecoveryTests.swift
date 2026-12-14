@@ -9,7 +9,7 @@ import Testing
 struct MachineReachabilityRecoveryTests {
   private func chat(
     on machines: MachineController, machineId: String,
-    client: FakeSessionServerClient = FakeSessionServerClient(sessionId: UUID())
+    client: FakeSessionServerClient = FakeSessionServerClient(sessionId: UUID()), time: TurnClock = TurnClock()
   ) -> SessionController {
     let sessionId = client.sessionId
     let controller = SessionController(
@@ -20,7 +20,7 @@ struct MachineReachabilityRecoveryTests {
     )
     controller.model = SessionModel(
       serverTransport: ServerSessionTransport(client: client, sessionId: sessionId),
-      sessionId: sessionId.uuidString
+      sessionId: sessionId.uuidString, now: { time.now }
     )
     return controller
   }
@@ -83,11 +83,8 @@ struct MachineReachabilityRecoveryTests {
     let (reconnection, reconnect) = AsyncStream.makeStream(of: Void.self)
     client.sendAttempts.reconnection = reconnection
     defer { reconnect.finish() }
-    let controller = chat(on: machines, machineId: studio.id, client: client)
     let time = TurnClock()
-    controller.model = SessionModel(
-      serverTransport: ServerSessionTransport(client: client, sessionId: client.sessionId),
-      sessionId: client.sessionId.uuidString, now: { time.now })
+    let controller = chat(on: machines, machineId: studio.id, client: client, time: time)
     let model = try #require(controller.model)
     model.sendingNoticeDelay = .seconds(3600)
     machines.markFailed(for: studio.id, message: "Offline")
@@ -140,22 +137,41 @@ struct MachineReachabilityRecoveryTests {
     #expect(model.transcriptDeliveries[message.id]?.isFailed != true)
   }
 
-  @Test("A turn is timed from its send, or from when its machine came back if that was later")
-  func turnIsTimedFromTheLaterOfSendAndReconnect() async {
+  @Test("A connected chat starts working only when the server accepts the prompt", arguments: [false, true])
+  func turnStartsOnAcceptance(retry: Bool) async throws {
     let (machines, _, _) = makeController(localServer: nil)
     let studio = accountMachine("studio", name: "Mac Studio")
     signIn(machines, machines: [studio])
-    let controller = chat(on: machines, machineId: studio.id)
-    controller.pendingSendStartedAt = Date(timeIntervalSince1970: 0)
-
-    machines.markFailed(for: studio.id, message: "Offline")
     machines.markReady(for: studio.id)
-    let reconnectedAt = machines.connectedSince(studio.id)
+    let client = FakeSessionServerClient(sessionId: UUID())
+    client.echoOnPrompt = false
+    let time = TurnClock()
+    let controller = chat(on: machines, machineId: studio.id, client: client, time: time)
+    let model = try #require(controller.model)
+    defer { model.shutdown() }
+    let message = UserMessage(text: "tldr")
+    if retry { model.appendSettled(.user(message)) }
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    client.holdPrompts(until: gate)
+    model.sendingNoticeDelay = .zero
+    let send = Task {
+      if retry { await model.retryResponse(to: message) } else { await model.send(message) }
+    }
+    await client.promptRequests.wait()
+    await awaitObserved { controller.transcriptProjectionInput.deliveries[message.id] == .sending }
+    time.advance(by: 12)
+    #expect(controller.transcriptProjectionInput.activeItem == nil)
+    #expect(!controller.hasActiveItem)
 
-    #expect(reconnectedAt != nil)
-    #expect(controller.turnStartedAt == reconnectedAt)
-    controller.pendingSendStartedAt = .distantFuture
-    #expect(controller.turnStartedAt == .distantFuture)
+    release.finish()
+    await send.value
+    let accepted = controller.transcriptProjectionInput
+    #expect(accepted.deliveries[message.id] == nil)
+    guard case let .assistant(turn)? = accepted.activeItem else {
+      Issue.record("The turn should appear on acceptance")
+      return
+    }
+    #expect(turn.turn.startedAt == time.now)
   }
 
   @Test("A machine that answers again within a blip never counts as away")

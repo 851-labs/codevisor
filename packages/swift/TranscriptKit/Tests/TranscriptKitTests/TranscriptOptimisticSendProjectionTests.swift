@@ -6,7 +6,7 @@ import CodevisorProtocol
 
 @Suite("Optimistic first-send projection")
 struct TranscriptOptimisticSendProjectionTests {
-  @Test func optimisticSendWaitsOnTheHarnessOnceSetupSucceeds() throws {
+  @Test func openingMessageWaitsForDeliveryEvenAfterSetupSucceeds() throws {
     let user = UserMessage(text: "hi")
     var worktree = SessionSetupPhase.worktree()
 
@@ -17,35 +17,34 @@ struct TranscriptOptimisticSendProjectionTests {
     worktree.succeed()
     let ready = try TranscriptRowProjectionCache.project(
       makeInput(pending: user, setup: [worktree]), options: .init(includesConnectingRow: false))
-    #expect(ready.map(\.id) == [.message(user.id), .setup, .startingAgent])
-    #expect(ready[2].estimatedHeight == TranscriptAssistantRowProjection.activityRowEstimatedHeight)
+    #expect(ready.map(\.id) == [.message(user.id), .setup])
 
     let connecting = try TranscriptRowProjectionCache.project(
       makeInput(pending: user, setup: [worktree], status: .connecting("Starting Codex…")),
       options: .init(includesConnectingRow: true))
-    #expect(connecting.map(\.id) == [.message(user.id), .setup, .startingAgent])
+    #expect(connecting.map(\.id) == [.message(user.id), .setup])
 
     let noSetup = try TranscriptRowProjectionCache.project(
       makeInput(pending: user), options: .init(includesConnectingRow: false))
-    #expect(noSetup.map(\.id) == [.message(user.id), .startingAgent])
+    #expect(noSetup.map(\.id) == [.message(user.id)])
 
     var failed = SessionSetupPhase.worktree()
     failed.fail(message: "boom")
     let afterFailure = try TranscriptRowProjectionCache.project(
       makeInput(pending: user, setup: [failed]), options: .init(includesConnectingRow: false))
-    #expect(!afterFailure.contains { $0.id == .startingAgent })
+    #expect(afterFailure.map(\.id) == [.message(user.id), .setup])
 
     let failedStatus = try TranscriptRowProjectionCache.project(
       makeInput(pending: user, setup: [worktree], status: .failed("no agent")),
       options: .init(includesConnectingRow: false))
-    #expect(!failedStatus.contains { $0.id == .startingAgent })
+    #expect(failedStatus.map(\.id) == [.message(user.id), .setup, .statusError])
 
     let withoutPending = try TranscriptRowProjectionCache.project(
       makeInput(setup: [worktree]), options: .init(includesConnectingRow: false))
-    #expect(!withoutPending.contains { $0.id == .startingAgent })
+    #expect(withoutPending.map(\.id) == [.setup])
   }
 
-  @Test func anUndeliveredOpeningMessageShowsWhyAboveItsSetupAndStopsTheAgentPlaceholder() throws {
+  @Test func anUndeliveredOpeningMessageShowsOnlyItsDeliveryStatusAndSetup() throws {
     let user = UserMessage(text: "hi")
     var worktree = SessionSetupPhase.worktree()
     worktree.fail(message: "fatal: could not create work tree dir")
@@ -59,10 +58,10 @@ struct TranscriptOptimisticSendProjectionTests {
 
     #expect(rows.map(\.id) == [.message(user.id), .delivery(user.id), .setup])
     #expect(rows[1].content == .delivery(user.id, .failed(reason: reason)))
-    #expect(sending.map(\.id) == [.message(user.id), .delivery(user.id), .startingAgent])
+    #expect(sending.map(\.id) == [.message(user.id), .delivery(user.id)])
   }
 
-  @Test func liveActiveTurnReplacesTheOptimisticHarnessPlaceholderInPlace() throws {
+  @Test func liveActiveTurnAppearsAfterSetupWithoutDuplicatingTheMessage() throws {
     let user = UserMessage(text: "hi")
     var worktree = SessionSetupPhase.worktree()
     worktree.succeed()

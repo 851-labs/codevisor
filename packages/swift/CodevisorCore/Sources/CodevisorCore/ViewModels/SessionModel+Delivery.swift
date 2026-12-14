@@ -140,7 +140,6 @@ extension SessionModel {
         return .accepted(try await prompt(message, delivery: delivery, actionID: actionID))
       } catch {
         guard ServerConnectionLoss.isConnectionLoss(error) else { return .failed(error) }
-        if message.id == unacceptedTurnPromptID { turnPromptWaitedForConnection = true }
         switch await waitUntilConnected(before: deadline) {
         case .connected: continue
         case .unavailable: return .failed(error)

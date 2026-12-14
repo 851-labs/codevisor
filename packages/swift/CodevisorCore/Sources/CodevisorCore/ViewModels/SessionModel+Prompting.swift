@@ -12,7 +12,6 @@ extension SessionModel {
 
   public func send(
     _ outgoingMessage: UserMessage,
-    startedAt: Date? = nil,
     delivery: ServerPromptDelivery = .steer,
     landsInQueue: Bool = false
   ) async {
@@ -41,43 +40,40 @@ extension SessionModel {
     settleActiveItem()
     appendSettled(.user(message))
     pendingOptimisticUserMessageIDs.insert(message.id)
-    startActiveBubble(startedAt: startedAt)
-    isSending = true
-    noteProviderActivity()
+    unreachedSend = nil
+    beginTurnPrompt(message.id)
     onLocalUserMessageAppended?(message.id)
 
-    await startConsumer()
-
-    let actionID = message.id.uuidString.lowercased()
-    unreachedSend = nil
-    unacceptedTurnPromptID = message.id
-    let outcome = await deliver(message, delivery: nil, actionID: actionID)
-    settleTurnPrompt(accepted: outcome.isAccepted)
-    switch outcome {
+    switch await deliverTurnPrompt(message, actionID: message.id.uuidString.lowercased()) {
     case .accepted:
-      slowMessageIDs.remove(message.id)
       onPromptAccepted?(
         PromptAcceptance(attachmentCount: message.attachments.count, delivery: .newTurn, outcome: .startedTurn))
       await drain()
     case let .failed(error):
-      slowMessageIDs.remove(message.id)
-      await drain()
       pendingOptimisticUserMessageIDs.remove(message.id)
       holdUndelivered(message, reason: humanServerErrorMessage(error, fallback: Self.undeliveredReason))
     }
   }
 
-  private func settleTurnPrompt(accepted: Bool) {
-    if accepted, turnPromptWaitedForConnection { restartActiveTurnClock() }
-    unacceptedTurnPromptID = nil
-    turnPromptWaitedForConnection = false
+  private func beginTurnPrompt(_ id: UUID) {
+    unacceptedTurnPromptID = id
+    startActiveBubble()
+    isSending = true
   }
 
-  private func restartActiveTurnClock() {
-    guard case var .assistant(message) = activeItem else { return }
+  private func deliverTurnPrompt(_ message: UserMessage, actionID: String) async -> SendOutcome {
+    await startConsumer()
+    let outcome = await deliver(message, delivery: nil, actionID: actionID)
+    slowMessageIDs.remove(message.id)
+    if !outcome.isAccepted { await drain() }
+    guard unacceptedTurnPromptID == message.id else { return outcome }
 
-    message.turn.startedAt = now()
-    activeItem = .assistant(message)
+    unacceptedTurnPromptID = nil
+    if outcome.isAccepted, isSending {
+      markActiveTurnStartedIfNeeded()
+      noteProviderActivity()
+    }
+    return outcome
   }
 
   private func holdUndelivered(_ message: UserMessage, reason: String) {
@@ -106,22 +102,16 @@ extension SessionModel {
     errorMessage = nil
     harnessAuthenticationErrorMessage = nil
     settleActiveItem()
-    startActiveBubble()
-    isSending = true
-    noteProviderActivity()
-    await startConsumer()
+    beginTurnPrompt(prompt.id)
 
     let actionID =
       unreachedSend.flatMap { $0.messageID == prompt.id ? $0.actionID : nil } ?? UUID().uuidString.lowercased()
-    switch await deliver(prompt, delivery: nil, actionID: actionID) {
+    switch await deliverTurnPrompt(prompt, actionID: actionID) {
     case .accepted:
-      slowMessageIDs.remove(prompt.id)
       if unreachedSend?.messageID == prompt.id { unreachedSend = nil }
       await drain()
     case let .failed(error):
-      slowMessageIDs.remove(prompt.id)
       unreachedSend = UnreachedSend(messageID: prompt.id, actionID: actionID)
-      await drain()
       failTurn(serverErrorMessage(error))
     }
   }

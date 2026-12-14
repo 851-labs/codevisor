@@ -168,9 +168,6 @@ public struct TranscriptRowContentView: View {
       if !message.text.isEmpty || !message.attachments.isEmpty || !message.quotes.isEmpty {
         leaves.userMessage(message)
       }
-    case .startingAgent:
-      TranscriptStartingWorkedHeader(startedAt: controller.turnStartedAt ?? Date())
-        .suppressedDuringStreamingTextEntrance()
     case let .backgroundTask(description):
       WaitingOnAgentsLine(description: description)
         .suppressedDuringStreamingTextEntrance()

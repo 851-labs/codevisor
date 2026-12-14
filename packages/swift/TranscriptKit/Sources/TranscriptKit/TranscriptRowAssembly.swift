@@ -86,17 +86,6 @@ enum TranscriptRowAssembly {
     if hasSetup {
       appendSetupPhases(input.setupPhases.filter { $0.followsItemId == nil }, to: &rows)
     }
-    if let message = pendingMessage, input.deliveries[message.id]?.isFailed != true,
-      TranscriptRowProjectionCache.showsOptimisticAgentActivity(input)
-    {
-      rows.append(
-        .init(
-          id: .startingAgent,
-          content: .startingAgent,
-          estimatedHeight: TranscriptAssistantRowProjection.activityRowEstimatedHeight,
-          spacingAfter: TranscriptWorkedSectionProjection.headerSpacingAfter
-        ))
-    }
     appendInitialConnection(input, options: options, pendingMessage: pendingMessage, to: &rows)
   }
 

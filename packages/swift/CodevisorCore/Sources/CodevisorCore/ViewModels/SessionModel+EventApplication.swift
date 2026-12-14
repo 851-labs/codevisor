@@ -440,8 +440,10 @@ extension SessionModel {
     activeItem = .assistant(message)
   }
 
-  private func markActiveTurnStartedIfNeeded() {
-    guard case .assistant(var message) = activeItem, message.turn.startedAt == nil else { return }
+  func markActiveTurnStartedIfNeeded() {
+    guard unacceptedTurnPromptID == nil, case .assistant(var message) = activeItem,
+      message.turn.startedAt == nil
+    else { return }
 
     message.turn.startedAt = now()
     activeItem = .assistant(message)

@@ -11,7 +11,7 @@ struct ActiveTranscriptProjectionTests {
   private let controller = SessionController(
     project: .fromFolder(URL(fileURLWithPath: "/tmp/active-transcript-projection-tests")),
     configCache: ConfigOptionCache(store: InMemoryStore()))
-  private let row = TranscriptPresentationRow(id: .startingAgent, content: .startingAgent, estimatedHeight: 44)
+  private let row = TranscriptPresentationRow(id: .connecting, content: .connecting("Connecting"), estimatedHeight: 44)
 
   @Test("Rows keep publishing while one of two views still shows the chat")
   func publishesWhileAnyViewObserves() {

@@ -107,7 +107,7 @@ extension SessionModelTests {
   }
 
   @Test("A send that hasn't reached the server yet says Sending, whether or not the agent is working")
-  func slowSendsSaySending() async {
+  func slowSendsSaySending() async throws {
     let (client, model) = normalModel()
     model.sendingNoticeDelay = .zero
     let idle = UserMessage(text: "start")
@@ -122,12 +122,14 @@ extension SessionModelTests {
     await first.value
     #expect(model.transcriptDeliveries.isEmpty)
 
+    let running = try #require(model.activeItem)
     let (busyGate, releaseBusy) = AsyncStream.makeStream(of: Void.self)
     client.holdPrompts(until: busyGate)
     let second = Task { await model.send(busy) }
     await client.promptRequests.wait(for: 2)
     await settleUntil { model.transcriptDeliveries[busy.id] == .sending }
     #expect(model.transcriptOutgoingMessages.map(\.text) == ["and this"])
+    #expect(model.activeItem == running)
     releaseBusy.finish()
     await second.value
 

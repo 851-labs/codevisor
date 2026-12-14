@@ -27,13 +27,14 @@ extension SessionModel {
     )
   }
 
-  func startActiveBubble(startedAt: Date? = nil) {
+  func startActiveBubble() {
     connectionRecovery.stop()
     errorMessage = nil
     harnessAuthenticationErrorMessage = nil
     activeItem = .assistant(
       AssistantMessage(
-        turn: AssistantTurn(isGenerating: true, isThinking: false, startedAt: startedAt ?? now())
+        turn: AssistantTurn(
+          isGenerating: true, isThinking: false, startedAt: unacceptedTurnPromptID == nil ? now() : nil)
       ))
     if !hasActiveItem { hasActiveItem = true }
   }
