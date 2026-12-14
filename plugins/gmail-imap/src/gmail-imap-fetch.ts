@@ -58,6 +58,7 @@ const fetchQuery = (format: MessageFormat): FetchQueryObject => ({
   threadId: true,
   emailId: true,
   internalDate: true,
+  bodyStructure: true,
   source: format === "full" ? true : { maxLength: metadataSourceBytes }
 })
 

@@ -14,6 +14,20 @@ export interface GmailMessage {
   snippet: string
   internalDate: string
   payload: GmailPart
+  attachments: Array<Attachment>
+}
+
+export interface Attachment {
+  id: string
+  filename: string
+  mimeType: string
+  size: number
+  inline: boolean
+}
+
+export interface AttachmentContent {
+  attachment: Attachment
+  content: Buffer
 }
 
 export interface GmailMessageList {
@@ -82,6 +96,10 @@ export interface GmailApi {
   listMessages: (page: Page) => Promise<GmailMessageList>
   listThreads: (page: Page) => Promise<GmailThreadList>
   message: (id: string, format: MessageFormat) => Promise<GmailMessage>
+  attachments: (
+    messageId: string,
+    attachmentIds: ReadonlyArray<string>
+  ) => Promise<Array<AttachmentContent>>
   thread: (id: string, format: MessageFormat) => Promise<GmailThread>
   labels: () => Promise<Array<GmailLabel>>
   createLabel: (fields: LabelFields) => Promise<GmailLabel>

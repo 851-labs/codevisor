@@ -18,10 +18,11 @@ coming once Google approves Codevisor's app; see [Sign in with Google](#sign-in-
 | `search_messages`              | Search messages with Gmail search syntax, such as `from:ana is:unread` |
 | `search_threads`               | Search conversations, one result per thread                            |
 | `read_message`, `read_thread`  | Read a message, or a whole conversation oldest first                   |
+| `save_attachments`             | Save a message's attachments as files on your computer                 |
 | `list_labels`                  | List the account's labels                                              |
 | `list_send_as`                 | List the address the account sends from                                |
-| `create_draft`, `update_draft` | Write a new message or a reply as a draft, and change it               |
-| `send`, `reply`                | Send a message, a reply, or a draft, only after you approve it         |
+| `create_draft`, `update_draft` | Write a new message, a reply, or a forward as a draft, and change it   |
+| `send`, `reply`, `forward`     | Send a message, a reply, a forward, or a draft, only after you approve |
 | `archive`                      | Move messages or conversations out of the inbox                        |
 | `mark_read`, `mark_unread`     | Change read state                                                      |
 | `modify_labels`                | Add or remove labels                                                   |
@@ -30,10 +31,12 @@ coming once Google approves Codevisor's app; see [Sign in with Google](#sign-in-
 
 The **message.received** event fires when a new message arrives in the inbox. An agent subscribed
 to it, optionally with a filter such as `from` or `subject`, wakes up with the new message's
-summary. See [plugin events](/docs/plugins#events).
+summary, including the names, types, and sizes of its attachments. See
+[plugin events](/docs/plugins#events).
 
-Agents draft by default. Before `send` or `reply`, an agent shows you the exact sender, recipients,
-subject, and body and waits for your explicit approval; the tools refuse to send without it.
+Agents draft by default. Before `send`, `reply`, or `forward`, an agent shows you the exact sender,
+recipients, subject, body, and attached files and waits for your explicit approval; the tools refuse
+to send without it.
 
 A few things to know:
 
@@ -44,6 +47,20 @@ A few things to know:
 - `update_draft` gives the draft a new id each time it changes.
 - New mail arrives while one of your computers running the plugin is online; it listens to the
   inbox directly over IMAP, without Codevisor Cloud.
+
+### Attachments
+
+Wherever an agent lists or reads mail, it sees each attachment's name, type, and size, so it knows
+what's there before opening anything. `save_attachments` saves them as files on your computer for
+the agent to read, such as an invoice or a PDF someone sent. Images that are part of a message's
+layout, like logos, are marked inline and only saved when an agent asks for them.
+
+Agents attach files from your computer when they draft, reply, send, or forward. Drafts keep their
+attachments when an agent changes them, replies leave out the original's attachments, and forwards
+keep them unless the agent leaves some out.
+
+Gmail's limits apply: up to 25 MB of attachments per email, and no executable files such as `.exe`,
+even zipped. For anything larger, an agent can share a link instead.
 
 ## Connect an account
 
@@ -61,7 +78,8 @@ Gmail account; agents choose one per tool call.
 ## Where your mail goes
 
 The plugin runs on your own computer and talks to Gmail directly over IMAP and SMTP. Messages,
-drafts, and labels are fetched and processed there. Codevisor's servers never receive your email.
+drafts, labels, and attachments are fetched and processed there. Codevisor's servers never receive
+your email. Attachments an agent saves go to a temporary folder on that computer.
 
 - **Your AI provider.** Mail an agent reads becomes part of that chat. Your computer sends it to the
   AI provider you chose for the agent, such as Anthropic or OpenAI, so the agent can do what you
