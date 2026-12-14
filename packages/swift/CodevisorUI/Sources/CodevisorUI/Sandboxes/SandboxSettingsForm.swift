@@ -7,6 +7,7 @@ struct SandboxSettingsForm<Content: View>: View {
   var actionTitle: String?
   var canAct = true
   var status: String?
+  var isBusy = false
   var errorMessage: String?
   var onAction: () -> Void = {}
   var onDelete: (() -> Void)?
@@ -16,7 +17,7 @@ struct SandboxSettingsForm<Content: View>: View {
     #if os(macOS)
       SetupSheet(
         symbol: nil, title: title, primaryTitle: actionTitle, cancelTitle: "Cancel",
-        canContinue: canAct && status == nil, status: status, onCancel: { cancel?() },
+        canContinue: canAct && status == nil, status: status, isBusy: isBusy, onCancel: { cancel?() },
         onBack: back.map { back in { back() } }, onContinue: onAction, onDelete: onDelete, stepsInCard: false
       ) {
         SandboxSheetFields(errorMessage: errorMessage) { content }
@@ -36,7 +37,7 @@ struct SandboxSettingsForm<Content: View>: View {
           }
         }
         if let actionTitle {
-          SheetConfirmToolbarItem(actionTitle, isEnabled: canAct && status == nil, action: onAction)
+          SheetConfirmToolbarItem(actionTitle, isEnabled: canAct && status == nil, isBusy: isBusy, action: onAction)
         }
       }
       .sheetStatus(status)

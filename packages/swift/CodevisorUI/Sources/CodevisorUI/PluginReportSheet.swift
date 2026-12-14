@@ -66,8 +66,7 @@ public struct PluginReportSheet: View {
           .keyboardShortcut(.cancelAction)
           .disabled(working)
         Spacer()
-        if working { SheetActivityLabel("Sending…") }
-        SheetPrimaryButton("Send", isEnabled: !working) { Task { await send() } }
+        SheetPrimaryButton("Send", isBusy: working) { Task { await send() } }
       }
     }
   #endif

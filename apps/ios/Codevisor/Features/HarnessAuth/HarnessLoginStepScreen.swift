@@ -54,15 +54,13 @@ struct HarnessLoginStepScreen: View {
           SheetConfirmToolbarItem("Open Browser", isEnabled: !isSubmitting) { openURL(browserURL) }
         }
         if needsSubmit {
-          SheetConfirmToolbarItem(
-            "Continue", isEnabled: !trimmedInput.isEmpty && !isSubmitting
-          ) {
+          SheetConfirmToolbarItem("Continue", isEnabled: !trimmedInput.isEmpty, isBusy: isSubmitting) {
             submit()
           }
         }
       }
     }
-    .sheetStatus(statusLabel)
+    .sheetStatus(waitsForBrowser ? "Waiting for sign-in…" : nil)
     .presentationDetents([.medium, .large])
     .interactiveDismissDisabled(isSubmitting)
   }
@@ -130,11 +128,6 @@ struct HarnessLoginStepScreen: View {
         Text(method.description ?? "The key is stored only on this machine.")
       }
     }
-  }
-
-  private var statusLabel: String? {
-    if isSubmitting { return "Verifying…" }
-    return waitsForBrowser ? "Waiting for sign-in…" : nil
   }
 
   private var trimmedInput: String {

@@ -69,7 +69,7 @@
       if let onDelete {
         Button("Delete", role: .destructive, action: onDelete)
           .foregroundStyle(.red)
-          .disabled(status != nil)
+          .disabled(isBusy || status != nil)
       }
       Spacer()
       if let status {

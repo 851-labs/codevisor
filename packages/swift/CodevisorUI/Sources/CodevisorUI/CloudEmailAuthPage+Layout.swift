@@ -61,13 +61,10 @@ extension CloudEmailAuthPage {
         Button("Cancel", action: cancelAction)
           .keyboardShortcut(.cancelAction)
         Spacer()
-        if model.isBusy { ProgressView().controlSize(.small) }
         if !model.navigationPath.isEmpty {
           Button("Back") { navigate(Array(model.navigationPath.dropLast())) }
         }
         submitButton
-          .buttonStyle(.borderedProminent)
-          .keyboardShortcut(.defaultAction)
       }
     #endif
   }

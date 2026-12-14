@@ -111,8 +111,8 @@ struct HarnessLoginStepSheet: View {
       .disabled(isSubmitting)
       .accessibilityLabel("Cancel sign-in")
     Spacer()
-    if let footerStatus {
-      SheetActivityLabel(footerStatus)
+    if isAwaitingBrowser {
+      SheetActivityLabel()
     }
     if let browserURL {
       if needsSubmit {
@@ -122,17 +122,12 @@ struct HarnessLoginStepSheet: View {
       }
     }
     if needsSubmit {
-      SheetPrimaryButton("Continue", isEnabled: canSubmit) { submit() }
+      SheetPrimaryButton("Continue", isEnabled: !trimmedInput.isEmpty, isBusy: isSubmitting) { submit() }
     }
   }
 
-  private var canSubmit: Bool {
-    !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSubmitting
-  }
-
-  private var footerStatus: String? {
-    if isSubmitting { return "Verifying…" }
-    return isAwaitingBrowser ? "Waiting for sign-in…" : nil
+  private var trimmedInput: String {
+    input.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private var isAwaitingBrowser: Bool {
@@ -163,7 +158,7 @@ struct HarnessLoginStepSheet: View {
   }
 
   private func submit() {
-    let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    let value = trimmedInput
     guard !value.isEmpty, !isSubmitting else { return }
     isSubmitting = true
     errorText = nil

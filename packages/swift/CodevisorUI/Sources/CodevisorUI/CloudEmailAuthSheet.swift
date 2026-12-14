@@ -65,9 +65,15 @@ struct CloudEmailAuthPage: View {
   }
 
   var submitButton: some View {
-    Button(actionTitle, action: submit)
-      .disabled(!model.canSubmit)
-      .accessibilityIdentifier("emailAuth.submit")
+    Group {
+      #if os(macOS)
+        SheetPrimaryButton(actionTitle, isEnabled: model.canSubmit, isBusy: model.isBusy, action: submit)
+      #else
+        Button(actionTitle, action: submit)
+          .disabled(!model.canSubmit)
+      #endif
+    }
+    .accessibilityIdentifier("emailAuth.submit")
   }
 
   var termsNotice: some View {

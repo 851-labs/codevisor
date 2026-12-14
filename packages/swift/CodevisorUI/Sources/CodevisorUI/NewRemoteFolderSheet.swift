@@ -47,8 +47,8 @@ public struct NewRemoteFolderSheet: View {
         primaryTitle: "Create",
         cancelTitle: "Cancel",
         canCancel: !model.isCreating,
-        canContinue: canCreate && !model.isCreating,
-        status: model.isCreating ? "Creating…" : nil,
+        canContinue: canCreate,
+        isBusy: model.isCreating,
         onCancel: { dismiss() },
         onContinue: createFolder,
         stepsInCard: false
