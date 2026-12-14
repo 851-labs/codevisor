@@ -93,4 +93,44 @@ struct VoiceCallCenterTests {
     #expect(calls.failureMessage(with: release) == "The call's connection was lost.")
     #expect(fake.endedVoiceCalls == ["call-1"])
   }
+
+  @Test("A call reads Connecting, then Listening, Speaking while the bot's voice is heard, and Muted")
+  func status() async {
+    #expect(calls.status == nil)
+
+    await calls.start(with: release)
+    #expect(calls.status == .listening)
+
+    audio.onLevel?(VoiceCallLevel(microphone: 0, speaker: 0.2))
+    #expect(calls.status == .speaking)
+    #expect(calls.levels.level.speaker == 0.2)
+
+    calls.toggleMute()
+    #expect(calls.status == .speaking)
+
+    hearSilence(samples: VoiceCallLevels.pauseSamples - 1)
+    #expect(calls.status == .speaking)
+    hearSilence(samples: 1)
+    #expect(calls.status == .muted)
+
+    calls.end()
+    #expect(calls.status == nil)
+    #expect(calls.levels.level == .silent)
+  }
+
+  @Test("A call keeps only the last few seconds of levels for its waveform, newest last")
+  func recentLevels() async {
+    await calls.start(with: release)
+
+    hearSilence(samples: VoiceCallLevels.recentSamples)
+    audio.onLevel?(VoiceCallLevel(microphone: 0.3, speaker: 0))
+
+    #expect(calls.levels.recent.count == VoiceCallLevels.recentSamples)
+    #expect(calls.levels.recent.last == VoiceCallLevel(microphone: 0.3, speaker: 0))
+    #expect(calls.levels.recent.first == .silent)
+  }
+
+  private func hearSilence(samples: Int) {
+    for _ in 0..<samples { audio.onLevel?(.silent) }
+  }
 }

@@ -10,6 +10,7 @@ extension HomeView {
   @ToolbarContentBuilder
   var homeSidebarToolbar: some ToolbarContent {
     ToolbarItem(placement: settingsPlacement) { settingsButton }
+    VoiceCallTimerToolbarItem(besides: nil, placement: .topBarTrailing, onOpen: returnToVoiceCall)
     if hasRemoteMachines || showsSampleSidebar {
       ToolbarItem(placement: .topBarTrailing) {
         sidebarOptionsMenu

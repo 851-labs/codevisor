@@ -6,21 +6,27 @@ public struct VoiceCall: Equatable, Sendable {
     case live
   }
 
+  public let serverId: String
   public let botSessionId: UUID
   public let botName: String
   public var phase: Phase
   public var isMuted: Bool
+  public var liveSince: Date?
 
   public init(
+    serverId: String,
     botSessionId: UUID,
     botName: String,
     phase: Phase = .connecting,
-    isMuted: Bool = false
+    isMuted: Bool = false,
+    liveSince: Date? = nil
   ) {
+    self.serverId = serverId
     self.botSessionId = botSessionId
     self.botName = botName
     self.phase = phase
     self.isMuted = isMuted
+    self.liveSince = liveSince
   }
 }
 

@@ -3,8 +3,6 @@ import CodevisorUI
 import SwiftUI
 
 struct BotThreadScreen: View {
-  private static let callBarBottomMargin: CGFloat = 8
-
   let bot: Bot
   let thread: ServerThread
   @Environment(AppEnvironment.self) private var environment
@@ -24,11 +22,7 @@ struct BotThreadScreen: View {
             }
             .frame(height: BotConversationHeader.barHeight, alignment: headerAlignment)
         }
-        VoiceCallToolbarItem(bot: bot, placement: .topBarTrailing, duringCall: .showsNothing)
-      }
-      .safeAreaInset(edge: .bottom) {
-        VoiceCallBar(bot: bot, metrics: ComposerBar.botCallMetrics)
-          .padding(.bottom, Self.callBarBottomMargin)
+        VoiceCallToolbarItem(bot: bot, placement: .topBarTrailing)
       }
       .task(id: thread.threadId) {
         controller = makeController()

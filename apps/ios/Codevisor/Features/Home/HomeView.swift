@@ -177,6 +177,7 @@ struct HomeView: View {
     )
     .forgetsPlacementOfArchivedWorkspaces()
     .environment(\.homeLayoutMode, layoutMode)
+    .environment(\.returnToVoiceCall, returnToVoiceCallAction)
     .environment(\.openChat, OpenChatAction(identity: .unique) { openChat($0) })
     .environment(\.sidebarGitLookups, sidebarGitLookups)
     .environment(\.homeSidebarIsTiled, layoutMode == .split && detailLeadingInset > 1)
