@@ -8,7 +8,7 @@ final class SendQueue {
   enum Readiness: Equatable {
     case ready
     case waiting
-    case startingMachine
+    case settingUp
     case failed(String)
   }
 
@@ -191,14 +191,14 @@ final class SendQueue {
       else { return }
       switch self.readiness() {
       case .waiting: self.fail(id, UnreachableSend.reason)
-      case .startingMachine: await self.giveUpAfterMachineStarts(on: id, attempt: attempt)
+      case .settingUp: await self.giveUpAfterSetup(on: id, attempt: attempt)
       case .ready, .failed: return
       }
     }
   }
 
-  private func giveUpAfterMachineStarts(on id: UUID, attempt: Int) async {
-    _ = await ObservedState.first { readiness() == .startingMachine ? nil : true }
+  private func giveUpAfterSetup(on id: UUID, attempt: Int) async {
+    _ = await ObservedState.first { readiness() == .settingUp ? nil : true }
     giveUp(on: id, attempt: attempt)
   }
 
@@ -279,7 +279,7 @@ final class SendQueue {
 
   private static func settled(_ readiness: Readiness) -> Readiness? {
     switch readiness {
-    case .waiting, .startingMachine: nil
+    case .waiting, .settingUp: nil
     case .ready, .failed: readiness
     }
   }
