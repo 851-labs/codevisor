@@ -110,15 +110,15 @@ extension SessionController {
   }
 
   var sendReadiness: SendQueue.Readiness {
-    if isStartingSandbox { return .startingMachine }
+    if isStartingSandbox { return .settingUp }
     if transcriptSandboxPower != nil { return .waiting }
     if !sandboxRunsInCloud, let machines, let attention = machines.attention(for: project.serverId) {
       return .failed(attention.title(machineName: machines.displayName(for: project.serverId)) + ".")
     }
     if case let .failed(message) = configurationValidationState { return .failed(message) }
-    let isSettled =
-      (isServerReady || sandboxRunsInCloud) && !isConnecting && !isPausedForUpdate
-      && configurationValidationState == .ready
+    guard (isServerReady || sandboxRunsInCloud), !isPausedForUpdate else { return .waiting }
+    if isConnecting, !connectionAttempt.isRunning { return .settingUp }
+    let isSettled = !isConnecting && configurationValidationState == .ready
     return isSettled ? .ready : .waiting
   }
 

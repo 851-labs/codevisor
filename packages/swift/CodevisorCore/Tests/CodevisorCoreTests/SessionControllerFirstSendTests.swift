@@ -39,7 +39,7 @@ struct SessionControllerFirstSendTests {
     fixture.controller.model?.shutdown()
   }
 
-  @Test("A first send shows no progress bar while its worktree is set up or its agent starts")
+  @Test("A first send survives slow worktree setup and shows no send progress until the chat opens")
   func worktreeSetupHidesTheSendProgressBar() async throws {
     let clock = TestClock()
     let fixture = try Fixture(sendClock: clock)
@@ -58,6 +58,9 @@ struct SessionControllerFirstSendTests {
     let message = try #require(fixture.controller.pendingUserMessage)
 
     #expect(fixture.controller.setupPhases.map(\.isRunning) == [true])
+    try #require(fixture.controller.sendReadiness != .waiting)
+    await clock.waitForSleep(UnreachableSend.limit)
+    clock.advance(by: UnreachableSend.limit * 6)
     #expect(clock.requestCount(SendQueue.progressDelay) == 0)
     #expect(fixture.controller.transcriptProjectionInput.deliveries[message.id] == nil)
 
@@ -67,7 +70,9 @@ struct SessionControllerFirstSendTests {
     #expect(clock.requestCount(SendQueue.progressDelay) == 0)
     #expect(fixture.controller.transcriptProjectionInput.deliveries[message.id] == nil)
     releaseSession.finish()
-    await fixture.client.promptRequests.wait()
+    await awaitObserved { Self.hasSettled(fixture.controller.sends) }
+    #expect(fixture.client.promptedMessageIds == [message.id.uuidString.lowercased()])
+    #expect(fixture.controller.transcriptProjectionInput.deliveries[message.id]?.isFailed != true)
     fixture.controller.model?.shutdown()
   }
 

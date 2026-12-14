@@ -75,7 +75,7 @@ extension SessionModelTests {
 
     fixture.queue.enqueue(message, attachmentIDs: [], route: .bot(afterSequence: 1))
     await fixture.readiness.connects.wait()
-    fixture.readiness.state = .startingMachine
+    fixture.readiness.state = .settingUp
     await fixture.clock.waitForSleep(UnreachableSend.limit)
     let reads = fixture.readiness.reads.value
     fixture.clock.advance(by: UnreachableSend.limit * 3)
@@ -97,7 +97,7 @@ extension SessionModelTests {
 
     fixture.queue.enqueue(message, attachmentIDs: [], route: .bot(afterSequence: 1))
     await fixture.readiness.connects.wait()
-    fixture.readiness.state = .startingMachine
+    fixture.readiness.state = .settingUp
     await fixture.clock.waitForSleep(UnreachableSend.limit)
     let reads = fixture.readiness.reads.value
     fixture.clock.advance(by: UnreachableSend.limit)
