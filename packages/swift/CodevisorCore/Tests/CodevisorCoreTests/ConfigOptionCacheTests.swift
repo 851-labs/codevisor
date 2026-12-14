@@ -122,7 +122,7 @@ struct ConfigOptionCacheTests {
     let refresh = Task {
       try? await cache.revalidateCapabilities(
         forServer: "local", cwd: "",
-        fetch: {
+        fetch: { _ in
           entered.signal()
           await release.wait()
           return stale
@@ -148,7 +148,7 @@ struct ConfigOptionCacheTests {
     let first = Task {
       try await cache.revalidateCapabilities(
         forServer: "local", cwd: "/project",
-        fetch: {
+        fetch: { _ in
           await counter.increment()
           entered.signal()
           await release.wait()
@@ -161,7 +161,7 @@ struct ConfigOptionCacheTests {
       joining.signal()
       return try await cache.revalidateCapabilities(
         forServer: "local", cwd: "/project",
-        fetch: {
+        fetch: { _ in
           await counter.increment()
           return response
         })
@@ -185,11 +185,12 @@ struct ConfigOptionCacheTests {
     let refreshed = try await cache.revalidateCapabilities(
       forServer: "local",
       cwd: "/project",
-      fetch: { emptyResponse }
+      fetch: { _ in emptyResponse }
     )
 
     #expect(refreshed?.first?.configOptions.first?.currentValue == "fable")
     #expect(cache.options(forHarness: "codex", onServer: "local").first?.currentValue == "fable")
+    #expect(cache.needsCapabilityRevalidation(forServer: "local"))
   }
 
   @Test("A refresh in another project makes the server-wide snapshot stale here")
@@ -200,14 +201,14 @@ struct ConfigOptionCacheTests {
     _ = try await cache.revalidateCapabilities(
       forServer: "local",
       cwd: "/project-a",
-      fetch: { response }
+      fetch: { _ in response }
     )
     #expect(!cache.needsCapabilityRevalidation(forServer: "local", cwd: "/project-a"))
 
     _ = try await cache.revalidateCapabilities(
       forServer: "local",
       cwd: "/project-b",
-      fetch: { response }
+      fetch: { _ in response }
     )
     #expect(cache.needsCapabilityRevalidation(forServer: "local", cwd: "/project-a"))
     #expect(!cache.needsCapabilityRevalidation(forServer: "local", cwd: "/project-b"))
@@ -225,8 +226,8 @@ struct ConfigOptionCacheTests {
     let responseA = [inProjectA]
     let responseB = [inProjectB]
 
-    _ = try await cache.revalidateCapabilities(forServer: "local", cwd: "/project-a", fetch: { responseA })
-    _ = try await cache.revalidateCapabilities(forServer: "local", cwd: "/project-b", fetch: { responseB })
+    _ = try await cache.revalidateCapabilities(forServer: "local", cwd: "/project-a", fetch: { _ in responseA })
+    _ = try await cache.revalidateCapabilities(forServer: "local", cwd: "/project-b", fetch: { _ in responseB })
 
     #expect(cache.skills(forHarness: "codex", onServer: "local", cwd: "/project-a") == skillsA)
     #expect(cache.skills(forHarness: "codex", onServer: "local", cwd: "/project-b") == skillsB)
@@ -235,7 +236,7 @@ struct ConfigOptionCacheTests {
 
     let unlisted = [capability(model: "fresh")]
     _ = try await cache.revalidateCapabilities(
-      forServer: "local", cwd: "/project-a", force: true, fetch: { unlisted })
+      forServer: "local", cwd: "/project-a", force: true, fetch: { _ in unlisted })
     #expect(cache.skills(forHarness: "codex", onServer: "local", cwd: "/project-a") == skillsA)
   }
 
@@ -315,7 +316,7 @@ struct ConfigOptionCacheTests {
     let pending = ServerHarnessCapability(
       harness: harness("claude-code", enabled: false), configOptions: [])
     let merged = try await cache.revalidateCapabilities(
-      forServer: "remote-a", cwd: "/tmp", force: true, fetch: { [usable, pending] })
+      forServer: "remote-a", cwd: "/tmp", force: true, fetch: { _ in [usable, pending] })
     #expect(merged?.map(\.harness.id) == ["codex"])
     #expect(cache.capabilities(forServer: "remote-a").map(\.harness.id) == ["codex"])
     #expect(cache.signInRequired(forServer: "remote-a").map(\.id) == ["claude-code"])
@@ -327,7 +328,7 @@ struct ConfigOptionCacheTests {
     let signedIn = ServerHarnessCapability(
       harness: harness("claude-code", enabled: true), configOptions: [option("opus")])
     _ = try await cache.revalidateCapabilities(
-      forServer: "remote-a", cwd: "/tmp", force: true, fetch: { [usable, signedIn] })
+      forServer: "remote-a", cwd: "/tmp", force: true, fetch: { _ in [usable, signedIn] })
     #expect(cache.signInRequired(forServer: "remote-a").isEmpty)
     #expect(cache.capabilities(forServer: "remote-a").count == 2)
   }

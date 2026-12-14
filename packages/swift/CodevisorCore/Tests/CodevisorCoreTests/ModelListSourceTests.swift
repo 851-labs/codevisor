@@ -10,6 +10,20 @@ import CodevisorTestSupport
 struct ModelListSourceTests {
   private static var reported: OfferedModels { OfferedModels(["gpt-5.5", "gpt-5.6", "gpt-5.7"]) }
 
+  @Test("A draft keeps its selection and offers models recovered in the background")
+  func draftPicksUpRecoveredModels() {
+    let cache = ConfigOptionCache(store: InMemoryStore())
+    cache.store([Self.reported.catalog(currentModel: "")], forServer: "machine-a")
+    let controller = draft(
+      defaults: Self.rememberedDefaults(model: "gpt-5.5"),
+      client: SyncFakeServerClient(projects: [], sessions: []), cache: cache)
+    _ = controller.seedFromCachedServerCapabilities()
+    cache.store(OfferedModels(["gpt-5.5", "gpt-6"]).catalog(currentModel: ""), forServer: "machine-a")
+
+    #expect(controller.modelOption?.options.map(\.value) == ["gpt-5.5", "gpt-6"])
+    #expect(controller.modelOption?.currentValue == "gpt-5.5")
+  }
+
   @Test("An existing chat offers the machine's current models, not the list its agent last reported")
   func existingChatOffersMachineModels() {
     let cache = ConfigOptionCache(store: InMemoryStore())

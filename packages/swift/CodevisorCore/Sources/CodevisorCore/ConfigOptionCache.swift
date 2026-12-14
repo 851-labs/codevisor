@@ -4,11 +4,6 @@ import ACPKit
 @MainActor
 @Observable
 public final class ConfigOptionCache {
-  private struct CapabilityRefreshKey: Hashable {
-    let serverId: String
-    let cwd: String
-  }
-
   private struct HarnessSkillsKey: Hashable {
     let serverId: String
     let cwd: String
@@ -29,21 +24,14 @@ public final class ConfigOptionCache {
 
   private typealias CodevisorSkillsRefresh = (id: UUID, task: Task<Void, Never>)
 
-  private struct CapabilityRefresh {
-    let id: UUID
-    let revision: UInt64
-    let task: Task<[ServerHarnessCapability], any Error>
-  }
-
   @ObservationIgnored private let store: any PersistenceStore
   @ObservationIgnored private let key: String
   @ObservationIgnored private let capabilitiesKey: String
   private var cache: [String: [String: [SessionConfigOption]]]
   private var capabilitiesCache: [String: [ServerHarnessCapability]]
   private var signInRequiredCache: [String: [ServerHarness]] = [:]
-  @ObservationIgnored private var capabilityRevisions: [String: UInt64] = [:]
-  @ObservationIgnored private var capabilityRefreshes: [CapabilityRefreshKey: CapabilityRefresh] = [:]
-  @ObservationIgnored private var capabilityValidatedAt: [CapabilityRefreshKey: Date] = [:]
+  @ObservationIgnored private let refresher: HarnessCatalogRefresher
+  @ObservationIgnored private var validatedAt: [String: Date] = [:]
   @ObservationIgnored private var catalogCwds: [String: String] = [:]
   private static let capabilityFreshnessInterval: TimeInterval = 5 * 60
   private var harnessSkillsCache: [HarnessSkillsKey: SessionSkills] = [:]
@@ -60,8 +48,11 @@ public final class ConfigOptionCache {
 
   public nonisolated static let defaultKey = "harness-config"
 
-  public convenience init(store: any PersistenceStore, key: String = ConfigOptionCache.defaultKey) {
-    self.init(store: store, key: key, persisted: Self.loadPersisted(from: store, key: key))
+  public convenience init(
+    store: any PersistenceStore, key: String = ConfigOptionCache.defaultKey,
+    clock: any Clock<Duration> = ContinuousClock()
+  ) {
+    self.init(store: store, key: key, persisted: Self.loadPersisted(from: store, key: key), clock: clock)
   }
 
   public convenience init(store: any PersistenceStore, launchSnapshot: ClientLaunchSnapshot?) {
@@ -72,7 +63,10 @@ public final class ConfigOptionCache {
     self.init(store: store, key: Self.defaultKey, persisted: launchSnapshot.configOptions)
   }
 
-  private init(store: any PersistenceStore, key: String, persisted: Persisted) {
+  private init(
+    store: any PersistenceStore, key: String, persisted: Persisted, clock: any Clock<Duration> = ContinuousClock()
+  ) {
+    refresher = HarnessCatalogRefresher(clock: clock)
     self.store = store
     self.key = key
     capabilitiesKey = Self.capabilitiesKey(for: key)
@@ -122,40 +116,32 @@ public final class ConfigOptionCache {
     signInRequiredCache[serverId] ?? []
   }
 
-  private func capabilityRevision(forServer serverId: String) -> UInt64 {
-    if let revision = capabilityRevisions[serverId] { return revision }
-    capabilityRevisions[serverId] = 0
-    return 0
-  }
-
   func hasCatalog(forServer serverId: String) -> Bool {
     !capabilities(forServer: serverId).isEmpty || !signInRequired(forServer: serverId).isEmpty
   }
 
-  func catalogCwd(forServer serverId: String) -> String {
-    catalogCwds[serverId] ?? ""
+  func refetchCatalog(forServer serverId: String, client: any CodevisorServerClienting) {
+    guard hasCatalog(forServer: serverId) else { return }
+    let cwd = catalogCwds[serverId] ?? ""
+    Task { _ = try? await revalidateCapabilities(forServer: serverId, cwd: cwd, client: client) }
   }
 
-  func noteCatalogComplete(forServer serverId: String) {
-    let cwd = catalogCwd(forServer: serverId)
-    recordCapabilityValidation(for: CapabilityRefreshKey(serverId: serverId, cwd: cwd), serverId: serverId)
+  func noteCatalogComplete(forServer serverId: String, cwd: String) {
+    catalogCwds[serverId] = cwd
+    validatedAt[serverId] = Date()
+  }
+
+  func markCatalogStale(forServer serverId: String) {
+    validatedAt[serverId] = nil
   }
 
   func needsCapabilityRevalidation(forServer serverId: String, cwd: String) -> Bool {
-    let key = CapabilityRefreshKey(serverId: serverId, cwd: cwd)
-    guard !capabilities(forServer: serverId).isEmpty,
-      let validatedAt = capabilityValidatedAt[key]
-    else { return true }
-    return Date().timeIntervalSince(validatedAt) >= Self.capabilityFreshnessInterval
+    catalogCwds[serverId] != cwd || needsCapabilityRevalidation(forServer: serverId)
   }
 
   func needsCapabilityRevalidation(forServer serverId: String) -> Bool {
-    guard !capabilities(forServer: serverId).isEmpty else { return true }
-    let now = Date()
-    return !capabilityValidatedAt.contains { key, validatedAt in
-      key.serverId == serverId
-        && now.timeIntervalSince(validatedAt) < Self.capabilityFreshnessInterval
-    }
+    guard !capabilities(forServer: serverId).isEmpty, let validation = validatedAt[serverId] else { return true }
+    return Date().timeIntervalSince(validation) >= Self.capabilityFreshnessInterval
   }
 
   public func revalidateMachineCapabilities(
@@ -172,8 +158,11 @@ public final class ConfigOptionCache {
     client: any CodevisorServerClienting,
     force: Bool = false
   ) async throws -> [ServerHarnessCapability]? {
-    try await revalidateCapabilities(forServer: serverId, cwd: cwd, force: force) {
-      try await client.capabilities(cwd: cwd).harnesses
+    try await revalidateCapabilities(forServer: serverId, cwd: cwd, force: force) { harnessId in
+      if let harnessId {
+        return try await client.capabilities(cwd: cwd, harnessId: harnessId).harnesses
+      }
+      return try await client.capabilities(cwd: cwd).harnesses
     }
   }
 
@@ -181,57 +170,19 @@ public final class ConfigOptionCache {
     forServer serverId: String,
     cwd: String,
     force: Bool = false,
-    fetch: @escaping @Sendable () async throws -> [ServerHarnessCapability]
+    fetch: @escaping HarnessCatalogRefresher.Fetch
   ) async throws -> [ServerHarnessCapability]? {
-    let key = CapabilityRefreshKey(serverId: serverId, cwd: cwd)
     if !force, !needsCapabilityRevalidation(forServer: serverId, cwd: cwd) {
       return capabilities(forServer: serverId)
     }
-
-    let refresh = capabilityRefresh(for: key, serverId: serverId, fetch: fetch)
-
-    do {
-      let response = try await refresh.task.value
-      guard capabilityRevision(forServer: serverId) == refresh.revision else {
-        removeCapabilityRefresh(refresh, for: key)
-        return nil
-      }
-      let merged = storeCapabilityResponse(response, forServer: serverId)
-      storeSkills(from: response, forServer: serverId, cwd: cwd)
-      catalogCwds[serverId] = cwd
-      if !response.contains(where: { $0.inspectionFailed == true }) {
-        recordCapabilityValidation(for: key, serverId: serverId)
-      }
-      removeCapabilityRefresh(refresh, for: key)
-      return merged
-    } catch {
-      removeCapabilityRefresh(refresh, for: key)
-      throw error
-    }
+    return try await refresher.refresh(cache: self, serverId: serverId, cwd: cwd, force: force, fetch: fetch)
   }
 
-  private func capabilityRefresh(
-    for key: CapabilityRefreshKey,
-    serverId: String,
-    fetch: @escaping @Sendable () async throws -> [ServerHarnessCapability]
-  ) -> CapabilityRefresh {
-    if let existing = capabilityRefreshes[key] {
-      return existing
-    } else {
-      let created = CapabilityRefresh(
-        id: UUID(),
-        revision: capabilityRevision(forServer: serverId),
-        task: Task { try await fetch() }
-      )
-      capabilityRefreshes[key] = created
-      return created
-    }
-  }
-
-  private func storeCapabilityResponse(
-    _ response: [ServerHarnessCapability],
-    forServer serverId: String
+  func storeCapabilityResponse(
+    _ response: [ServerHarnessCapability], forServer serverId: String, cwd: String
   ) -> [ServerHarnessCapability] {
+    catalogCwds[serverId] = cwd
+    storeSkills(from: response, forServer: serverId, cwd: cwd)
     let fetched = response.filter { $0.harness.enabled && $0.harness.isReady }
     signInRequiredCache[serverId] =
       response
@@ -240,13 +191,6 @@ public final class ConfigOptionCache {
     let merged = preservingUsablePickerData(in: fetched, forServer: serverId)
     store(merged, forServer: serverId)
     return merged
-  }
-
-  private func recordCapabilityValidation(for key: CapabilityRefreshKey, serverId: String) {
-    capabilityValidatedAt = capabilityValidatedAt.filter {
-      $0.key.serverId != serverId || $0.key == key
-    }
-    capabilityValidatedAt[key] = Date()
   }
 
   public func store(_ capabilities: [ServerHarnessCapability], forServer serverId: String) {
@@ -271,13 +215,8 @@ public final class ConfigOptionCache {
   }
 
   public func invalidateCapabilities(forServer serverId: String) {
-    capabilityRevisions[serverId, default: 0] &+= 1
-    capabilityValidatedAt = capabilityValidatedAt.filter { $0.key.serverId != serverId }
-    let matching = capabilityRefreshes.filter { $0.key.serverId == serverId }
-    for (key, refresh) in matching {
-      refresh.task.cancel()
-      capabilityRefreshes[key] = nil
-    }
+    markCatalogStale(forServer: serverId)
+    refresher.invalidate(forServer: serverId)
   }
 
   public func skills(forHarness harnessId: String, onServer serverId: String, cwd: String) -> SessionSkills? {
@@ -329,14 +268,6 @@ public final class ConfigOptionCache {
     return stripped
   }
 
-  private func removeCapabilityRefresh(
-    _ refresh: CapabilityRefresh,
-    for key: CapabilityRefreshKey
-  ) {
-    guard capabilityRefreshes[key]?.id == refresh.id else { return }
-    capabilityRefreshes[key] = nil
-  }
-
   private func preservingUsablePickerData(
     in refreshed: [ServerHarnessCapability],
     forServer serverId: String
@@ -347,7 +278,8 @@ public final class ConfigOptionCache {
     return refreshed.map { capability in
       guard let previous = stale[capability.harness.id] else { return capability }
       var merged = capability
-      if merged.configOptions.isEmpty, !previous.configOptions.isEmpty {
+      if (merged.inspectionFailed == true || merged.configOptions.isEmpty), !previous.configOptions.isEmpty {
+        merged.inspectionFailed = true
         merged.configOptions = previous.configOptions
       }
       if merged.modes == nil { merged.modes = previous.modes }
