@@ -258,7 +258,7 @@ describe("Codevisor MCP provider", () => {
     ])
   })
 
-  it("starts agents as the calling agent, or under another machine's caller key", async () => {
+  it("starts agents as the caller, under another machine's caller key, or as no agent", async () => {
     const requests: Array<{ url: URL; init: RequestInit }> = []
     stubFetch((url, init) => {
       requests.push({ url, init })
@@ -272,21 +272,15 @@ describe("Codevisor MCP provider", () => {
 
     await provider.invoke({ sessionId: "agent" }, "agents.start", start)
     await provider.invoke({ sessionId: remoteSessionKey("mbp", "agent") }, "agents.start", start)
+    await provider.invoke({ sessionId: remoteSessionKey("mbp", undefined) }, "agents.start", start)
 
-    expect(requests.map((request) => request.url.pathname)).toEqual(["/v1/agents", "/v1/agents"])
-    expect(requestJson(requests[0]!.init)).toEqual({
-      prompt: "Go",
-      title: "Fix",
-      checkout: "worktree",
-      callerAgentId: "agent"
-    })
-    expect(requestJson(requests[1]!.init)).toEqual({
-      prompt: "Go",
-      title: "Fix",
-      checkout: "worktree",
-      callerAgentId: "agent",
-      callerAgentMachineId: "mbp"
-    })
+    const body = { prompt: "Go", title: "Fix", checkout: "worktree" }
+    expect(requests.map((request) => request.url.pathname)).toEqual(Array(3).fill("/v1/agents"))
+    expect(requests.map((request) => requestJson(request.init))).toEqual([
+      { ...body, callerAgentId: "agent" },
+      { ...body, callerAgentId: "agent", callerAgentMachineId: "mbp" },
+      body
+    ])
   })
 
   it("shortens waits to what is left of the execute budget and says so", async () => {

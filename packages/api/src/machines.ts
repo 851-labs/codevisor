@@ -81,6 +81,13 @@ export const parseRemoteSessionKey = (key: string): RemoteSessionRef | undefined
   return undefined
 }
 
+export const isRelayedWithoutAgent = (key: string): boolean => {
+  if (!key.startsWith(REMOTE_SESSION_PREFIX)) return false
+
+  const parts = key.slice(REMOTE_SESSION_PREFIX.length).split(":")
+  return parts.length === 2 && parts[0] !== "" && parts[1] === ""
+}
+
 const parseEncoded = (key: string): RemoteSessionRef | undefined => {
   const parts = key.slice(REMOTE_SESSION_PREFIX.length).split(":")
   if (parts.length !== 2) return undefined

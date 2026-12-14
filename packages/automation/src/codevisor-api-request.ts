@@ -3,6 +3,7 @@ import {
   CALLER_AGENT_TICKET_HEADER,
   isExternalClientKey,
   isFromExternalClient,
+  isRelayedWithoutAgent,
   jsonSchema,
   parseRemoteSessionKey
 } from "@codevisor/api"
@@ -223,11 +224,14 @@ const startPayload = (
   payload: UnknownRecord,
   context: AutomationProviderContext
 ): UnknownRecord => {
-  if (isFromExternalClient(context.sessionId)) return externalStartPayload(payload, context)
+  if (noAgentIsCalling(context.sessionId)) return externalStartPayload(payload, context)
   const remote = parseRemoteSessionKey(context.sessionId)
   if (remote === undefined) return { ...payload, callerAgentId: context.sessionId }
   return { ...payload, callerAgentId: remote.sessionId, callerAgentMachineId: remote.machineId }
 }
+
+const noAgentIsCalling = (sessionId: string): boolean =>
+  isFromExternalClient(sessionId) || isRelayedWithoutAgent(sessionId)
 
 const externalStartPayload = (
   payload: UnknownRecord,
