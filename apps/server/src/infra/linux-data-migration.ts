@@ -23,6 +23,8 @@ import { acquireServerLease, type ServerLease } from "./server-lease.js"
 const databaseName = "codevisor-server.sqlite"
 const transient = new Set([
   `${databaseName}.lock`,
+  `${databaseName}.server-lock`,
+  `${databaseName}.server-lock-journal`,
   `${databaseName}.server-owner.json`,
   "server-startup.json",
   "server.pid"
@@ -223,6 +225,8 @@ export const migrateLinuxDataLayout = async (options: MigrationOptions): Promise
     await rm(join(source, "server-startup.json"), { force: true })
     await rm(join(source, "server.pid"), { force: true })
     for (const lease of leases.splice(0).toReversed()) await lease.release()
+    await rm(join(source, `${databaseName}.server-lock`), { force: true })
+    await rm(join(source, `${databaseName}.server-lock-journal`), { force: true })
     await rmdir(source)
     await symlink(target, source, "dir")
     await rm(journalPath)

@@ -168,6 +168,7 @@ public final class LocalCodevisorServer: LocalServerControlling {
     if let settled = await adoptOrStopAnsweringServer(&clock) { return settled }
     if let process, process.isRunning { return await waitForOwnedProcess(process) }
     if adoptsStandaloneServer { return fail("Waiting for this Mac's Codevisor server to start") }
+    if let settled = await waitForLiveDatabaseOwner(&clock) { return settled }
     guard let entrypoint else { return fail("Codevisor server entrypoint was not found") }
 
     migrateLegacyDataIfDefault(&clock)
@@ -219,7 +220,7 @@ public final class LocalCodevisorServer: LocalServerControlling {
     return nil
   }
 
-  private func adoptOrStopAnsweringServer(_ clock: inout StepClock) async -> LocalCodevisorServerState? {
+  func adoptOrStopAnsweringServer(_ clock: inout StepClock) async -> LocalCodevisorServerState? {
     startupStep = "health probe"
     guard let health = await currentHealth() else {
       lifecycleLog.note("ensureRunning: no server answering (\(clock.lap()) ms)")

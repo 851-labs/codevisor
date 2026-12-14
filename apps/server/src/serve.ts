@@ -66,6 +66,7 @@ import {
   writeDataUpgradeStatus,
   parseProcessId,
   monitorOwnerIfAppOwned,
+  exitOnLostOwnership,
   bundledVersion,
   bundledBuildMetadata,
   resolveServeModes,
@@ -145,7 +146,8 @@ export const runServe = (
       acquireServerLease(databasePath, {
         bootId,
         appOwned,
-        waitForOwnership: appOwned
+        waitForOwnership: appOwned,
+        onLost: exitOnLostOwnership(databasePath)
       })
     )
     startupLease = lease

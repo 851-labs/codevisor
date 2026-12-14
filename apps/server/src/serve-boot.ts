@@ -216,6 +216,17 @@ const processIsAlive = (pid: number): boolean => {
   }
 }
 
+const LOST_OWNERSHIP_EXIT_CODE = 75
+
+export const exitOnLostOwnership =
+  (databasePath: string) =>
+  (reason: string): void => {
+    console.error(
+      `Codevisor server lost ownership of ${databasePath}: ${reason}. Exiting so only one server writes it.`
+    )
+    process.exit(LOST_OWNERSHIP_EXIT_CODE)
+  }
+
 export const monitorOwnerIfAppOwned = (
   ownerPid: number | undefined,
   lease: Pick<ServerLease, "release">

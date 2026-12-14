@@ -104,6 +104,55 @@ struct LocalCodevisorServerStartupPathTests {
     #expect(launched.count == 1)
   }
 
+  @Test("Waits for a live server that owns the database, and starts one only after it exits")
+  func waitsForLiveDatabaseOwner() async throws {
+    let runtime = try StartupRuntime(version: "0.2.0")
+    defer { runtime.remove() }
+    let owner = Process()
+    owner.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+    owner.arguments = ["-f", "/dev/null"]
+    try owner.run()
+    defer {
+      if owner.isRunning {
+        owner.terminate(); owner.waitUntilExit()
+      }
+    }
+    let databasePath = runtime.directory.appendingPathComponent("db.sqlite").path
+    let record: [String: Any] = [
+      "pid": Int(owner.processIdentifier), "bootId": "slow-boot", "databasePath": databasePath,
+    ]
+    try JSONSerialization.data(withJSONObject: record)
+      .write(to: URL(fileURLWithPath: databasePath + ".server-owner.json"))
+    var launched: [Process] = []
+    defer {
+      launched.forEach {
+        $0.terminate(); $0.waitUntilExit()
+      }
+    }
+    let server = runtime.server(
+      client: FakeLocalServerClient(healthResults: Array(repeating: .failure(TestError()), count: 5)),
+      allowsDevelopmentLaunch: true
+    ) { _ in
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+      process.arguments = ["-f", "/dev/null"]
+      try process.run()
+      launched.append(process)
+      return process
+    }
+
+    #expect(
+      unavailableMessage(await server.ensureRunning())
+        == "Another Codevisor server owns this Mac's data and hasn't answered yet."
+    )
+    #expect(launched.isEmpty)
+
+    owner.terminate()
+    owner.waitUntilExit()
+    _ = await server.ensureRunning()
+    #expect(launched.count == 1)
+  }
+
   @Test("Reports a background service that cannot be prepared")
   func reportsPrepareFailure() async throws {
     let runtime = try StartupRuntime(version: "0.2.0")
