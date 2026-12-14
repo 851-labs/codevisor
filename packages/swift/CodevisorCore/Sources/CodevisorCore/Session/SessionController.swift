@@ -240,6 +240,7 @@ final public class SessionController {
   @ObservationIgnored var modelPickRevision: UInt64 = 0
   @ObservationIgnored var stagedModelNames: [String: String] = [:]
   public internal(set) var draftModelAvailability: DraftModelAvailability?
+  @ObservationIgnored var effortBeforePersistent: [String: String] = [:]
   var draftModelSettings: [String: [SessionConfigOption]] = [:]
   public internal(set) var resolvingDraftModelSettingsKey: String?
   var acknowledgedUnavailableModelValue: String?

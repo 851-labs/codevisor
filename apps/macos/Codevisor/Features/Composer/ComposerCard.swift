@@ -351,60 +351,20 @@ private extension ComposerCard {
     return ComposerSlashToken(in: controller.composerText, selection: selection)
   }
 
-  private var localSlashCommands: [ComposerSlashItem] {
-    var items: [ComposerSlashItem] = []
-    if controller.hasPlanMode {
-      items.append(
-        ComposerSlashItem(name: "plan", description: "Toggle plan mode") {
-          Task { await controller.togglePlanMode() }
-        }
-      )
-    }
-    if controller.canEditGoal {
-      items.append(
-        ComposerSlashItem(name: "goal", description: "Toggle goal mode") {
-          withAnimation(.snappy(duration: 0.15)) { controller.toggleGoalComposer() }
-        }
-      )
-    }
-    if controller.supportsCompaction {
-      items.append(
-        ComposerSlashItem(name: "compact", description: "Summarize the chat to free up context") {
-          controller.compact()
-        }
-      )
-    }
-    if controller.supportsFork, !isSideChat {
-      items.append(
-        ComposerSlashItem(name: "fork", description: "Continue this chat in a new chat") {
-          Task { await forkChat() }
-        }
-      )
-    }
-    return items
-  }
-
   private var isSideChat: Bool {
     controller.serverSession.map { environment.workspaces.isSideChat($0.id) } ?? false
   }
 
-  private func forkChat() async {
-    guard let forked = await controller.fork() else { return }
-    await openChat?(forked)
-  }
-
   private var slashMatches: [ComposerSlashItem] {
     guard let token = slashToken else { return [] }
-    let skills = ComposerSkillCatalog.matches(controller.composerSkills, query: token.query)
-      .map(ComposerSlashItem.init(skill:))
-    guard token.trigger == .slash else { return skills }
-    let commands = localSlashCommands
-    let query = token.query
-    let exact = commands.filter { $0.name.lowercased() == query }
-    let prefixed = commands.filter { command in
-      command.name.lowercased().hasPrefix(query) && !exact.contains(where: { $0.id == command.id })
+    return ComposerSlashItem.matches(token, controller: controller, isSideChat: isSideChat) {
+      withAnimation(.snappy(duration: 0.15)) { controller.toggleGoalComposer() }
+    } fork: {
+      Task {
+        guard let forked = await controller.fork() else { return }
+        await openChat?(forked)
+      }
     }
-    return exact + prefixed + skills
   }
 
   private var visibleSlashMatches: [ComposerSlashItem] {
