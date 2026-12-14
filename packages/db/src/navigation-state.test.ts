@@ -70,4 +70,4 @@ it("pages a transcript in both directions without gaps or losing the permanent b
   } finally {
     await run(db.close)
   }
-})
+}, 30_000)

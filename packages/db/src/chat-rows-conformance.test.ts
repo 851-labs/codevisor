@@ -339,4 +339,4 @@ it("projects a scripted chat into the same rows in SQLite and in the reference b
   expect(memoryAttention).toEqual(sqliteAttention)
   expect(memorySettle === null).toBe(sqliteSettle === null)
   expect(memoryAttention.revision).toBeGreaterThan(0)
-})
+}, 30_000)

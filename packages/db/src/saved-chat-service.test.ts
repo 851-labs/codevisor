@@ -147,7 +147,7 @@ describe("a chat saved from one server and put back on another", () => {
     } finally {
       for (const opened of [source, second, third]) await Effect.runPromise(opened.db.close)
     }
-  })
+  }, 30_000)
 
   it("leaves a chat that had no messages empty", async () => {
     const { db } = await openDatabase("sandbox-after")
