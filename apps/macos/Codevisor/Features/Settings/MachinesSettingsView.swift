@@ -28,7 +28,7 @@ struct MachinesSettingsView: View {
   private var machinesForm: some View {
     Form {
       Section {
-        ForEach(machines.allMachines) { machine in
+        ForEach(machines.chatMachines) { machine in
           if machine.isCloud,
             let presence = machines.cloudMachine(forMachineId: machine.id)
           {
