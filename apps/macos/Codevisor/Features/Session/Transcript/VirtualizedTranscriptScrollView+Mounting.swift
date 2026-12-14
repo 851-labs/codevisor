@@ -90,11 +90,7 @@ extension VirtualizedTranscriptScrollView {
       ? projectedScrollDelta
       : observedScrollDelta
     let targetRange = rangeOverride ?? plannedMountedRange(scrollDelta: scrollDelta)
-    let visibleRange = virtualLayout.visibleRange(
-      distanceFromBottom: currentDistanceFromBottom(),
-      viewportHeight: contentView.bounds.height,
-      overscanCount: 0
-    )
+    let visibleRange = visibleRowRange
     let targetKeys = TranscriptWindowPlanner.targetKeys(
       layout: virtualLayout,
       targetRange: targetRange,

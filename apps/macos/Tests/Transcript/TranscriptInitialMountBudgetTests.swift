@@ -60,6 +60,34 @@ struct TranscriptInitialMountBudgetTests {
     return view
   }
 
+  @Test("A reopened transcript waits for visible rows but not an unfinished row above the viewport")
+  func visibleRowsUnlockInitialPresentation() throws {
+    let view = surface()
+    defer { view.prepareForDismantle() }
+    view.isLoadingInitialHistory = true
+    view.remainingMountsThisFrame = view.rows.count
+    view.rebuildDocumentGeometry()
+    view.setDistanceFromBottom(0)
+    view.updateMountedRows()
+    for host in view.mountedHosts.values { host.prepareForImmediatePresentation() }
+    view.commitPendingMeasurements()
+
+    let first = try #require(view.rows.first)
+    let last = try #require(view.rows.last)
+    let offscreen = try #require(view.mountedHosts[first.layoutKey])
+    try #require(offscreen.frame.maxY < view.contentView.bounds.minY)
+    view.attachmentGeometryReadinessDidChange(false, for: first.layoutKey)
+    try #require(!offscreen.isAttachmentGeometryReady)
+    view.measurements.markStale(last.layoutKey)
+    view.isLoadingInitialHistory = false
+    view.updateInitialPresentationReadiness()
+    #expect(view.transcriptDocumentView.alphaValue == 0)
+
+    view.recordMeasuredHeight(last.estimatedHeight, for: last.layoutKey)
+    view.commitPendingMeasurements()
+    #expect(view.transcriptDocumentView.alphaValue == 1)
+  }
+
   @Test("Cold viewport preparation yields when its mount allowance is exhausted")
   func coldWindowYields() {
     let view = surface()

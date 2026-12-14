@@ -326,7 +326,7 @@ extension VirtualizedTranscriptScrollView {
       contentView.bounds.height > 0
     else { return }
 
-    let requiredKeys = virtualLayout.keys(in: plannedMountedRange())
+    let requiredKeys = virtualLayout.keys(in: visibleRowRange)
     let mountedKeys = Set(mountedHosts.keys)
     guard requiredKeys.isSubset(of: mountedKeys) else {
       requestMountedRowsUpdate()
@@ -343,7 +343,7 @@ extension VirtualizedTranscriptScrollView {
         isActiveProjectionPending: isAwaitingFirstActiveProjection,
         requiredKeys: requiredKeys,
         resolvedKeys: resolvedKeys,
-        hasPendingMeasurements: !pendingMeasuredHeights.isEmpty
+        hasPendingMeasurements: !requiredKeys.isDisjoint(with: pendingMeasuredHeights.keys)
       )
     else { return }
 
@@ -361,6 +361,7 @@ extension VirtualizedTranscriptScrollView {
       verticalScroller?.isEnabled = true
     }
     onInitialPresentationReady?()
+    requestMountedRowsUpdate()
     revealPendingRowIfPossible()
     revealPendingQuoteIfPossible()
   }
