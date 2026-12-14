@@ -19,6 +19,7 @@ export interface ArchiveRetentionDeps {
   readonly attachments: AttachmentStore
   readonly deleteChat: (chat: SessionSummary) => Promise<void>
   readonly removeBot: (bot: Bot) => Promise<void>
+  readonly finishErasures: () => Promise<void>
   readonly forgetUnrestorableSnapshots: () => Promise<void>
 }
 
@@ -49,12 +50,17 @@ export const startArchiveRetention = (
   }
 }
 
+export const retentionPause = (isBusy: () => boolean) => (): Promise<void> =>
+  delay(isBusy() ? busyPauseMs : idlePauseMs)
+
 export const sweepArchives = async (
   deps: ArchiveRetentionDeps,
   now: number,
   signal = new AbortController().signal
 ): Promise<void> => {
   const sweep = { ...deps, now, signal }
+  await deps.finishErasures()
+  if (signal.aborted) return
   await expireByRetention(sweep)
   if (signal.aborted) return
   await deps.forgetUnrestorableSnapshots()
@@ -83,8 +89,7 @@ const reclaimSpace = async (sweep: ArchiveSweep): Promise<void> => {
   }
 }
 
-const pause = (sweep: ArchiveSweep): Promise<void> =>
-  delay(sweep.isBusy() ? busyPauseMs : idlePauseMs)
+const pause = (sweep: ArchiveSweep): Promise<void> => retentionPause(sweep.isBusy)()
 
 const expireByRetention = async (sweep: ArchiveSweep): Promise<void> => {
   const policy = await currentPolicy(sweep)

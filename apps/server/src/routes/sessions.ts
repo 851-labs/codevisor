@@ -6,6 +6,7 @@ import {
   WaitForSessionsRequest as WaitForSessionsRequestSchema
 } from "@codevisor/api"
 
+import { eraseChatContent, type ErasurePause } from "../chat-erasure.js"
 import {
   appendAndPublish,
   getProjectOrFail,
@@ -267,10 +268,12 @@ const deleteSession = async (
 export const deleteServerSession = async (
   services: CodevisorServerServices,
   fanout: EventFanout,
-  sessionId: string
+  sessionId: string,
+  pause?: ErasurePause
 ): Promise<void> => {
   const workspaceId = workspaceOf(await allSessions(services), sessionId)
   await services.mcp?.closeSession(sessionId)
+  await eraseChatContent(services.db, sessionId, pause)
   await run(services.db.deleteSession(sessionId))
   await appendAndPublish(services.db, fanout, "session.deleted", sessionId, { id: sessionId })
 

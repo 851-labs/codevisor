@@ -54,6 +54,7 @@ const setUp = async () => {
     removeBot: async (bot: Bot) => {
       removedBots.push(bot.id)
     },
+    finishErasures: async () => {},
     forgetUnrestorableSnapshots: async () => {}
   }
   return { db, deps, project, removedBots }

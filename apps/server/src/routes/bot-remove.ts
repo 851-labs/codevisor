@@ -1,5 +1,6 @@
 import type { Bot } from "@codevisor/api"
 
+import { eraseProjectChats, type ErasurePause } from "../chat-erasure.js"
 import {
   appendAndPublish,
   archiveJobs,
@@ -20,10 +21,12 @@ export const removeBot = async (
   config: CodevisorServerConfig,
   fanout: EventFanout,
   routeState: RouteState,
-  bot: Bot
+  bot: Bot,
+  pause?: ErasurePause
 ): Promise<void> => {
   await retireBotRuntime(services, routeState, bot)
   await removeBotCheckouts(services, config.id, bot)
+  await eraseProjectChats(services.db, bot.projectId, pause)
   await run(services.db.deleteBot(bot.id))
   await run(services.db.deleteProject(bot.projectId))
   await appendAndPublish(services.db, fanout, "project.deleted", bot.projectId, {
