@@ -8,7 +8,8 @@ struct SandboxEditProviderPage: View {
   let client: any SandboxClienting
   let onDone: () -> Void
   @State private var draft: SandboxProviderDraft
-  @State private var status: String?
+  @State private var isSaving = false
+  @State private var deletionStatus: String?
   @State private var deleting: ServerSandboxProvider?
 
   init(
@@ -28,23 +29,26 @@ struct SandboxEditProviderPage: View {
 
   var body: some View {
     SandboxSettingsForm(
-      title: "Edit Provider", actionTitle: "Save", canAct: draft.canSave, status: status,
+      title: "Edit Provider", actionTitle: "Save", canAct: draft.canSave && deleting == nil,
+      status: deletionStatus, isBusy: isSaving,
       errorMessage: model.error(outside: draft.shownFields.map(\.key)), onAction: save, onDelete: delete
     ) {
       SandboxProviderFields(draft: $draft, vendor: vendor, model: model)
       SandboxDeleteSection(title: "Delete Provider", onDelete: delete)
+        .disabled(!canDelete)
     }
     .modifier(
-      SandboxProviderDeletion(provider: $deleting, model: model, client: client, status: $status, onDeleted: onDone)
+      SandboxProviderDeletion(
+        provider: $deleting, model: model, client: client, status: $deletionStatus, onDeleted: onDone)
     )
     .onAppear { model.errorMessage = nil }
   }
 
   private func save() {
-    status = "Saving…"
+    isSaving = true
     Task {
       let outcome = await model.save(draft, using: client)
-      status = nil
+      isSaving = false
       switch outcome {
       case .saved: onDone()
       case let .choose(field): draft.offer(field)
@@ -54,6 +58,11 @@ struct SandboxEditProviderPage: View {
   }
 
   private func delete() {
+    guard canDelete else { return }
     deleting = provider
+  }
+
+  private var canDelete: Bool {
+    !isSaving && deleting == nil && deletionStatus == nil
   }
 }

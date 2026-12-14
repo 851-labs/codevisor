@@ -8,7 +8,7 @@ struct SandboxNewProfilePage: View {
   let vendor: ServerSandboxVendor
   let onAdded: () -> Void
   @State private var draft: SandboxProfileDraft
-  @State private var status: String?
+  @State private var isAdding = false
 
   init(
     model: SandboxSettingsModel,
@@ -28,7 +28,7 @@ struct SandboxNewProfilePage: View {
   var body: some View {
     SandboxSettingsForm(
       title: title, actionTitle: "Add Profile", canAct: draft.canSave,
-      status: status, errorMessage: model.error(outside: draft.fieldKeys), onAction: add
+      isBusy: isAdding, errorMessage: model.error(outside: draft.fieldKeys), onAction: add
     ) {
       SandboxProfileFields(draft: $draft, vendor: vendor, model: model)
     }
@@ -45,10 +45,10 @@ struct SandboxNewProfilePage: View {
   }
 
   private func add() {
-    status = "Adding…"
+    isAdding = true
     Task {
       let saved = await model.save(draft, using: client)
-      status = nil
+      isAdding = false
       guard saved else { return await model.loadMaximums(of: provider.id, from: client) }
 
       onAdded()

@@ -75,6 +75,10 @@ struct HarnessProviderSignInSheet: View {
     return signIn.userCode == nil ? .browser : .deviceCode
   }
 
+  private var backgroundStatus: String? {
+    draft.actionTitle == nil ? draft.status : nil
+  }
+
   #if os(macOS)
     @ViewBuilder
     private var form: some View {
@@ -95,14 +99,12 @@ struct HarnessProviderSignInSheet: View {
     }
 
     private var footer: some View {
-      SheetFooter(status: draft.status, back: backAction) {
+      SheetFooter(status: backgroundStatus, back: backAction) {
         Button("Cancel", role: .cancel) { dismiss() }
           .keyboardShortcut(.cancelAction)
           .disabled(draft.isWorking)
         if !choosing, let actionTitle = draft.actionTitle {
-          Button(actionTitle) { submit() }
-            .keyboardShortcut(.defaultAction)
-            .disabled(!draft.canSubmit)
+          SheetPrimaryButton(actionTitle, isEnabled: draft.canSubmit, isBusy: draft.isWorking) { submit() }
         }
       }
     }
@@ -128,11 +130,13 @@ struct HarnessProviderSignInSheet: View {
                 .disabled(draft.isWorking)
             }
             if let actionTitle = draft.actionTitle {
-              SheetConfirmToolbarItem(actionTitle, isEnabled: draft.canSubmit) { submit() }
+              SheetConfirmToolbarItem(actionTitle, isEnabled: draft.canSubmit, isBusy: draft.isWorking) {
+                submit()
+              }
             }
           }
       }
-      .sheetStatus(draft.status)
+      .sheetStatus(backgroundStatus)
     }
   #endif
 
