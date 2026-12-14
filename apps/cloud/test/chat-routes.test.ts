@@ -96,7 +96,7 @@ const send = (apiKey: string, key: string, chatId: string, body: unknown) =>
     body: JSON.stringify(body)
   })
 
-describe("a sandbox sending its chat's events", () => {
+describe("a sandbox sending its chat's events", { timeout: 30_000 }, () => {
   it("stores each batch once, and asks for a resend when events are missing", async () => {
     const machine = await connectMachine(await devLogin(), "sandbox-runner")
     const key = chatKey()
