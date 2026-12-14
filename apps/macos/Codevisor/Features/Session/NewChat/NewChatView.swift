@@ -380,8 +380,8 @@ struct NewChatView: View {
       }
       controller.onSetupFailed = { [weak controller] in
         guard let controller else { return }
-        NewChatSetupFailure(store: store, paneDraftId: paneDraftId).recover(controller, startedAs: session)
-        if paneDraftId == nil { selection = .newChat(NewChatTarget(controller.project)) }
+        NewChatSetupFailure(store: store, paneDraftId: paneDraftId, selection: $selection)
+          .recover(controller, startedAs: session)
       }
       store.register(controller, for: session)
       if let paneDraftId, let onCreatedInPane {

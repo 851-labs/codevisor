@@ -5,6 +5,7 @@ import Foundation
 struct NewChatSetupFailure {
   let store: SessionStore
   let paneDraftId: UUID?
+  @SidebarSelectionRef var selection: SidebarSelection?
 
   func recover(_ controller: SessionController, startedAs session: ChatSession) {
     TranscriptSendStaging.shared.cancel(session: ObjectIdentifier(controller))
@@ -21,5 +22,7 @@ struct NewChatSetupFailure {
   private func returnToNewChatPage(_ controller: SessionController, from started: ChatSession) {
     store.discardUnstartedChat(started)
     store.restoreDraftPersistence(controller)
+    guard selection == .session(serverId: started.serverId, id: started.id) else { return }
+    selection = .newChat(NewChatTarget(controller.project))
   }
 }
