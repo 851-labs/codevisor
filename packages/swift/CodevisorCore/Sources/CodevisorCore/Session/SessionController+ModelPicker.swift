@@ -110,9 +110,7 @@ extension SessionController {
 
   var draftModelNeedingSettings: (harnessId: String, model: String, key: String)? {
     guard acceptsNewChatDefaults, model == nil, let harnessId = selectedHarnessId else { return nil }
-    let catalog =
-      configOptionsByHarness[harnessId].flatMap { $0.isEmpty ? nil : $0 }
-      ?? configCache.options(forHarness: harnessId, onServer: project.serverId)
+    let catalog = draftCatalogOptions(for: harnessId)
     guard let catalogModel = Self.modelOption(in: catalog),
       let staged = pendingConfiguration.value(for: catalogModel.id, in: harnessId), !staged.isEmpty,
       catalogModel.options.contains(where: { $0.value == staged }),

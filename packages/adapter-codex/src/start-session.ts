@@ -114,8 +114,10 @@ const openSession = async (
     steps.enter("model/list")
     const modelList = await client.request("model/list", {})
     session.models = codexModelsFrom(modelList)
+    if (session.models.length === 0) throw new Error("Codex model/list returned no visible models")
     adoptDefaultEffort(session)
-  } catch {
+  } catch (cause) {
+    if (sessionOptions?.inspectionSteps !== undefined) throw cause
     session.models = []
   }
   steps.enter("skills/list")

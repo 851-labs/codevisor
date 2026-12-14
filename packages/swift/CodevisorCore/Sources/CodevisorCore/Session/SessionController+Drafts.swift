@@ -205,9 +205,7 @@ extension SessionController {
     guard let harnessId = selectedHarnessId else { return }
     let wantedModel = wantedDraftModel(harnessId: harnessId)
     let remembered = rememberedConfigSelections(forHarness: harnessId, model: wantedModel)
-    let options =
-      configOptionsByHarness[harnessId]
-      ?? configCache.options(forHarness: harnessId, onServer: project.serverId)
+    let options = draftCatalogOptions(for: harnessId)
     guard !options.isEmpty else {
       pendingConfiguration.mergeDefaults(remembered, for: harnessId)
       return

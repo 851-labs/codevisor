@@ -287,7 +287,7 @@ struct DefaultModelSelectionTests {
       supportsGoals: nil
     )
     _ = try await cache.revalidateCapabilities(
-      forServer: "machine-a", cwd: "/tmp/machine-a", force: true, fetch: { [pending] })
+      forServer: "machine-a", cwd: "/tmp/machine-a", force: true, fetch: { _ in [pending] })
 
     let controller = SessionController(project: project, configCache: cache)
     #expect(controller.harnesses.isEmpty)

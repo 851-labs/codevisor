@@ -71,7 +71,7 @@ extension SessionController {
         return
       }
       let isMachineWideCatalog = savedSelections.isEmpty
-      if isMachineWideCatalog {
+      if isMachineWideCatalog, capability.inspectionFailed != true, !capability.configOptions.isEmpty {
         configCache.store(capability, forServer: project.serverId)
       }
       configCache.storeSkills(from: [capability], forServer: target.serverId, cwd: target.cwd)

@@ -42,6 +42,42 @@ class HandshakeFailingClient extends FakeCodexClient {
 }
 
 describe("CodexProvider", () => {
+  it.each(["error", "empty"])(
+    "reports a model/list %s during inspection but still opens chats",
+    async (failure) => {
+      class MissingModelsClient extends FakeCodexClient {
+        protected override async reply(method: string, params?: unknown): Promise<unknown> {
+          if (method !== "model/list") return super.reply(method, params)
+          if (failure === "error") throw new Error("model/list failed")
+          return { data: [] }
+        }
+      }
+      const client = new MissingModelsClient()
+      const provider = makeCodexProvider(environment, { connector: async () => client })
+      const chat = await run(provider.createSession(definition, "/tmp/project", async () => {}))
+      expect(chat.metadata.configOptions).toEqual([])
+      await run(chat.handle.close)
+
+      const inspection = new MissingModelsClient()
+      const inspector = makeCodexProvider(environment, { connector: async () => inspection })
+      await expect(
+        run(
+          inspector.createSession(
+            definition,
+            "/tmp/project",
+            async () => {},
+            undefined,
+            undefined,
+            {
+              inspectionSteps: { enter: () => {} }
+            }
+          )
+        )
+      ).rejects.toThrow("model/list")
+      expect(inspection.closed).toBe(true)
+    }
+  )
+
   it("routes tools through Codevisor, trusts the project's hooks, and disables native Codex skills and automation", async () => {
     const toolGateway: ToolGatewayConfig = {
       name: "codevisor",

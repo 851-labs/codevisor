@@ -81,14 +81,16 @@ extension SessionController {
     acceptsNewChatDefaults ? draftConfigOptions : existingChatConfigOptions
   }
 
+  func draftCatalogOptions(for harnessId: String) -> [SessionConfigOption] {
+    let cached = configCache.options(forHarness: harnessId, onServer: project.serverId)
+    if !cached.isEmpty { return cached }
+    return configOptionsByHarness[harnessId] ?? []
+  }
+
   private var draftConfigOptions: [SessionConfigOption] {
     guard let harnessId = activeHarnessId else { return [] }
     let pendingConfig = pendingConfiguration.values(for: harnessId) ?? [:]
-    let cachedOptions = configCache.options(forHarness: harnessId, onServer: project.serverId)
-    var options =
-      configOptionsByHarness[harnessId].flatMap {
-        $0.isEmpty && !cachedOptions.isEmpty ? nil : $0
-      } ?? cachedOptions
+    var options = draftCatalogOptions(for: harnessId)
     if let catalogModel = Self.modelOption(in: options),
       let staged = pendingConfig[catalogModel.id], !staged.isEmpty,
       let resolved = draftModelSettings[
