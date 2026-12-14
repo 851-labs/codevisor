@@ -129,7 +129,7 @@ extension NewChatView {
         projectList?.setAgentSessionId(agentSessionId, for: relocated.id, serverId: relocated.serverId)
       }
       store.reregister(controller, from: previous, to: relocated)
-      store.selectChat(relocated)
+      guard selection == .session(serverId: previous.serverId, id: previous.id) else { return }
       selection = .session(serverId: relocated.serverId, id: relocated.id)
     }
   }
