@@ -15,7 +15,7 @@ import { CODEX_MODES, configOptionsFor, currentCodexModelFor } from "./models.js
 import { cancelPendingQuestions } from "./questions.js"
 import type { CodexSession } from "./session.js"
 import { endTurnCommands } from "./turn-commands.js"
-import { completeNotificationTurn } from "./turn-notifications.js"
+import { endNotificationTurn } from "./turn-notifications.js"
 import { startCodexTurn } from "./turn-start.js"
 
 const cancelTurn = (session: CodexSession) =>
@@ -49,7 +49,7 @@ export const handleFor = (session: CodexSession): AgentSessionHandle => ({
     session.pausedForRestart = true
     session.interruptRequested = true
     await killAndWait()
-    completeNotificationTurn(session, { turn: { id: turnId, status: "interrupted" } })
+    await endNotificationTurn(session, { turn: { id: turnId, status: "interrupted" } })
     return { runtimeState: "retire" as const, resumesInterruptedTurn: true }
   }),
   close: adapterPromise("close", async () => {
