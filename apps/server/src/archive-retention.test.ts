@@ -48,6 +48,7 @@ const setUp = async () => {
   const removedBots: Array<string> = []
   const deps: ArchiveRetentionDeps = {
     db,
+    isBusy: () => false,
     attachments: makeAttachmentStore(directory),
     deleteChat: (chat: SessionSummary) => run(db.deleteSession(chat.id)),
     removeBot: async (bot: Bot) => {
@@ -147,6 +148,43 @@ describe("archive retention", () => {
     await sweepArchives(deps, daysAfterArchive(7))
     expect(await chatExists(db, archived.id)).toBe(false)
     expect(await chatExists(db, active.id)).toBe(true)
+  })
+
+  it("honors a change to Never between deletions in the same sweep", async () => {
+    const { db, deps, project } = await setUp()
+    await archivedChat(db, project.id)
+    await archivedChat(db, project.id)
+
+    const deleteChat = async (chat: SessionSummary) => {
+      await deps.deleteChat(chat)
+      await chooseRetention(db, "never")
+    }
+    await sweepArchives({ ...deps, deleteChat }, daysAfterArchive(30))
+
+    expect(await run(db.listSessions)).toHaveLength(1)
+  })
+
+  it("keeps remaining chats when their workspace is restored mid-sweep", async () => {
+    const { db, deps, project } = await setUp()
+    const { workspace } = await run(
+      db.createWorkspaceWithSession({
+        workspace: { projectId: project.id, name: "Review", hasCustomName: true },
+        session: { projectId: project.id, harnessId: "codex" }
+      })
+    )
+    const side = await createChat(db, project.id)
+    await run(db.setSessionWorkspace(side.id, workspace.id))
+    await run(db.updateWorkspace(workspace.id, { isArchived: true }))
+
+    const deleteChat = async (chat: SessionSummary) => {
+      await deps.deleteChat(chat)
+      await run(db.updateWorkspace(workspace.id, { isArchived: false }))
+    }
+    await sweepArchives({ ...deps, deleteChat }, daysAfterArchive(30))
+
+    const remaining = await run(db.listSessions)
+    expect(remaining).toHaveLength(1)
+    expect(remaining[0]?.isArchived).toBeUndefined()
   })
 
   it("keeps archived chats for 30 days when no period was chosen", async () => {

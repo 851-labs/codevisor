@@ -34,17 +34,33 @@ describe("database space", () => {
     const db = await run(
       makeDatabase({ filename, serverId: "local", onDataUpgradeProgress: (p) => progress.push(p) })
     )
-    onTestFinished(() => run(db.close))
-    const file = await run(
-      db.createFile("big.bin", "application/octet-stream", "file", Buffer.alloc(2_000_000, 1))
-    )
-    await run(db.deleteFiles([file.id]))
-    await run(db.releaseFreeSpace)
 
-    expect(progress.filter((p) => p.name === "Freeing up disk space").map((p) => p.state)).toEqual([
-      "running",
-      "completed"
-    ])
+    let remaining: number
+    try {
+      const file = await run(
+        db.createFile("big.bin", "application/octet-stream", "file", Buffer.alloc(2_000_000, 1))
+      )
+      await run(db.deleteFiles([file.id]))
+      const before = freePages(filename)
+      expect(await run(db.releaseFreeSpaceBatch)).toBe(true)
+      remaining = freePages(filename)
+      expect(remaining).toBeGreaterThan(0)
+      expect(remaining).toBeLessThan(before)
+
+      expect(
+        progress.filter((p) => p.name === "Freeing up disk space").map((p) => p.state)
+      ).toEqual(["running", "completed"])
+    } finally {
+      await run(db.close)
+    }
+
+    const reopened = await run(makeDatabase({ filename, serverId: "local" }))
+    onTestFinished(() => run(reopened.close))
+    expect(freePages(filename)).toBe(remaining)
+    for (let i = 0; i < remaining; i++) {
+      if (!(await run(reopened.releaseFreeSpaceBatch))) break
+    }
     expect(freePages(filename)).toBe(0)
+    expect(await run(reopened.releaseFreeSpaceBatch)).toBe(false)
   })
 })
