@@ -58,6 +58,7 @@ export type {
 } from "./deferred-archives.js"
 export type { FleetMessage, FleetPrompt } from "./fleet-outbox-service.js"
 export type { FinishedTurn } from "./turn-finish.js"
+export type { SessionAnnouncement } from "./session-announcements.js"
 export type { UnusedFile } from "./unused-files.js"
 export type {
   AppendedThreadMessage,

@@ -172,6 +172,27 @@ describe("turn ends", () => {
     ])
     expect(await run(router.services.db.listFinishedTurns)).toEqual([])
   })
+
+  it("sends what a chat said before a restart once, keyed so another machine hears it once", async () => {
+    const router = await setUpRouter()
+    const child = await router.chat()
+    const append = (payload: object, kind: EventEnvelope["kind"]) =>
+      run(router.services.db.appendEvent(kind, child, payload))
+
+    await append({ actionRequiredKind: "question" }, "session.attention.updated")
+    await append({ message: "Harness crashed" }, "session.error")
+    await router.router.recover()
+    await waitFor(() => router.creatorNotices.length === 2)
+    await router.router.recover()
+    await append({ actionRequiredKind: "question" }, "session.attention.updated")
+    await router.router.recover()
+
+    expect(router.creatorNotices.map(({ type, occurrence }) => [type, occurrence])).toEqual([
+      ["waiting_for_user", expect.stringMatching(/^announcement-\d+$/)],
+      ["errored", expect.stringMatching(/^announcement-\d+$/)]
+    ])
+    expect(await run(router.services.db.listAnnouncingSessions)).toEqual([])
+  })
 })
 
 describe("creators on other machines", () => {

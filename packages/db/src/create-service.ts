@@ -34,6 +34,7 @@ import { makeRunnerEventReceiptsService } from "./runner-event-receipts-service.
 import { makeSavedChatService } from "./saved-chat-service.js"
 import { createServiceContext } from "./service-context.js"
 import type { CodevisorDatabaseConfig, CodevisorDatabaseService } from "./service.js"
+import { makeSessionAnnouncementsService } from "./session-announcements.js"
 import { makeSessionErasureService } from "./session-erasure-service.js"
 import { makeSessionForkService } from "./session-fork-service.js"
 import { makeSessionSubscriptionsService } from "./session-subscriptions-service.js"
@@ -87,6 +88,7 @@ export const createService = (
     ...makePromptQueueService(context),
     ...makeSteeredPromptQueueService(context),
     ...makeSessionTurnsService(context),
+    ...makeSessionAnnouncementsService(context),
     ...makeSessionSubscriptionsService(context),
     ...makePluginEventSubscriptionsService(context),
     ...makePluginAppContextsService(context),
