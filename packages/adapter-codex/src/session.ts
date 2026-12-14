@@ -10,6 +10,7 @@ import type {
 import type { CodexClient } from "./client.js"
 import type { CodexSkill } from "./skills.js"
 import type { CodexTitleGenerator } from "./title-generation.js"
+import type { TurnCommand } from "./turn-commands.js"
 
 export interface CodexModel {
   readonly value: string
@@ -67,6 +68,7 @@ export interface CodexSession {
   readonly collabThreads: Map<string, string>
   readonly collabRunTurns: Map<string, string>
   readonly itemTitles: Map<string, string>
+  readonly turnCommands: Map<string, TurnCommand>
   lastEmittedGoal: SessionGoal | undefined
   lastGoalEmitAtMs: number
   pendingGoalSnapshot: SessionGoal | undefined

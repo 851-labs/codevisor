@@ -205,7 +205,8 @@ const newCodexSession = (thread: OpenedThread): CodexSession => ({
   pendingPrompt: undefined,
   pendingTurnError: undefined,
   pendingQuestions: new Map(),
-  threadId: thread.threadId
+  threadId: thread.threadId,
+  turnCommands: new Map()
 })
 
 const threadModel = (response: unknown): string =>
