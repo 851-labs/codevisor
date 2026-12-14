@@ -22,6 +22,7 @@ import { markAppContextsDelivered } from "./prompt-app-context.js"
 import { logPromptFailure } from "./prompt-failures.js"
 import { promptInput } from "./prompt-input.js"
 import { publishPromptQueue } from "./prompt-queue-publish.js"
+import { ClaimedPromptFailure, drainWithRetries } from "./prompt-queue-retry.js"
 import { steerClaimedPrompt } from "./prompt-steering.js"
 import { beginPromptTurn, recordTurnStart } from "./prompt-turn.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
@@ -124,7 +125,18 @@ const holdForRestartDrain = async (
   }
 }
 
-export const drainPromptQueue = async (
+export const drainPromptQueue = (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  routeState: RouteState,
+  serverId: string,
+  sessionId: string
+): Promise<void> =>
+  drainWithRetries(services, fanout, serverId, sessionId, () =>
+    drainPromptQueueOnce(services, fanout, routeState, serverId, sessionId)
+  )
+
+const drainPromptQueueOnce = async (
   services: CodevisorServerServices,
   fanout: EventFanout,
   routeState: RouteState,
@@ -217,19 +229,29 @@ export const drainPromptQueue = async (
         await publishPromptQueue(services.db, fanout, sessionId)
         return
       }
-      await publishPromptQueue(services.db, fanout, sessionId)
-      await runPromptInBackground(
-        services,
-        fanout,
-        serverId,
-        sessionId,
-        item,
-        queuedClient(routeState, item)
-      )
-      await run(services.db.completePromptQueueItem(sessionId, item.id))
+      await sendClaimedPrompt(services, fanout, serverId, sessionId, item, routeState)
     }
   } finally {
     turn.release()
+  }
+}
+
+const sendClaimedPrompt = async (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  serverId: string,
+  sessionId: string,
+  item: PromptQueueItem,
+  routeState: RouteState
+): Promise<void> => {
+  const progress = { sent: false }
+  try {
+    await publishPromptQueue(services.db, fanout, sessionId)
+    const client = queuedClient(routeState, item)
+    await runPromptInBackground(services, fanout, serverId, sessionId, item, client, progress)
+    await run(services.db.completePromptQueueItem(sessionId, item.id))
+  } catch (cause) {
+    throw new ClaimedPromptFailure(item, progress.sent, cause)
   }
 }
 
@@ -333,7 +355,8 @@ const runPromptInBackground = async (
   serverId: string,
   sessionId: string,
   item: PromptQueueItem,
-  client: PromptClient | undefined
+  client: PromptClient | undefined,
+  progress: { sent: boolean }
 ): Promise<void> => {
   try {
     await recordUserPrompt(services, fanout, serverId, sessionId, {
@@ -361,6 +384,7 @@ const runPromptInBackground = async (
       agentSession.skills
     )
     await run(services.agents.prompt(agentSession.sessionId, prompt.input))
+    progress.sent = true
     await markAppContextsDelivered(services, sessionId, prompt.delivered)
   } catch (cause) {
     logPromptFailure(sessionId, cause)

@@ -19,7 +19,7 @@ import type {
 import { makeTerminalManager } from "@codevisor/terminal"
 import Database from "better-sqlite3"
 import { Effect, Schema } from "effect"
-import { onTestFinished } from "vitest"
+import { onTestFinished, vi } from "vitest"
 import { WebSocket } from "ws"
 
 import { BrowserProxy } from "./infra/browser-proxy.js"
@@ -455,4 +455,13 @@ export const readWebSocketEvents = async (
     webSocket.once("error", reject)
   })
   return await received
+}
+
+export const settleOnFakeTimers = async <A>(work: Promise<A>): Promise<A> => {
+  const progress = { finished: false }
+  const done = work.finally(() => {
+    progress.finished = true
+  })
+  while (!progress.finished) await vi.advanceTimersByTimeAsync(250)
+  return done
 }
