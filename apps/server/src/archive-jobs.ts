@@ -137,25 +137,42 @@ const reclaimChatWorktrees = async (
   }
 }
 
-export const reclaimArchivedChat = (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  config: CodevisorServerConfig,
-  chat: SessionSummary
+type ChatCleanup = "wait" | "background"
+
+const reclaimArchivedChat = async (
+  { services, fanout, config }: ArchiveContext,
+  chatId: string
 ): Promise<void> => {
-  const queue = queueFor(services)
-  return queue.enqueue(async () => {
-    await retireRuntime(services, fanout, config.id, { sessions: [chat], terminalKeys: [] })
-    const checkout = (await run(services.db.listCheckouts)).find(
-      (candidate) => candidate.id === chat.checkoutId
-    )
-    if (checkout === undefined || checkout.worktreeName === undefined) return
-    if (checkout.serverId !== config.id) return
-    const archived = await withWorktreeLifecycle(services, checkout.path, () =>
-      archiveUnusedWorktree(services, config.id, checkout)
-    )
-    queue.track(archived.purged)
-  })
+  const chat = await run(services.db.getSessionSummary(chatId))
+  if (chat.isArchived !== true) return
+
+  await retireRuntime(services, fanout, config.id, { sessions: [chat], terminalKeys: [] })
+  const checkout = (await run(services.db.listCheckouts)).find(
+    (candidate) => candidate.id === chat.checkoutId
+  )
+  if (checkout === undefined || checkout.worktreeName === undefined) return
+  if (checkout.serverId !== config.id) return
+
+  const archived = await withWorktreeLifecycle(services, checkout.path, () =>
+    archiveUnusedWorktree(services, config.id, checkout)
+  )
+  archiveJobs(services).track(archived.purged)
+}
+
+const scheduleChatCleanup = async (
+  context: ArchiveContext,
+  chatId: string,
+  cleanup: ChatCleanup
+): Promise<void> => {
+  const queue = queueFor(context.services)
+  const reclaim = () => reclaimArchivedChat(context, chatId)
+  if (cleanup === "wait") return queue.enqueue(reclaim)
+
+  void queue
+    .enqueue(() => reclaim().catch(reclaim))
+    .catch((cause: unknown) => {
+      console.error(`Could not clean up archived chat ${chatId}: ${String(cause)}`)
+    })
 }
 
 const retireRuntime = async (
@@ -203,19 +220,20 @@ const archiveChild = (context: ArchiveContext): ArchiveOwned => ({
     const archived = await run(services.db.updateWorkspace(child.id, { isArchived: true }))
     await applyWorkspaceArchiveEffects(services, fanout, config, turns, archived, false)
   },
-  chat: (chat) => archiveChatAndOwned(context, chat)
+  chat: (chat) => archiveChatAndOwned(context, chat, "background")
 })
 
 export const archiveChatAndOwned = async (
   context: ArchiveContext,
-  chat: SessionSummary
+  chat: SessionSummary,
+  cleanup: ChatCleanup = "wait"
 ): Promise<void> => {
-  const { services, fanout, config, turns } = context
+  const { services, fanout, turns } = context
   await clearPromptQueue(services, fanout, chat.id)
   forgetRetiredSessionTurn(services, turns, chat.id)
   await run(services.db.archiveSession(chat.id))
   await closeChatTabs(services, fanout, chat.id)
-  await reclaimArchivedChat(services, fanout, config, chat)
+  await scheduleChatCleanup(context, chat.id, cleanup)
   await archiveAgentsOf(context, [chat.id])
 }
 
