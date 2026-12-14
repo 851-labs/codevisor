@@ -7,7 +7,14 @@ import { expect, it, vi } from "vitest"
 
 import { forgetRetiredSessionTurn } from "../server-workspace-effects.js"
 import { makeEventFanout } from "../server.js"
-import { idleRouteState, makeServices, run, tempDirs } from "../test-support.js"
+import {
+  idleRouteState,
+  listSubjectEvents,
+  makeServices,
+  run,
+  settleOnFakeTimers,
+  tempDirs
+} from "../test-support.js"
 import { drainPromptQueue, reconcileStaleStreamingTurns } from "./prompt-queue.js"
 import { applySessionConfigPick } from "./session-config.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
@@ -93,9 +100,15 @@ it("retirement during a summary lookup cannot release the replacement drain", as
 
 it("a missing session releases its dispatch claim after failing", async () => {
   const { services, fanout, state } = await setup()
-  await expect(drainPromptQueue(services, fanout, state, "server-a", "missing")).rejects.toThrow()
+  vi.useFakeTimers({ toFake: ["setTimeout"] })
+  try {
+    await settleOnFakeTimers(drainPromptQueue(services, fanout, state, "server-a", "missing"))
+  } finally {
+    vi.useRealTimers()
+  }
   expect(state.activePromptSessions.size).toBe(0)
   expect(state.promptTurnReleases.size).toBe(0)
+  expect(listSubjectEvents(services, "missing")).toEqual([])
 })
 
 it("concurrent deferred picker changes preserve both selections", async () => {
