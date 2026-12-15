@@ -92,16 +92,21 @@ extension SessionController {
     model != nil && model === cachedTranscriptModel
   }
 
+  func preserveTranscriptForReconnect() {
+    guard let model, !showsCachedTranscript else { return }
+    model.shutdown()
+    guard loadsHistoryOnOpen, serverSession?.serverId == project.serverId else {
+      self.model = nil
+      return
+    }
+    cachedTranscriptModel = model
+  }
+
   func cachedDisplay(reusableWith client: any CodevisorServerClienting) -> SessionModel? {
     guard let cached = cachedTranscriptModel, cached === model else { return nil }
     guard cached.transport.uses(client) else { return nil }
 
     return cached
-  }
-
-  func retireCachedDisplay() {
-    cachedTranscriptModel?.shutdown()
-    cachedTranscriptModel = nil
   }
 
   var cacheRecorder: SessionCacheRecorder? {

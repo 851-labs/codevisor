@@ -106,6 +106,17 @@ struct SessionControllerTranscriptCacheTests {
     #expect(fixture.botTexts() == ["saved", "fresh"])
   }
 
+  @Test("An empty refresh leaves previously loaded bot messages available after reopening")
+  func emptyRefreshKeepsBotHistory() async throws {
+    let fixture = try Fixture(savedBotTexts: ["saved"], freshBotTexts: [])
+    defer { fixture.tearDown() }
+    await awaitObserved { fixture.controller.showsCachedTranscript }
+    await fixture.controller.connectIfNeeded()
+
+    #expect(fixture.botTexts() == ["saved"])
+    #expect(await fixture.savedBotTexts() == ["saved"])
+  }
+
   @Test("A bot chat with no saved messages keeps loading until the server's arrive, and saves them for next time")
   func botChatLoadsUntilItsMessagesArrive() async throws {
     let fixture = try Fixture(savedBotTexts: [], freshBotTexts: ["fresh"])
@@ -136,6 +147,49 @@ struct SessionControllerTranscriptCacheTests {
 
     #expect(fixture.botTexts() == ["fetched"])
     #expect(!fixture.controller.isAwaitingInitialHistory)
+  }
+
+  @Test(
+    "Reconnecting without disk cache keeps the current conversation through failure and recovery",
+    arguments: [false, true])
+  func reconnectKeepsTheConversation(bot: Bool) async throws {
+    let fixture = try Fixture()
+    defer { fixture.tearDown() }
+    let controller = fixture.controller
+    controller.clientCache = nil
+    controller.supersedeCachedTranscriptLoad()
+    if bot { controller.presentBotConversation() }
+    if bot {
+      fixture.client.openSessionResponse?.conversation = Fixture.botPage(["hello"], sessionId: fixture.sessionId)
+    }
+    await controller.connectIfNeeded()
+    #expect(fixture.userTexts() == ["fresh"])
+    if bot { #expect(fixture.botTexts() == ["hello"]) }
+
+    let live = FakeSessionServerClient(sessionId: fixture.sessionId)
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    live.openSessionGate = gate
+    live.openSessionFailure = .invalidResponse
+    controller.adoptServerClient(live, forServer: "local")
+    let reconnect = Task { await controller.reconnect() }
+    await live.openSessionRequests.wait()
+    #expect(fixture.userTexts() == ["fresh"])
+    if bot { #expect(fixture.botTexts() == ["hello"]) }
+    #expect(!controller.isAwaitingInitialHistory)
+
+    release.finish()
+    await reconnect.value
+    #expect(fixture.userTexts() == ["fresh"])
+    if bot { #expect(fixture.botTexts() == ["hello"]) }
+
+    live.openSessionFailure = nil
+    live.openSessionResponse = fixture.client.openSessionResponse
+    if bot {
+      live.openSessionResponse?.conversation = Fixture.botPage(["hello", "again"], sessionId: fixture.sessionId)
+    }
+    await controller.connectIfNeeded()
+    #expect(!controller.showsCachedTranscript)
+    if bot { #expect(fixture.botTexts() == ["hello", "again"]) }
   }
 
   @MainActor
@@ -170,7 +224,7 @@ struct SessionControllerTranscriptCacheTests {
         cache.recordBotConversation(.newest(Self.botPage(savedBotTexts, sessionId: sessionId)), chat: chat)
       }
       client.openSessionResponse?.conversation = freshBotTexts.map { Self.botPage($0, sessionId: sessionId) }
-      controller.presentBotConversation(true)
+      controller.presentBotConversation()
     }
 
     var chat: CachedChatKey { CachedChatKey(machineId: "local", chatId: sessionId) }

@@ -116,6 +116,7 @@ struct ComposerTextView: UIViewRepresentable {
   private func configure(_ view: HeightReportingTextView, coordinator: Coordinator) {
     coordinator.isApplyingSwiftUIUpdate = true
     defer { coordinator.isApplyingSwiftUIUpdate = false }
+    coordinator.content = $content
     view.delegate = coordinator
     view.pasteDelegate = coordinator
     view.onContentHeightChange = { [binding = $contentHeight] height in
@@ -179,7 +180,7 @@ struct ComposerTextView: UIViewRepresentable {
   }
 
   final class Coordinator: NSObject, UITextViewDelegate, UITextPasteDelegate {
-    private let content: Binding<TranscriptQuotedPrompt>
+    var content: Binding<TranscriptQuotedPrompt>
     private let selection: Binding<NSRange>
     var onPasteAttachmentEvent: (ComposerPasteEvent) -> Void
     var isApplyingSwiftUIUpdate = false

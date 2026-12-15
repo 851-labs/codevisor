@@ -189,6 +189,10 @@ extension SessionController {
     relocated.serverId = remote.serverId
     relocated.projectId = remote.id
     relocated.harnessId = ""
+    if let chatDrafts, let draft = chatDrafts[previous] {
+      chatDrafts[relocated] = draft
+      chatDrafts[previous] = nil
+    }
     serverSession = relocated
     onSandboxReady?(previous, relocated, remote)
   }

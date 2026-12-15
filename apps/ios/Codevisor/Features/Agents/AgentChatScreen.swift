@@ -68,7 +68,7 @@ struct AgentChatScreen: View {
     controller.isGuestInHostWorkspace = true
     self.controller = controller
     IOSNavigationDiagnostics.record("agentChat.controller", "model=\(controller.model != nil)")
-    guard controller.model == nil, !controller.isConnecting else { return }
+    guard controller.model == nil || controller.showsCachedTranscript, !controller.isConnecting else { return }
     await controller.connectIfNeeded()
     IOSNavigationDiagnostics.record("agentChat.connected", "model=\(controller.model != nil)")
   }

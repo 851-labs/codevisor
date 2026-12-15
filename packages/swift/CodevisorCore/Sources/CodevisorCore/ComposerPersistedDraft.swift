@@ -1,6 +1,6 @@
 import Foundation
 
-struct ComposerPersistedAttachment: Codable, Sendable {
+struct ComposerPersistedAttachment: Codable, Equatable, Sendable {
   var id: UUID
   var name: String
   var mimeType: String

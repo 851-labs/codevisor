@@ -33,7 +33,7 @@ final public class SessionController {
     onDisappear: { [weak self] in self?.model?.viewDidDisappear() }
   )
 
-  public var composerPrompt = TranscriptQuotedPrompt() { didSet { draftDidChange() } }
+  public var composerPrompt = TranscriptQuotedPrompt() { didSet { composerDidChange() } }
   public internal(set) var pendingQuoteInsertions: [TranscriptQuote] = []
   public var composerAttachments: [ComposerAttachment] { attachments.items }
   @ObservationIgnored public private(set) lazy var attachments = ComposerAttachments(
@@ -44,7 +44,7 @@ final public class SessionController {
       return self.machines?.statusByMachineId[self.project.serverId]?.uploadLimitBytes
         ?? MachineStatus.legacyUploadLimitBytes
     },
-    onChange: { [weak self] in self?.draftDidChange() },
+    onChange: { [weak self] in self?.composerDidChange() },
     reportFailure: { [weak self] message in self?.status = .failed(message) },
     rememberPreview: { [weak self] preview, fileId in
       self?.sentAttachmentPreviews.remember(preview, for: fileId)
@@ -222,6 +222,7 @@ final public class SessionController {
   @ObservationIgnored var automaticSelectionNeedsResolution = false
   @ObservationIgnored public var onDraftChange: ((ComposerDraftStore.Draft) -> Void)?
   @ObservationIgnored var isRestoringDraft = false
+  @ObservationIgnored var chatDrafts: ChatComposerDrafts?
   var pendingNewChatAnalytics = false
   @ObservationIgnored let connectionAttempt = SessionConnectionAttempt()
   @ObservationIgnored var isFirstSendConnecting = false
@@ -251,12 +252,9 @@ final public class SessionController {
   var didLoadExistingRuntimeConfiguration = false
   var existingConfigurationError: String?
 
-  public var isGoalComposerArmed = false { didSet { draftDidChange() } }
-
-  public var isGoalEditing = false { didSet { draftDidChange() } }
-
-  var composerTextBeforeGoalEdit: String? { didSet { draftDidChange() } }
-
+  public var isGoalComposerArmed = false { didSet { composerDidChange() } }
+  public var isGoalEditing = false { didSet { composerDidChange() } }
+  var composerTextBeforeGoalEdit: String? { didSet { composerDidChange() } }
   var pendingGoal: String?
 
   public internal(set) var pendingPlanApproval = false

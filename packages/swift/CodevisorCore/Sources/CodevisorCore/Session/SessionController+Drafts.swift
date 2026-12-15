@@ -71,6 +71,30 @@ extension SessionController {
     attachments.prepareRestoredFiles()
   }
 
+  public func retainChatDraft(in drafts: ComposerDraftStore) {
+    guard let session = serverSession, chatDrafts !== drafts.chats else { return }
+    chatDrafts = drafts.chats
+    if hasComposerDraft {
+      composerDidChange()
+    } else if let saved = drafts.chats[session] {
+      isRestoringDraft = true
+      saved.restore(in: self)
+      isRestoringDraft = false
+    }
+  }
+
+  func composerDidChange() {
+    guard let serverSession, let chatDrafts else { return draftDidChange() }
+    guard !isRestoringDraft, !isEditingQueuedPrompt else { return }
+
+    chatDrafts[serverSession] = ChatComposerDrafts.Draft(self)
+  }
+
+  public var canEvictTranscript: Bool {
+    !hasVisibleTranscript && !hasComposerDraft && pendingQuoteInsertions.isEmpty
+      && !isEditingQueuedPrompt && composerTextBeforeGoalEdit == nil && !hasUnsentMessages
+  }
+
   func draftDidChange() {
     guard !isRestoringDraft, isDraft, let onDraftChange else { return }
     onDraftChange(draftSnapshot())

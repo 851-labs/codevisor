@@ -93,6 +93,10 @@ public final class BotListModel {
     bots.first { $0.serverId == serverId && $0.sessionId == sessionId }
   }
 
+  public func isConversation(_ session: ChatSession) -> Bool {
+    session.latestBotMessage != nil || bot(forSession: session.id, serverId: session.serverId) != nil
+  }
+
   public func bot(forWorkspace workspaceId: UUID, serverId: String) -> Bot? {
     bots.first { $0.serverId == serverId && $0.workspaceId == workspaceId }
   }
