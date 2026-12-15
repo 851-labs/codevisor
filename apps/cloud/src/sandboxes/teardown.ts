@@ -70,7 +70,7 @@ const saveFirst = async (
 ): Promise<SavedSandbox> => {
   let running = sandbox
   if (sandbox.power !== undefined) {
-    running = await startSandbox(deps, sandbox)
+    running = await startSandbox(deps, sandbox, "cleanup")
     await deps.records.put({ ...running, state: "destroying", destroyingSince })
   }
   const providerMachineId = running.providerMachineId

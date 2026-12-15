@@ -11,7 +11,7 @@ import { Hono, type Context } from "hono"
 import { bodyLimit } from "hono/body-limit"
 
 import type { CloudEnv } from "../env.js"
-import { callerOf, isPerson } from "./caller.js"
+import { callerOf, isPerson, type Caller } from "./caller.js"
 import { answerFailure, SandboxFailure } from "./errors.js"
 import { managerContext } from "./manager-context.js"
 import { sandboxServices, type SandboxServices } from "./services.js"
@@ -138,17 +138,31 @@ sandboxSettingsRoutes.get("/api/sandbox-profiles/availability", (c) =>
   settled(c, async () => c.json({ profiles: await (await opened(c)).catalog.availability() }))
 )
 
+const requestedProfile = async (c: SandboxContext, caller: Caller) => {
+  const request = await body(c, SaveSandboxProfileRequest)
+  const platform = request.values.platform
+  const mac =
+    request.provider === "instabox" && typeof platform === "string" && platform.trim() === "darwin"
+  if (mac && !isPerson(caller)) {
+    throw new SandboxFailure(
+      403,
+      "Set up InstaBox Mac profiles in the Codevisor app's sandbox settings."
+    )
+  }
+  return request
+}
+
 sandboxSettingsRoutes.post("/api/sandbox-profiles", limit, (c) =>
   settled(c, async () => {
-    const { catalog: cataloged } = await opened(c)
-    return c.json(await cataloged.createProfile(await body(c, SaveSandboxProfileRequest)), 201)
+    const { catalog: cataloged, caller } = await opened(c)
+    return c.json(await cataloged.createProfile(await requestedProfile(c, caller)), 201)
   })
 )
 
 sandboxSettingsRoutes.put("/api/sandbox-profiles/:id", limit, (c) =>
   settled(c, async () => {
-    const { catalog: cataloged } = await opened(c)
-    const request = await body(c, SaveSandboxProfileRequest)
+    const { catalog: cataloged, caller } = await opened(c)
+    const request = await requestedProfile(c, caller)
     return c.json(await cataloged.updateProfile(c.req.param("id"), request))
   })
 )

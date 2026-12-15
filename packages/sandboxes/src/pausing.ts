@@ -19,7 +19,8 @@ export interface SandboxPausing {
   readonly wake: (
     paused: PausedMachine,
     spec: CreateSpec,
-    options: SandboxFieldValues
+    options: SandboxFieldValues,
+    reason?: "user" | "cleanup"
   ) => Promise<WokenMachine>
   readonly keepAlive?: (providerMachineId: string, untilMs: number) => Promise<string | undefined>
   readonly discard?: (snapshot: string) => Promise<void>

@@ -20,21 +20,28 @@ public struct SandboxFieldDraft: Equatable, Sendable {
 
   public func values(for fields: [ServerSandboxField]) -> [String: SandboxFieldValue] {
     var values: [String: SandboxFieldValue] = [:]
-    for field in fields {
+    for field in fields where isApplicable(field) {
       values[field.key] = value(for: field)
     }
     return values
   }
 
   public func isReplaced(_ field: ServerSandboxField) -> Bool {
+    guard isApplicable(field) else { return true }
     guard let key = field.replacedBy else { return false }
     return !(text[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   public func isFilled(_ fields: [ServerSandboxField], secretsSet: Set<String> = []) -> Bool {
     fields.filter(\.required).allSatisfy { field in
-      value(for: field) != nil || secretsSet.contains(field.key)
+      guard isApplicable(field) else { return true }
+      return value(for: field) != nil || secretsSet.contains(field.key)
     }
+  }
+
+  private func isApplicable(_ field: ServerSandboxField) -> Bool {
+    guard let condition = field.visibleWhen else { return true }
+    return text[condition.key] == condition.value
   }
 
   private func value(for field: ServerSandboxField) -> SandboxFieldValue? {

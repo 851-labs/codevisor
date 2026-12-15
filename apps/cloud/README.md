@@ -120,7 +120,7 @@ an Actions secret, because CI signs with it.
 
 ## Sandboxes
 
-The cloud manages cloud-provider sandboxes (Daytona, E2B, Vercel, Modal), so
+The cloud manages cloud-provider sandboxes (Daytona, E2B, InstaBox, Vercel, Modal), so
 none of the user's devices has to be online to create, wake, pause or destroy
 one. The code is in `src/sandboxes/`; the provider interface every provider
 implements is `SandboxLifecycle` in `packages/sandboxes/src/lifecycle.ts`

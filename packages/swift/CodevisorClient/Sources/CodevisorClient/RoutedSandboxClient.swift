@@ -1,7 +1,7 @@
 import Foundation
 
 public struct RoutedSandboxClient: SandboxClienting {
-  public static let cloudHostedVendors: Set<String> = ["daytona", "e2b", "vercel", "modal"]
+  public static let cloudHostedVendors: Set<String> = ["daytona", "e2b", "instabox", "vercel", "modal"]
 
   private let cloud: (any SandboxClienting)?
   private let machine: (any SandboxClienting)?

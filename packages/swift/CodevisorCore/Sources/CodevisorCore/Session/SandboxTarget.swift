@@ -7,6 +7,7 @@ public struct SandboxTarget: Equatable, Hashable, Sendable, Identifiable {
   public let vendorId: String
   public let machineNoun: String
   public let hostMachineId: String?
+  public let requiresLease: Bool
 
   public var id: String { profileId }
   public var runsInCloud: Bool { RoutedSandboxClient.cloudHostedVendors.contains(vendorId) }
@@ -16,13 +17,15 @@ public struct SandboxTarget: Equatable, Hashable, Sendable, Identifiable {
     profileName: String,
     vendorId: String,
     machineNoun: String,
-    hostMachineId: String? = nil
+    hostMachineId: String? = nil,
+    requiresLease: Bool = false
   ) {
     self.profileId = profileId
     self.profileName = profileName
     self.vendorId = vendorId
     self.machineNoun = machineNoun
     self.hostMachineId = hostMachineId
+    self.requiresLease = requiresLease
   }
 
   public init(profile: ServerSandboxProfile, vendor: ServerSandboxVendor?, provider: ServerSandboxProvider?) {
@@ -31,7 +34,8 @@ public struct SandboxTarget: Equatable, Hashable, Sendable, Identifiable {
       profileName: profile.name,
       vendorId: profile.vendor,
       machineNoun: vendor?.sandboxNoun ?? "sandbox",
-      hostMachineId: profile.machineId(vendor: vendor, provider: provider)
+      hostMachineId: profile.machineId(vendor: vendor, provider: provider),
+      requiresLease: profile.vendor == "instabox" && profile.values["platform"] == .string("darwin")
     )
   }
 

@@ -29,7 +29,11 @@ export const stopSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<
   return paused
 }
 
-export const startSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<Sandbox> => {
+export const startSandbox = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox,
+  reason: "user" | "cleanup" = "user"
+): Promise<Sandbox> => {
   if (sandbox.power === undefined) return sandbox
   const providerMachineId = runningId(sandbox)
   const record = recordWriter(deps, sandbox)
@@ -42,7 +46,8 @@ export const startSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise
         ...(sandbox.pausedSnapshot === undefined ? {} : { snapshot: sandbox.pausedSnapshot })
       },
       { name: sandbox.name, tags: { owner: SANDBOX_OWNER_TAG, machine: sandbox.id } },
-      options
+      options,
+      reason
     )
     const started = await provider.exec(awake.providerMachineId, {
       script: startServerScript(deps.bootstrap.serverEnvironment)

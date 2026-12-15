@@ -387,6 +387,7 @@ describe("provider catalog", () => {
         defaults: { image: "vercel/sandbox/universal", vcpus: "2", pauseAfter: "30" },
         secrets: 1
       },
+      InstaBox: { defaults: { platform: "linux", vcpus: "4", pauseAfter: "30" }, secrets: 1 },
       Daytona: {
         defaults: {
           image: "debian:bookworm-slim",

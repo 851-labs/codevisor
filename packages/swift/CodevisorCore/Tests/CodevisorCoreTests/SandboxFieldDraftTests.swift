@@ -1,10 +1,30 @@
 import CodevisorClient
+import Foundation
 import Testing
 
 @testable import CodevisorCore
 
 @Suite("Sandbox fields while they are filled in")
 struct SandboxFieldDraftTests {
+  @Test("Changing operating systems omits Linux sizing and restores it when switching back")
+  func platformFields() throws {
+    let json = #"""
+      [
+        {"key":"platform","type":"choice","required":false,"label":"OS","default":"linux"},
+        {"key":"vcpus","type":"choice","required":false,"label":"Size","visibleWhen":{"key":"platform","value":"linux"}}
+      ]
+      """#
+    let fields = try JSONDecoder().decode([ServerSandboxField].self, from: Data(json.utf8))
+    var draft = SandboxFieldDraft(fields: fields, values: ["vcpus": .string("8")])
+    #expect(!draft.isReplaced(fields[1]))
+    draft.text["platform"] = "darwin"
+    #expect(draft.isFilled(fields))
+    #expect(draft.isReplaced(fields[1]))
+    #expect(draft.values(for: fields) == ["platform": .string("darwin")])
+    draft.text["platform"] = "linux"
+    #expect(draft.values(for: fields)["vcpus"] == .string("8"))
+  }
+
   @Test("An empty optional field says so, and one with a default or an example shows that instead")
   func emptyPrompts() {
     let optional = ServerSandboxField(key: "snapshot", label: "Snapshot", type: .string, placeholder: "us")

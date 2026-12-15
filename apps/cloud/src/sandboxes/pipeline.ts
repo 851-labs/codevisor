@@ -49,6 +49,7 @@ const runSteps = async (
     platform: created.platform,
     ...(created.expiresAt === undefined ? {} : { expiresAt: created.expiresAt })
   })
+  await created.waitUntilReady?.()
   await steps.end("create")
   await steps.through("boot")
 

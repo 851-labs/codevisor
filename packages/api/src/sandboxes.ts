@@ -10,7 +10,8 @@ export const SandboxProviderKind = Schema.Literals([
   "e2b",
   "modal",
   "vercel",
-  "daytona"
+  "daytona",
+  "instabox"
 ])
 export type SandboxProviderKind = typeof SandboxProviderKind.Type
 
@@ -229,6 +230,7 @@ export const SandboxField = Schema.Struct({
   fallbackMax: Schema.optional(Schema.Number),
   unit: Schema.optional(Schema.String),
   capability: Schema.optional(Schema.String),
+  visibleWhen: Schema.optional(Schema.Struct({ key: Schema.String, value: Schema.String })),
   replacedBy: Schema.optional(Schema.String)
 })
 export type SandboxField = typeof SandboxField.Type
@@ -236,6 +238,7 @@ export type SandboxField = typeof SandboxField.Type
 export const SandboxProviderInfo = Schema.Struct({
   id: SandboxProviderKind,
   displayName: Schema.String,
+  setupInstructions: Schema.optional(Schema.String),
   sandboxNoun: Schema.String,
   platform: Schema.Literals(["linux", "darwin"]),
   tested: Schema.Boolean,
@@ -310,7 +313,13 @@ export const SandboxAvailabilityResponse = Schema.Struct({
 })
 export type SandboxAvailabilityResponse = typeof SandboxAvailabilityResponse.Type
 
-export const CLOUD_HOSTED_SANDBOX_PROVIDERS = ["daytona", "e2b", "vercel", "modal"] as const
+export const CLOUD_HOSTED_SANDBOX_PROVIDERS = [
+  "daytona",
+  "e2b",
+  "instabox",
+  "vercel",
+  "modal"
+] as const
 
 export const isCloudHostedSandboxProvider = (provider: string): boolean =>
   (CLOUD_HOSTED_SANDBOX_PROVIDERS as ReadonlyArray<string>).includes(provider)
