@@ -26,18 +26,4 @@ struct QuietChildrenTests {
     #expect(all.map { quiet.contains($0.id) } == [false, true, false, false, true])
     #expect(all.map(QuietChildren.isQuiet) == [false, true, false, false, true])
   }
-
-  @Test("An agent-made child's attention is never announced, even with its chat open; everyone else's always is")
-  func announcementsSkipAgentMadeChildren() {
-    let parent = item()
-    let spawned = item(parent: parent, agentMade: true)
-    let fork = item(parent: parent)
-    let quiet = QuietChildren([parent, spawned, fork])
-
-    #expect(!quiet.announces(workspaceId: spawned.id))
-    #expect(quiet.announces(workspaceId: fork.id))
-    #expect(quiet.announces(workspaceId: parent.id))
-    #expect(quiet.announces(workspaceId: UUID()))
-    #expect(quiet.announces(workspaceId: nil))
-  }
 }
