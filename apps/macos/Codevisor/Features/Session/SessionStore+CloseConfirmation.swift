@@ -7,7 +7,7 @@ extension SessionStore {
     serverId: String,
     then close: @escaping @MainActor () -> Void
   ) {
-    let working = workingChats(in: panes, serverId: serverId)
+    let working = chatsToStopOnClose(in: panes, serverId: serverId)
     guard !working.isEmpty else {
       close()
       return
@@ -37,10 +37,11 @@ extension SessionStore {
     }
   }
 
-  private func workingChats(in panes: [PaneDescriptorState], serverId: String) -> [ChatSession] {
+  private func chatsToStopOnClose(in panes: [PaneDescriptorState], serverId: String) -> [ChatSession] {
     panes.compactMap { pane in
       guard pane.kind == .chat, let chatId = pane.chatSessionId,
         let chat = environment.projectList.session(chatId, serverId: serverId),
+        chat.ownerAgent == nil,
         isInProgress(chat)
       else { return nil }
       return chat
