@@ -112,7 +112,6 @@ struct WorkspaceInspectorPresentation: ViewModifier {
 
   @ToolbarContentBuilder
   private func inspectorToolbar(isVisible: Bool) -> some ToolbarContent {
-    ToolbarSpacer(.flexible)
     ToolbarItem {
       Button(action: toggleInspector) {
         Label(PanelToggleShortcut.inspector.title(isVisible: isVisible), systemImage: "sidebar.trailing")
