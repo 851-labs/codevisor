@@ -96,7 +96,8 @@ test("Swift changes run the Swift style checks and tests, and never build iOS", 
     "apps/macos/Transcript/Row.swift": swiftChecks,
     "apps/macos/Settings/Pane.swift": ["swift:format:check", "swift:lint"],
     "packages/devtools/src/swift-artifacts.ts": ["swift:test"],
-    "packages/net/src/lib.rs": ["swift:test"]
+    "packages/net/src/lib.rs": ["swift:test"],
+    ".xcode-version": swiftChecks
   }
   for (const [file, checks] of Object.entries(changes)) {
     assert.deepEqual(Object.keys(planned([file])), checks, file)
@@ -125,7 +126,8 @@ test("Swift tests skip the hardware codec suites unless screen sharing or what i
     "packages/swift/TestSupport/HardwareCodecLock.swift",
     "packages/swift/Package.swift",
     "packages/swift/Package.resolved",
-    "packages/net/src/lib.rs"
+    "packages/net/src/lib.rs",
+    ".xcode-version"
   ]) {
     assert.deepEqual(swiftTestArgs([file]), [], file)
   }
