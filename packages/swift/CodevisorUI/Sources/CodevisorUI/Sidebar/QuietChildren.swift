@@ -15,9 +15,4 @@ public struct QuietChildren {
   public func contains(_ workspaceId: UUID) -> Bool {
     quietIDs.contains(workspaceId)
   }
-
-  public func announces(workspaceId: UUID?) -> Bool {
-    guard let workspaceId else { return true }
-    return !contains(workspaceId)
-  }
 }

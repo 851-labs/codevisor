@@ -2,6 +2,8 @@ import CodevisorProtocol
 import Foundation
 
 public struct SessionAttentionSummary: Equatable, Sendable {
+  let isOwned: Bool
+  let isArchived: Bool
   public let sidebarState: SessionSidebarState
   public let latestAttentionSequence: Int
   public let lastSeenAttentionSequence: Int
@@ -13,6 +15,8 @@ public struct SessionAttentionSummary: Equatable, Sendable {
   public let latestBotMessage: BotMessagePreview?
 
   public init(_ session: ChatSession) {
+    isOwned = session.ownerAgent != nil
+    isArchived = session.isArchived
     sidebarState = session.sidebarState
     latestAttentionSequence = session.latestAttentionSequence
     lastSeenAttentionSequence = session.lastSeenAttentionSequence

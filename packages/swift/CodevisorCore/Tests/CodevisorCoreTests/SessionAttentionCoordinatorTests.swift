@@ -128,35 +128,88 @@ struct SessionAttentionCoordinatorTests {
     #expect(delivery.delivered.map(\.kind) == [.actionRequired, .actionRequired])
   }
 
-  @Test("The announcement filter sees every window's open chat and can mute an edge")
-  func announcementFilterGatesDelivery() async throws {
-    let (model, _, _) = try await makeModel()
+  @Test("Only a background window showing the owned chat enables its notifications")
+  func ownedChatInBackgroundWindow() {
+    let fixture = NavigationFixture()
+    let model = fixture.projectList
     let coordinator = SessionAttentionCoordinator(projectList: model)
     let delivery = FakeNotificationDelivery()
     coordinator.notificationDelivery = delivery
-    let muted = SessionAttentionFocus(serverId: "local", sessionId: UUID())
-    let focusedWindow = FakeNotificationDelivery()
-    let backgroundWindow = FakeNotificationDelivery()
-    coordinator.announcementFilter = { session, openSessions in session != muted || openSessions.contains(session) }
-    coordinator.updateFocus(
-      owner: ObjectIdentifier(focusedWindow), session: SessionAttentionFocus(serverId: "local", sessionId: UUID()))
+    let parent = ChatSession(projectId: UUID())
+    let child = ChatSession(
+      projectId: parent.projectId, createdByAgent: AgentReference(agentId: parent.id, machineId: "local"))
+    let focus = SessionAttentionFocus(serverId: child.serverId, sessionId: child.id)
+    let window = ObjectIdentifier(delivery)
+    let otherWindow = ObjectIdentifier(model)
+    let otherChat = SessionAttentionFocus(serverId: parent.serverId, sessionId: parent.id)
+    coordinator.updateOpenSession(owner: otherWindow, session: otherChat)
+    coordinator.updateFocus(owner: otherWindow, session: otherChat)
 
-    func finish() {
-      model.onAttentionTransition?(
-        SessionAttentionTransition(
-          sessionId: muted.sessionId, serverId: muted.serverId,
-          old: summary(), new: summary(latest: 1, unread: 1), origin: .liveEvent))
-    }
-    finish()
+    var finished = child
+    finished.latestAttentionSequence = 1
+    finished.unreadCount = 1
+    var waiting = child
+    waiting.actionRequired = true
+    model.emitAttentionTransition(old: child, new: finished, origin: .liveEvent)
+    model.emitAttentionTransition(old: child, new: waiting, origin: .liveEvent)
     #expect(delivery.delivered.isEmpty)
 
-    coordinator.updateOpenSession(owner: ObjectIdentifier(backgroundWindow), session: muted)
-    finish()
-    #expect(delivery.delivered.map(\.sessionId) == [muted.sessionId])
+    coordinator.updateOpenSession(owner: window, session: focus)
+    model.emitAttentionTransition(old: child, new: finished, origin: .liveEvent)
+    #expect(delivery.delivered.map(\.sessionId) == [child.id])
 
-    coordinator.updateOpenSession(owner: ObjectIdentifier(backgroundWindow), session: nil)
-    finish()
+    coordinator.updateFocus(owner: window, session: focus)
+    model.emitAttentionTransition(old: child, new: waiting, origin: .liveEvent)
     #expect(delivery.delivered.count == 1)
+
+    coordinator.setApplicationActive(false)
+    model.emitAttentionTransition(old: child, new: waiting, origin: .liveEvent)
+    #expect(delivery.delivered.map(\.kind) == [.finished, .actionRequired])
+
+    coordinator.updateOpenSession(owner: window, session: nil)
+    model.emitAttentionTransition(old: child, new: finished, origin: .liveEvent)
+    #expect(delivery.delivered.count == 2)
+  }
+
+  @Test("Detached agents and forks notify independently, archived chats stay silent even when open")
+  func independentAndArchivedChats() {
+    let fixture = NavigationFixture()
+    let model = fixture.projectList
+    let coordinator = SessionAttentionCoordinator(projectList: model)
+    let delivery = FakeNotificationDelivery()
+    coordinator.notificationDelivery = delivery
+    let creator = AgentReference(agentId: UUID(), machineId: "remote")
+    let detached = ChatSession(projectId: UUID(), createdByAgent: creator, isDetached: true)
+    let fork = ChatSession(projectId: UUID(), forkedFromAgent: creator)
+    let archived = ChatSession(projectId: UUID(), isArchived: true)
+    coordinator.updateOpenSession(
+      owner: ObjectIdentifier(delivery),
+      session: SessionAttentionFocus(serverId: archived.serverId, sessionId: archived.id))
+    for chat in [detached, fork, archived] {
+      var failed = chat
+      failed.hasUnreadError = true
+      model.emitAttentionTransition(old: chat, new: failed, origin: .liveEvent)
+    }
+    #expect(delivery.delivered.map(\.sessionId) == [detached.id, fork.id])
+  }
+
+  @Test("Archiving a workspace silences its chats")
+  func archivedWorkspace() async {
+    let project = Project.fromFolder(URL(fileURLWithPath: "/tmp/archived"))
+    let chat = ChatSession(projectId: project.id)
+    let workspace = Workspace(
+      name: "Archived", rootDirectory: "/tmp/archived", serverId: chat.serverId, projectId: project.id,
+      centerTabs: [WorkspaceTab(root: .leaf(.centerInitial(sessionId: chat.id)))],
+      createdAt: .distantPast, isArchived: true, isServerSynced: true)
+    let fixture = NavigationFixture()
+    await fixture.install(projects: [project], sessions: [chat], workspaces: [workspace])
+    let coordinator = SessionAttentionCoordinator(projectList: fixture.projectList)
+    let delivery = FakeNotificationDelivery()
+    coordinator.notificationDelivery = delivery
+    var waiting = chat
+    waiting.actionRequired = true
+    fixture.projectList.emitAttentionTransition(old: chat, new: waiting, origin: .liveEvent)
+    #expect(delivery.delivered.isEmpty)
   }
 
   @Test("Snapshot catch-ups and manual unread never ping")

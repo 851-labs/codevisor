@@ -20,7 +20,6 @@ public final class SessionAttentionCoordinator {
   }
 
   @ObservationIgnored public var notificationDelivery: (any ChatNotificationDelivering)?
-  @ObservationIgnored public var announcementFilter: ((SessionAttentionFocus, Set<SessionAttentionFocus>) -> Bool)?
 
   private let projectList: ProjectListModel
   private var focus: OwnedFocus?
@@ -49,10 +48,6 @@ public final class SessionAttentionCoordinator {
       manualUnreadHold = nil
     }
     readFocusedSessionIfNeeded()
-  }
-
-  public var openSessions: Set<SessionAttentionFocus> {
-    Set(openByOwner.values)
   }
 
   public func updateOpenSession(owner: ObjectIdentifier, session: SessionAttentionFocus?) {
@@ -125,11 +120,18 @@ public final class SessionAttentionCoordinator {
 
   private func announces(_ transition: SessionAttentionTransition, kind: ChatAttentionKind) -> Bool {
     let session = SessionAttentionFocus(serverId: transition.serverId, sessionId: transition.sessionId)
-    let announces = announcementFilter?(session, openSessions) ?? true
+    let isFollowed = !transition.new.isOwned || openByOwner.values.contains(session)
+    let archived = transition.new.isArchived || isWorkspaceArchived(for: session.sessionId)
+    let announces = !archived && isFollowed
     let decision = announces ? "announce" : "mute"
     Log.notifications.info(
       "\(decision, privacy: .public) \(kind.rawValue, privacy: .public) for session \(session.sessionId.uuidString, privacy: .public)"
     )
     return announces
+  }
+
+  private func isWorkspaceArchived(for sessionId: UUID) -> Bool {
+    guard let id = projectList.workspaceId(forSession: sessionId) else { return false }
+    return projectList.navigationStore?.projection.workspacesById[id]?.isArchived == true
   }
 }

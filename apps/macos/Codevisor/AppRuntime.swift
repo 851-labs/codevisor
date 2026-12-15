@@ -71,7 +71,6 @@ final class AppRuntime {
     }
     ChatNotificationManager.shared.attach(to: environment)
     VoiceCallPillPanel.shared.attach(to: environment)
-    SidebarQuietChildren.muteAnnouncements(on: environment)
     RetiredChildDisclosure.clear()
     return (environment, sparkleUpdater, isFirstLaunch)
   }
