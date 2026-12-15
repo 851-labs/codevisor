@@ -4,6 +4,7 @@ import UIKit
 
 @MainActor
 final class ChatKeyboardInset {
+  static let measurementTolerance: CGFloat = 0.5
   static let animation = Animation.interpolatingSpring(mass: 1, stiffness: 400, damping: 40)
   static let trackingStepLimit: CGFloat = 40
   static let trackingFrameGap: CFTimeInterval = 0.05
@@ -29,7 +30,7 @@ final class ChatKeyboardInset {
     let now = CACurrentMediaTime()
     defer { lastMeasurementTime = now }
     if let heldOverlap {
-      guard awaitsKeyboardReturn, abs(measured - heldOverlap) < 0.5 else { return .hold }
+      guard awaitsKeyboardReturn, abs(measured - heldOverlap) < Self.measurementTolerance else { return .hold }
       endHold()
     } else if let coordinator = leavingTransitionCoordinator() {
       beginHold(at: current, coordinator: coordinator, release: release)

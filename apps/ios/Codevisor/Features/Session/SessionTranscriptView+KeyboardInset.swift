@@ -43,7 +43,8 @@ extension SessionTranscriptView {
   }
 
   var measuredKeyboardOverlap: CGFloat {
-    max(0, keyboardFreeChatHeight - keyboardAvoidingChatHeight)
+    let overlap = keyboardFreeChatHeight - keyboardAvoidingChatHeight
+    return overlap > ChatKeyboardInset.measurementTolerance ? overlap : 0
   }
 
   func adoptKeyboardOverlap(_ overlap: CGFloat, animated: Bool = true) {
@@ -53,7 +54,9 @@ extension SessionTranscriptView {
         adoptKeyboardOverlap(measuredKeyboardOverlap)
       }
     }
-    guard case let .apply(adoptionAnimates) = adoption, abs(overlap - keyboardOverlap) > 0.5 else { return }
+    guard case let .apply(adoptionAnimates) = adoption,
+      abs(overlap - keyboardOverlap) > ChatKeyboardInset.measurementTolerance
+    else { return }
     if !animated || !adoptionAnimates {
       withAnimation(nil) { keyboardOverlap = overlap }
       holdsQueueEntrance = false
