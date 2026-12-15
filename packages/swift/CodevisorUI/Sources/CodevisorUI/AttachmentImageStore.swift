@@ -255,14 +255,16 @@ public nonisolated func attachmentPreviewImage(
     guard let frame else { return nil }
     return AttachmentPreviewCodec.osImage(frame.image)
   }
-  if isPDF {
-    #if canImport(AppKit)
+  #if canImport(AppKit)
+    if isPDF || UTType(filenameExtension: fileURL.pathExtension) == .svg {
       return NSImage(contentsOf: fileURL)
-    #else
+    }
+  #else
+    if isPDF {
       guard let page = PDFDocument(url: fileURL)?.page(at: 0) else { return nil }
       return page.thumbnail(of: CGSize(width: maxPixelSize, height: maxPixelSize), for: .cropBox)
-    #endif
-  }
+    }
+  #endif
   guard
     let source = CGImageSourceCreateWithURL(
       fileURL as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),

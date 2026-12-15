@@ -61,9 +61,12 @@ import SwiftUI
       guard fitsBounds, fittedSize != bounds.size, bounds.width > 0, bounds.height > 0 else { return }
 
       fittedSize = bounds.size
-      minMagnification = fitScale
-      maxMagnification = max(Self.maximumZoom, fitScale)
-      magnification = fitScale
+      let scale = fitScale
+      let maximum = max(Self.maximumZoom, scale)
+      if maximum > maxMagnification { maxMagnification = maximum }
+      minMagnification = scale
+      if maximum < maxMagnification { maxMagnification = maximum }
+      magnification = scale
     }
 
     override func mouseDown(with event: NSEvent) {
