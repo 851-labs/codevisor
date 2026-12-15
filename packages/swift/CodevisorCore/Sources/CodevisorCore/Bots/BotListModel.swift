@@ -75,7 +75,7 @@ public final class BotListModel {
 
   public var botMachines: [CodevisorMachine] {
     let ids = Set(machineIdsByServer)
-    return machines.allMachines.filter { ids.contains($0.id) }
+    return machines.chatMachines.filter { ids.contains($0.id) }
   }
 
   private var machineIdsByServer: [String] {
@@ -126,7 +126,13 @@ public final class BotListModel {
   @discardableResult
   public func fork(_ bot: Bot, _ request: ServerForkBotRequest, to serverId: String) async throws -> Bot {
     var request = request
-    request.toMachine = serverId == bot.serverId ? nil : machines.statusByMachineId[serverId]?.serverId
+    request.toMachine = nil
+    if serverId != bot.serverId {
+      guard let destination = machines.syncKey(forMachineId: serverId) else {
+        throw URLError(.cannotConnectToHost)
+      }
+      request.toMachine = destination
+    }
     let record = try await machines.client(for: bot.serverId).forkBot(id: bot.record.id, request)
     await machines.refreshNavigationState(for: serverId)
     if serverId != bot.serverId { await machines.refreshNavigationState(for: bot.serverId) }
@@ -167,6 +173,7 @@ public final class BotListModel {
     refreshGenerations[bot.serverId, default: 0] += 1
     recordsByServer[bot.serverId]?.removeAll { $0.id == bot.record.id }
     await machines.refreshNavigationState(for: bot.serverId)
+    try await machines.retireSandbox(forDeletedWorkspace: bot.workspaceId, on: bot.serverId)
   }
 
   private func store(_ record: ServerBot, on serverId: String) {

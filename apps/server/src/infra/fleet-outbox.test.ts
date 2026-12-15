@@ -98,6 +98,28 @@ const outboxFor = async (
 }
 
 describe("fleet outbox", () => {
+  it("wakes a sleeping destination and retains the event until it can be delivered", async () => {
+    const wakes: string[] = []
+    const { outbox, enqueue, queued } = await outboxFor(
+      async ({ machine }) => {
+        if (machine === "archived") throw new PeerAnswerError("archived", {}, 409)
+        if (wakes.length === 0) throw new Error("offline")
+      },
+      {
+        wakeMachine: async (id) => {
+          wakes.push(id)
+        }
+      }
+    )
+    await enqueue("sleeping", { n: 1 })
+    await enqueue("archived", { n: 2 })
+    await outbox.flush()
+    expect(wakes).toEqual(["sleeping"])
+    expect(await queued()).toEqual([1])
+    await outbox.flush()
+    expect(await queued()).toEqual([])
+  })
+
   it("drops only definitive refusals and retries everything else", async () => {
     const failures: Record<string, unknown> = {
       forbidden: new PeerAnswerError("not that bot", {}, 403),

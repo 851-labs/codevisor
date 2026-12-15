@@ -17,9 +17,11 @@ import {
 } from "@codevisor/api"
 import type { GatewayOrigin } from "@codevisor/mcp"
 
+import { FLEET_SANDBOX_AGENT } from "../infra/sandbox-agent-start.js"
 import { failureMessage, HttpFailure, readJson, writeJson } from "../server-context.js"
 import { receiveBotImport } from "./bot-import.js"
 import { receiveBotRoster } from "./bot-roster.js"
+import { receiveSandboxAgent } from "./bot-sandbox-agents.js"
 import { receiveAgentsArchived } from "./fleet-agents-archived.js"
 import { receiveAgentsMoved } from "./fleet-agents-moved.js"
 import { fleetCall, invokeForFleet } from "./fleet-calls.js"
@@ -149,6 +151,10 @@ export const routeGatewayInvoke = async (route: RouteContext): Promise<boolean> 
   }
   if (path === FLEET_AGENTS_MOVED_PATH) {
     await answerSandboxAction(response, () => receiveAgentsMoved(route, call, body.args))
+    return true
+  }
+  if (path === FLEET_SANDBOX_AGENT) {
+    await answerSandboxAction(response, () => receiveSandboxAgent(route, call, body.args))
     return true
   }
   if (path === FLEET_SANDBOX_ACTION_PATH) {

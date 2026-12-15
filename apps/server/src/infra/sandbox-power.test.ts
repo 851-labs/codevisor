@@ -129,6 +129,31 @@ const isSignInPush = (curl: ExecRequest): boolean =>
   curl.script.includes("/v1/sync/") || curl.script.includes("/v1/git/auth/sign-ins")
 
 describe("waking a sandbox", () => {
+  it("retries a failed server start on the running container after resume", async () => {
+    let starts = 0
+    const harness = await sandboxHarness({
+      resumable: true,
+      onCurl: (cmd) => {
+        if (cmd.script.includes('codevisor" start') && ++starts === 1)
+          return { exitCode: 1, stdout: "", stderr: "still booting" }
+        return ok()
+      }
+    })
+    await harness.machines.create(request)
+    await harness.machines.settled()
+    const machine = harness.provider.machines.get("fake-1")
+    if (machine !== undefined) machine.state = "stopped"
+
+    await harness.machines.watch()
+    expect(harness.logs).toContain(
+      "Starting Codevisor on Idle box failed: Codevisor didn't start: still booting"
+    )
+    await harness.machines.watch()
+    await harness.machines.watch()
+    expect(starts).toBe(2)
+    expect((await harness.machines.get("id-1")).state).toBe("ready")
+  })
+
   it("answers waking at once, then restarts its Codevisor and gives it a fresh idle window", async () => {
     const harness = await readySandbox("in-place")
     await harness.tick(30)

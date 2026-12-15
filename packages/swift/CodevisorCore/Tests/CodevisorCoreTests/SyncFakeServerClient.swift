@@ -22,6 +22,32 @@ final class SyncFakeServerClient: CodevisorServerClienting, @unchecked Sendable 
   var _bots: [ServerBot] = []
   var _threads: [String: [ServerThread]] = [:]
   var _threadMessages: [String: [ServerThreadMessage]] = [:]
+  var sandboxProfilesList: [ServerSandboxProfile] = []
+  var sandboxAvailabilityList: [ServerSandboxAvailability] = []
+  var sandboxCreateHandler: (@Sendable (ServerSandboxRequest) async throws -> ServerSandbox)?
+  var sandboxClaimHandler: (@Sendable (String, UUID) async throws -> ServerSandbox)?
+  private var sandboxRecords: [ServerSandbox] = []
+
+  func sandboxProfiles() async throws -> [ServerSandboxProfile] { sandboxProfilesList }
+  func sandboxAvailability() async throws -> [ServerSandboxAvailability] { sandboxAvailabilityList }
+  func sandboxes() async throws -> [ServerSandbox] { lock.withLock { sandboxRecords } }
+
+  func createSandbox(_ request: ServerSandboxRequest) async throws -> ServerSandbox {
+    guard let sandboxCreateHandler else { throw CodevisorServerClientError.invalidResponse }
+    let sandbox = try await sandboxCreateHandler(request)
+    lock.withLock { sandboxRecords.append(sandbox) }
+    return sandbox
+  }
+
+  func claimSandboxWorkspace(id: String, workspaceId: UUID) async throws -> ServerSandbox {
+    guard let sandboxClaimHandler else { throw CodevisorServerClientError.invalidResponse }
+    return try await sandboxClaimHandler(id, workspaceId)
+  }
+
+  func destroySandbox(id: String) async throws {
+    lock.withLock { sandboxRecords.removeAll { $0.id == id } }
+  }
+
   var botCreateHandler: (@Sendable (ServerCreateBotRequest) async throws -> ServerBot)?
   var botForkHandler: (@Sendable (String, ServerForkBotRequest) async throws -> ServerBot)?
   var cloneAccessHandler: (@Sendable (String) -> ServerProjectCloneAccess)?

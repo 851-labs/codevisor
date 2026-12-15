@@ -8,7 +8,9 @@ public final class BotEditorModel {
   public var name: String
   public var mascot: ServerBotMascot
   public var movesAgents = true
-  public var serverId: String
+  public internal(set) var serverId: String
+  public private(set) var sandboxTarget: SandboxTarget?
+  private var launch: BotSandboxLaunch?
   public private(set) var models: BotModelSelection?
   public let mascotOptions = BotMascotOptions.bundled
   public private(set) var isSaving = false
@@ -36,7 +38,7 @@ public final class BotEditorModel {
       mascot = Self.startingMascot(of: bot, environment: environment)
     case let .fork(bot):
       name = "\(bot.name)\(Self.forkSuffix)"
-      serverId = bot.serverId
+      serverId = environment.bots.botMachines.first { $0.id == bot.serverId }?.id ?? environment.defaultComposerServerId
       mascot = Self.startingMascot(of: bot, environment: environment)
     }
   }
@@ -93,7 +95,49 @@ public final class BotEditorModel {
   }
 
   public var machineName: String {
-    environment.machines.fleetMachineName(for: serverId) ?? "No machine"
+    sandboxTarget?.profileName ?? environment.machines.sandboxProfile(forMachineId: serverId)?.name
+      ?? environment.machines.fleetMachineName(for: serverId) ?? "No machine"
+  }
+
+  public var sandboxChoices: [SandboxProfileChoice] {
+    environment.machines.sandboxProfiles.choices(for: serverId)
+  }
+
+  public var sandboxAvailability: SandboxProfileAvailability? {
+    guard let sandboxTarget else { return nil }
+    return sandboxChoices.first { $0.target == sandboxTarget }?.availability
+      ?? .unavailable("Select another profile")
+  }
+
+  public var sandboxNotice: String? {
+    guard let sandboxTarget else { return nil }
+    if let launch { return launch.status }
+    if let reason = sandboxTarget.unavailableMessage(sandboxAvailability) { return reason }
+    switch sandboxAvailability {
+    case .checking: return "Checking availability…"
+    default: return "This bot will run in a new \(sandboxTarget.machineNoun)."
+    }
+  }
+
+  public var canCancel: Bool { !isSaving || launch?.canCancel == true }
+  public var needsWorkspaceLink: Bool { launch?.pendingBot != nil }
+
+  public func cancelStartup() {
+    launch?.cancel()
+  }
+
+  public func selectMachine(_ id: String) {
+    guard canChangeMachine, !isSaving, !needsWorkspaceLink, machines.contains(where: { $0.id == id }) else { return }
+    sandboxTarget = nil
+    serverId = id
+    errorMessage = nil
+  }
+
+  public func selectSandbox(_ id: String) {
+    guard canChangeMachine, !isSaving, !needsWorkspaceLink, let choice = sandboxChoices.first(where: { $0.id == id })
+    else { return }
+    sandboxTarget = choice.target
+    errorMessage = nil
   }
 
   public var eligibleProjects: [Project] {
@@ -140,8 +184,11 @@ public final class BotEditorModel {
 
   public var canSave: Bool {
     guard !trimmedName.isEmpty, !isSaving, !didSave else { return false }
-    if editedBot != nil { return true }
-    return models?.harnessId != nil && models?.isResolving == false
+    if editedBot != nil || needsWorkspaceLink { return true }
+    guard models?.serverId == serverId, models?.harnessId != nil, models?.isResolving == false else { return false }
+    if sandboxTarget != nil { return sandboxAvailability == .available }
+    guard machines.contains(where: { $0.id == serverId }) else { return false }
+    return environment.machines.availability(for: serverId) == .ready
   }
 
   public func addProject(_ id: UUID) async {
@@ -229,7 +276,10 @@ public final class BotEditorModel {
     guard canSave else { return false }
     isSaving = true
     errorMessage = nil
-    defer { isSaving = false }
+    defer {
+      isSaving = false
+      if didSave || !needsWorkspaceLink { launch = nil }
+    }
     do {
       guard try await saveTarget() else { return false }
       didSave = true
@@ -241,49 +291,60 @@ public final class BotEditorModel {
   }
 
   private func saveTarget() async throws -> Bool {
-    switch target {
-    case let .edit(bot):
+    if let bot = editedBot {
       try await environment.bots.update(bot, ServerUpdateBotRequest(name: trimmedName, mascot: mascot))
       return true
-    case .create:
-      createdBot = try await create()
-    case let .fork(bot):
-      createdBot = try await fork(bot)
     }
-    return createdBot != nil
+    if let launch, needsWorkspaceLink {
+      createdBot = try await launch.claim()
+      return true
+    }
+    guard let models, let harnessId = models.harnessId else { return false }
+    let agent = ComposerSelectionIntent(
+      harnessId: harnessId, configValues: models.configSelections, modelValue: models.modelOption?.currentValue)
+    if let forkedBot, sandboxTarget == nil, !(await canCloneProjects(of: forkedBot)) { return false }
+    if let sandboxTarget {
+      let launch = try BotSandboxLaunch(machines: environment.machines, composerId: serverId, target: sandboxTarget)
+      self.launch = launch
+      createdBot = try await launch.run(name: trimmedName, botId: botId, agent: agent) { destination in
+        try await create(on: destination, agent: agent)
+      }
+    } else {
+      createdBot = try await create(on: serverId, agent: agent)
+    }
+    return true
   }
 
-  private func create() async throws -> Bot? {
-    guard let models, let harnessId = models.harnessId else { return nil }
+  private func create(on destination: String, agent: ComposerSelectionIntent) async throws -> Bot {
+    if let bot = forkedBot {
+      return try await fork(bot, to: destination, agent: agent)
+    }
     return try await environment.bots.create(
       ServerCreateBotRequest(
         id: botId.uuidString.lowercased(),
         name: trimmedName,
         symbolName: symbolName,
         mascot: mascot,
-        harnessId: harnessId,
-        configSelections: models.configSelections,
+        harnessId: agent.harnessId,
+        configSelections: agent.configValues,
         projectIds: []
       ),
-      on: serverId
+      on: destination
     )
   }
 
-  private func fork(_ bot: Bot) async throws -> Bot? {
-    guard let models, let harnessId = models.harnessId else { return nil }
-    guard await canCloneProjects(of: bot) else { return nil }
-
+  private func fork(_ bot: Bot, to destination: String, agent: ComposerSelectionIntent) async throws -> Bot {
     return try await environment.bots.fork(
       bot,
       ServerForkBotRequest(
         id: botId.uuidString.lowercased(),
         name: trimmedName,
         mascot: mascot,
-        harnessId: harnessId,
-        configSelections: models.configSelections,
+        harnessId: agent.harnessId,
+        configSelections: agent.configValues,
         moveAgents: movesAgents
       ),
-      to: serverId
+      to: destination
     )
   }
 

@@ -13,6 +13,7 @@ struct BotEditorView: View {
   @Environment(AppEnvironment.self) private var environment
   @State private var editor: BotEditorModel
   @State private var showingNewProject = false
+  @State private var settingsDestination: SettingsDestination?
   @State private var editsMascot = false
   @FocusState private var isNameFocused: Bool
   @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 88
@@ -59,12 +60,16 @@ struct BotEditorView: View {
           }
         }
       }
+      .disabled(editor.isSaving || editor.needsWorkspaceLink)
       .navigationTitle(navigationTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", role: .cancel) { dismiss() }
-            .disabled(editor.isSaving)
+          Button("Cancel", role: .cancel) {
+            editor.cancelStartup()
+            dismiss()
+          }
+          .disabled(!editor.canCancel)
         }
         ToolbarItem(placement: .confirmationAction) {
           if editor.isSaving {
@@ -76,7 +81,6 @@ struct BotEditorView: View {
           }
         }
       }
-      .disabled(editor.isSaving)
       .interactiveDismissDisabled(editor.isSaving)
       .task(id: editor.modelCatalogKey) { await editor.loadModels() }
       .sheet(isPresented: isShowingProjectSetup) {
@@ -89,6 +93,7 @@ struct BotEditorView: View {
           Task { await editor.addNewProject(project) }
         }
       }
+      .sheet(item: $settingsDestination) { SettingsSheet(initialDestination: $0) }
       .fullScreenCover(isPresented: $editsMascot) { mascotEditor }
       .onAppear { if isCreating { isNameFocused = true } }
     }
@@ -134,6 +139,7 @@ struct BotEditorView: View {
   }
 
   private var confirmTitle: String {
+    if editor.needsWorkspaceLink { return "Retry" }
     if editor.forkedBot != nil { return "Fork" }
     return isCreating ? "Create" : "Done"
   }
@@ -150,11 +156,37 @@ struct BotEditorView: View {
 
   private var machineSection: some View {
     Section {
-      Picker("Machine", selection: $editor.serverId) {
-        ForEach(editor.machines) { machine in
-          Label(machine.name, systemImage: machine.icon.systemImage).tag(machine.id)
+      LabeledContent("Machine") {
+        HStack {
+          Text(editor.machineName)
+          if editor.sandboxAvailability == .checking {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(systemName: "chevron.up.chevron.down").font(.caption)
+          }
         }
+        .accessibilityHidden(true)
       }
+      .overlay {
+        ComposerMachineMenu(
+          identifier: "botEditor.machinePicker",
+          machineName: editor.machineName,
+          machines: editor.machines,
+          selectedServerId: editor.serverId,
+          readyMachineIds: environment.machines.readyMachineIds,
+          sandboxChoices: editor.sandboxChoices,
+          selectedProfileId: editor.sandboxTarget?.id,
+          onMachine: { editor.selectMachine($0.id) },
+          onSandbox: { editor.selectSandbox($0.id) },
+          onManageMachines: { settingsDestination = .machines(focusedMachineID: nil) },
+          onManageSandboxes: { settingsDestination = .section("sandboxes") }
+        )
+      }
+    } footer: {
+      if let message = editor.sandboxNotice, !editor.needsWorkspaceLink { Text(message) }
+    }
+    .task(id: environment.machines.sandboxProfilesLoadKey(composerId: editor.serverId)) {
+      await environment.loadSandboxProfiles(onMachine: editor.serverId)
     }
   }
 

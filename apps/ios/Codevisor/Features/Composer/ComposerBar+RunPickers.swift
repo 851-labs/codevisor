@@ -65,11 +65,7 @@ extension ComposerBar {
       selectedProfileId: controller.sandboxTarget?.profileId,
       isCheckingSelection: controller.sandboxTargetAvailability == .checking,
       loadKey: machines.sandboxProfilesLoadKey(composerId: serverId),
-      load: {
-        await catalog.load(composerId: serverId, from: environment.sandboxClient(onMachine: serverId)) {
-          machines.sandboxHostConnection(forServerId: $0)
-        }
-      },
+      load: { await environment.loadSandboxProfiles(onMachine: serverId) },
       onPick: selectSandbox,
       onManage: { settingsDestination = .section("sandboxes") }
     )

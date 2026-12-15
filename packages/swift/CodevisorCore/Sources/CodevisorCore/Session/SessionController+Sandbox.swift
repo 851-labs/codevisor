@@ -1,11 +1,6 @@
 import ACPKit
 import Foundation
 
-struct SandboxSetupError: LocalizedError {
-  let message: String
-  var errorDescription: String? { message }
-}
-
 private struct SandboxOrigin {
   let project: Project
   let client: (any CodevisorServerClienting)?
@@ -13,8 +8,6 @@ private struct SandboxOrigin {
 }
 
 extension SessionController {
-  private static let agentStallLimit = Duration.seconds(180)
-  private static let agentWaitLimit = Duration.seconds(30 * 60)
   private static let signInSettleLimit = Duration.seconds(30)
 
   func createRequestedSandbox(showsSetupPhases: Bool) async -> String? {
@@ -24,7 +17,7 @@ extension SessionController {
 
   private func startSandbox(_ target: SandboxTarget, showsSetupPhases: Bool) async -> String? {
     guard let creator = sandboxClient(for: target) else {
-      return unreachableHostMessage(for: target)
+      return target.unreachableHostMessage
     }
     guard let prewarm = takeSandboxPrewarm(for: target, client: creator) else {
       return "Choose a project to run on a \(target.machineNoun)."
@@ -41,9 +34,10 @@ extension SessionController {
     let client = prewarm.client
     do {
       try await prewarm.created()
-      tracker.apply(try await sandbox(prewarm.machineId, client: client))
+      let startup = SandboxStartup(target: target, tracker: tracker)
+      tracker.apply(try await startup.sandbox(prewarm.machineId, client: client))
       prewarm.attach(tracker)
-      let ready = try await awaitSandbox(prewarm.machineId, client: client, tracker: tracker)
+      let ready = try await startup.awaitSandbox(prewarm.machineId, client: client)
       try await adoptSandbox(try await claimWorkspace(ready, client: client), target: target, tracker: tracker)
       return nil
     } catch {
@@ -63,13 +57,6 @@ extension SessionController {
     await refreshHarnessCapabilities()
   }
 
-  private func unreachableHostMessage(for target: SandboxTarget) -> String {
-    guard target.hostMachineId != nil else {
-      return "Sandboxes need the Codevisor server. Start it and try again."
-    }
-    return "The Mac that runs \(target.profileName) isn't connected. Open Codevisor there and try again."
-  }
-
   private func claimWorkspace(
     _ machine: ServerSandbox,
     client: any SandboxClienting
@@ -84,43 +71,6 @@ extension SessionController {
       clonedProjectName: project.repoUrl == nil ? nil : project.name,
       agentName: selectedHarness?.name ?? "the agent"
     )
-  }
-
-  private func awaitSandbox(
-    _ id: String,
-    client: any SandboxClienting,
-    tracker: SandboxSetupTracker
-  ) async throws -> ServerSandbox {
-    let deadline = ContinuousClock.now + .seconds(30 * 60)
-    while ContinuousClock.now < deadline {
-      let machine = try await sandbox(id, client: client)
-      if let failure = Self.sandboxFailure(machine) {
-        tracker.failCurrent(failure)
-        throw SandboxSetupError(message: failure)
-      }
-      tracker.apply(machine)
-      if machine.resolvedState == .ready { return machine }
-      try await Task.sleep(for: .seconds(1))
-    }
-    throw SandboxSetupError(message: "The \(tracker.steps.target.machineNoun) took too long to start")
-  }
-
-  private func sandbox(
-    _ id: String,
-    client: any SandboxClienting
-  ) async throws -> ServerSandbox {
-    guard let machine = try await client.sandboxes().first(where: { $0.id == id }) else {
-      throw SandboxSetupError(message: "The sandbox was removed before it was ready")
-    }
-    return machine
-  }
-
-  private static func sandboxFailure(_ machine: ServerSandbox) -> String? {
-    switch machine.resolvedState {
-    case .failed: machine.error ?? "The sandbox could not be set up"
-    case .destroying: "The sandbox is being destroyed"
-    default: nil
-    }
   }
 
   private func adoptSandbox(
@@ -151,35 +101,13 @@ extension SessionController {
   ) async throws {
     let agent: ComposerSelectionIntent
     if let chosen { agent = chosen } else { agent = try await firstReadyAgent(target: target) }
-    adoptHarnessCapability(try await readyAgent(agent.harnessId, target: target, tracker: tracker))
+    let startup = SandboxStartup(target: target, tracker: tracker)
+    adoptHarnessCapability(try await startup.readyAgent(agent.harnessId, client: serverClient, cwd: capabilityCwd))
     clearAutomaticSelection()
     selectedHarnessId = agent.harnessId
     let values = carriedConfigValues(agent)
     pendingConfiguration.replaceValues(values, for: agent.harnessId)
     firstSendSelections.merge(values) { _, carried in carried }
-  }
-
-  private func readyAgent(
-    _ harnessId: String,
-    target: SandboxTarget,
-    tracker: SandboxSetupTracker
-  ) async throws -> ServerHarnessCapability {
-    let giveUp = ContinuousClock.now + Self.agentWaitLimit
-    var stalledAt = ContinuousClock.now + Self.agentStallLimit
-    var lastDetail: String?
-    while true {
-      let probe = await agentProbe(harnessId)
-      if case let .ready(capability) = probe { return capability }
-      if case .installing = probe { stalledAt = ContinuousClock.now + Self.agentStallLimit }
-      guard ContinuousClock.now < min(stalledAt, giveUp) else {
-        throw SandboxSetupError(message: "The chosen agent isn't ready on the \(target.machineNoun)")
-      }
-      if let detail = probe.detail, detail != lastDetail {
-        tracker.note(detail, in: .agent)
-        lastDetail = detail
-      }
-      try await Task.sleep(for: .seconds(1))
-    }
   }
 
   private func firstReadyAgent(target: SandboxTarget) async throws -> ComposerSelectionIntent {
@@ -190,7 +118,7 @@ extension SessionController {
       if let harnessId = Self.sandboxAgent(among: harnesses, signInsSettled: settled) {
         return ComposerSelectionIntent(harnessId: harnessId, configValues: [:], modelValue: nil)
       }
-      guard ContinuousClock.now - started < Self.agentStallLimit else {
+      guard ContinuousClock.now - started < SandboxStartup.agentStallLimit else {
         throw SandboxSetupError(message: "No agent is ready on the \(target.machineNoun)")
       }
       try await Task.sleep(for: .seconds(1))
@@ -203,14 +131,6 @@ extension SessionController {
     let stillChecking = ready.contains { $0.auth?.resolvedState == .checking }
     guard signInsSettled || !stillChecking else { return nil }
     return ready.first { $0.auth?.isSatisfied ?? true }?.id
-  }
-
-  private func agentProbe(_ harnessId: String) async -> SandboxAgentProbe {
-    guard let serverClient,
-      let response = try? await serverClient.capabilities(cwd: capabilityCwd, harnessId: harnessId),
-      let capability = response.harnesses.first(where: { $0.harness.id == harnessId })
-    else { return .waiting("Waiting for the agent list") }
-    return SandboxAgentProbe(capability)
   }
 
   private func carriedConfigValues(_ agent: ComposerSelectionIntent) -> [String: String] {
@@ -234,9 +154,10 @@ extension SessionController {
     machines: MachineController,
     target: SandboxTarget
   ) async throws -> (Project, any CodevisorServerClienting) {
+    let startup = SandboxStartup(target: target, tracker: nil)
     let deadline = ContinuousClock.now + .seconds(180)
     while true {
-      try await waitUntilReachable(machineId, machines: machines, target: target, deadline: deadline)
+      try await startup.waitUntilReachable(machineId, machines: machines, deadline: deadline)
       let client = machines.client(for: machineId)
       do {
         return (try await remoteProject(remoteProjectId, client: client, machineId: machineId), client)
@@ -248,30 +169,6 @@ extension SessionController {
         try await Task.sleep(for: .seconds(1))
       }
     }
-  }
-
-  private func waitUntilReachable(
-    _ machineId: String,
-    machines: MachineController,
-    target: SandboxTarget,
-    deadline: ContinuousClock.Instant
-  ) async throws {
-    var attempt = 0
-    while machines.availability(for: machineId) != .ready {
-      guard ContinuousClock.now < deadline else {
-        throw SandboxSetupError(message: "Couldn't connect to the \(target.machineNoun)")
-      }
-      await reachMachine(machineId, machines: machines, refreshesRoster: attempt % 5 == 0)
-      attempt += 1
-      guard machines.availability(for: machineId) != .ready else { return }
-      try await Task.sleep(for: .seconds(1))
-    }
-  }
-
-  private func reachMachine(_ machineId: String, machines: MachineController, refreshesRoster: Bool) async {
-    if refreshesRoster { await machines.cloudProvider?.refreshCloudMachines() }
-    guard machines.machine(for: machineId) != nil else { return }
-    await machines.prepareMachine(machineId)
   }
 
   private func remoteProject(

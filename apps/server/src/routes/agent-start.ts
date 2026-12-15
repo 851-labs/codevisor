@@ -16,6 +16,7 @@ import {
   startAgentOnCloudSandbox,
   startAgentOnSandbox
 } from "./agent-start-sandbox.js"
+import { delegateFromSandboxBot } from "./bot-sandbox-agents.js"
 import { assertAgentVerified, remoteCallerAgent } from "./fleet-calls.js"
 import { allocateProjectWorktree } from "./project-worktree-create.js"
 import {
@@ -32,16 +33,18 @@ export const AGENT_START_CLEANUP_MS = 30_000
 
 export const startAgent = async (route: RouteContext): Promise<boolean> => {
   const request = await readSchema(route.request, StartAgentRequest)
-  assertPlacementChosen(request)
   const caller = await callerOf(route, request)
   const harnessId = harnessFor(request, caller)
+  const sandboxPlan = {
+    harnessId,
+    callerSessionId: caller.sessionId,
+    callerModel: inheritedModel(caller, harnessId),
+    callerProjectId: caller.projectId
+  }
+  if (await delegateFromSandboxBot(route, request, sandboxPlan)) return true
+  assertPlacementChosen(request)
   if (request.sandbox !== undefined && (await profileIsInCloud(route, request.sandbox))) {
-    return startAgentOnCloudSandbox(route, request, {
-      harnessId,
-      callerSessionId: caller.sessionId,
-      callerModel: inheritedModel(caller, harnessId),
-      callerProjectId: caller.projectId
-    })
+    return startAgentOnCloudSandbox(route, request, sandboxPlan)
   }
   const created: Array<() => Promise<unknown>> = []
   const projectId = await agentProjectId(route, request, caller.projectId, created)

@@ -326,7 +326,11 @@ extension SessionController {
   }
 
   public func retryUnsentMessage(id: UUID) async {
-    if sends.holdsFailure(id) { return sends.retry(id) }
+    if sends.holdsFailure(id) {
+      wakeSandboxForSend()
+      return sends.retry(id)
+    }
+    if sandboxPower != nil { await wakeSandbox() }
     await model?.retryUnsentMessage(id: id)
   }
 

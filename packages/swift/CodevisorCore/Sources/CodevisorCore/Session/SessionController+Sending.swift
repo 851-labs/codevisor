@@ -12,8 +12,12 @@ extension SessionController {
   }
 
   public func send(delivery: ServerPromptDelivery = .steer) async {
-    if presentsBotConversation { return sendToBot() }
-    sendToAgent(delivery: resolvedDelivery(for: delivery), landsInQueue: sendLandsInQueue(delivery))
+    guard canSend else { return }
+    let route: SendQueue.Route =
+      presentsBotConversation
+      ? .bot(afterSequence: model?.botLog.lastSequence)
+      : .agent(resolvedDelivery(for: delivery), landsInQueue: sendLandsInQueue(delivery))
+    enqueueComposerMessage(route)
   }
 
   public func compact() {
@@ -26,24 +30,22 @@ extension SessionController {
     sends.enqueue(message, attachmentIDs: [], route: .agent(.queue, landsInQueue: true))
   }
 
-  private func sendToAgent(delivery: ServerPromptDelivery, landsInQueue: Bool) {
-    guard canSend else { return }
-
+  private func enqueueComposerMessage(_ route: SendQueue.Route) {
     let text = takeComposerPromptText()
     let sent = attachments.detachForSend()
     let message = UserMessage(text: text, attachments: sent.map(\.sentAttachment))
     rememberSentPreviews(of: sent)
-    beginOptimisticSend()
+    if case .agent = route { beginOptimisticSend() }
     userSendSignal &+= 1
-    if landsInQueue {
+    if route.landsInPromptQueue {
       queueSendSignal &+= 1
     } else {
       requestUserSendAnimation(for: message.id)
     }
-    sends.enqueue(message, attachmentIDs: sent.map(\.id), route: .agent(delivery, landsInQueue: landsInQueue))
+    sends.enqueue(message, attachmentIDs: sent.map(\.id), route: route)
     composerText = ""
     wakeSandboxForSend()
-    startChat(for: message.text)
+    if case .agent = route { startChat(for: message.text) }
   }
 
   private func beginOptimisticSend() {

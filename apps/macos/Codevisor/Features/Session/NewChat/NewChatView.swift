@@ -64,8 +64,6 @@ struct NewChatView: View {
   @State var isRunLocationMenuPresented = false
   @State var pendingSetupGroupID: ProjectGroup.ID?
   @State var projectSetup: ProjectMachineSetup?
-  @ClientPreference("composer.favoriteMachines", default: [])
-  var favoriteMachineIDs: [String]
   @ClientPreference(Self.favoriteProjectsKey, default: [])
   var favoriteProjectIDs: [ProjectGroup.ID]
   @Namespace private var composerGlassNamespace
@@ -184,10 +182,7 @@ struct NewChatView: View {
     .sheet(isPresented: isShowingProjectSetup) { projectSetupSheet }
     .modifier(initialSandbox)
     .task(id: environment.machines.sandboxProfilesLoadKey(composerId: composerServerId)) {
-      let machines = environment.machines
-      await environment.machines.sandboxProfiles.load(
-        composerId: composerServerId, from: environment.sandboxClient(onMachine: composerServerId)
-      ) { machines.sandboxHostConnection(forServerId: $0) }
+      await environment.loadSandboxProfiles(onMachine: composerServerId)
     }
     .onChange(of: controller?.sandboxTargetAvailability) { _, _ in
       controller?.refreshSandboxPrewarm()

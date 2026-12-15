@@ -22,20 +22,6 @@ extension SessionController {
   static let closedChatReason = "This chat was closed."
   static let modelSelectionReason = "Choose a model for this chat, then try again."
 
-  func sendToBot() {
-    guard hasComposerDraft else { return }
-
-    let text = takeComposerPromptText()
-    let sent = attachments.detachForSend()
-    let message = UserMessage(text: text, attachments: sent.map(\.sentAttachment))
-    rememberSentPreviews(of: sent)
-    userSendSignal &+= 1
-    requestUserSendAnimation(for: message.id)
-    sends.enqueue(
-      message, attachmentIDs: sent.map(\.id), route: .bot(afterSequence: model?.botLog.lastSequence))
-    composerText = ""
-  }
-
   public var hasUnsentBotMessages: Bool {
     !sends.unsentBotMessages.isEmpty
   }
@@ -110,7 +96,8 @@ extension SessionController {
   }
 
   var sendReadiness: SendQueue.Readiness {
-    if isStartingSandbox { return .settingUp }
+    if isStartingSandbox || isReconnectingAfterWake { return .settingUp }
+    if sandboxPower != nil, let sandboxWakeFailure { return .failed(sandboxWakeFailure) }
     if transcriptSandboxPower != nil { return .waiting }
     if !sandboxRunsInCloud, let machines, let attention = machines.attention(for: project.serverId) {
       return .failed(attention.title(machineName: machines.displayName(for: project.serverId)) + ".")

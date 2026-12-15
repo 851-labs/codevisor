@@ -16,12 +16,7 @@ extension SessionController {
   }
 
   public var sandboxUnavailableMessage: String? {
-    guard let sandboxTarget else { return nil }
-    switch sandboxTargetAvailability {
-    case let .unavailable(reason): return "\(sandboxTarget.profileName) can't start. \(reason)."
-    case let .full(reason): return "\(sandboxTarget.profileName) is full. \(reason)."
-    case .checking, .available, nil: return nil
-    }
+    sandboxTarget?.unavailableMessage(sandboxTargetAvailability)
   }
 
   public var isSandboxTargetFull: Bool {
@@ -41,9 +36,7 @@ extension SessionController {
   }
 
   func sandboxClient(for target: SandboxTarget) -> (any SandboxClienting)? {
-    if target.runsInCloud, let cloud = machines?.cloudProvider?.sandboxClient { return cloud }
-    guard let host = target.hostMachineId else { return serverClient }
-    return machines?.client(forServerId: host)
+    target.creator(machines: machines, composer: serverClient)
   }
 
   var sandboxRunsInCloud: Bool {

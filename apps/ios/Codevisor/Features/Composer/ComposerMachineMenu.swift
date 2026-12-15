@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 struct ComposerMachineMenu: UIViewRepresentable {
+  var identifier = "newChat.machinePicker"
   let machineName: String
   let machines: [CodevisorMachine]
   let selectedServerId: String
@@ -20,7 +21,7 @@ struct ComposerMachineMenu: UIViewRepresentable {
     button.showsMenuAsPrimaryAction = true
     button.preferredMenuElementOrder = .fixed
     button.accessibilityLabel = "Machine"
-    button.accessibilityIdentifier = "newChat.machinePicker"
+    button.accessibilityIdentifier = identifier
     return button
   }
 
