@@ -53,9 +53,9 @@ public final class SandboxMachineProfiles {
     sandboxIdsByOwner[ownerDeviceId]?[deviceId]
   }
 
-  func markWaking(device deviceId: String, ownedBy ownerDeviceId: String) {
-    guard let paused = power(forDevice: deviceId, ownedBy: ownerDeviceId) else { return }
-    powersByOwner[ownerDeviceId]?[deviceId] = SandboxMachinePower(sandboxId: paused.sandboxId, power: .waking)
+  func setPower(_ power: SandboxPower, device deviceId: String, ownedBy ownerDeviceId: String) {
+    guard let current = self.power(forDevice: deviceId, ownedBy: ownerDeviceId) else { return }
+    powersByOwner[ownerDeviceId]?[deviceId] = SandboxMachinePower(sandboxId: current.sandboxId, power: power)
   }
 
   func load(from owners: [SandboxOwner]) async {

@@ -1,6 +1,7 @@
+import { FLEET_SESSION_EVENT_PATH, FLEET_THREAD_MESSAGE_PATH } from "@codevisor/api"
 import type { CodevisorDatabaseService, FleetMessage } from "@codevisor/db"
 
-import { run } from "../server-context.js"
+import { run, swallowError } from "../server-context.js"
 import { makeKeyedDrains } from "./keyed-drains.js"
 import { PeerAnswerError, type MachineLink } from "./machine-link.js"
 
@@ -13,6 +14,7 @@ export interface FleetOutboxOptions {
   readonly db: CodevisorDatabaseService
   readonly machines: MachineLink
   readonly now: () => number
+  readonly wakeMachine?: ((id: string) => Promise<void>) | undefined
   readonly attemptSignal?: () => AbortSignal
 }
 
@@ -43,10 +45,19 @@ export const makeFleetOutbox = (options: FleetOutboxOptions): FleetOutbox => {
 export const fleetLinkFor = (services: {
   readonly db: CodevisorDatabaseService
   readonly machines?: MachineLink | undefined
+  readonly sandboxes?: { readonly wakeMachine?: (id: string) => Promise<void> } | undefined
 }): FleetLink | undefined => {
   const machines = services.machines
   if (machines === undefined) return undefined
-  return { machines, outbox: makeFleetOutbox({ db: services.db, machines, now: Date.now }) }
+  return {
+    machines,
+    outbox: makeFleetOutbox({
+      db: services.db,
+      machines,
+      wakeMachine: services.sandboxes?.wakeMachine,
+      now: Date.now
+    })
+  }
 }
 
 export const forgetOldFleetDeliveries = (
@@ -69,7 +80,11 @@ const settled = async (options: FleetOutboxOptions, message: FleetMessage): Prom
     await options.machines.invoke(machineId, path, args, origin, attemptSignal(options))
     return true
   } catch (cause) {
-    return refusedForGood(cause)
+    if (refusedForGood(cause)) return true
+    if (message.path === FLEET_SESSION_EVENT_PATH || message.path === FLEET_THREAD_MESSAGE_PATH) {
+      await options.wakeMachine?.(message.machineId).catch(swallowError)
+    }
+    return false
   }
 }
 

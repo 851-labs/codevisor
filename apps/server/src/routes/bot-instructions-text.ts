@@ -145,6 +145,11 @@ const delegatingSection: ReadonlyArray<string> = [
     "the repository it changes. Use the projectId above; this folder is not a project you can branch",
     "from. Read the `codevisor-agents` skill before you start your first agent."
   ),
+  paragraph(
+    "When you run in a sandbox, Codevisor automatically starts each agent in a fresh sandbox",
+    "with the same profile. Leave the machine and sandbox unset. For work without a repository,",
+    'use `agents.start({ checkout: "none", title, prompt })`.'
+  ),
   [START_STEP, FOLLOW_UP_STEP].join("\n"),
   bullets(
     paragraph(

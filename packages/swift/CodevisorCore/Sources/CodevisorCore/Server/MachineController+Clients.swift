@@ -80,10 +80,13 @@ extension MachineController {
       let owner = sandboxOwnerClient(of: origin)
     else { return }
 
-    sandboxMachineProfiles.markWaking(device: cloud.deviceId, ownedBy: origin.ownerDeviceId)
+    sandboxMachineProfiles.setPower(.waking, device: cloud.deviceId, ownedBy: origin.ownerDeviceId)
     do {
       _ = try await owner.wakeSandbox(id: paused.sandboxId)
     } catch {
+      if sandboxPower(forMachineId: id)?.sandboxId == paused.sandboxId {
+        sandboxMachineProfiles.setPower(.paused, device: cloud.deviceId, ownedBy: origin.ownerDeviceId)
+      }
       sandboxSettingsRevision += 1
       throw error
     }
@@ -95,6 +98,19 @@ extension MachineController {
       let owner = sandboxOwnerClient(of: origin)
     else { return }
     _ = try? await owner.wakeSandbox(id: sandboxId)
+  }
+
+  func retireSandbox(forDeletedWorkspace workspaceId: UUID, on machineId: String) async throws {
+    guard let cloud = cloudMachine(forMachineId: machineId), let origin = cloud.ephemeral,
+      let owner = sandboxOwnerClient(of: origin)
+    else { return }
+    let owned = try await owner.sandboxes()
+    guard
+      let sandbox = owned.first(where: {
+        $0.deviceId == cloud.deviceId && $0.workspaceId.flatMap(UUID.init(uuidString:)) == workspaceId
+      })
+    else { return }
+    try await owner.destroySandbox(id: sandbox.id)
   }
 
   private func sandboxOwnerClient(of origin: CloudEphemeralOrigin) -> (any SandboxClienting)? {

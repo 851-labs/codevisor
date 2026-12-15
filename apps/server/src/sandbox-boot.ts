@@ -61,6 +61,7 @@ import {
 import { makeSandboxLocalWorkspaces, type SandboxEvents } from "./infra/sandbox-local-workspaces.js"
 import { joinSandboxManagerElection, makeSandboxManagement } from "./infra/sandbox-manager-link.js"
 import { restoreSandboxPackage } from "./infra/sandbox-package-restore.js"
+import { wakeSandboxPeer } from "./infra/sandbox-peers.js"
 import { makeRetainedAccounts } from "./infra/sandbox-retained-accounts.js"
 import { makeSavedChatsStore } from "./infra/sandbox-saved-chats-store.js"
 import { makeSavedWorkStore } from "./infra/sandbox-saved-work.js"
@@ -186,6 +187,7 @@ export const startSandboxes = (
     newId: randomUUID,
     log: (line) => console.log(line)
   })
+  const cloudGuest = signsInFromCloud(options.dataDir, options.env)
   let checking: Promise<void> | undefined
   let again = false
   const tick = (): void => {
@@ -196,6 +198,7 @@ export const startSandboxes = (
     checking = machines
       .sweep()
       .then(() => machines.watch())
+      .then(() => (cloudGuest ? cloudAgents.startWaiting() : undefined))
       .catch((cause: unknown) => console.log(`Sandbox check failed: ${String(cause)}`))
       .finally(() => {
         checking = undefined
@@ -226,6 +229,7 @@ export const startSandboxes = (
   })
   return {
     sandboxes: machines,
+    wakeMachine: (machineId) => wakeSandboxPeer(options, cloudSandboxes, machines, machineId),
     storeArchive: (request, local) =>
       storeSandboxArchive(
         {
@@ -274,7 +278,7 @@ export const startSandboxes = (
     },
     projectsChanged: () => environmentUpload?.nudge(),
     start: () => {
-      if (!signsInFromCloud(options.dataDir, options.env))
+      if (!cloudGuest)
         environmentUpload = scheduleEnvironmentUpload(
           {
             db: options.db,

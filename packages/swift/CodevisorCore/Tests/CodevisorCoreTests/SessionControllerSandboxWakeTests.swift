@@ -9,28 +9,54 @@ import Testing
 @MainActor
 @Suite("Sending to a chat whose sandbox is paused", .timeLimit(.minutes(1)))
 struct SessionControllerSandboxWakeTests {
-  @Test("A window that never reached the paused sandbox wakes it on send and delivers the message once")
-  func sendFromAWindowThatNeverConnected() async throws {
+  @Test("Both bot and chat sends wake a paused sandbox and deliver once", arguments: [false, true], [false, true])
+  func sendFromAWindowThatNeverConnected(bot: Bool, hasPowerState: Bool) async throws {
     let fixture = try WakeFixture()
     defer { fixture.tearDown() }
-    await fixture.machines.loadSandboxMachineProfiles()
+    fixture.controller.presentBotConversation(bot)
+    if hasPowerState { await fixture.machines.loadSandboxMachineProfiles() }
     fixture.chat.openSessionFailure = .httpStatus(503, "unreachable")
     await fixture.controller.connectIfNeeded()
 
     fixture.controller.composerText = "wake up"
     await fixture.controller.send()
-    await fixture.owner.wakes.wait()
-    #expect(fixture.controller.sendReadiness == .waiting)
+    await fixture.owner.wakes.cancellableWait()
+    try #require(fixture.owner.wokenIds == ["sbx"])
+    #expect(fixture.controller.sendReadiness == .settingUp)
 
     fixture.chat.openSessionFailure = nil
     fixture.comeOnline()
     fixture.finishWake()
     await fixture.machines.loadSandboxMachineProfiles()
     await fixture.chat.promptRequests.wait()
-    await awaitObserved { !fixture.controller.hasUnsentMessages }
+    await awaitObserved { fixture.controller.sends.unsent.isEmpty }
 
     #expect(fixture.chat.promptedTexts == ["wake up"])
     #expect(fixture.owner.wokenIds == ["sbx"])
+  }
+
+  @Test("A failed wake lets the bot retry the same message immediately")
+  func retryAfterWakeFailure() async throws {
+    let fixture = try WakeFixture()
+    defer { fixture.tearDown() }
+    fixture.controller.presentBotConversation(true)
+    await fixture.machines.loadSandboxMachineProfiles()
+    fixture.owner.refuseNextWake()
+    fixture.controller.composerText = "try again"
+    await fixture.controller.send()
+    let entry = try #require(fixture.controller.sends.unsent.first)
+    await awaitObserved { fixture.controller.sends.holdsFailure(entry.message.id) }
+    try #require(fixture.controller.sandboxPower == .paused)
+    #expect(fixture.chat.promptedTexts.isEmpty)
+
+    await fixture.controller.retryUnsentMessage(id: entry.message.id)
+    await fixture.owner.wakes.cancellableWait()
+    fixture.comeOnline()
+    fixture.finishWake()
+    await fixture.machines.loadSandboxMachineProfiles()
+    await fixture.chat.promptRequests.cancellableWait()
+    #expect(fixture.owner.wokenIds == ["sbx", "sbx"])
+    #expect(fixture.chat.promptedTexts == ["try again"])
   }
 
   @Test("A woken sandbox that is back online holds the message until its owner says the wake finished")
@@ -49,7 +75,7 @@ struct SessionControllerSandboxWakeTests {
     await fixture.machines.loadSandboxMachineProfiles()
 
     #expect(fixture.controller.sandboxPower == .waking)
-    #expect(fixture.controller.sendReadiness == .waiting)
+    #expect(fixture.controller.sendReadiness == .settingUp)
 
     fixture.finishWake()
     await fixture.machines.loadSandboxMachineProfiles()
@@ -58,10 +84,11 @@ struct SessionControllerSandboxWakeTests {
     #expect(fixture.chat.promptedTexts == ["wake up"])
   }
 
-  @Test("A send to an awake sandbox asks its owner to keep it up, so it can't idle-pause before delivery")
-  func sendToAnAwakeSandboxKeepsItUp() async throws {
+  @Test("Bot and chat sends keep an awake sandbox up until delivery", arguments: [false, true])
+  func sendToAnAwakeSandboxKeepsItUp(bot: Bool) async throws {
     let fixture = try WakeFixture()
     defer { fixture.tearDown() }
+    fixture.controller.presentBotConversation(bot)
     fixture.comeOnline()
     fixture.finishWake()
     await fixture.machines.loadSandboxMachineProfiles()
@@ -69,7 +96,7 @@ struct SessionControllerSandboxWakeTests {
 
     fixture.controller.composerText = "still there?"
     await fixture.controller.send()
-    await fixture.owner.wakes.wait()
+    await fixture.owner.wakes.cancellableWait()
     await fixture.chat.promptRequests.wait()
 
     #expect(fixture.owner.wokenIds == ["sbx"])
@@ -255,10 +282,20 @@ private final class WakeOwnerFakeServerClient: CodevisorServerClienting, @unchec
     [ServerSandboxProfile(id: "modal", name: "Modal", vendor: "modal")]
   }
 
+  private var refuse = false
+
+  func refuseNextWake() {
+    lock.withLock { refuse = true }
+  }
+
   func wakeSandbox(id: String) async throws -> ServerSandbox {
-    lock.withLock {
-      if _power == "paused" { _power = "waking" }
+    try lock.withLock {
       _wokenIds.append(id)
+      if refuse {
+        refuse = false
+        throw URLError(.cannotConnectToHost)
+      }
+      if _power == "paused" { _power = "waking" }
     }
     wakes.signal()
     return try await sandboxes()[0]

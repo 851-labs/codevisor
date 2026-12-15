@@ -9,7 +9,7 @@ extension SessionController {
 
   var transcriptSandboxPower: TranscriptSandboxPower? {
     switch sandboxPower {
-    case .paused?: hasUnsentMessages || isReconnectingAfterWake ? .waking : .paused(wakeFailure: sandboxWakeFailure)
+    case .paused?: isReconnectingAfterWake ? .waking : .paused(wakeFailure: sandboxWakeFailure)
     case .waking?: .waking
     case nil: isReconnectingAfterWake ? .waking : nil
     }
@@ -28,6 +28,10 @@ extension SessionController {
     guard !isReconnectingAfterWake else { return }
     sandboxWakeFailure = nil
     isReconnectingAfterWake = true
+    await reconnectSandbox()
+  }
+
+  private func reconnectSandbox() async {
     defer { isReconnectingAfterWake = false }
     do {
       try await machines?.wakeSandbox(forMachineId: project.serverId)
@@ -35,12 +39,20 @@ extension SessionController {
       sandboxWakeFailure = "Couldn’t wake it. \(error.localizedDescription)"
       return
     }
+    let timeout = Task { [weak self] in
+      try await Task.sleep(for: .seconds(180))
+      self?.sandboxWakeFailure = Self.sandboxWakeFailure
+    }
+    defer { timeout.cancel() }
     await reconnectOnceAwake()
   }
 
   private func reconnectOnceAwake() async {
     for delay in Self.wakeReconnectDelays {
-      guard await ObservedState.first({ self.wakeOutcome }) == true else { return }
+      guard await ObservedState.first({ self.wakeOutcome }) == true else {
+        sandboxWakeFailure = Self.sandboxWakeFailure
+        return
+      }
       guard (try? await Task.sleep(for: delay)) != nil else { return }
 
       await retrySessionFailure()
@@ -53,15 +65,26 @@ extension SessionController {
   ]
 
   private var wakeOutcome: Bool? {
-    if sandboxPower == .paused { return false }
+    if sandboxPower == .paused || sandboxWakeFailure != nil { return false }
     return sandboxPower == nil && isServerReady ? true : nil
   }
 
   func wakeSandboxForSend() {
-    guard sandboxPower != nil else {
-      Task { await machines?.keepSandboxAwake(forMachineId: project.serverId) }
+    guard !isReconnectingAfterWake, let machines, machines.isSandbox(project.serverId) else { return }
+    sandboxWakeFailure = nil
+    if sandboxPower == nil, isServerReady {
+      Task { await machines.keepSandboxAwake(forMachineId: project.serverId) }
       return
     }
-    Task { await wakeSandbox() }
+    isReconnectingAfterWake = true
+    Task {
+      if sandboxPower == nil { await machines.loadSandboxMachineProfiles() }
+      if sandboxPower != nil {
+        await reconnectSandbox()
+      } else {
+        isReconnectingAfterWake = false
+        await machines.keepSandboxAwake(forMachineId: project.serverId)
+      }
+    }
   }
 }

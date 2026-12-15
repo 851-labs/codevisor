@@ -34,4 +34,26 @@ public struct SandboxTarget: Equatable, Hashable, Sendable, Identifiable {
       hostMachineId: profile.machineId(vendor: vendor, provider: provider)
     )
   }
+
+  @MainActor
+  func creator(machines: MachineController?, composer: (any CodevisorServerClienting)?) -> (any SandboxClienting)? {
+    if runsInCloud, let cloud = machines?.cloudProvider?.sandboxClient { return cloud }
+    guard let host = hostMachineId else { return composer }
+    return machines?.client(forServerId: host)
+  }
+
+  func unavailableMessage(_ availability: SandboxProfileAvailability?) -> String? {
+    switch availability {
+    case let .unavailable(reason): return "\(profileName) can't start. \(reason)."
+    case let .full(reason): return "\(profileName) is full. \(reason)."
+    case .checking, .available, nil: return nil
+    }
+  }
+
+  var unreachableHostMessage: String {
+    guard hostMachineId != nil else {
+      return "Sandboxes need the Codevisor server. Start it and try again."
+    }
+    return "The Mac that runs \(profileName) isn't connected. Open Codevisor there and try again."
+  }
 }

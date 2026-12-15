@@ -17,6 +17,7 @@ import type { SandboxDeps } from "./sandboxes.js"
 
 export interface SandboxPowerState {
   readonly activity: Map<string, number>
+  readonly pendingStarts: Set<string>
   readonly wakeRequests: Set<string>
 }
 
@@ -38,6 +39,7 @@ export interface PowerPlan {
 
 export const makeSandboxPowerState = (): SandboxPowerState => ({
   activity: new Map(),
+  pendingStarts: new Set(),
   wakeRequests: new Set()
 })
 
@@ -144,12 +146,14 @@ const woken = async (
   const spec = { name: machine.name, tags: { owner: requireOwner(deps), machine: machine.id } }
   const awake = await plan.pausing.wake(paused, spec, plan.options)
   const provider = await deps.connections.connect(connectionOf(machine))
-  await startServer(deps, provider, awake.providerMachineId).catch(async (cause: unknown) => {
-    if (awake.providerMachineId !== machine.providerMachineId) {
-      await provider.destroy(awake.providerMachineId).catch(() => undefined)
+  await startSandboxServer(deps, provider, awake.providerMachineId).catch(
+    async (cause: unknown) => {
+      if (awake.providerMachineId !== machine.providerMachineId) {
+        await provider.destroy(awake.providerMachineId).catch(() => undefined)
+      }
+      throw cause
     }
-    throw cause
-  })
+  )
   return runningRecord(deps, machine, awake)
 }
 
@@ -165,7 +169,7 @@ const waitUntilOnline = async (deps: SandboxDeps, machine: Sandbox): Promise<voi
 const isOnline = (deps: SandboxDeps, deviceId: string | undefined): boolean =>
   deps.account.presences().some((presence) => presence.deviceId === deviceId && presence.online)
 
-const startServer = async (
+export const startSandboxServer = async (
   deps: SandboxDeps,
   provider: SandboxProvider,
   providerMachineId: string

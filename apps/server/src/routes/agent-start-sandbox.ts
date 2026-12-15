@@ -74,7 +74,10 @@ const profileHint = (wanted: string, profiles: ReadonlyArray<SandboxProfile>): s
   return `No sandbox profile matches "${wanted}". Profiles: ${names}`
 }
 
-const sandboxAgent = (request: StartAgentRequest, plan: SandboxAgentPlan): SandboxAgentStart => {
+export const sandboxAgent = (
+  request: StartAgentRequest,
+  plan: Omit<SandboxAgentPlan, "projectId">
+): SandboxAgentStart => {
   const model = request.model ?? plan.callerModel
   return {
     prompt: request.prompt,

@@ -1,9 +1,5 @@
 import type { Sandbox } from "@codevisor/api"
-import {
-  startServerScript,
-  type ProviderMachineState,
-  type SandboxProvider
-} from "@codevisor/sandboxes"
+import type { ProviderMachineState } from "@codevisor/sandboxes"
 
 import { teardownMachine } from "./sandbox-account.js"
 import { remoteAgent } from "./sandbox-agent-watch.js"
@@ -11,6 +7,7 @@ import { leavePlaceholder, type RetiredWorkspace } from "./sandbox-placeholder.j
 import {
   powerPlanFor,
   settleStopped,
+  startSandboxServer,
   tendRunning,
   wakeMachine,
   type PowerPlan,
@@ -58,7 +55,19 @@ export const watchOne = async (
     return
   }
   if (state === "stopped" && provider.resume !== undefined) {
-    await resumeMachine(deps, provider, machine)
+    deps.log(`Resuming sandbox ${machine.name} (${machine.id})`)
+    await provider.resume(machine.providerMachineId)
+    power.pendingStarts.add(machine.id)
+  }
+  if (state === "gone") power.pendingStarts.delete(machine.id)
+  if (power.pendingStarts.has(machine.id)) {
+    try {
+      await startSandboxServer(deps, provider, machine.providerMachineId)
+      power.pendingStarts.delete(machine.id)
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      deps.log(`Starting Codevisor on ${machine.name} failed: ${reason}`)
+    }
     return
   }
   const ending = await endingOf(deps, machine, state)
@@ -109,18 +118,6 @@ const watchAsleep = async (
 ): Promise<void> => {
   const wanted = power.wakeRequests.delete(machine.id)
   if (machine.power === "waking" || wanted) await wakeMachine(deps, plan, machine)
-}
-
-const resumeMachine = async (
-  deps: SandboxDeps,
-  provider: SandboxProvider,
-  machine: PlacedMachine
-): Promise<void> => {
-  deps.log(`Resuming sandbox ${machine.name} (${machine.id})`)
-  await provider.resume?.(machine.providerMachineId)
-  await provider.exec(machine.providerMachineId, {
-    script: startServerScript(deps.bootstrap.serverEnvironment)
-  })
 }
 
 const endingOf = async (

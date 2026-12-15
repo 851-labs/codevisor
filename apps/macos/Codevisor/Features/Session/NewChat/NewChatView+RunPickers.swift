@@ -13,28 +13,6 @@ extension NewChatView {
     case project(ProjectGroup.ID)
   }
 
-  enum MachinePickerTarget: Hashable {
-    case machine(CodevisorMachine.ID)
-    case sandbox(String)
-
-    private static let sandboxFavoritePrefix = "sandbox:"
-
-    init(favoriteID: String) {
-      if favoriteID.hasPrefix(Self.sandboxFavoritePrefix) {
-        self = .sandbox(String(favoriteID.dropFirst(Self.sandboxFavoritePrefix.count)))
-      } else {
-        self = .machine(favoriteID)
-      }
-    }
-
-    var favoriteID: String {
-      switch self {
-      case let .machine(id): id
-      case let .sandbox(profileId): Self.sandboxFavoritePrefix + profileId
-      }
-    }
-  }
-
   enum RunLocationPickerTarget: Hashable {
     case projectDirectory
     case newWorktree
@@ -86,50 +64,17 @@ extension NewChatView {
   }
 
   func machinePicker(_ controller: SessionController) -> some View {
-    let machines = environment.machines.chatMachines
-    let selectedMachine = environment.machines.machine(for: controller.project.serverId)
-    let sandbox = controller.sandboxTarget
-    let selection = machineSelection(controller)
-    let chipText = sandbox?.profileName ?? selectedMachine?.name ?? "Machine"
-    return RunPickerMenu(
-      chipText: chipText,
-      chipIcon: sandbox.map { CodevisorSymbol.sandboxVendor($0.vendorId) }
-        ?? Image(systemName: (selectedMachine?.icon ?? .fallback).systemImage),
-      isBusy: controller.sandboxTargetAvailability == .checking
-    ) {
-      Autocomplete.Picker("Machines", selection: selection) {
-        for machine in machines {
-          Autocomplete.Choice(machine.name, value: MachinePickerTarget.machine(machine.id)) {
-            if case .waiting = environment.machines.availability(for: machine.id) {
-              ProgressView().controlSize(.small)
-            } else {
-              Image(systemName: machine.icon.systemImage)
-            }
-          } label: {
-            Text(machine.name)
-          }
-          .disabled(environment.machines.availability(for: machine.id) != .ready)
-        }
-      }
-      .favorites(machineFavorites)
-      .labelsHidden()
-      if !sandboxChoices.isEmpty {
-        Autocomplete.Picker("Sandboxes", selection: selection) {
-          for choice in controller.presentedSandboxChoices(sandboxChoices) {
-            sandboxChoice(choice)
-          }
-        }
-        .favorites(machineFavorites)
-        .labelsHidden()
-      }
-      machinePickerFooter
-    }
-    .autocompleteSearchLabel("Search machines")
-    .autocompleteEmptyMessage("No matching machines")
+    MachineRunPicker(
+      controller: environment.machines,
+      machines: environment.machines.chatMachines,
+      selectedMachine: environment.machines.machine(for: controller.project.serverId),
+      sandboxChoices: controller.presentedSandboxChoices(sandboxChoices),
+      sandbox: controller.sandboxTarget,
+      isChecking: controller.sandboxTargetAvailability == .checking,
+      selection: machineSelection(controller)
+    )
     .onHover { trackHover(.machine, $0) }
     .help("Choose which machine this chat runs on")
-    .accessibilityLabel("Machine")
-    .accessibilityValue(chipText)
   }
 
   @ViewBuilder
@@ -145,39 +90,6 @@ extension NewChatView {
           openSettings()
         }
       )
-    }
-  }
-
-  private var machinePickerFooter: Autocomplete.Footer {
-    Autocomplete.Footer(id: "actions") {
-      Autocomplete.Action("Manage Machines…", systemImage: "gearshape.fill") {
-        SettingsRouter.shared.showMachines()
-        openSettings()
-      }
-      .help("Open Machine Settings")
-      Autocomplete.Action("Manage Sandboxes…", systemImage: "shippingbox.fill") {
-        SettingsRouter.shared.showSandboxes()
-        openSettings()
-      }
-      .help("Open Sandbox Settings")
-    }
-  }
-
-  private func sandboxChoice(_ choice: SandboxProfileChoice) -> Autocomplete.Choice<MachinePickerTarget> {
-    Autocomplete.Choice(choice.target.profileName, value: MachinePickerTarget.sandbox(choice.id)) {
-      CodevisorSymbol.sandboxVendor(choice.target.vendorId)
-    } label: {
-      SandboxChoiceLabel(choice: choice)
-    }
-    .help(sandboxChoiceHelp(choice))
-  }
-
-  private func sandboxChoiceHelp(_ choice: SandboxProfileChoice) -> String {
-    switch choice.availability {
-    case .checking: "Checking whether \(choice.target.profileName) can start"
-    case .available: "Start a new sandbox from this profile"
-    case let .unavailable(reason): reason
-    case let .full(reason): "\(choice.target.profileName) is full. \(reason)."
     }
   }
 
@@ -202,13 +114,6 @@ extension NewChatView {
     Binding(
       get: { controller.sandboxTarget.map { .sandbox($0.profileId) } ?? .machine(controller.project.serverId) },
       set: { selectMachineTarget($0, controller: controller) }
-    )
-  }
-
-  private var machineFavorites: Binding<[MachinePickerTarget]> {
-    Binding(
-      get: { favoriteMachineIDs.map(MachinePickerTarget.init(favoriteID:)) },
-      set: { favoriteMachineIDs = $0.map(\.favoriteID) }
     )
   }
 

@@ -91,13 +91,15 @@ struct BotEditorModelTests {
   }
 
   private func makeEnvironment(_ fake: SyncFakeServerClient) -> AppEnvironment {
-    AppEnvironment(
+    let environment = AppEnvironment(
       configCache: ConfigOptionCache(store: InMemoryStore()),
       settings: AppSettingsModel(store: InMemoryStore()),
       machineStore: InMemoryStore(),
       harnessService: PreviewHarnessService(),
       machineClientFactory: { _ in fake }
     )
+    environment.machines.markReady(for: CodevisorMachine.local.id)
+    return environment
   }
 
   private func editedBot(
@@ -199,7 +201,7 @@ struct BotEditorModelTests {
     #expect(try await fake.listBots().first?.projects.isEmpty == true)
   }
 
-  nonisolated private static let readyHarness = ServerHarnessCapability(
+  nonisolated static let readyHarness = ServerHarnessCapability(
     harness: ServerHarness(
       id: "codex", name: "Codex", symbolName: "sparkle", source: "registry", launchKind: "executable",
       enabled: true, readiness: ServerHarnessReadiness(state: "ready", detail: nil)),

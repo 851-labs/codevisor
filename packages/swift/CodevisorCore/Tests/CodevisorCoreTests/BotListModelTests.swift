@@ -1,3 +1,4 @@
+import CodevisorCloud
 import Foundation
 import Testing
 import CodevisorTestSupport
@@ -91,6 +92,25 @@ struct BotListModelTests {
 
     #expect(controller.allMachines.map(\.id) == [CodevisorMachine.local.id, twin.id])
     #expect(model.bots.map(\.serverId) == [CodevisorMachine.local.id])
+    #expect(model.botMachines.map(\.id) == [CodevisorMachine.local.id])
+  }
+
+  @Test("Sandbox bots stay in the list but their machines are never offered as destinations")
+  func sandboxBotsAreVisibleWithoutOfferingTheirMachines() async {
+    let sandbox = accountMachine("sandbox")
+    let fake = SyncFakeServerClient(projects: [], sessions: [])
+    fake.configureInfoId("sandbox-server")
+    fake.setBots([.fixture(name: "Helper")])
+    let controller = MachineController(
+      store: InMemoryStore(), projectList: ProjectListModel.fixture(), clientFactory: { _ in fake })
+    let provider = signIn(controller, machines: [sandbox])
+    provider.cloudMachines[0].ephemeral = CloudEphemeralOrigin(provider: "e2b", ownerDeviceId: "owner")
+    let model = BotListModel(machines: controller)
+
+    await controller.refreshStatus(for: sandbox.id)
+    await model.refresh(serverId: sandbox.id)
+
+    #expect(model.bots.map(\.serverId) == [sandbox.id])
     #expect(model.botMachines.map(\.id) == [CodevisorMachine.local.id])
   }
 

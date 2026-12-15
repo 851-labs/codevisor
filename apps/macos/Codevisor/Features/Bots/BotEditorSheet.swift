@@ -37,10 +37,13 @@ struct BotEditorSheet: View {
       subtitle: isCreating ? nil : subtitle,
       primaryTitle: confirmTitle,
       cancelTitle: "Cancel",
-      canCancel: !editor.isSaving,
+      canCancel: editor.canCancel,
       canContinue: editor.canSave,
       isBusy: editor.isSaving,
-      onCancel: { dismiss() },
+      onCancel: {
+        editor.cancelStartup()
+        dismiss()
+      },
       onContinue: { Task { await save() } },
       stepsInCard: false,
       icon: AnyView(BotEditableAvatar(editor: editor, size: Self.avatarSize) { editsMascot = true })
@@ -66,7 +69,9 @@ struct BotEditorSheet: View {
           }
         }
       }
+      .disabled(editor.isSaving || editor.needsWorkspaceLink)
     }
+    .interactiveDismissDisabled(editor.isSaving)
     .task(id: editor.modelCatalogKey) { await editor.loadModels() }
     .sheet(isPresented: isShowingProjectSetup) {
       if let setup = editor.projectSetup.setup {
@@ -86,13 +91,39 @@ struct BotEditorSheet: View {
   private var identityFields: some View {
     @Bindable var editor = editor
     TextField("Name", text: $editor.name, prompt: Text("Bot name"))
-    Picker("Machine", selection: $editor.serverId) {
-      ForEach(editor.machines) { machine in
-        Label(machine.name, systemImage: machine.icon.systemImage).tag(machine.id)
+    LabeledContent("Machine") {
+      if editor.canChangeMachine {
+        MachineRunPicker(
+          controller: environment.machines,
+          machines: editor.machines,
+          selectedMachine: environment.machines.chatMachine(for: editor.serverId),
+          sandboxChoices: editor.sandboxChoices,
+          sandbox: editor.sandboxTarget,
+          isChecking: editor.sandboxAvailability == .checking,
+          selection: machineSelection
+        )
+        .task(id: environment.machines.sandboxProfilesLoadKey(composerId: editor.serverId)) {
+          await environment.loadSandboxProfiles(onMachine: editor.serverId)
+        }
+      } else {
+        Text(editor.machineName)
       }
     }
-    .pickerStyle(.menu)
-    .disabled(!editor.canChangeMachine)
+    if let message = editor.sandboxNotice, !editor.needsWorkspaceLink {
+      Text(message).foregroundStyle(.secondary)
+    }
+  }
+
+  private var machineSelection: Binding<MachinePickerTarget> {
+    Binding(
+      get: { editor.sandboxTarget.map { .sandbox($0.id) } ?? .machine(editor.serverId) },
+      set: { selection in
+        switch selection {
+        case let .machine(id): editor.selectMachine(id)
+        case let .sandbox(id): editor.selectSandbox(id)
+        }
+      }
+    )
   }
 
   private var createTitle: String {
@@ -100,6 +131,7 @@ struct BotEditorSheet: View {
   }
 
   private var confirmTitle: String {
+    if editor.needsWorkspaceLink { return "Retry" }
     if editor.forkedBot != nil { return "Fork" }
     return isCreating ? "Create" : "Save"
   }
