@@ -31,7 +31,8 @@ export interface SandboxLifecycle {
   readonly start: (
     stopped: StoppedSandbox,
     spec: CreateSpec,
-    options: SandboxFieldValues
+    options: SandboxFieldValues,
+    reason?: "user" | "cleanup"
   ) => Promise<StartedSandbox>
   readonly stop: (providerMachineId: string) => Promise<StoppedSandbox>
   readonly destroy: (providerMachineId: string) => Promise<void>
@@ -43,9 +44,14 @@ export const sandboxLifecycle = (provider: SandboxProvider): SandboxLifecycle =>
   const id = provider.definition.id
   return {
     provider: id,
-    create: (spec, options) => provider.create(spec, options),
-    start: async (stopped, spec, options) => {
-      if (provider.pausing !== undefined) return provider.pausing.wake(stopped, spec, options)
+    create: async (spec, options) => {
+      const { waitUntilReady, ...created } = await provider.create(spec, options)
+      await waitUntilReady?.()
+      return created
+    },
+    start: async (stopped, spec, options, reason) => {
+      if (provider.pausing !== undefined)
+        return provider.pausing.wake(stopped, spec, options, reason)
       if (provider.resume === undefined) throw cannot(id, "start")
       await provider.resume(stopped.providerMachineId)
       return { providerMachineId: stopped.providerMachineId }

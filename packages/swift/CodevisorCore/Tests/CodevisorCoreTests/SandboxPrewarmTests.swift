@@ -7,6 +7,23 @@ import Testing
 @MainActor
 @Suite("Starting a sandbox before the first send")
 struct SandboxPrewarmTests {
+  @Test("Choosing a leased Mac only starts the lease on send")
+  func leasedMacWaitsForSend() async throws {
+    let client = PrewarmFakeServerClient()
+    let controller = makeController(client: client)
+    let profile = ServerSandboxProfile(
+      id: "mac", name: "Mac", vendor: "instabox", values: ["platform": .string("darwin")])
+    let target = SandboxTarget(profile: profile, vendor: nil, provider: nil)
+
+    controller.sandboxTarget = target
+    #expect(controller.sandboxPrewarm == nil)
+    #expect(target.runsInCloud)
+
+    let sent = try #require(controller.takeSandboxPrewarm(for: target, client: client))
+    #expect(await client.nextCreate().id == sent.machineId)
+    sent.finish()
+  }
+
   @Test("Picking a VM starts creating it at once, with no workspace until the send claims one")
   func pickingStartsCreating() async {
     let client = PrewarmFakeServerClient()

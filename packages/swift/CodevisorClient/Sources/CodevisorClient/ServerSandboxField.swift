@@ -34,6 +34,12 @@ public struct ServerSandboxField: Decodable, Equatable, Hashable, Sendable, Iden
   public var fallbackMax: Double?
   public var unit: String?
   public var capability: String?
+  public struct Visibility: Decodable, Equatable, Hashable, Sendable {
+    public var key: String
+    public var value: String
+  }
+
+  public var visibleWhen: Visibility?
   public var replacedBy: String?
 
   public var id: String { key }
@@ -107,7 +113,7 @@ public struct ServerSandboxField: Decodable, Equatable, Hashable, Sendable, Iden
 
   private enum CodingKeys: String, CodingKey {
     case key, label, type, required, choices, placeholder, help, description, min, max, steps, fallbackMax, unit
-    case capability, replacedBy
+    case capability, replacedBy, visibleWhen
     case defaultValue = "default"
   }
 }

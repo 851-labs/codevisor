@@ -8,7 +8,8 @@ export const SANDBOX_PROVIDER_IDS = [
   "e2b",
   "modal",
   "vercel",
-  "daytona"
+  "daytona",
+  "instabox"
 ] as const
 export type SandboxProviderId = (typeof SANDBOX_PROVIDER_IDS)[number]
 
@@ -25,6 +26,7 @@ export interface CreateSpec {
 }
 
 export interface CreatedMachine {
+  readonly waitUntilReady?: () => Promise<void>
   readonly providerMachineId: string
   readonly platform: MachinePlatform
   readonly expiresAt?: string
@@ -82,6 +84,7 @@ export interface SnapshotRef {
 export interface SandboxProviderDefinition {
   readonly id: SandboxProviderId
   readonly displayName: string
+  readonly setupInstructions?: string
   readonly sandboxNoun: string
   readonly platform: MachinePlatform
   readonly tested: boolean

@@ -32,6 +32,7 @@ export interface SandboxField {
   readonly fallbackMax?: number
   readonly unit?: string
   readonly capability?: string
+  readonly visibleWhen?: { readonly key: string; readonly value: string }
   readonly replacedBy?: string
 }
 
@@ -94,6 +95,8 @@ export const readFields = (
 ): SandboxFieldValues => {
   const values: Record<string, SandboxFieldValue> = {}
   for (const entry of fields) {
+    const condition = entry.visibleWhen
+    if (condition !== undefined && values[condition.key] !== condition.value) continue
     const value = readField(entry, raw[entry.key])
     if (value !== undefined) values[entry.key] = value
   }

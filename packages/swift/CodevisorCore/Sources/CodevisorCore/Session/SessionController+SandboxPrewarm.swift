@@ -30,7 +30,8 @@ extension SessionController {
     guard sandboxPrewarm?.key != wanted else { return }
 
     abandonSandboxPrewarm()
-    guard let wanted, sandboxTargetAvailability == .available, let client = sandboxClient(for: wanted.target)
+    guard let wanted, !wanted.target.requiresLease, sandboxTargetAvailability == .available,
+      let client = sandboxClient(for: wanted.target)
     else { return }
     sandboxPrewarm = SandboxPrewarm(key: wanted, project: project, harnessId: selectedHarnessId, client: client)
   }

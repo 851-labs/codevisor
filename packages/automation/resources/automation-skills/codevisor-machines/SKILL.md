@@ -1,6 +1,6 @@
 ---
 name: codevisor-machines
-description: Use when the user mentions another computer or machine by name, when a needed tool exists only on another machine (e.g. the MacBook's simulator or Xcode from a chat on the Mac Studio), when a command must run on another machine against your workspace (Swift tests on a Mac from a Linux chat), when work should run on a different machine or a throwaway sandbox (E2B, Modal, Vercel, Daytona, Tart, Apple Containers), or when a server or computer should become, or stop being, a Codevisor machine.
+description: Use when the user mentions another computer or machine by name, when a needed tool exists only on another machine (e.g. the MacBook's simulator or Xcode from a chat on the Mac Studio), when a command must run on another machine against your workspace (Swift tests on a Mac from a Linux chat), when work should run on a different machine or a throwaway sandbox (E2B, Modal, Vercel, Daytona, InstaBox, Tart, Apple Containers), or when a server or computer should become, or stop being, a Codevisor machine.
 ---
 
 # Codevisor machines
@@ -116,7 +116,7 @@ The CLI does the same things through the same routes: `codevisor machines add|in
 
 ## Sandboxes
 
-`sandboxes.*` manages throwaway machines from a vendor (Tart VMs or Apple Linux containers on a Mac, E2B, Modal, Vercel, Daytona, Tart Orchard). Each sandbox installs Codevisor, joins the account, gets this machine's harnesses, skills, MCPs and sign-ins copied over one way, and clones one project into its own workspace. Sandboxes cost the user money while they run, and carry `ephemeral: { provider, ownerDeviceId }` on their `machines.list()` items.
+`sandboxes.*` manages throwaway machines from a vendor (Tart VMs or Apple Linux containers on a Mac, E2B, Modal, Vercel, Daytona, InstaBox, Tart Orchard). Each sandbox installs Codevisor, joins the account, gets this machine's harnesses, skills, MCPs and sign-ins copied over one way, and clones one project into its own workspace. Sandboxes cost the user money while they run, and carry `ephemeral: { provider, ownerDeviceId }` on their `machines.list()` items.
 
 - **Vendors:** `sandboxes.vendors()` lists each vendor's `accountFields` (credentials, or the Mac that runs Tart) and `profileFields` (image, `cpu`, `memoryGiB`, lifetime…) with defaults and limits, plus this machine's `capabilities` and CPU/memory `maximums`.
 - **Providers** (a vendor plus its credentials or Mac): `sandboxes.providers_list()`, `providers_create({ provider, label?, values })`, `providers_update({ accountId, provider, values })`, `providers_delete({ accountId, confirm })`, `providers_limits({ accountId })` (the most the account's plan allows per profile field, such as `{ cpu, memoryGiB, diskGiB }` on Daytona or `{ vcpus }` on Vercel; empty when the vendor doesn't report it).

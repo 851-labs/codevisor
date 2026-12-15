@@ -11,6 +11,7 @@ Source artwork for the custom SF Symbols in `Sources/CodevisorUI/Resources/Symbo
 | Modal | [`favicon.svg`](https://modal.com/assets/favicon.svg) from [modal.com](https://modal.com), with its gradients filled solid |
 | Vercel | [`vercel-symbol-black.svg`](https://vercel.com/geist/brands/assets/vercel-symbol-black.svg) from [vercel.com/geist/brands](https://vercel.com/geist/brands) |
 | Daytona | [`src/assets/icons/logo-icon.svg`](https://github.com/daytonaio/docs/blob/main/src/assets/icons/logo-icon.svg) in daytonaio/docs |
+| InstaBox | [InstaBox favicon](https://instabox.sh/assets/d6db640d76e08001/favicon.svg) without the background |
 
 Regenerate the catalog after adding or editing a source:
 

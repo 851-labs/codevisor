@@ -29,8 +29,8 @@ struct SandboxEditProviderPage: View {
 
   var body: some View {
     SandboxSettingsForm(
-      title: "Edit Provider", actionTitle: "Save", canAct: draft.canSave && deleting == nil,
-      status: deletionStatus, isBusy: isSaving,
+      title: "Edit Provider", subtitle: vendor.setupInstructions, actionTitle: "Save",
+      canAct: draft.canSave && deleting == nil, status: deletionStatus, isBusy: isSaving,
       errorMessage: model.error(outside: draft.shownFields.map(\.key)), onAction: save, onDelete: delete
     ) {
       SandboxProviderFields(draft: $draft, vendor: vendor, model: model)

@@ -12,6 +12,8 @@ import {
   daytonaSdkClient,
   e2bAdapter,
   e2bSdkClient,
+  instaboxAdapter,
+  instaboxClient,
   modalAdapter,
   modalSdkClient,
   vercelAccountApi,
@@ -38,7 +40,8 @@ export const nodeSandboxRuntime = (detach: (work: Promise<unknown>) => void): Sa
     e2bAdapter(e2bSdkClient),
     modalAdapter(modalSdkClient),
     vercelAdapter(vercelSdkClient, vercelAccountApi),
-    daytonaAdapter(daytonaSdkClient)
+    daytonaAdapter(daytonaSdkClient),
+    instaboxAdapter(instaboxClient)
   ],
   detach,
   clock: { now: Date.now, sleep: (ms) => sleep(ms) },
