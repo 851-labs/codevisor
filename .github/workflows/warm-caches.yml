@@ -21,12 +21,7 @@ jobs:
           clean: true
           set-safe-directory: false
       - name: Select full Xcode
-        shell: bash
-        run: |
-          developer_dir="$(scripts/release/resolve-xcode.sh)"
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$developer_dir" xcodebuild -version
-          DEVELOPER_DIR="$developer_dir" xcrun swift --version
+        uses: ./.github/actions/select-xcode
       - name: Check GhosttyKit cache
         id: ghosttykit-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

@@ -21,12 +21,15 @@ const nativeInputs = [
   "packages/devtools/src/build-progress.ts"
 ]
 
+const xcodeInputs = [".xcode-version"]
+
 const hardwareCodecInputs = [
   "packages/swift/Package.swift",
   "packages/swift/Package.resolved",
   "packages/swift/ScreenSharing/**",
   "packages/swift/CodevisorNet/**",
   "packages/swift/TestSupport/**",
+  ...xcodeInputs,
   ...nativeInputs
 ]
 
@@ -106,13 +109,15 @@ const checkSteps = [
   pathStep("swift:format:check", "swift-style", [
     "**/*.swift",
     ".swift-format",
-    "scripts/swift-format.sh"
+    "scripts/swift-format.sh",
+    ...xcodeInputs
   ]),
   pathStep("swift:lint", "swift-style", [
     "**/*.swift",
     ".swiftlint.yml",
     ".swiftlint-baseline.json",
-    "scripts/swift-lint.mjs"
+    "scripts/swift-lint.mjs",
+    ...xcodeInputs
   ]),
   {
     name: "swift:test",
@@ -121,7 +126,12 @@ const checkSteps = [
     toolingArgs: swiftTestArgs,
     select: ({ files, context }) => {
       const inputs = files.filter((file) =>
-        matchesAny(file, ["packages/swift/**", ...nativeInputs, ...swiftTestScript(context)])
+        matchesAny(file, [
+          "packages/swift/**",
+          ...xcodeInputs,
+          ...nativeInputs,
+          ...swiftTestScript(context)
+        ])
       )
       return inputs.length === 0
         ? undefined

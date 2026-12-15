@@ -1,0 +1,22 @@
+name: Select full Xcode
+description: >-
+  Points DEVELOPER_DIR at the installed Xcode whose version matches .xcode-version and prints the
+  selected toolchain. Fails the job when that Xcode isn't installed, rather than leaving
+  DEVELOPER_DIR empty and building with whatever Xcode the runner defaults to.
+inputs:
+  any-version:
+    description: Fall back to any installed Xcode when the pinned one is missing
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ANY_VERSION: ${{ inputs.any-version }}
+      run: |
+        args=()
+        [[ "$ANY_VERSION" == true ]] && args+=(--any-version)
+        developer_dir="$(scripts/release/resolve-xcode.sh "${args[@]}")"
+        echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+        DEVELOPER_DIR="$developer_dir" xcodebuild -version
+        DEVELOPER_DIR="$developer_dir" xcrun swift --version
