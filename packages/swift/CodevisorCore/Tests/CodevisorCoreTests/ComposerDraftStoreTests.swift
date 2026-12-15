@@ -75,6 +75,56 @@ struct ComposerDraftStoreTests {
     }
   }
 
+  @Test("An existing chat recovers the local draft, quotes and files without changing harness or another chat")
+  func chatDraftSurvivesControllerAndAppReplacement() throws {
+    let store = InMemoryStore()
+    let staging = StagingFolder()
+    defer { staging.cleanUp() }
+    let sessionID = UUID()
+    let project = Project.fromFolder(URL(fileURLWithPath: "/fixture/project"), serverId: "local")
+    func open(_ drafts: ComposerDraftStore, server: String = "local", id: UUID? = nil) -> SessionController {
+      let controller = SessionController(
+        project: project, configCache: ConfigOptionCache(store: store), attachmentFiles: staging.files)
+      controller.configureExistingSession(
+        ChatSession(
+          id: id ?? sessionID, projectId: project.id, serverId: server, harnessId: "codex", agentSessionId: "agent",
+          title: "Test", createdAt: Date(timeIntervalSince1970: 1)))
+      controller.retainChatDraft(in: drafts)
+      return controller
+    }
+
+    let drafts = ComposerDraftStore(store: store, attachmentFiles: staging.files)
+    let first = open(drafts)
+    #expect(first.canEvictTranscript)
+    first.presentationClock.viewDidAppear()
+    #expect(!first.canEvictTranscript)
+    first.presentationClock.viewDidDisappear()
+    first.composerPrompt = TranscriptQuotedPrompt(
+      text: "Follow up \(TranscriptQuotedPrompt.quoteMarker)",
+      quotes: [TranscriptQuote(text: "A quote", messageID: "answer", role: .assistant)])
+    #expect(!first.canEvictTranscript)
+    let file = try staging.stage([1, 2], name: "notes.txt")
+    first.attachments.restore([
+      ComposerAttachment(
+        id: file.id, name: file.name, mimeType: file.mimeType, kind: .file, fileURL: file.fileURL,
+        state: .uploading)
+    ])
+    #expect(open(drafts).composerText == first.composerText)
+    open(drafts, server: "remote").composerText = "other"
+    #expect(open(drafts, id: UUID()).composerText.isEmpty)
+
+    let relaunched = ComposerDraftStore(store: store, attachmentFiles: staging.files)
+    let restored = open(relaunched)
+    #expect(restored.composerQuotes.first?.messageID == "answer")
+    #expect(restored.composerPrompt.readableText == "Follow up “A quote”")
+    #expect(restored.composerAttachments.first?.fileURL == file.fileURL)
+    restored.composerText = ""
+    restored.attachments.removeAttachment(id: file.id)
+    let afterClear = ComposerDraftStore(store: store, attachmentFiles: staging.files)
+    #expect(!open(afterClear).hasComposerDraft)
+    #expect(open(afterClear, server: "remote").composerText == "other")
+  }
+
   @Test("Pane drafts persist per pane, with staged attachment references, across instances")
   func paneDraftsPersist() throws {
     let store = InMemoryStore()

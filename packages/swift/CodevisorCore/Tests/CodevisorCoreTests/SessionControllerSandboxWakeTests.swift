@@ -13,7 +13,7 @@ struct SessionControllerSandboxWakeTests {
   func sendFromAWindowThatNeverConnected(bot: Bool, hasPowerState: Bool) async throws {
     let fixture = try WakeFixture()
     defer { fixture.tearDown() }
-    fixture.controller.presentBotConversation(bot)
+    if bot { fixture.controller.presentBotConversation() }
     if hasPowerState { await fixture.machines.loadSandboxMachineProfiles() }
     fixture.chat.openSessionFailure = .httpStatus(503, "unreachable")
     await fixture.controller.connectIfNeeded()
@@ -39,7 +39,7 @@ struct SessionControllerSandboxWakeTests {
   func retryAfterWakeFailure() async throws {
     let fixture = try WakeFixture()
     defer { fixture.tearDown() }
-    fixture.controller.presentBotConversation(true)
+    fixture.controller.presentBotConversation()
     await fixture.machines.loadSandboxMachineProfiles()
     fixture.owner.refuseNextWake()
     fixture.controller.composerText = "try again"
@@ -88,7 +88,7 @@ struct SessionControllerSandboxWakeTests {
   func sendToAnAwakeSandboxKeepsItUp(bot: Bool) async throws {
     let fixture = try WakeFixture()
     defer { fixture.tearDown() }
-    fixture.controller.presentBotConversation(bot)
+    if bot { fixture.controller.presentBotConversation() }
     fixture.comeOnline()
     fixture.finishWake()
     await fixture.machines.loadSandboxMachineProfiles()

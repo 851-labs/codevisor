@@ -274,6 +274,8 @@ extension SessionController {
 
   func handleSetupFailure(_ message: String, returnsToNewChat: Bool) {
     if returnsToNewChat {
+      if let serverSession { chatDrafts?[serverSession] = nil }
+      chatDrafts = nil
       setupPhases.removeAll()
       hasSentFirst = false
       pendingNewChatAnalytics = false

@@ -306,13 +306,7 @@ extension SessionController {
     isLoadingInitialHistory = false
   }
 
-  public func presentBotConversation(_ presents: Bool) {
-    guard presentedThread == nil else { return }
-    guard presents else {
-      presentsBotConversation = false
-      model?.presentsBotConversation = false
-      return
-    }
+  public func presentBotConversation() {
     guard !presentsBotConversation else { return }
     presentsBotConversation = true
     model?.presentBotConversation()

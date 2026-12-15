@@ -154,7 +154,7 @@ extension SessionModelTests {
       configCache: ConfigOptionCache(store: InMemoryStore())
     )
     controller.model = model
-    controller.presentBotConversation(true)
+    controller.presentBotConversation()
     await model.loadHistoryForInitialDisplay()
     await settleUntil { model.botLog.count == 1 }
 

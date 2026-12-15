@@ -88,9 +88,8 @@ struct BotConversationScreen: View {
     else { return }
     let controller = ChatControllerCache.shared.controller(
       for: session, project: project, workspaceId: bot.workspaceId, environment: environment)
-    controller.presentBotConversation(true)
     self.controller = controller
-    guard controller.model == nil, !controller.isConnecting else { return }
+    guard controller.model == nil || controller.showsCachedTranscript, !controller.isConnecting else { return }
     if session.agentSessionId?.isEmpty != false {
       await controller.prepare()
       controller.applyComposerDefaults()

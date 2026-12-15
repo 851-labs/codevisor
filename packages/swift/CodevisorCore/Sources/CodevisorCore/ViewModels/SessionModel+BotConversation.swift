@@ -105,7 +105,7 @@ extension SessionModel {
       for message in page.messages { mergeBotMessage(message) }
     }
     hasLoadedBotConversation = true
-    onBotConversationUpdate?(.newest(page))
+    if !page.messages.isEmpty { onBotConversationUpdate?(.newest(page)) }
   }
 
   private func leavesGap(_ page: ServerBotConversationPage) -> Bool {

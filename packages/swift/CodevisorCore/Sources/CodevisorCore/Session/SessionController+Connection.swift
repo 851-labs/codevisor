@@ -43,10 +43,7 @@ extension SessionController {
 
   public func retrySessionFailure() async {
     if case .failed = status, hasExistingAgentSession {
-      if let failedModel = model, failedModel !== cachedTranscriptModel {
-        model = nil
-        failedModel.shutdown()
-      }
+      preserveTranscriptForReconnect()
       await retry()
     } else if let model, model !== cachedTranscriptModel {
       await model.retrySessionFailure()
@@ -243,7 +240,7 @@ extension SessionController {
 
   public func reconnect() async {
     await connectionAttempt.cancelAndWait()
-    model = nil
+    preserveTranscriptForReconnect()
     status = .idle
     await connectIfNeeded()
   }
@@ -302,7 +299,7 @@ extension SessionController {
       session.agentSessionId = resumeAgentSessionId
     }
     let loadsExistingHistory = session.hasAgentSession || presentsBotConversation
-    if loadsExistingHistory { beginInitialHistoryLoading() }
+    if loadsExistingHistory, hasNothingToShow { beginInitialHistoryLoading() }
     defer {
       if loadsExistingHistory {
         finishInitialHistoryLoading(sessionId: session.id, outcome: "failed")
@@ -314,7 +311,7 @@ extension SessionController {
     let model = display.model
     let opened = try await openServerSession(session, serverClient: serverClient, awaiting: display.cachedLoad)
     supersedeCachedTranscriptLoad()
-    let showsCachedHistory = display.reusesCachedDisplay || cachedTranscriptModel === model
+    let showsCachedHistory = showsCachedTranscript
     session = try opened.response.session.chatSession(serverId: scopedServerId)
     if let data = opened.data { rememberOpenedTranscript(data) }
     self.serverSession = session
@@ -341,7 +338,6 @@ extension SessionController {
 
   private struct OpeningDisplay {
     let model: SessionModel
-    let reusesCachedDisplay: Bool
     let cachedLoad: Task<Void, Never>?
   }
 
@@ -358,15 +354,19 @@ extension SessionController {
       if loadsExistingHistory, presentsContent(of: cached) {
         finishInitialHistoryLoading(sessionId: session.id, outcome: "cached")
       }
-      return OpeningDisplay(model: cached, reusesCachedDisplay: true, cachedLoad: nil)
+      return OpeningDisplay(model: cached, cachedLoad: nil)
     }
 
     let transport = recordingPages(of: ServerSessionTransport(client: serverClient, sessionId: session.id))
     let model = makeServerSessionModel(transport: transport, harnessId: harnessId, sessionId: session.id)
+    if let previous = cachedTranscriptModel, previous === self.model {
+      model.copyDisplay(from: previous)
+      return OpeningDisplay(model: model, cachedLoad: nil)
+    }
     let cachedLoad = startCachedTranscriptLoad(
       in: model, transport: transport, sessionId: session.id, serverId: session.serverId,
       loadsExistingHistory: loadsExistingHistory)
-    return OpeningDisplay(model: model, reusesCachedDisplay: false, cachedLoad: cachedLoad)
+    return OpeningDisplay(model: model, cachedLoad: cachedLoad)
   }
 
   private func openServerSession(
@@ -391,13 +391,13 @@ extension SessionController {
     let transcript = model.transport.historyPage(from: opened.transcript)
     if replacingCachedDisplay {
       await model.loadHistoryReplacingCachedDisplay(preloaded: transcript)
-      cachedTranscriptModel = nil
     } else {
       await model.loadHistoryForInitialDisplay(preloaded: transcript)
-      retireCachedDisplay()
     }
     if presentsBotConversation { model.presentBotConversation() }
     await model.loadBotConversation(preloaded: opened.conversation)
+    if cachedTranscriptModel !== model { cachedTranscriptModel?.shutdown() }
+    cachedTranscriptModel = nil
   }
 
   private func adoptOpenedRuntime(

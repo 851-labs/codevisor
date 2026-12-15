@@ -123,11 +123,13 @@ final class SessionStore {
 
   func controller(for session: ChatSession, project: Project) -> SessionController {
     let key = SessionKey(session)
+    let isBot = environment.bots.isConversation(session)
     if let existing = controllers[key] {
+      if isBot { existing.presentBotConversation() }
       return existing
     }
 
-    if session.agentSessionId?.isEmpty != false,
+    if !isBot, session.agentSessionId?.isEmpty != false,
       let location = paneDraftLocation(for: session)
     {
       return paneDraft(
@@ -141,6 +143,8 @@ final class SessionStore {
     let controller =
       environment.pendingSends.adopt(serverId: session.serverId, sessionId: session.id, by: self)
       ?? makeController(for: session, project: project)
+    if isBot { controller.presentBotConversation() }
+    controller.retainChatDraft(in: environment.composerDrafts)
     environment.pendingSends.track(controller, ownedBy: self)
     controller.onAgentSessionCreated = { [weak projectList = environment.projectList] agentSessionId in
       projectList?.setAgentSessionId(

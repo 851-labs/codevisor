@@ -15,8 +15,7 @@ struct BotThreadScreen: View {
       controller: controller,
       focus: focus,
       presentationSurface: surface,
-      isReadOnly: true,
-      presentsBotConversation: true
+      isReadOnly: true
     )
     .environment(\.transcriptTopBar, .windowToolbar(minimumHeight: headerHeight))
     .overlay(alignment: .top) {

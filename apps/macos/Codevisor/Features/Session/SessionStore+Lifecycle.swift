@@ -25,6 +25,7 @@ extension SessionStore {
       environment.composerDrafts.clearDraft(forServer: controller.project.serverId)
     }
     controller.onDraftChange = nil
+    controller.retainChatDraft(in: environment.composerDrafts)
   }
 
   func reregister(_ controller: SessionController, from previous: ChatSession, to relocated: ChatSession) {

@@ -21,7 +21,6 @@ struct ComposerBar: View {
   var onWillSend: ((String, ServerPromptDelivery) -> Void)? = nil
 
   @Environment(\.accessibilityReduceMotion) var reduceMotion
-  @Environment(\.scenePhase) private var scenePhase
   @Environment(\.clientControlId) var clientControlId
   @Environment(\.openChat) var openChat
 
@@ -231,7 +230,7 @@ struct ComposerBar: View {
         collapsedHeight = height
       }
     }
-    .onAppear {
+    .onChange(of: ObjectIdentifier(controller), initial: true) {
       draft = controller.composerPrompt
       selection = NSRange(
         location: (controller.composerText as NSString).length,
@@ -271,13 +270,6 @@ struct ComposerBar: View {
       if !isVisible {
         slashMenuContentHeight = 0
       }
-    }
-    .onDisappear {
-      controller.composerPrompt = draft
-    }
-    .onChange(of: scenePhase) { _, phase in
-      guard phase == .background else { return }
-      controller.composerPrompt = draft
     }
     .photosPicker(
       isPresented: $isPickingPhotos,

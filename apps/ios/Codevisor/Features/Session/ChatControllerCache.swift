@@ -27,7 +27,9 @@ final class ChatControllerCache {
   ) -> SessionController {
     let key = Key(serverId: session.serverId, id: session.id)
     noteAccess(key)
+    let isBot = environment.bots.isConversation(session)
     if let existing = controllers[key] {
+      if isBot { existing.presentBotConversation() }
       if existing.project != project {
         existing.project = project
       }
@@ -50,7 +52,9 @@ final class ChatControllerCache {
       attachmentFiles: environment.composerDrafts.attachmentFiles
     )
     controller.clientCache = environment.clientCache
+    if isBot { controller.presentBotConversation() }
     controller.configureExistingSession(session)
+    controller.retainChatDraft(in: environment.composerDrafts)
     controller.onAgentSessionCreated = { [weak projectList = environment.projectList] agentSessionId in
       projectList?.setAgentSessionId(
         agentSessionId,
@@ -151,6 +155,7 @@ final class ChatControllerCache {
       environment.composerDrafts.clearDraft(forServer: session.serverId)
     }
     controller.onDraftChange = nil
+    controller.retainChatDraft(in: environment.composerDrafts)
     evictIfNeeded()
   }
 
@@ -237,7 +242,7 @@ final class ChatControllerCache {
   private func evictIfNeeded() {
     var idle = accessOrder.filter { key in
       guard let controller = controllers[key] else { return false }
-      if controller.isConnecting || controller.hasUnsentMessages { return false }
+      if controller.isConnecting || !controller.canEvictTranscript { return false }
       return !controller.isSending || controller.isTakingLongerThanExpected
     }
     while idle.count > Self.maxIdleControllers {

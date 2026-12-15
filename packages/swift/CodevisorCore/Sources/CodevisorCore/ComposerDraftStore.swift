@@ -64,6 +64,7 @@ public final class ComposerDraftStore {
   struct Persisted: Sendable {
     var machines: ComposerPersistedDrafts?
     var panes: ComposerPersistedPaneDrafts?
+    var chats: [String: ChatComposerDrafts.Draft] = [:]
   }
 
   public nonisolated static let defaultKey = "composer-drafts"
@@ -72,6 +73,7 @@ public final class ComposerDraftStore {
   private let store: any PersistenceStore
   private let key: String
   private let paneKey: String
+  let chats: ChatComposerDrafts
   private let persistenceOwner = UUID()
   public let attachmentFiles: ComposerAttachmentFileStore
   private var drafts: [String: Draft] = [:]
@@ -114,6 +116,7 @@ public final class ComposerDraftStore {
     self.attachmentFiles = attachmentFiles
     self.key = key
     self.paneKey = paneKey
+    chats = ChatComposerDrafts(store: store, drafts: persisted.chats)
     var migratedBlobKeys: [String] = []
     if let machines = persisted.machines {
       drafts = machines.machines.mapValues {
@@ -139,7 +142,7 @@ public final class ComposerDraftStore {
     paneKey: String = defaultPaneKey
   ) -> Persisted {
     let decoder = JSONDecoder()
-    var persisted = Persisted()
+    var persisted = Persisted(chats: ChatComposerDrafts.load(from: store))
     if let data = store.loadData(forKey: key) {
       do {
         persisted.machines = try decoder.decode(ComposerPersistedDrafts.self, from: data)
@@ -206,7 +209,8 @@ public final class ComposerDraftStore {
 
   public func removeUnreferencedAttachmentFiles() {
     let referenced = Set(
-      (Array(drafts.values) + Array(paneDrafts.values)).flatMap { $0.attachments.map(\.id) })
+      (Array(drafts.values) + Array(paneDrafts.values)).flatMap { $0.attachments.map(\.id) }
+    ).union(chats.attachmentIDs)
     let files = attachmentFiles
     let cutoff = Date()
     PersistenceEncoding.queue.async {

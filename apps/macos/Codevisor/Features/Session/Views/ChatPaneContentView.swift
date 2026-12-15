@@ -114,8 +114,7 @@ struct ChatPaneContentView: View {
         paneID: descriptor.id,
         controller: controller
       ),
-      isReadOnly: isReadOnly,
-      presentsBotConversation: role == .botConversation
+      isReadOnly: isReadOnly
     )
     .environment(\.allowsRemoteComputerUsePreview, true)
     .environment(\.callableBot, isReadOnly ? nil : threadsBot)

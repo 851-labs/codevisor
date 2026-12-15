@@ -32,7 +32,7 @@ struct ChatScreen: View {
   let focus: TerminalFocusController
   let presentationSurface: TranscriptPresentationSurface
   let isReadOnly: Bool
-  let presentsBotConversation: Bool
+  var presentsBotConversation: Bool { controller.presentsBotConversation }
   @State var historyLoadTask: Task<Void, Never>?
   @State var reportsScrollState = true
   @State var transcriptMount = TranscriptMountLatch()
@@ -64,14 +64,12 @@ struct ChatScreen: View {
     controller: SessionController,
     focus: TerminalFocusController,
     presentationSurface: TranscriptPresentationSurface,
-    isReadOnly: Bool = false,
-    presentsBotConversation: Bool = false
+    isReadOnly: Bool = false
   ) {
     self.controller = controller
     self.focus = focus
     self.presentationSurface = presentationSurface
     self.isReadOnly = isReadOnly
-    self.presentsBotConversation = presentsBotConversation
   }
 
   var paneHeaderClearance: CGFloat { transcriptTopBar?.heightWithinPane ?? 0 }
@@ -135,9 +133,6 @@ struct ChatScreen: View {
         historyLoadTask = nil
       }
       .task(id: ObjectIdentifier(presentationSurface)) { await mountTranscript() }
-      .onChange(of: presentsBotConversation, initial: true) {
-        controller.presentBotConversation(presentsBotConversation)
-      }
       .onChange(of: ObjectIdentifier(controller), initial: true) { QueuedPromptFlight.install(on: controller) }
       .onChange(of: ChatPresentationTarget(controller: controller, surface: presentationSurface)) { old, _ in
         present(replacing: old)

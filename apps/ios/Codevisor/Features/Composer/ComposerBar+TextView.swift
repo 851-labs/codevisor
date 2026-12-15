@@ -4,7 +4,12 @@ import SwiftUI
 extension ComposerBar {
   func composerTextView(topInset: CGFloat, resizesComposer: Bool) -> ComposerTextView {
     var editor = ComposerTextView(
-      content: $draft,
+      content: Binding(
+        get: { draft },
+        set: { value in
+          draft = value
+          controller.composerPrompt = value
+        }),
       selection: $selection,
       pendingEdit: pendingTextEdit,
       handoffID: textEditorHandoffID,
