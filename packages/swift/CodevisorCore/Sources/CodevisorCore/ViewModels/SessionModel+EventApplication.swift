@@ -276,12 +276,10 @@ extension SessionModel {
   private func resolveTurnQuestion(_ resolution: QuestionResolution) {
     applyTurnQuestionUpdate(.questionResolved(resolution), questionId: resolution.questionId)
     guard let continuation = resolution.assistantItemId.flatMap(UUID.init(uuidString:)),
-      activeItem == nil
+      itemIndex(of: continuation) == nil
     else { return }
 
-    startActiveBubble()
-    adoptActiveAssistantItemIdentity(continuation)
-    markSending()
+    startAssistantItem(continuation)
   }
 
   private func applyAnswer(_ resolution: QuestionResolution) {
@@ -295,6 +293,7 @@ extension SessionModel {
   }
 
   private func applyTranscriptUpdate(_ update: SessionUpdate) {
+    if case .agentThoughtChunk(_, _, nil) = update, pendingQuestionSectionIndex != nil { return }
     if appliedToOwningItem(update) { return }
 
     applyToGeneratingTurn(update)
@@ -342,9 +341,18 @@ extension SessionModel {
   }
 
   private func owningItemIndex(for update: SessionUpdate) -> Int? {
-    guard let ownerId = updateRoutes.owner(of: update) else { return nil }
+    if let ownerId = updateRoutes.owner(of: update) { return itemIndex(of: ownerId) }
+    return pendingQuestionSectionIndex
+  }
 
-    return itemIndex(of: ownerId)
+  private var pendingQuestionSectionIndex: Int? {
+    guard case let .assistant(message) = activeItem ?? settledConversation.last else { return nil }
+    guard
+      message.turn.interactions.items.contains(where: \.isPending)
+        || message.turn.setupRequests.contains(where: { $0.state == .pending })
+    else { return nil }
+
+    return itemCount - 1
   }
 
   private func itemIndex(of ownerId: UUID) -> Int? {
