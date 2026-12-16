@@ -116,18 +116,14 @@ to increase deletion counts.
 
 Never edit source or tests while a test run is still running in the checkout.
 
-1. Run the steps under "Run the tests" in the `writing-tests` skill for every
-   touched package: the smallest owner and sibling tests, coverage, typecheck,
-   then format, lint, and the size ratchet.
+1. Follow "Run the tests" in the `writing-tests` skill. Check package coverage
+   locally when needed to verify that removing tests preserves a threshold.
 2. For removed source greps or plan assertions, run the executable script or
    dry run that owns the real contract.
 3. Inspect `git diff --numstat`; report production and tooling separately from
    tests and test support.
 4. After final audit edits, review the diff with your harness's code review if
    it has one (in Claude Code, the built-in `code-review` skill).
-
-`bun run check`, the pre-push hook, and Build on main are described in the
-same section of `writing-tests`; allow them time rather than bypassing them.
 
 ## Landing and continuation
 

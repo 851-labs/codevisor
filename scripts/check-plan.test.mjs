@@ -36,6 +36,37 @@ test("a change with no matching inputs runs only the always-on checks", () => {
   )
 })
 
+test("pre-push runs only static checks even when tooling changes would select every suite", () => {
+  const files = [
+    "apps/server/src/server.ts",
+    "scripts/release/build.mjs",
+    "packages/swift/UI/Button.swift",
+    "scripts/check-cloud-migrations.mjs"
+  ]
+  for (const changes of [files, [...files, "bun.lock"]]) {
+    const plan = planChecks({ files: changes, context, prePush: true })
+    assert.deepEqual(
+      plan.filter(({ run }) => run).map(({ step }) => step.name),
+      [
+        "format:check",
+        "lint",
+        "comments:check",
+        "ratchet:check",
+        "boundaries",
+        "cloud:migrations:check",
+        "swift:format:check",
+        "swift:lint"
+      ]
+    )
+  }
+})
+
+test("pre-push targets the changed files and leaves unrelated Swift checks to the full plan", () => {
+  const files = ["scripts/check.mjs", "apps/server/src/server.ts"]
+  const paths = ["./scripts/check.mjs", "./apps/server/src/server.ts"]
+  assert.deepEqual(planned(files, { prePush: true }), { "format:check": paths, lint: paths })
+})
+
 test("JavaScript changes run turbo for the changed packages and their dependents", () => {
   assert.deepEqual(planned(["packages/db/src/db.ts", "apps/server/src/server.ts"]), {
     typecheck: ["--filter=...@codevisor/db", "--filter=...@codevisor/server"],

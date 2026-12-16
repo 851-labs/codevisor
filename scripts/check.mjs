@@ -25,9 +25,17 @@ const git = (...args) =>
   execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
 
 function parseCheckArguments(argv) {
-  const options = { all: false, base: "HEAD", dryRun: false, list: false, lanes: undefined }
+  const options = {
+    all: false,
+    base: "HEAD",
+    dryRun: false,
+    list: false,
+    lanes: undefined,
+    prePush: false
+  }
   for (const argument of argv) {
     if (argument === "--all") options.all = true
+    else if (argument === "--pre-push") options.prePush = true
     else if (argument === "--dry-run") options.dryRun = true
     else if (argument === "--list") options.list = true
     else if (argument.startsWith("--base=")) options.base = argument.slice("--base=".length)
@@ -35,7 +43,7 @@ function parseCheckArguments(argv) {
       options.lanes = argument.slice("--lanes=".length).split(",")
     else {
       throw new Error(
-        `usage: check.mjs [--all] [--base=<ref>] [--lanes=<lane,…>] [--dry-run | --list] (unknown argument ${argument})`
+        `usage: check.mjs [--all] [--pre-push] [--base=<ref>] [--lanes=<lane,…>] [--dry-run | --list] (unknown argument ${argument})`
       )
     }
   }
@@ -233,9 +241,12 @@ async function main() {
   const options = parseCheckArguments(process.argv.slice(2))
   const baseCommit = git("merge-base", options.base, "HEAD").trim()
   const files = changedFiles(baseCommit)
-  const plan = planChecks({ files, all: options.all, context: gatherContext() }).map((entry) =>
-    inSelectedLanes(entry, options.lanes)
-  )
+  const plan = planChecks({
+    files,
+    all: options.all,
+    prePush: options.prePush,
+    context: gatherContext()
+  }).map((entry) => inSelectedLanes(entry, options.lanes))
   await mkdir(logDirectory, { recursive: true })
   const passed = await readPassedState()
   const results = []

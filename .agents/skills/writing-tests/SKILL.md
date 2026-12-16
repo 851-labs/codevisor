@@ -228,9 +228,9 @@ real clock reads, tiny deadlines, random input, fixed ports, and leaked tasks.
 Inspect each match; fake timer callbacks and production watchdogs are not
 automatically defects.
 
-Run the affected test target, then its typecheck and relevant coverage checks
-(see [Run the tests](#run-the-tests)). Run the full applicable suites after
-broad changes. For repaired races, repeat
+Run focused tests and typecheck affected packages during development
+(see [Run the tests](#run-the-tests)). Widen the test selection when a
+change affects other behavior or shared fixtures. For repaired races, repeat
 the affected suite with different test order/seed and ordinary parallelism;
 do not enable retries. A passing repetition is supporting evidence, not proof
 of determinism. Explain which source of nondeterminism was removed.
@@ -253,18 +253,19 @@ Node on PATH (see the `running-dev` skill).
    suites, `swift test --package-path packages/swift --filter <Suite>` (suites
    listed in `packages/swift/main-serial-executor-suites.json` must run through
    `bun run swift:test` instead).
-2. Run `bun run test:coverage` in each touched TypeScript package so coverage
-   thresholds are checked.
-3. Typecheck the touched packages:
+2. Typecheck affected TypeScript packages with
    `bunx turbo run typecheck --filter=<package> ...`.
-4. Run `bun run format:check`, `bun run lint`, `bun run ratchet:check`, and
-   `git diff --check`.
+3. Run `git diff --check` and tophat the affected workflow.
 
-`bun run check` runs every check your changes can affect against `HEAD`
-(`bun run check -- --dry-run` lists them), including the Swift suites when
-Swift changed. The pre-push hook runs the same plan against `origin/main`
-without the Swift suites, and Build runs all of it on main after the merge; allow
-them time rather than bypassing them. `bun run check:all` runs everything.
+The pre-push hook runs only static checks against `origin/main`. Preview
+them with `bun run check -- --base=origin/main --pre-push --dry-run`.
+Build runs the affected suites and enforces coverage on main after the
+merge. Reuse your focused results when shipping.
+
+For local investigation, `bun run test:coverage` in a package checks its
+coverage thresholds. `bun run check` runs the checks affected by changes
+against `HEAD`, including tests. Add `-- --dry-run` to preview them.
+`bun run check:all` runs everything. These are optional when shipping.
 
 ## References
 

@@ -22,9 +22,11 @@ The repo's skills are in `.agents/skills`. Run, build, and stop Codevisor throug
 
 Never stop processes by pattern: no `pkill`, no `killall`, no `kill -1`, and no `kill` fed straight from `pgrep`, `pidof`, `ps`, or `lsof`. They match every worktree's dev runners and every chat's harness on this machine, including other agents' work. Find the PIDs with `pgrep -fl <pattern>` (options before the pattern), check them, then `kill <pid>` only the ones you started, or stop the background task you started. A hook (`scripts/agent-hooks/kill-guard.mjs`) blocks the broad forms.
 
+During development, run focused tests for the behavior you change and typecheck affected TypeScript packages. The pre-push hook runs only static checks. Build runs the affected test suites and enforces coverage on main after the merge. There's no need to run package coverage or `bun run check` just to ship.
+
 There are two ways to ship, and every change goes through a PR, never a direct push to main:
 
-- When the user is ready to ship their changes, ship them with `bun run ship`. It opens a PR for the change and merges it. The checks run on main after the merge, and the build waits for them.
+- When the user is ready to ship their changes, ship them with `bun run ship`. It opens a PR for the change and merges it.
 - When the user asks for a review first, use `bun run ship --review`. It opens the PR and stops. Merge it with `gh pr merge --squash` only after the user approves. Linear ticket work takes this review flow by default (the `working-linear-tickets` skill); when the user says to ship it, that is their approval to merge, and `bun run ship` applies.
 
-Both ship only committed work from a branch other than main, rebase it onto `origin/main`, and push it, which runs the pre-push checks. `--title` and `--body` or `--body-file` set the PR's text; without them it is filled from the commits.
+Both ship only committed work from a branch other than main, rebase it onto `origin/main`, and push it. Use `--title` and `--body` or `--body-file` to set the PR's text. By default it comes from the commits.
