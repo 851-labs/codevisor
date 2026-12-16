@@ -7,12 +7,12 @@ import Testing
 @MainActor
 @Suite("Starting a sandbox before the first send")
 struct SandboxPrewarmTests {
-  @Test("Choosing a leased Mac only starts the lease on send")
-  func leasedMacWaitsForSend() async throws {
+  @Test("Choosing a leased Mac only starts the lease on send", arguments: ["instabox", "daytona"])
+  func leasedMacWaitsForSend(vendor: String) async throws {
     let client = PrewarmFakeServerClient()
     let controller = makeController(client: client)
     let profile = ServerSandboxProfile(
-      id: "mac", name: "Mac", vendor: "instabox", values: ["platform": .string("darwin")])
+      id: "mac", name: "Mac", vendor: vendor, values: ["platform": .string("darwin")])
     let target = SandboxTarget(profile: profile, vendor: nil, provider: nil)
 
     controller.sandboxTarget = target

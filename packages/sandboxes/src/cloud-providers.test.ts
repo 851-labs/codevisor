@@ -390,6 +390,8 @@ describe("provider catalog", () => {
       InstaBox: { defaults: { platform: "linux", vcpus: "4", pauseAfter: "30" }, secrets: 1 },
       Daytona: {
         defaults: {
+          platform: "linux",
+          macImage: "base-macos",
           image: "debian:bookworm-slim",
           cpu: 2,
           memoryGiB: 4,

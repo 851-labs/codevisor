@@ -141,13 +141,10 @@ sandboxSettingsRoutes.get("/api/sandbox-profiles/availability", (c) =>
 const requestedProfile = async (c: SandboxContext, caller: Caller) => {
   const request = await body(c, SaveSandboxProfileRequest)
   const platform = request.values.platform
-  const mac =
-    request.provider === "instabox" && typeof platform === "string" && platform.trim() === "darwin"
-  if (mac && !isPerson(caller)) {
-    throw new SandboxFailure(
-      403,
-      "Set up InstaBox Mac profiles in the Codevisor app's sandbox settings."
-    )
+  const mac = typeof platform === "string" && platform.trim() === "darwin"
+  const leased = request.provider === "instabox" || request.provider === "daytona"
+  if (mac && leased && !isPerson(caller)) {
+    throw new SandboxFailure(403, "Set up Mac profiles in the Codevisor app's sandbox settings.")
   }
   return request
 }

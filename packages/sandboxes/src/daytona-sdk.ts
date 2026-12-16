@@ -1,8 +1,17 @@
 import { randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 
-import { Daytona, DaytonaNotFoundError, Image, type Sandbox } from "@daytona/sdk"
+import {
+  DaytonaError,
+  DaytonaNotFoundError,
+  Image,
+  RootOnlyClientV0 as Daytona,
+  type Sandbox
+} from "@daytona/sdk/v0"
+import { DaytonaError as V2Error } from "@daytona/sdk/v2"
 
+import { daytonaMacClient } from "./daytona-mac.js"
+import { DAYTONA_DEFAULT_API_URL } from "./daytona.js"
 import type {
   DaytonaClient,
   DaytonaCreateRequest,
@@ -19,6 +28,8 @@ const pollGraceMs = 60 * 1000
 
 export const daytonaSdkClient = (credentials: DaytonaCredentials): DaytonaClient => {
   const daytona = new Daytona(credentials)
+  const cloud = credentials.apiUrl === DAYTONA_DEFAULT_API_URL
+  const macs = cloud ? daytonaMacClient(credentials) : undefined
   const lookup = async (sandboxId: string): Promise<Sandbox | undefined> => {
     try {
       return await daytona.get(sandboxId)
@@ -28,6 +39,7 @@ export const daytonaSdkClient = (credentials: DaytonaCredentials): DaytonaClient
     }
   }
   return {
+    ...(macs === undefined ? {} : { mac: macs.mac }),
     create: async (request, onLog) => sandboxInfo(await createSandbox(daytona, request, onLog)),
     upload: async (sandboxId, path, content) => {
       const sandbox = await daytona.get(sandboxId)
@@ -50,13 +62,36 @@ export const daytonaSdkClient = (credentials: DaytonaCredentials): DaytonaClient
       await (await lookup(sandboxId))?.delete()
     },
     list: async (labels) => {
-      const sandboxes: DaytonaSandboxInfo[] = []
-      for await (const sandbox of daytona.list({ labels })) sandboxes.push(sandboxInfo(sandbox))
-      return sandboxes
+      const linux = listLinux(daytona, labels)
+      if (!macs) return linux
+      const [containers, vms] = await Promise.all([
+        authorized(linux),
+        authorized(macs.list(labels))
+      ])
+      if (containers === undefined && vms === undefined) {
+        throw new Error("Check your Daytona API key and its sandbox permissions.")
+      }
+      return [...(containers ?? []), ...(vms ?? [])]
     },
     email: () => userEmail(credentials),
     sandboxLimits: () => sandboxLimits(credentials)
   }
+}
+
+const authorized = async (list: Promise<DaytonaSandboxInfo[]>) => {
+  try {
+    return await list
+  } catch (cause) {
+    const denied = cause instanceof DaytonaError || cause instanceof V2Error
+    if (denied && (cause.statusCode === 401 || cause.statusCode === 403)) return undefined
+    throw cause
+  }
+}
+
+const listLinux = async (daytona: Daytona, labels: Record<string, string>) => {
+  const sandboxes: DaytonaSandboxInfo[] = []
+  for await (const sandbox of daytona.list({ labels })) sandboxes.push(sandboxInfo(sandbox))
+  return sandboxes
 }
 
 const createSandbox = (
