@@ -18,7 +18,7 @@ struct ProjectsSettingsScreen: View {
   }
 
   private var readyMachines: [CodevisorMachine] {
-    environment.machines.allMachines.filter {
+    environment.machines.chatMachines.filter {
       !$0.isLocal && environment.machines.availability(for: $0.id) == .ready
     }
   }

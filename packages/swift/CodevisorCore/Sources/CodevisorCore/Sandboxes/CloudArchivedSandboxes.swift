@@ -17,7 +17,11 @@ public final class CloudArchivedSandboxes {
   @ObservationIgnored private var restoring: Set<String> = []
   @ObservationIgnored private var isRefreshing = false
   @ObservationIgnored private var sharedWith: [String: Set<String>] = [:]
-  public init() {}
+  private let migration: SandboxArchiveMigration?
+
+  public init(cache: ClientCache? = nil) {
+    migration = cache.map(SandboxArchiveMigration.init)
+  }
 
   func connect(
     to provider: @escaping () -> (any CloudMachineProviding)?,
@@ -46,6 +50,7 @@ public final class CloudArchivedSandboxes {
     guard let all = try? await client.sandboxes() else { return }
     let waiting = all.filter { $0.resolvedState == .archived && $0.keptInCloud == true }
     keep(waiting)
+    await migration?.run(all, client: client)
     guard let identity = cloud.appDeviceIdentity, !waiting.isEmpty else { return }
     let devices = await accountDevices(cloud: cloud, client: client)
     for sandbox in waiting {

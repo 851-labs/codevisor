@@ -17,7 +17,7 @@ public struct FleetMachineInfo: Identifiable, Equatable, Sendable {
 
   @MainActor
   public static func all(_ machines: MachineController) -> [FleetMachineInfo] {
-    machines.allMachines.map { machine in
+    machines.chatMachines.map { machine in
       FleetMachineInfo(
         id: machine.id,
         name: machine.name,

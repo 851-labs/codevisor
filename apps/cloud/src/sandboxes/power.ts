@@ -66,6 +66,7 @@ export const startSandbox = async (
     return await record.replace({
       ...rest,
       providerMachineId: awake.providerMachineId,
+      ...(reason === "user" ? { archiveMigration: { state: "complete" as const } } : {}),
       lastActiveAt: isoNow(deps),
       ...(awake.expiresAt === undefined ? {} : { expiresAt: awake.expiresAt }),
       ...(kept.length === 0 ? {} : { leftoverSnapshots: kept })

@@ -228,7 +228,7 @@ struct HarnessAccountMachinePicker<Editor: View>: View {
   var body: some View {
     Form {
       Section("Machines") {
-        ForEach(environment.machines.allMachines) { machine in
+        ForEach(environment.machines.chatMachines) { machine in
           Group {
             if reachable(machine), let harness = harnesses[machine.id], harness.isReady {
               NavigationLink {

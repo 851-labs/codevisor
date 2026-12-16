@@ -5,6 +5,8 @@ import { messageOf } from "./errors.js"
 import { connectFor, type ManagerDeps } from "./manager-deps.js"
 import { startSandbox, stopSandbox } from "./power.js"
 import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
+import { destroySandbox } from "./teardown.js"
+import { linkedWorkspaceArchived } from "./workspace-archive.js"
 
 const MINUTE = 60 * 1000
 const CYCLE_MARGIN_MS = 30 * MINUTE
@@ -14,7 +16,8 @@ const BACKSTOP_SLACK_MS = 5 * MINUTE
 const RUNNING_TURN_STATES: ReadonlySet<unknown> = new Set(["working", "waitingForUser"])
 
 export const tendSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
-  if (sandbox.state !== "ready" || sandbox.power !== undefined) return
+  if (sandbox.state !== "ready") return
+  if (sandbox.power !== undefined) return
   const providerMachineId = sandbox.providerMachineId
   if (providerMachineId === undefined) return
   const { provider, options } = await connectFor(deps, sandbox)
@@ -31,9 +34,18 @@ export const tendSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<
     await deps.records.put({ ...sandbox, power: "paused" })
     return
   }
+  const reach = sandboxReach(provider, providerMachineId)
+  const archived = await linkedWorkspaceArchived(reach, sandbox).catch(async (cause: unknown) => {
+    await deps.log(sandbox.id, [`Checking the workspace failed: ${messageOf(cause)}`])
+    return false
+  })
+  if (archived) {
+    await destroySandbox(deps, sandbox, "workspace")
+    return
+  }
   const now = deps.services.runtime.clock.now()
   const lastActive = Math.max(
-    await activityOf(sandboxReach(provider, providerMachineId), now),
+    await activityOf(reach, now),
     timeOf(sandbox.lastActiveAt),
     timeOf(sandbox.workspaceOpenedAt),
     timeOf(sandbox.createdAt)

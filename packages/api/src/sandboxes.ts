@@ -125,6 +125,13 @@ export const Sandbox = Schema.Struct({
   leftoverSnapshots: Schema.optional(Schema.Array(Schema.String)),
   keptInCloud: Schema.optional(Schema.Boolean),
   destroyWaitsForDevice: Schema.optional(Schema.Boolean),
+  archiveMigration: Schema.optional(
+    Schema.Union([
+      Schema.Struct({ state: Schema.Literal("pending"), retryAt: Schema.Number }),
+      Schema.Struct({ state: Schema.Literal("complete") })
+    ])
+  ),
+  destroyingForArchive: Schema.optional(Schema.Boolean),
   destroyingSince: Schema.optional(Schema.String),
   archivedAt: Schema.optional(Schema.String),
   restoreFrom: Schema.optional(Schema.String),

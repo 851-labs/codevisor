@@ -14,7 +14,7 @@ struct ProjectsSettingsView: View {
   }
 
   private var readyMachineIds: [String] {
-    environment.machines.allMachines
+    environment.machines.chatMachines
       .filter { environment.machines.availability(for: $0.id) == .ready }
       .map(\.id)
   }

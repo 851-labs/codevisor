@@ -70,6 +70,11 @@ public struct CloudSandboxClient: SandboxClienting {
     try await get("/api/sandboxes")
   }
 
+  public func requestArchiveCheck(id: String, deviceId: String, workspaceId: UUID) async throws {
+    let body = ["deviceId": deviceId, "workspaceId": workspaceId.uuidString.lowercased()]
+    _ = try await perform("POST", "/api/sandboxes/\(component(id))/archive-check", JSONEncoder().encode(body))
+  }
+
   public func destroySandbox(id: String) async throws {
     _ = try await perform("DELETE", "/api/sandboxes/\(component(id))", nil)
   }

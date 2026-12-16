@@ -62,8 +62,11 @@ public final class McpGlobalModel {
   }
 
   public func load(in environment: AppEnvironment) async {
-    let machineIds = environment.machines.allMachines.map(\.id)
-    state.retainMachines(Set(machineIds))
+    let machineIds = environment.machines.chatMachines.map(\.id)
+    let retained = Set(machineIds)
+    state.retainMachines(retained)
+    latestRequest = latestRequest.filter { retained.contains($0.key) }
+    browserByMachine = browserByMachine.filter { retained.contains($0.key) }
     let fetches = machineIds.map { machineId in
       let client = environment.machines.client(for: machineId)
       return Task { @MainActor [weak self] in await self?.fetch(machineId, from: client) }
@@ -74,6 +77,7 @@ public final class McpGlobalModel {
   }
 
   public func load(_ machineId: String, in environment: AppEnvironment) async {
+    guard !environment.machines.isSandbox(machineId) else { return }
     await fetch(machineId, from: environment.machines.client(for: machineId))
   }
 

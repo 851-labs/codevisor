@@ -21,6 +21,7 @@ public struct SandboxOwner: Sendable {
 
 public struct SandboxMachineProfilesLoadKey: Equatable, Sendable {
   let sandboxDeviceIds: Set<String>
+  let pendingArchiveMachines: Set<String>
   let ownerAvailabilities: [String: ServerAvailability?]
   let revision: Int
 }

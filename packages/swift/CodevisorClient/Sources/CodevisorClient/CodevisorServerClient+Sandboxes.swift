@@ -32,13 +32,19 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
   public var workspaceName: String?
   public var keptInCloud: Bool?
   public var destroyWaitsForDevice: Bool?
+  public struct ArchiveMigration: Decodable, Equatable, Sendable {
+    public let state: String
+  }
+
+  public var createdOn: String?
+  public var archiveMigration: ArchiveMigration?
   public var createdAt: String?
   public var archivedAt: String?
 
   private enum CodingKeys: String, CodingKey {
     case id, name, state, profileId, profileName, accountId, deviceId, remoteProjectId, workspaceId, plan, steps
     case power, error, restoresWorkspace, projectId, workspaceName, keptInCloud, destroyWaitsForDevice
-    case createdAt, archivedAt
+    case createdOn, archiveMigration, createdAt, archivedAt
     case vendor = "provider"
   }
 

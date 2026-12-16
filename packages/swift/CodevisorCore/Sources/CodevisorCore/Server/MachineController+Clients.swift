@@ -48,9 +48,14 @@ extension MachineController {
   public var sandboxMachineProfilesLoadKey: SandboxMachineProfilesLoadKey {
     SandboxMachineProfilesLoadKey(
       sandboxDeviceIds: Set(sandboxCloudMachines.map(\.deviceId)),
+      pendingArchiveMachines: pendingSandboxArchives,
       ownerAvailabilities: sandboxOwnerMachineIds.mapValues { $0.map(availability(for:)) },
       revision: sandboxSettingsRevision
     )
+  }
+
+  private var pendingSandboxArchives: Set<String> {
+    (navigationStore?.pendingWorkspaceArchiveMachines ?? []).filter { isSandbox($0) }
   }
 
   public func loadSandboxMachineProfiles() async {
@@ -63,6 +68,13 @@ extension MachineController {
     }
     await sandboxMachineProfiles.load(from: owners)
     navigationStore?.setRestoring(sandboxMachineProfiles.restoringWorkspaces)
+    for id in pendingSandboxArchives {
+      do {
+        try await requestSandboxWake(forMachineId: id)
+      } catch {
+        Log.sync.error("Could not wake sandbox for workspace archive: \(error.localizedDescription, privacy: .public)")
+      }
+    }
   }
 
   public func restoringWorkspace(_ id: UUID) -> RestoringWorkspace? {
@@ -75,6 +87,15 @@ extension MachineController {
   }
 
   public func wakeSandbox(forMachineId id: String) async throws {
+    do {
+      try await requestSandboxWake(forMachineId: id)
+    } catch {
+      sandboxSettingsRevision += 1
+      throw error
+    }
+  }
+
+  private func requestSandboxWake(forMachineId id: String) async throws {
     guard let paused = sandboxPower(forMachineId: id), paused.power == .paused else { return }
     guard let cloud = cloudMachine(forMachineId: id), let origin = cloud.ephemeral,
       let owner = sandboxOwnerClient(of: origin)
@@ -87,7 +108,6 @@ extension MachineController {
       if sandboxPower(forMachineId: id)?.sandboxId == paused.sandboxId {
         sandboxMachineProfiles.setPower(.paused, device: cloud.deviceId, ownedBy: origin.ownerDeviceId)
       }
-      sandboxSettingsRevision += 1
       throw error
     }
   }

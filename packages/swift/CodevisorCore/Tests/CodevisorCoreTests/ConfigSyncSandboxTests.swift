@@ -32,7 +32,7 @@ struct ConfigSyncSandboxTests {
     return ConfigSync(machines: controller, store: InMemoryStore())
   }
 
-  @Test("New chats can target every machine except a sandbox, which belongs to its workspace")
+  @Test("New chats and settings include offline account machines but skip workspace sandboxes")
   func chatMachinesSkipSandboxes() async {
     let controller = MachineController(
       store: InMemoryStore(),
@@ -42,6 +42,9 @@ struct ConfigSyncSandboxTests {
     let provider = signIn(controller, machines: [regular, sandbox])
     provider.cloudMachines = provider.cloudMachines.map(markingSandboxSandbox)
 
+    controller.markFailed(for: regular.id, message: "offline")
+
+    #expect(FleetMachineInfo.all(controller).map(\.id) == ["local", regular.id])
     #expect(controller.chatMachines.map(\.id).contains(regular.id))
     #expect(!controller.chatMachines.map(\.id).contains(sandbox.id))
     #expect(controller.allMachines.map(\.id).contains(sandbox.id))

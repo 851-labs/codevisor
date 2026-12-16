@@ -7,6 +7,7 @@ public final class NavigationStore {
   @ObservationIgnored public private(set) var projection = NavigationProjection.empty
   public private(set) var cacheSummary: [String: Bool] = [:]
   public private(set) var revision: UInt64 = 0
+  private(set) var pendingWorkspaceArchiveMachines: Set<String> = []
 
   @ObservationIgnored public let workspaceEntries = NavigationWorkspaces()
   @ObservationIgnored let layouts: DeviceLayoutStore
@@ -241,6 +242,12 @@ public final class NavigationStore {
       layouts.promoteDraft(id: draft.id)
       promotedMachineIds.insert(draft.serverId)
     }
+    let pending = Set(
+      outbox.entries.compactMap { entry -> String? in
+        guard entry.state == .pending, case .setWorkspaceArchived = entry.intent else { return nil }
+        return entry.machineId
+      })
+    if pending != pendingWorkspaceArchiveMachines { pendingWorkspaceArchiveMachines = pending }
     projection = result.projection
     refreshCacheSummary()
     repository?.install(

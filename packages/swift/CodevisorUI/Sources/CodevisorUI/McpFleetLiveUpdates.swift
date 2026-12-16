@@ -13,7 +13,7 @@ private struct McpFleetLiveUpdates: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .task(id: environment.machines.allMachines.map(\.id)) { await model.load(in: environment) }
+      .task(id: environment.machines.chatMachines.map(\.id)) { await model.load(in: environment) }
       .onChange(of: stateRevisions) { _, _ in model.scheduleReload(in: environment) }
       .onChange(of: environment.configSync.revisionsByNamespace["mcp-readiness"]) { _, _ in
         model.settle(in: environment)
@@ -21,6 +21,6 @@ private struct McpFleetLiveUpdates: ViewModifier {
   }
 
   private var stateRevisions: [UInt64] {
-    environment.machines.allMachines.map { environment.mcpStateRevision(for: $0.id) }
+    environment.machines.chatMachines.map { environment.mcpStateRevision(for: $0.id) }
   }
 }

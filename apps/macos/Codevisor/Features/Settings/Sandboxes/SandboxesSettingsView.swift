@@ -45,14 +45,12 @@ struct SandboxesSettingsView: View {
 
   private var reloadKey: [String] {
     let revisions = SandboxSettingsModel.syncNamespaces.map { environment.configSync.revisionsByNamespace[$0] ?? 0 }
-    return environment.machines.allMachines.map(\.id) + revisions.map(String.init)
+    return environment.machines.chatMachines.map(\.id) + revisions.map(String.init)
       + [String(environment.cloud.sandboxClient != nil)]
   }
 
   private var reachableMachines: [SandboxMachine] {
-    environment.machines.allMachines
-      .filter { environment.machines.availability(for: $0.id) == .ready }
-      .map { SandboxMachine(name: $0.name, client: environment.machines.client(for: $0.id)) }
+    SandboxMachine.reachable(in: environment.machines)
   }
 
   private var errorShown: Binding<Bool> {
