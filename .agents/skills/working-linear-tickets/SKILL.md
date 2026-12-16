@@ -34,7 +34,7 @@ work on a ticket just because you created it.
    ticket takes this review flow by default. When the user instead says to
    ship it, that is their approval to merge: the plain `bun run ship` opens
    the PR and merges it in one step (`AGENTS.md` describes both). The
-   pre-push hook runs the checks your changes affect, so don't bypass it. If
+   pre-push hook runs only static checks, so don't bypass it. If
    it can't run on your machine, say so in the PR and note what you ran
    instead.
    - Title: `<summary> (<ticket id>)`.

@@ -445,9 +445,8 @@ bun run build:ios
 - They write to the same `tmp/build/<platform>/DerivedData` as the dev
   runner. Xcode builds one thing per DerivedData folder at a time, so do not
   run one while the dev runner is building that platform.
-- `build:ios` needs no simulator. Tests never need one either:
-  `bun run check`, the pre-push hook, and CI run only host unit tests and do
-  not build iOS. Build archives the iOS app on every push to main.
+- `build:ios` needs no simulator. The Swift tests in `bun run check` and CI
+  run on the host. Build archives the iOS app on every push to main.
 - `bun run build:pixelbook` builds the PixelBook app the same way, and
   `bun run xcode:list` lists the macOS project's schemes and targets.
 

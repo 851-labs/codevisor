@@ -43,6 +43,16 @@ const alwaysStep = (name) => ({
   command: () => ["bun", "run", name]
 })
 
+const changedFilesStep = (name) => ({
+  name,
+  lane: "javascript",
+  command: (paths) => ["bun", "run", name, "--no-error-on-unmatched-pattern", ...paths],
+  select: ({ files }) => {
+    if (files.length === 0) return undefined
+    return { inputs: files, args: files.map((path) => `./${path}`), reason: "changed files" }
+  }
+})
+
 const turboStep = (name) => ({
   name,
   lane: "javascript",
@@ -80,31 +90,14 @@ const pathStep = (name, lane, patterns) => ({
 
 const swiftTestScript = (context) => context.scriptInputs["scripts/test-swift.mjs"] ?? []
 
-const checkSteps = [
-  alwaysStep("format:check"),
-  alwaysStep("lint"),
+const staticSteps = [
   alwaysStep("comments:check"),
   alwaysStep("ratchet:check"),
   alwaysStep("boundaries"),
-  alwaysStep("dev:scripts:test"),
-  turboStep("typecheck"),
-  turboStep("test:coverage"),
-  pathStep("typecheck:configs", "javascript", [
-    "**/vitest*.config.ts",
-    "packages/vitest-config/**",
-    "tsconfig.base.json",
-    "tsconfig.configs.json"
-  ]),
   pathStep("cloud:migrations:check", "javascript", [
     "apps/cloud/drizzle/**",
     "apps/cloud/migration-contracts.json",
     "scripts/check-cloud-migrations.mjs"
-  ]),
-  pathStep("release:scripts:test", "javascript", (context) => [
-    "scripts/release/**",
-    "apps/www/public/install.sh",
-    "apps/macos/ChromiumHelper/**",
-    ...(context.scriptInputs["scripts/release"] ?? [])
   ]),
   pathStep("swift:format:check", "swift-style", [
     "**/*.swift",
@@ -118,6 +111,29 @@ const checkSteps = [
     ".swiftlint-baseline.json",
     "scripts/swift-lint.mjs",
     ...xcodeInputs
+  ])
+]
+
+const prePushSteps = [changedFilesStep("format:check"), changedFilesStep("lint"), ...staticSteps]
+
+const checkSteps = [
+  alwaysStep("format:check"),
+  alwaysStep("lint"),
+  ...staticSteps,
+  alwaysStep("dev:scripts:test"),
+  turboStep("typecheck"),
+  turboStep("test:coverage"),
+  pathStep("typecheck:configs", "javascript", [
+    "**/vitest*.config.ts",
+    "packages/vitest-config/**",
+    "tsconfig.base.json",
+    "tsconfig.configs.json"
+  ]),
+  pathStep("release:scripts:test", "javascript", (context) => [
+    "scripts/release/**",
+    "apps/www/public/install.sh",
+    "apps/macos/ChromiumHelper/**",
+    ...(context.scriptInputs["scripts/release"] ?? [])
   ]),
   {
     name: "swift:test",
@@ -140,17 +156,18 @@ const checkSteps = [
   }
 ]
 
-export function planChecks({ files: changed, all = false, context }) {
+export function planChecks({ files: changed, all = false, prePush = false, context }) {
   const files = changed.flatMap((file) => [
     file,
     ...context.swiftLinks
       .filter(({ target }) => file.startsWith(`${target}/`))
       .map(({ link, target }) => `${link}${file.slice(target.length)}`)
   ])
+  const steps = prePush ? prePushSteps : checkSteps
   const tooling = files.find((file) => matchesAny(file, toolingInputs))
-  return checkSteps.map((step) => {
+  return steps.map((step) => {
     if (step.always) return { step, run: true, args: [], inputs: files, reason: "always" }
-    if (all || tooling !== undefined) {
+    if (all || (!prePush && tooling !== undefined)) {
       const args = all ? [] : (step.toolingArgs?.(files) ?? [])
       return { step, run: true, args, inputs: files, reason: all ? "--all" : tooling }
     }

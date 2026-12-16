@@ -15,7 +15,7 @@ pre-commit:
 pre-push:
   commands:
     checks:
-      run: unset $(git rev-parse --local-env-vars) && node scripts/check.mjs --base=origin/main --lanes=javascript,swift-style
+      run: unset $(git rev-parse --local-env-vars) && node scripts/check.mjs --base=origin/main --pre-push
 
 post-checkout:
   commands:

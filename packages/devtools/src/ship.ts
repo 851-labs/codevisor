@@ -62,7 +62,7 @@ function forgetDeletedBranches(): void {
 }
 
 function pushBranch(): void {
-  reporter.step("Pushing (the pre-push hook runs the planned checks)")
+  reporter.step("Pushing (static checks only)")
   runVisible(
     "git",
     ["push", "--force-with-lease", "--set-upstream", "origin", "HEAD"],
