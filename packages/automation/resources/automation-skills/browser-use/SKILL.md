@@ -73,7 +73,8 @@ Use `browser.js` cells for multi-step work; variables and tabs survive between c
 
 - **Open:** `browser.tabs.new()`, then `tab.goto(url)`. Check `browser.tabs.list({ scope: "session" })` first so a retry doesn't open a duplicate.
 - **Use one the user has open:** `browser.user.openTabs()`, pick it by URL and title, then `browser.user.claimTab(tab)`. If you can't tell which they mean, ask.
-- **Close** tabs as soon as you're done; nothing closes on its own. `browser.tabs.finalize({ keep })` closes every tab you opened except `keep` and returns `{ kept, closed, released }`.
+- **Close a user tab** only when the user asks. Find the specific tab in a fresh `browser.user.openTabs()` list and pass it to `browser.user.closeTab(tab)`. If the match is ambiguous, ask. Never use this for cleanup.
+- **Close tabs you opened** as soon as you're done; nothing closes on its own. `browser.tabs.finalize({ keep })` closes every tab you opened except `keep` and returns `{ kept, closed, released }`.
 - **Hand one to the user** (a form to submit, a page to sign in on): `tab.markHandoff()`. It comes to the front when your turn ends. Tell them which browser and computer it's in.
 - **Share a screenshot or export:** `tab.screenshot()` and `tab.content.export({ format })` return an `artifacts` list with local paths. See the `attaching-files` skill.
 

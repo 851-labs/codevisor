@@ -57,6 +57,15 @@ export const browserUseNativeTools: ReadonlyArray<Tool> = [
       url: { type: "string" }
     })
   ),
+  tablessTool(
+    "user.closeTab",
+    "Close a specific user tab only when the user asks. Pass its current id, title and URL from openTabs. Never use this for cleanup.",
+    objectSchema({ id: { type: "string" }, title: { type: "string" }, url: { type: "string" } }, [
+      "id",
+      "title",
+      "url"
+    ])
+  ),
   tool(
     "finalizeTabs",
     "Close every tab this session opened except those listed in keepIds or marked with markTab; claimed user tabs are released without closing. The last handoff tab comes to the front of the user's browser.",

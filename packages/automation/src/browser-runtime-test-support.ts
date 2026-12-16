@@ -69,6 +69,7 @@ export const fakeBrowserRuntime = (overrides: Partial<BrowserRuntime> = {}): Bro
   processHandle: undefined,
   owned: false,
   sessions: new Map(),
+  pendingAttachments: new Map(),
   staleSessions: new Map(),
   frameParents: new Map(),
   snapshots: new Map(),
@@ -109,6 +110,7 @@ export const fakeBrowserToolInvocation = (
     sessionId: "page"
   },
   pointer: initialPointerState(),
+  sessionKey: "managed:project:session",
   toolName: "",
   ...overrides
 })

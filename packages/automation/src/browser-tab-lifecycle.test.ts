@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { browserResultValue } from "./browser-repl.js"
 import {
@@ -89,6 +89,7 @@ const harness = (backend: BrowserBackend = "managed") => {
     newTab,
     closed,
     raised,
+    runtime,
     sent,
     state,
     targets,
@@ -284,6 +285,111 @@ describe("Browser tab lifecycle", () => {
     })
     expect(closed()).toEqual([gone, scratch])
   })
+
+  it("lets the session use an awaited Chrome popup and releases it without closing it", async () => {
+    const { call, newTab, runtime, targets } = harness("extension")
+    const openerId = await newTab()
+    const popup = { targetId: "popup", type: "page", title: "Docs", url: "https://docs.test/" }
+    vi.useFakeTimers()
+    try {
+      const waiting = call("playwright.waitForEvent", { event: "popup" })
+      await vi.advanceTimersByTimeAsync(0)
+      targets.push(popup)
+      runtime.eventLog.push({
+        method: "Target.targetCreated",
+        sequence: ++runtime.eventSequence,
+        params: { targetInfo: { ...popup, openerId } }
+      })
+      await vi.advanceTimersToNextTimerAsync()
+      expect(await waiting).toMatchObject({ tabId: "popup" })
+    } finally {
+      vi.useRealTimers()
+    }
+
+    expect(await call("tab_info", { tabId: "popup" })).toMatchObject({ title: "Docs" })
+    expect(await call("finalizeTabs", { native: true })).toMatchObject({
+      closed: [openerId],
+      released: ["popup"]
+    })
+    expect(targets).toEqual([popup])
+  })
+
+  it("closes only the requested user tab even when an identical tab is selected", async () => {
+    const { call, targets, closed } = harness("extension")
+    const page = { type: "page", title: "Docs", url: "https://docs.test/" }
+    targets.push({ targetId: "first", ...page }, { targetId: "second", ...page })
+    await call("tabs", { action: "select", id: "first" })
+
+    await call("user.closeTab", { id: "second", title: page.title, url: page.url })
+
+    expect(closed()).toEqual(["second"])
+    expect(await call("tab_info", {})).toMatchObject({ id: "first" })
+    expect(await call("finalizeTabs", { native: true })).toMatchObject({
+      closed: [],
+      released: ["first"]
+    })
+  })
+
+  it("refuses a missing, incomplete or stale user tab without falling back to the selection", async () => {
+    const { call, targets, closed } = harness("extension")
+    const observed = { id: "docs", title: "Docs", url: "https://docs.test/" }
+    targets.push({ targetId: observed.id, type: "page", title: observed.title, url: observed.url })
+    await call("tabs", { action: "select", id: observed.id })
+
+    await expect(call("user.closeTab", { ...observed, id: "gone" })).rejects.toThrow(
+      /No browser tab/
+    )
+    await expect(call("user.closeTab", { id: observed.id })).rejects.toThrow(/openTabs/)
+    await expect(call("user.closeTab", { ...observed, title: "Old" })).rejects.toThrow(/changed/)
+    await expect(call("user.closeTab", { ...observed, url: "https://old.test/" })).rejects.toThrow(
+      /changed/
+    )
+    expect(closed()).toEqual([])
+
+    await call("user.closeTab", observed)
+    expect(closed()).toEqual(["docs"])
+    expect(await call("finalizeTabs", { native: true })).toMatchObject({ released: [] })
+  })
+
+  it("protects user tabs from ordinary cleanup and raw close commands", async () => {
+    const { call, targets, closed } = harness("extension")
+    targets.push({ targetId: "docs", type: "page", title: "Docs", url: "https://docs.test/" })
+
+    await expect(call("tabs", { action: "close", id: "docs" })).rejects.toThrow(/opened/)
+    await call("tabs", { action: "select", id: "docs" })
+    await expect(call("tabs", { action: "close" })).rejects.toThrow(/opened/)
+    await expect(call("finalizeTabs", { close: true })).rejects.toThrow(/opened/)
+    await expect(call("cdp.send", { method: "Page.close" })).rejects.toThrow(/opened/)
+    await expect(
+      call("cdp.send", { method: "Target.closeTarget", params: { targetId: "docs" } })
+    ).rejects.toThrow(/opened/)
+    expect(await call("finalizeTabs", { native: true })).toMatchObject({ released: ["docs"] })
+    expect(closed()).toEqual([])
+  })
+
+  it("does not fall back to closing the first tab when the selection disappeared", async () => {
+    const { call, newTab, targets, closed } = harness("extension")
+    await newTab()
+    const gone = await newTab()
+    targets.splice(
+      targets.findIndex((target) => target.targetId === gone),
+      1
+    )
+
+    await expect(call("tabs", { action: "close" })).rejects.toThrow(/no browser tab/)
+    expect(closed()).toEqual([])
+  })
+
+  it.each(["extension", "builtin"] as const)(
+    "leaves unidentified new tabs alone when creation fails in %s",
+    async (backend) => {
+      const { call, closed, failCreate } = harness(backend)
+      failCreate()
+
+      await expect(call("tabs", { action: "new" })).rejects.toThrow(/Timed out/)
+      expect(closed()).toEqual([])
+    }
+  )
 
   it("closes a tab a failed create left behind, and only that tab", async () => {
     const { call, newTab, targets, failCreate } = harness()

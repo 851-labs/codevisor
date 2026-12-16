@@ -42,6 +42,8 @@ export const tabTool = (toolName: string): BrowserTabTool | undefined => {
       return finalizeTabs
     case "markTab":
       return markTab
+    case "user.closeTab":
+      return closeUserTab
     case "tabs":
       return tabs
     default:
@@ -56,6 +58,18 @@ export const selectCreatedTarget = (
 ): void => {
   state.selectedTargets.set(sessionKey, targetId)
   controlledTargets(state, sessionKey).set(targetId, "created")
+}
+
+export const requireClosableTab = (
+  state: BrowserToolSessionState,
+  sessionKey: string,
+  targetId: string
+): void => {
+  const origin = state.sessionTargets.get(sessionKey)?.get(targetId)
+  if (origin !== "created" && origin !== "kept")
+    throw new Error(
+      "This session can only close tabs it opened. If the user asked to close a specific tab, use browser.user.closeTab with a fresh entry from browser.user.openTabs()."
+    )
 }
 
 type TabOrigin = "created" | "claimed" | "kept"
@@ -153,8 +167,10 @@ const finalizeSelectedTab = async (tab: BrowserTabInvocation): Promise<CallToolR
   if (targetId === undefined) return jsonResult({ finalized: true, tabsClosed: false })
 
   const tabSessionId = active.sessions.get(targetId)
-  if (args.close === true) await closeTarget(active, targetId)
-  else if (tabSessionId !== undefined) await detachTarget(active, tabSessionId)
+  if (args.close === true) {
+    requireClosableTab(state, sessionKey, targetId)
+    await closeTarget(active, targetId)
+  } else if (tabSessionId !== undefined) await detachTarget(active, tabSessionId)
   forgetTarget(tab, targetId)
   forgetSelection(tab)
   return jsonResult({ finalized: true, tabsClosed: args.close === true })
@@ -183,14 +199,20 @@ const tabs = (tab: BrowserTabInvocation): Promise<CallToolResult> => {
 const openTab = async (tab: BrowserTabInvocation): Promise<CallToolResult> => {
   const { active, args, sessionKey, state } = tab
   const url = typeof args.url === "string" ? args.url : blankPageUrl
-  const before = new Set((await pageTargets(active)).map((target) => target.targetId))
-  const created = await active.connection
-    .send<{ targetId: string }>("Target.createTarget", { url })
-    .catch((cause: unknown) => closeStrayTabs(tab, before, cause))
+  const created = await createTab(tab, url)
   selectCreatedTarget(state, sessionKey, created.targetId)
   const targets = await waitForCreatedTarget(active, created.targetId, url)
   await tab.groupCreated()
   return listTabs(tab, targets)
+}
+
+const createTab = async (tab: BrowserTabInvocation, url: string) => {
+  const create = () =>
+    tab.active.connection.send<{ targetId: string }>("Target.createTarget", { url })
+  if (tab.backend !== "managed") return create()
+
+  const before = new Set((await pageTargets(tab.active)).map((target) => target.targetId))
+  return create().catch((cause: unknown) => closeStrayTabs(tab, before, cause))
 }
 
 const closeStrayTabs = async (
@@ -221,8 +243,8 @@ const changeTabs = async (tab: BrowserTabInvocation): Promise<CallToolResult> =>
     case "close": {
       const selectedId = state.selectedTargets.get(sessionKey)
       const target = tabToClose(args, targets, selectedId)
-      await closeTarget(active, target.targetId)
-      forgetClosedTab(tab, target.targetId, selectedId)
+      requireClosableTab(state, sessionKey, target.targetId)
+      await closeTab(tab, target.targetId)
       break
     }
     case "list":
@@ -280,18 +302,30 @@ const closeCandidate = (
 ): TargetInfo | undefined => {
   if (typeof args.id === "string") return findTab(targets, args.id)
   if (typeof args.index === "number") return targets[args.index]
-  return findTab(targets, selectedId) ?? targets[0]
+  return findTab(targets, selectedId)
 }
 
 const findTab = (targets: TargetInfo[], id: string | undefined): TargetInfo | undefined =>
   targets.find((candidate) => candidate.targetId === id)
 
-const forgetClosedTab = (
-  tab: BrowserTabInvocation,
-  targetId: string,
-  selectedId: string | undefined
-): void => {
-  if (selectedId === targetId) tab.state.selectedTargets.delete(tab.sessionKey)
+const closeUserTab = async (tab: BrowserTabInvocation): Promise<CallToolResult> => {
+  const { args, active } = tab
+  if (typeof args.id !== "string" || typeof args.title !== "string" || typeof args.url !== "string")
+    throw new Error("closeTab expects a tab returned by browser.user.openTabs().")
+
+  const target = tabWithId(await pageTargets(active), args.id)
+  if (observedTabChanged(args, target))
+    throw new Error("The observed user tab changed. List user tabs again before closing it.")
+
+  await closeTab(tab, target.targetId)
+  return jsonResult({ closed: target.targetId })
+}
+
+const closeTab = async (tab: BrowserTabInvocation, targetId: string): Promise<void> => {
+  const { active, state, sessionKey } = tab
+  await closeTarget(active, targetId)
+  if (state.selectedTargets.get(sessionKey) === targetId) state.selectedTargets.delete(sessionKey)
+  state.sessionDispositions.get(sessionKey)?.delete(targetId)
   forgetTarget(tab, targetId)
 }
 
@@ -322,8 +356,12 @@ const scopedTabs = (
   return targets.filter((target) => controlledTabs?.has(target.targetId) === true)
 }
 
-const closeTarget = (active: BrowserRuntime, targetId: string) =>
-  active.connection.send("Target.closeTarget", { targetId })
+const closeTarget = async (active: BrowserRuntime, targetId: string): Promise<void> => {
+  const result = await active.connection.send<{ success?: boolean }>("Target.closeTarget", {
+    targetId
+  })
+  if (result.success === false) throw new Error("The browser could not close that tab.")
+}
 
 const releaseUnlessDialogOpen = async (active: BrowserRuntime, targetId: string): Promise<void> => {
   if (awaitsDialogAnswer(active, targetId)) return

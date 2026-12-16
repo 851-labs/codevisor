@@ -22,6 +22,14 @@ const recordedRuntime = () => {
   return { runtime, sent }
 }
 
+it("shares one debugger attachment when a popup wait and click start together", async () => {
+  const { runtime, sent } = recordedRuntime()
+  const sessions = await Promise.all([attachTarget(runtime, "page"), attachTarget(runtime, "page")])
+
+  expect(sessions).toEqual(["page-session", "page-session"])
+  expect(sent.filter(([method]) => method === "Target.attachToTarget")).toHaveLength(1)
+})
+
 it("watches a page for out-of-process frames and uses the session the browser attaches", async () => {
   const { runtime, sent } = recordedRuntime()
 
