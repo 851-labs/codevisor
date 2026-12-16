@@ -222,11 +222,11 @@ describe("MCP manager secrets and replication", () => {
     expect(await manager.oauthCredential(plain.id)).toBeUndefined()
 
     const credential = shared.seed(bundleWithAccess("at-1"))
-    await manager.setOAuthCredential(server.id, credential)
-    await manager.setOAuthCredential(server.id, { ...credential })
+    await manager.update(server.id, {}, { oauthCredential: credential })
+    await manager.update(server.id, {}, { oauthCredential: { ...credential } })
     expect(await manager.oauthCredential(server.id)).toEqual(credential)
 
-    await manager.setOAuthCredential(server.id, null)
+    await manager.update(server.id, {}, { oauthCredential: null })
     expect(await manager.oauthCredential(server.id)).toBeNull()
     expect((await manager.list()).find((entry) => entry.id === server.id)).toMatchObject({
       connectionState: "needsAuthorization",
@@ -246,9 +246,9 @@ describe("MCP manager secrets and replication", () => {
     })
     const first = shared.seed(bundleWithAccess("at-1"))
     const second = shared.seed(bundleWithAccess("at-2"))
-    await manager.setOAuthCredential(server.id, first)
+    await manager.update(server.id, {}, { oauthCredential: first })
     const editing = manager.update(server.id, { headers: { "X-Team": "core" } })
-    await manager.setOAuthCredential(server.id, second)
+    await manager.update(server.id, {}, { oauthCredential: second })
     await editing
 
     expect(await manager.staticSecrets(server.id)).toEqual({ headers: { "X-Team": "core" } })
@@ -270,7 +270,6 @@ describe("MCP manager secrets and replication", () => {
       makeComputerProvider: () => unavailableComputerProvider("Not used in this test")
     })
     const { subscribeCredentialsRotated } = makeMcpReplicationOperations(core, {
-      adoptSyncedCredential: vi.fn(async () => undefined),
       migrateLegacyGrant: vi.fn(async () => undefined)
     })
     const listener = vi.fn()

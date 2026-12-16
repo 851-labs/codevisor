@@ -325,6 +325,43 @@ describe("MCP manager lifecycle", () => {
     expect(await manager.adoptOAuthOwnership("local")).toEqual([])
   })
 
+  it("ignores a late authorization failure after switching to a new sign-in", async () => {
+    const upstream = await workingUpstream()
+    const shared = memoryOAuthVault()
+    const { manager } = await testManager({ oauthVault: shared.vault })
+    const server = await manager.create({
+      name: "Tracker",
+      transport: "http",
+      authType: "oauth",
+      url: upstream.url
+    })
+    const first = shared.seed(bundleWithAccess("old"))
+    const second = shared.seed(bundleWithAccess("new"))
+    await manager.update(server.id, {}, { oauthCredential: first })
+    await connectionStateSettles(manager, server.id, "connected")
+
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    shared.vault.token.mockImplementationOnce(async () => {
+      entered.resolve()
+      await release.promise
+      throw Object.assign(new Error("Expired"), { reason: "reauthenticate" })
+    })
+    const pending = manager.connect(server.id)
+    try {
+      await entered.promise
+      await manager.update(server.id, {}, { oauthCredential: second })
+    } finally {
+      release.resolve()
+      await expect(pending).rejects.toThrow()
+    }
+    const current = (await manager.list()).find((entry) => entry.id === server.id)
+    expect(current?.connectionState).not.toBe("needsAuthorization")
+    await connectionStateSettles(manager, server.id, "connected")
+    const last = upstream.requests.findLast((request) => request.method === "initialize")
+    expect(last?.headers.authorization).toBe("Bearer new")
+  })
+
   it("connects with a synced credential, on adoption and on boot", async () => {
     const upstream = await workingUpstream()
     const shared = memoryOAuthVault()
@@ -347,12 +384,16 @@ describe("MCP manager lifecycle", () => {
       url: upstream.url
     })
     const credential = shared.seed(bundleWithAccess("at"))
-    await manager.setOAuthCredential(idle.id, credential)
-    await manager.setOAuthCredential(created.id, credential)
+    await manager.update(idle.id, {}, { oauthCredential: credential })
+    await manager.update(created.id, {}, { oauthCredential: credential })
     expect(await connectionStateSettles(manager, created.id, "connected")).toBe("connected")
-    expect((await manager.list()).find((server) => server.id === idle.id)?.connectionState).toBe(
-      "needsAuthorization"
-    )
+    expect((await manager.list()).find((server) => server.id === idle.id)).toMatchObject({
+      enabled: false,
+      connectionState: "disconnected",
+      toolCount: 0
+    })
+    expect(await manager.oauthCredential(idle.id)).toEqual(credential)
+    expect(initializeCount(upstream.requests)).toBe(1)
     expect(upstream.requests.some((request) => request.headers.authorization === "Bearer at")).toBe(
       true
     )

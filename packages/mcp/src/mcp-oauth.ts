@@ -13,6 +13,7 @@ import {
 } from "./mcp-oauth-grant.js"
 import { configuredClient, makeOAuthProvider, registeredClient } from "./mcp-oauth-provider.js"
 import type { StoredOAuth, StoredSecrets } from "./mcp-secret-store.js"
+import { withOAuthCredential } from "./mcp-secret-update.js"
 import { errorMessage, reportBackgroundFailure, requireHttpUrl } from "./mcp-support.js"
 
 const FIRST_RETRY_DELAY_MS = 30_000
@@ -28,6 +29,12 @@ const legacyExpiry = (oauth: StoredOAuth): number => {
 }
 
 class McpAuthorizationError extends Error {}
+
+interface OAuthSession {
+  readonly isCurrent: () => boolean
+  lastToken?: { readonly accessToken: string; readonly expiresAt: number }
+  backoff?: { readonly until: number; readonly attempt: number }
+}
 
 export interface McpOAuthRuntimeDeps {
   readonly callbackUrl: () => string
@@ -71,9 +78,16 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
     secrets,
     selfServerId
   } = deps
-  const backoffs = new Map<string, { readonly until: number; readonly attempt: number }>()
-  const lastTokens = new Map<string, { readonly accessToken: string; readonly expiresAt: number }>()
   const migrations = new Map<string, Promise<McpCredentialReference | undefined>>()
+  const sessions = new Map<string, OAuthSession>()
+
+  const currentSession = (id: string): OAuthSession => {
+    const existing = sessions.get(id)
+    if (existing !== undefined) return existing
+    const session: OAuthSession = { isCurrent: () => sessions.get(id) === session }
+    sessions.set(id, session)
+    return session
+  }
 
   const requireVault = (): McpOAuthVault => {
     if (deps.vault === undefined) throw new Error("MCP sign-in storage is unavailable")
@@ -122,21 +136,14 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
     }
   }
 
-  const adoptCredential = async (id: string, credential: McpCredentialReference) => {
-    backoffs.delete(id)
-    lastTokens.delete(id)
+  const resetOAuth = (id: string): void => {
+    sessions.delete(id)
     cancelOAuthRetry(id)
-    return replaceSecrets(id, (value) => ({
-      ...value,
-      oauth: {
-        ...value.oauth,
-        credential,
-        tokens: undefined,
-        tokensSavedAt: undefined,
-        refreshOwner: undefined,
-        clientInformation: undefined
-      }
-    }))
+  }
+
+  const adoptCredential = async (id: string, credential: McpCredentialReference) => {
+    await replaceSecrets(id, (value) => withOAuthCredential(value, credential))
+    resetOAuth(id)
   }
 
   const establishGrant = async (
@@ -212,9 +219,11 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
   const markState = async (
     id: string,
     connectionState: "expired" | "needsAuthorization",
-    detail: string
+    detail: string,
+    isCurrent: () => boolean
   ): Promise<void> => {
     const current = await record(id)
+    if (!isCurrent()) return
     if (current.connectionState === connectionState && current.detail === detail) return
     await saveRecord(current, {
       connectionState,
@@ -224,27 +233,28 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
     await refreshGatewayInventories()
   }
 
-  const scheduleRetry = (id: string, attempt: number): void => {
+  const scheduleRetry = (id: string, session: OAuthSession): void => {
     cancelOAuthRetry(id)
+    const attempt = (session.backoff?.attempt ?? 0) + 1
     const delay = Math.min(MAX_RETRY_DELAY_MS, FIRST_RETRY_DELAY_MS * 2 ** (attempt - 1))
-    backoffs.set(id, { until: clock.now() + delay, attempt })
+    session.backoff = { until: clock.now() + delay, attempt }
     oauthRetries.set(
       id,
       clock.setTimeout(() => {
         oauthRetries.delete(id)
-        backoffs.set(id, { until: clock.now(), attempt })
+        session.backoff = { until: clock.now(), attempt }
         void accessToken(id).catch(() => undefined)
       }, delay)
     )
   }
 
-  const recovered = async (id: string): Promise<void> => {
-    if (backoffs.has(id)) {
-      backoffs.delete(id)
+  const recovered = async (id: string, session: OAuthSession): Promise<void> => {
+    if (session.backoff !== undefined) {
+      delete session.backoff
       cancelOAuthRetry(id)
     }
     const current = await record(id)
-    if (current.connectionState !== "expired") return
+    if (!session.isCurrent() || current.connectionState !== "expired") return
     const connected = deps.hasConnection(id)
     await saveRecord(current, {
       connectionState: connected ? "connected" : "disconnected",
@@ -259,17 +269,17 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
     credential: McpCredentialReference,
     detail: string
   ): Promise<McpAuthorizationError> => {
-    lastTokens.delete(server.id)
-    backoffs.delete(server.id)
-    cancelOAuthRetry(server.id)
     let cleared = false
     await replaceSecrets(server.id, (value) => {
       if (value.oauth?.credential?.id !== credential.id) return value
       cleared = true
       return { ...value, oauth: { ...value.oauth, credential: null } }
     })
-    await markState(server.id, "needsAuthorization", detail)
-    if (cleared) deps.onCredentialChanged(server.id)
+    if (cleared) {
+      resetOAuth(server.id)
+      await markState(server.id, "needsAuthorization", detail, currentSession(server.id).isCurrent)
+      deps.onCredentialChanged(server.id)
+    }
     return new McpAuthorizationError(detail)
   }
 
@@ -277,6 +287,8 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
     const server = await record(id)
     const oauth = secrets(server).oauth
     const credential = oauth?.credential ?? (await migrateLegacyGrant(id))
+    const session = currentSession(id)
+    const { isCurrent, backoff } = session
     const reauthorize = `${server.name} needs authorization. Authorize it in Codevisor's MCP settings.`
     if (credential === undefined || credential === null) {
       const legacy = oauth?.tokens
@@ -287,12 +299,11 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
       ) {
         return legacy.access_token
       }
-      await markState(id, "needsAuthorization", reauthorize)
+      await markState(id, "needsAuthorization", reauthorize, isCurrent)
       throw new McpAuthorizationError(reauthorize)
     }
-    const backoff = backoffs.get(id)
     if (backoff !== undefined && clock.now() < backoff.until) {
-      const last = lastTokens.get(id)
+      const last = session.lastToken
       if (
         last !== undefined &&
         last.accessToken !== rejectedAccessToken &&
@@ -307,10 +318,12 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
     const vault = requireVault()
     try {
       const token = await vault.token(credential, rejectedAccessToken)
-      lastTokens.set(id, token)
-      await recovered(id)
+      if (!isCurrent()) throw new McpAuthorizationError("MCP sign-in changed while connecting")
+      session.lastToken = token
+      await recovered(id, session)
       return token.accessToken
     } catch (cause) {
+      if (!isCurrent()) throw cause
       const failure = mcpCredentialFailure(cause)
       if (failure === "busy") {
         throw new McpAuthorizationError(
@@ -318,14 +331,14 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
         )
       }
       if (failure === "unavailable") {
-        scheduleRetry(id, (backoff?.attempt ?? 0) + 1)
+        scheduleRetry(id, session)
         const detail = `Couldn't renew the ${server.name} sign-in (${errorMessage(cause)}). Codevisor retries automatically.`
-        await markState(id, "expired", detail)
+        await markState(id, "expired", detail, isCurrent)
         throw new McpAuthorizationError(detail)
       }
       if (failure === "reauthorize") {
         const detail = `The ${server.name} sign-in can't be used on this machine. Authorize it again.`
-        await markState(id, "needsAuthorization", detail)
+        await markState(id, "needsAuthorization", detail, isCurrent)
         throw new McpAuthorizationError(detail)
       }
       if (failure === "rejected") {
@@ -357,40 +370,9 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
     }
   })
 
-  const adoptSyncedCredential = async (
-    id: string,
-    credential: McpCredentialReference | null
-  ): Promise<void> => {
-    const current = await record(id)
-    const held = secrets(current).oauth?.credential
-    if (held === credential || (held != null && held.id === credential?.id)) return
-    if (credential === null) {
-      await replaceSecrets(id, (value) => ({
-        ...value,
-        oauth: { ...value.oauth, credential: null }
-      }))
-      lastTokens.delete(id)
-      backoffs.delete(id)
-      cancelOAuthRetry(id)
-      await closeConnection(id)
-      await markState(
-        id,
-        "needsAuthorization",
-        `${current.name} was signed out on another of your machines. Authorize it again.`
-      )
-      return
-    }
-    const adopted = await adoptCredential(id, credential)
-    if (adopted.enabled && !deps.hasConnection(id)) {
-      void connectUpstream(id).catch(() => undefined)
-    }
-  }
-
   const revokeCredential = async (id: string): Promise<void> => {
     const credential = secrets(await record(id)).oauth?.credential
-    lastTokens.delete(id)
-    backoffs.delete(id)
-    cancelOAuthRetry(id)
+    resetOAuth(id)
     if (credential == null || deps.vault === undefined) return
     await deps.vault
       .revoke(credential)
@@ -411,15 +393,14 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
   }
 
   const validateOAuthConnection = async (id: string): Promise<void> => {
+    const { isCurrent } = currentSession(id)
     try {
       await connectUpstream(id, { allowDisabled: true, preserveState: true })
-      await saveRecord(await record(id), {
-        connectionState: "connected",
-        detail: undefined
-      })
     } catch (cause) {
+      if (!isCurrent()) return
       await closeConnection(id)
       const current = await record(id)
+      if (!isCurrent()) return
       await saveRecord(current, {
         connectionState: "needsAuthorization",
         toolCount: 0,
@@ -431,7 +412,7 @@ export const makeMcpOAuthRuntime = (deps: McpOAuthRuntimeDeps) => {
   }
 
   return {
-    adoptSyncedCredential,
+    resetOAuth,
     hasUsableCredential,
     migrateLegacyGrant,
     oauthProvider,

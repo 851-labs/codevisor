@@ -159,9 +159,13 @@ describe("config sync hardening", () => {
           transport: "http",
           url: `https://${name === "Signed In" ? "in" : "out"}.example/mcp`
         })
-        await b.mcp.setOAuthCredential((await serverNamed(b, name)).id, credentialReference("b"))
+        await b.mcp.update(
+          (await serverNamed(b, name)).id,
+          {},
+          { oauthCredential: credentialReference("b") }
+        )
       }
-      await b.mcp.setOAuthCredential((await serverNamed(b, "Signed Out")).id, null)
+      await b.mcp.update((await serverNamed(b, "Signed Out")).id, {}, { oauthCredential: null })
       const seeded = await reconcileMcps(b)
       await gossip(seeded, a)
       expect([...(await reconcileMcps(a)).status.applied].toSorted()).toEqual([
@@ -203,7 +207,7 @@ describe("config sync hardening", () => {
         url: "https://oauth.example/mcp"
       })
       const signedIn = credentialReference("a")
-      await a.mcp.setOAuthCredential((await serverNamed(a, "Scoped")).id, signedIn)
+      await a.mcp.update((await serverNamed(a, "Scoped")).id, {}, { oauthCredential: signedIn })
       const published = await reconcileMcps(a)
       const publishedValue = published.changedEntries.find((entry) => entry.key === "Scoped")?.value
       if (!isRecord(publishedValue)) throw new Error("Scoped was not published")
@@ -244,7 +248,7 @@ describe("config sync hardening", () => {
         url: "https://oauth.example/mcp"
       })
       const signedIn = credentialReference("a")
-      await a.mcp.setOAuthCredential((await serverNamed(a, "Scoped")).id, signedIn)
+      await a.mcp.update((await serverNamed(a, "Scoped")).id, {}, { oauthCredential: signedIn })
       const published = await reconcileMcps(a)
       const publishedValue = published.changedEntries.find((entry) => entry.key === "Scoped")?.value
       if (!isRecord(publishedValue)) throw new Error("Scoped was not published")
@@ -294,8 +298,16 @@ describe("config sync hardening", () => {
       await gossip(seeded, b)
       await reconcileMcps(b)
 
-      await a.mcp.setOAuthCredential((await serverNamed(a, "Scoped")).id, credentialReference("a"))
-      await b.mcp.setOAuthCredential((await serverNamed(b, "Scoped")).id, credentialReference("b"))
+      await a.mcp.update(
+        (await serverNamed(a, "Scoped")).id,
+        {},
+        { oauthCredential: credentialReference("a") }
+      )
+      await b.mcp.update(
+        (await serverNamed(b, "Scoped")).id,
+        {},
+        { oauthCredential: credentialReference("b") }
+      )
       const claimA = await reconcileMcps(a)
       const claimB = await reconcileMcps(b)
       expect(claimA.status.published).toEqual(["Scoped"])

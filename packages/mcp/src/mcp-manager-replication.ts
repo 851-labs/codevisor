@@ -5,18 +5,10 @@ import { run } from "./mcp-support.js"
 
 export type McpReplicationOperations = Pick<
   McpManager,
-  | "adoptOAuthOwnership"
-  | "oauthCredential"
-  | "setOAuthCredential"
-  | "staticSecrets"
-  | "subscribeCredentialsRotated"
+  "adoptOAuthOwnership" | "oauthCredential" | "staticSecrets" | "subscribeCredentialsRotated"
 >
 
 export interface McpReplicationDeps {
-  readonly adoptSyncedCredential: (
-    id: string,
-    credential: McpCredentialReference | null
-  ) => Promise<void>
   readonly migrateLegacyGrant: (id: string) => Promise<McpCredentialReference | undefined>
 }
 
@@ -42,9 +34,6 @@ export const makeMcpReplicationOperations = (
     if (server.authType !== "oauth") return undefined
     return secrets(server).oauth?.credential
   }
-
-  const setOAuthCredential: McpManager["setOAuthCredential"] = (id, credential) =>
-    deps.adoptSyncedCredential(id, credential)
 
   const adoptOAuthOwnership: McpManager["adoptOAuthOwnership"] = async (legacyOwner) => {
     if (legacyOwner === selfServerId) return []
@@ -72,7 +61,6 @@ export const makeMcpReplicationOperations = (
   return {
     adoptOAuthOwnership,
     oauthCredential,
-    setOAuthCredential,
     staticSecrets,
     subscribeCredentialsRotated
   }

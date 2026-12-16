@@ -141,7 +141,7 @@ describe("config sync", () => {
 
       const scopedIdA = (await mcpA.list()).find((server) => server.name === "Scoped")?.id ?? ""
       const signedInA = credentialReference("a")
-      await mcpA.setOAuthCredential(scopedIdA, signedInA)
+      await mcpA.update(scopedIdA, {}, { oauthCredential: signedInA })
       const oauthA = await reconcileMcps(a)
       expect(oauthA.status.published).toEqual(["Scoped"])
       const scoped = oauthA.changedEntries.find((entry) => entry.key === "Scoped")
@@ -155,7 +155,7 @@ describe("config sync", () => {
       expect((await reconcileMcps(b)).changedEntries).toEqual([])
 
       const signedInB = credentialReference("b")
-      await mcpB.setOAuthCredential(scopedIdB, signedInB)
+      await mcpB.update(scopedIdB, {}, { oauthCredential: signedInB })
       const resignedB = await reconcileMcps(b)
       expect(resignedB.status.published).toEqual(["Scoped"])
       await run(machineA.db.mergeSyncEntries(MCPS_SYNC_NAMESPACE, resignedB.changedEntries))
@@ -172,7 +172,7 @@ describe("config sync", () => {
         (await machineC.mcp.list()).find((server) => server.name === "Scoped")?.id ?? ""
       expect(await machineC.mcp.oauthCredential(scopedIdC)).toEqual(signedInB)
 
-      await mcpA.setOAuthCredential(scopedIdA, null)
+      await mcpA.update(scopedIdA, {}, { oauthCredential: null })
       const signedOutA = await reconcileMcps(a)
       expect(signedOutA.status.published).toEqual(["Scoped"])
       await run(machineB.db.mergeSyncEntries(MCPS_SYNC_NAMESPACE, signedOutA.changedEntries))

@@ -5,15 +5,17 @@ import Testing
 
 @Suite("McpFleetSummary")
 struct McpFleetSummaryTests {
-  @Test("An OAuth plugin waiting on any machine needs sign-in, even if another is connected")
-  func pendingAuthorizationWins() throws {
+  @Test("A working sign-in stays visible when another machine needs authorization")
+  func partialAuthorization() throws {
     let summary = try summary(
       authType: "oauth",
       [.ready(toolCount: 4), .needsAuthorization(reason: "Sign in to Linear")])
 
-    #expect(summary.label == "Needs sign-in")
-    #expect(summary.needsSignIn)
-    #expect(!summary.isSignedIn)
+    #expect(summary.label == "Connected on 1 of 2 machines")
+    #expect(!summary.needsSignIn)
+    #expect(summary.isSignedIn)
+    #expect(summary.account == .signedIn)
+    #expect(summary.rows[1].status.needsAuthorization)
   }
 
   @Test("A connected OAuth plugin is signed in and reads Connected")
@@ -50,8 +52,9 @@ struct McpFleetSummaryTests {
   func account() throws {
     #expect(try summary(authType: "none", [.ready(toolCount: 1)]).account == nil)
     #expect(try summary(authType: "oauth", [.ready(toolCount: 1)]).account == .signedIn)
-    #expect(
-      try summary(authType: "oauth", [.ready(toolCount: 1), .needsAuthorization(reason: "x")]).account == .signedOut)
+    let blocked = try summary(authType: "oauth", [.unreachable, .needsAuthorization(reason: "x")])
+    #expect(blocked.account == .signedOut)
+    #expect(blocked.label == "Needs sign-in")
     #expect(try summary(authType: "oauth", [.connecting]).account == .settling(status: "Connecting…"))
   }
 
