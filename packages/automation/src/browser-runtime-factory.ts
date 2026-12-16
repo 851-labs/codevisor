@@ -128,6 +128,7 @@ const runtimeFor = ({ connection, processHandle, nativeHost }: OpenedBrowser): B
   processHandle,
   owned: processHandle !== undefined,
   sessions: new Map(),
+  pendingAttachments: new Map(),
   staleSessions: new Map(),
   frameParents: new Map(),
   snapshots: new Map(),

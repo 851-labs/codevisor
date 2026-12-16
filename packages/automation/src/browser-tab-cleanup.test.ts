@@ -22,6 +22,21 @@ const runtime = (closed = false) => {
 }
 
 describe("popup tracking", () => {
+  it.each(["extension", "builtin:session"])(
+    "does not take ownership of a user-opened tab with an agent opener in %s",
+    (key) => {
+      const { active, emit } = runtime()
+      const tabs = new Map<string, "created" | "claimed">([["agent", "created"]])
+      trackPopups(new Map([[`${key}:session`, tabs]]), key, active)
+
+      emit("Target.targetCreated", {
+        targetInfo: { targetId: "docs", type: "page", openerId: "agent" }
+      })
+
+      expect([...tabs.keys()]).toEqual(["agent"])
+    }
+  )
+
   it("adopts a page an agent's tab opened, and nothing else", () => {
     const { active, emit } = runtime()
     type Origin = "created" | "claimed"

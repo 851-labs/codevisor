@@ -26,6 +26,7 @@ import { managedViewport } from "./browser-chromium.js"
 import { exportBrowserContent } from "./browser-content.js"
 import { tabSessionIds } from "./browser-frame-sessions.js"
 import { readBrowserLogs } from "./browser-logs.js"
+import { requireClosableTab } from "./browser-use-invoke-tabs.js"
 import type {
   BrowserAssetInventory,
   BrowserToolInvocation,
@@ -259,6 +260,8 @@ export const invokePageTools = async (
       const method = stringArgument(args, "method")
       const params = isPlainRecord(args.params) ? args.params : {}
       requireTabScopedCommand(active, page, method, params)
+      if (method === "Page.close" || method === "Target.closeTarget")
+        requireClosableTab(state, invocation.sessionKey, page.target.targetId)
       const sessionId = tabScopedSession(active, page, args.target)
       const result = await active.connection.send(
         method,

@@ -128,6 +128,28 @@ describe.sequential("Codevisor browser facade", () => {
     ])
   })
 
+  it("sends the observed user tab identity when explicitly asked to close it", async () => {
+    const observed = { id: "42", title: "Docs", url: "https://docs.test/" }
+    const calls: unknown[] = []
+    const result = await makeCodeExecutor().execute(
+      `async () => {
+        const user = machines.current.tools.browser.user;
+        const [docs] = await user.openTabs();
+        await user.closeTab(docs);
+        return "done";
+      }`,
+      {
+        invoke: async (call) => {
+          if (call.path === "browser.openTabs") return { tabs: [observed] }
+          calls.push(call)
+          return {}
+        }
+      }
+    )
+    expect(result).toMatchObject({ result: "done" })
+    expect(calls).toEqual([{ path: "browser.user.closeTab", args: observed }])
+  })
+
   it("exposes Chrome tab groups through browser.tabGroups", async () => {
     const calls: Array<{ readonly path: string; readonly args: unknown }> = []
     const result = await makeCodeExecutor().execute(

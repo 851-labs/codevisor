@@ -396,6 +396,7 @@ export const buildExecutionSource = (code: string, persistent = false): string =
     "const __user = {",
     "  openTabs: () => __callTool('browser.openTabs', {}).then(result => __labeledTabs(result).map(__makeTab)),",
     "  claimTab: (tab) => { const id = __tabId(tab); if (id === undefined) throw new Error('claimTab expects a tab returned by openTabs'); return __callTool('browser.claimTab', { id, title: tab.info?.title ?? tab.title, url: tab.info?.url ?? tab.url }).then(() => __makeTab({ id })); },",
+    "  closeTab: (tab) => { const info = tab?.info ?? tab; return __callTool('browser.user.closeTab', { id: info?.id, title: info?.title, url: info?.url }).then(() => undefined); },",
     "  history: (options = {}) => __callTool('browser.user.history', options).then(value => value.entries)",
     "};",
     "const __tabGroupTabIds = (tabs) => { if (!Array.isArray(tabs) || tabs.length === 0) throw new Error('tabGroups expects a non-empty array of tabs or tab ids'); return tabs.map((tab, index) => { const id = __tabId(tab); if (id === undefined) throw new Error('tabGroups tabs[' + index + '] must be a tab or a tab id'); return id; }); };",

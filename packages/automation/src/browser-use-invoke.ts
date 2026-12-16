@@ -208,6 +208,7 @@ const pageInvocation = (
   cursor: memory.cursors.cursorFor(active, page, sessionKey),
   page,
   pointer: pointerFor(memory.pointers, `${sessionKey}:${page.target.targetId}`),
+  sessionKey,
   toolName
 })
 

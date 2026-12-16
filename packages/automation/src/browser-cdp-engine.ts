@@ -46,6 +46,7 @@ export interface BrowserRuntime {
   readonly processHandle: ChildProcess | undefined
   readonly owned: boolean
   readonly sessions: Map<string, string>
+  readonly pendingAttachments: Map<string, Promise<string>>
   readonly staleSessions: Map<string, string>
   readonly frameParents: Map<string, string>
   readonly snapshots: Map<string, BrowserSnapshot>
@@ -220,8 +221,25 @@ export const attachTarget = async (
   targetId: string,
   parentSessionId?: string
 ): Promise<string> => {
+  const pending = runtime.pendingAttachments.get(targetId)
+  if (pending !== undefined) return pending
   const existing = runtime.sessions.get(targetId)
   if (existing !== undefined) return existing
+
+  const attachment = attachNewTarget(runtime, targetId, parentSessionId)
+  runtime.pendingAttachments.set(targetId, attachment)
+  try {
+    return await attachment
+  } finally {
+    runtime.pendingAttachments.delete(targetId)
+  }
+}
+
+const attachNewTarget = async (
+  runtime: BrowserRuntime,
+  targetId: string,
+  parentSessionId?: string
+): Promise<string> => {
   if (parentSessionId !== undefined) {
     const adopted = await attachedFrameSession(runtime, targetId)
     if (adopted !== undefined) return adopted

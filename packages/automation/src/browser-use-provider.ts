@@ -40,7 +40,7 @@ import { makeBrowserRepls, browserResultValue } from "./browser-repl.js"
 import { labelBrowserResult } from "./browser-result-label.js"
 import { makeBrowserRuntimeFactory } from "./browser-runtime-factory.js"
 import { serializedBrowserOperation, closeBrowserRuntime } from "./browser-runtime-lifecycle.js"
-import { finishSessionTabs, trackPopups } from "./browser-tab-cleanup.js"
+import { finishSessionTabs, trackPopups, type SessionTargets } from "./browser-tab-cleanup.js"
 import {
   makeBrowserToolInvoker,
   runtimeKey,
@@ -101,7 +101,7 @@ export const makeBrowserUseProvider = (
   const sessionBackends = new Map<string, BrowserBackend>()
   const clientPlatforms = new Map<string, BrowserClientPlatform>()
   const selectedTargets = new Map<string, string>()
-  const sessionTargets = new Map<string, Map<string, "created" | "claimed">>()
+  const sessionTargets: SessionTargets = new Map()
   const sessionDispositions = new Map<string, Map<string, "deliverable" | "handoff">>()
   const assetInventories = new Map<string, BrowserAssetInventory>()
   const extensionRelay = makeBrowserExtensionRelay()

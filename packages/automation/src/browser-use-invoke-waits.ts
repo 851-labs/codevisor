@@ -46,15 +46,20 @@ export const invokeWaitTools = async (
 }
 
 export const waitForPopup = async (
-  runtime: BrowserRuntime,
-  page: PageHandle,
+  { active: runtime, page, sessionKey }: BrowserToolInvocation,
+  state: BrowserToolSessionState,
   timeoutMs: number
 ): Promise<CallToolResult> => {
   const afterSequence = runtime.eventSequence
   const deadline = Date.now() + timeoutMs
   while (true) {
     const popup = openedBy(runtime, page, afterSequence)
-    if (popup !== undefined) return jsonResult({ event: "popup", ...popup })
+    if (popup !== undefined) {
+      const targets = state.sessionTargets.get(sessionKey)
+      if (targets?.has(page.target.targetId) && !targets.has(popup.tabId))
+        targets.set(popup.tabId, "claimed")
+      return jsonResult({ event: "popup", ...popup })
+    }
     if (Date.now() >= deadline) throw new Error("Timed out waiting for the page to open a new tab")
     await delay(pollMs)
   }

@@ -7,6 +7,7 @@ Tab lifecycle:
 - browser.tabs.list({scope?: 'all'|'session'}): Promise<Tab[]>; each Tab has id and info {title,url,selected,origin,groupId} from the listing.
 - browser.tabs.get(id), browser.tabs.selected(): obtain a controlled tab.
 - browser.user.openTabs(): list user tabs; browser.user.claimTab(observedTab): validates the observed id/title/url before claiming.
+- browser.user.closeTab(observedTab) closes one tab from browser.user.openTabs() after checking its ID, title and URL. Only use it when the user asks to close that specific tab. Ask if the match is ambiguous.
 - browser.nameSession(name): names the session and groups its newly created Chrome tabs.
 - tab.close(): close a tab you opened as soon as you're done with it.
 - tab.markHandoff(): mark a tab you leave for the user to review, sign in on, or submit, such as a filled-in form. When the turn ends, the last one marked comes to the front of the user's browser in a focused window.
@@ -36,7 +37,7 @@ Playwright-style page API (tab.playwright):
 - expectNavigation(action,{url?,waitUntil?:'commit'|'domcontentloaded'|'load'|'networkidle',timeoutMs?}): arms before action; requires an actual main-frame navigation, including pushState/hash navigation.
 - waitForURL(url,{waitUntil?,timeoutMs?}) where url is a full URL, a glob such as '**/done' or a RegExp; waitForFunction(fn,arg?,{polling?,timeoutMs?}) waits for a read-only function to return something truthy and returns it. waitForLoadState({state?,timeoutMs?}); networkidle means no requests for 500 ms; web sockets, event streams, beacons, cross-site frames and requests open longer than 5 s don't count. A page that polls constantly never goes idle: wait for the content with a locator instead.
 - waitForRequest(match,{timeoutMs?}) and waitForResponse(match,{timeoutMs?}): match is a URL, glob, RegExp or a predicate; arm before the action, as in const [response] = await Promise.all([page.waitForResponse('**/api/save'), button.click()]). Request has url(), method(), headers(), postData(), resourceType(); Response adds status(), statusText(), ok(), text(), json(), request().
-- waitForEvent('popup',{timeoutMs?}) returns the tab the page opened; arm before the click.
+- waitForEvent('popup',{timeoutMs?}) arm before the click to get the new tab. In Chrome and the built-in browser, the popup is claimed for use and stays open after cleanup.
 - waitForEvent('download'|'filechooser',{timeoutMs?}); arm before clicking. FileChooser has isMultiple() and setFiles(workspacePaths). Paths are in your own workspace even when the browser is on another machine; Codevisor sends the files there (up to 20 MB per upload). Download has url(), suggestedFilename(), and path({timeoutMs?}); the saved file keeps the suggested name.
 - waitForTimeout(ms) exists; prefer observable conditions. Every timeoutMs defaults to 30 seconds and may be up to 120000 (2 minutes); a larger value is refused, not shortened.
 

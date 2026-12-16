@@ -36,5 +36,6 @@ export interface BrowserToolInvocation {
   readonly cursor: BrowserCursor
   readonly page: PageHandle
   readonly pointer: PointerState
+  readonly sessionKey: string
   readonly toolName: string
 }

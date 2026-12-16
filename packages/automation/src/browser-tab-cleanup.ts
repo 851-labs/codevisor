@@ -3,11 +3,12 @@ import type { CallToolResult } from "@modelcontextprotocol/server"
 import type { AutomationProviderContext } from "./automation-provider.js"
 import type { BrowserRuntime } from "./browser-cdp-engine.js"
 import { serializedBrowserOperation } from "./browser-runtime-lifecycle.js"
+import type { BrowserToolSessionState } from "./browser-use-invoke-types.js"
 import { runtimeKey } from "./browser-use-invoke.js"
 import type { BrowserBackend } from "./browser-use-provider-types.js"
 import { recordOrUndefined } from "./unknown-values.js"
 
-export type SessionTargets = Map<string, Map<string, "created" | "claimed">>
+export type SessionTargets = BrowserToolSessionState["sessionTargets"]
 
 type FinalizeTabs = (
   context: AutomationProviderContext,
@@ -22,6 +23,8 @@ export const trackPopups = (
   key: string,
   active: BrowserRuntime
 ): void => {
+  if (!key.startsWith("managed:")) return
+
   active.eventDisposers.push(
     active.connection.on("Target.targetCreated", (params) => {
       const info = recordOrUndefined(params.targetInfo)

@@ -176,7 +176,7 @@ export const invokePlaywrightTools = async (
       const event = stringArgument(args, "event")
       const timeoutMs = waitBudget(args.timeoutMs)
       if (event === "filechooser") return waitForFileChooser(active, page, timeoutMs)
-      if (event === "popup") return waitForPopup(active, page, timeoutMs)
+      if (event === "popup") return waitForPopup(invocation, state, timeoutMs)
       if (event === "download") {
         const eventSessionId = backend === "extension" ? page.sessionId : undefined
         const eventPromise = waitForCdpEvent(
