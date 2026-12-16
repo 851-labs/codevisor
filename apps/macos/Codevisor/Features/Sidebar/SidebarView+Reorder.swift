@@ -49,8 +49,8 @@ extension SidebarView {
     guard case let .item(id, region) = drop.lifted.lift, case let .item(target) = drop.target else { return }
 
     switch target {
-    case let .header(section):
-      environment.workspaceSections.move(id, to: section)
+    case let .header(destination):
+      environment.moveWorkspace(id, to: destination)
     case let .insertion(index):
       let placement = region.placement(insertingAt: index, excluding: id)
       environment.placeWorkspace(

@@ -1,6 +1,6 @@
-import Foundation
+import CodevisorCore
 
 public enum SidebarItemDropTarget: Equatable, Sendable {
-  case header(section: UUID?)
+  case header(SidebarPlacement.Destination)
   case insertion(Int)
 }

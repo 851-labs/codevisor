@@ -70,9 +70,11 @@ extension SidebarView {
     switch row.kind {
     case let .section(.pinned, isExpanded):
       SidebarSectionHeader(title: "Pinned", isExpanded: isExpanded) { pinnedExpanded.toggle() }
+        .modifier(SidebarReorderHighlight(reorder: reorder, destination: .pinned))
+        .modifier(SidebarReorderFrame(reorder: reorder, row: row.id))
     case let .section(.list, isExpanded):
       SidebarSectionHeader(title: grouping.listTitle, isExpanded: isExpanded) { listExpanded.toggle() }
-        .modifier(SidebarReorderHighlight(reorder: reorder, section: nil))
+        .modifier(SidebarReorderHighlight(reorder: reorder, destination: .section(nil)))
         .modifier(SidebarReorderFrame(reorder: reorder, row: row.id))
     case let .section(.custom(id), isExpanded):
       if let section = sections.first(where: { $0.id == id }) {
@@ -152,7 +154,7 @@ extension SidebarView {
         rename: { sectionPrompt = .rename($0) }, delete: deleteSection,
         move: { environment.workspaceSections.moveSection($0, toIndex: $1) })
     )
-    .modifier(SidebarReorderHighlight(reorder: reorder, section: section.id))
+    .modifier(SidebarReorderHighlight(reorder: reorder, destination: .section(section.id)))
     .modifier(headerReorder(.section(.custom(section.id))))
   }
 

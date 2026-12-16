@@ -36,7 +36,7 @@ public enum SidebarGrouping: String, CaseIterable, Codable, Sendable {
 }
 
 public enum SidebarPreferenceKey {
-  public static let pinnedWorkspaces = "sidebar.pinnedWorkspaces"
+  public static let pinnedWorkspaces = AppEnvironment.pinnedWorkspacesKey
   public static let pinnedExpanded = "sidebar.pinnedExpanded"
   public static let listExpanded = "sidebar.listExpanded"
   public static let archivedExpanded = "sidebar.archivedExpanded"

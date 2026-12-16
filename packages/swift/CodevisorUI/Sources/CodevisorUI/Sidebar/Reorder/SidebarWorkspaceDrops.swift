@@ -1,19 +1,28 @@
+import CodevisorCore
 import Foundation
 
 public enum SidebarWorkspaceDrops {
   public static func region(dragging id: UUID, in rows: [SidebarRow]) -> SidebarDropRegion<SidebarRowID>? {
-    guard let row = rows.first(where: { $0.id == .workspace(id) }), case let .workspace(_, placement) = row.kind
+    guard let row = rows.first(where: { $0.id == .workspace(id) }),
+      case let .workspace(item, placement) = row.kind, placement != .archived
     else { return nil }
 
     if let parent = row.parentID {
-      return SidebarDropRegion(slots: items(in: rows) { $0.parentID == parent }, movesSections: false)
+      let siblings = rows.compactMap { row -> SidebarDropSlot<SidebarRowID>? in
+        guard row.parentID == parent, case let .workspace(sibling, _) = row.kind else { return nil }
+        return slot(for: sibling.id, destination: .section(nil), in: rows)
+      }
+      return SidebarDropRegion(slots: siblings, movesSections: false)
     }
-    switch placement {
-    case .archived: return nil
-    case .pinned: return SidebarDropRegion(slots: items(in: rows) { isTopLevel($0, in: .pinned) }, movesSections: false)
-    case .custom, .group:
-      return SidebarDropRegion(slots: sectioned(rows, dragging: placement), movesSections: true, firstInsertion: 1)
-    }
+
+    return topLevelRegion(slots: sectioned(rows, dragging: placement), canPin: SidebarPins.canPin(item))
+  }
+
+  public static func topLevelRegion<RowID>(
+    slots: [SidebarDropSlot<RowID>], canPin: Bool
+  ) -> SidebarDropRegion<RowID> {
+    let allowed = canPin ? slots : slots.filter { $0.destination != .pinned }
+    return SidebarDropRegion(slots: allowed, movesSections: true, firstInsertion: 1)
   }
 
   public static func blocks(dragging header: SidebarRowID, in rows: [SidebarRow]) -> SidebarDropBlocks<SidebarRowID>? {
@@ -29,36 +38,27 @@ public enum SidebarWorkspaceDrops {
   ) -> [SidebarDropSlot<SidebarRowID>] {
     let headed = Set(rows.compactMap(\.groupID))
     return rows.compactMap { row in
-      switch row.kind {
-      case let .section(.custom(id), _): .header(row.id, section: id)
-      case .section(.list, _): .header(row.id, section: nil)
-      case let .workspace(item, .custom(id)) where row.parentID == nil: slot(for: item.id, section: id, in: rows)
+      guard row.parentID == nil else { return nil }
+      return switch row.kind {
+      case .section(.pinned, _): .header(row.id, destination: .pinned)
+      case let .section(.custom(id), _): .header(row.id, destination: .section(id))
+      case .section(.list, _): .header(row.id, destination: .section(nil))
+      case let .workspace(item, .pinned): slot(for: item.id, destination: .pinned, in: rows)
+      case let .workspace(item, .custom(id)): slot(for: item.id, destination: .section(id), in: rows)
       case let .workspace(item, .group(group))
-      where row.parentID == nil && (!headed.contains(group) || placement == .group(group)):
-        slot(for: item.id, section: nil, in: rows)
+      where !headed.contains(group) || placement == .group(group):
+        slot(for: item.id, destination: .section(nil), in: rows)
       default: nil
       }
     }
   }
 
-  private static func items(
-    in rows: [SidebarRow], where included: (SidebarRow) -> Bool
-  ) -> [SidebarDropSlot<SidebarRowID>] {
-    rows.compactMap { row in
-      guard case let .workspace(item, _) = row.kind, included(row) else { return nil }
-      return slot(for: item.id, section: nil, in: rows)
-    }
-  }
-
-  private static func slot(for id: UUID, section: UUID?, in rows: [SidebarRow]) -> SidebarDropSlot<SidebarRowID> {
+  private static func slot(
+    for id: UUID, destination: SidebarPlacement.Destination, in rows: [SidebarRow]
+  ) -> SidebarDropSlot<SidebarRowID> {
     let members = SidebarRows.subtree(of: id, in: rows)
     let tabs = members.flatMap { SidebarRows.tabs(of: $0, in: rows) }.map(SidebarRowID.tab)
-    return .item(id, row: .workspace(id), section: section, rows: members.map(SidebarRowID.workspace) + tabs)
-  }
-
-  private static func isTopLevel(_ row: SidebarRow, in placement: SidebarRow.Placement) -> Bool {
-    guard row.parentID == nil, case let .workspace(_, rowPlacement) = row.kind else { return false }
-    return rowPlacement == placement
+    return .item(id, row: .workspace(id), destination: destination, rows: members.map(SidebarRowID.workspace) + tabs)
   }
 
   private static func customBlock(_ row: SidebarRow, in rows: [SidebarRow]) -> SidebarDropBlock<SidebarRowID>? {
