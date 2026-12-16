@@ -122,7 +122,7 @@ struct BotConversationRows: View {
         sections: sections, section: section, rename: actions.renameSection, delete: actions.deleteSection,
         move: actions.moveSection)
     )
-    .modifier(SidebarReorderHighlight(reorder: reorder, section: section.id))
+    .modifier(SidebarReorderHighlight(reorder: reorder, destination: .section(section.id)))
     .modifier(
       SidebarReorderable(
         reorder: reorder, row: .section(section.id),
@@ -139,8 +139,10 @@ struct BotConversationRows: View {
     guard case let .item(id, region) = drop.lifted.lift, case let .item(target) = drop.target else { return }
 
     switch target {
-    case let .header(section):
+    case let .header(.section(section)):
       actions.moveBot(id, section)
+    case .header(.pinned):
+      return
     case let .insertion(index):
       actions.placeBot(bot, region.placement(insertingAt: index, excluding: id))
     }

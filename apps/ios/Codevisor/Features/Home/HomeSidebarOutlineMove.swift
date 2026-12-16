@@ -31,10 +31,11 @@ enum HomeSidebarOutlineMove {
     _ entry: HomeSidebarListEntry, area: HomeSidebarOutline.Area, source: Int, destination: Int,
     items: [HomeSidebarOutline.Item], before: [HomeSidebarOutline.Item]
   ) -> Self? {
-    guard entry.isTopLevelWorkspace else { return nestedMove(source: source, destination: destination, items: items) }
-    if area != .pinned, before.last?.isPinned == true { return nil }
+    guard entry.isTopLevelWorkspace, case let .workspace(workspace) = entry.row else {
+      return nestedMove(source: source, destination: destination, items: items)
+    }
 
-    let region = workspaceRegion(items, area: area)
+    let region = workspaceRegion(items, area: area, canPin: workspace.canPin)
     guard let placement = placement(of: entry.id, in: region, before: before) else { return nil }
     return .workspace(
       entry.id, placement, siblings: region.siblings(placing: entry.id, at: placement),
@@ -60,17 +61,11 @@ enum HomeSidebarOutlineMove {
   }
 
   private static func workspaceRegion(
-    _ items: [HomeSidebarOutline.Item], area: HomeSidebarOutline.Area
+    _ items: [HomeSidebarOutline.Item], area: HomeSidebarOutline.Area, canPin: Bool
   ) -> SidebarDropRegion<RowID> {
-    guard area != .pinned else {
-      return SidebarDropRegion(slots: items.compactMap { $0.workspaceSlot(in: [.pinned]) }, movesSections: false)
-    }
     let headed = Set(items.compactMap(\.groupHeaderID))
-    let lists = Set(items.compactMap(\.listGroup).filter { !headed.contains($0) || area == .list(group: $0) })
-    let areas = Set(items.compactMap(\.sectionArea)).union(lists.map { .list(group: $0) })
-    return SidebarDropRegion(
-      slots: items.compactMap { $0.sectionHeaderSlot ?? $0.workspaceSlot(in: areas) }, movesSections: true,
-      firstInsertion: 1)
+    let slots = items.compactMap { $0.workspaceSlot(draggingFrom: area, headed: headed) }
+    return SidebarWorkspaceDrops.topLevelRegion(slots: slots, canPin: canPin)
   }
 }
 
@@ -78,13 +73,6 @@ extension HomeSidebarOutline.Item {
   fileprivate var isCustomHeader: Bool {
     guard case .header(.section, _) = row else { return false }
     return true
-  }
-
-  fileprivate var isPinned: Bool {
-    switch row {
-    case .header(.pinned, _), .entry(_, .pinned): true
-    default: false
-    }
   }
 
   fileprivate var entry: HomeSidebarListEntry? {
@@ -97,34 +85,26 @@ extension HomeSidebarOutline.Item {
     return id
   }
 
-  fileprivate var listGroup: String? {
-    guard case let .entry(_, .list(group)) = row else { return nil }
-    return group
-  }
-
-  fileprivate var sectionArea: HomeSidebarOutline.Area? {
-    guard case let .entry(_, area) = row, case .section = area else { return nil }
-    return area
-  }
-
   fileprivate var botSlot: SidebarDropSlot<HomeSidebarOutline.RowID>? {
     switch row {
-    case let .bot(bot, section): .item(bot.id, row: id, section: section)
-    case let .header(.section(section), _): .header(id, section: section.id)
+    case let .bot(bot, section): .item(bot.id, row: id, destination: .section(section))
+    case let .header(.section(section), _): .header(id, destination: .section(section.id))
     default: nil
     }
   }
 
-  fileprivate var sectionHeaderSlot: SidebarDropSlot<HomeSidebarOutline.RowID>? {
+  fileprivate func workspaceSlot(
+    draggingFrom source: HomeSidebarOutline.Area, headed: Set<String>
+  ) -> SidebarDropSlot<HomeSidebarOutline.RowID>? {
     switch row {
-    case let .header(.section(section), _): .header(id, section: section.id)
-    case .header(.list, _): .header(id, section: nil)
-    default: nil
+    case .header(.pinned, _): return .header(id, destination: .pinned)
+    case let .header(.section(section), _): return .header(id, destination: .section(section.id))
+    case .header(.list, _): return .header(id, destination: .section(nil))
+    case let .entry(entry, area) where entry.isTopLevelWorkspace:
+      if case let .list(group) = area, headed.contains(group), area != source { return nil }
+      let destination: SidebarPlacement.Destination = area == .pinned ? .pinned : .section(area.section)
+      return .item(entry.id, row: id, destination: destination)
+    default: return nil
     }
-  }
-
-  fileprivate func workspaceSlot(in areas: Set<HomeSidebarOutline.Area>) -> SidebarDropSlot<HomeSidebarOutline.RowID>? {
-    guard case let .entry(entry, area) = row, entry.isTopLevelWorkspace, areas.contains(area) else { return nil }
-    return .item(entry.id, row: id, section: area.section)
   }
 }

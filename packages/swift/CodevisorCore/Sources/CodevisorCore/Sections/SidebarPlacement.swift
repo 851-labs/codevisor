@@ -1,12 +1,26 @@
 import Foundation
 
 public struct SidebarPlacement: Equatable, Sendable {
-  public var section: UUID?
-  public var after: UUID?
+  public enum Destination: Equatable, Sendable {
+    case pinned
+    case section(UUID?)
+  }
+
+  public let destination: Destination
+  public let after: UUID?
 
   public init(section: UUID?, after: UUID?) {
-    self.section = section
+    self.init(destination: .section(section), after: after)
+  }
+
+  public init(destination: Destination, after: UUID?) {
+    self.destination = destination
     self.after = after
+  }
+
+  public var section: UUID? {
+    guard case let .section(id) = destination else { return nil }
+    return id
   }
 
   public func siblings(placing id: UUID, among members: [UUID]) -> [UUID] {

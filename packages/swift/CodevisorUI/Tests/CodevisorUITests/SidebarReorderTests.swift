@@ -22,8 +22,9 @@ struct SidebarReorderTests {
   private var region: SidebarDropRegion<String> {
     SidebarDropRegion(
       slots: [
-        .item(atlas, row: "atlas", section: nil), .header("work", section: work),
-        .item(scout, row: "scout", section: work), .item(ledger, row: "ledger", section: work),
+        .item(atlas, row: "atlas", destination: .section(nil)), .header("work", destination: .section(work)),
+        .item(scout, row: "scout", destination: .section(work)),
+        .item(ledger, row: "ledger", destination: .section(work)),
       ], movesSections: true)
   }
 
@@ -49,7 +50,7 @@ struct SidebarReorderTests {
     reorder.liftItem(atlas, row: "atlas", in: region)
     reorder.drag(by: 40)
 
-    #expect(reorder.isHeaderTarget(work))
+    #expect(reorder.isHeaderTarget(.section(work)))
     #expect(reorder.insertionLine == nil)
   }
 

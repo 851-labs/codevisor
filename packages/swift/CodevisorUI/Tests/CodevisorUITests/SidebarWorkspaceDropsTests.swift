@@ -18,7 +18,7 @@ struct SidebarWorkspaceDropsTests {
 
   private func rows(
     _ items: [WorkspaceSidebarItem], _ grouping: SidebarGrouping = .flat, pinned: [UUID] = [],
-    membership: [UUID: UUID] = [:]
+    membership: [UUID: UUID] = [:], pinnedExpanded: Bool = true
   ) -> [SidebarRow] {
     let tree = SidebarWorkspaceTree(items, pinnedIDs: pinned.map(\.uuidString))
     let groups = SidebarWorkspaceGroup.groups(
@@ -29,7 +29,8 @@ struct SidebarWorkspaceDropsTests {
         key: serverId, orderKey: serverId,
         heading: SidebarWorkspaceGroup.Heading(title: serverId, icon: .system("desktopcomputer")))
     }
-    return SidebarRows.derive(SidebarRows.State(groups: groups, children: tree.children))
+    return SidebarRows.derive(
+      SidebarRows.State(groups: groups, children: tree.children, expansion: .init(pinned: pinnedExpanded)))
   }
 
   private func stackedFrames(_ rows: [SidebarRow]) -> [SidebarRowID: CGRect] {
@@ -67,7 +68,7 @@ struct SidebarWorkspaceDropsTests {
     }
 
     let listHeader = try #require(frames[.section(.list)])
-    #expect(target(atY: listHeader.midY) == .header(section: nil))
+    #expect(target(atY: listHeader.midY) == .header(.section(nil)))
     #expect(target(atY: frames[.workspace(d.id)]!.maxY - 1) == .insertion(5))
     #expect(target(atY: frames[.workspace(b.id)]!.midY) == nil)
     #expect(target(atY: frames[.section(.custom(later.id))]!.midY) == .insertion(2))
@@ -87,19 +88,88 @@ struct SidebarWorkspaceDropsTests {
     #expect(fromSection.slots.last?.row == .section(.list))
   }
 
-  @Test("Pinned and nested workspaces reorder in place without changing their section")
-  func pinnedAndNestedStayPut() throws {
-    let (pinnedA, pinnedB, parent) = (item(studio), item(studio), item(studio))
-    let (childA, childB) = (item(studio, parent: parent.id), item(studio, parent: parent.id))
-    let rows = rows(
-      [pinnedA, pinnedB, parent, childA, childB], pinned: [pinnedA.id, pinnedB.id], membership: [pinnedB.id: later.id])
+  @Test("Pinned workspaces can move to a custom section or the list, and list workspaces can join the pins")
+  func crossPinnedBoundary() throws {
+    let (pin, filed, loose) = (item(studio), item(studio), item(studio))
+    let rows = rows([pin, filed, loose], pinned: [pin.id], membership: [pin.id: later.id, filed.id: focus.id])
+    let pinned = try #require(SidebarWorkspaceDrops.region(dragging: pin.id, in: rows))
+    let list = try #require(SidebarWorkspaceDrops.region(dragging: loose.id, in: rows))
+    let aboveList = rows.prefix { $0.id != .workspace(loose.id) }.map(\.id)
 
-    let pinned = try #require(SidebarWorkspaceDrops.region(dragging: pinnedB.id, in: rows))
+    #expect(pinned.placement(dropping: pin.id, below: aboveList) == SidebarPlacement(section: nil, after: nil))
+    #expect(
+      pinned.placement(dropping: pin.id, below: [.section(.pinned), .section(.custom(focus.id))])
+        == SidebarPlacement(section: focus.id, after: nil))
+    let intoPins = try #require(list.placement(dropping: loose.id, below: [.section(.pinned), .workspace(pin.id)]))
+    #expect(intoPins.destination == .pinned)
+    #expect(list.siblings(placing: loose.id, at: intoPins) == [pin.id, loose.id])
+  }
+
+  @Test("Pinned and list headers are distinct drop targets, including when Pinned is collapsed")
+  func pinnedHeaders() throws {
+    let (pin, loose) = (item(studio), item(studio))
+    let expanded = rows([pin, loose], pinned: [pin.id])
+    let pinned = try #require(SidebarWorkspaceDrops.region(dragging: pin.id, in: expanded))
+    let frames = stackedFrames(expanded)
+    let listHeader = try #require(frames[.section(.list)])
+    #expect(pinned.target(dragging: pin.id, ghost: listHeader, frames: frames) == .header(.section(nil)))
+
+    let collapsed = rows([pin, loose], pinned: [pin.id], pinnedExpanded: false)
+    let list = try #require(SidebarWorkspaceDrops.region(dragging: loose.id, in: collapsed))
+    let collapsedFrames = stackedFrames(collapsed)
+    let header = try #require(collapsedFrames[.section(.pinned)])
+    #expect(list.target(dragging: loose.id, ghost: header, frames: collapsedFrames) == .header(.pinned))
+  }
+
+  @Test("Reordering pins keeps them pinned and excludes the main list from their order")
+  func reorderPins() throws {
+    let (first, second, loose) = (item(studio), item(studio), item(studio))
+    let rows = rows([first, second, loose], pinned: [first.id, second.id])
+    let region = try #require(SidebarWorkspaceDrops.region(dragging: second.id, in: rows))
+    let placement = try #require(region.placement(dropping: second.id, below: [.section(.pinned)]))
+
+    #expect(placement == SidebarPlacement(destination: .pinned, after: nil))
+    #expect(region.siblings(placing: second.id, at: placement) == [second.id, first.id])
+  }
+
+  @MainActor
+  @Test("Pinning preserves membership until a drop outside Pinned chooses a new section or clears it")
+  func pinAndSectionMembership() {
+    let preferences = ClientPreferences()
+    let environment = AppEnvironment(
+      configCache: ConfigOptionCache(store: InMemoryStore()), settings: AppSettingsModel(store: InMemoryStore()),
+      preferences: preferences)
+    let sections = environment.workspaceSections
+    let original = sections.create(name: "Original")
+    let target = sections.create(name: "Target")
+    let (pin, moved) = (item(studio), item(studio))
+    let key = SidebarPreferenceKey.pinnedWorkspaces
+    preferences.set([pin.id.uuidString], forKey: key)
+    sections.move(moved.id, to: original.id)
+
+    let placement = SidebarPlacement(destination: .pinned, after: pin.id)
+    environment.placeWorkspace(moved.id, at: placement, among: [pin.id, moved.id], movingSection: true)
+    #expect(preferences.value(forKey: key, default: [String]()) == [pin.id.uuidString, moved.id.uuidString])
+    #expect(sections.membership[moved.id] == original.id)
+
+    environment.moveWorkspace(moved.id, to: .section(target.id))
+    #expect(preferences.value(forKey: key, default: [String]()) == [pin.id.uuidString])
+    #expect(sections.membership[moved.id] == target.id)
+
+    environment.moveWorkspace(moved.id, to: .pinned)
+    environment.moveWorkspace(moved.id, to: .section(nil))
+    #expect(preferences.value(forKey: key, default: [String]()) == [pin.id.uuidString])
+    #expect(sections.membership[moved.id] == nil)
+  }
+
+  @Test("Nested workspaces reorder only among siblings")
+  func nestedStayPut() throws {
+    let (pin, parent) = (item(studio), item(studio))
+    let (childA, childB) = (item(studio, parent: parent.id), item(studio, parent: parent.id))
+    let rows = rows([pin, parent, childA, childB], pinned: [pin.id])
     let nested = try #require(SidebarWorkspaceDrops.region(dragging: childB.id, in: rows))
 
-    #expect(pinned.slots.compactMap(\.itemID) == [pinnedA.id, pinnedB.id])
-    #expect(pinned.placement(insertingAt: 0, excluding: pinnedB.id) == SidebarPlacement(section: nil, after: nil))
-    #expect(!pinned.movesSections)
+    #expect(!nested.movesSections)
     #expect(nested.slots.compactMap(\.itemID) == [childA.id, childB.id])
     #expect(
       nested.siblings(placing: childB.id, at: SidebarPlacement(section: nil, after: nil)) == [childB.id, childA.id])

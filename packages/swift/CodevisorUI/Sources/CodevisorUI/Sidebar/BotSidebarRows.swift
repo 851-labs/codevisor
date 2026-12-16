@@ -36,8 +36,8 @@ public struct BotSidebarRow: Identifiable, Equatable {
 
   public var dropSlot: SidebarDropSlot<BotSidebarRowID>? {
     switch kind {
-    case let .bot(conversation, section): .item(conversation.id, row: id, section: section)
-    case let .section(section, _): .header(id, section: section.id)
+    case let .bot(conversation, section): .item(conversation.id, row: id, destination: .section(section))
+    case let .section(section, _): .header(id, destination: .section(section.id))
     case .archivedSection, .archivedBot: nil
     }
   }

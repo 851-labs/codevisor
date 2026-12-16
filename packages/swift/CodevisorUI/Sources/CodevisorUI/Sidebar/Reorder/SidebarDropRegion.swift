@@ -22,14 +22,13 @@ public struct SidebarDropRegion<RowID: Hashable>: Equatable {
   }
 
   public func placement(insertingAt index: Int, excluding id: UUID) -> SidebarPlacement {
-    let current = slot(of: id)?.section
     let others = others(excluding: id)
     guard others.indices.contains(index - 1) else {
-      return SidebarPlacement(section: movesSections ? nil : current, after: nil)
+      return SidebarPlacement(section: nil, after: nil)
     }
 
     let predecessor = others[index - 1]
-    return SidebarPlacement(section: movesSections ? predecessor.section : current, after: predecessor.itemID)
+    return SidebarPlacement(destination: predecessor.destination, after: predecessor.itemID)
   }
 
   public func placement(dropping id: UUID, below rowsAbove: [RowID]) -> SidebarPlacement? {
@@ -42,15 +41,15 @@ public struct SidebarDropRegion<RowID: Hashable>: Equatable {
   }
 
   public func siblings(placing id: UUID, at placement: SidebarPlacement) -> [UUID] {
-    let members = slots.filter { !movesSections || $0.section == placement.section }.compactMap(\.itemID)
+    let members = slots.filter { $0.destination == placement.destination }.compactMap(\.itemID)
     return placement.siblings(placing: id, among: members)
   }
 
   public func target(dragging id: UUID, ghost: CGRect, frames: [RowID: CGRect]) -> SidebarItemDropTarget? {
     guard let current = slots.firstIndex(where: { $0.itemID == id }) else { return nil }
 
-    if let section = header(under: CGPoint(x: ghost.midX, y: ghost.midY), frames: frames, leaving: id) {
-      return .header(section: section)
+    if let destination = header(under: CGPoint(x: ghost.midX, y: ghost.midY), frames: frames, leaving: id) {
+      return .header(destination)
     }
     let index = max(firstInsertion, insertionIndex(dragging: id, midY: ghost.midY, frames: frames))
     return index == current ? nil : .insertion(index)
@@ -68,12 +67,14 @@ public struct SidebarDropRegion<RowID: Hashable>: Equatable {
     others(excluding: id).filter { frame(of: $0, in: frames).map { $0.midY < midY } ?? false }.count
   }
 
-  private func header(under point: CGPoint, frames: [RowID: CGRect], leaving id: UUID) -> UUID?? {
+  private func header(
+    under point: CGPoint, frames: [RowID: CGRect], leaving id: UUID
+  ) -> SidebarPlacement.Destination? {
     guard movesSections else { return nil }
 
-    let current = slot(of: id)?.section
-    let hit = slots.first { $0.isHeader && $0.section != current && frames[$0.row]?.contains(point) == true }
-    return hit.map(\.section)
+    let current = slot(of: id)?.destination
+    let hit = slots.first { $0.isHeader && $0.destination != current && frames[$0.row]?.contains(point) == true }
+    return hit?.destination
   }
 
   private func frame(of slot: SidebarDropSlot<RowID>, in frames: [RowID: CGRect]) -> CGRect? {

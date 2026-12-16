@@ -1,3 +1,4 @@
+import CodevisorCore
 import CoreGraphics
 import Foundation
 import Observation
@@ -59,8 +60,8 @@ public final class SidebarReorder<RowID: Hashable> {
     lifted?.row == row
   }
 
-  public func isHeaderTarget(_ section: UUID?) -> Bool {
-    target == .item(.header(section: section))
+  public func isHeaderTarget(_ destination: SidebarPlacement.Destination) -> Bool {
+    target == .item(.header(destination))
   }
 
   public func liftItem(_ id: UUID, row: RowID, in region: SidebarDropRegion<RowID>) {
