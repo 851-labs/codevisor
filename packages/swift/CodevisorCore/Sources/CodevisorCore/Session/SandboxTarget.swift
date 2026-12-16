@@ -35,7 +35,7 @@ public struct SandboxTarget: Equatable, Hashable, Sendable, Identifiable {
       vendorId: profile.vendor,
       machineNoun: vendor?.sandboxNoun ?? "sandbox",
       hostMachineId: profile.machineId(vendor: vendor, provider: provider),
-      requiresLease: profile.vendor == "instabox" && profile.values["platform"] == .string("darwin")
+      requiresLease: ["instabox", "daytona"].contains(profile.vendor) && profile.values["platform"] == .string("darwin")
     )
   }
 

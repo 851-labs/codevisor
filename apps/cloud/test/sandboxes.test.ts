@@ -82,18 +82,16 @@ describe("sandbox settings in Codevisor Cloud", () => {
       ...json({ statementVersion: 1 }, { "x-api-key": machine.apiKey })
     })
     expect(byMachine.status).toBe(403)
-    const macProfile = await call("/api/sandbox-profiles", {
-      method: "POST",
-      ...json(
-        {
-          name: "Mac",
-          provider: "instabox",
-          values: { platform: "darwin" }
-        },
-        { "x-api-key": machine.apiKey }
-      )
-    })
-    expect(macProfile.status).toBe(403)
+    for (const provider of ["instabox", "daytona"]) {
+      const macProfile = await call("/api/sandbox-profiles", {
+        method: "POST",
+        ...json(
+          { name: "Mac", provider, values: { platform: "darwin" } },
+          { "x-api-key": machine.apiKey }
+        )
+      })
+      expect(macProfile.status).toBe(403)
+    }
     expect(await testDb().$count(sandboxSecret)).toBe(0)
 
     expect((await agree(session)).status).toBe(200)
