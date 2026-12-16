@@ -1,9 +1,8 @@
-import type { SandboxAgentStart } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import { describe, expect, it, vi } from "vitest"
 
-import { fakeSandboxWorld, type FakeSandboxWorld } from "./sandbox-test-support.ts"
+import { fakeSandboxWorld, readySandbox, type FakeSandboxWorld } from "./sandbox-test-support.ts"
 
 const signedInEnvironment = async (world: FakeSandboxWorld) => {
   await world.deps.environment.merge("harness-shared-accounts", [
@@ -27,32 +26,6 @@ const signedInEnvironment = async (world: FakeSandboxWorld) => {
     }
   ])
   await world.deps.environment.replaceGitSignIns([{ host: "github.com", token: "ghp_secret" }])
-}
-
-const readySandbox = async (
-  world: FakeSandboxWorld,
-  creator: Pick<SandboxAgentStart, "createdByAgentId" | "createdByAgentMachineId"> = {}
-) => {
-  const account = await world.deps.catalog.createAccount({
-    provider: "daytona",
-    label: "Work",
-    values: { apiKey: "dtn_secret" }
-  })
-  const profile = await world.deps.catalog.createProfile({
-    name: "Small",
-    provider: "daytona",
-    accountId: account.id,
-    values: { size: "small", pauseAfter: "30" }
-  })
-  const created = await world.manager.create({
-    profileId: profile.id,
-    projectId: "project-1",
-    projectName: "Hello-World",
-    repoUrl: "https://github.com/octocat/Hello-World.git",
-    agent: { prompt: "Fix the README", title: "Readme", harness: "codex", ...creator }
-  })
-  await world.settled()
-  return world.deps.records.existing(created.id)
 }
 
 describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
@@ -195,10 +168,41 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
     const world = await fakeSandboxWorld()
     const sandbox = await readySandbox(world)
 
+    world.workspaces = [
+      { id: "other", isArchived: true },
+      { id: "ws-1", isArchived: false }
+    ]
     await world.deps.services.runtime.clock.sleep(31 * 60 * 1000)
     await world.manager.tend()
 
     expect(await world.deps.records.existing(sandbox.id)).toMatchObject({ power: "paused" })
+  })
+
+  it("saves the linked archived workspace before idle pause and retries a failed save", async () => {
+    const world = await fakeSandboxWorld()
+    const sandbox = await readySandbox(world)
+    world.workspaces = [{ id: "WS-1", isArchived: true }]
+    world.archiveStores = false
+    await world.deps.services.runtime.clock.sleep(31 * 60 * 1000)
+
+    await world.manager.tend()
+    const kept = await world.deps.records.existing(sandbox.id)
+    expect(kept.error).toContain("disk full")
+    expect(kept.power).toBeUndefined()
+    expect(world.provider.machines.size).toBe(1)
+    expect(world.removed).toEqual([])
+
+    world.archiveStores = true
+    await world.manager.tend()
+    await world.manager.tend()
+
+    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({
+      state: "archived",
+      hasSavedChats: true,
+      hasSavedWork: true
+    })
+    expect(world.provider.machines.size).toBe(0)
+    expect(world.removed).toEqual(["sandbox-device"])
   })
 
   it("destroys a sandbox only once its sealed chats and work are stored", async () => {

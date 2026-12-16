@@ -1,4 +1,4 @@
-import type { CloudMachinePresence } from "@codevisor/api"
+import type { CloudMachinePresence, SandboxAgentStart } from "@codevisor/api"
 import { user } from "@codevisor/cloud-db/schema"
 import {
   makeFakeSandboxProvider,
@@ -35,6 +35,7 @@ export interface FakeSandboxWorld {
   readonly redeemed: Map<string, string>
   readonly removed: Array<string>
   readonly settled: () => Promise<void>
+  workspaces: Array<{ readonly id: string; readonly isArchived: boolean }>
   archiveStores: boolean
   saved: { readonly chats: number; readonly work: boolean }
   harnessAuth: Array<string>
@@ -71,7 +72,8 @@ export const fakeSandboxWorld = async (
   const redeemed = new Map<string, string>()
   let invitedSandboxId: string | undefined
   let now = Date.parse("2026-12-07T12:00:00.000Z")
-  const world: Pick<FakeSandboxWorld, "archiveStores" | "saved" | "harnessAuth"> = {
+  const world: Pick<FakeSandboxWorld, "archiveStores" | "saved" | "harnessAuth" | "workspaces"> = {
+    workspaces: [],
     archiveStores: true,
     saved: { chats: 2, work: true },
     harnessAuth: []
@@ -100,6 +102,7 @@ export const fakeSandboxWorld = async (
     return answer(path, body)
   }
   const answer = async (path: string, body: unknown): Promise<ExecResult> => {
+    if (path === "/v1/workspaces") return ok(JSON.stringify(world.workspaces))
     if (path === "/v1/harnesses") {
       const state = world.harnessAuth.shift()
       const auth = state === undefined ? {} : { auth: { state } }
@@ -194,4 +197,30 @@ export const fakeSandboxWorld = async (
       while (pending.length > 0) await Promise.allSettled(pending.splice(0))
     }
   })
+}
+
+export const readySandbox = async (
+  world: FakeSandboxWorld,
+  creator: Pick<SandboxAgentStart, "createdByAgentId" | "createdByAgentMachineId"> = {}
+) => {
+  const account = await world.deps.catalog.createAccount({
+    provider: "daytona",
+    label: "Work",
+    values: { apiKey: "dtn_secret" }
+  })
+  const profile = await world.deps.catalog.createProfile({
+    name: "Small",
+    provider: "daytona",
+    accountId: account.id,
+    values: { size: "small", pauseAfter: "30" }
+  })
+  const created = await world.manager.create({
+    profileId: profile.id,
+    projectId: "project-1",
+    projectName: "Hello-World",
+    repoUrl: "https://github.com/octocat/Hello-World.git",
+    agent: { prompt: "Fix the README", title: "Readme", harness: "codex", ...creator }
+  })
+  await world.settled()
+  return world.deps.records.existing(created.id)
 }

@@ -6,6 +6,11 @@ import type {
   WaitForSandboxResponse
 } from "@codevisor/api"
 
+import {
+  migratePausedArchive,
+  queueArchiveCheck,
+  type ArchiveCandidate
+} from "./archive-migration.js"
 import { messageOf, SandboxFailure } from "./errors.js"
 import { connectProfile, isoNow, type ManagerDeps } from "./manager-deps.js"
 import { provision } from "./pipeline.js"
@@ -20,6 +25,7 @@ export interface SandboxManager {
   readonly create: (request: CreateSandboxRequest) => Promise<Sandbox>
   readonly start: (id: string) => Promise<Sandbox>
   readonly stop: (id: string) => Promise<Sandbox>
+  readonly checkArchive: (id: string, candidate: ArchiveCandidate) => Promise<void>
   readonly destroy: (id: string) => Promise<Sandbox>
   readonly resumeDestroy: (id: string) => Promise<void>
   readonly retry: (id: string) => Promise<Sandbox>
@@ -95,6 +101,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       state: "creating",
       createdAt: isoNow(deps),
       createdOn: CLOUD_CREATOR,
+      archiveMigration: { state: "complete" },
       plan: stages,
       ...(request.workspaceId === undefined
         ? {}
@@ -125,6 +132,15 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       if (sandbox.power !== undefined) return sandbox
       exclusively(id, () => stopSandbox(deps, sandbox))
       return sandbox
+    },
+    checkArchive: async (id, candidate) => {
+      if (busy.has(key(id))) throw new SandboxFailure(409, "That sandbox is busy")
+      busy.add(key(id))
+      try {
+        await queueArchiveCheck(deps, await standing(id), candidate)
+      } finally {
+        busy.delete(key(id))
+      }
     },
     destroy: async (id) => {
       const sandbox = await standing(id)
@@ -223,6 +239,17 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
           sandbox.createdOn !== CLOUD_CREATOR ||
           busy.has(key(sandbox.id))
         ) {
+          continue
+        }
+        if (sandbox.archiveMigration?.state === "pending" && !sandbox.destroyWaitsForDevice) {
+          if (
+            sandbox.state === "ready" &&
+            sandbox.archiveMigration.retryAt <= runtime.clock.now()
+          ) {
+            exclusively(sandbox.id, async () =>
+              migratePausedArchive(deps, await standing(sandbox.id))
+            )
+          }
           continue
         }
         busy.add(key(sandbox.id))

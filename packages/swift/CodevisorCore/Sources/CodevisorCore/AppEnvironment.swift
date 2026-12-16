@@ -26,7 +26,7 @@ public final class AppEnvironment {
   public let botSections: CustomSectionStore
   public let workspaceSections: CustomSectionStore
   public let sandboxSettings = SandboxSettingsModel()
-  public let cloudArchives = CloudArchivedSandboxes()
+  public let cloudArchives: CloudArchivedSandboxes
   public let networkPath = NetworkPathMonitor()
   @ObservationIgnored public let pendingSends = PendingSendHolder()
 
@@ -75,6 +75,7 @@ public final class AppEnvironment {
     self.harnessServiceOverride = harnessService
     self.paneGroups = paneGroups
     self.clientCache = clientCache
+    cloudArchives = CloudArchivedSandboxes(cache: clientCache)
     let navigationStore = Self.navigationStore(
       persistence: navigationPersistence, launchSnapshot: launchSnapshot, clientCache: clientCache)
     self.navigationStore = navigationStore

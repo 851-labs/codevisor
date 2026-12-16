@@ -79,6 +79,24 @@ struct SandboxMachineProfilesTests {
     #expect(controller.sandboxPower(forMachineId: studioB.id) == SandboxMachinePower(sandboxId: "b", power: .paused))
   }
 
+  @Test("A queued workspace archive wakes its paused host so the server can accept the change")
+  func archiveOnPausedSandbox() async throws {
+    let controller = makeController()
+    let store = try #require(controller.navigationStore)
+    controller.markFailed(for: studioB.id, message: "offline")
+    let workspaceId = UUID()
+    store.enqueue(.renameWorkspace(workspaceId: workspaceId, name: "Later", hasCustomName: true), machineId: studioB.id)
+    await controller.loadSandboxMachineProfiles()
+    #expect(ownerFake.wokenIds.isEmpty)
+
+    let before = controller.sandboxMachineProfilesLoadKey
+    store.enqueue(.setWorkspaceArchived(workspaceId: workspaceId, isArchived: true), machineId: studioB.id)
+    #expect(controller.sandboxMachineProfilesLoadKey != before)
+    await controller.loadSandboxMachineProfiles()
+    #expect(ownerFake.wokenIds == ["b"])
+    #expect(store.pendingIntents.last?.state == .pending)
+  }
+
   @Test("Waking a paused sandbox asks its owner and shows it waking right away")
   func wakingAsksTheOwner() async throws {
     let controller = makeController()

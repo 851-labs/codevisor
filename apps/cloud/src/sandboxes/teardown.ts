@@ -4,6 +4,7 @@ import { messageOf, SandboxFailure } from "./errors.js"
 import { connectFor, isoNow, type ManagerDeps } from "./manager-deps.js"
 import { discardSnapshots, snapshotsOf, startSandbox, stopSandbox } from "./power.js"
 import { field, sandboxReach } from "./sandbox-reach.js"
+import { linkedWorkspaceArchived, workspaceIsArchived } from "./workspace-archive.js"
 
 export const SANDBOX_ARCHIVE_PATH = "/v1/sandbox-archive"
 
@@ -17,7 +18,11 @@ interface SavedSandbox {
   readonly answer: unknown
 }
 
-export const destroySandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+export const destroySandbox = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox,
+  reason: "explicit" | "workspace" = "explicit"
+): Promise<void> => {
   if (sandbox.state === "archived") {
     await forgetArchived(deps, sandbox)
     return
@@ -27,24 +32,32 @@ export const destroySandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promi
     return
   }
   if ((await recipientsFor(deps, sandbox)).length === 0) {
+    if (reason === "workspace") {
+      await stopSandbox(deps, { ...sandbox, archiveMigration: { state: "pending", retryAt: 0 } })
+      return
+    }
     await waitForADevice(deps, sandbox)
     return
   }
   const destroyingSince = isoNow(deps)
-  await deps.records.put({ ...sandbox, state: "destroying", destroyingSince })
+  const destroyingForArchive = reason === "workspace"
+  await deps.records.put({ ...sandbox, state: "destroying", destroyingSince, destroyingForArchive })
   const saved = await failingWith(
     deps,
     sandbox,
     "couldn't save its chats and work, so nothing was destroyed",
     () => saveFirst(deps, sandbox, destroyingSince)
   )
-  const archived = await failingWith(
+  await failingWith(
     deps,
     saved.sandbox,
     "its chats and work are saved, but destroying it failed",
-    () => destroySaved(deps, saved)
+    () => destroySaved(deps, saved.sandbox, destroyingForArchive)
   )
-  await deps.records.put(archived)
+  await finishDestroy(deps, saved.sandbox, {
+    hasSavedChats: field(saved.answer, "chats") !== 0,
+    hasSavedWork: field(saved.answer, "work") === true
+  })
 }
 
 const failingWith = async <A>(
@@ -101,12 +114,31 @@ const saveFirst = async (
   return { sandbox: running, answer }
 }
 
-const destroySaved = async (deps: ManagerDeps, saved: SavedSandbox): Promise<Sandbox> => {
-  const running = saved.sandbox
+const destroySaved = async (
+  deps: ManagerDeps,
+  running: Sandbox,
+  destroyingForArchive: boolean
+): Promise<void> => {
   const providerMachineId = running.providerMachineId
   if (providerMachineId === undefined) throw new Error("the provider no longer has it")
   const { provider } = await connectFor(deps, running)
+  if (
+    destroyingForArchive &&
+    !(await linkedWorkspaceArchived(sandboxReach(provider, providerMachineId), running))
+  ) {
+    throw new Error("The workspace is no longer archived")
+  }
   await provider.destroy(providerMachineId)
+}
+
+const finishDestroy = async (
+  deps: ManagerDeps,
+  running: Sandbox,
+  {
+    hasSavedChats,
+    hasSavedWork
+  }: { readonly hasSavedChats: boolean; readonly hasSavedWork: boolean }
+): Promise<void> => {
   if (running.deviceId !== undefined) await deps.account.remove(running.deviceId)
   await deps.log(running.id, [`Destroyed ${running.name}`])
   const kept = await discardSnapshots(deps, running, snapshotsOf(running))
@@ -120,52 +152,36 @@ const destroySaved = async (deps: ManagerDeps, saved: SavedSandbox): Promise<San
     expiresAt: _expires,
     error: _error,
     destroyingSince: _since,
+    destroyingForArchive: _reason,
     ...rest
   } = running
-  const hasSavedChats = field(saved.answer, "chats") !== 0
-  const hasSavedWork = field(saved.answer, "work") === true
   if (running.workspaceId === undefined || (!hasSavedChats && !hasSavedWork)) {
     await deps.services.store.removeArchive(deps.userId, running.id)
   }
-  return {
+  await deps.records.put({
     ...rest,
     state: "archived",
+    archiveMigration: { state: "complete" },
     archivedAt: isoNow(deps),
     hasSavedChats,
     hasSavedWork,
     ...(kept.length === 0 ? {} : { leftoverSnapshots: kept })
-  }
+  })
 }
 
 export const resumeDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
   if (await providerStillHas(deps, sandbox)) {
-    await destroySandbox(deps, { ...sandbox, state: "ready" })
+    const { destroyingSince: _since, destroyingForArchive, ...rest } = sandbox
+    const ready: Sandbox = { ...rest, state: "ready" }
+    if (destroyingForArchive && !(await workspaceIsArchived(deps, ready))) {
+      await deps.records.put(ready)
+      return
+    }
+    await destroySandbox(deps, ready, destroyingForArchive ? "workspace" : "explicit")
     return
   }
-  if (sandbox.deviceId !== undefined) await deps.account.remove(sandbox.deviceId)
   const kept = (await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined
-  await deps.log(sandbox.id, [`Destroyed ${sandbox.name}`])
-  const leftover = await discardSnapshots(deps, sandbox, snapshotsOf(sandbox))
-  const {
-    providerMachineId: _gone,
-    deviceId: _device,
-    machineId: _machine,
-    power: _power,
-    pausedSnapshot: _snapshot,
-    leftoverSnapshots: _leftover,
-    expiresAt: _expires,
-    error: _error,
-    destroyingSince: _since,
-    ...rest
-  } = sandbox
-  await deps.records.put({
-    ...rest,
-    state: "archived",
-    archivedAt: isoNow(deps),
-    hasSavedChats: kept,
-    hasSavedWork: kept,
-    ...(leftover.length === 0 ? {} : { leftoverSnapshots: leftover })
-  })
+  await finishDestroy(deps, sandbox, { hasSavedChats: kept, hasSavedWork: kept })
 }
 
 const providerStillHas = async (deps: ManagerDeps, sandbox: Sandbox): Promise<boolean> => {

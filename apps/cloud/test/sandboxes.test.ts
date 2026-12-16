@@ -187,6 +187,30 @@ describe("sandbox settings in Codevisor Cloud", () => {
     ])
   })
 
+  it("accepts an archive migration hint from the signed-in app, never from a machine", async () => {
+    const session = await devLogin()
+    const machine = await connectMachine(session, "mac-studio")
+    const key = { "x-api-key": machine.apiKey }
+    const candidate = { workspaceId: "ws", deviceId: "sandbox-device" }
+    const legacy = { ...record("legacy", "daytona"), ...candidate, power: "paused" }
+    const check = (headers: Record<string, string>) =>
+      call("/api/sandboxes/legacy/archive-check", { method: "POST", ...json(candidate, headers) })
+
+    expect((await check(authed(session))).status).toBe(409)
+    await agree(session)
+    await call("/api/sandboxes/import", {
+      method: "POST",
+      ...json({ accounts: [], profiles: [], sandboxes: [legacy] }, key)
+    })
+    expect((await check(key)).status).toBe(403)
+    expect((await check(authed(session))).status).toBe(204)
+    const listed = await call("/api/sandboxes/legacy", { headers: authed(session) })
+    expect(await listed.json()).toMatchObject({
+      power: "paused",
+      archiveMigration: { state: "pending" }
+    })
+  })
+
   it("tells apps which machine a sandbox is as soon as it redeems its invite, before it comes online", async () => {
     const session = await devLogin()
     const machine = await connectMachine(session, "mac-studio")

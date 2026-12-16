@@ -16,7 +16,7 @@ import { bodyLimit } from "hono/body-limit"
 
 import type { CloudEnv } from "../env.js"
 import { machineIdOf, withProjectSource } from "./agent-routes.js"
-import { machineCallerOf } from "./caller.js"
+import { isPerson, machineCallerOf } from "./caller.js"
 import { SandboxFailure } from "./errors.js"
 import { withJoinedDevices, withKeptPackages } from "./joined-devices.js"
 import { managerContext } from "./manager-context.js"
@@ -121,6 +121,19 @@ sandboxRoutes.post("/api/sandboxes/:id/pause", (c) =>
     const { caller, services, context } = await openSandboxRequest(c)
     await requireConsent(services, caller.userId)
     return c.json(await context.manager.stop(c.req.param("id")))
+  })
+)
+
+const ArchiveCheck = Schema.Struct({ deviceId: Schema.String, workspaceId: Schema.String })
+
+sandboxRoutes.post("/api/sandboxes/:id/archive-check", bodyLimit({ maxSize: 4_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    if (!isPerson(caller))
+      throw new SandboxFailure(403, "Only a signed-in app can request archive checks")
+    await requireConsent(services, caller.userId)
+    await context.manager.checkArchive(c.req.param("id"), await sandboxBody(c, ArchiveCheck))
+    return c.body(null, 204)
   })
 )
 
