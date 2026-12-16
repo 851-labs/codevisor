@@ -13,7 +13,12 @@ import type { CatalogServer, makeMcpGateway } from "./mcp-gateway.js"
 import type { McpManagerCore } from "./mcp-manager-core.js"
 import type { McpManager } from "./mcp-manager-types.js"
 import { encryptSecrets, type StoredSecrets } from "./mcp-secret-store.js"
-import { connectionSecretsSignature, initialSecrets, updatedSecrets } from "./mcp-secret-update.js"
+import {
+  connectionSecretsSignature,
+  initialSecrets,
+  updatedSecrets,
+  withOAuthCredential
+} from "./mcp-secret-update.js"
 import { errorMessage, requireHttpUrl, run, validateRequest } from "./mcp-support.js"
 import type { ConnectUpstream } from "./mcp-upstream.js"
 
@@ -23,6 +28,7 @@ export interface McpServerOperationDeps {
   readonly allTools: GatewayHandles["allTools"]
   readonly connectUpstream: ConnectUpstream
   readonly recentOAuthDiscovery: OAuthDiscoveries["recent"]
+  readonly resetOAuth: (id: string) => void
   readonly refreshGatewayInventories: GatewayHandles["refreshGatewayInventories"]
 }
 
@@ -61,7 +67,6 @@ export const makeMcpServerOperations = (
     lifecycle,
     publicServer,
     record,
-    cancelOAuthRetry,
     refreshBuiltinProviderStates,
     replaceSecrets,
     saveRecord,
@@ -120,10 +125,11 @@ export const makeMcpServerOperations = (
     const id = randomUUID()
     const url = request.transport === "http" ? requireHttpUrl(request.url) : undefined
     const stored = withDiscovery(
-      initialSecrets(request, authType, id),
+      withOAuthCredential(initialSecrets(request, authType, id), options.oauthCredential),
       url === undefined ? undefined : recentOAuthDiscovery(url)
     )
     const command = request.transport === "stdio" ? request.command : undefined
+    const needsAuthorization = authType === "oauth" && options.oauthCredential == null
     const saved = await run(
       config.db.saveMcpServer({
         id,
@@ -136,7 +142,7 @@ export const makeMcpServerOperations = (
         enabled: request.enabled ?? true,
         authType,
         ...(request.oauthScope === undefined ? {} : { oauthScope: request.oauthScope }),
-        connectionState: authType === "oauth" ? "needsAuthorization" : "disconnected",
+        connectionState: needsAuthorization ? "needsAuthorization" : "disconnected",
         toolCount: 0,
         secretCipher: encryptSecrets(key, stored),
         ...(request.catalogId === undefined ? {} : { catalogId: request.catalogId }),
@@ -144,7 +150,7 @@ export const makeMcpServerOperations = (
       })
     )
     emitServerChanged(saved.id)
-    const connecting = connectCreated(saved.id, saved.enabled && authType !== "oauth")
+    const connecting = connectCreated(saved.id, saved.enabled && !needsAuthorization)
     if (options.connectInBackground === true) {
       void connecting.catch(() => undefined)
       return publicServer(saved)
@@ -158,7 +164,7 @@ export const makeMcpServerOperations = (
     await refreshGatewayInventories()
   }
 
-  const update: McpManager["update"] = async (id, request) => {
+  const update: McpManager["update"] = async (id, request, options = {}) => {
     await builtinsReady
     const current = await record(id)
     if (!current.canEdit) {
@@ -201,7 +207,11 @@ export const makeMcpServerOperations = (
       oauthClientId: request.oauthClientId,
       oauthClientSecret: request.oauthClientSecret
     })
-    const nextSecrets = updatedSecrets(currentSecrets, request)
+    const credential = options.oauthCredential
+    const merge = (latest: StoredSecrets) =>
+      withOAuthCredential(updatedSecrets(latest, request), credential)
+    const nextSecrets = merge(currentSecrets)
+    const credentialChanged = nextSecrets.oauth?.credential !== currentSecrets.oauth?.credential
     const nextAuthType = request.authType ?? current.authType
     const oauthIsAuthorized =
       (nextSecrets.oauth?.credential ?? undefined) !== undefined ||
@@ -211,32 +221,25 @@ export const makeMcpServerOperations = (
     const args = request.args ?? current.args
     const oauthScope = request.oauthScope ?? current.oauthScope
     const definitionChanged =
+      credentialChanged ||
       url !== current.url ||
       command !== current.command ||
       JSON.stringify(args) !== JSON.stringify(current.args) ||
       nextAuthType !== current.authType ||
       oauthScope !== current.oauthScope ||
       connectionSecretsSignature(nextSecrets) !== connectionSecretsSignature(currentSecrets)
+    if (credentialChanged) deps.resetOAuth(id)
     if (definitionChanged || !enabled) await closeConnection(id)
     const wasLive =
       current.connectionState === "connected" || current.connectionState === "connecting"
-    let connectionState: McpConnectionState
-    if (definitionChanged) {
-      if (needsAuthorization) {
-        connectionState = "needsAuthorization"
-      } else {
-        connectionState = "disconnected"
-      }
-    } else if (!enabled && wasLive) {
-      connectionState = "disconnected"
-    } else {
-      connectionState = current.connectionState
-    }
     const resetsState = definitionChanged || (!enabled && wasLive)
-    if (JSON.stringify(nextSecrets) !== JSON.stringify(currentSecrets)) {
-      await replaceSecrets(id, (latest) => updatedSecrets(latest, request))
+    let connectionState: McpConnectionState = current.connectionState
+    if (resetsState) connectionState = needsAuthorization ? "needsAuthorization" : "disconnected"
+    let detail = resetsState ? undefined : current.detail
+    if (credentialChanged && credential === null) {
+      detail = `${current.name} was signed out on another of your machines. Authorize it again.`
     }
-    const saved = await saveRecord(current, {
+    const patch = {
       name: request.name ?? current.name,
       url,
       command,
@@ -246,8 +249,12 @@ export const makeMcpServerOperations = (
       oauthScope,
       connectionState,
       toolCount: resetsState ? 0 : current.toolCount,
-      detail: resetsState ? undefined : current.detail
-    })
+      detail
+    }
+    const secretsChanged = JSON.stringify(nextSecrets) !== JSON.stringify(currentSecrets)
+    let saved
+    if (secretsChanged) saved = await replaceSecrets(id, merge, patch)
+    else saved = await saveRecord(current, patch)
     if (
       saved.enabled &&
       !needsAuthorization &&
@@ -285,7 +292,7 @@ export const makeMcpServerOperations = (
     const current = await record(id)
     if (!current.canRemove) throw new Error(`${current.name} cannot be removed`)
     await closeConnection(id)
-    cancelOAuthRetry(id)
+    deps.resetOAuth(id)
     const subscriptions = await run(config.db.deleteMcpServer(id))
     emitServerChanged(id)
     lifecycle.emit({ kind: "removed", server: { id, name: current.name }, subscriptions })

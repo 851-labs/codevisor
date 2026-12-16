@@ -10,11 +10,11 @@ public struct McpFleetSummary: Equatable, Sendable {
   }
 
   public var needsSignIn: Bool {
-    usesOAuth && liveRows.contains { $0.status.needsAuthorization }
+    usesOAuth && !isSignedIn && hasAuthorizationIssue
   }
 
   public var isSignedIn: Bool {
-    usesOAuth && !needsSignIn && liveRows.contains(where: \.isReady)
+    usesOAuth && liveRows.contains(where: \.isReady)
   }
 
   public var account: McpAccountState? {
@@ -25,7 +25,10 @@ public struct McpFleetSummary: Equatable, Sendable {
   }
 
   public var label: String {
-    if needsSignIn { return "Needs sign-in" }
+    if usesOAuth && hasAuthorizationIssue {
+      guard isSignedIn else { return "Needs sign-in" }
+      return "Connected on \(liveRows.filter(\.isReady).count) of \(liveRows.count) machines"
+    }
     if let attention = liveRows.first(where: \.status.rowStatus.needsAttention) {
       return attention.status.label
     }
@@ -38,6 +41,10 @@ public struct McpFleetSummary: Equatable, Sendable {
   }
 
   private var usesOAuth: Bool { entry.authType == "oauth" }
+
+  private var hasAuthorizationIssue: Bool {
+    liveRows.contains { $0.status.needsAuthorization }
+  }
 
   private var reachableRows: [McpFleet.MachineRow] {
     rows.filter { $0.status != .unreachable }

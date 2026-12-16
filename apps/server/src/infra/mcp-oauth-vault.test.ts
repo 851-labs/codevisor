@@ -228,6 +228,44 @@ describe("MCP OAuth through the shared credential vault", () => {
     expect(env.fake.registeredRedirects()).toHaveLength(2)
   })
 
+  it("reconnects with the replacement sign-in when the previous one is still stored", async () => {
+    const env = await fleet()
+    const a = await machine(env, "machine-a")
+    const vault = machineVault(env.coordinator, "machine-b", env.clock, await tempDirectory())
+    const firstRead = Promise.withResolvers<string>()
+    let replacing = false
+    const b = await machine(env, "machine-b", {
+      ...vault,
+      token: (reference, rejected) => {
+        if (replacing) firstRead.resolve(reference.id)
+        return vault.token(reference, rejected)
+      }
+    })
+    await signIn(a, env.fake)
+    await gossip(a, b)
+    const idA = await a.trackerId()
+    const idB = await b.trackerId()
+    await settles(b.manager, idB, "connected")
+
+    env.clock.sleep(2 * HOUR)
+    env.coordinator.records.clear()
+    await expect(b.manager.connect(idB)).rejects.toThrow("can't be used on this machine")
+    const previous = await b.manager.oauthCredential(idB)
+    expect(previous?.id).toEqual(expect.any(String))
+
+    const { code, state, issuer } = env.fake.approve(await a.manager.beginOAuth(idA))
+    await a.manager.finishOAuth(state, code, issuer)
+    await settles(a.manager, idA, "connected")
+    const replacement = await a.manager.oauthCredential(idA)
+    expect(replacement?.id).not.toBe(previous?.id)
+
+    replacing = true
+    await gossip(a, b)
+    expect(await firstRead.promise).toBe(replacement?.id)
+    await settles(b.manager, idB, "connected")
+    expect(await (await b.chat())()).toContain(env.fake.grants()[1]?.id)
+  })
+
   it("does not sign other machines out when one machine cannot read the sign-in", async () => {
     const env = await fleet()
     const a = await machine(env, "machine-a")

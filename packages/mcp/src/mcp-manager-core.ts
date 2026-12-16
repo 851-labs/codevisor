@@ -372,15 +372,16 @@ export const makeMcpManagerCore = (config: McpManagerConfig) => {
   /* v8 ignore start */
   const replaceSecrets = async (
     id: string,
-    mutate: (current: StoredSecrets) => StoredSecrets
+    mutate: (current: StoredSecrets) => StoredSecrets,
+    patch?: Partial<McpServerRecord>
   ): Promise<McpServerRecord> => {
     await builtinsReady
     return serializedWrite(id, async () => {
       const current = await latestRecord(id)
       const stored = secrets(current)
       const next = mutate(stored)
-      if (next === stored) return current
-      return writeRecord(current, { secretCipher: encryptSecrets(key, next) })
+      if (next === stored && patch === undefined) return current
+      return writeRecord(current, { ...patch, secretCipher: encryptSecrets(key, next) })
     })
   }
 

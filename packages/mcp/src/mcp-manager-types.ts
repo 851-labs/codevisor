@@ -88,7 +88,11 @@ export interface McpServerIconSources {
   readonly websiteUrl?: string
 }
 
-export interface McpCreateOptions {
+export interface McpSyncOptions {
+  readonly oauthCredential?: McpCredentialReference | null | undefined
+}
+
+export interface McpCreateOptions extends McpSyncOptions {
   readonly connectInBackground?: boolean
 }
 
@@ -101,17 +105,17 @@ export interface McpManager {
   ) => Promise<McpServer>
   readonly detectAuth: (url: string) => Promise<McpAuthDetection>
   readonly prepareOAuth: (url: string) => Promise<boolean>
-  readonly update: (id: string, request: UpdateMcpServerRequest) => Promise<McpServer>
+  readonly update: (
+    id: string,
+    request: UpdateMcpServerRequest,
+    options?: McpSyncOptions
+  ) => Promise<McpServer>
   readonly staticSecrets: (id: string) => Promise<{
     readonly bearerToken?: string
     readonly headers?: Readonly<Record<string, string>>
     readonly env?: Readonly<Record<string, string>>
   }>
   readonly oauthCredential: (id: string) => Promise<McpCredentialReference | null | undefined>
-  readonly setOAuthCredential: (
-    id: string,
-    credential: McpCredentialReference | null
-  ) => Promise<void>
   readonly subscribeCredentialsRotated: (listener: (id: string) => void) => () => void
   readonly adoptOAuthOwnership: (legacyOwner: string) => Promise<ReadonlyArray<string>>
   readonly subscribeServersChanged: (listener: (id: string) => void) => () => void

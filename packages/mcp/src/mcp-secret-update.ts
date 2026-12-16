@@ -2,7 +2,28 @@ import { randomUUID } from "node:crypto"
 
 import type { CreateMcpServerRequest, McpAuthType, UpdateMcpServerRequest } from "@codevisor/api"
 
+import type { McpCredentialReference } from "./mcp-oauth-grant.js"
 import type { StoredOAuth, StoredSecrets } from "./mcp-secret-store.js"
+
+export const withOAuthCredential = (
+  stored: StoredSecrets,
+  credential: McpCredentialReference | null | undefined
+): StoredSecrets => {
+  const held = stored.oauth?.credential
+  if (credential === undefined || held === credential) return stored
+  if (held != null && held.id === credential?.id) return stored
+  return {
+    ...stored,
+    oauth: {
+      ...stored.oauth,
+      credential,
+      tokens: undefined,
+      tokensSavedAt: undefined,
+      refreshOwner: undefined,
+      clientInformation: undefined
+    }
+  }
+}
 
 export const initialSecrets = (
   request: CreateMcpServerRequest,

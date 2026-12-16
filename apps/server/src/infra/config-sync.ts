@@ -105,10 +105,7 @@ export const reconcileMcps = async (deps: McpSyncDeps): Promise<McpSyncResult> =
     const wantedFingerprint = fingerprint(wanted)
     if (sync.ledger.applied.get(name) === wantedFingerprint) continue
 
-    const installed = await installMcp(deps, local, wanted)
-    if (wanted.oauthCredential !== undefined) {
-      await deps.mcp.setOAuthCredential(credentialOwner(local, installed), wanted.oauthCredential)
-    }
+    await installMcp(deps, local, wanted)
     recordApplied(sync, name, wantedFingerprint)
   }
 
@@ -257,12 +254,15 @@ const installMcp = (
   local: McpServer | undefined,
   wanted: SyncedMcpValue
 ): Promise<McpServer> => {
-  if (local === undefined) return deps.mcp.create(mcpCreation(wanted))
-  return deps.mcp.update(local.id, mcpUpdate(local, wanted))
+  const { oauthCredential } = wanted
+  if (local === undefined) {
+    return deps.mcp.create(mcpCreation(wanted), {
+      oauthCredential,
+      connectInBackground: oauthCredential != null
+    })
+  }
+  return deps.mcp.update(local.id, mcpUpdate(local, wanted), { oauthCredential })
 }
-
-const credentialOwner = (local: McpServer | undefined, installed: McpServer): string =>
-  local === undefined ? installed.id : local.id
 
 const replicaClaimsName = (
   ledger: SyncLedger,

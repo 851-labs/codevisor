@@ -82,6 +82,7 @@ export const makeMcpManager = (config: McpManagerConfig): McpManager => {
     allTools,
     recentOAuthDiscovery: oauthDiscoveries.recent,
     connectUpstream,
+    resetOAuth: oauthRuntime.resetOAuth,
     refreshGatewayInventories
   })
   const manager: McpManager = {
