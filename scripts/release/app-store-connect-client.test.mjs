@@ -6,27 +6,10 @@ import {
   AppStoreConnectError,
   appStoreClient,
   appStoreToken,
-  findApp
+  findApp,
+  waitForBuild
 } from "./app-store-connect.mjs"
-
-const privateKey = `-----BEGIN PRIVATE KEY-----
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgzCncWVIrLZn98Skm
-aMBqCDEJbkF+dDR7f8xgXFr4k6uhRANCAARsJMG/JX/pUF7QgVsxX30DiMyEtw3r
-HFugpyUpdCsX+Z3SrfPyq7+v21XbnOeDnUjdMNXtTJ4cd++x1lbBQLKn
------END PRIVATE KEY-----`
-const credentials = { privateKey, keyId: "EXAMPLEKEY", issuerId: "example-issuer" }
-function fakeClock() {
-  let elapsed = 0
-  const delays = []
-  return {
-    delays,
-    now: () => elapsed,
-    sleep: async (milliseconds) => {
-      delays.push(milliseconds)
-      elapsed += milliseconds
-    }
-  }
-}
+import { credentials, fakeClock } from "./testflight-test-support.mjs"
 
 const decode = (value) => JSON.parse(Buffer.from(value, "base64url"))
 
@@ -45,7 +28,7 @@ test("API authentication creates an ES256 token with Apple's audience and a boun
       "sha256",
       Buffer.from(`${header}.${payload}`),
       {
-        key: createPublicKey(privateKey),
+        key: createPublicKey(credentials.privateKey),
         dsaEncoding: "ieee-p1363"
       },
       Buffer.from(signature, "base64url")
@@ -150,4 +133,126 @@ test("API errors expose HTTP status and Apple error details for retry classifica
       return true
     }
   )
+})
+
+const alpha = { appId: "app", version: "0.1.120", buildNumber: "3131" }
+const valid = {
+  type: "builds",
+  id: "apple-build",
+  attributes: {
+    version: "3131",
+    processingState: "VALID",
+    buildAudienceType: "APP_STORE_ELIGIBLE",
+    expired: false
+  }
+}
+const detail = (internalBuildState) => ({
+  type: "buildBetaDetails",
+  id: "beta-detail",
+  attributes: { internalBuildState }
+})
+
+test("a late Alpha with no linkage gets its own direct beta detail with fresh credentials", async () => {
+  const clock = fakeClock()
+  const requests = []
+  const client = appStoreClient(credentials, {
+    ...clock,
+    fetchImplementation: async (url, { headers }) => {
+      const token = decode(headers.Authorization.split(".")[1])
+      assert.ok(token.iat <= clock.now() / 1000 && token.exp > clock.now() / 1000)
+      if (url.pathname === "/v1/builds") {
+        if (clock.now() < 21 * 60_000) return Response.json({ data: [] })
+        return Response.json({ data: [valid], included: [detail("EXPIRED")] })
+      }
+      requests.push(url.pathname)
+      if (requests.length === 1)
+        return Response.json({ errors: [{ code: "NOT_FOUND" }] }, { status: 404 })
+      return Response.json({ data: detail("IN_BETA_TESTING") })
+    }
+  })
+  const result = await waitForBuild(client, alpha, clock)
+  assert.equal(result.id, valid.id)
+  assert.equal(result.betaDetail.attributes.internalBuildState, "IN_BETA_TESTING")
+  assert.deepEqual(requests, Array(2).fill("/v1/builds/apple-build/buildBetaDetail"))
+  assert.equal(clock.now(), 21 * 60_000 + 15_000)
+})
+
+const linkedBuild = {
+  ...valid,
+  relationships: { buildBetaDetail: { data: { type: "buildBetaDetails", id: "beta-detail" } } }
+}
+
+test("direct lookup without an included state preserves terminal errors and rejects unrelated details", async () => {
+  for (const [response, error] of [
+    [
+      detail("MISSING_EXPORT_COMPLIANCE"),
+      /cannot enter internal testing: MISSING_EXPORT_COMPLIANCE/
+    ],
+    [{ ...detail("READY_FOR_BETA_TESTING"), id: "wrong-detail" }, /beta detail/],
+    [{ ...detail("READY_FOR_BETA_TESTING"), type: "other" }, /beta detail/],
+    [
+      {
+        ...detail("READY_FOR_BETA_TESTING"),
+        relationships: { build: { data: { type: "builds", id: "other" } } }
+      },
+      /beta detail/
+    ]
+  ]) {
+    const { client } = scriptedClient(
+      [
+        () => Response.json({ data: [linkedBuild], included: [detail(null)] }),
+        () => Response.json({ data: response })
+      ],
+      fakeClock()
+    )
+    await assert.rejects(waitForBuild(client, alpha, fakeClock()), error)
+  }
+})
+
+test("only a pending direct detail can defer readiness, other API failures surface", async () => {
+  for (const status of [401, 403, 409, 500]) {
+    const clock = fakeClock()
+    const { client } = scriptedClient(
+      [() => Response.json({ data: [valid] }), () => new Response("request failed", { status })],
+      clock
+    )
+    await assert.rejects(waitForBuild(client, alpha, clock), {
+      status,
+      path: "builds/apple-build/buildBetaDetail"
+    })
+  }
+})
+
+test("the direct detail shares the remaining deadline and cannot admit a late response", async () => {
+  const clock = fakeClock()
+  const client = async (path, { timeout }) => {
+    if (path === "builds") {
+      await clock.sleep(10_000)
+      return { data: [valid] }
+    }
+    assert.equal(timeout, 5_000)
+    await clock.sleep(5_000)
+    return { data: detail("IN_BETA_TESTING") }
+  }
+  await assert.rejects(
+    waitForBuild(client, alpha, { ...clock, readinessTimeout: 15_000 }),
+    /Timed out/
+  )
+  assert.equal(clock.now(), 15_000)
+})
+
+test("ambiguous or inconsistent search results never select an Alpha", async () => {
+  for (const [data, reason] of [
+    [[valid, { ...valid, id: "other" }], /Multiple builds/],
+    [
+      [{ ...valid, attributes: { ...valid.attributes, version: "3130" } }],
+      /different app or build/
+    ],
+    [[{ ...valid, relationships: { app: { data: { id: "other" } } } }], /different app or build/],
+    [[{ ...valid, id: "" }], /build ID/],
+    [{}, /build list/]
+  ]) {
+    const client = async () => ({ data })
+    await assert.rejects(waitForBuild(client, alpha, fakeClock()), reason)
+  }
 })

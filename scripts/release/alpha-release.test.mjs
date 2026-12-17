@@ -5,6 +5,7 @@ import {
   BUILD_WORKFLOW,
   PROVENANCE_ASSET,
   TESTFLIGHT_ASSET,
+  TESTFLIGHT_UPLOAD_ASSET,
   alphaBuildNumber,
   alphaTag,
   isPublishedRelease,
@@ -112,7 +113,7 @@ test("build numbers continue above the retired workflow's last run", () => {
   assert.ok(alphaBuildNumber(1) > 788)
 })
 
-test("a published Alpha still owes a TestFlight upload until its marker is attached", () => {
+test("the upload receipt leaves TestFlight delivery pending until the final marker is attached", () => {
   const assets = releaseAssetNames(identity).map((name) => ({ name }))
   const release = { isDraft: false, isPrerelease: true, assets }
   assert.deepEqual(pendingPublication(undefined, identity), { macos: true, ios: true })
@@ -121,6 +122,11 @@ test("a published Alpha still owes a TestFlight upload until its marker is attac
     ios: true
   })
   assert.deepEqual(pendingPublication(release, identity), { macos: false, ios: true })
+  const uploaded = [...assets, { name: TESTFLIGHT_UPLOAD_ASSET }]
+  assert.deepEqual(pendingPublication({ ...release, assets: uploaded }, identity), {
+    macos: false,
+    ios: true
+  })
   assert.deepEqual(
     pendingPublication({ ...release, assets: [...assets, { name: TESTFLIGHT_ASSET }] }, identity),
     { macos: false, ios: false }
