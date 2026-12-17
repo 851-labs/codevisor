@@ -1,6 +1,7 @@
 import AppKit
 import CodevisorClient
 import CodevisorUI
+import CodevisorCore
 import SwiftUI
 
 struct WorkspaceInspectorFileTreeView: View {

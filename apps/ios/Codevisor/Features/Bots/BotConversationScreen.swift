@@ -26,7 +26,7 @@ struct BotConversationScreen: View {
       .toolbar {
         if let bot, showsHeader {
           ToolbarItem(placement: .principal) {
-            BotConversationHeader(bot: bot) { if !bot.isArchived { onOpenDetails(bot) } }
+            BotConversationHeader(bot: bot) { onOpenDetails(bot) }
               .background {
                 WindowFrameProbe { headerWindowBottom = $0.maxY }
               }

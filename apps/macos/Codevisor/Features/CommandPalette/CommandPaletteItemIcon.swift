@@ -1,5 +1,6 @@
 import Autocomplete
 import CodevisorUI
+import CodevisorCore
 import SwiftUI
 
 struct CommandPaletteItemIcon: View {

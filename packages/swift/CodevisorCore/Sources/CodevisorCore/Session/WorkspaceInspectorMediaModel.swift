@@ -2,42 +2,10 @@ import CodevisorClient
 import Foundation
 import Observation
 
-enum WorkspaceInspectorTab: String, Codable, CaseIterable, Identifiable {
-  case info, harness, machine, media = "photos", links, files
-
-  var id: Self { self }
-
-  static func available(showsHarness: Bool) -> [Self] {
-    allCases.filter { $0 != .harness || showsHarness }
-  }
-
-  var title: String {
-    switch self {
-    case .info: "Info"
-    case .harness: "Harness"
-    case .machine: "Machine"
-    case .media: "Media"
-    case .links: "Links"
-    case .files: "Files"
-    }
-  }
-
-  var systemImage: String {
-    switch self {
-    case .info: "info.circle"
-    case .harness: "sparkle"
-    case .machine: "desktopcomputer"
-    case .media: "photo.on.rectangle"
-    case .links: "link"
-    case .files: "folder"
-    }
-  }
-}
-
 @MainActor
 @Observable
-final class WorkspaceInspectorMediaModel {
-  enum Phase: Equatable {
+public final class WorkspaceInspectorMediaModel {
+  public enum Phase: Equatable, Sendable {
     case idle, loading, loaded
     case failed(String)
   }
@@ -45,22 +13,27 @@ final class WorkspaceInspectorMediaModel {
   private static let mediaPageSize = 60
   private static let linkPageSize = 100
 
-  private(set) var media: [ServerWorkspaceMedia] = []
-  private(set) var links: [ServerWorkspaceLink] = []
-  private(set) var mediaPhase = Phase.idle
-  private(set) var linksPhase = Phase.idle
+  public private(set) var media: [ServerWorkspaceMedia] = []
+  public private(set) var links: [ServerWorkspaceLink] = []
+  public private(set) var mediaPhase = Phase.idle
+  public private(set) var linksPhase = Phase.idle
   private var mediaNextBefore: String?
-  private(set) var linksNextBefore: String?
+  public private(set) var linksNextBefore: String?
   @ObservationIgnored private var workspaceId: UUID?
   @ObservationIgnored private var client: (any CodevisorServerClienting)?
 
-  var hasMoreLinks: Bool { linksNextBefore != nil }
+  public init() {}
 
-  func reload(_ tab: WorkspaceInspectorTab, workspaceId: UUID, client: any CodevisorServerClienting) async {
+  public var hasMoreMedia: Bool { mediaNextBefore != nil }
+  public var hasMoreLinks: Bool { linksNextBefore != nil }
+
+  public func reload(_ tab: WorkspaceInspectorTab, workspaceId: UUID, client: any CodevisorServerClienting) async {
     if self.workspaceId != workspaceId {
       self.workspaceId = workspaceId
       media = []
       links = []
+      mediaNextBefore = nil
+      linksNextBefore = nil
       mediaPhase = .idle
       linksPhase = .idle
     }
@@ -73,12 +46,12 @@ final class WorkspaceInspectorMediaModel {
     }
   }
 
-  func loadMoreMedia() async {
+  public func loadMoreMedia() async {
     guard mediaPhase == .loaded, let next = mediaNextBefore else { return }
     await loadMedia(before: next)
   }
 
-  func loadMoreLinks() async {
+  public func loadMoreLinks() async {
     guard linksPhase == .loaded, let next = linksNextBefore else { return }
     await loadLinks(before: next)
   }
@@ -89,7 +62,7 @@ final class WorkspaceInspectorMediaModel {
     do {
       let page = try await client.workspaceMedia(
         workspaceId: workspaceId, before: before, limit: Self.mediaPageSize)
-      guard workspaceId == self.workspaceId else { return }
+      guard workspaceId == self.workspaceId, !Task.isCancelled else { return }
       (media, mediaNextBefore) =
         before == nil
         ? Self.refreshing(media, cursor: mediaNextBefore, with: page.media, nextBefore: page.nextBefore)
@@ -107,7 +80,7 @@ final class WorkspaceInspectorMediaModel {
     do {
       let page = try await client.workspaceLinks(
         workspaceId: workspaceId, before: before, limit: Self.linkPageSize)
-      guard workspaceId == self.workspaceId else { return }
+      guard workspaceId == self.workspaceId, !Task.isCancelled else { return }
       (links, linksNextBefore) =
         before == nil
         ? Self.refreshing(links, cursor: linksNextBefore, with: page.links, nextBefore: page.nextBefore)

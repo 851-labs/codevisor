@@ -2,20 +2,23 @@ import CodevisorClient
 import Foundation
 import Observation
 
+@MainActor
 @Observable
-final class WorkspaceInspectorMirrors {
+public final class WorkspaceInspectorMirrors {
+  public init() {}
+
   private static let refreshInterval = Duration.seconds(5)
 
-  private(set) var mirrors: [ServerWorkspaceMirror] = []
+  public private(set) var mirrors: [ServerWorkspaceMirror] = []
 
-  func keepLoading(workspaceId: UUID, client: any CodevisorServerClienting) async {
+  public func keepLoading(workspaceId: UUID, client: any CodevisorServerClienting) async {
     while !Task.isCancelled {
       await load(workspaceId: workspaceId, client: client)
       try? await Task.sleep(for: Self.refreshInterval)
     }
   }
 
-  func remove(_ mirror: ServerWorkspaceMirror, workspaceId: UUID, client: any CodevisorServerClienting) async {
+  public func remove(_ mirror: ServerWorkspaceMirror, workspaceId: UUID, client: any CodevisorServerClienting) async {
     mirrors.removeAll { $0.id == mirror.id }
     try? await client.stopWorkspaceMirror(workspaceId: workspaceId, machineId: mirror.machine.machineId)
     await load(workspaceId: workspaceId, client: client)
