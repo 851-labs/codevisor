@@ -19,7 +19,7 @@ export interface CodevisorApiToolSpec {
   readonly body?: Schema.Constraint | undefined
   readonly wrappedBody?: boolean | undefined
   readonly query?: ReadonlyArray<QueryParameter> | undefined
-  readonly response?: "binary" | undefined
+  readonly response?: "binary" | "image" | undefined
   readonly confirm?: boolean | undefined
   readonly budgetedWait?: BudgetedWait | undefined
   readonly agentVerb?: string | undefined

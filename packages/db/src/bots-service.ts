@@ -1,5 +1,5 @@
 import type { Bot, BotMascot } from "@codevisor/api"
-import { isoTimestamp } from "@codevisor/api"
+import { applyBotMascotPatch, isoTimestamp } from "@codevisor/api"
 import { sessionConfigSelectionsFromRaw } from "@codevisor/chat-store"
 
 import {
@@ -120,7 +120,7 @@ export const makeBotsService = (
       attempt("updateBot", () => {
         const row = requireBotRow(id)
         const current = botFromRow(row)
-        const mascot = nextMascot(mascotFromRow(row), record.mascot)
+        const mascot = applyBotMascotPatch(current.mascot, record.mascot)
         sqlite
           .prepare(botSql.update)
           .run(
@@ -213,22 +213,6 @@ const mascotFromRow = (row: BotRow): StoredMascot => ({
   eyewear: row.mascot_eyewear,
   eyewearColor: row.mascot_eyewear_color
 })
-
-const nextMascot = (current: StoredMascot, requested: BotMascot | undefined): StoredMascot => {
-  if (requested === undefined) return current
-
-  return {
-    color: requested.color,
-    hat: requested.hat,
-    hatColor: requested.hatColor ?? keptColor(current.hat, requested.hat, current.hatColor),
-    eyewear: requested.eyewear,
-    eyewearColor:
-      requested.eyewearColor ?? keptColor(current.eyewear, requested.eyewear, current.eyewearColor)
-  }
-}
-
-const keptColor = (wornItem: string, nextItem: string, color: string): string =>
-  wornItem === nextItem ? color : autoColor
 
 const nextArchivedAt = (requested: boolean | undefined, row: BotRow): string | null => {
   if (requested === undefined || requested === (row.archived_at !== null)) return row.archived_at

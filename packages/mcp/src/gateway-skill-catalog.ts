@@ -29,7 +29,7 @@ export const AUTOMATION_SKILLS = [
     gate: "codevisor",
     name: "codevisor-bots",
     summary:
-      "Use when the user asks you to create, change, fork, archive, or delete a Codevisor bot"
+      "Use when the user asks you to create, change, fork, archive, or delete a Codevisor bot, or view or edit its mascot"
   },
   {
     gate: "codevisor",

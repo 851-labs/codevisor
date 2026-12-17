@@ -189,6 +189,8 @@ export const endpoints = [
   "POST /v1/skills/import-remote",
   "POST /v1/skills/discover-remote",
   "DELETE /v1/skills/:name",
+  "GET /v1/bot-mascots",
+  "POST /v1/bot-mascots/preview",
   "GET /v1/bots",
   "POST /v1/bots",
   "GET /v1/bots/:id",

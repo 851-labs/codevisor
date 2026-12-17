@@ -92,6 +92,11 @@ const setSuccessContent = (
       }
     }
   }
+  if (endpoint === "POST /v1/bot-mascots/preview") {
+    successResponse.content = {
+      "image/png": { schema: { type: "string", format: "binary" } }
+    }
+  }
   if (endpoint === "GET /v1/files/:id") {
     successResponse.content = {
       "application/octet-stream": { schema: { type: "string", format: "binary" } }

@@ -52,6 +52,11 @@ const invokeApiTool = async (
   const response = await fetch(url, requestInit(spec, context, headers, request))
   if (!response.ok) throw await responseError(spec, response)
 
+  if (spec.response === "image") {
+    const data = Buffer.from(await response.arrayBuffer()).toString("base64")
+    const mimeType = response.headers.get("content-type") ?? "image/png"
+    return { content: [{ type: "image", data, mimeType }] }
+  }
   if (spec.response === "binary") {
     const bytes = Buffer.from(await response.arrayBuffer())
     return resourceResult(url, response, bytes)

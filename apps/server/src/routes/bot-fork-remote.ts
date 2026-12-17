@@ -120,7 +120,7 @@ const importSpec = async (fork: BotFork, parts: ImportParts): Promise<BotImportS
     id: spec.id,
     name: spec.name,
     symbolName: spec.symbolName,
-    mascot: spec.mascot ?? parts.source.mascot,
+    mascot: spec.mascot,
     harnessId: spec.harnessId,
     ...(spec.configSelections === undefined ? {} : { configSelections: spec.configSelections }),
     projects: await importProjects(fork, spec.projectIds, parts.remote.target),

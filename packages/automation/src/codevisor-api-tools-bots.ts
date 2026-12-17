@@ -2,6 +2,7 @@ import {
   AddBotProjectRequest,
   CreateBotRequest,
   ForkBotRequest,
+  PreviewBotMascotRequest,
   UpdateBotRequest
 } from "@codevisor/api"
 import {
@@ -33,15 +34,40 @@ const ItemColor = (part: string, items: ReadonlyArray<ItemOption<string>>) =>
   })
 
 const BotMascot = Schema.Struct({
-  color: Schema.Literals(botMascotColors.map((color) => color.id)),
-  hat: Schema.Literals(["none", ...botMascotHats.map((hat) => hat.id)]),
+  color: Schema.optional(Schema.Literals(botMascotColors.map((color) => color.id))),
+  hat: Schema.optional(Schema.Literals(["none", ...botMascotHats.map((hat) => hat.id)])),
   hatColor: ItemColor("hat", botMascotHats),
-  eyewear: Schema.Literals(["none", ...botMascotEyewear.map((eyewear) => eyewear.id)]),
+  eyewear: Schema.optional(
+    Schema.Literals(["none", ...botMascotEyewear.map((eyewear) => eyewear.id)])
+  ),
   eyewearColor: ItemColor("eyewear", botMascotEyewear)
 }).annotate({
   description:
-    "The bot's avatar, a mascot with a body color, a hat and eyewear (none for neither), and colors for a hat or eyewear that offers them. A new bot gets the next color in turn and no hat or eyewear."
+    "Pass only the mascot fields to change. Use none to remove a hat or eyewear. Changing an accessory resets its color to auto unless you supply a color. See bots.mascot_options and bots.mascot_preview."
 })
+
+const PreviewMascotBody = Schema.Struct({
+  ...PreviewBotMascotRequest.fields,
+  mascot: Schema.optional(BotMascot)
+})
+
+export const validateBotMascot = (value: unknown): void => {
+  const mascot = Schema.decodeUnknownSync(BotMascot)(value, { onExcessProperty: "error" })
+  checkSwatch(botMascotHats, mascot.hat, mascot.hatColor)
+  checkSwatch(botMascotEyewear, mascot.eyewear, mascot.eyewearColor)
+}
+
+const checkSwatch = (
+  items: ReadonlyArray<ItemOption<string>>,
+  id: string | undefined,
+  color: string | undefined
+): void => {
+  if (id === undefined || color === undefined || color === "auto") return
+
+  const item = items.find((choice) => choice.id === id)
+  if (item?.swatches.some((swatch) => swatch === color)) return
+  throw new Error(`${id} does not offer ${color}. See bots.mascot_options() for available colors.`)
+}
 
 const ConfigSelections = Schema.Record(Schema.String, Schema.String).annotate({
   description:
@@ -114,8 +140,21 @@ export const codevisorBotApiTools: ReadonlyArray<CodevisorApiToolSpec> = [
   ),
   apiTool("bots.get", "Read one bot, with the same fields as bots.list.", "GET", "/v1/bots/:id"),
   apiTool(
+    "bots.mascot_options",
+    "List mascot colors, hats and eyewear with their IDs and available swatches, plus nextBotMascot, the default for a new bot.",
+    "GET",
+    "/v1/bot-mascots"
+  ),
+  apiTool(
+    "bots.mascot_preview",
+    "Show a PNG of a bot's mascot by botId, or omit botId to see the next new bot's mascot. Optionally try mascot changes without saving. Framing defaults to portrait. Use figure for the full body.",
+    "POST",
+    "/v1/bot-mascots/preview",
+    { body: PreviewMascotBody, response: "image" }
+  ),
+  apiTool(
     "bots.create",
-    "Create a bot on this machine, the same as New Bot in the app: it shows up in the user's sidebar on every device. Codevisor checks each project out into the bot's own folder and starts its chat. Returns the bot.",
+    "Create a bot on this machine, the same as New Bot in the app: it shows up in the user's sidebar on every device. Codevisor checks each project out into the bot's own folder and starts its chat. A new mascot defaults to the next body color and no accessories. Returns the bot.",
     "POST",
     "/v1/bots",
     { body: CreateBotBody }

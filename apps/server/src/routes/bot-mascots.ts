@@ -1,6 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 
-import type { BotMascot, BotMascotOptions } from "@codevisor/api"
+import {
+  applyBotMascotPatch,
+  PreviewBotMascotRequest,
+  type BotMascot,
+  type BotMascotOptions,
+  type BotMascotPatch
+} from "@codevisor/api"
 import {
   botMascotColorRotation,
   botMascotColors,
@@ -12,7 +18,13 @@ import {
   type SwatchChoice
 } from "@codevisor/bot-mascot"
 
-import { HttpFailure, run, writeJson, type CodevisorServerServices } from "../server-context.js"
+import {
+  HttpFailure,
+  readSchema,
+  run,
+  writeJson,
+  type CodevisorServerServices
+} from "../server-context.js"
 import {
   mascotFramings,
   mascotLoops,
@@ -38,6 +50,13 @@ export const routeBotMascots = async (
   response: ServerResponse,
   url: URL
 ): Promise<boolean> => {
+  if (request.method === "POST" && url.pathname === "/v1/bot-mascots/preview") {
+    const { botId, mascot, framing } = await readSchema(request, PreviewBotMascotRequest)
+    const look = await previewMascot(services, botId, mascot)
+    const art = await renderMascotStill(drawableConfig(look), framing ?? "portrait")
+    writeArt(response, art, "no-store")
+    return true
+  }
   if (request.method !== "GET") return false
   if (url.pathname === "/v1/bot-mascots") {
     writeJson(response, 200, await mascotOptions(services))
@@ -63,23 +82,32 @@ export const routeBotMascots = async (
 
 export const newBotMascot = async (
   services: CodevisorServerServices,
-  requested: BotMascot | undefined
-): Promise<BotMascot> => requested ?? nextBotMascot(services)
+  requested: BotMascotPatch | undefined
+): Promise<BotMascot> => {
+  const color = requested?.color ?? (await nextBotColor(services))
+  return applyBotMascotPatch({ color, hat: noItem.id, eyewear: noItem.id }, requested)
+}
 
-const nextBotMascot = async (services: CodevisorServerServices): Promise<BotMascot> => {
+const previewMascot = async (
+  services: CodevisorServerServices,
+  botId: string | undefined,
+  patch: BotMascotPatch | undefined
+): Promise<BotMascot> => {
+  if (botId === undefined) return newBotMascot(services, patch)
+
+  const bot = await run(services.db.getBot(botId))
+  if (bot === undefined) throw new HttpFailure(404, `Bot not found: ${botId}`)
+  return applyBotMascotPatch(bot.mascot, patch)
+}
+
+const nextBotColor = async (services: CodevisorServerServices): Promise<string> => {
   const botCount = (await run(services.db.listBots)).length
-  return {
-    color: botMascotColorRotation[botCount % botMascotColorRotation.length]!,
-    hat: noItem.id,
-    hatColor: autoColor,
-    eyewear: noItem.id,
-    eyewearColor: autoColor
-  }
+  return botMascotColorRotation[botCount % botMascotColorRotation.length]!
 }
 
 const mascotOptions = async (services: CodevisorServerServices): Promise<BotMascotOptions> => {
   const { colors, hats, eyewear } = botMascotChoices()
-  return { colors, hats, eyewear, nextBotMascot: await nextBotMascot(services) }
+  return { colors, hats, eyewear, nextBotMascot: await newBotMascot(services, undefined) }
 }
 
 const drawableConfig = (mascot: BotMascot): BotMascotConfig => {
@@ -161,9 +189,13 @@ const revalidatedHeaders = (file: RiveFile): Record<string, string> => ({
   ETag: file.etag
 })
 
-const writeArt = (response: ServerResponse, art: MascotArt): void => {
+const writeArt = (
+  response: ServerResponse,
+  art: MascotArt,
+  cacheControl = "private, max-age=31536000, immutable"
+): void => {
   response.writeHead(200, {
-    "Cache-Control": "private, max-age=31536000, immutable",
+    "Cache-Control": cacheControl,
     "Content-Length": String(art.bytes.byteLength),
     "Content-Type": art.contentType
   })
