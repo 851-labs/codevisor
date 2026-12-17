@@ -1,7 +1,8 @@
 import {
   makeAcpProvider,
   makeStdioAcpConnectorWithOptions,
-  type AcpConnector
+  type AcpConnector,
+  type StdioAcpConnectorOptions
 } from "@codevisor/adapter-acp"
 import {
   adapterPromise,
@@ -25,7 +26,7 @@ import { makeOpenCodeVersionProbe } from "./version.js"
 
 const OPENCODE_NAMES = new Set(["opencode", OPENCODE_INSTALL_PATH])
 
-export interface OpenCodeProviderConfig {
+export interface OpenCodeProviderConfig extends Pick<StdioAcpConnectorOptions, "wire"> {
   readonly connector?: AcpConnector
   readonly locateOpenCode?: (env: NodeJS.ProcessEnv) => string | undefined
   readonly majorVersion?: (command: string) => Promise<number | undefined>
@@ -43,7 +44,7 @@ export const makeOpenCodeProvider = (
     ...acp
   } = config
   const connector =
-    acp.connector ?? makeStdioAcpConnectorWithOptions({ extension: makeOpenCodeExtension })
+    acp.connector ?? makeStdioAcpConnectorWithOptions({ ...acp, extension: makeOpenCodeExtension })
   const opencode: ProviderEnvironment = {
     get env() {
       return environment.env

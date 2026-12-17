@@ -22,6 +22,7 @@ import {
 import { Effect } from "effect"
 
 import { metadataFor, resolveClaudeModel } from "./models.js"
+import { managedQuery, stopClaudeProcess, type OpenClaudeQuery } from "./query-process.js"
 import { claudeSessionHandle } from "./session-handle.js"
 import { claudeSessionTitle } from "./session-titles.js"
 import type { ClaudeQuery, ClaudeQueryFn } from "./session.js"
@@ -34,6 +35,7 @@ const MINIMUM_CLAUDE_VERSION = "2.0.0"
 
 export interface ClaudeProviderConfig {
   readonly queryFn?: ClaudeQueryFn
+  readonly openQuery?: OpenClaudeQuery
   readonly getSessionInfo?: typeof sdkGetSessionInfo
   readonly listSdkSessions?: typeof sdkListSessions
   readonly scanAgentSessions?: (limit?: number) => Promise<ReadonlyArray<AgentSessionSummary>>
@@ -47,7 +49,7 @@ export const makeClaudeProvider = (
   environment: ProviderEnvironment,
   config: ClaudeProviderConfig = {}
 ): AgentProvider => {
-  const queryFn = config.queryFn ?? ((input) => withQueuedMessageCancel(sdkQuery(input)))
+  const queryFn = config.queryFn ?? queryFor(config.openQuery)
   const getSessionInfo = config.getSessionInfo ?? sdkGetSessionInfo
   const listSdkSessions = config.listSdkSessions ?? sdkListSessions
   const scanAgentSessions =
@@ -214,7 +216,7 @@ export const makeClaudeProvider = (
           return claudeUsageUnavailable(error)
         } finally {
           if (timeout !== undefined) clearTimeout(timeout)
-          session.abort.abort()
+          await stopClaudeProcess(session)
         }
       }),
     readiness: (definition) => {
@@ -226,6 +228,11 @@ export const makeClaudeProvider = (
         : { detail: "CLI not found on PATH", state: "unavailable" }
     }
   }
+}
+
+const queryFor = (openQuery: OpenClaudeQuery | undefined): ClaudeQueryFn => {
+  if (openQuery) return managedQuery(openQuery, withQueuedMessageCancel)
+  return (input) => withQueuedMessageCancel(sdkQuery(input))
 }
 
 /* v8 ignore start */

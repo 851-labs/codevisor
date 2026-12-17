@@ -11,7 +11,7 @@ import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest"
 vi.mock("@lil-tech/harness-kit/codex", () => ({ createCodex: vi.fn() }))
 
 beforeAll(async () => {
-  vi.stubEnv("CODEVISOR_HARNESS_KIT", "1")
+  vi.stubEnv("CODEVISOR_HARNESS_KIT", "prototype")
   try {
     await import("@codevisor/agent-runtime")
   } finally {

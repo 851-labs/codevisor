@@ -1,6 +1,7 @@
 import { once } from "node:events"
 import { PassThrough } from "node:stream"
 
+import { kitCodexClient } from "@codevisor/adapter-harness-kit"
 import { makeNdjsonTransport } from "@codevisor/agent-runtime"
 import type { StdioEndpoint } from "@codevisor/agent-runtime"
 import { describe, expect, it, vi } from "vitest"
@@ -53,10 +54,13 @@ const makeFakeChild = (): FakeChild => {
   }
 }
 
-const makeClient = (child: FakeChild) =>
-  wireCodexClient(makeNdjsonTransport(child.endpoint, { exitMessage: "codex app-server exited" }))
+describe.each([
+  { name: "Codex", wire: wireCodexClient },
+  { name: "Harness Kit", wire: kitCodexClient }
+])("$name client over the ndjson transport", ({ wire }) => {
+  const makeClient = (child: FakeChild) =>
+    wire(makeNdjsonTransport(child.endpoint, { exitMessage: "codex app-server exited" }))
 
-describe("codex client over the ndjson transport", () => {
   it("round-trips an outbound request", async () => {
     const child = makeFakeChild()
     const client = makeClient(child)

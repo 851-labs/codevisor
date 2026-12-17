@@ -1,24 +1,51 @@
-import { makeAcpProvider } from "@codevisor/adapter-acp"
+import { makeAcpProvider, makeStdioAcpConnectorWithOptions } from "@codevisor/adapter-acp"
 import { makeAntigravityProvider } from "@codevisor/adapter-antigravity"
 import { makeClaudeProvider } from "@codevisor/adapter-claude"
-import { makeCodexProvider } from "@codevisor/adapter-codex"
+import { makeCodexConnector, makeCodexProvider } from "@codevisor/adapter-codex"
 import { makeCursorProvider } from "@codevisor/adapter-cursor"
 import { makeGrokBuildProvider } from "@codevisor/adapter-grok-build"
-import { makeHarnessKitProvider } from "@codevisor/adapter-harness-kit"
+import {
+  harnessKitSelection,
+  kitAcpWire,
+  kitClaudeQuery,
+  kitCodexClient,
+  makeHarnessKitProvider,
+  makeKitCodexPool
+} from "@codevisor/adapter-harness-kit"
 import { makeMuseProvider } from "@codevisor/adapter-muse"
 import { makeOpenCodeProvider } from "@codevisor/adapter-opencode"
 import { makePiProvider } from "@codevisor/adapter-pi"
 import type { ProviderFactory } from "@codevisor/agent-runtime"
 
-export const agentProviderFactories = (dataDir: string): ReadonlyArray<ProviderFactory> => [
-  makeAcpProvider,
-  makeAntigravityProvider,
-  makeClaudeProvider,
-  makeCodexProvider,
-  makeCursorProvider,
-  makeGrokBuildProvider,
-  (environment) => makeHarnessKitProvider(environment, dataDir),
-  makeMuseProvider,
-  makeOpenCodeProvider,
-  makePiProvider
-]
+const agentProviderFactories = (
+  dataDir: string,
+  setting = process.env.CODEVISOR_HARNESS_KIT
+): ReadonlyArray<ProviderFactory> => {
+  const kit = harnessKitSelection(setting)
+  const acp = kit.acp ? { wire: kitAcpWire } : {}
+  const connector = makeStdioAcpConnectorWithOptions({
+    ...acp,
+    authenticationMethod: (harness, env) =>
+      harness === "antigravity-acp" && env.GEMINI_API_KEY ? "gemini-api-key" : undefined
+  })
+  const codex = {
+    ...(kit.codex ? { connector: makeCodexConnector(kitCodexClient) } : {}),
+    ...(kit.shared ? { acquire: makeKitCodexPool() } : {})
+  }
+  const claude = kit.claude ? { openQuery: kitClaudeQuery } : {}
+  const factories: ProviderFactory[] = [
+    (environment) => makeAcpProvider(environment, { connector }),
+    makeAntigravityProvider,
+    (environment) => makeClaudeProvider(environment, claude),
+    (environment) => makeCodexProvider(environment, codex),
+    (environment) => makeCursorProvider(environment, acp),
+    (environment) => makeGrokBuildProvider(environment, acp),
+    makeMuseProvider,
+    (environment) => makeOpenCodeProvider(environment, acp),
+    makePiProvider
+  ]
+  if (kit.prototype) factories.push((environment) => makeHarnessKitProvider(environment, dataDir))
+  return factories
+}
+
+export { agentProviderFactories }

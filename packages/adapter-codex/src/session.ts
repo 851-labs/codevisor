@@ -53,6 +53,7 @@ export interface CodexSession {
   pendingPrompt: { resolve: (value: { stopReason: string }) => void } | undefined
   interruptRequested: boolean
   pausedForRestart: boolean
+  exited: boolean
   lastHarnessTitle: string | undefined
   titleGenerator?: CodexTitleGenerator
   currentModel: string

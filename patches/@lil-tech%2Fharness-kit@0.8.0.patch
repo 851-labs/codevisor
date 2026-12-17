@@ -1,0 +1,1368 @@
+diff --git a/dist/acp/index.d.ts b/dist/acp/index.d.ts
+index 33c85b9..7419075 100644
+--- a/dist/acp/index.d.ts
++++ b/dist/acp/index.d.ts
+@@ -1,4 +1,5 @@
+ import { type Harness } from "../core/index.js";
++import { initializeAcp, type AcpInfo } from "./initialize.js";
+ type AcpMcpServer = {
+     name: string;
+     command: string;
+@@ -24,23 +25,14 @@ interface AcpOptions {
+     mcpServers?: readonly AcpMcpServer[];
+     onSpawn?: (pid: number) => void;
+ }
+-interface AcpInfo {
+-    readonly protocolVersion: 1;
+-    readonly name?: string;
+-    readonly version?: string;
+-    readonly authMethods: readonly string[];
+-    readonly resume: "session/resume" | "session/load" | null;
+-    readonly close: boolean;
+-    readonly mcp: Readonly<{
+-        http: boolean;
+-        sse: boolean;
+-    }>;
+-}
+ interface AcpHarness extends Harness<"acp"> {
+     prewarm(): Promise<void>;
+     readonly info: AcpInfo | null;
+ }
+ /** Bind one ACP command. Each invocation of the factory owns a fresh, lazy process. */
+ declare function acp(options: AcpOptions): ({ onSpawn }?: Pick<AcpOptions, "onSpawn">) => AcpHarness;
+-export { acp };
++export { acp, initializeAcp };
++export type { AcpHandshake } from "./initialize.js";
+ export type { AcpHarness, AcpInfo, AcpMcpServer, AcpOptions };
++export { acpStream } from "./stream.js";
++export type { AcpMessage } from "./stream.js";
+diff --git a/dist/acp/index.js b/dist/acp/index.js
+index dc55a2e..9fd0c55 100644
+--- a/dist/acp/index.js
++++ b/dist/acp/index.js
+@@ -2,28 +2,8 @@ import { resolve } from "node:path";
+ import { HarnessError } from "../core/index.js";
+ import { abortable, checkSignal, createHarness } from "../core/adapter.js";
+ import { Rpc, clientInfo, identifier, object } from "../core/rpc.js";
++import { initializeAcp } from "./initialize.js";
+ import { AcpSession, cancelled } from "./session.js";
+-function advertised(value) {
+-  return value !== null && typeof value === "object" && !Array.isArray(value);
+-}
+-function negotiate(init) {
+-  if (init.protocolVersion !== 1)
+-    throw new HarnessError("protocol", "Unsupported ACP version: " + init.protocolVersion);
+-  const agent = object(init.agentInfo ?? {});
+-  const capabilities = object(init.agentCapabilities ?? {});
+-  const sessions = object(capabilities.sessionCapabilities ?? {});
+-  const mcp = object(capabilities.mcpCapabilities ?? {});
+-  const authMethods = Array.isArray(init.authMethods) ? init.authMethods.map((method) => identifier(object(method).id)) : [];
+-  return Object.freeze({
+-    protocolVersion: 1,
+-    ...typeof agent.name === "string" && { name: agent.name },
+-    ...typeof agent.version === "string" && { version: agent.version },
+-    authMethods: Object.freeze(authMethods),
+-    resume: advertised(sessions.resume) ? "session/resume" : capabilities.loadSession === true ? "session/load" : null,
+-    close: advertised(sessions.close),
+-    mcp: Object.freeze({ http: mcp.http === true, sse: mcp.sse === true })
+-  });
+-}
+ function pairs(values) {
+   return Object.entries(values ?? {}).map(([name, value]) => ({ name, value }));
+ }
+@@ -95,20 +75,20 @@ function acp(options) {
+       const rpc = new Rpc({ command, args, env, ...cwd && { cwd }, jsonrpc: true }, inbox);
+       server = rpc;
+       try {
+-        const capabilities = negotiate(await rpc.call("initialize", {
+-          protocolVersion: 1,
+-          clientInfo,
+-          clientCapabilities: { elicitation: { form: {} } }
+-        }));
+-        for (const entry of mcpServers) {
+-          if ("type" in entry && !capabilities.mcp[entry.type])
+-            throw new HarnessError("protocol", "Unsupported MCP transport: " + entry.type);
+-        }
+-        if (authMethod !== undefined) {
+-          if (!capabilities.authMethods.includes(authMethod))
+-            throw new HarnessError("agent", "Unsupported authentication method: " + authMethod);
+-          await rpc.call("authenticate", { methodId: authMethod });
+-        }
++        const { info: capabilities } = await initializeAcp({
++          initialize: () => rpc.call("initialize", {
++            protocolVersion: 1,
++            clientInfo,
++            clientCapabilities: { elicitation: { form: {} } }
++          }),
++          requiredTransports: mcpServers.flatMap((server) => ("type" in server) ? [server.type] : []),
++          ...authMethod !== undefined && {
++            authentication: {
++              methodId: authMethod,
++              authenticate: (methodId) => rpc.call("authenticate", { methodId })
++            }
++          }
++        });
+         if (rpc.closed || closed)
+           throw new HarnessError("closed", "ACP connection closed");
+         if (rpc.pid)
+@@ -207,4 +187,5 @@ function acp(options) {
+   };
+ }
+
+-export { acp };
++export { acp, initializeAcp };
++export { acpStream } from "./stream.js";
+diff --git a/dist/acp/initialize.d.ts b/dist/acp/initialize.d.ts
+new file mode 100644
+index 0000000..849c3f1
+--- /dev/null
++++ b/dist/acp/initialize.d.ts
+@@ -0,0 +1,27 @@
++interface AcpInfo {
++    readonly protocolVersion: 1;
++    readonly name?: string;
++    readonly version?: string;
++    readonly authMethods: readonly string[];
++    readonly resume: "session/resume" | "session/load" | null;
++    readonly close: boolean;
++    readonly mcp: Readonly<{
++        http: boolean;
++        sse: boolean;
++    }>;
++}
++interface AcpHandshake<Response extends object> {
++    initialize(): Promise<Response>;
++    authentication?: {
++        methodId: string;
++        authenticate(methodId: string): Promise<unknown>;
++    };
++    requiredTransports?: readonly ("http" | "sse")[];
++}
++/** Negotiate a typed client connection while preserving vendor capabilities and metadata. */
++declare function initializeAcp<Response extends object>({ initialize, authentication, requiredTransports, }: AcpHandshake<Response>): Promise<{
++    response: Response;
++    info: AcpInfo;
++}>;
++export { initializeAcp };
++export type { AcpHandshake, AcpInfo };
+diff --git a/dist/acp/initialize.js b/dist/acp/initialize.js
+new file mode 100644
+index 0000000..d89644e
+--- /dev/null
++++ b/dist/acp/initialize.js
+@@ -0,0 +1,44 @@
++import { HarnessError } from "../core/index.js";
++import { identifier, object } from "../core/rpc.js";
++function advertised(value) {
++  return value !== null && typeof value === "object" && !Array.isArray(value);
++}
++function negotiate(init) {
++  if (init.protocolVersion !== 1)
++    throw new HarnessError("protocol", "Unsupported ACP version: " + init.protocolVersion);
++  const agent = object(init.agentInfo ?? {});
++  const capabilities = object(init.agentCapabilities ?? {});
++  const sessions = object(capabilities.sessionCapabilities ?? {});
++  const mcp = object(capabilities.mcpCapabilities ?? {});
++  const authMethods = Array.isArray(init.authMethods) ? init.authMethods.map((method) => identifier(object(method).id)) : [];
++  return Object.freeze({
++    protocolVersion: 1,
++    ...typeof agent.name === "string" && { name: agent.name },
++    ...typeof agent.version === "string" && { version: agent.version },
++    authMethods: Object.freeze(authMethods),
++    resume: advertised(sessions.resume) ? "session/resume" : capabilities.loadSession === true ? "session/load" : null,
++    close: advertised(sessions.close),
++    mcp: Object.freeze({ http: mcp.http === true, sse: mcp.sse === true })
++  });
++}
++async function initializeAcp({
++  initialize,
++  authentication,
++  requiredTransports
++}) {
++  const response = await initialize();
++  const info = negotiate(object(response));
++  for (const transport of requiredTransports ?? []) {
++    if (!info.mcp[transport])
++      throw new HarnessError("protocol", "Unsupported MCP transport: " + transport);
++  }
++  if (authentication) {
++    const { methodId, authenticate } = authentication;
++    if (!info.authMethods.includes(methodId))
++      throw new HarnessError("agent", "Unsupported authentication method: " + methodId);
++    await authenticate(methodId);
++  }
++  return { response, info };
++}
++
++export { initializeAcp };
+diff --git a/dist/acp/stream.d.ts b/dist/acp/stream.d.ts
+new file mode 100644
+index 0000000..faa569f
+--- /dev/null
++++ b/dist/acp/stream.d.ts
+@@ -0,0 +1,25 @@
++type MessageId = number | string | null;
++type AcpMessage = {
++    jsonrpc: "2.0";
++} & ({
++    method: string;
++    params?: unknown;
++    id?: MessageId;
++} | {
++    id: MessageId;
++    result: unknown;
++} | {
++    id: MessageId;
++    error: {
++        code: number;
++        message: string;
++        data?: unknown;
++    };
++});
++/** Lossless ACP transport for a host that owns the client capabilities and method handlers. */
++declare function acpStream(output: WritableStream<Uint8Array>, input: ReadableStream<Uint8Array>): {
++    readable: ReadableStream<AcpMessage>;
++    writable: WritableStream<AcpMessage>;
++};
++export { acpStream };
++export type { AcpMessage };
+diff --git a/dist/acp/stream.js b/dist/acp/stream.js
+new file mode 100644
+index 0000000..7736cab
+--- /dev/null
++++ b/dist/acp/stream.js
+@@ -0,0 +1,46 @@
++import { Frames, encodeFrame } from "../core/frames.js";
++import { HarnessError } from "../core/index.js";
++function message(frame) {
++  const { jsonrpc, id, method, error } = frame;
++  const validId = id === null || typeof id === "string" || typeof id === "number";
++  if (jsonrpc === "2.0") {
++    if (typeof method === "string" && (id === undefined || validId) && !("result" in frame) && !("error" in frame))
++      return frame;
++    if (validId && method === undefined) {
++      if ("result" in frame && !("error" in frame))
++        return frame;
++      if (error && typeof error === "object" && "code" in error && typeof error.code === "number" && "message" in error && typeof error.message === "string" && !("result" in frame))
++        return frame;
++    }
++  }
++  throw new HarnessError("protocol", "Invalid ACP message");
++}
++function acpStream(output, input) {
++  const frames = new Frames;
++  const decoder = new TextDecoder;
++  const encoder = new TextEncoder;
++  const readable = input.pipeThrough(new TransformStream({
++    transform(chunk, controller) {
++      frames.push(decoder.decode(chunk, { stream: true }), (frame) => controller.enqueue(message(frame)));
++    },
++    flush(controller) {
++      frames.push(decoder.decode() + `
++`, (frame) => controller.enqueue(message(frame)));
++    }
++  }));
++  const writable = new WritableStream({
++    async write(frame) {
++      const writer = output.getWriter();
++      try {
++        await writer.write(encoder.encode(encodeFrame(frame)));
++      } finally {
++        writer.releaseLock();
++      }
++    },
++    close: () => output.close(),
++    abort: (reason) => output.abort(reason)
++  });
++  return { readable, writable };
++}
++
++export { acpStream };
+diff --git a/dist/claude-code/index.d.ts b/dist/claude-code/index.d.ts
+index 0d5194e..2ed9210 100644
+--- a/dist/claude-code/index.d.ts
++++ b/dist/claude-code/index.d.ts
+@@ -1,4 +1,5 @@
+-import { type Options } from "@anthropic-ai/claude-agent-sdk";
++import type { Options } from "@anthropic-ai/claude-agent-sdk";
++import { openClaudeCodeQuery, type ClaudeCodeQuery } from "./query.js";
+ import { type Harness } from "../core/index.js";
+ interface ClaudeCodeOptions {
+     executable?: string;
+@@ -14,5 +15,5 @@ interface ClaudeCodeOptions {
+     onSpawn?: (pid: number) => void;
+ }
+ declare function createClaudeCode(options?: ClaudeCodeOptions): Harness<"claude-code">;
+-export { createClaudeCode };
+-export type { ClaudeCodeOptions };
++export { createClaudeCode, openClaudeCodeQuery };
++export type { ClaudeCodeOptions, ClaudeCodeQuery };
+diff --git a/dist/claude-code/index.js b/dist/claude-code/index.js
+index 4de9162..ec9ab1e 100644
+--- a/dist/claude-code/index.js
++++ b/dist/claude-code/index.js
+@@ -1,11 +1,8 @@
+-import { spawn } from "node:child_process";
+ import { randomUUID } from "node:crypto";
+ import { resolve } from "node:path";
+ import { Readable } from "node:stream";
+ import { setTimeout as delay } from "node:timers/promises";
+-import {
+-  query
+-} from "@anthropic-ai/claude-agent-sdk";
++import { openClaudeCodeQuery } from "./query.js";
+ import { HarnessError } from "../core/index.js";
+ import {
+   SessionBase,
+@@ -23,8 +20,7 @@ class ClaudeSession extends SessionBase {
+   #input = new Readable({ objectMode: true, read() {} });
+   #dispatched;
+   #query;
+-  #child;
+-  #exited;
++  #process;
+   #messages;
+   #durable;
+   #lost = false;
+@@ -63,28 +59,21 @@ class ClaudeSession extends SessionBase {
+           details: { tool, input: structuredClone(input), toolUseId: request.toolUseID }
+         }, request.signal);
+         return allow && turn === this.active && !request.signal.aborted && !turn.signal.aborted ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "Permission denied" };
+-      },
+-      spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
+-        const child = spawn(command, args, {
+-          cwd,
+-          env,
+-          signal,
+-          stdio: ["pipe", "pipe", "ignore"],
+-          windowsHide: true
+-        });
+-        this.#child = child;
+-        this.#exited = new Promise((resolve) => {
+-          child.once("close", () => resolve());
+-        });
+-        return child;
+       }
+     };
+-    const runtime = query({ prompt: this.#requests(), options: opts });
++    const { query } = await import("@anthropic-ai/claude-agent-sdk");
++    checkSignal(signal);
++    const processHandle = openClaudeCodeQuery(opts, (spawnClaudeCodeProcess) => query({
++      prompt: this.#requests(),
++      options: { ...opts, spawnClaudeCodeProcess }
++    }));
++    this.#process = processHandle;
++    const runtime = processHandle.query;
+     this.#query = runtime;
+     await deadline(abortable(runtime.initializationResult(), signal), 30000, "Claude Code initialization timed out");
+     checkSignal(signal);
+-    if (this.#child?.pid)
+-      config.onSpawn?.(this.#child.pid);
++    if (processHandle.pid)
++      config.onSpawn?.(processHandle.pid);
+     this.#pump(runtime);
+   }
+   async#pump(runtime) {
+@@ -153,15 +142,7 @@ class ClaudeSession extends SessionBase {
+     this.#closing = true;
+     this.#input.push(null);
+     try {
+-      this.#query?.close();
+-      if (this.#exited) {
+-        try {
+-          await deadline(this.#exited, 3000, "Claude Code shutdown timed out");
+-        } catch {
+-          this.#child?.kill("SIGKILL");
+-          await this.#exited;
+-        }
+-      }
++      await this.#process?.close();
+     } finally {
+       this.detach();
+     }
+@@ -194,4 +175,4 @@ function createClaudeCode(options = {}) {
+   });
+ }
+
+-export { createClaudeCode };
++export { createClaudeCode, openClaudeCodeQuery };
+diff --git a/dist/claude-code/query.d.ts b/dist/claude-code/query.d.ts
+new file mode 100644
+index 0000000..ebce043
+--- /dev/null
++++ b/dist/claude-code/query.d.ts
+@@ -0,0 +1,24 @@
++import { type ChildProcessWithoutNullStreams } from "node:child_process";
++interface ClaudeCodeQuery<Q> {
++    readonly query: Q;
++    readonly pid: number | undefined;
++    /** Wait for the local process, escalating only if graceful shutdown fails. */
++    close(): Promise<void>;
++}
++type SpawnClaude = (input: {
++    command: string;
++    args: string[];
++    cwd?: string | undefined;
++    env: NodeJS.ProcessEnv;
++    signal?: AbortSignal | undefined;
++}) => ChildProcessWithoutNullStreams;
++type Controls = {
++    abortController?: AbortController | undefined;
++    stderr?: ((data: string) => void) | undefined;
++};
++/** The caller supplies its native SDK query and keeps all controls and message types. */
++declare function openClaudeCodeQuery<Q extends {
++    close(): void;
++}>(options: Controls, open: (spawnClaudeCodeProcess: SpawnClaude) => Q): ClaudeCodeQuery<Q>;
++export { openClaudeCodeQuery };
++export type { ClaudeCodeQuery };
+diff --git a/dist/claude-code/query.js b/dist/claude-code/query.js
+new file mode 100644
+index 0000000..593a287
+--- /dev/null
++++ b/dist/claude-code/query.js
+@@ -0,0 +1,70 @@
++import { spawn } from "node:child_process";
++import { deadline } from "../core/adapter.js";
++function openClaudeCodeQuery(options, open) {
++  let child;
++  let exited;
++  let closing;
++  const signal = options.abortController?.signal;
++  const onAbort = () => void close().catch(() => {});
++  const unsubscribe = () => signal?.removeEventListener("abort", onAbort);
++  const start = ({ command, args, cwd, env, signal: forwarded }) => {
++    if (child || closing)
++      throw new TypeError("Expected one Claude Code process per query");
++    const process = spawn(command, args, {
++      cwd,
++      env,
++      signal: forwarded,
++      stdio: ["pipe", "pipe", "pipe"],
++      windowsHide: true
++    });
++    if (options.stderr)
++      process.stderr.setEncoding("utf8").on("data", options.stderr);
++    else
++      process.stderr.resume();
++    child = process;
++    exited = new Promise((resolve) => process.once("close", () => {
++      unsubscribe();
++      resolve();
++    }));
++    return process;
++  };
++  let runtime;
++  try {
++    runtime = open(start);
++  } catch (error) {
++    child?.once("error", () => {});
++    child?.kill("SIGKILL");
++    throw error;
++  }
++  function close() {
++    return closing ??= Promise.resolve().then(shutdown);
++  }
++  async function shutdown() {
++    unsubscribe();
++    try {
++      runtime.close();
++    } finally {
++      if (exited) {
++        try {
++          await deadline(exited, 3000, "Claude Code shutdown timed out");
++        } catch {
++          child?.kill("SIGKILL");
++          await exited;
++        }
++      }
++    }
++  }
++  if (signal?.aborted)
++    onAbort();
++  else
++    signal?.addEventListener("abort", onAbort, { once: true });
++  return {
++    query: runtime,
++    get pid() {
++      return child?.pid;
++    },
++    close
++  };
++}
++
++export { openClaudeCodeQuery };
+diff --git a/dist/codex/client.d.ts b/dist/codex/client.d.ts
+new file mode 100644
+index 0000000..cd85239
+--- /dev/null
++++ b/dist/codex/client.d.ts
+@@ -0,0 +1,24 @@
++import type { Json } from "../core/frames.js";
++interface CodexTransport {
++    send(frame: Json): void;
++    onMessage(listener: (frame: Json) => void): void;
++    onFailure(listener: (error: Error) => void): void;
++    onNotificationError?(method: string, error: unknown): void;
++    close(): void;
++}
++interface CodexClient {
++    request<T = unknown>(method: string, params?: unknown): Promise<T>;
++    notify(method: string, params?: unknown): void;
++    onRequest(handler: (method: string, params: unknown, signal: AbortSignal) => Promise<unknown>): void;
++    onNotification(handler: (method: string, params: unknown) => void): void;
++    onClose(handler: (error: Error) => void): void;
++    close(): void;
++    closeAndWait?(): Promise<void>;
++    /** Returns undefined if another lease still needs the process. */
++    killAndWait?(): Promise<void> | undefined;
++    authRejected?(): boolean;
++}
++/** Attach to a framed app-server transport, leaving initialization and session policy to the host. */
++declare function createCodexClient(transport: CodexTransport): CodexClient;
++export { createCodexClient };
++export type { CodexClient, CodexTransport };
+diff --git a/dist/codex/client.js b/dist/codex/client.js
+new file mode 100644
+index 0000000..8e94844
+--- /dev/null
++++ b/dist/codex/client.js
+@@ -0,0 +1,62 @@
++import { HarnessError } from "../core/index.js";
++import { Peer } from "../core/peer.js";
++function createCodexClient(transport) {
++  let request;
++  let notify;
++  let failure;
++  const listeners = new Set;
++  let closed = false;
++  function close() {
++    if (closed)
++      return;
++    closed = true;
++    peer.close(new HarnessError("closed", "codex client closed"));
++    listeners.clear();
++    transport.close();
++  }
++  const peer = new Peer((frame) => transport.send(frame), {
++    notify(method, params) {
++      try {
++        notify?.(method, params);
++      } catch (error) {
++        if (!transport.onNotificationError)
++          throw error;
++        transport.onNotificationError(method, error);
++      }
++    },
++    request(method, params, _id, signal) {
++      return request?.(method, params, signal);
++    },
++    disconnected(error) {
++      failure = error;
++      const callbacks = [...listeners];
++      close();
++      for (const callback of callbacks)
++        callback(error);
++    }
++  });
++  transport.onMessage(peer.receive);
++  transport.onFailure(peer.fail);
++  return {
++    request: (method, params) => closed ? Promise.reject(new HarnessError("closed", "codex app-server connection is closed", { cause: failure })) : peer.request(method, params),
++    notify(method, params) {
++      if (!closed)
++        peer.notify(method, params);
++    },
++    onNotification(handler) {
++      notify = handler;
++    },
++    onRequest(handler) {
++      request = handler;
++    },
++    onClose(handler) {
++      if (failure)
++        handler(failure);
++      else if (!closed)
++        listeners.add(handler);
++    },
++    close
++  };
++}
++
++export { createCodexClient };
+diff --git a/dist/codex/index.d.ts b/dist/codex/index.d.ts
+index 3212ef2..361eff7 100644
+--- a/dist/codex/index.d.ts
++++ b/dist/codex/index.d.ts
+@@ -17,3 +17,7 @@ interface CodexHarness extends Harness<"codex"> {
+ declare function createCodex(options?: CodexOptions): CodexHarness;
+ export { createCodex };
+ export type { CodexHarness, CodexOptions };
++export { createCodexClient } from "./client.js";
++export type { CodexClient, CodexTransport } from "./client.js";
++export { createCodexPool } from "./pool.js";
++export type { CodexPool } from "./pool.js";
+diff --git a/dist/codex/index.js b/dist/codex/index.js
+index 40dd2e6..a83c58b 100644
+--- a/dist/codex/index.js
++++ b/dist/codex/index.js
+@@ -140,3 +140,5 @@ function createCodex(options = {}) {
+ }
+
+ export { createCodex };
++export { createCodexClient } from "./client.js";
++export { createCodexPool } from "./pool.js";
+diff --git a/dist/codex/pool.d.ts b/dist/codex/pool.d.ts
+new file mode 100644
+index 0000000..7f72330
+--- /dev/null
++++ b/dist/codex/pool.d.ts
+@@ -0,0 +1,10 @@
++import type { CodexClient } from "./client.js";
++interface CodexPool {
++    /** One scope must represent exactly one identity, environment and trust boundary. */
++    acquire(scope: string, open: () => Promise<CodexClient>): Promise<CodexClient>;
++}
++/** Multiplex initialized app-servers. Each lease owns its threads and inbound decisions.
++ * Use dedicated clients when a session requires process-global state or a hard stop. */
++declare function createCodexPool(): CodexPool;
++export { createCodexPool };
++export type { CodexPool };
+diff --git a/dist/codex/pool.js b/dist/codex/pool.js
+new file mode 100644
+index 0000000..df120c8
+--- /dev/null
++++ b/dist/codex/pool.js
+@@ -0,0 +1,259 @@
++import { HarnessError } from "../core/index.js";
++import { abortable, deadline } from "../core/adapter.js";
++const opens = new Set(["thread/start", "thread/resume", "thread/fork"]);
++const globalNotifications = new Set(["account/rateLimits/updated", "skills/changed"]);
++function field(value, key) {
++  if (!value || typeof value !== "object")
++    return;
++  return Reflect.get(value, key);
++}
++function identifier(value) {
++  return typeof value === "string" && value ? value : undefined;
++}
++function threadId(params) {
++  return identifier(field(params, "threadId")) ?? identifier(field(field(params, "thread"), "id"));
++}
++function spawnedThreads(item) {
++  if (field(item, "type") === "collabAgentToolCall" && field(item, "tool") === "spawnAgent") {
++    const ids = field(item, "receiverThreadIds");
++    if (Array.isArray(ids))
++      return ids.filter((id) => identifier(id));
++  }
++  if (field(item, "type") === "subAgentActivity" && ["started", "interacted"].includes(String(field(item, "kind")))) {
++    const id = identifier(field(item, "agentThreadId"));
++    if (id)
++      return [id];
++  }
++  return [];
++}
++function rejectClosed() {
++  return new HarnessError("closed", "Codex client closed");
++}
++
++class Server {
++  client;
++  retire;
++  #clients = new Set;
++  #owners = new Map;
++  #resuming = new Set;
++  #failure;
++  #killing = false;
++  stopping;
++  constructor(client, retire) {
++    this.client = client;
++    this.retire = retire;
++    client.onClose((error) => {
++      if (this.#killing || this.stopping)
++        return;
++      this.#failure = error;
++      retire();
++      for (const handlers of this.#clients) {
++        handlers.lifetime.abort(error);
++        for (const callback of handlers.closed)
++          callback(error);
++      }
++      this.#clients.clear();
++      this.#owners.clear();
++    });
++    client.onRequest(async (method, params, signal) => {
++      const id = threadId(params);
++      const owner = id && this.#owners.get(id);
++      if (!owner || !owner.respond || owner.lifetime.signal.aborted)
++        throw new HarnessError("protocol", "No owner for Codex request");
++      const combined = AbortSignal.any([signal, owner.lifetime.signal]);
++      return abortable(owner.respond(method, params, combined), combined);
++    });
++    client.onNotification((method, params) => {
++      const id = threadId(params);
++      if (!id) {
++        if (globalNotifications.has(method)) {
++          for (const listener of this.#clients)
++            listener.notify?.(method, params);
++        }
++        return;
++      }
++      const owner = this.#owners.get(id);
++      if (!owner || owner.lifetime.signal.aborted)
++        return;
++      if (method === "item/started" || method === "item/completed") {
++        for (const child of spawnedThreads(field(params, "item"))) {
++          if (this.#owners.has(child) || this.#resuming.has(child))
++            continue;
++          owner.children.set(child, owner.children.get(id) ?? id);
++          this.#owners.set(child, owner);
++        }
++      }
++      if (owner.threads.has(id)) {
++        if (method === "turn/started")
++          owner.threads.set(id, identifier(field(field(params, "turn"), "id")));
++        if (method === "turn/completed")
++          owner.threads.set(id, undefined);
++      }
++      if (method === "thread/closed")
++        this.#forget(owner, id);
++      owner.notify?.(method, params);
++    });
++  }
++  #forget(owner, id) {
++    if (this.#owners.get(id) === owner)
++      this.#owners.delete(id);
++    owner.threads.delete(id);
++    owner.children.delete(id);
++    for (const [child, root] of owner.children) {
++      if (root !== id)
++        continue;
++      this.#owners.delete(child);
++      owner.children.delete(child);
++    }
++  }
++  async#unsubscribe(id) {
++    await deadline(this.client.request("thread/unsubscribe", { threadId: id }), 3000, "Unsubscribe timed out");
++  }
++  async#request(owner, method, params) {
++    if (owner.lifetime.signal.aborted)
++      throw rejectClosed();
++    const id = threadId(params);
++    const resume = method === "thread/resume" && id;
++    if (resume) {
++      if (this.#owners.has(resume) || this.#resuming.has(resume))
++        throw new HarnessError("busy", "Codex thread is already in use");
++      this.#resuming.add(resume);
++    } else if (id && method !== "thread/fork" && this.#owners.get(id) !== owner) {
++      throw new HarnessError("protocol", "A client may only address its own Codex thread");
++    }
++    try {
++      const result = await this.client.request(method, params);
++      if (opens.has(method)) {
++        const actual = threadId(result);
++        if (!actual)
++          throw new HarnessError("protocol", "Missing Codex thread ID");
++        if (this.#owners.has(actual))
++          throw new HarnessError("busy", "Duplicate Codex thread ID");
++        if (owner.lifetime.signal.aborted || resume && actual !== resume) {
++          await this.#unsubscribe(actual).catch(() => {});
++          if (resume && actual !== resume)
++            throw new HarnessError("resume_failed", "Unexpected Codex thread ID");
++          throw rejectClosed();
++        }
++        owner.threads.set(actual, undefined);
++        this.#owners.set(actual, owner);
++      } else if (id && method === "thread/unsubscribe") {
++        this.#forget(owner, id);
++      }
++      if (owner.lifetime.signal.aborted)
++        throw rejectClosed();
++      return result;
++    } finally {
++      if (resume)
++        this.#resuming.delete(resume);
++    }
++  }
++  async#release(owner, exiting) {
++    if (!this.#clients.delete(owner))
++      return exiting;
++    owner.lifetime.abort(rejectClosed());
++    owner.closed.clear();
++    if (!this.#clients.size) {
++      this.#owners.clear();
++      this.stopping = (exiting ?? Promise.resolve().then(() => {
++        if (this.client.closeAndWait)
++          return this.client.closeAndWait();
++        this.client.close();
++      })).finally(this.retire);
++      return this.stopping;
++    }
++    await Promise.all(Array.from(owner.threads, async ([id, turnId]) => {
++      try {
++        if (turnId) {
++          await deadline(this.client.request("turn/interrupt", { threadId: id, turnId }), 3000, "Interrupt timed out").catch(() => {});
++        }
++        await this.#unsubscribe(id).catch(() => {});
++      } finally {
++        this.#forget(owner, id);
++      }
++    }));
++  }
++  attach() {
++    if (this.#failure)
++      throw this.#failure;
++    const owner = {
++      lifetime: new AbortController,
++      closed: new Set,
++      threads: new Map,
++      children: new Map
++    };
++    this.#clients.add(owner);
++    let closing;
++    const closeAndWait = () => closing ??= this.#release(owner);
++    return {
++      request: (method, params) => {
++        if (owner.lifetime.signal.aborted)
++          return Promise.reject(rejectClosed());
++        return abortable(this.#request(owner, method, params), owner.lifetime.signal, () => this.#failure ?? rejectClosed());
++      },
++      notify: (method, params) => {
++        if (owner.lifetime.signal.aborted)
++          throw rejectClosed();
++        const id = threadId(params);
++        if (!id || this.#owners.get(id) !== owner)
++          throw new HarnessError("protocol", "Expected an owned thread ID");
++        this.client.notify(method, params);
++      },
++      onNotification(handler) {
++        owner.notify = handler;
++      },
++      onRequest(handler) {
++        owner.respond = handler;
++      },
++      onClose: (handler) => {
++        if (this.#failure)
++          handler(this.#failure);
++        else if (!owner.lifetime.signal.aborted)
++          owner.closed.add(handler);
++      },
++      close() {
++        closeAndWait().catch(() => {});
++      },
++      closeAndWait,
++      killAndWait: () => {
++        if (closing || this.#clients.size !== 1 || !this.#clients.has(owner))
++          return;
++        this.#killing = true;
++        try {
++          const exiting = this.client.killAndWait?.();
++          if (exiting)
++            return closing = this.#release(owner, exiting);
++        } finally {
++          this.#killing = false;
++        }
++      },
++      ...this.client.authRejected && { authRejected: this.client.authRejected.bind(this.client) }
++    };
++  }
++}
++function createCodexPool() {
++  const groups = new Map;
++  async function acquire(scope, open) {
++    if (!scope.trim())
++      throw new TypeError("A non-empty worker scope is required");
++    let pending = groups.get(scope);
++    if (!pending) {
++      const retire = () => {
++        if (groups.get(scope) === pending)
++          groups.delete(scope);
++      };
++      pending = Promise.resolve().then(open).then((client) => new Server(client, retire));
++      groups.set(scope, pending);
++      pending.catch(retire);
++    }
++    const server = await pending;
++    if (server.stopping) {
++      await server.stopping;
++      return acquire(scope, open);
++    }
++    return server.attach();
++  }
++  return { acquire };
++}
++
++export { createCodexPool };
+diff --git a/dist/core/adapter.d.ts b/dist/core/adapter.d.ts
+index 760d9ac..cffe1c3 100644
+--- a/dist/core/adapter.d.ts
++++ b/dist/core/adapter.d.ts
+@@ -2,7 +2,7 @@ import { Events } from "./events.js";
+ import { HarnessError, type Agent, type Harness, type HarnessEvent, type PermissionRequest, type Session, type SessionOptions, type SessionRef, type Turn, type TurnResult } from "./index.js";
+ declare function failure(error: unknown): HarnessError;
+ declare function checkSignal(signal: AbortSignal): void;
+-declare function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T>;
++declare function abortable<T>(operation: Promise<T>, signal: AbortSignal, reason?: () => Error): Promise<T>;
+ declare function deadline<T>(operation: Promise<T>, ms: number, message: string): Promise<T>;
+ declare class ActiveTurn implements Turn {
+     #private;
+diff --git a/dist/core/adapter.js b/dist/core/adapter.js
+index bb02cdb..d9428c8 100644
+--- a/dist/core/adapter.js
++++ b/dist/core/adapter.js
+@@ -12,10 +12,10 @@ function checkSignal(signal) {
+   if (signal.aborted)
+     throw new HarnessError("aborted", "Opening the session was cancelled");
+ }
+-async function abortable(operation, signal) {
++async function abortable(operation, signal, reason) {
+   let abort;
+   const interrupted = new Promise((_, reject) => {
+-    abort = () => reject(new HarnessError("aborted", "Operation cancelled"));
++    abort = () => reject(reason?.() ?? new HarnessError("aborted", "Operation cancelled"));
+     if (signal.aborted)
+       abort();
+     else
+diff --git a/dist/core/frames.d.ts b/dist/core/frames.d.ts
+new file mode 100644
+index 0000000..53b4888
+--- /dev/null
++++ b/dist/core/frames.d.ts
+@@ -0,0 +1,11 @@
++type Json = Record<string, unknown>;
++type RequestId = string | number;
++declare function object(value: unknown): Json;
++/** Input must already be decoded with a streaming UTF-8 decoder. */
++declare class Frames {
++    #private;
++    push(chunk: string, receive: (frame: Json) => void): void;
++}
++declare function encodeFrame(message: unknown): string;
++export { Frames, encodeFrame, object };
++export type { Json, RequestId };
+diff --git a/dist/core/frames.js b/dist/core/frames.js
+new file mode 100644
+index 0000000..29fb9a6
+--- /dev/null
++++ b/dist/core/frames.js
+@@ -0,0 +1,36 @@
++import { HarnessError } from "./index.js";
++function object(value) {
++  if (typeof value !== "object" || value === null || Array.isArray(value)) {
++    throw new HarnessError("protocol", "Expected a JSON object");
++  }
++  return value;
++}
++const maxFrame = 16 * 1024 * 1024;
++
++class Frames {
++  #line = "";
++  push(chunk, receive) {
++    let start = 0;
++    for (;; ) {
++      const end = chunk.indexOf(`
++`, start);
++      const length = (end === -1 ? chunk.length : end) - start;
++      if (this.#line.length + length > maxFrame)
++        throw new HarnessError("protocol", "Oversized RPC frame");
++      this.#line += chunk.slice(start, start + length);
++      if (end === -1)
++        return;
++      const line = this.#line;
++      this.#line = "";
++      if (line.trim())
++        receive(object(JSON.parse(line)));
++      start = end + 1;
++    }
++  }
++}
++function encodeFrame(message) {
++  return JSON.stringify(message) + `
++`;
++}
++
++export { Frames, encodeFrame, object };
+diff --git a/dist/core/peer.d.ts b/dist/core/peer.d.ts
+new file mode 100644
+index 0000000..4fb21ce
+--- /dev/null
++++ b/dist/core/peer.d.ts
+@@ -0,0 +1,22 @@
++import { type Json, type RequestId } from "./frames.js";
++import { HarnessError } from "./index.js";
++interface Inbox {
++    notify(method: string, params: Json): void;
++    request(method: string, params: Json, id: RequestId, signal: AbortSignal): Promise<unknown> | undefined;
++    disconnected(error: HarnessError): void;
++}
++declare class Peer {
++    #private;
++    private readonly send;
++    private readonly inbox;
++    private readonly jsonrpc;
++    constructor(send: (frame: Json) => void, inbox: Inbox, jsonrpc?: boolean);
++    get closed(): boolean;
++    close(error?: HarnessError, notify?: boolean): void;
++    fail: (error: unknown) => void;
++    receive: (frame: Json) => void;
++    request<T = unknown>(method: string, params?: unknown, timeoutMs?: number | null): Promise<T>;
++    notify(method: string, params?: unknown): void;
++}
++export { Peer };
++export type { Inbox };
+diff --git a/dist/core/peer.js b/dist/core/peer.js
+new file mode 100644
+index 0000000..6eeabc1
+--- /dev/null
++++ b/dist/core/peer.js
+@@ -0,0 +1,128 @@
++import { deadline, failure } from "./adapter.js";
++import { object } from "./frames.js";
++import { HarnessError } from "./index.js";
++
++class Peer {
++  send;
++  inbox;
++  jsonrpc;
++  #pending = new Map;
++  #inbound = new Map;
++  #next = 0;
++  #closed;
++  constructor(send, inbox, jsonrpc = false) {
++    this.send = send;
++    this.inbox = inbox;
++    this.jsonrpc = jsonrpc;
++  }
++  get closed() {
++    return !!this.#closed;
++  }
++  close(error = new HarnessError("closed", "Agent connection closed"), notify = false) {
++    if (this.#closed)
++      return;
++    this.#closed = error;
++    for (const call of this.#pending.values())
++      call.reject(error);
++    this.#pending.clear();
++    for (const controller of this.#inbound.values())
++      controller.abort(error);
++    this.#inbound.clear();
++    if (notify)
++      this.inbox.disconnected(error);
++  }
++  fail = (error) => this.close(failure(error), true);
++  #write(frame) {
++    if (this.#closed)
++      throw this.#closed;
++    this.send(this.jsonrpc ? { jsonrpc: "2.0", ...frame } : frame);
++  }
++  async#answer(method, params, id) {
++    if (this.#inbound.has(id))
++      throw new HarnessError("protocol", "Duplicate RPC request ID");
++    const controller = new AbortController;
++    this.#inbound.set(id, controller);
++    const { signal } = controller;
++    try {
++      let result;
++      try {
++        const response = this.inbox.request(method, params, id, signal);
++        if (response !== undefined)
++          result = await response;
++      } catch (error) {
++        if (!signal.aborted)
++          this.#write({ id, error: { code: -32000, message: failure(error).message } });
++        return;
++      }
++      if (signal.aborted)
++        return;
++      if (result === undefined)
++        this.#write({ id, error: { code: -32601, message: "No handler for " + method } });
++      else
++        this.#write({ id, result });
++    } finally {
++      this.#inbound.delete(id);
++    }
++  }
++  receive = (frame) => {
++    if (this.#closed)
++      return;
++    try {
++      if (this.jsonrpc && frame.jsonrpc !== "2.0")
++        throw new HarnessError("protocol", "Invalid JSON-RPC version");
++      const { id, method } = frame;
++      if (typeof method === "string") {
++        const params = object(frame.params ?? {});
++        if (id === undefined) {
++          this.inbox.notify(method, params);
++          return;
++        }
++        if (typeof id !== "number" && typeof id !== "string")
++          throw new HarnessError("protocol", "Invalid RPC request ID");
++        this.#answer(method, params, id).catch(this.fail);
++        return;
++      }
++      if (typeof id !== "number")
++        throw new HarnessError("protocol", "Invalid RPC response ID");
++      const call = this.#pending.get(id);
++      if (!call)
++        throw new HarnessError("protocol", "Unexpected RPC response");
++      if ("error" in frame === "result" in frame)
++        throw new HarnessError("protocol", "Invalid RPC response");
++      if ("error" in frame) {
++        const error = object(frame.error);
++        call.reject(new HarnessError("agent", String(error.message ?? "Agent request failed"), {
++          cause: error
++        }));
++      } else
++        call.resolve(frame.result);
++      this.#pending.delete(id);
++    } catch (error) {
++      this.fail(error);
++    }
++  };
++  async request(method, params, timeoutMs = null) {
++    if (this.#closed)
++      throw this.#closed;
++    const id = ++this.#next;
++    const result = new Promise((resolve, reject) => {
++      this.#pending.set(id, { resolve, reject });
++      this.#write(params === undefined ? { id, method } : { id, method, params });
++    });
++    try {
++      return await (timeoutMs === null ? result : deadline(result, timeoutMs, "Agent did not respond to " + method));
++    } catch (cause) {
++      const error = failure(cause);
++      if (error.code !== "agent")
++        this.fail(error);
++      throw error;
++    } finally {
++      this.#pending.delete(id);
++    }
++  }
++  notify(method, params) {
++    this.#write(params === undefined ? { method } : { method, params });
++  }
++}
++
++export { Peer };
+diff --git a/dist/core/rpc.d.ts b/dist/core/rpc.d.ts
+index 2e7b406..d075143 100644
+--- a/dist/core/rpc.d.ts
++++ b/dist/core/rpc.d.ts
+@@ -1,4 +1,5 @@
+-import { HarnessError } from "./index.js";
++import { object, type Json, type RequestId } from "./frames.js";
++import { type Inbox } from "./peer.js";
+ declare const clientInfo: {
+     name: string;
+     title: string;
+@@ -11,19 +12,10 @@ type ProcessOptions = {
+     cwd?: string;
+     jsonrpc?: boolean;
+ };
+-type Json = Record<string, unknown>;
+-type RequestId = string | number;
+-type Inbox = {
+-    notify(method: string, params: Json): void;
+-    request(method: string, params: Json, id: RequestId): Promise<Json | undefined>;
+-    disconnected(error: HarnessError): void;
+-};
+-declare function object(value: unknown): Json;
+ declare function identifier(value: unknown): string;
+ declare class Rpc {
+     #private;
+     private readonly options;
+-    private readonly inbox;
+     constructor(options: ProcessOptions, inbox: Inbox);
+     get pid(): number | undefined;
+     get closed(): boolean;
+diff --git a/dist/core/rpc.js b/dist/core/rpc.js
+index eabb6ac..dc03c2b 100644
+--- a/dist/core/rpc.js
++++ b/dist/core/rpc.js
+@@ -1,32 +1,22 @@
+ import { spawn } from "node:child_process";
++import { deadline } from "./adapter.js";
++import { Frames, encodeFrame, object } from "./frames.js";
+ import { HarnessError } from "./index.js";
+-import { deadline, failure } from "./adapter.js";
++import { Peer } from "./peer.js";
+ const clientInfo = { name: "lil-harness-kit", title: "lil-harness-kit", version: "0.8.0" };
+-function object(value) {
+-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+-    throw new HarnessError("protocol", "Expected a JSON object");
+-  }
+-  return value;
+-}
+ function identifier(value) {
+   if (typeof value !== "string" || !value)
+     throw new HarnessError("protocol", "Missing RPC identifier");
+   return value;
+ }
+-const maxFrame = 16 * 1024 * 1024;
+
+ class Rpc {
+   options;
+-  inbox;
+   #child;
+   #exit;
+-  #pending = new Map;
+-  #next = 0;
+-  #line = "";
+-  #closed;
++  #peer;
+   constructor(options, inbox) {
+     this.options = options;
+-    this.inbox = inbox;
+     const child = spawn(options.command, options.args, {
+       env: options.env,
+       cwd: options.cwd,
+@@ -34,124 +24,55 @@ class Rpc {
+       windowsHide: true
+     });
+     this.#child = child;
++    const peer = new Peer((frame) => child.stdin.write(encodeFrame(frame)), {
++      ...inbox,
++      disconnected(error) {
++        if (child.exitCode === null && child.signalCode === null)
++          child.kill("SIGKILL");
++        inbox.disconnected(error);
++      }
++    }, options.jsonrpc);
++    this.#peer = peer;
+     this.#exit = new Promise((resolve) => {
+       child.once("close", (code, signal) => {
+-        this.#fail(new HarnessError("transport", "Agent exited (" + (signal ?? code) + ")"));
++        peer.fail(new HarnessError("transport", "Agent exited (" + (signal ?? code) + ")"));
+         resolve();
+       });
+     });
+-    const failed = (cause) => this.#fail(failure(cause));
+-    child.on("error", failed);
+-    child.stdin.on("error", failed);
+-    child.stdout.on("error", failed);
++    child.on("error", peer.fail);
++    child.stdin.on("error", peer.fail);
++    child.stdout.on("error", peer.fail);
++    const frames = new Frames;
+     child.stdout.setEncoding("utf8").on("data", (chunk) => {
+       try {
+-        const lines = chunk.split(`
+-`);
+-        this.#line += lines[0];
+-        for (let i = 1;i < lines.length; i++) {
+-          this.#checkSize();
+-          if (this.#line.trim() && !this.#closed)
+-            this.#receive(object(JSON.parse(this.#line)));
+-          this.#line = lines[i];
+-        }
+-        this.#checkSize();
++        frames.push(chunk, peer.receive);
+       } catch (error) {
+-        this.#fail(new HarnessError("protocol", "Invalid RPC frame", { cause: error }));
++        peer.fail(new HarnessError("protocol", "Invalid RPC frame", { cause: error }));
+       }
+     });
+-    child.stdout.once("end", () => this.#fail(new HarnessError("transport", "Agent closed stdout")));
++    child.stdout.once("end", () => peer.fail(new HarnessError("transport", "Agent closed stdout")));
+   }
+   get pid() {
+     return this.#child.pid;
+   }
+   get closed() {
+-    return !!this.#closed;
+-  }
+-  #checkSize() {
+-    if (this.#line.length > maxFrame)
+-      throw new HarnessError("protocol", "Oversized RPC frame");
+-  }
+-  #fail(error) {
+-    if (this.#closed)
+-      return;
+-    this.#closed = error;
+-    for (const call of this.#pending.values())
+-      call.reject(error);
+-    this.#pending.clear();
+-    this.inbox.disconnected(error);
+-    if (this.#child.exitCode === null && this.#child.signalCode === null)
+-      this.#child.kill("SIGKILL");
+-  }
+-  #write(message) {
+-    if (this.#closed)
+-      throw this.#closed;
+-    const frame = this.options.jsonrpc ? { jsonrpc: "2.0", ...message } : message;
+-    this.#child.stdin.write(JSON.stringify(frame) + `
+-`);
+-  }
+-  #receive(frame) {
+-    if (this.options.jsonrpc && frame.jsonrpc !== "2.0")
+-      throw new HarnessError("protocol", "Invalid JSON-RPC version");
+-    const { id, method } = frame;
+-    if (typeof method === "string") {
+-      const params = object(frame.params ?? {});
+-      if (id === undefined) {
+-        this.inbox.notify(method, params);
+-        return;
+-      }
+-      if (typeof id !== "number" && typeof id !== "string")
+-        throw new HarnessError("protocol", "Invalid RPC request ID");
+-      this.inbox.request(method, params, id).then((result) => {
+-        if (this.#closed)
+-          return;
+-        if (result)
+-          this.#write({ id, result });
+-        else
+-          this.#write({ id, error: { code: -32601, message: "Unsupported client request" } });
+-      }).catch((error) => this.#fail(failure(error)));
+-      return;
+-    }
+-    const call = typeof id === "number" ? this.#pending.get(id) : undefined;
+-    if (!call)
+-      throw new HarnessError("protocol", "Unexpected RPC response");
+-    if ("error" in frame === "result" in frame)
+-      throw new HarnessError("protocol", "Invalid RPC response");
+-    if (frame.error) {
+-      const error = object(frame.error);
+-      call.reject(new HarnessError("agent", String(error.message ?? "Agent request failed")));
+-    } else
+-      call.resolve(this.options.jsonrpc && frame.result === null ? {} : object(frame.result));
+-    this.#pending.delete(id);
++    return this.#peer.closed;
+   }
+   async call(method, params, timeoutMs = 30000) {
+-    const id = ++this.#next;
+-    const result = new Promise((resolve, reject) => {
+-      this.#pending.set(id, { resolve, reject });
+-      this.#write({ id, method, params });
+-    });
++    const result = await this.#peer.request(method, params, timeoutMs);
+     try {
+-      if (timeoutMs === null)
+-        return await result;
+-      return await deadline(result, timeoutMs, "Agent did not respond to " + method);
+-    } catch (cause) {
+-      const error = failure(cause);
+-      if (error.code !== "agent")
+-        this.#fail(error);
++      return this.options.jsonrpc && result === null ? {} : object(result);
++    } catch (error) {
++      this.#peer.fail(error);
+       throw error;
+-    } finally {
+-      this.#pending.delete(id);
+     }
+   }
+   notify(method, params) {
+-    this.#write({ method, params });
++    this.#peer.notify(method, params);
+   }
+   async close() {
+-    if (!this.#closed) {
+-      this.#closed = new HarnessError("closed", "Agent connection closed");
+-      for (const call of this.#pending.values())
+-        call.reject(this.#closed);
+-      this.#pending.clear();
++    if (!this.#peer.closed) {
++      this.#peer.close();
+       this.#child.stdin.end();
+     }
+     try {

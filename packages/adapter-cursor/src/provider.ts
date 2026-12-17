@@ -1,4 +1,8 @@
-import { makeAcpProvider, makeStdioAcpConnectorWithOptions } from "@codevisor/adapter-acp"
+import {
+  makeAcpProvider,
+  makeStdioAcpConnectorWithOptions,
+  type StdioAcpConnectorOptions
+} from "@codevisor/adapter-acp"
 import {
   adapterPromise,
   type AgentProvider,
@@ -10,9 +14,12 @@ import { cursorAccessToken, systemCursorCredentialStore } from "./credentials.js
 import { makeCursorExtension } from "./extension.js"
 import { readCursorUsageLimits } from "./usage.js"
 
-export const makeCursorProvider = (environment: ProviderEnvironment): AgentProvider => ({
+export const makeCursorProvider = (
+  environment: ProviderEnvironment,
+  options: Pick<StdioAcpConnectorOptions, "wire"> = {}
+): AgentProvider => ({
   ...makeAcpProvider(environment, {
-    connector: makeStdioAcpConnectorWithOptions({ extension: makeCursorExtension }),
+    connector: makeStdioAcpConnectorWithOptions({ ...options, extension: makeCursorExtension }),
     providerId: "cursor"
   }),
   readUsageLimits: (_definition, cwd, account) =>

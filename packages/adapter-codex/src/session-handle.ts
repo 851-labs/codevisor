@@ -38,6 +38,7 @@ const cancelTurn = (session: CodexSession) =>
   })
 
 export const handleFor = (session: CodexSession): AgentSessionHandle => ({
+  exited: () => session.exited,
   cancel: cancelTurn(session),
   pauseForRestart: adapterPromise("pauseForRestart", async () => {
     const turnId = session.activeTurnId
@@ -48,7 +49,12 @@ export const handleFor = (session: CodexSession): AgentSessionHandle => ({
 
     session.pausedForRestart = true
     session.interruptRequested = true
-    await killAndWait()
+    const exiting = killAndWait()
+    if (!exiting) {
+      session.pausedForRestart = false
+      return Effect.runPromise(cancelTurn(session))
+    }
+    await exiting
     await endNotificationTurn(session, { turn: { id: turnId, status: "interrupted" } })
     return { runtimeState: "retire" as const, resumesInterruptedTurn: true }
   }),

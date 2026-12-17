@@ -84,6 +84,7 @@
     "node-pty"
   ],
   "patchedDependencies": {
+    "@lil-tech/harness-kit@0.8.0": "patches/@lil-tech%2Fharness-kit@0.8.0.patch",
     "ffmpeg-static@5.3.0": "patches/ffmpeg-static@5.3.0.patch"
   }
 }

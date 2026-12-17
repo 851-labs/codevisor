@@ -298,6 +298,35 @@ describe("CodexProvider", () => {
     expect(client.closed).toBe(true)
   })
 
+  it("retires an idle client so the next load reconnects", async () => {
+    const { client, created } = await setup()
+    expect(created!.handle.exited?.()).toBe(false)
+    client.exit(new Error("app-server exited"))
+    expect(created!.handle.exited?.()).toBe(true)
+  })
+
+  it("settles a streaming turn exactly once as failed when the worker dies", async () => {
+    const { client, created, events } = await setup()
+    const requested = client.nextRequest("turn/start")
+    const prompt = run(created!.handle.prompt("hello"))
+    await requested
+    client.emit("turn/started", { threadId: "thread-new", turn: { id: "turn-1" } })
+    client.exit(new Error("lost worker"))
+    client.exit(new Error("late failure"))
+    await expect(prompt).resolves.toMatchObject({ stopReason: "end_turn" })
+    expect(created!.handle.exited?.()).toBe(true)
+    expect(events.filter((event) => event.kind === "session.error")).toHaveLength(0)
+    expect(events.at(-1)).toMatchObject({
+      kind: "session.updated",
+      payload: {
+        turnId: "turn-1",
+        turnState: "ended",
+        stopKind: "harnessFailed",
+        stopDetail: "lost worker"
+      }
+    })
+  })
+
   it("cancels the pending prompt and reports the error when the app-server exits", async () => {
     const { client, created, events } = await setup()
     const turnRequested = client.nextRequest("turn/start")

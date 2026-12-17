@@ -19,6 +19,7 @@ import {
   resolveRequestedClaudeModel,
   supportsFastMode
 } from "./models.js"
+import { stopClaudeProcess } from "./query-process.js"
 import {
   answerClaudeQuestion,
   cancelClaudePendingQuestions,
@@ -131,7 +132,7 @@ const stopTurn = async (
       await capturedCompletion?.promise
     }
     session.input.end()
-    session.abort.abort()
+    await stopClaudeProcess(session)
     return outcome === "stopFailed" ? { runtimeState: "retire" } : stop.retired
   })()
   session.cancelInFlight = cancellation
@@ -154,7 +155,7 @@ export const claudeSessionHandle = (session: ClaudeSession): AgentSessionHandle 
     dropPendingSteers(session)
     await cancelClaudePendingQuestions(session)
     session.input.end()
-    session.abort.abort()
+    await stopClaudeProcess(session)
   }),
   prompt: (input) =>
     adapterPromise("prompt", async () => {

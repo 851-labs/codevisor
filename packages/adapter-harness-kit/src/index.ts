@@ -145,3 +145,11 @@ const unsupported = (message: string) =>
   new AgentRuntimeError({ operation: "openSession", message })
 
 export { makeHarnessKitProvider }
+
+export {
+  harnessKitSelection,
+  kitAcpWire,
+  kitClaudeQuery,
+  kitCodexClient,
+  makeKitCodexPool
+} from "./native.js"

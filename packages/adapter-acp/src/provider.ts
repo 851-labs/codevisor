@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto"
-
 import {
   adapterPromise,
   runtimeError,
@@ -21,16 +19,15 @@ import {
   type RuntimeEmit,
   type SetGoalUpdate,
   type ToolGatewayConfig,
-  turnUsageObserved,
   unavailableUsageLimits
 } from "@codevisor/agent-runtime"
 import { type Harness, type HarnessUsageLimits } from "@codevisor/api"
 import { Effect } from "effect"
 
-import type { AcpAgentConnection, AcpConnector, AcpPromptResult } from "./connection.js"
-import { turnLifecycleEvent } from "./internal.js"
+import type { AcpAgentConnection, AcpConnector } from "./connection.js"
 import { defaultLaunchFilesDirectory, writeLaunchFiles } from "./launch-files.js"
 import { makeStdioAcpConnectorWithOptions } from "./stdio-connector.js"
+import { makeAcpTurns } from "./turns.js"
 
 interface ResolvedLaunch {
   readonly command: string
@@ -143,11 +140,6 @@ const authProbeTimeoutMs = 10_000
 
 const usageLimitsTimeoutMs = 15_000
 
-const withSignInDetail = (result: AcpPromptResult, harnessName: string): AcpPromptResult => {
-  if (result.stopKind !== "authRequired" || result.stopDetail !== undefined) return result
-  return { ...result, stopDetail: `${harnessName} isn't signed in. Sign in to continue.` }
-}
-
 const acpSessionHandle = (
   connection: AcpAgentConnection,
   sessionId: string,
@@ -157,33 +149,7 @@ const acpSessionHandle = (
 ): AgentSessionHandle => ({
   ...(connection.canLoadSession === false ? { resumable: false } : {}),
   ...(connection.exited === undefined ? {} : { exited: connection.exited }),
-  prompt: (input) =>
-    Effect.gen(function* () {
-      if (account?.beforeTurn !== undefined) {
-        const beforeTurn = account.beforeTurn
-        yield* Effect.promise(() => beforeTurn().catch(() => undefined))
-      }
-      const turnId = randomUUID()
-      yield* adapterPromise("promptTurnStart", () =>
-        emit(turnLifecycleEvent(sessionId, turnId, "started"))
-      )
-      const result = yield* connection.prompt(sessionId, input)
-      const tokens = result.tokens
-      if (tokens !== undefined) {
-        yield* adapterPromise("promptTurnUsage", () => emit(turnUsageObserved(sessionId, tokens)))
-      }
-      yield* adapterPromise("promptTurnEnd", () =>
-        emit(turnLifecycleEvent(sessionId, turnId, "ended", withSignInDetail(result, harnessName)))
-      )
-      return result
-    }),
-  cancel: Effect.gen(function* () {
-    yield* connection.cancel(sessionId)
-    yield* adapterPromise("cancelTurnEnd", () =>
-      emit(turnLifecycleEvent(sessionId, randomUUID(), "ended", { stopReason: "cancelled" }))
-    )
-    return { runtimeState: "reusable" as const }
-  }),
+  ...makeAcpTurns(connection, sessionId, emit, harnessName, account),
   setMode: (modeId) =>
     Effect.gen(function* () {
       yield* connection.setMode(sessionId, modeId)

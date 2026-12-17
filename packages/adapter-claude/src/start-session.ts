@@ -15,6 +15,7 @@ import { claudeModelList } from "./api-models.js"
 import { emitBackgroundTasks } from "./background-tasks.js"
 import { alignStartModel, isSettableEffort } from "./models.js"
 import { claudeQueryOptions } from "./query-options.js"
+import { stopClaudeProcess } from "./query-process.js"
 import { restartResumeEnv, supportsRestartResume } from "./restart-resume.js"
 import { InputQueue, type ClaudeQuery, type ClaudeQueryFn, type ClaudeSession } from "./session.js"
 import { makeClaudeCommandCatalog, trackClaudeSkills, type ClaudeCommandCatalog } from "./skills.js"
@@ -151,7 +152,7 @@ const confirmResumed = async (session: ClaudeSession, pumped: Promise<void>): Pr
     await pumped
     session.retired = true
     session.input.end()
-    session.abort.abort()
+    await stopClaudeProcess(session)
     throw startupError(session, cause)
   } finally {
     clearTimeout(timeout)

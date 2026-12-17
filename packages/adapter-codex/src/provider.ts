@@ -20,7 +20,12 @@ import {
 import { isoTimestamp } from "@codevisor/api"
 import { Effect } from "effect"
 
-import { spawnCodexClient, type CodexClient, type CodexConnector } from "./client.js"
+import {
+  spawnCodexClient,
+  type CodexClient,
+  type CodexConnector,
+  type CodexSpawnRequest
+} from "./client.js"
 import { defaultConfigFileReader } from "./config-file.js"
 import { isRecord } from "./internal.js"
 import { configOptionsFor, modesFor } from "./models.js"
@@ -34,6 +39,11 @@ import { isCodexVersionNewer, readCodexVersion } from "./version.js"
 
 export interface CodexProviderConfig {
   readonly connector?: CodexConnector
+  readonly acquire?: (
+    request: CodexSpawnRequest,
+    account: HarnessAccountContext | undefined,
+    open: (oauth?: HarnessAccountContext["oauth"]) => Promise<CodexClient>
+  ) => Promise<CodexClient>
   readonly scanAgentSessions?: (limit?: number) => Promise<ReadonlyArray<AgentSessionSummary>>
   readonly versionReader?: (command: string, env: NodeJS.ProcessEnv) => string | undefined
   readonly configFileReader?: (path: string) => string | undefined
@@ -100,7 +110,7 @@ export const makeCodexProvider = (
     const parentEnv = { ...(await environment.envFor(cwd)) }
     if (account?.oauth) delete parentEnv.OPENAI_API_KEY
     steps.enter("spawn app-server")
-    const client = await connector({
+    const request: CodexSpawnRequest = {
       command,
       cwd,
       disabledFeatures,
@@ -114,13 +124,18 @@ export const makeCodexProvider = (
               HERDMAN_MCP_GATEWAY_TOKEN: toolGateway.bearerToken
             })
       }
-    })
-    try {
-      return await initializeClient(client, account, steps)
-    } catch (cause) {
-      client.close()
-      throw cause
     }
+    const open = async (oauth = account?.oauth) => {
+      const client = await connector(request)
+      try {
+        return await initializeClient(client, oauth, steps)
+      } catch (cause) {
+        client.close()
+        throw cause
+      }
+    }
+    if (config.acquire === undefined) return open()
+    return config.acquire(request, account, open)
   }
 
   const listHarnessSessionTitles = async (
@@ -271,7 +286,7 @@ export const makeCodexProvider = (
 
 const initializeClient = async (
   client: CodexClient,
-  account: HarnessAccountContext | undefined,
+  oauth: HarnessAccountContext["oauth"],
   steps: InspectionSteps
 ): Promise<CodexClient> => {
   steps.enter("initialize")
@@ -280,7 +295,7 @@ const initializeClient = async (
     clientInfo: { name: "Codevisor", title: "Codevisor", version: "0.1.0" }
   })
   client.notify("initialized")
-  if (account?.oauth === undefined) return client
+  if (oauth === undefined) return client
 
-  return connectSharedCodexAccount(client, account.oauth, steps)
+  return connectSharedCodexAccount(client, oauth, steps)
 }

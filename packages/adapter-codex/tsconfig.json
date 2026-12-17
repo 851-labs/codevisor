@@ -7,5 +7,10 @@
     "rootDir": "src"
   },
   "include": ["src/**/*.ts"],
-  "references": [{ "path": "../api" }, { "path": "../agent-runtime" }, { "path": "../processes" }]
+  "references": [
+    { "path": "../adapter-harness-kit" },
+    { "path": "../api" },
+    { "path": "../agent-runtime" },
+    { "path": "../processes" }
+  ]
 }

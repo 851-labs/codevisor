@@ -21,7 +21,7 @@ export interface CodexClient {
   onClose: (handler: (error: Error) => void) => void
   close: () => void
   closeAndWait?: () => Promise<void>
-  killAndWait?: () => Promise<void>
+  killAndWait?: () => Promise<void> | undefined
   authRejected?: () => boolean
 }
 
@@ -40,66 +40,73 @@ interface Pending {
 }
 
 /* v8 ignore start */
-export const spawnCodexClient: CodexConnector = async (request) => {
-  const child = spawn(
-    request.command,
-    [
-      "app-server",
-      "-c",
-      "features.apply_patch_streaming_events=true",
-      "-c",
-      "features.default_mode_request_user_input=true",
-      ...(request.disabledFeatures ?? []).flatMap((feature) => ["-c", `features.${feature}=false`])
-    ],
-    {
-      cwd: request.cwd,
-      env: request.env,
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"]
-    }
-  )
-  await new Promise<void>((resolve, reject) => {
-    child.once("spawn", () => resolve())
-    child.once("error", reject)
-  })
-  const transport = makeNdjsonTransport(childStdioEndpoint(child), {
-    exitMessage: "codex app-server exited",
-    isolateCodexHistory: true
-  })
-  const client = wireCodexClient(transport)
-  const pid = child.pid!
-  const identity = await processIdentity(pid)
-  const tree = await trackProcessTree(pid)
-  stopTreeOnExit(child, tree)
-  let closing: Promise<void> | undefined
-  const closeAndWait = (): Promise<void> => {
-    closing ??= (async () => {
-      try {
-        await tree.stop({ includeRoot: false })
-      } finally {
-        client.close()
-        if (identity !== undefined) await stopProcessTree(pid, { identity })
+type CodexWire = (transport: NdjsonTransport) => CodexClient
+
+const makeCodexConnector =
+  (wire: CodexWire): CodexConnector =>
+  async (request) => {
+    const child = spawn(
+      request.command,
+      [
+        "app-server",
+        "-c",
+        "features.apply_patch_streaming_events=true",
+        "-c",
+        "features.default_mode_request_user_input=true",
+        ...(request.disabledFeatures ?? []).flatMap((feature) => [
+          "-c",
+          `features.${feature}=false`
+        ])
+      ],
+      {
+        cwd: request.cwd,
+        env: request.env,
+        detached: process.platform !== "win32",
+        stdio: ["pipe", "pipe", "pipe"]
       }
-    })()
-    return closing
-  }
-  const killAndWait = async (): Promise<void> => {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
-      child.kill("SIGKILL")
-      await exited
+    )
+    await new Promise<void>((resolve, reject) => {
+      child.once("spawn", () => resolve())
+      child.once("error", reject)
+    })
+    const transport = makeNdjsonTransport(childStdioEndpoint(child), {
+      exitMessage: "codex app-server exited",
+      isolateCodexHistory: true
+    })
+    const client = wire(transport)
+    const pid = child.pid!
+    const identity = await processIdentity(pid)
+    const tree = await trackProcessTree(pid)
+    stopTreeOnExit(child, tree)
+    let closing: Promise<void> | undefined
+    const closeAndWait = (): Promise<void> => {
+      closing ??= (async () => {
+        try {
+          await tree.stop({ includeRoot: false })
+        } finally {
+          client.close()
+          if (identity !== undefined) await stopProcessTree(pid, { identity })
+        }
+      })()
+      return closing
     }
-    await closeAndWait()
-  }
-  return {
-    ...client,
-    closeAndWait,
-    killAndWait,
-    close: () => {
-      void closeAndWait().catch(() => child.kill())
+    const killAndWait = async (): Promise<void> => {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
+        child.kill("SIGKILL")
+        await exited
+      }
+      await closeAndWait()
+    }
+    return {
+      ...client,
+      closeAndWait,
+      killAndWait,
+      close: () => {
+        void closeAndWait().catch(() => child.kill())
+      }
     }
   }
-}
 /* v8 ignore stop */
 
 export const wireCodexClient = (transport: NdjsonTransport): CodexClient => {
@@ -232,3 +239,7 @@ export const wireCodexClient = (transport: NdjsonTransport): CodexClient => {
     }
   }
 }
+
+const spawnCodexClient = makeCodexConnector(wireCodexClient)
+
+export { makeCodexConnector, spawnCodexClient }

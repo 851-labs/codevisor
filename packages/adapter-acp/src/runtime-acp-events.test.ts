@@ -251,7 +251,7 @@ describe("@codevisor/agent-runtime", () => {
     expect(seen).toEqual(["one", "two", "three"])
   })
 
-  it("emits mode and config updates through the sink", async () => {
+  it("emits mode and config updates without ending a nonexistent turn on idle cancel", async () => {
     const connector = makeConnector()
     const runtime = makeAcpAgentRuntime({
       connector,
@@ -271,16 +271,12 @@ describe("@codevisor/agent-runtime", () => {
     const configOptions = await run(runtime.setConfigOption(sessionId, "model", "gpt-5"))
 
     expect(connector.connections[0]?.cancellations).toEqual([sessionId])
-    expect(events).toHaveLength(3)
+    expect(events).toHaveLength(2)
     expect(events[0]).toMatchObject({
-      kind: "session.updated",
-      payload: { turnState: "ended", stopReason: "cancelled" }
-    })
-    expect(events[1]).toMatchObject({
       kind: "session.updated",
       payload: { modeId: "plan" }
     })
-    expect(events[2]).toMatchObject({
+    expect(events[1]).toMatchObject({
       kind: "session.updated",
       payload: { configId: "model", value: "gpt-5" }
     })

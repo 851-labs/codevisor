@@ -33,7 +33,30 @@ const auggieSubagentTools = [
 const removeAuggieTools = auggieSubagentTools.flatMap((tool) => ["--remove-tool", tool])
 
 const harnessKitExperiment = (): ReadonlyArray<HarnessDefinition> => {
-  if (process.env.CODEVISOR_HARNESS_KIT !== "1") return []
+  const setting = process.env.CODEVISOR_HARNESS_KIT
+  if (setting?.split(",").some((key) => key.trim() === "acp-agents") === true) {
+    return [
+      executableHarness(
+        "opencode-acp",
+        "OpenCode (ACP)",
+        "curlybraces",
+        ["opencode"],
+        "opencode",
+        ["acp"],
+        { fallbackPaths: [OPENCODE_INSTALL_PATH] }
+      ),
+      executableHarness(
+        "antigravity-acp",
+        "Antigravity (ACP)",
+        antigravityHarness.symbolName,
+        ["agy"],
+        "agy",
+        ["acp", "--disable-telemetry"],
+        { fallbackPaths: antigravityHarness.fallbackPaths ?? [] }
+      )
+    ]
+  }
+  if (setting !== "prototype") return []
   return [
     {
       id: "codex-kit",

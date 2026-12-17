@@ -62,7 +62,36 @@ export interface AcpStdioExtension {
 
 export type AcpStdioExtensionFactory = (context: AcpStdioExtensionContext) => AcpStdioExtension
 
+interface AcpHandshake {
+  readonly initialize: () => Promise<acp.InitializeResponse>
+  readonly authentication?: {
+    readonly methodId: string
+    readonly authenticate: (methodId: string) => Promise<unknown>
+  }
+}
+
+interface AcpWire {
+  readonly stream: typeof acp.ndJsonStream
+  readonly initialize: (handshake: AcpHandshake) => Promise<acp.InitializeResponse>
+}
+
+const nativeWire: AcpWire = {
+  stream: acp.ndJsonStream,
+  async initialize({ initialize, authentication }) {
+    const response = await initialize()
+    if (authentication !== undefined) {
+      const { methodId, authenticate } = authentication
+      if (!response.authMethods?.some((method) => method.id === methodId))
+        throw new Error("Requested authentication method unavailable")
+      await authenticate(methodId)
+    }
+    return response
+  }
+}
+
 export interface StdioAcpConnectorOptions {
+  readonly wire?: AcpWire
+  readonly authenticationMethod?: (harness: string, env: NodeJS.ProcessEnv) => string | undefined
   readonly connectTimeoutMs?: number
   readonly extension?: AcpStdioExtensionFactory
 }
@@ -79,6 +108,7 @@ export const makeStdioAcpConnectorWithOptions = (
 ): AcpConnector => ({
   connect: (request, emit) =>
     adapterPromise("connect", async () => {
+      const wire = options.wire ?? nativeWire
       const child = spawn(request.command, [...request.args], {
         cwd: request.cwd,
         detached: process.platform !== "win32",
@@ -181,7 +211,7 @@ export const makeStdioAcpConnectorWithOptions = (
           })
         },
         extension?.configureClientApp
-      ).connect(acp.ndJsonStream(Writable.toWeb(child.stdin), agentOutputStream(extension, child)))
+      ).connect(wire.stream(Writable.toWeb(child.stdin), agentOutputStream(extension, child)))
       const takePendingQuestion = (sessionId: string, questionId: string): PendingAcpQuestion => {
         const pending = pendingQuestions.get(questionId)
         if (pending === undefined || pending.sessionId !== sessionId) {
@@ -235,23 +265,36 @@ export const makeStdioAcpConnectorWithOptions = (
       let initialized: acp.InitializeResponse
       const clientCapabilities = acpClientCapabilities()
       try {
-        initialized = await promiseWithTimeout(
-          Promise.race([
-            connection.agent.request(acp.methods.agent.initialize, {
-              clientCapabilities:
-                extension?.customizeClientCapabilities?.(clientCapabilities) ?? clientCapabilities,
-              clientInfo: {
-                name: "Codevisor",
-                title: "Codevisor",
-                version: "0.1.0"
-              },
-              protocolVersion: acp.PROTOCOL_VERSION
-            }),
-            spawnFailure
-          ]),
-          options.connectTimeoutMs ?? 10_000,
-          `ACP initialize timed out after ${options.connectTimeoutMs ?? 10_000}ms`
-        )
+        const initialize = () =>
+          promiseWithTimeout(
+            Promise.race([
+              connection.agent.request(acp.methods.agent.initialize, {
+                clientCapabilities:
+                  extension?.customizeClientCapabilities?.(clientCapabilities) ??
+                  clientCapabilities,
+                clientInfo: {
+                  name: "Codevisor",
+                  title: "Codevisor",
+                  version: "0.1.0"
+                },
+                protocolVersion: acp.PROTOCOL_VERSION
+              }),
+              spawnFailure
+            ]),
+            options.connectTimeoutMs ?? 10_000,
+            `ACP initialize timed out after ${options.connectTimeoutMs ?? 10_000}ms`
+          )
+        const methodId = options.authenticationMethod?.(request.harnessId, request.env)
+        const authenticate = (id: string) =>
+          promiseWithTimeout(
+            connection.agent.request(acp.methods.agent.authenticate, { methodId: id }),
+            options.connectTimeoutMs ?? 10_000,
+            "ACP authentication timed out"
+          )
+        initialized = await wire.initialize({
+          initialize,
+          ...(methodId === undefined ? {} : { authentication: { methodId, authenticate } })
+        })
       } catch (cause) {
         const raw = cause instanceof Error ? cause : new Error(String(cause))
         let error = raw

@@ -1,7 +1,8 @@
 import {
   makeAcpProvider,
   makeStdioAcpConnectorWithOptions,
-  type AcpConnector
+  type AcpConnector,
+  type StdioAcpConnectorOptions
 } from "@codevisor/adapter-acp"
 import type { AgentProvider, ProviderEnvironment } from "@codevisor/agent-runtime"
 
@@ -9,7 +10,7 @@ import { makeGrokBuildExtension } from "./extension.js"
 import { withGrokSkillsDisabled } from "./skills.js"
 import { readGrokUsageLimits } from "./usage.js"
 
-export interface GrokBuildProviderConfig {
+export interface GrokBuildProviderConfig extends Pick<StdioAcpConnectorOptions, "wire"> {
   readonly connector?: AcpConnector
 }
 
@@ -25,7 +26,8 @@ export const makeGrokBuildProvider = (
 ): AgentProvider =>
   makeAcpProvider(environment, {
     connector:
-      config.connector ?? makeStdioAcpConnectorWithOptions({ extension: makeGrokBuildExtension }),
+      config.connector ??
+      makeStdioAcpConnectorWithOptions({ ...config, extension: makeGrokBuildExtension }),
     providerId: "grok-build",
     launchEnv: (env, launch) => withGrokNativeAgentsDisabled(withGrokSkillsDisabled(env, launch)),
     readUsageLimits: readGrokUsageLimits
