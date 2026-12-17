@@ -83,6 +83,8 @@ public final class ScreenSharingPaneModel {
 
   var session: (any ScreenSharingViewingSession)? { connection.session }
 
+  func attachPreview() -> ScreenSharingSurface { connection.attach(.preview) }
+
   public func openedByUser(pane: UUID) {
     opened = (pane, now())
   }

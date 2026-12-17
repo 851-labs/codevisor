@@ -42,6 +42,7 @@ struct HomeView: View {
   @State var pendingDraftPromotion: HomeRoute?
   @State var detailPath = NavigationPath()
   @State var pendingDeviceApproval: CloudDeviceApprovalRequest?
+  @State var inspectedBot: Bot?
   @State var botEditor: BotEditorTarget?
   @State var botHeaderWindowBottom: CGFloat = 0
   @State var deletingBot: Bot?
@@ -89,6 +90,7 @@ struct HomeView: View {
     if pendingHarnessSignIn != nil { return "harness_sign_in" }
     if pendingDeviceApproval != nil { return "device_approval" }
     if renamingWorkspace != nil { return "rename" }
+    if inspectedBot != nil { return "bot_inspector" }
     if botEditor != nil { return "bot_editor" }
     return nil
   }
@@ -175,6 +177,12 @@ struct HomeView: View {
         }
       }
     )
+    .fullScreenCover(item: $inspectedBot) { bot in
+      BotInspectorScreen(serverId: bot.serverId, botId: bot.id) { archived in
+        inspectedBot = nil
+        setBotArchived(archived, true)
+      }
+    }
     .forgetsPlacementOfArchivedWorkspaces()
     .environment(\.homeLayoutMode, layoutMode)
     .environment(\.returnToVoiceCall, returnToVoiceCallAction)

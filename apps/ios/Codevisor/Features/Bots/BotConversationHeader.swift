@@ -31,7 +31,7 @@ struct BotConversationHeader: View {
     .buttonStyle(.plain)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(bot.name)
-    .accessibilityHint("Edit bot")
+    .accessibilityHint("Show bot details")
     .accessibilityAddTraits(.isButton)
     .accessibilityIdentifier("bot.header")
   }

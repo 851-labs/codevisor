@@ -1,5 +1,3 @@
-import AppKit
-import CodevisorUI
 import SwiftUI
 
 struct WorkspaceInspectorMeter: View {
@@ -66,19 +64,29 @@ struct WorkspaceInspectorMeter: View {
   }
 
   private static func adaptive(light: CGFloat, dark: CGFloat, increasedContrast: CGFloat) -> Color {
-    Color(
-      nsColor: NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let alpha =
-          if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
-            increasedContrast
-          } else if isDark {
-            dark
-          } else {
-            light
-          }
-        return (isDark ? NSColor.white : NSColor.black).withAlphaComponent(alpha)
-      })
+    #if os(macOS)
+      Color(
+        nsColor: NSColor(name: nil) { appearance in
+          let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+          let alpha =
+            if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+              increasedContrast
+            } else if isDark {
+              dark
+            } else {
+              light
+            }
+          return (isDark ? NSColor.white : NSColor.black).withAlphaComponent(alpha)
+        })
+    #else
+      Color(
+        uiColor: UIColor { traits in
+          let isDark = traits.userInterfaceStyle == .dark
+          let normal = isDark ? dark : light
+          let alpha = traits.accessibilityContrast == .high ? increasedContrast : normal
+          return (isDark ? UIColor.white : UIColor.black).withAlphaComponent(alpha)
+        })
+    #endif
   }
 
   private func fraction(_ value: Double) -> Double {
@@ -112,7 +120,7 @@ private struct WorkspaceInspectorMeterFill<S: Shape>: View, Animatable {
   let shape: S
   var color: Color.Resolved
 
-  var animatableData: Color.Resolved.AnimatableData {
+  nonisolated var animatableData: Color.Resolved.AnimatableData {
     get { color.animatableData }
     set { color.animatableData = newValue }
   }

@@ -1,3 +1,4 @@
+import CodevisorCore
 import SwiftUI
 
 struct WorkspaceInspectorActions: Equatable {

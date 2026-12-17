@@ -1,0 +1,119 @@
+import CodevisorCore
+import CodevisorUI
+import SwiftUI
+
+struct BotInspectorAttachments: View {
+  let subject: BotInspectorSubject
+  let tab: WorkspaceInspectorTab
+  let model: WorkspaceInspectorMediaModel
+
+  private var isMedia: Bool { tab == .media }
+  private var isEmpty: Bool { isMedia ? model.media.isEmpty : model.links.isEmpty }
+  private var phase: WorkspaceInspectorMediaModel.Phase { isMedia ? model.mediaPhase : model.linksPhase }
+  private var hasMore: Bool { isMedia ? model.hasMoreMedia : model.hasMoreLinks }
+
+  var body: some View {
+    if !isEmpty {
+      if isMedia {
+        gallery
+      } else {
+        ForEach(model.links) { link in
+          Link(destination: link.url) {
+            Label {
+              VStack(alignment: .leading) {
+                Text(link.title ?? link.url.host() ?? link.url.absoluteString)
+                  .foregroundStyle(.primary).lineLimit(2)
+                Text(link.url.absoluteString)
+                  .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+              }
+            } icon: {
+              Image(systemName: "link")
+            }
+          }
+        }
+      }
+    }
+    status
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+  }
+
+  private var gallery: some View {
+    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 3)], spacing: 3) {
+      ForEach(model.media) { item in
+        BotInspectorMediaTile(file: BotInspectorSubject.preview(item))
+      }
+    }
+    .environment(\.attachmentImages, subject.controller.map(SessionAttachmentImages.store(for:)))
+    .listRowInsets(EdgeInsets())
+    .listRowBackground(Color.clear)
+  }
+
+  @ViewBuilder private var status: some View {
+    switch phase {
+    case .idle, .loading:
+      ProgressView().frame(maxWidth: .infinity)
+    case let .failed(message):
+      ContentUnavailableView {
+        Label("Couldn’t Load \(tab.title)", systemImage: "exclamationmark.triangle")
+      } description: {
+        Text(message)
+      } actions: {
+        Button("Try Again") {
+          Task { await model.reload(tab, workspaceId: subject.bot.workspaceId, client: subject.client) }
+        }
+      }
+    case .loaded:
+      if isEmpty {
+        ContentUnavailableView(
+          "No \(tab.title)", systemImage: tab.systemImage,
+          description: Text(
+            isMedia ? "Images and videos from this bot appear here." : "Links from this bot appear here."))
+      } else if hasMore {
+        Button("Load More") {
+          Task {
+            if isMedia { await model.loadMoreMedia() } else { await model.loadMoreLinks() }
+          }
+        }
+        .frame(maxWidth: .infinity)
+      }
+    }
+  }
+}
+
+private struct BotInspectorMediaTile: View {
+  let file: PreviewFile
+  @Environment(\.attachmentImages) private var images
+  @Environment(\.fileOpener) private var opener
+  @State private var image: UIImage?
+
+  var body: some View {
+    Button {
+      opener?.open(ViewableFile(file))
+    } label: {
+      Rectangle()
+        .fill(.quaternary)
+        .aspectRatio(1, contentMode: .fit)
+        .overlay {
+          if let image {
+            Image(uiImage: image).resizable().scaledToFill()
+          } else {
+            Image(systemName: "photo").foregroundStyle(.secondary)
+          }
+        }
+        .overlay {
+          if file.isVideo { VideoPlayBadge() }
+        }
+        .clipped()
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(file.name)
+    .fileContextMenu(ViewableFile(file))
+    .task(id: file.id) {
+      guard let images else { return }
+      if let cached = await images.cachedPreview(for: file) { image = cached.image }
+      if let loaded = await images.image(for: file), !Task.isCancelled { image = loaded.image }
+    }
+  }
+}

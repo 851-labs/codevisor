@@ -30,6 +30,42 @@ struct ScreenSharingDesktopsTests {
     #expect(harness.host.starts.count == 1 && harness.host.stops.isEmpty)
   }
 
+  @Test("The inspector watches passively and shares frames with the full viewer until the preview closes")
+  func previewToFullScreen() async throws {
+    let harness = DesktopsHarness()
+    let model = try #require(harness.model())
+    let preview = model.attachPreview()
+    preview.setOnScreen(true)
+    let session = await harness.goLive(model)
+    let picture = ScreenSharingPreviewFrames(session.frames)
+    #expect(picture.frames.take()?.timestampNs == 1)
+    #expect(model.control?.state == .idle)
+
+    let pane = UUID()
+    model.openedByUser(pane: pane)
+    let viewer = harness.show(model, pane: pane)
+    session.host.deliverFrame(identity: 2)
+    #expect(picture.frames.take()?.timestampNs == 2)
+    #expect(session.frames.take()?.timestampNs == 2)
+
+    picture.detach()
+    preview.detach()
+    session.host.deliverFrame(identity: 3)
+    #expect(picture.frames.take() == nil)
+    #expect(session.frames.take()?.timestampNs == 3)
+
+    let returningPreview = model.attachPreview()
+    returningPreview.setOnScreen(true)
+    model.viewRemoved(viewer)
+    let returningPicture = ScreenSharingPreviewFrames(session.frames)
+    #expect(returningPicture.frames.take()?.timestampNs == 3)
+    #expect(model.isViewing && model.session === session)
+    #expect(harness.host.starts.map(\.intent) == [.attach])
+    #expect(harness.host.stops.isEmpty)
+    returningPicture.detach()
+    returningPreview.detach()
+  }
+
   @Test("Open Desktop asks to take over under the phone's name; a tab that only comes on screen attaches")
   func onlyOpenDesktopOpens() async {
     let (opened, shown) = (DesktopsHarness(), DesktopsHarness())
