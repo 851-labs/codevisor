@@ -711,6 +711,20 @@
         "vitest": "4.1.6",
       },
     },
+    "plugins/1password": {
+      "name": "@codevisor/plugin-1password",
+      "dependencies": {
+        "@1password/sdk": "0.6.0",
+        "@codevisor/plugin-kit": "workspace:*",
+        "@modelcontextprotocol/server": "2.4.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@codevisor/vitest-config": "workspace:*",
+        "@modelcontextprotocol/client": "2.4.0",
+        "vitest": "4.1.6",
+      },
+    },
     "plugins/gmail-imap": {
       "name": "@codevisor/plugin-gmail-imap",
       "dependencies": {
@@ -816,6 +830,10 @@
     "ffmpeg-static@5.3.0": "patches/ffmpeg-static@5.3.0.patch",
   },
   "packages": {
+    "@1password/sdk": ["@1password/sdk@0.6.0", "", { "dependencies": { "@1password/sdk-core": "0.6.0" } }, "sha512-DepkV5h/qW0WtZIDrLJkBvbHnu+Fow80k0Ap3OJil+8C72EF7nRtHDmTgv8+HtQgohUf81k7D6MTw7mx9bR8qA=="],
+
+    "@1password/sdk-core": ["@1password/sdk-core@0.6.0", "", {}, "sha512-2I+0iM+J3vbYeFMWnErO6nNImDt5lf+4vzpSIzmvYNb6zMgW+PcKUoUgqy5aDkM905aHgDKEp0DWG3kSBnGJ6g=="],
+
     "@agentclientprotocol/sdk": ["@agentclientprotocol/sdk@1.1.0", "", { "peerDependencies": { "zod": "^3.25.0 || ^4.0.0" } }, "sha512-NT2KqphUJ3w6EksUL51ZhJgIYgq/ZLGcBPkyMKgRSO5PMVwe9DnKKX+Htnvk6KHh6dUuh34UHK4gKp+4te1Mdg=="],
 
     "@anthropic-ai/claude-agent-sdk": ["@anthropic-ai/claude-agent-sdk@0.3.211", "", { "optionalDependencies": { "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.211", "@anthropic-ai/claude-agent-sdk-darwin-x64": "0.3.211", "@anthropic-ai/claude-agent-sdk-linux-arm64": "0.3.211", "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "0.3.211", "@anthropic-ai/claude-agent-sdk-linux-x64": "0.3.211", "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "0.3.211", "@anthropic-ai/claude-agent-sdk-win32-arm64": "0.3.211", "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.211" }, "peerDependencies": { "@anthropic-ai/sdk": ">=0.93.0", "@modelcontextprotocol/sdk": "^1.29.0", "zod": "^4.0.0" } }, "sha512-JhbLu6o1v2g9fjqkO+LDNPWrE0bgd9UeRQQ41JBGouAgows3KyPPYgU2WU0q7M2onuwQxR5plGDpas01F+oaUA=="],
@@ -1053,6 +1071,8 @@
     "@codevisor/mcp": ["@codevisor/mcp@workspace:packages/mcp"],
 
     "@codevisor/net": ["@codevisor/net@workspace:packages/net"],
+
+    "@codevisor/plugin-1password": ["@codevisor/plugin-1password@workspace:plugins/1password"],
 
     "@codevisor/plugin-gmail-imap": ["@codevisor/plugin-gmail-imap@workspace:plugins/gmail-imap"],
 

@@ -74,6 +74,9 @@
       "path": "./packages/mcp"
     },
     {
+      "path": "./plugins/1password"
+    },
+    {
       "path": "./plugins/kit"
     },
     {

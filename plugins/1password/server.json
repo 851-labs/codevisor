@@ -1,0 +1,117 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.codevisor/1password",
+  "title": "1Password Vaults",
+  "description": "Manage passwords, move items between vaults and create vaults in 1Password.",
+  "version": "1.0.0",
+  "websiteUrl": "https://www.1password.dev/service-accounts/get-started",
+  "icons": [
+    {
+      "src": "https://1password.com/favicon/apple-touch-icon-v2.png"
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/851-labs/codevisor",
+    "source": "github",
+    "subfolder": "plugins/1password"
+  },
+  "_meta": {
+    "dev.codevisor/plugin": {
+      "bundled": "1password",
+      "entry": "dist/main.js",
+      "ageRating": 4,
+      "accounts": {
+        "label": "1Password service account",
+        "fields": [
+          {
+            "key": "serviceAccountToken",
+            "label": "Service account token",
+            "type": "secret",
+            "required": true,
+            "placeholder": "Paste token…"
+          }
+        ],
+        "guide": {
+          "title": "Connect 1Password",
+          "summary": "Agents can read every password in the vaults you give this service account.",
+          "steps": [
+            {
+              "title": "Create a service account",
+              "detail": "Name it Codevisor. Allow vault creation if needed. Choose your vaults and enable write access to edit, move or delete items.",
+              "hint": "Name it Codevisor. Allow vault creation if needed. Choose your vaults and enable write access to edit, move or delete items.",
+              "symbol": "lock.shield",
+              "link": {
+                "title": "Open 1Password",
+                "url": "https://start.1password.com/developer-tools/infrastructure-secrets/serviceaccount/"
+              }
+            },
+            {
+              "title": "Service account token",
+              "detail": "Select Create Account and copy the token. 1Password only shows it once. Paste it here to connect.",
+              "hint": "Select Create Account and copy the token. 1Password only shows it once.",
+              "fields": ["serviceAccountToken"]
+            }
+          ]
+        }
+      },
+      "capabilities": {
+        "tools": [
+          {
+            "name": "list_vaults",
+            "description": "List the vaults this service account can access.",
+            "effects": "read"
+          },
+          {
+            "name": "create_vault",
+            "description": "Create a vault if the service account allows it. Returns its ID and title.",
+            "effects": "write"
+          },
+          {
+            "name": "list_items",
+            "description": "Find items in a vault by title or website. Returns IDs and titles without field values.",
+            "effects": "read"
+          },
+          {
+            "name": "inspect_item",
+            "description": "Show an item's websites and field IDs without revealing field values.",
+            "effects": "read"
+          },
+          {
+            "name": "read_field",
+            "description": "Reveal one field for the requested task. Defaults to the password. Keep the value out of messages and logs.",
+            "effects": "read"
+          },
+          {
+            "name": "create_password",
+            "description": "Create a Password item or, with a username, a Login. Omit password to generate one in 1Password.",
+            "effects": "write"
+          },
+          {
+            "name": "update_password",
+            "description": "Change a saved password or login. Omitted fields stay unchanged. This does not change the password on the website.",
+            "effects": "write"
+          },
+          {
+            "name": "move_item",
+            "description": "Move an item to another vault with 1Password CLI (op). Requires write access to both vaults and confirm set to true. The item gets a new ID.",
+            "effects": "write"
+          },
+          {
+            "name": "delete_item",
+            "description": "Delete a whole 1Password item only when the user has approved that item. Requires confirm set to true.",
+            "effects": "write"
+          }
+        ],
+        "events": [],
+        "skills": [
+          {
+            "name": "1password",
+            "description": "Manage credentials, move items and create vaults in 1Password."
+          }
+        ],
+        "panes": [],
+        "ingress": []
+      }
+    }
+  }
+}
