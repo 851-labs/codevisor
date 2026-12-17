@@ -1,16 +1,18 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import type { Project, ProjectLocation } from "@codevisor/api"
-import { AttachmentStoreError } from "@codevisor/db"
+import { AttachmentStoreError, DatabaseError, isMissingRecord } from "@codevisor/db"
 import type { CodevisorDatabaseService } from "@codevisor/db"
+import { SharedCredentialError } from "@codevisor/harness-manager"
 import { failureMessage, HttpFailure, run, writeJson } from "@codevisor/machine-routes"
-import { NativeMcpError } from "@codevisor/mcp"
+import { McpSetupError, NativeMcpError } from "@codevisor/mcp"
 import { SkillsError } from "@codevisor/skills"
 import { CloneError, GitError, type CheckoutService } from "@codevisor/worktrees"
 
 import { routeTag } from "./infra/diagnostics/route-tag.js"
 import { reportServerError } from "./infra/diagnostics/server-diagnostics.js"
 import type { CodevisorServerConfig } from "./server-context-types.js"
+import { errorCode } from "./unknown-values.js"
 
 /* v8 ignore next 3 */
 export const swallowError = (): undefined => {
@@ -104,6 +106,21 @@ export const writeFailure = (response: ServerResponse, cause: unknown): void => 
     response.end()
     return
   }
+  if (response.req?.aborted && errorCode(cause) === "ECONNRESET") return
+  if (isMissingRecord(cause)) {
+    writeJson(response, 404, { error: cause.message })
+    return
+  }
+  if (cause instanceof McpSetupError) {
+    writeJson(response, cause.reason === "executable" ? 422 : 409, { error: cause.message })
+    return
+  }
+  if (cause instanceof SharedCredentialError) {
+    if (cause.reason === "offline")
+      writeJson(response, 503, { error: cause.message, code: "accountSyncOffline" })
+    else writeJson(response, 409, { error: cause.message })
+    return
+  }
   if (cause instanceof HttpFailure) {
     writeJson(response, cause.status, {
       error: cause.message,
@@ -154,6 +171,15 @@ const canonicalRouteCapture = (previousPatternPart: string | undefined, value: s
     ? value.toLowerCase()
     : value
 
+const decodeRoutePart = (part: string): string => {
+  try {
+    return decodeURIComponent(part)
+  } catch (cause) {
+    if (cause instanceof URIError) throw new HttpFailure(400, cause.message)
+    throw cause
+  }
+}
+
 export const matchRoute = (pathname: string, pattern: string): string | undefined => {
   const pathParts = pathname.split("/").filter(Boolean)
   const patternParts = pattern.split("/").filter(Boolean)
@@ -164,7 +190,7 @@ export const matchRoute = (pathname: string, pattern: string): string | undefine
   for (const [index, pathPart] of pathParts.entries()) {
     const patternPart = patternParts[index]
     if (patternPart?.startsWith(":")) {
-      captured = canonicalRouteCapture(patternParts[index - 1], decodeURIComponent(pathPart))
+      captured = canonicalRouteCapture(patternParts[index - 1], decodeRoutePart(pathPart))
     } else if (patternPart !== pathPart) {
       return undefined
     }
@@ -187,7 +213,7 @@ export const matchRouteParams = (
     if (patternPart?.startsWith(":")) {
       params[patternPart.slice(1)] = canonicalRouteCapture(
         patternParts[index - 1],
-        decodeURIComponent(pathPart)
+        decodeRoutePart(pathPart)
       )
     } else if (patternPart !== pathPart) {
       return undefined
@@ -235,6 +261,15 @@ const writeUnexpectedFailure = (
   cause: unknown,
   message: string
 ): void => {
-  reportServerError(cause, { component: "http", tags: { route: routeTag(response.req) } })
+  const route = routeTag(response.req)
+  if (cause instanceof DatabaseError) {
+    reportServerError(cause, {
+      component: "http",
+      groupBy: `database:${cause.operation}`,
+      tags: { route, operation: cause.operation }
+    })
+  } else {
+    reportServerError(cause, { component: "http", tags: { route } })
+  }
   writeJson(response, 500, { error: message })
 }

@@ -245,7 +245,7 @@ describe("sessions routes", () => {
 
     const malformed = await jsonRequest(server, "/v1/sessions/%ZZ")
 
-    expect(malformed).toEqual({ status: 500, body: { error: "URI malformed" } })
+    expect(malformed).toEqual({ status: 400, body: { error: "URI malformed" } })
   })
 
   it("creates sessions with harness titles, deferred and concurrent creation, and lookups", async () => {
@@ -407,6 +407,6 @@ describe("sessions routes", () => {
       body: { error: "Project folder does not exist: /tmp/codevisor-missing-session-workspace" },
       status: 400
     })
-    expect((await jsonRequest(server, "/v1/sessions/missing")).status).toBe(500)
+    expect((await jsonRequest(server, "/v1/sessions/missing")).status).toBe(404)
   })
 })

@@ -38,6 +38,12 @@ private final class SelectionHost: NSView, TranscriptSelectionCoordinating {
 private final class RecordingSurface: TranscriptSurfaceTextView {
   var presentedMenus: [NSMenu] = []
   var nativeMenuRequests = 0
+  var drags: [NSEvent] = []
+
+  override func nativeMouseDragged(with event: NSEvent) {
+    drags.append(event)
+    if drags.count == 1 { mouseDragged(with: event) }
+  }
 
   override func popUpTranscriptSelectionMenu(_ menu: NSMenu, with _: NSEvent) {
     presentedMenus.append(menu)
@@ -50,7 +56,7 @@ private final class RecordingSurface: TranscriptSurfaceTextView {
 }
 
 @MainActor
-@Suite("Transcript surface secondary click")
+@Suite("Transcript surface mouse events")
 struct TranscriptSurfaceTextViewTests {
   @MainActor private struct Fixture {
     let window: NSWindow
@@ -89,6 +95,22 @@ struct TranscriptSurfaceTextViewTests {
     host.addSubview(surface)
     window.makeFirstResponder(host)
     return Fixture(window: window, host: host, surface: surface)
+  }
+
+  @Test("A drag returned by the responder chain is handled once and the next drag still works")
+  func returnedDrag() {
+    let fixture = makeFixture()
+    defer {
+      fixture.window.contentView = nil
+      fixture.window.close()
+    }
+    let first = fixture.click(.leftMouseDragged)
+    let next = fixture.click(.leftMouseDragged)
+
+    fixture.surface.mouseDragged(with: first)
+    fixture.surface.mouseDragged(with: next)
+
+    #expect(fixture.surface.drags == [first, next])
   }
 
   @Test("A right click with a transcript selection shows its menu and keeps the selection")

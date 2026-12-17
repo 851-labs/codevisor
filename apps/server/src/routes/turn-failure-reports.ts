@@ -1,4 +1,7 @@
 import type { RuntimeEvent } from "@codevisor/agent-runtime"
+import { isMissingRecord } from "@codevisor/db"
+import { SharedCredentialError } from "@codevisor/harness-manager"
+import { HttpFailure } from "@codevisor/machine-routes"
 import { Effect } from "effect"
 
 import {
@@ -40,12 +43,24 @@ export const reportTurnFailure = async (
 ): Promise<void> => {
   if (!serverDiagnosticsInstalled() || !reportedStopKinds.has(failure.stopKind)) return
 
+  if (expectedTurnFailure(failure.cause)) return
+
   const harnessId = await sessionHarnessId(db, sessionId)
   reportServerError(failure.cause, {
     component: "turn",
     groupBy: groupingText(failure.cause),
     tags: { stop_kind: failure.stopKind, harness_id: harnessId ?? "unknown" }
   })
+}
+
+const expectedTurnFailure = (cause: unknown): boolean => {
+  if (cause instanceof HttpFailure) return cause.status >= 400 && cause.status < 500
+  if (cause instanceof SharedCredentialError || isMissingRecord(cause)) return true
+  if (!(cause instanceof Error)) return false
+  return (
+    /^(?:API Error: (?:401|503) )?Reconnect this account in Codevisor\./.test(cause.message) ||
+    /^failed to load configuration: (?:invalid type:|TOML parse error)/.test(cause.message)
+  )
 }
 
 const reportedStopKinds = new Set(["harnessFailed"])

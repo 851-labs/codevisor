@@ -13,7 +13,7 @@ import {
   type Project,
   type SessionSummary
 } from "@codevisor/api"
-import type { CodevisorDatabaseService } from "@codevisor/db"
+import { isMissingRecord, type CodevisorDatabaseService } from "@codevisor/db"
 
 import {
   appendAndPublish,
@@ -270,7 +270,8 @@ export const findSession = async (
 ): Promise<SessionSummary | undefined> => {
   try {
     return await run(db.getSessionSummary(id))
-  } catch {
+  } catch (cause) {
+    if (!isMissingRecord(cause) || cause.missing !== "Session") throw cause
     return undefined
   }
 }

@@ -3,7 +3,7 @@ import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import { openForDevice, parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
 import { describe, expect, it } from "vitest"
 
-import type { CloudSandboxClient } from "./cloud-sandbox-client.js"
+import { CloudSandboxError, type CloudSandboxClient } from "./cloud-sandbox-client.js"
 import {
   storeSandboxArchive,
   type LocalServer,
@@ -107,6 +107,42 @@ describe("a sandbox's archive", () => {
       typeof payload === "object" && payload !== null ? Reflect.get(payload, "chatFiles") : []
     expect(JSON.stringify(files)).toContain("manifest.json")
   })
+
+  it("retries the identical sealed archive after a gateway failure", async () => {
+    const uploads: string[] = []
+    const config = deps([])
+    config.cloud = {
+      ...config.cloud,
+      putText: async (_path, text) => {
+        uploads.push(text)
+        if (uploads.length === 1) throw new CloudSandboxError(502, "Bad gateway")
+      }
+    }
+    await expect(storeSandboxArchive(config, request)).resolves.toEqual({ chats: 1, work: true })
+    expect(uploads).toHaveLength(2)
+    expect(uploads[1]).toBe(uploads[0])
+  })
+
+  it.each([
+    { status: 403, attempts: 1 },
+    { status: 502, attempts: 2 }
+  ])(
+    "propagates a persistent $status without claiming the archive is safe",
+    async ({ status, attempts }) => {
+      const config = deps([])
+      const failure = new CloudSandboxError(status, "Upload failed")
+      let uploads = 0
+      config.cloud = {
+        ...config.cloud,
+        putText: async () => {
+          uploads += 1
+          throw failure
+        }
+      }
+      await expect(storeSandboxArchive(config, request)).rejects.toBe(failure)
+      expect(uploads).toBe(attempts)
+    }
+  )
 
   it("stores nothing when its chats can't be saved, so the sandbox isn't destroyed", async () => {
     const stored: Array<{ path: string; text: string }> = []

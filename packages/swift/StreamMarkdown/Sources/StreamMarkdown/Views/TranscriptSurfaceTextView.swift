@@ -39,6 +39,7 @@
       }
     }
 
+    private var activeDrag: NSEvent?
     private var isForwardingTranscriptSelection = false
     private var isPointerRefreshScheduled = false
 
@@ -60,6 +61,10 @@
         transcriptSelectionCoordinator?.continueTranscriptSelection(with: event)
         return
       }
+      guard activeDrag !== event else { return }
+      let previous = activeDrag
+      activeDrag = event
+      defer { activeDrag = previous }
       nativeMouseDragged(with: event)
     }
 

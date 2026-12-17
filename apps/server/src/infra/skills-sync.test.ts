@@ -73,7 +73,9 @@ describe("skills sync", () => {
       { directoryName: "deploy", hash }
     ])
     blobsB.write(hash, await blobsA.read(hash))
-    expect((await reconcileSkills(b)).status.applied).toEqual(["deploy"])
+    const [initial, overlapping] = await Promise.all([reconcileSkills(b), reconcileSkills(b)])
+    expect(initial.status.applied).toEqual(["deploy"])
+    expect(overlapping.status.applied).toEqual([])
     const scanB = await skillsB.list()
     expect(scanB.skills.map((skill) => skill.directoryName)).toEqual(["deploy"])
     expect(await skillTreeHash(scanB.skills[0]?.path ?? "")).toBe(hash)

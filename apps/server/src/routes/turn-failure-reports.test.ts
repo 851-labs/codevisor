@@ -1,3 +1,5 @@
+import { SharedCredentialError } from "@codevisor/harness-manager"
+import { HttpFailure } from "@codevisor/machine-routes"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -43,6 +45,27 @@ describe("turn failure reports", () => {
     expect(
       turnFailureOf({ kind: "session.updated", subjectId: "s", payload: { turnState: "ended" } })
     ).toBeUndefined()
+  })
+
+  it("keeps expected turn refusals out of diagnostics while retaining genuine failures", async () => {
+    install()
+    for (const cause of [
+      new HttpFailure(409, "This chat is archived"),
+      new HttpFailure(400, "Worktree folder does not exist: /tmp/project"),
+      new SharedCredentialError("offline"),
+      new HarnessTurnError("API Error: 503 Reconnect this account in Codevisor. Try again."),
+      new Error(
+        "failed to load configuration: invalid type: boolean `false`, expected struct AgentRoleToml"
+      ),
+      new HttpFailure(500, "failed to save"),
+      new HarnessTurnError("codex app-server exited")
+    ])
+      await reportTurnFailure(db, "s", { cause, stopKind: "harnessFailed" })
+
+    expect(captured.map(({ cause }) => cause)).toEqual([
+      new HttpFailure(500, "failed to save"),
+      new HarnessTurnError("codex app-server exited")
+    ])
   })
 
   it("reports harness failures grouped by message and skips sign-in stops", async () => {

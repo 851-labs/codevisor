@@ -6,7 +6,7 @@ import { SandboxProviderKind, type Sandbox } from "@codevisor/api"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import { Schema } from "effect"
 
-import type { CloudSandboxClient } from "./cloud-sandbox-client.js"
+import { CloudSandboxError, type CloudSandboxClient } from "./cloud-sandbox-client.js"
 import { makeSavedChatsStore } from "./sandbox-saved-chats-store.js"
 import { keepChats } from "./sandbox-saved-chats.js"
 
@@ -80,10 +80,7 @@ export const storeSandboxArchive = async (
       request.recipients,
       new TextEncoder().encode(JSON.stringify(payload))
     )
-    await deps.cloud.putText(
-      `/api/machine/sandbox-archive/${request.sandboxId}`,
-      JSON.stringify(sealed)
-    )
+    await uploadArchive(deps, request.sandboxId, JSON.stringify(sealed))
     const manifest = chatFiles.find((file) => file.path === "manifest.json")
     return {
       chats: manifest === undefined ? 0 : chatCount(manifest.data),
@@ -91,6 +88,24 @@ export const storeSandboxArchive = async (
     }
   } finally {
     await rm(folder, { recursive: true, force: true })
+  }
+}
+
+const gatewayErrors = new Set([502, 503, 504])
+const retryDelayMs = 1000
+
+const uploadArchive = async (
+  deps: SandboxArchiveDeps,
+  id: string,
+  sealed: string
+): Promise<void> => {
+  const path = `/api/machine/sandbox-archive/${id}`
+  try {
+    await deps.cloud.putText(path, sealed)
+  } catch (cause) {
+    if (!(cause instanceof CloudSandboxError) || !gatewayErrors.has(cause.status)) throw cause
+    await deps.clock.sleep(retryDelayMs)
+    await deps.cloud.putText(path, sealed)
   }
 }
 

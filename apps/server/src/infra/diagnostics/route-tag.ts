@@ -8,5 +8,9 @@ export const routeTag = (request: Pick<IncomingMessage, "method" | "url"> | unde
 
 const maxSegments = 5
 
-const routeSegment = (segment: string): string =>
-  /^[a-z][a-z\d-]*$/.test(segment) ? segment : ":id"
+const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
+
+const routeSegment = (segment: string): string => {
+  if (uuid.test(segment)) return ":id"
+  return /^[a-z][a-z\d-]*$/.test(segment) ? segment : ":id"
+}
