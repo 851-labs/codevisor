@@ -56,7 +56,7 @@ extension HardwareCodecTests {
 
       let requested = TestSignal()
       host.linkChannels.control.onMessage = { if case .request = $0 { requested.signal() } }
-      model.tap(at: ScreenSharingPointer(x: 0.5, y: 0.5), location: .zero, time: 0)
+      model.tap(time: 0)
       await requested.cancellableWait()
       #expect(model.control?.state == .requesting)
     }
