@@ -10,6 +10,7 @@
 
     func updateUIView(_ view: ScreenSharingCanvasView, context: Context) {
       view.attach(model.session)
+      view.updateCursor()
       view.showKeyboard(model.keyboardShown)
     }
 
@@ -28,9 +29,8 @@
     private var scrollZoom: CGFloat = 1
     private var scrollTranslation: CGPoint = .zero
     private var scrollSuppressed = false
-    private let dragPan = UIPanGestureRecognizer()
+    private let cursor = ScreenSharingCursorView()
     private var dragFinger: CGPoint?
-    private var dragLink: CADisplayLink?
     private var heldGesture: UIGestureRecognizer?
 
     init(model: ScreenSharingPaneModel) {
@@ -49,6 +49,7 @@
       scrollView.accessibilityIdentifier = "screen-sharing.canvas"
       addSubview(scrollView)
       scrollView.addSubview(content)
+      addSubview(cursor)
       addSubview(keyInput)
       installGestures()
     }
@@ -127,9 +128,13 @@
       super.layoutSubviews()
       scrollView.frame = bounds
       layoutContent()
+      updateCursor()
     }
 
     private func detachVideo() {
+      cancelDrag()
+      cursor.isHidden = true
+      videoSize = nil
       metal?.stop()
       metal?.removeFromSuperview()
       metal = nil
@@ -139,6 +144,7 @@
     private func frameSizeChanged(_ size: CGSize) {
       guard size.width > 0, size.height > 0, size != videoSize else { return }
       videoSize = size
+      model.videoSize = size
       scrollView.setZoomScale(1, animated: false)
       setNeedsLayout()
     }
@@ -170,20 +176,53 @@
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
 
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+      centerContent()
+      positionCursor()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { positionCursor() }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+      updateCursor()
+    }
+
+    private var cursorLocation: CGPoint {
+      CGPoint(x: model.cursor.x * content.bounds.width, y: model.cursor.y * content.bounds.height)
+    }
+
+    func updateCursor() {
+      let location = cursorLocation
+      cursor.isHidden = videoSize == nil
+      guard !cursor.isHidden else { return }
+      if !scrollView.isZooming {
+        let offset = ScreenSharingEdgeScroll.offset(
+          for: content.convert(location, to: scrollView), in: scrollView.bounds,
+          contentSize: scrollView.contentSize)
+        if offset != scrollView.contentOffset { scrollView.contentOffset = offset }
+      }
+      positionCursor()
+    }
+
+    private func positionCursor() {
+      cursor.show(at: content.convert(cursorLocation, to: self), in: bounds)
+    }
 
     private func installGestures() {
       let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
       let secondaryTap = UITapGestureRecognizer(target: self, action: #selector(secondaryTapped(_:)))
       secondaryTap.numberOfTouchesRequired = 2
-      dragPan.addTarget(self, action: #selector(dragged(_:)))
-      dragPan.minimumNumberOfTouches = 1
-      dragPan.maximumNumberOfTouches = 1
+      tap.require(toFail: secondaryTap)
+      let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+      pan.maximumNumberOfTouches = 1
+      let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
       twoFingerPan.addTarget(self, action: #selector(twoFingerPanned(_:)))
       twoFingerPan.minimumNumberOfTouches = 2
       twoFingerPan.maximumNumberOfTouches = 2
       twoFingerPan.delegate = self
-      for recognizer in [tap, secondaryTap, dragPan, twoFingerPan] { content.addGestureRecognizer(recognizer) }
+      for recognizer in [tap, secondaryTap, pan, hold, twoFingerPan] {
+        scrollView.addGestureRecognizer(recognizer)
+      }
     }
 
     func gestureRecognizer(
@@ -193,95 +232,54 @@
       gestureRecognizer === twoFingerPan && other === scrollView.pinchGestureRecognizer
     }
 
-    private func pointer(at location: CGPoint) -> ScreenSharingPointer? {
-      let size = content.bounds.size
-      guard size.width > 0, size.height > 0 else { return nil }
-      let x = min(1, max(0, location.x / size.width))
-      let y = min(1, max(0, location.y / size.height))
-      return ScreenSharingPointer(x: x, y: y)
-    }
-
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
-      let location = recognizer.location(in: content)
-      guard let pointer = pointer(at: location) else { return }
-      model.tap(at: pointer, location: recognizer.location(in: self), time: ProcessInfo.processInfo.systemUptime)
-      ripple(at: location)
+      model.tap(time: ProcessInfo.processInfo.systemUptime)
+      ripple(at: cursorLocation)
     }
 
     @objc private func secondaryTapped(_ recognizer: UITapGestureRecognizer) {
-      let location = recognizer.location(in: content)
-      guard let pointer = pointer(at: location) else { return }
-      model.secondaryClick(at: pointer)
-      ripple(at: location)
+      model.secondaryClick()
+      ripple(at: cursorLocation)
     }
 
-    @objc private func dragged(_ recognizer: UIPanGestureRecognizer) {
-      let finger = recognizer.location(in: self)
+    @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
       switch recognizer.state {
-      case .began:
-        let translation = recognizer.translation(in: self)
-        let origin = CGPoint(x: finger.x - translation.x, y: finger.y - translation.y)
-        guard let start = pointer(at: content.convert(origin, from: self)) else { return }
-        dragFinger = finger
-        model.dragBegan(at: start)
-        followFinger()
-        startDragLink()
-      case .changed:
-        dragFinger = finger
-        followFinger()
-      case .ended, .cancelled, .failed:
-        finishDrag(at: finger)
+      case .began, .changed, .ended:
+        moveCursor(by: recognizer.translation(in: self))
+        recognizer.setTranslation(.zero, in: self)
       default:
         break
       }
     }
 
-    private func followFinger() {
-      guard let finger = dragFinger, let pointer = pointer(at: content.convert(finger, from: self)) else { return }
-      model.dragMoved(to: pointer)
+    private func moveCursor(by delta: CGPoint) {
+      model.moveCursor(by: delta, in: content.frame.size)
+      updateCursor()
     }
 
-    private func finishDrag(at finger: CGPoint) {
-      guard dragFinger != nil else { return }
-      dragFinger = nil
-      stopDragLink()
-      if let pointer = pointer(at: content.convert(finger, from: self)) { model.dragEnded(at: pointer) }
+    @objc private func held(_ recognizer: UILongPressGestureRecognizer) {
+      let finger = recognizer.location(in: self)
+      switch recognizer.state {
+      case .began:
+        dragFinger = finger
+        model.dragBegan()
+        ripple(at: cursorLocation)
+      case .changed, .ended:
+        guard let previous = dragFinger else { return }
+        dragFinger = finger
+        moveCursor(by: CGPoint(x: finger.x - previous.x, y: finger.y - previous.y))
+        if recognizer.state == .ended { cancelDrag() }
+      case .cancelled, .failed:
+        cancelDrag()
+      default:
+        break
+      }
     }
 
     private func cancelDrag() {
-      guard let finger = dragFinger else { return }
-      finishDrag(at: finger)
-    }
-
-    private func startDragLink() {
-      dragLink?.invalidate()
-      let link = CADisplayLink(target: self, selector: #selector(dragTick(_:)))
-      link.add(to: .main, forMode: .common)
-      dragLink = link
-    }
-
-    private func stopDragLink() {
-      dragLink?.invalidate()
-      dragLink = nil
-    }
-
-    @objc private func dragTick(_ link: CADisplayLink) {
-      guard let finger = dragFinger else {
-        stopDragLink()
-        return
-      }
-      let step = ScreenSharingEdgeScroll.step(finger: finger, in: scrollView.frame)
-      let inset = scrollView.contentInset
-      let minimum = CGPoint(x: -inset.left, y: -inset.top)
-      let maximum = CGPoint(
-        x: max(minimum.x, scrollView.contentSize.width - scrollView.bounds.width + inset.right),
-        y: max(minimum.y, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom))
-      let current = scrollView.contentOffset
-      let next = CGPoint(
-        x: min(maximum.x, max(minimum.x, current.x + step.dx)),
-        y: min(maximum.y, max(minimum.y, current.y + step.dy)))
-      if next != current { scrollView.contentOffset = next }
-      followFinger()
+      guard dragFinger != nil else { return }
+      dragFinger = nil
+      model.dragEnded()
     }
 
     @objc private func twoFingerPanned(_ recognizer: UIPanGestureRecognizer) {
@@ -299,8 +297,7 @@
         let dx = (translation.x - scrollTranslation.x) * ratio
         let dy = (translation.y - scrollTranslation.y) * ratio
         scrollTranslation = translation
-        guard let pointer = pointer(at: recognizer.location(in: content)) else { return }
-        model.scrolled(at: pointer, dx: dx, dy: dy)
+        model.scrolled(dx: dx, dy: dy)
       default:
         break
       }

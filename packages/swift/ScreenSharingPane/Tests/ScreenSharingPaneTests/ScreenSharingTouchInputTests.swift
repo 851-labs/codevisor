@@ -6,7 +6,8 @@ import Testing
 
 @Suite("Touch and keyboard input")
 struct ScreenSharingTouchInputTests {
-  let point = ScreenSharingPointer(x: 0.25, y: 0.75)
+  let point = ScreenSharingPointer(x: 0.5, y: 0.5)
+  let size = CGSize(width: 400, height: 200)
 
   private func clickCounts(_ events: [ScreenSharingInputEvent]) -> [UInt8] {
     events.compactMap {
@@ -15,57 +16,80 @@ struct ScreenSharingTouchInputTests {
     }
   }
 
-  @Test("Quick taps in one place become double and triple clicks; a slow or distant tap starts over")
+  @Test("Quick taps count at the cursor until it moves or the taps slow down")
   func multiClick() {
     var input = ScreenSharingPointerInput()
-    let here = CGPoint(x: 100, y: 100)
-    var counts: [UInt8] = []
-    counts += clickCounts(input.tap(at: point, location: here, time: 10))
-    counts += clickCounts(input.tap(at: point, location: CGPoint(x: 110, y: 104), time: 10.3))
-    counts += clickCounts(input.tap(at: point, location: here, time: 10.6))
-    counts += clickCounts(input.tap(at: point, location: here, time: 10.9))
-    counts += clickCounts(input.tap(at: point, location: here, time: 11.3))
-    counts += clickCounts(input.tap(at: point, location: CGPoint(x: 200, y: 100), time: 11.4))
-    #expect(counts == [1, 2, 3, 1, 1, 1])
+    let counts = [10.0, 10.3, 10.6, 10.9, 11.3].flatMap { clickCounts(input.tap(time: $0)) }
+    #expect(counts == [1, 2, 3, 1, 1])
+    _ = input.move(by: CGPoint(x: 100, y: 0), in: size)
+    #expect(clickCounts(input.tap(time: 11.4)) == [1])
   }
 
-  @Test("A click moves the pointer there before pressing and releasing the button")
+  @Test("Swipes accumulate without pressing a button and taps click at the resulting cursor")
   func clickSequence() {
     var input = ScreenSharingPointerInput()
+    let first = ScreenSharingPointer(x: 0.75, y: 0.5)
+    let end = ScreenSharingPointer(x: 0.75, y: 0.25)
+    #expect(input.move(by: CGPoint(x: 100, y: 0), in: size) == [.move(first, modifiers: 0)])
+    #expect(input.move(by: CGPoint(x: 0, y: -50), in: size) == [.move(end, modifiers: 0)])
     #expect(
-      input.tap(at: point, location: .zero, time: 0) == [
-        .move(point, modifiers: 0),
-        .button(point, button: 0, down: true, clicks: 1, modifiers: 0),
-        .button(point, button: 0, down: false, clicks: 1, modifiers: 0),
+      input.tap(time: 0) == [
+        .move(end, modifiers: 0),
+        .button(end, button: 0, down: true, clicks: 1, modifiers: 0),
+        .button(end, button: 0, down: false, clicks: 1, modifiers: 0),
       ])
-    #expect(clickCounts(input.secondaryClick(at: point)) == [1])
-    #expect(input.secondaryClick(at: point).contains(.button(point, button: 1, down: true, clicks: 1, modifiers: 0)))
+    #expect(
+      input.secondaryClick() == [
+        .move(end, modifiers: 0),
+        .button(end, button: 1, down: true, clicks: 1, modifiers: 0),
+        .button(end, button: 1, down: false, clicks: 1, modifiers: 0),
+      ])
   }
 
-  @Test("A drag holds the left button from start to finish and only moves while held")
+  @Test("The cursor stops at the edges and reverses immediately even when zoomed")
+  func edges() {
+    var input = ScreenSharingPointerInput()
+    let swipe = CGPoint(x: -400, y: 200)
+    _ = input.move(by: swipe, in: size)
+    #expect(input.position == ScreenSharingPointer(x: 0, y: 1))
+    #expect(input.move(by: swipe, in: size).isEmpty)
+    _ = input.move(by: CGPoint(x: 100, y: -50), in: CGSize(width: 800, height: 400))
+    #expect(input.position == ScreenSharingPointer(x: 0.125, y: 0.875))
+  }
+
+  @Test("Both host coordinate formats place the arrow and leaving the display keeps its last position")
+  func hostCursor() {
+    var input = ScreenSharingPointerInput()
+    input.follow(.position(RFBPoint(x: 100, y: 150)), videoSize: size)
+    #expect(input.position == ScreenSharingPointer(x: 0.25, y: 0.75))
+    input.follow(.normalizedPosition(point), videoSize: nil)
+    input.follow(.normalizedPosition(nil), videoSize: nil)
+    #expect(input.position == point)
+  }
+
+  @Test("Touch and hold drags from the cursor and releases once at the final position")
   func drag() {
     var input = ScreenSharingPointerInput()
-    let end = ScreenSharingPointer(x: 0.5, y: 0.5)
-    #expect(input.dragMoved(to: end).isEmpty)
-    #expect(input.dragBegan(at: point).last == .button(point, button: 0, down: true, clicks: 1, modifiers: 0))
-    #expect(input.dragMoved(to: end) == [.move(end, modifiers: 0)])
-    #expect(input.dragEnded(at: end).last == .button(end, button: 0, down: false, clicks: 1, modifiers: 0))
-    #expect(input.dragEnded(at: end).isEmpty)
+    let end = ScreenSharingPointer(x: 0.75, y: 0.75)
+    #expect(input.dragBegan().last == .button(point, button: 0, down: true, clicks: 1, modifiers: 0))
+    #expect(input.move(by: CGPoint(x: 100, y: 50), in: size) == [.move(end, modifiers: 0)])
+    #expect(input.dragEnded() == [.button(end, button: 0, down: false, clicks: 1, modifiers: 0)])
+    #expect(input.dragEnded().isEmpty)
   }
 
   @Test("A new scroll gesture starts without the fraction of a pixel the last one left")
   func scrollGestureStartsFresh() {
     var input = ScreenSharingPointerInput()
-    #expect(input.scrolled(at: point, dx: 0, dy: 0.9).isEmpty)
+    #expect(input.scrolled(dx: 0, dy: 0.9).isEmpty)
     input.scrollBegan()
-    #expect(input.scrolled(at: point, dx: 0, dy: 0.2).isEmpty)
+    #expect(input.scrolled(dx: 0, dy: 0.2).isEmpty)
   }
 
   @Test("Fractional scroll deltas accumulate instead of being dropped")
   func scroll() {
     var input = ScreenSharingPointerInput()
-    #expect(input.scrolled(at: point, dx: 0, dy: -0.6).isEmpty)
-    #expect(input.scrolled(at: point, dx: 0, dy: -0.6) == [.scroll(point, x: 0, y: -1, modifiers: 0)])
+    #expect(input.scrolled(dx: 0, dy: -0.6).isEmpty)
+    #expect(input.scrolled(dx: 0, dy: -0.6) == [.scroll(point, x: 0, y: -1, modifiers: 0)])
   }
 
   @Test("Typing ASCII presses Mac keys, with Shift for capitals and symbols")
@@ -121,23 +145,19 @@ struct ScreenSharingTouchInputTests {
   }
 }
 
-@Suite("Dragging near the edge of a zoomed view")
+@Suite("Following the cursor in a zoomed view")
 struct ScreenSharingEdgeScrollTests {
-  let frame = CGRect(x: 0, y: 0, width: 400, height: 800)
-
-  @Test("Away from the edges the view stays put")
-  func middle() {
-    #expect(ScreenSharingEdgeScroll.step(finger: CGPoint(x: 200, y: 400), in: frame) == CGVector(dx: 0, dy: 0))
-    #expect(ScreenSharingEdgeScroll.step(finger: CGPoint(x: 56, y: 744), in: frame) == CGVector(dx: 0, dy: 0))
-  }
-
-  @Test("Nearing an edge scrolls toward it, fastest at the edge itself")
+  @Test("The view follows the arrow at either edge and leaves the letterboxed axis centered")
   func edges() {
-    let right = ScreenSharingEdgeScroll.step(finger: CGPoint(x: 390, y: 400), in: frame)
-    let atRight = ScreenSharingEdgeScroll.step(finger: CGPoint(x: 400, y: 400), in: frame)
-    #expect(right.dx > 0 && right.dy == 0)
-    #expect(atRight.dx == ScreenSharingEdgeScroll.maximumSpeed && atRight.dx > right.dx)
-    let topLeft = ScreenSharingEdgeScroll.step(finger: CGPoint(x: 0, y: 0), in: frame)
-    #expect(topLeft.dx == -ScreenSharingEdgeScroll.maximumSpeed && topLeft.dy == -ScreenSharingEdgeScroll.maximumSpeed)
+    let viewport = CGRect(x: 200, y: -100, width: 400, height: 800)
+    func offset(_ x: CGFloat) -> CGPoint {
+      ScreenSharingEdgeScroll.offset(
+        for: CGPoint(x: x, y: 0), in: viewport, contentSize: CGSize(width: 800, height: 600))
+    }
+    #expect(offset(400) == viewport.origin)
+    #expect(offset(200) == CGPoint(x: 168, y: -100))
+    #expect(offset(600) == CGPoint(x: 232, y: -100))
+    #expect(offset(0) == CGPoint(x: 0, y: -100))
+    #expect(offset(800) == CGPoint(x: 400, y: -100))
   }
 }

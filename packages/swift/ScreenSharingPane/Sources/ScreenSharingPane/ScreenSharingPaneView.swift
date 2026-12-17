@@ -7,7 +7,7 @@
     let model: ScreenSharingPaneModel
     let pane: UUID
     @State private var showsHint = false
-    @AppStorage("screenSharing.touchHintShown") private var hintShown = false
+    @AppStorage("screenSharing.trackpadHintShown") private var hintShown = false
 
     public init(model: ScreenSharingPaneModel, pane: UUID) {
       self.model = model
@@ -33,7 +33,9 @@
         .padding(.top, 8)
       }
       .overlay(alignment: .bottom) {
-        if showsHint { hint.padding(.bottom, 16).transition(.move(edge: .bottom).combined(with: .opacity)) }
+        if showsHint {
+          hint.allowsHitTesting(false).padding(.bottom, 16).transition(.move(edge: .bottom).combined(with: .opacity))
+        }
       }
       .sheet(isPresented: Bindable(model).connectionDetailsShown) { ScreenSharingConnectionDetails(model: model) }
       .animation(.snappy, value: model.control?.notice)
@@ -67,9 +69,10 @@
 
     private var hint: some View {
       VStack(alignment: .leading, spacing: 6) {
-        Label("Tap to click", systemImage: "hand.tap")
-        Label("Drag to move windows and files", systemImage: "hand.point.up.left")
+        Label("Slide one finger to move the cursor", systemImage: "cursorarrow")
+        Label("Tap anywhere to click", systemImage: "hand.tap")
         Label("Tap with two fingers to right-click", systemImage: "hand.tap")
+        Label("Touch and hold, then drag to move items", systemImage: "hand.point.up.left")
         Label("Two fingers to scroll, pinch to zoom", systemImage: "hand.draw")
       }
       .font(.footnote)

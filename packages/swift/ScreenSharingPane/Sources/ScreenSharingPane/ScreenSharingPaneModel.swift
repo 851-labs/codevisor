@@ -24,7 +24,8 @@ public final class ScreenSharingPaneModel {
   @ObservationIgnored private var surface: ScreenSharingSurface?
   @ObservationIgnored private var views: [UUID: (pane: UUID, isOnScreen: Bool)] = [:]
   @ObservationIgnored private var opened: (pane: UUID, at: ContinuousClock.Instant)?
-  @ObservationIgnored private var pointer = ScreenSharingPointerInput()
+  private var pointer = ScreenSharingPointerInput()
+  @ObservationIgnored var videoSize: CGSize?
 
   public nonisolated static let requestedChroma = ScreenSharingV2Chroma.subsampled
 
@@ -159,24 +160,26 @@ public final class ScreenSharingPaneModel {
     return true
   }
 
-  func tap(at pointer: ScreenSharingPointer, location: CGPoint, time: TimeInterval) {
-    send(self.pointer.tap(at: pointer, location: location, time: time))
+  var cursor: ScreenSharingPointer { pointer.position }
+
+  func moveCursor(by delta: CGPoint, in size: CGSize) {
+    send(pointer.move(by: delta, in: size))
   }
 
-  func secondaryClick(at pointer: ScreenSharingPointer) {
-    send(self.pointer.secondaryClick(at: pointer))
+  func tap(time: TimeInterval) {
+    send(pointer.tap(time: time))
   }
 
-  func dragBegan(at pointer: ScreenSharingPointer) {
-    send(self.pointer.dragBegan(at: pointer))
+  func secondaryClick() {
+    send(pointer.secondaryClick())
   }
 
-  func dragMoved(to pointer: ScreenSharingPointer) {
-    send(self.pointer.dragMoved(to: pointer))
+  func dragBegan() {
+    send(pointer.dragBegan())
   }
 
-  func dragEnded(at pointer: ScreenSharingPointer) {
-    send(self.pointer.dragEnded(at: pointer))
+  func dragEnded() {
+    send(pointer.dragEnded())
   }
 
   func scrollBegan() {
@@ -184,8 +187,8 @@ public final class ScreenSharingPaneModel {
     session?.scrollGestureBegan()
   }
 
-  func scrolled(at pointer: ScreenSharingPointer, dx: Double, dy: Double) {
-    send(self.pointer.scrolled(at: pointer, dx: dx, dy: dy))
+  func scrolled(dx: Double, dy: Double) {
+    send(pointer.scrolled(dx: dx, dy: dy))
   }
 
   private func send(_ events: [ScreenSharingInputEvent]) {
@@ -238,10 +241,16 @@ public final class ScreenSharingPaneModel {
   private func view(_ session: (any ScreenSharingViewingSession)?) {
     guard viewed?.session !== session else { return }
 
+    viewed?.session.onCursorChanged = nil
     viewed?.close()
+    videoSize = session?.initialDesktopSize.map { CGSize(width: $0.width, height: $0.height) }
     pointer = ScreenSharingPointerInput()
     viewed = session.map { session in
       ScreenSharingViewedSession(session, machineName: machineName) { [weak self] in self?.isViewing == true }
+    }
+    session?.onCursorChanged = { [weak self] update in
+      guard let self, control?.state == .idle else { return }
+      pointer.follow(update, videoSize: videoSize)
     }
   }
 }

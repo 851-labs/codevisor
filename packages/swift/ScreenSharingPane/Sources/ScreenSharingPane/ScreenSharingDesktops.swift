@@ -108,7 +108,7 @@ public final class ScreenSharingDesktops {
       ScreenSharingVNCTransport(
         open: {
           let relay = RFBWebSocketTransport(socket: try await openSocket(machineId, displayId))
-          return try await VNCConnection.open(transport: relay, password: nil, serverDrawsPointer: true)
+          return try await VNCConnection.open(transport: relay, password: nil)
         }, arbitratedByServer: arbitratedByServer, viewerName: appName,
         keys: VNCKeyTranslator(layout: VNCUnitedStatesKeyLayout.layout), scroll: .touch)
     }

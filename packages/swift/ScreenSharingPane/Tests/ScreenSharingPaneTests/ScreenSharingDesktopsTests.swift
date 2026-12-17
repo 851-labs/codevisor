@@ -327,9 +327,8 @@ struct ScreenSharingDesktopsTests {
     let model = try #require(harness.model())
     let view = harness.show(model)
     let first = harness.controlLog(of: await harness.goLive(model))
-    let point = ScreenSharingPointer(x: 0.5, y: 0.5)
 
-    model.tap(at: point, location: .zero, time: 0)
+    model.tap(time: 0)
     await awaitObserved { first.messages.count == 1 }
     guard case .request(let request)? = first.messages.first else {
       Issue.record("The first touch should ask the Mac for control")
@@ -345,7 +344,7 @@ struct ScreenSharingDesktopsTests {
     harness.showAgain(view, of: model)
     model.reconnect()
     let second = harness.controlLog(of: await harness.goLive(model))
-    model.tap(at: point, location: .zero, time: 1)
+    model.tap(time: 1)
     await awaitObserved { second.messages.count == 1 }
 
     #expect(first.messages.last == .release(lease: lease), "nothing reaches the share that was replaced")

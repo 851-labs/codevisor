@@ -9,9 +9,7 @@ import Testing
 @MainActor
 @Suite("A Linux desktop on the phone", .timeLimit(.minutes(1)))
 struct ScreenSharingLinuxDesktopTests {
-  private static let centre = ScreenSharingPointer(x: 0.5, y: 0.5)
-
-  @Test("A Linux desktop goes live through the server's relay, at its own size and with the pointer in the picture")
+  @Test("A Linux desktop goes live through the server's relay, at its own size and with a separate pointer")
   func goesLive() async throws {
     let harness = try await LinuxDesktopHarness()
     defer { harness.stop() }
@@ -21,7 +19,8 @@ struct ScreenSharingLinuxDesktopTests {
     #expect(model?.selectedDisplay == LinuxDesktopHarness.display)
     #expect(harness.desktops.host.starts.isEmpty, "the relay is the session; the host starts nothing")
     let encodings = try #require(harness.advertisedEncodings)
-    #expect(!encodings.contains(RFBEncoding.cursor.rawValue), "a server without this draws the pointer itself")
+    #expect(encodings.contains(RFBEncoding.cursor.rawValue))
+    #expect(encodings.contains(RFBEncoding.pointerPosition.rawValue))
     #expect(encodings.contains(RFBEncoding.tight.rawValue))
     #expect(!harness.log.desktopReceived.contains { if case .setDesktopSize = $0 { true } else { false } })
   }
@@ -32,7 +31,7 @@ struct ScreenSharingLinuxDesktopTests {
     defer { harness.stop() }
     let model = await harness.goLive()
 
-    model?.tap(at: Self.centre, location: .zero, time: 0)
+    model?.tap(time: 0)
     await awaitObserved { !harness.log.relayReceived.isEmpty }
     let request = try JSONSerialization.jsonObject(with: Data(harness.log.relayReceived[0].utf8)) as? [String: String]
     #expect(request == ["type": "request", "name": DesktopsHarness.appName])
@@ -54,7 +53,7 @@ struct ScreenSharingLinuxDesktopTests {
     let harness = try await LinuxDesktopHarness(controlLease: true)
     defer { harness.stop() }
     let model = await harness.goLive()
-    model?.tap(at: Self.centre, location: .zero, time: 0)
+    model?.tap(time: 0)
     await awaitObserved { !harness.log.relayReceived.isEmpty }
     harness.grantControl()
     await awaitObserved { model?.control?.state == .controlling }
@@ -66,21 +65,23 @@ struct ScreenSharingLinuxDesktopTests {
     #expect(model?.isViewing == true, "the picture stays; only control moved")
   }
 
-  @Test("A one-finger drag holds the button down from where the finger landed to where it lifted")
+  @Test("A swipe moves without clicking and a long press drags from there")
   func drag() async throws {
     let harness = try await LinuxDesktopHarness()
     defer { harness.stop() }
     let model = await harness.goLive()
+    let size = CGSize(width: 400, height: 200)
 
-    model?.dragBegan(at: ScreenSharingPointer(x: 0.25, y: 0.25))
-    model?.dragMoved(to: Self.centre)
-    model?.dragEnded(at: ScreenSharingPointer(x: 0.75, y: 0.75))
+    model?.moveCursor(by: CGPoint(x: -100, y: -50), in: size)
+    model?.dragBegan()
+    model?.moveCursor(by: CGPoint(x: 200, y: 100), in: size)
+    model?.dragEnded()
     await awaitObserved { harness.input.count == 5 }
 
     #expect(
       harness.input == [
-        .pointerEvent(buttons: 0, x: 16, y: 12), .pointerEvent(buttons: 1, x: 16, y: 12),
-        .pointerEvent(buttons: 1, x: 32, y: 24), .pointerEvent(buttons: 1, x: 48, y: 36),
+        .pointerEvent(buttons: 0, x: 16, y: 12), .pointerEvent(buttons: 0, x: 16, y: 12),
+        .pointerEvent(buttons: 1, x: 16, y: 12), .pointerEvent(buttons: 1, x: 48, y: 36),
         .pointerEvent(buttons: 0, x: 48, y: 36),
       ])
   }
@@ -91,15 +92,17 @@ struct ScreenSharingLinuxDesktopTests {
     defer { harness.stop() }
     let model = await harness.goLive()
 
-    model?.secondaryClick(at: Self.centre)
-    model?.scrolled(at: Self.centre, dx: 0, dy: 20)
-    await awaitObserved { harness.input.count == 5 }
+    model?.moveCursor(by: CGPoint(x: 100, y: -50), in: CGSize(width: 400, height: 200))
+    model?.secondaryClick()
+    model?.scrolled(dx: 0, dy: 20)
+    await awaitObserved { harness.input.count == 6 }
 
     #expect(
       harness.input == [
-        .pointerEvent(buttons: 0, x: 32, y: 24), .pointerEvent(buttons: 4, x: 32, y: 24),
-        .pointerEvent(buttons: 0, x: 32, y: 24), .pointerEvent(buttons: 8, x: 32, y: 24),
-        .pointerEvent(buttons: 0, x: 32, y: 24),
+        .pointerEvent(buttons: 0, x: 48, y: 12),
+        .pointerEvent(buttons: 0, x: 48, y: 12), .pointerEvent(buttons: 4, x: 48, y: 12),
+        .pointerEvent(buttons: 0, x: 48, y: 12), .pointerEvent(buttons: 8, x: 48, y: 12),
+        .pointerEvent(buttons: 0, x: 48, y: 12),
       ])
   }
 
@@ -109,8 +112,8 @@ struct ScreenSharingLinuxDesktopTests {
     defer { harness.stop() }
     let model = await harness.goLive()
 
-    for _ in 0..<10 { model?.scrolled(at: Self.centre, dx: 0, dy: 4) }
-    model?.tap(at: Self.centre, location: .zero, time: 0)
+    for _ in 0..<10 { model?.scrolled(dx: 0, dy: 4) }
+    model?.tap(time: 0)
     await awaitObserved { harness.input.count == 7 }
 
     let wheelUp = RFBClientMessage.pointerEvent(buttons: 8, x: 32, y: 24)
@@ -123,12 +126,12 @@ struct ScreenSharingLinuxDesktopTests {
     defer { harness.stop() }
     let model = await harness.goLive()
 
-    model?.scrolled(at: Self.centre, dx: 0, dy: 19)
-    model?.tap(at: Self.centre, location: .zero, time: 0)
+    model?.scrolled(dx: 0, dy: 19)
+    model?.tap(time: 0)
     await awaitObserved { harness.input.count == 3 }
     model?.scrollBegan()
-    model?.scrolled(at: Self.centre, dx: 0, dy: 1)
-    model?.tap(at: Self.centre, location: .zero, time: 1)
+    model?.scrolled(dx: 0, dy: 1)
+    model?.tap(time: 1)
     await awaitObserved { harness.input.count == 6 }
 
     #expect(!harness.input.contains(.pointerEvent(buttons: 8, x: 32, y: 24)))
