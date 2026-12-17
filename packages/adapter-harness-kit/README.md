@@ -21,7 +21,11 @@ CODEVISOR_HARNESS_KIT=1 bun run dev
    the same flag should also preserve the conversation.
 
 Start without the flag to hide the experiment. Regular Codex remains available
-for managed accounts, edits, permission prompts, Codevisor tools, forks and bots.
+for managed accounts, edits, permission prompts, automatic titles, Codevisor
+tools, forks and bots.
+
+See the [benchmarks](../runner/bench/README.md) for the comparison with
+regular Codex and the instructions to reproduce the runtime measurements.
 
 ## Recovery
 
