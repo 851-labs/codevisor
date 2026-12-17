@@ -1,9 +1,11 @@
 import { BotMascotOptions, decode } from "@codevisor/api"
+import { Client } from "@modelcontextprotocol/client"
 import sharp from "sharp"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { jsonRequest } from "../test-support.js"
 import { createBot, decodeBot, setUp, type Running } from "./bot-test-support.js"
+import { gatewayTransport } from "./gateway-test-support.js"
 
 const mascotOptions = async (running: Running) =>
   decode(BotMascotOptions)((await jsonRequest(running.server, "/v1/bot-mascots")).body)
@@ -53,6 +55,49 @@ describe("bot mascot routes", () => {
     expect(decodeBot((await patchBot(running, first.id, { name: "Renamed" })).body).mascot).toEqual(
       chosen
     )
+  })
+
+  it("lets an agent preview a partial edit as a PNG without changing the bot until it saves", async () => {
+    const running = await setUp()
+    const mascot = { hat: "beanie", hatColor: "red" }
+    const bot = decodeBot((await createBot(running, { projectIds: [], mascot })).body)
+    expect(bot.mascot).toMatchObject({ ...mascot, color: "sunny", eyewear: "none" })
+
+    const client = new Client({ name: "mascot-test", version: "1" })
+    const gateway = await running.services.mcp.issueGateway(bot.sessionId, bot.projectId)
+    await client.connect(gatewayTransport(gateway))
+    onTestFinished(() => client.close())
+
+    const result = await client.callTool({
+      name: "execute",
+      arguments: {
+        description: "Try glasses on the bot",
+        code: `async () => {
+          const botId = ${JSON.stringify(bot.id)}
+          const { eyewear } = await bots.mascot_options()
+          const specs = eyewear.find(item => item.id === "specs")
+          return bots.mascot_preview({ botId, mascot: { eyewear: specs.id }, framing: "figure" })
+        }`
+      }
+    })
+    const expected = await fetch(
+      `${running.server.url}/v1/bot-mascots/image?color=sunny&hat=beanie&hatColor=red&eyewear=specs&framing=figure`
+    )
+    expect(result.content.find((block) => block.type === "image")).toMatchObject({
+      mimeType: "image/png",
+      data: Buffer.from(await expected.arrayBuffer()).toString("base64")
+    })
+    const saved = await jsonRequest(running.server, `/v1/bots/${bot.id}`)
+    expect(decodeBot(saved.body).mascot).toEqual(bot.mascot)
+
+    const edited = await patchBot(running, bot.id, { mascot: { eyewear: "specs" } })
+    expect(decodeBot(edited.body).mascot).toEqual({ ...bot.mascot, eyewear: "specs" })
+    const removed = await patchBot(running, bot.id, { mascot: { hat: "none" } })
+    expect(decodeBot(removed.body).mascot).toMatchObject({
+      hat: "none",
+      hatColor: "auto",
+      eyewear: "specs"
+    })
   })
 
   it("stores a look with items and colors it doesn't know, for newer apps", async () => {

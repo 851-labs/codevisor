@@ -90,6 +90,18 @@ describe("bot tools", () => {
     })
   })
 
+  it("rejects unknown mascot fields and unsupported accessory colors before saving", async () => {
+    const sent = fakeServer()
+    const tools = provider()
+    const change = (mascot: unknown) =>
+      tools.invoke(context, "bots.update", { botId: "b1", mascot })
+
+    await expect(change({ colour: "sky" })).rejects.toThrow(/colour/)
+    await expect(change({ hat: "made-up" })).rejects.toThrow(/hat/)
+    await expect(change({ hat: "crown", hatColor: "red" })).rejects.toThrow(/crown.*red/)
+    expect(sent).toEqual([])
+  })
+
   it("address each bot by botId and delete one only with confirm", async () => {
     const sent = fakeServer()
 

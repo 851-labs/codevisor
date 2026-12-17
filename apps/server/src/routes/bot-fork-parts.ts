@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto"
 
-import type { Bot, ForkBotRequest, SessionSummary } from "@codevisor/api"
+import {
+  applyBotMascotPatch,
+  type Bot,
+  type ForkBotRequest,
+  type SessionSummary
+} from "@codevisor/api"
 
 import {
   HttpFailure,
@@ -24,7 +29,7 @@ export const forkSpec = (source: Bot, payload: ForkBotRequest): BotSpec => ({
   id: (payload.id ?? randomUUID()).toLowerCase(),
   name: payload.name ?? `${source.name}${forkSuffix}`,
   symbolName: source.symbolName,
-  mascot: payload.mascot ?? source.mascot,
+  mascot: applyBotMascotPatch(source.mascot, payload.mascot),
   harnessId: payload.harnessId,
   configSelections: payload.configSelections,
   projectIds: source.projects.map((project) => project.projectId)

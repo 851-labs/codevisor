@@ -184,7 +184,7 @@ export interface BotSpec {
   readonly id: string
   readonly name: string
   readonly symbolName: string
-  readonly mascot: BotMascot | undefined
+  readonly mascot: BotMascot
   readonly harnessId: string
   readonly configSelections: Readonly<Record<string, string>> | undefined
   readonly projectIds: ReadonlyArray<string>
@@ -209,7 +209,7 @@ export const createBot = async (
     id: (payload.id ?? randomUUID()).toLowerCase(),
     name: payload.name,
     symbolName: payload.symbolName,
-    mascot: payload.mascot,
+    mascot: await newBotMascot(services, payload.mascot),
     harnessId: payload.harnessId,
     configSelections: payload.configSelections,
     projectIds: payload.projectIds
@@ -236,7 +236,6 @@ export const buildBot = async (
 ): Promise<Bot> => {
   const name = spec.name.trim()
   if (name.length === 0) throw new HttpFailure(422, "A bot needs a name")
-  const mascot = await newBotMascot(services, spec.mascot)
   const sources = await resolveSources(services, config.id, spec.projectIds)
   const slug = await allocateBotFolder(services, name)
   const created: CreatedBotResources = { slug, checkouts: [] }
@@ -273,7 +272,7 @@ export const buildBot = async (
         id: spec.id,
         name,
         symbolName: spec.symbolName,
-        mascot,
+        mascot: spec.mascot,
         slug,
         projectId: home.id,
         sessionId: session.id,

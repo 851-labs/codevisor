@@ -3,6 +3,7 @@ import type {
   Bot,
   BotImportMessage,
   BotMascot,
+  BotMascotPatch,
   BotMessage,
   BotMessageSender,
   EventEnvelope
@@ -124,7 +125,7 @@ export interface CreateBotRecord {
 export interface UpdateBotRecord {
   readonly name?: string | undefined
   readonly symbolName?: string | undefined
-  readonly mascot?: BotMascot | undefined
+  readonly mascot?: BotMascotPatch | undefined
   readonly isArchived?: boolean | undefined
   readonly about?: string | undefined
 }
