@@ -336,7 +336,7 @@ describe("session action routes", () => {
           method: "POST"
         })
       ).status
-    ).toBeGreaterThanOrEqual(400)
+    ).toBe(409)
 
     expect(
       (

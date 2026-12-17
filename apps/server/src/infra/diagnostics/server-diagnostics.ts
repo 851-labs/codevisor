@@ -75,7 +75,8 @@ const makeRateLimiter = (now: () => number): RateLimiter => {
 
 const reportKey = (cause: unknown, report: DiagnosticReport): string => {
   const summary = cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)
-  return `${report.component} ${scrubDiagnosticText(summary)}`.slice(0, reportKeyLength)
+  const group = report.groupBy === undefined ? "" : scrubDiagnosticText(report.groupBy)
+  return `${report.component} ${group} ${scrubDiagnosticText(summary).slice(0, reportKeyLength)}`
 }
 
 const contextTags = async (settings: TelemetrySettings): Promise<Record<string, string>> => {

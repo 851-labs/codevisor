@@ -12,6 +12,9 @@ describe("routeTag", () => {
     expect(routeTag(request("GET", "/v1/projects/My-App/files/extra/deeper"))).toBe(
       "GET /v1/projects/:id/files/extra"
     )
+    expect(routeTag(request("GET", "/v1/mcps/be20a86a-d6cb-416b-aa63-d398795713b4/tools"))).toBe(
+      "GET /v1/mcps/:id/tools"
+    )
     expect(routeTag(undefined)).toBe("? /")
   })
 })

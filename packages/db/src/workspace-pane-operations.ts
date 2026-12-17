@@ -7,6 +7,7 @@ import {
 } from "@codevisor/api"
 import type Database from "better-sqlite3"
 
+import { MissingRecord } from "./errors.js"
 import { canonicalUuid } from "./ids.js"
 import { workspacePaneFromRow } from "./row-mappers.js"
 import { rowReader, text } from "./row-reader.js"
@@ -151,7 +152,7 @@ const validatePromotion = (
   }
   const workspace = workspaceProject(sqlite, workspaceId)
   const session = sessionProject(sqlite, sessionId)
-  if (session === undefined) throw new Error(`Session not found: ${sessionId}`)
+  if (session === undefined) throw new MissingRecord("Session", sessionId)
   /* v8 ignore next */
   if (workspace === undefined) throw new Error(`Workspace not found: ${workspaceId}`)
   if (session.project_id !== workspace.project_id) {

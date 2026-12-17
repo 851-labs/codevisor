@@ -3,6 +3,7 @@ import { isoTimestamp } from "@codevisor/api"
 import type Database from "better-sqlite3"
 
 import { latestBotMessageColumns } from "./bot-conversation-attention.js"
+import { MissingRecord } from "./errors.js"
 import { canonicalUuid } from "./ids.js"
 import { projectFromRow, sessionFromRow } from "./row-mappers.js"
 import { projectLocationRows, projectRows, sessionRows, type ProjectLocationRow } from "./rows.js"
@@ -43,7 +44,7 @@ export const createServiceContext = (
   const getProject = (id: string): Project => {
     const row = projectRows.maybe(sqlite.prepare(contextSql.project).get(id))
     if (row === undefined) {
-      throw new Error(`Project not found: ${id}`)
+      throw new MissingRecord("Project", id)
     }
     return projectFromRow(row, locationRowsFor(row.id))
   }
@@ -52,7 +53,7 @@ export const createServiceContext = (
     const id = canonicalUuid(rawId)
     const row = sessionRows.maybe(sqlite.prepare(sessionByIdSql(sessionSummarySql)).get(id))
     if (row === undefined) {
-      throw new Error(`Session not found: ${id}`)
+      throw new MissingRecord("Session", id)
     }
     return sessionFromRow(row, localLocationFor(row.project_id)?.folder_path)
   }

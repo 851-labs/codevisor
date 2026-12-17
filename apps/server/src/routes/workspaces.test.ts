@@ -409,7 +409,7 @@ describe("workspace routes", () => {
           method: "PUT"
         })
       ).status
-    ).toBe(500)
+    ).toBe(404)
     expect((await jsonRequest(server, "/v1/workspaces/missing", { method: "DELETE" })).status).toBe(
       204
     )

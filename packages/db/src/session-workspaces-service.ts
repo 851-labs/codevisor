@@ -1,7 +1,7 @@
 import { isoTimestamp } from "@codevisor/api"
 
 import { adoptDefaultCheckout, sessionCheckoutId } from "./checkouts.js"
-import { attempt } from "./errors.js"
+import { attempt, MissingRecord } from "./errors.js"
 import { canonicalUuid } from "./ids.js"
 import { nextPanePositionIn } from "./pane-position.js"
 import { rowReader, text } from "./row-reader.js"
@@ -20,7 +20,7 @@ function writeSessionMembership(
 ): void {
   const result = sqlite.prepare(sessionPaneSql.setWorkspace).run(targetWorkspaceId, id)
   if (result.changes === 0) {
-    throw new Error(`Session not found: ${sessionId}`)
+    throw new MissingRecord("Session", sessionId)
   }
 }
 

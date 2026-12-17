@@ -48,7 +48,22 @@ export interface SkillsSyncDeps {
   readonly serverId: string
 }
 
+const pendingByDirectory = new Map<string, Promise<SkillsSyncResult>>()
+
 export const reconcileSkills = async (deps: SkillsSyncDeps): Promise<SkillsSyncResult> => {
+  const { dir } = deps.store
+  const previous = pendingByDirectory.get(dir)
+  const next = () => reconcileOnce(deps)
+  const pending = (previous ?? Promise.resolve()).then(next, next)
+  pendingByDirectory.set(dir, pending)
+  try {
+    return await pending
+  } finally {
+    if (pendingByDirectory.get(dir) === pending) pendingByDirectory.delete(dir)
+  }
+}
+
+const reconcileOnce = async (deps: SkillsSyncDeps): Promise<SkillsSyncResult> => {
   const localSkills = new Map(
     (await deps.store.list()).skills.map((skill) => [skill.directoryName, skill])
   )

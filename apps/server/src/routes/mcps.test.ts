@@ -5,10 +5,31 @@ import { join } from "node:path"
 import { Client as McpClient } from "@modelcontextprotocol/client"
 import { describe, expect, it } from "vitest"
 
-import { start, tempDirs } from "../test-support.js"
+import { jsonRequest, start, tempDirs } from "../test-support.js"
 import { gatewayTransport } from "./gateway-test-support.js"
 
 describe("mcp routes", () => {
+  it("reports actionable setup problems when listing tools", async () => {
+    const { server, services } = await start()
+    const oauth = await services.mcp.create({
+      authType: "oauth",
+      name: "Tracker",
+      transport: "http",
+      url: "https://tracker.test/mcp"
+    })
+    const missing = await services.mcp.create({
+      authType: "none",
+      name: "Local",
+      transport: "stdio",
+      command: "codevisor-missing-local-mcp"
+    })
+    expect(await jsonRequest(server, `/v1/mcps/${oauth.id}/tools`)).toMatchObject({
+      status: 409,
+      body: { error: "Tracker needs authorization" }
+    })
+    expect((await jsonRequest(server, `/v1/mcps/${missing.id}/tools`)).status).toBe(422)
+  })
+
   it("serves the fixed session-scoped MCP gateway surface", async () => {
     const { server, services } = await start()
     await services.mcp.create({

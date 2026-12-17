@@ -5,7 +5,7 @@ import { isoTimestamp } from "@codevisor/api"
 import { Effect } from "effect"
 
 import { idRows } from "./common-rows.js"
-import { attempt } from "./errors.js"
+import { attempt, MissingRecord } from "./errors.js"
 import { detectGitLocation } from "./project-location-state.js"
 import { projectFromRow } from "./row-mappers.js"
 import { rowReader, text } from "./row-reader.js"
@@ -81,7 +81,7 @@ export const makeProjectsService = (
       attempt("setProjectRepoUrl", () => {
         const result = sqlite.prepare(projectSql.setRepoUrl).run(repoUrl, id)
         if (result.changes === 0) {
-          throw new Error(`Project not found: ${id}`)
+          throw new MissingRecord("Project", id)
         }
         return getProject(id)
       }),
@@ -89,7 +89,7 @@ export const makeProjectsService = (
       attempt("deleteProject", () => {
         const result = sqlite.prepare(projectSql.delete).run(id)
         if (result.changes === 0) {
-          throw new Error(`Project not found: ${id}`)
+          throw new MissingRecord("Project", id)
         }
       })
   }

@@ -1,7 +1,8 @@
 import { decode } from "@codevisor/api"
 import { Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
+import { installServerDiagnostics } from "../infra/diagnostics/server-diagnostics.js"
 import {
   jsonRequest,
   readWebSocketEvents,
@@ -29,6 +30,21 @@ const TranscriptPageFields = Schema.Struct({
 })
 
 describe("session transcript routes", () => {
+  it("returns a missing transcript as a stale session without reporting a server fault", async () => {
+    const { server } = await setUpWorkspace()
+    const reported: unknown[] = []
+    installServerDiagnostics({
+      capture: async (cause) => {
+        reported.push(cause)
+      }
+    })
+    onTestFinished(() => installServerDiagnostics(undefined))
+
+    const result = await jsonRequest(server, "/v1/sessions/gone/transcript")
+    expect(result).toMatchObject({ status: 404, body: { error: "Session not found: gone" } })
+    expect(reported).toEqual([])
+  })
+
   it("records prompts, transcripts, history, and scoped event replay", async () => {
     const { agents, server, services, workspace } = await setUpWorkspace()
     const session = await createFirstSession(server, workspace)

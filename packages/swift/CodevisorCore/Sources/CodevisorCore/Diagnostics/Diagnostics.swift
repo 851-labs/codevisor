@@ -40,6 +40,7 @@ public enum Diagnostics {
   }
 
   public static func capture(_ error: ReportedError) {
+    guard error.shouldReport else { return }
     sink?.capture(error)
   }
 

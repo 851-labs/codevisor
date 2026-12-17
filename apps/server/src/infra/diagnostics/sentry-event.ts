@@ -60,15 +60,18 @@ const maxLinkedCauses = 3
 const causeChain = (cause: unknown): ReadonlyArray<unknown> => {
   const chain: unknown[] = [cause]
   let current = cause
-  while (
-    current instanceof Error &&
-    current.cause !== undefined &&
-    chain.length <= maxLinkedCauses
-  ) {
-    current = current.cause
-    chain.push(current)
+  while (current instanceof Error && chain.length <= maxLinkedCauses) {
+    const nested: unknown = current.cause ?? firstFailure(current)
+    if (nested === undefined || chain.includes(nested)) break
+    chain.push(nested)
+    current = nested
   }
   return chain
+}
+
+const firstFailure = (cause: Error): unknown => {
+  if (cause instanceof AggregateError) return cause.errors[0]
+  return undefined
 }
 
 const toException = (cause: unknown): SentryException => {

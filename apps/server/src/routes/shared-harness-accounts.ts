@@ -1,8 +1,9 @@
 import type { HarnessAccountRecord } from "@codevisor/db"
-import type { SharedOAuthHarness } from "@codevisor/harness-manager"
+import { SharedCredentialError, type SharedOAuthHarness } from "@codevisor/harness-manager"
 
 import { sharedHarness } from "../infra/shared-account-store.js"
 import { HttpFailure, run, writeJson } from "../server-context.js"
+import { errorCode, stringField } from "../unknown-values.js"
 import { routeGrokAccounts } from "./grok-shared-accounts.js"
 import { providerAccountsFor, routeProviderAccounts } from "./provider-shared-accounts.js"
 import { methodRouteId, rejectSyncThrows } from "./route-context.js"
@@ -25,7 +26,17 @@ type SyncedActionName = Exclude<SharedAccountActionName, "list" | "create">
 type SyncedActionHandler = (request: AccountActionRequest<SyncedActionName>) => Promise<boolean>
 
 export const routeSharedHarnessAccounts = (route: RouteContext): Promise<boolean> =>
-  rejectSyncThrows(() => dispatchSharedAccounts(route))
+  rejectSyncThrows(() => dispatchSharedAccounts(route)).catch((cause: unknown) => {
+    if (isOfflineLookup(cause)) throw new SharedCredentialError("offline")
+    throw cause
+  })
+
+const isOfflineLookup = (cause: unknown): boolean => {
+  if (!(cause instanceof TypeError) || stringField(cause.cause, "syscall") !== "getaddrinfo")
+    return false
+  const code = errorCode(cause.cause)
+  return code === "ENOTFOUND" || code === "EAI_AGAIN"
+}
 
 const dispatchSharedAccounts = (route: RouteContext): Promise<boolean> => {
   const harnessId = methodRouteId(route, "POST", "/v1/harnesses/:id/shared-accounts")

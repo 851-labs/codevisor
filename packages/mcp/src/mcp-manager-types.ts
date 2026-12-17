@@ -45,6 +45,15 @@ export type {
   PluginStreamOptions
 } from "./mcp-plugin-connection.js"
 
+export class McpSetupError extends Error {
+  constructor(
+    message: string,
+    readonly reason: "authorization" | "disabled" | "executable"
+  ) {
+    super(message)
+  }
+}
+
 export interface GatewayOrigin {
   readonly machineId: string
   readonly machineName: string

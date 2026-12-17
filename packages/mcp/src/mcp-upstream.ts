@@ -4,7 +4,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 
 import { streamableHttpTransport, type StreamableHttpAuthorization } from "./mcp-http-transport.js"
 import type { McpManagerCore } from "./mcp-manager-core.js"
-import { CATALOG_STDIO_COMMAND, type CatalogLaunch } from "./mcp-manager-types.js"
+import { CATALOG_STDIO_COMMAND, McpSetupError, type CatalogLaunch } from "./mcp-manager-types.js"
 import { discoverPlugin, PLUGIN_CLIENT_CAPABILITIES } from "./mcp-plugin-capabilities.js"
 import { makePluginChannel } from "./mcp-plugin-channel.js"
 import { connectionSecretsSignature } from "./mcp-secret-update.js"
@@ -19,6 +19,12 @@ export type ConnectUpstream = (
   id: string,
   options?: ConnectUpstreamOptions
 ) => Promise<UpstreamConnection>
+
+const failedToSpawn = (cause: unknown): boolean => {
+  if (!(cause instanceof Error)) return false
+  const { code, syscall } = cause as NodeJS.ErrnoException
+  return syscall?.startsWith("spawn ") === true && (code === "ENOENT" || code === "EACCES")
+}
 
 const definedEnvironment = (
   env: Readonly<Record<string, string | undefined>>
@@ -89,10 +95,10 @@ export const makeConnectUpstream = (
       checkOwner()
       if (server.kind !== "managed") throw new Error(`${server.name} is an internal provider`)
       if (!server.enabled && options.allowDisabled !== true) {
-        throw new Error(`${server.name} is disabled`)
+        throw new McpSetupError(`${server.name} is disabled`, "disabled")
       }
       if (state.locallySuppressed.has(server.name)) {
-        throw new Error(`${server.name} is disabled on this machine`)
+        throw new McpSetupError(`${server.name} is disabled on this machine`, "disabled")
       }
       const stored = secrets(server)
       const bearer =
@@ -111,7 +117,7 @@ export const makeConnectUpstream = (
             detail: undefined
           })
         }
-        throw new Error(`${server.name} needs authorization`)
+        throw new McpSetupError(`${server.name} needs authorization`, "authorization")
       }
       /* v8 ignore next */
       if (options.preserveState !== true) {
@@ -215,6 +221,13 @@ export const makeConnectUpstream = (
           throw cause
         }
         await saveRecord(updated, { connectionState: "error", detail: errorMessage(cause) })
+        if (
+          launch.transport === "stdio" &&
+          server.command !== CATALOG_STDIO_COMMAND &&
+          failedToSpawn(cause)
+        ) {
+          throw new McpSetupError(errorMessage(cause), "executable")
+        }
         throw cause
       }
     })()

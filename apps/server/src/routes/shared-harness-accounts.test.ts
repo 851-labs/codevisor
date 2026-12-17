@@ -14,6 +14,28 @@ const AccountList = Schema.Struct({
   accounts: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String }))
 })
 
+it("reports unavailable account sync when cloud DNS is offline", async () => {
+  const machine = await fleet().machine("a")
+  const shared = machine.services.sharedAccounts
+  const offline = Object.assign(new Error("getaddrinfo ENOTFOUND"), {
+    code: "ENOTFOUND",
+    syscall: "getaddrinfo"
+  })
+  const accounts = vi
+    .spyOn(shared, "accounts")
+    .mockRejectedValueOnce(new TypeError("fetch failed", { cause: offline }))
+  onTestFinished(() => accounts.mockRestore())
+  const server = await startWithApp(machine.services)
+  const result = await jsonRequest(server, "/v1/harnesses/claude-code/shared-accounts", {
+    method: "POST",
+    body: JSON.stringify({ action: "list" })
+  })
+  expect(result).toMatchObject({
+    status: 503,
+    body: { error: "Account sync is unavailable. Try again when connected." }
+  })
+})
+
 it("manages shared accounts through authenticated HTTP without exposing credential material", async () => {
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(100_000)

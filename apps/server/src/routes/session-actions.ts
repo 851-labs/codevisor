@@ -255,7 +255,14 @@ const deliverAnswer = async (
     !(await answeredParkedQuestion(route, sessionId, questionId, answer))
   ) {
     const agentSession = await agentSessionFor(route, sessionId)
-    await run(services.agents.answerQuestion(agentSession.sessionId, questionId, answer))
+    try {
+      await run(services.agents.answerQuestion(agentSession.sessionId, questionId, answer))
+    } catch (cause) {
+      if (cause instanceof Error && cause.message === `No pending question: ${questionId}`) {
+        throw new HttpFailure(409, cause.message)
+      }
+      throw cause
+    }
   }
   return { outcome: payload.outcome, questionId }
 }

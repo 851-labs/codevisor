@@ -80,11 +80,40 @@ describe("makeServerDiagnostics", () => {
     expect(event?.fingerprint).toEqual(["{{ default }}", "http"])
   })
 
+  it("includes the scrubbed underlying fault from nested workspace cleanup errors", async () => {
+    const on = diagnostics()
+    const failure = new Error("close /Users/someone/acme/app.ts failed")
+    const session = new AggregateError([failure], "Session cleanup failed")
+    await on.reporter.capture(new AggregateError([session], "Workspace process cleanup failed"), {
+      component: "http"
+    })
+    expect(on.sent[0]?.exception.values.map((item) => item.value)).toEqual([
+      "close <path> failed",
+      "Session cleanup failed",
+      "Workspace process cleanup failed"
+    ])
+  })
+
   it("groups by message when asked and reports non-errors as text", async () => {
     const on = diagnostics()
     await on.reporter.capture("socket closed", { component: "turn", groupBy: "socket closed" })
     expect(on.sent[0]?.fingerprint).toEqual(["turn", "socket closed"])
     expect(on.sent[0]?.exception.values).toEqual([{ type: "NonError", value: "socket closed" }])
+  })
+
+  it("keeps identical faults from separate database operations visible", async () => {
+    const on = diagnostics()
+    for (const operation of ["createSession", "createSession", "appendEvent"]) {
+      await on.reporter.capture(new Error("database is locked"), {
+        component: "http",
+        groupBy: `database:${operation}`
+      })
+    }
+
+    expect(on.sent.map((event) => event.fingerprint)).toEqual([
+      ["http", "database:createSession"],
+      ["http", "database:appendEvent"]
+    ])
   })
 
   it("reports each distinct failure once per window and caps the window's total", async () => {
