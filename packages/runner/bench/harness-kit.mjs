@@ -9,16 +9,32 @@ import { Effect } from "effect"
 import { agentProviderFactories } from "../dist/providers.js"
 import { buildReplay, withReplay } from "./replay.mjs"
 
-const [kit, count = "30"] = process.argv.slice(2)
+const [kit, count = "30", harness = "codex", sizes = "1,4", workload = "text"] =
+  process.argv.slice(2)
 const repeats = Number(count)
-const cli = locateExecutableOnPath("codex", process.env)
+const binary = {
+  codex: "codex",
+  "claude-code": "claude",
+  gemini: "gemini",
+  "opencode-acp": "opencode",
+  "antigravity-acp": "agy"
+}[harness]
+assert(binary, "Provide a supported harness")
+const cli = locateExecutableOnPath(binary, process.env)
 assert(
   kit && Number.isSafeInteger(repeats) && repeats > 0 && repeats % 2 === 0,
   "Pass the path to lil-harness-kit and a positive even repeat count"
 )
-assert.equal(process.env.CODEVISOR_HARNESS_KIT, "1", "Set CODEVISOR_HARNESS_KIT=1")
-assert(cli, "Install the native Codex CLI on PATH")
+assert(cli, "Install " + binary + " on PATH")
+assert(workload === "text" || workload === "cancel" || workload === "mcp", "Unsupported workload")
+if (harness.endsWith("-acp")) {
+  assert(
+    process.env.CODEVISOR_HARNESS_KIT?.split(",").includes("acp-agents"),
+    "Enable ACP aliases with CODEVISOR_HARNESS_KIT=acp-agents"
+  )
+}
 const replay = buildReplay(kit)
+const version = execFileSync(cli, ["--version"], { encoding: "utf8" }).trim()
 const run = Effect.runPromise
 const now = () => performance.now()
 const pad = (n) => String(n).padStart(4, "0")
@@ -34,38 +50,35 @@ const workerMemory = () => {
     })
   const children = (pid) => processes.filter((p) => p.parent === pid)
   const treeRSS = (p) => children(p.pid).reduce((sum, c) => sum + treeRSS(c), p.rss)
-  const workers = children(String(process.pid)).filter((p) => p.name === basename(cli))
+  const names = new Set([basename(cli), "node", "antigravity"])
+  const workers = children(String(process.pid)).filter((p) => names.has(p.name))
   return { workers: workers.length, rssMiB: workers.reduce((sum, p) => sum + treeRSS(p), 0) / 1024 }
 }
 
 const drained = async () => {
   const deadline = now() + 5000
   while (workerMemory().workers > 0) {
-    assert(now() < deadline, "Codex worker did not exit after close")
+    assert(now() < deadline, "Worker did not exit after close")
     await delay(20)
   }
 }
 
-const runtimeFor = ({ env, home, isolated }) => {
-  let scope = 0
-  return makeAgentRuntime({
+const runtimeFor = ({ env, home, setting }) =>
+  makeAgentRuntime({
     env,
-    locateExecutable: (name) => (name === "codex" ? cli : undefined),
-    launchEnvironment(parent) {
-      if (!isolated) return parent
-      scope++
-      return { ...parent, CODEVISOR_BENCH_SCOPE: String(scope) }
-    },
-    providerFactories: agentProviderFactories(home)
+    locateExecutable: (name) => (name === binary ? cli : undefined),
+    providerFactories: agentProviderFactories(home, setting)
   })
-}
 
 const observer = () => {
   let firstText
   let ended
+  let started
   let terminals = 0
+  let starts = []
   let text = ""
   const sink = (event) => {
+    if (event.payload?.turnState === "started") starts.push(event.payload.turnId)
     if (event.payload?.turnState === "ended") {
       terminals++
       ended = event.payload
@@ -74,35 +87,56 @@ const observer = () => {
     const delta = event.payload.content.text
     if (!delta) return
     firstText ??= now()
+    started?.resolve()
     text += delta
   }
-  const prompt = async (runtime, id, n, turn) => {
+  const prompt = async (runtime, id, n, turn, held) => {
+    started = held
     text = ""
     firstText = undefined
     ended = undefined
     terminals = 0
+    starts = []
     const sent = now()
     const result = await run(
-      runtime.prompt(id, "replay:harness-bench-" + pad(n)).pipe(Effect.timeout(10000))
+      runtime.prompt(id, "replay:harness-bench-" + pad(n)).pipe(Effect.timeout(30000))
     )
     const duration = now() - sent
-    assert.equal(result.stopReason, "end_turn")
+    assert.equal(
+      result.stopReason,
+      held ? "cancelled" : "end_turn",
+      JSON.stringify(result).slice(0, 340)
+    )
     assert.equal(terminals, 1, "expected exactly one terminal event")
-    assert(!ended.stopKind, id + " " + turn + " " + ended.stopDetail)
+    assert(ended.turnId, "missing turn ID")
+    assert.deepEqual(
+      starts,
+      [ended.turnId],
+      "expected the original prompt to own the terminal event"
+    )
+    assert.equal(ended.stopReason, result.stopReason, "terminal event disagrees with prompt")
+    assert(!ended.stopKind, JSON.stringify(ended).slice(0, 280))
     assert(Number.isFinite(firstText), "no first text")
-    assert.equal(text, "harness-bench session=" + pad(n) + " turn=" + pad(turn))
+    const expected = "harness-bench session=" + pad(n) + " turn=" + pad(turn)
+    if (held) assert(expected.startsWith(text))
+    else assert.equal(text, expected)
     return { first: firstText - sent, duration }
   }
   return { sink, prompt }
 }
 
-const start = async (runtime, harness, cwd, n, previous) => {
+const start = async (runtime, { cwd, gateways }, n, previous) => {
+  const gateway = gateways?.[n - 1]
   const reader = observer()
   const startAt = now()
-  const id = previous ?? (await run(runtime.createAgentSession(harness, cwd, reader.sink)))
-  if (previous) await run(runtime.loadAgentSession(harness, id, cwd, reader.sink))
+  const id =
+    previous ??
+    (await run(runtime.createAgentSession(harness, cwd, reader.sink, undefined, gateway)))
+  if (previous)
+    await run(runtime.loadAgentSession(harness, id, cwd, reader.sink, undefined, gateway))
+  if (gateway && harness === "codex") await run(runtime.setConfigOption(id, "model", "gpt-5.5"))
   const setup = now() - startAt
-  const prompt = (turn) => reader.prompt(runtime, id, n, turn)
+  const prompt = (turn, held) => reader.prompt(runtime, id, n, turn, held)
   const initial = await prompt(previous ? 5 : 1)
   return { id, prompt, setup, first: initial.first + setup }
 }
@@ -110,6 +144,19 @@ const start = async (runtime, harness, cwd, n, previous) => {
 const closing = async (runtime) => {
   for (const id of runtime.loadedAgentSessionIds()) await run(runtime.closeAgentSession(id))
   await drained()
+}
+
+const interrupt = async (runtime, [target, peer]) => {
+  const held = Promise.withResolvers()
+  const pending = target.prompt(2, held)
+  const finishedEarly = pending.then(() => assert.fail("held reply completed before cancellation"))
+  await Promise.race([held.promise, finishedEarly])
+  const other = await Promise.race([peer.prompt(2), finishedEarly])
+  const memory = workerMemory()
+  const began = now()
+  const outcome = await run(runtime.cancel(target.id).pipe(Effect.timeout(15000)))
+  await pending
+  return { peerFirst: other.first, cancelMs: now() - began, state: outcome.runtimeState, ...memory }
 }
 
 const sequence = async (open) => {
@@ -121,7 +168,7 @@ const sequence = async (open) => {
   const batch = await Promise.all(open.map((chat) => chat.prompt(4)))
   const batchMs = now() - batchStart
   const memory = workerMemory()
-  assert(memory.workers > 0 && memory.rssMiB > 0, "Could not find Codex children")
+  assert(memory.workers > 0 && memory.rssMiB > 0, "Could not find CLI children")
   return {
     setup: open[0].setup,
     first: open[0].first,
@@ -134,12 +181,13 @@ const sequence = async (open) => {
   }
 }
 
-const measure = async (config, harness, sessions) => {
+const measure = async (config, sessions) => {
   const open = []
   const runtime = runtimeFor(config)
   let stats
   try {
-    for (let n = 1; n <= sessions; n++) open.push(await start(runtime, harness, config.cwd, n))
+    for (let n = 1; n <= sessions; n++) open.push(await start(runtime, config, n))
+    if (workload === "cancel") return await interrupt(runtime, open)
     stats = await sequence(open)
   } finally {
     await closing(runtime)
@@ -148,7 +196,7 @@ const measure = async (config, harness, sessions) => {
   try {
     const resumes = []
     for (const [i, chat] of open.entries()) {
-      const loaded = await start(restored, harness, config.cwd, i + 1, chat.id)
+      const loaded = await start(restored, config, i + 1, chat.id)
       resumes.push(loaded.first)
     }
     return { ...stats, resume: resumes[0], additionalResume: resumes.slice(1) }
@@ -166,7 +214,10 @@ const median = (values) => {
 }
 
 const summarize = (rows, variants) => {
-  const fields = ["first", "additional", "follow", "batchMs", "resume", "workers", "rssMiB"]
+  const fields =
+    workload === "cancel"
+      ? ["peerFirst", "cancelMs", "workers", "rssMiB"]
+      : ["first", "additional", "follow", "batchMs", "resume", "workers", "rssMiB"]
   console.error(["Median", ...fields].join("\t"))
   for (const variant of variants) {
     const trials = rows.filter((row) => row.harness === variant)
@@ -176,14 +227,27 @@ const summarize = (rows, variants) => {
 }
 
 const trial = async (variant, sessions, pair) => {
-  const isolated = variant === "codex-kit-isolated"
-  const harness = isolated ? "codex-kit" : variant
-  const result = await withReplay(replay, sessions, 5, (config) =>
-    measure({ ...config, isolated }, harness, sessions)
+  const setting = { regular: "0", kit: "1", shared: "codex-shared" }[variant]
+  const result = await withReplay(
+    replay,
+    sessions,
+    workload === "cancel" ? 2 : 5,
+    (config) => measure({ ...config, setting }, sessions),
+    harness,
+    workload
   )
-  assert.equal(result.titles, harness === "codex" ? sessions : 0)
-  assert.equal(result.workers, variant === "codex-kit" ? 1 : sessions)
-  return { sessions, pair, harness: variant, ...result }
+  if (harness === "codex") assert.equal(result.titles, sessions)
+  assert.equal(result.workers, variant === "shared" ? 1 : sessions)
+  return {
+    sessions,
+    pair,
+    workload,
+    agent: harness,
+    harness: variant,
+    version,
+    node: process.version,
+    ...result
+  }
 }
 
 const orderFor = (variants, pair) => {
@@ -212,10 +276,10 @@ const compare = async (sessions, variants) => {
   summarize(rows, variants)
 }
 
-console.error(
-  "Benchmarking",
-  execFileSync(cli, ["--version"], { encoding: "utf8" }).trim(),
-  process.version
-)
-await compare(1, ["codex", "codex-kit"])
-await compare(4, ["codex", "codex-kit", "codex-kit-isolated"])
+console.error("Benchmarking", version, process.version)
+for (const size of sizes.split(",").map(Number)) {
+  if (workload === "cancel") assert.equal(size, 2)
+  else assert([1, 4].includes(size))
+  const variants = harness === "codex" ? ["regular", "kit", "shared"] : ["regular", "kit"]
+  await compare(size, variants)
+}

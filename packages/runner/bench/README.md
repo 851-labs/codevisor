@@ -1,95 +1,119 @@
-# Timing Codex in Codevisor
+# Measuring Harness Kit in Codevisor
 
-Run this from the Codevisor root after installing the workspace dependencies.
-Use Node 24, a native `codex` on PATH, Rust 1.88+ and a local checkout of
-[lil-harness-kit](https://github.com/851-labs/lil-harness-kit/tree/7e7fca282121223495e8f6c26b719972d3f6ad5b).
-The SDK comes from the lockfile. The checkout supplies the Rust replay server.
+[Results](./results.md) · [Try the adapters](../../adapter-harness-kit/README.md)
+
+The control is the existing Codevisor provider. `kit` swaps in Harness Kit’s native transport and leaves one process per chat. `shared` also lets compatible Codex chats use one app-server. All three go through the same Codevisor chat, approval, title and configuration code. This measures how much the integration costs and how much work can be saved by reusing a process.
+
+## Before running
+
+Use Node 24, Bun, Rust 1.88 or newer, the native CLIs on PATH and a local [Harness Kit checkout](https://github.com/851-labs/lil-harness-kit/tree/65690039d2a941c01ed46506f15b00051163cac2). The checkout supplies the Rust replay server, including OpenCode Code Mode and Gemini and Antigravity tool histories. The JavaScript SDK comes from the Codevisor lockfile and Bun patch.
+
+Run from the Codevisor root on an otherwise idle machine. Set `KIT` to the checkout path. The commands below assume a new output directory.
 
 ```sh
-mkdir -p tmp
+export KIT=../lil-harness-kit
+bun install --frozen-lockfile
 bun run --cwd packages/runner build
-CODEVISOR_HARNESS_KIT=1 node packages/runner/bench/harness-kit.mjs \
-  ../lil-harness-kit 30 > tmp/results.jsonl
+node --test packages/runner/bench/*.test.mjs
+mkdir -p tmp/kit-results
 ```
 
-The script prints medians to stderr and one JSON record per trial to stdout.
-Each trial uses Codevisor’s agent runtime, the runner’s provider factories and
-the real Codex executable. Temporary homes and a local Responses endpoint
-keep the model and account out of the timings. Each provider gets a fresh
-workspace. The first round warms up the benchmark and is discarded. Use a
-multiple of six rounds to balance all provider orders.
+## Runner
 
-- Open one or four chats sequentially in one directory. Measure from session
-  creation to first nonempty text so deferred startup counts.
-- Send two follow-ups per chat. Then prompt every open chat at once and time
-  the batch until all turns finish. Sample worker count and summed Codex
-  process-tree RSS with `ps` at that point. This can count shared pages more
-  than once and excludes the Node host.
-- Close all chats, wait for worker exit and restore each chat in a fresh
-  runtime. Measure load through first text of the fifth turn.
-- Validate the history, reply, terminal status, worker count and exact number
-  of requests. Handle regular Codex’s asynchronous title requests separately.
+The runner uses the production provider factories, Codevisor’s agent runtime and a real CLI per agent. Agents talk to a local streaming server in disposable homes and workspaces. Each timed trial checks exact reply text, prompt history, request counts, turn IDs, terminal events and worker shutdown. An unexpected replay request fails the run.
 
-The `codex-kit-isolated` control gives each chat a distinct launch environment.
-This forces a separate worker per chat through the same adapter, with the
-same features and workspace. It measures what sharing contributes.
+```sh
+set -e
+export CODEVISOR_HARNESS_KIT=acp-agents
+bench() {
+  node --disable-warning=CLAUDE_SDK_CAN_USE_TOOL_SHADOWED packages/runner/bench/harness-kit.mjs \
+    "$KIT" "$2" "$1" "$3" "$4" > "tmp/kit-results/$1-$4.jsonl"
+}
+for agent in codex claude-code gemini opencode-acp antigravity-acp; do
+  bench "$agent" 30 1,4 text
+  bench "$agent" 12 2 cancel
+  bench "$agent" 18 4 mcp
+done
+node packages/runner/bench/report.mjs tmp/kit-results/*.jsonl > tmp/kit-results/report.json
+```
 
-## What changed on this machine
+The CLI takes the Kit path, round count, agent ID, chat counts and workload. Use even counts and multiples of six for Codex. One warm-up round is discarded. Within each round, two variants alternate order or three rotate through all six permutations. Standard output is JSONL, with progress and medians on standard error.
 
-Medians on an Apple M4 Max, macOS 27.2.1, Node 24.21.0, Codex CLI 0.178.0
-and Harness Kit 0.8.0. Both providers requested the same chat model on
-the replay server. The benchmark ran 30 rounds for each workload and checked
-2,100 chat turns and 150 title requests.
+| Workload | What a trial does                                                                                                                                                                                                                                                          |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Text     | Open one or four chats sequentially in a single directory. Send two more turns per chat, then send prompt four to all chats together. Close everything, create a fresh runtime and load each saved chat for prompt five.                                                   |
+| MCP      | Repeat the text workload with one validated echo tool call per turn. Each chat receives its own HTTP gateway URL through Codevisor. The server rejects any call routed to another chat, repeated arguments or a missing turn. OpenCode invokes the tool through Code Mode. |
+| Cancel   | Start two chats. Hold a partial second reply on the first chat, complete a second prompt on its peer, then cancel the held turn. Verify a single cancelled result and record whether the runtime can be reused.                                                            |
 
-| Agent runtime                         | Regular Codex | Harness Kit | Kit with separate workers |
-| ------------------------------------- | ------------: | ----------: | ------------------------: |
-| New chat to first text, one chat      |       90.5 ms |     71.6 ms |                         — |
-| Warm follow-up, one chat              |       7.45 ms |     7.04 ms |                         — |
-| Resume after restart, one chat        |       92.0 ms |     45.7 ms |                         — |
-| New chat to first text, chats 2–4     |       90.3 ms |     11.9 ms |                   43.6 ms |
-| Four simultaneous turns, all finished |       26.4 ms |     18.1 ms |                   26.1 ms |
-| Codex workers, four chats             |             4 |           1 |                         4 |
-| Worker RSS, four chats                |     429.9 MiB |   112.7 MiB |                 403.5 MiB |
+Codex emits one title request per new chat. The proxy checks these separately and handles the tool discovery step for MCP. Claude’s proxy strips known CLI metadata from user messages while preserving unrelated text for rejection by the replay server. The Claude SDK warns when Codevisor’s default permission mode takes precedence over its callback. The command suppresses that specific warning during timed runs. No model generates tool choices or text.
 
-Sharing a worker saved about 32 ms when opening another chat with Harness
-Kit. It accounted for most of the memory savings. For an already open chat
-the median difference between providers was less than half a millisecond
-in the single-chat test.
+## Server
 
-## Server check
+This second test uses the real macOS development server, runner, database and HTTP and WebSocket endpoints. Build the dev app with `bun run dev` once and stop it before using `--reuse-macos-build`. Use a disposable worktree and keep other chats closed. Run one block at a time and stop the dev process between variants.
 
-A separate check used a running Codevisor dev instance and its local HTTP
-and WebSocket API. It ran 12 paired rounds with four chats per workspace,
-alternating provider order after a warm-up. Both sides used the default local
-profile with an isolated `CODEX_HOME`, the bundled Codex model catalog and
-loopback replay. All 288 chat replies matched the expected transcripts.
-Regular Codex made 48 additional title requests.
+### Codex
 
-| Server API, four chats                | Regular Codex | Harness Kit |
-| ------------------------------------- | ------------: | ----------: |
-| First chat to first text              |      376.1 ms |     85.0 ms |
-| Chats 2–4 to first text               |      354.2 ms |     46.6 ms |
-| Warm follow-up to first text          |       35.9 ms |     34.0 ms |
-| Four simultaneous turns, all finished |      106.5 ms |     89.8 ms |
-| Codex worker RSS                      |     482.5 MiB |   112.1 MiB |
+Initialize a disposable profile once. The parent shell runs the benchmark. A second terminal at the same checkout runs Codevisor.
 
-New chat timings add session creation and connection to the time from prompt
-submission to the first nonempty WebSocket text patch. This excludes the
-socket handshake, transcript checks and native UI rendering. The concurrent
-batch runs from the first prompt submission until the last terminal event.
-Each workspace was archived and its workers exited before the next trial.
+```sh
+node packages/runner/bench/server.mjs --init > tmp/kit-codex-home
+export CODEX_HOME="$(cat tmp/kit-codex-home)"
+```
 
-Treat these as timings for the two configurations. The experimental path
-is read-only and skips regular Codex features including automatic titles,
-managed accounts and Codevisor’s tool gateway. The server also handles
-account checks differently. A live model adds its own network and generation
-time, so these differences cannot predict the speedup for a coding task.
+In the dev terminal, repeat the export and start the desired variant. For `regular`, `kit` or `shared` use `0`, `1` or `1,codex-shared`, respectively.
 
-## Shared worker failure
+```sh
+export CODEX_HOME="$(cat tmp/kit-codex-home)"
+env -u OPENAI_API_KEY -u CODEX_API_KEY CODEVISOR_HARNESS_KIT=1,codex-shared,acp-agents \
+  bun run dev --reuse-macos-build
+```
 
-A separate two-chat check killed the shared worker while both chats were
-streaming. Each chat kept its partial reply and reported one failure. After
-an explicit follow-up on each chat, both threads resumed on one replacement
-worker. The local endpoint received each of the six prompts exactly once,
-including the two interrupted prompts. Sharing reduces startup cost and
-memory use, but one worker crash can stop multiple active replies.
+In the benchmark terminal, set `URL` to the local address printed by the dev runner. Match the variant to the dev launch. The last two numbers are the block size and completed round count for this variant.
+
+```sh
+node packages/runner/bench/server.mjs "$KIT" "$URL" shared 30 0 \
+  > tmp/kit-results/server-codex-shared-0.jsonl
+```
+
+Before sending a prompt, this test checks the worktree, default profile, absence of saved Codex credentials, isolated worker files and expected process count. It serves Codex’s own bundled model catalog.
+
+### Claude Code and ACP agents
+
+Create a separate disposable dev profile. It looks up the CLIs on PATH once. The profile contains short shell launchers, a disposable database and per-agent settings. Keep this environment local to the benchmark terminals.
+
+```sh
+node packages/runner/bench/server.mjs --init-agents > tmp/kit-agent-home
+export REPLAY_HOME="$(cat tmp/kit-agent-home)"
+```
+
+In the dev terminal, start a block. Use `0,acp-agents` for the control and `1,acp-agents` for Kit.
+
+```sh
+(
+  . "$(cat tmp/kit-agent-home)/dev-env"
+  CODEVISOR_HARNESS_KIT=1,acp-agents bun run dev --reuse-macos-build
+)
+```
+
+In the benchmark terminal, set `URL` to this instance’s address and run one block per installed agent. Use a distinct filename and offset for each block. Choose a fresh offset for a new block of the same agent and variant.
+
+```sh
+for agent in claude-code gemini opencode-acp antigravity-acp; do
+  node packages/runner/bench/server.mjs "$KIT" "$URL" kit 5 0 "$agent" \
+    > "tmp/kit-results/server-$agent-kit-0.jsonl"
+done
+```
+
+Claude Code requires a managed account. The benchmark creates or reuses a profile named `Isolated replay` in the disposable instance and refreshes its status through the local CLI. No real login is needed.
+
+Each launcher replaces its environment with the trial’s isolated home, loopback endpoint and dummy credentials. It runs the original executable with its original arguments. The benchmark checks the server PID, the dev launcher’s transport setting and the launched workers before prompting. Shell launch and the SDK’s normal startup are included in both variants. If your shell puts another executable first, fix PATH and restart the dev instance before trying again.
+
+## Reading the output
+
+- First text starts at chat creation or resume, so deferred startup counts. Additional chats are the second through fourth in a four-chat trial. Warm latency starts at prompt submission. Batch time runs from the first concurrent submission until all chats finish.
+- Server trials use four chats, one warm follow-up each and a concurrent third turn. New chat latency adds HTTP creation and connection to prompt submission through the first nonempty WebSocket text patch. Transcript verification, WebSocket setup, process inspection and UI rendering are outside the timer. Each trial archives the workspace, closes its workers and deletes its test chats and project.
+- RSS is a single `ps` sample after the concurrent batch or while cancellation is pending. Runner measurements include worker descendants. Server measurements cover direct worker processes. These figures exclude the parent application and can count shared pages more than once.
+- The report pools observations for medians and p95. For each runner round it compares the variant’s median to the control median, then takes the median percentage change across rounds. The 95% interval resamples whole rounds 5,000 times with a fixed seed. Negative change indicates a reduction. Server variants run in separate blocks, so the report omits paired intervals for them.
+- Use one JSONL file per block and unique, contiguous round numbers starting at 1 for each variant. Re-run the report command with all completed files. It rejects missing variants, gaps, duplicate rounds, inconsistent models and versions, and incorrect worker, request or tool counts.
+
+These are local overhead measurements. Network latency, model generation, coding quality and native rendering are outside their scope.

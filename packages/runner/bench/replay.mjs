@@ -6,6 +6,8 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createInterface } from "node:readline"
 
+import { agentEnvironment, agentProxy } from "./agents.mjs"
+import { gatewayFor } from "./gateway.mjs"
 import { titleProxy } from "./title-proxy.mjs"
 
 const buildReplay = (kit) => {
@@ -36,31 +38,71 @@ harness-bench-replay = { path = ${JSON.stringify(resolve(kit, "crates/replay"))}
   return join(target, "release", "codevisor-replay")
 }
 
-const withReplay = async (executable, sessions, turns, run) => {
+const withReplay = async (
+  executable,
+  sessions,
+  turns,
+  run,
+  harness = "codex",
+  workload = "text",
+  bundledModels
+) => {
   const home = mkdtempSync(join(tmpdir(), "codevisor-replay-"))
   const cwd = join(home, "workspace")
-  const child = spawn(executable, [String(sessions), String(turns)], {
+  const child = spawn(executable, [String(sessions), String(turns), harness, workload], {
     stdio: ["pipe", "pipe", "inherit"]
   })
   const closed = once(child, "close")
   let proxy
+  let tools
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   try {
     const { value: url } = await lines.next()
     assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/v1$/)
     mkdirSync(cwd)
-    proxy = await titleProxy(url, sessions)
-    const env = trialEnvironment(home, proxy.base)
-    const result = await run({ home, cwd, env })
+    if (harness === "codex") proxy = await titleProxy(url, sessions, workload, bundledModels)
+    else proxy = await agentProxy(harness, url)
+    const base = {
+      PATH: process.env.PATH,
+      HOME: home,
+      TMPDIR: home,
+      GIT_ALLOW_PROTOCOL: "file",
+      GIT_CONFIG_NOSYSTEM: "1",
+      HTTP_PROXY: "http://127.0.0.1:1",
+      HTTPS_PROXY: "http://127.0.0.1:1",
+      NO_PROXY: "127.0.0.1,localhost"
+    }
+    const extra =
+      harness === "codex"
+        ? trialEnvironment(home, proxy.base)
+        : agentEnvironment(harness, home, proxy.base)
+    const env = { ...base, ...extra }
+    if (workload === "mcp") tools = await gatewayFor(sessions, turns)
+    const result = await run({
+      home,
+      cwd,
+      env,
+      metadata: () => proxy.result(),
+      gateways: tools?.gateways
+    })
+    const toolCalls = tools?.count() ?? 0
     const metadata = proxy.result()
     child.stdin.end("\n")
     const { value: receipt } = await lines.next()
     assert.equal((await closed)[0], 0, "replay validation failed")
     const counts = JSON.parse(receipt)
-    assert.equal(counts.requests, sessions * turns)
+    assert.equal(counts.requests, sessions * turns + toolCalls)
+    assert.equal(counts.tool_calls, toolCalls)
     assert.equal(counts.unknown, 0)
-    return { ...result, ...metadata, requests: counts.requests }
+    return {
+      ...result,
+      ...metadata,
+      toolCalls,
+      titles: metadata.titles + counts.title_requests,
+      requests: counts.requests
+    }
   } finally {
+    tools?.close()
     proxy?.close()
     if (child.exitCode === null) child.kill()
     await closed
@@ -94,17 +136,7 @@ shell_snapshot = false
 enabled = false
 `
   )
-  return {
-    PATH: process.env.PATH,
-    HOME: home,
-    CODEX_HOME: config,
-    TMPDIR: home,
-    GIT_ALLOW_PROTOCOL: "file",
-    GIT_CONFIG_NOSYSTEM: "1",
-    HTTP_PROXY: "http://127.0.0.1:1",
-    HTTPS_PROXY: "http://127.0.0.1:1",
-    NO_PROXY: "127.0.0.1,localhost"
-  }
+  return { CODEX_HOME: config }
 }
 
 export { buildReplay, withReplay }
