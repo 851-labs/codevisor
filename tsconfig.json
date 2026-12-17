@@ -35,6 +35,9 @@
       "path": "./packages/adapter-grok-build"
     },
     {
+      "path": "./packages/adapter-harness-kit"
+    },
+    {
       "path": "./packages/adapter-opencode"
     },
     {

@@ -13,6 +13,7 @@
     { "path": "../adapter-codex" },
     { "path": "../adapter-cursor" },
     { "path": "../adapter-grok-build" },
+    { "path": "../adapter-harness-kit" },
     { "path": "../adapter-muse" },
     { "path": "../adapter-opencode" },
     { "path": "../adapter-pi" },

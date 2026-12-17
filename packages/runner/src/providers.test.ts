@@ -10,6 +10,6 @@ it("registers a provider for every built-in harness", () => {
     executableExists: () => false,
     locateExecutable: () => undefined
   }
-  const registered = new Set(agentProviderFactories.map((make) => make(environment).id))
+  const registered = new Set(agentProviderFactories(".").map((make) => make(environment).id))
   for (const harness of harnessCatalog) expect(registered, harness.id).toContain(harness.provider)
 })

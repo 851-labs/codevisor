@@ -67,7 +67,7 @@ const sessionCloseLimitMs = 5_000
 export const machineServices = (
   host: RunnerHost,
   dataDir: string,
-  providerFactories: ReadonlyArray<ProviderFactory> = agentProviderFactories
+  providerFactories: ReadonlyArray<ProviderFactory> = agentProviderFactories(dataDir)
 ): RunnerServices => {
   const desktopResumed = host.desktopResumed()
   desktopResumed.catch(() => undefined)

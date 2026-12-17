@@ -25,6 +25,7 @@
     "@codevisor/adapter-codex": "workspace:*",
     "@codevisor/adapter-cursor": "workspace:*",
     "@codevisor/adapter-grok-build": "workspace:*",
+    "@codevisor/adapter-harness-kit": "workspace:*",
     "@codevisor/adapter-muse": "workspace:*",
     "@codevisor/adapter-opencode": "workspace:*",
     "@codevisor/adapter-pi": "workspace:*",

@@ -5,6 +5,7 @@ export type ProviderId =
   | "codex"
   | "cursor"
   | "grok-build"
+  | "harness-kit"
   | "muse"
   | "opencode"
   | "pi"

@@ -289,6 +289,19 @@
         "vitest": "4.1.6",
       },
     },
+    "packages/adapter-harness-kit": {
+      "name": "@codevisor/adapter-harness-kit",
+      "dependencies": {
+        "@codevisor/agent-runtime": "workspace:*",
+        "@codevisor/processes": "workspace:*",
+        "@lil-tech/harness-kit": "0.8.0",
+        "effect": "4.0.0-beta.92",
+      },
+      "devDependencies": {
+        "@codevisor/vitest-config": "workspace:*",
+        "vitest": "4.1.6",
+      },
+    },
     "packages/adapter-muse": {
       "name": "@codevisor/adapter-muse",
       "dependencies": {
@@ -612,6 +625,7 @@
         "@codevisor/adapter-codex": "workspace:*",
         "@codevisor/adapter-cursor": "workspace:*",
         "@codevisor/adapter-grok-build": "workspace:*",
+        "@codevisor/adapter-harness-kit": "workspace:*",
         "@codevisor/adapter-muse": "workspace:*",
         "@codevisor/adapter-opencode": "workspace:*",
         "@codevisor/adapter-pi": "workspace:*",
@@ -1006,6 +1020,8 @@
 
     "@codevisor/adapter-grok-build": ["@codevisor/adapter-grok-build@workspace:packages/adapter-grok-build"],
 
+    "@codevisor/adapter-harness-kit": ["@codevisor/adapter-harness-kit@workspace:packages/adapter-harness-kit"],
+
     "@codevisor/adapter-muse": ["@codevisor/adapter-muse@workspace:packages/adapter-muse"],
 
     "@codevisor/adapter-opencode": ["@codevisor/adapter-opencode@workspace:packages/adapter-opencode"],
@@ -1295,6 +1311,8 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
     "@js-sdsl/ordered-map": ["@js-sdsl/ordered-map@4.4.2", "", {}, "sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw=="],
+
+    "@lil-tech/harness-kit": ["@lil-tech/harness-kit@0.8.0", "", { "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.348" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk"] }, "sha512-KE+0zgjBK07wyWdgmv40zGecoPcI0elpsZSwF7UFanDanRMRwWFfDJIFt2SHUj1gxsP3K6aFO3rR167pE16HPg=="],
 
     "@marcbachmann/cel-js": ["@marcbachmann/cel-js@8.0.0", "", { "bin": { "cel-evaluate": "bin/cel-evaluate.js" } }, "sha512-oaTrAziGr3zDLFiMt/yLU3nZuRMawyWQB5X1a0I7s9eGy3JYzX9l8ZXXHyMd64nzbeVFZTewuUShwsZQdK6UCA=="],
 

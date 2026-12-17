@@ -32,9 +32,24 @@ const auggieSubagentTools = [
 
 const removeAuggieTools = auggieSubagentTools.flatMap((tool) => ["--remove-tool", tool])
 
+const harnessKitExperiment = (): ReadonlyArray<HarnessDefinition> => {
+  if (process.env.CODEVISOR_HARNESS_KIT !== "1") return []
+  return [
+    {
+      id: "codex-kit",
+      name: "Codex (Harness Kit)",
+      provider: "harness-kit",
+      symbolName: codexHarness.symbolName,
+      detectBinaries: codexHarness.detectBinaries,
+      fallbackPaths: codexHarness.fallbackPaths ?? []
+    }
+  ]
+}
+
 export const harnessCatalog: ReadonlyArray<HarnessDefinition> = [
   claudeCodeHarness,
   codexHarness,
+  ...harnessKitExperiment(),
   piHarness,
   museCodeHarness,
   antigravityHarness,
