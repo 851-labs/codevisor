@@ -273,9 +273,28 @@ describe("resolveShellEnv", () => {
     expect(shells).toEqual(["/bin/bash"])
   })
 
-  it("passes through untouched on win32", async () => {
-    const base = { PATH: "C:\\Windows", SHELL: "" }
-    await expect(resolveShellEnv({ base, platform: "win32" })).resolves.toBe(base)
+  it("uses Windows user paths without launching a Unix login shell", async () => {
+    const base = { Path: "C:\\Windows", USERPROFILE: "C:\\Users\\Me", APPDATA: "C:\\Roaming" }
+    const env = await resolveShellEnv({ base, platform: "win32" })
+    expect(env.HOME).toBe(base.USERPROFILE)
+    expect(env.PATH?.split(";")).toEqual([
+      "C:\\Windows",
+      "C:\\Roaming\\npm",
+      "C:\\Users\\Me\\.local\\bin"
+    ])
+    expect(Object.keys(env).filter((key) => key.toLowerCase() === "path")).toEqual(["PATH"])
+  })
+
+  it("finds globally installed Windows tools with an explicit npm prefix", async () => {
+    const env = await resolveShellEnv({
+      base: {
+        Path: "C:\\Windows",
+        USERPROFILE: "C:\\Users\\Me",
+        NPM_CONFIG_PREFIX: "D:\\Agent tools"
+      },
+      platform: "win32"
+    })
+    expect(env.PATH?.split(";")).toContain("D:\\Agent tools")
   })
 
   it("honors a custom timeout", async () => {

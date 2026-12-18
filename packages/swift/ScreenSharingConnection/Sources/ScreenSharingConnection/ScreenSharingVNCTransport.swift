@@ -5,8 +5,15 @@ import ScreenSharingV2
 public final class ScreenSharingVNCTransport: ScreenSharingTransport {
   public typealias Open = @Sendable () async throws -> (client: RFBClient, outcome: RFBHandshake.Outcome)
 
+  public struct Options: Sendable {
+    let arbitratedByServer: Bool
+    let viewOnly: Bool
+    let resizesDesktop: Bool
+    let supportsAudio: Bool
+  }
+
   private let openClient: Open
-  private let arbitratedByServer: Bool
+  private let options: Options
   private let viewerName: String?
   private let keys: VNCKeyTranslator
   private let scroll: VNCScrollInput
@@ -15,11 +22,11 @@ public final class ScreenSharingVNCTransport: ScreenSharingTransport {
   public var switchesDisplayByReconnecting: Bool { true }
 
   public init(
-    open: @escaping Open, arbitratedByServer: Bool, viewerName: String? = nil,
+    open: @escaping Open, options: Options, viewerName: String? = nil,
     keys: VNCKeyTranslator = VNCKeyTranslator(), scroll: VNCScrollInput = .wheel
   ) {
     openClient = open
-    self.arbitratedByServer = arbitratedByServer
+    self.options = options
     self.viewerName = viewerName
     self.keys = keys
     self.scroll = scroll
@@ -40,8 +47,9 @@ public final class ScreenSharingVNCTransport: ScreenSharingTransport {
 
     let session = VNCScreenSharingSession(
       client: opened.client, parameters: opened.outcome.parameters, keys: keys,
-      leaseChannel: arbitratedByServer ? opened.client.controlChannel : nil,
-      viewerName: viewerName ?? VNCViewerName.thisDevice, scroll: scroll)
+      leaseChannel: options.arbitratedByServer ? opened.client.controlChannel : nil,
+      viewerName: viewerName ?? VNCViewerName.thisDevice, scroll: scroll,
+      viewOnly: options.viewOnly, resizesDesktop: options.resizesDesktop, supportsAudio: options.supportsAudio)
     self.session = session
     report(.opened(session))
     report(.entered(.waitingForVideo))

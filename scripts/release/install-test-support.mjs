@@ -37,6 +37,7 @@ for (const [command, body] of Object.entries({
   tee: 'printf "tee %s: %s\\n" "$*" "$(cat)" >> "$TEST_SERVICES"',
   systemctl: 'printf "%s\\n" "$*" >> "$TEST_SERVICES"',
   launchctl: 'printf "launchctl %s\\n" "$*" >> "$TEST_SERVICES"',
+  "powershell.exe": 'printf "%s\\n" "$*"',
   osascript: "exit 0",
   sysctl: 'printf "%s\\n" "${TEST_HW_ARM64:-}"',
   hdiutil: "exit 71",

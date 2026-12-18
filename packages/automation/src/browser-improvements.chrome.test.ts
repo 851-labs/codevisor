@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { createServer, type ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -7,6 +7,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server"
 import { afterAll, beforeAll, describe, expect, it as baseIt, vi } from "vitest"
 
 import { emulateBrowserFocus, observeCdp } from "./browser-cdp-test-support.js"
+import { removeChromeTestDirectory } from "./browser-chrome-test-support.js"
 import { makeBrowserUseProvider } from "./browser-use-provider.js"
 import { expectRecord, expectString, recordOrEmpty } from "./unknown-values.js"
 
@@ -73,7 +74,7 @@ afterAll(async () => {
   } finally {
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))
-    rmSync(directory, { recursive: true, force: true })
+    await removeChromeTestDirectory(directory)
     vi.restoreAllMocks()
   }
 })

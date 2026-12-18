@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto"
-import { mkdir, symlink, writeFile, chmod } from "node:fs/promises"
+import { mkdir, writeFile, chmod } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
 import type { ClaudeAgentLaunch } from "@codevisor/adapter-opencode"
-import type { HarnessAccountContext } from "@codevisor/agent-runtime"
+import { linkProfileResource, type HarnessAccountContext } from "@codevisor/agent-runtime"
 import {
   atomicWriteJson,
   MANAGED_REFRESH_PREFIX,
@@ -14,7 +14,7 @@ import {
   type ProviderOAuthHarness
 } from "@codevisor/harness-manager"
 
-import { errorCode, field } from "../unknown-values.js"
+import { field } from "../unknown-values.js"
 import type { PointerVault } from "./credential-pointers.js"
 import {
   prepareProviderAuthDocument,
@@ -57,10 +57,6 @@ type ProviderManifest = {
   url: string
   providers: Record<string, ManifestProvider>
 }
-interface ResourceLink {
-  readonly source: string
-  readonly destination: string
-}
 const script = async (path: string, content: string) => {
   await mkdir(dirname(path), privateDirectory)
   await writeFile(path, content, { mode: 0o600 })
@@ -69,13 +65,6 @@ const script = async (path: string, content: string) => {
 const executableScript = async (path: string, content: string) => {
   await script(path, content)
   await chmod(path, 0o700)
-}
-const linkResource = async (link: ResourceLink) => {
-  try {
-    await symlink(link.source, link.destination)
-  } catch (cause) {
-    if (errorCode(cause) !== "EEXIST") throw cause
-  }
 }
 
 const OPENCODE_MANAGED_REFRESH = `${MANAGED_REFRESH_PREFIX}managed`
@@ -235,7 +224,7 @@ export const makeSharedProviderRuntime = (options: {
 
     const source = dirname(nativePath)
     await mkdir(join(source, "sessions"), privateDirectory)
-    for (const link of resourceLinks(source, root, piResources)) await linkResource(link)
+    await linkResources(source, root, piResources)
     const settings = await readProviderDocument(join(source, "settings.json"))
     await atomicWriteJson(join(root, "settings.json"), piRuntimeSettings(settings, source))
     await atomicWriteJson(join(root, "auth.json"), auth)
@@ -265,9 +254,9 @@ export const makeSharedProviderRuntime = (options: {
     const runtimeEnv = openCodeEnv(base, root, source, env)
     const data = join(root, "data", "opencode")
     await mkdir(data, privateDirectory)
-    for (const link of resourceLinks(source, data, openCodeResources)) {
-      await mkdir(link.source, privateDirectory)
-      await linkResource(link)
+    for (const name of openCodeResources) {
+      await mkdir(join(source, name), privateDirectory)
+      await linkProfileResource(join(source, name), join(data, name), "directory")
     }
 
     const path = join(data, "auth.json")
@@ -316,7 +305,7 @@ export const makeSharedProviderRuntime = (options: {
 
     const source = dirname(nativePath)
     await mkdir(join(source, "sessions"), privateDirectory)
-    for (const link of resourceLinks(source, root, grokResources)) await linkResource(link)
+    await linkResources(source, root, grokResources)
     if (plan.broker) {
       const curlConfig = join(root, "curl.conf")
       await script(curlConfig, grokCurlConfig(url, plan.broker.capability))
@@ -345,18 +334,27 @@ export const makeSharedProviderRuntime = (options: {
 }
 
 const privateDirectory = { recursive: true, mode: 0o700 }
-const piResources = ["sessions", "skills", "prompts", "themes", "models.json", "AGENTS.md"]
+const piResources = {
+  directories: ["sessions", "skills", "prompts", "themes"],
+  files: ["models.json", "AGENTS.md"]
+}
 const openCodeResources = ["storage", "snapshot", "worktree", "repos", "log", "bin"]
 
 const providerAuthRoot = (dataDir: string, harness: ProviderOAuthHarness, profile: string) =>
   join(dataDir, "provider-auth", harness, providerDigest(profile))
 
-const resourceLinks = (
+const linkResources = async (
   source: string,
   destination: string,
-  names: ReadonlyArray<string>
-): ReadonlyArray<ResourceLink> =>
-  names.map((name) => ({ source: join(source, name), destination: join(destination, name) }))
+  resources: { directories: string[]; files: string[] }
+): Promise<void> => {
+  for (const name of resources.directories) {
+    await linkProfileResource(join(source, name), join(destination, name), "directory")
+  }
+  for (const name of resources.files) {
+    await linkProfileResource(join(source, name), join(destination, name), "file")
+  }
+}
 
 const shareGrant = (
   auth: Record<string, unknown>,

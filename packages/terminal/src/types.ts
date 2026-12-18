@@ -33,6 +33,7 @@ export interface TerminalProcessTree {
 export interface TerminalSpawnRequest extends TerminalCreateRequest {
   readonly shell: string
   readonly env: NodeJS.ProcessEnv
+  readonly initialCursor?: { readonly row: number; readonly column: number }
   readonly resumeToken?: string
   readonly resumesProgram?: boolean
 }

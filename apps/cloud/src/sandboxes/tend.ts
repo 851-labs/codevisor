@@ -34,7 +34,7 @@ export const tendSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<
     await deps.records.put({ ...sandbox, power: "paused" })
     return
   }
-  const reach = sandboxReach(provider, providerMachineId)
+  const reach = sandboxReach(provider, sandbox)
   const archived = await linkedWorkspaceArchived(reach, sandbox).catch(async (cause: unknown) => {
     await deps.log(sandbox.id, [`Checking the workspace failed: ${messageOf(cause)}`])
     return false

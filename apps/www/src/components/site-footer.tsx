@@ -37,7 +37,8 @@ const FOOTER_COLUMNS: { heading: string; links: FooterLink[] }[] = [
       { href: "/docs", label: "Docs" },
       { href: "/docs/api-reference", label: "API reference" },
       GOOGLE_OAUTH_VERIFICATION_LINK,
-      { href: "/install.sh", label: "install.sh" }
+      { href: "/install.sh", label: "install.sh" },
+      { href: "/install.ps1", label: "install.ps1" }
     ]
   },
   {

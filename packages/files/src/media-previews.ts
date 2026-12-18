@@ -70,7 +70,7 @@ const videoFrame = (path: string, output: string): Promise<void> =>
         "-y",
         output
       ],
-      { stdio: ["ignore", "ignore", "pipe"] }
+      { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] }
     )
     let detail = ""
     child.stderr.on("data", (chunk) => {
@@ -100,7 +100,7 @@ const probeDuration = (path: string): Promise<number | undefined> =>
     const child = spawn(
       ffmpeg,
       ["-nostdin", "-hide_banner", "-protocol_whitelist", "file,pipe", "-i", path],
-      { stdio: ["ignore", "ignore", "pipe"] }
+      { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] }
     )
     let detail = ""
     child.stderr.on("data", (chunk) => {

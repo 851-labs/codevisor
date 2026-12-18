@@ -21,6 +21,7 @@ export const runCli = (
 ): Promise<CliResult> =>
   new Promise((resolve) => {
     const child = spawn(path, [...args], {
+      windowsHide: true,
       env,
       stdio: ["pipe", "pipe", "pipe"],
       timeout: timeoutMs,

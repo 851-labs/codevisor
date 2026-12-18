@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, delimiter, join } from "node:path"
+import { basename, delimiter, join, win32 } from "node:path"
 import { fileURLToPath } from "node:url"
 
 export const BUNDLED_GHOSTTY_RESOURCES_DIRECTORY = fileURLToPath(
@@ -31,6 +31,9 @@ export const withShellIntegration = (
     GHOSTTY_RESOURCES_DIR: resources,
     GHOSTTY_SHELL_FEATURES: SHELL_FEATURES
   }
+  if (options.platform === "win32" && /^(powershell|pwsh)(\.exe)?$/i.test(win32.basename(shell))) {
+    return { args: args.length === 0 ? powerShellPrompt : args, env }
+  }
   const integrated = (() => {
     switch (basename(shell)) {
       case "bash":
@@ -49,6 +52,19 @@ export const withShellIntegration = (
   })()
   return { args: integrated ?? args, env }
 }
+
+const powerShellPrompt = [
+  "-NoLogo",
+  "-NoExit",
+  "-Command",
+  `$global:CodevisorPrompt = $function:prompt
+function global:prompt {
+  if ($PWD.Provider.Name -eq 'FileSystem') {
+    [Console]::Write(([string][char]27 + ']7;' + ([uri]$PWD.ProviderPath).AbsoluteUri + [char]7))
+  }
+  & $global:CodevisorPrompt
+}`
+]
 
 const setupBash = (
   args: ReadonlyArray<string>,

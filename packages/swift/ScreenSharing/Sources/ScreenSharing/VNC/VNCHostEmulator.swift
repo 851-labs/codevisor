@@ -4,6 +4,7 @@ import Foundation
 final class VNCHostEmulator {
   let controlChannel: ScreenSharingLocalChannel<ScreenSharingControlMessage>
   let clipboardChannel: ScreenSharingLocalChannel<ScreenSharingClipboardMessage>
+  private var audioHost: ScreenSharingLocalChannel<ScreenSharingAudioMessage>?
   private let controlHost: ScreenSharingLocalChannel<ScreenSharingControlMessage>
   private let clipboardHost: ScreenSharingLocalChannel<ScreenSharingClipboardMessage>
   private let translator: VNCInputTranslator
@@ -80,7 +81,29 @@ final class VNCHostEmulator {
     }
   }
 
+  func makeAudioChannel() -> ScreenSharingLocalChannel<ScreenSharingAudioMessage> {
+    let (viewer, host) = ScreenSharingLocalChannel<ScreenSharingAudioMessage>.pair()
+    audioHost = host
+    host.onMessage = { [weak self] message in
+      switch message {
+      case .subscribe: self?.sendControlText("audio:subscribe")
+      case .unsubscribe: self?.sendControlText("audio:unsubscribe")
+      case .packet: break
+      }
+    }
+    return viewer
+  }
+
   private func receiveControlText(_ text: String) {
+    if text.hasPrefix("audio:") {
+      guard let audioHost, text.utf8.count <= 5_470,
+        let bytes = Data(base64Encoded: String(text.dropFirst("audio:".count))),
+        case .packet(let packet) = try? ScreenSharingAudioMessage.decode(bytes),
+        packet.frames == ScreenSharingAudioFormat.framesPerPacket
+      else { return }
+      audioHost.send(.packet(packet))
+      return
+    }
     if let message = RFBControlLeaseMessage.decode(text) {
       serverLease(message)
       return
@@ -177,6 +200,7 @@ final class VNCHostEmulator {
   func close() {
     lease = nil
     transfer.cancel()
+    audioHost?.close()
     controlHost.close()
     clipboardHost.close()
     controlOutbox?.finish()

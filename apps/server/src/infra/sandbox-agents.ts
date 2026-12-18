@@ -1,7 +1,7 @@
+import type { SandboxRemote } from "@codevisor/sandboxes"
 import type { SyncEntryRecord } from "@codevisor/sync"
 
 import { run } from "../server-context.js"
-import type { SandboxRemote } from "./sandbox-remote.js"
 import { HARNESSES_NAMESPACE, type OneWaySyncSource } from "./sandbox-sync.js"
 
 export interface AgentWait {

@@ -1,4 +1,4 @@
-import { join, resolve } from "node:path"
+import { isAbsolute, join, resolve, sep } from "node:path"
 
 import { FileError, type FileErrorCode, type FileService } from "@codevisor/files"
 
@@ -9,7 +9,8 @@ export const expandMachineHome = async (
   requested: string
 ): Promise<string> => {
   if (requested === "~") return files.homeDirectory()
-  if (requested.startsWith("~/")) return join(await files.homeDirectory(), requested.slice(2))
+  if (requested.startsWith("~/") || requested.startsWith(`~${sep}`))
+    return join(await files.homeDirectory(), requested.slice(2))
   return requested
 }
 
@@ -18,7 +19,7 @@ export const expandFsPath = async (
   requested: string
 ): Promise<string> => {
   const expanded = await expandMachineHome(files, requested)
-  if (!expanded.startsWith("/")) {
+  if (!isAbsolute(expanded)) {
     throw new HttpFailure(400, `Path must be absolute: ${requested}`, "invalid_path")
   }
   return resolve(expanded)

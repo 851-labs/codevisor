@@ -55,7 +55,6 @@ public final class ScreenSharingConnections {
     machine.target = target
     if let heartbeatInterval { machine.heartbeatInterval = heartbeatInterval }
     machine.presentsTiles = false
-    machine.makeVNCTransport = nil
     watchTargets(on: machineId)
     return manager.connection(for: machine)
   }
@@ -159,9 +158,9 @@ public final class ScreenSharingConnections {
       id: machineId, channel: { channel(machineId) }, connector: source.connector(), appName: source.appName(),
       signer: signer, installId: try ScreenSharingInstallIdentity.id(forKey: signer.key),
       presentsTiles: true,
-      makeVNCTransport: { displayId, arbitratedByServer in
+      makeVNCTransport: { displayId, options in
         ScreenSharingVNCTransport(
-          open: { try await openVNC(machineId, displayId) }, arbitratedByServer: arbitratedByServer)
+          open: { try await openVNC(machineId, displayId) }, options: options)
       })
     machine.isReady = { isReady(machineId) }
     machine.userAsked = { userAsked(machineId) }

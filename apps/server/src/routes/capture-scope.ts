@@ -19,7 +19,8 @@ export const capturablePath = async (
   return real
 }
 
-const temporaryFolders = [tmpdir(), "/tmp", "/var/folders"]
+const temporaryFolders =
+  process.platform === "win32" ? [tmpdir()] : [tmpdir(), "/tmp", "/var/folders"]
 
 const captureRoots = async (cwd: string | undefined): Promise<ReadonlyArray<string>> => {
   const candidates = [cwd, ...temporaryFolders].filter((folder) => folder !== undefined)

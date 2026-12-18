@@ -291,6 +291,7 @@ describe("restarting terminals after the server restarts", () => {
 
     const spawner = makeSpawner()
     const restarted = restart(snapshot, spawner)
+    expect(spawner.requests[0]?.initialCursor).toEqual({ column: 1, row: after.split("\n").length })
     spawner.handlers[0]!.onOutput("back")
     const screen = await run(restarted.readScreen(snapshot.terminals[0]!.terminalId, "text"))
     expect(screen).toBe(after)

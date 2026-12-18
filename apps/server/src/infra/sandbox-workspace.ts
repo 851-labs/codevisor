@@ -1,8 +1,8 @@
 import type { Sandbox, Project } from "@codevisor/api"
+import type { SandboxRemote } from "@codevisor/sandboxes"
 
 import { cloneFailure, NO_GIT_ACCESS, type SandboxGitAccess } from "./sandbox-git.js"
 import { askSandbox } from "./sandbox-remote-calls.js"
-import type { SandboxRemote } from "./sandbox-remote.js"
 import { bringBackChats } from "./sandbox-saved-chats.js"
 import { bringBackWork, startsOnNewBranch } from "./sandbox-saved-work.js"
 import type { SandboxSetupProgress } from "./sandbox-setup-log.js"

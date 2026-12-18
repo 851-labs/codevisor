@@ -23,6 +23,21 @@ struct FileHTMLPreviewAddressTests {
     #expect(FileHTMLPreviewAddress.path(of: escape) == nil)
   }
 
+  @Test func windowsPreviewKeepsDriveAndChecksBothSeparators() throws {
+    let site = FileHTMLPreviewAddress(document: #"C:\site\a b\index.html"#, rootPath: #"C:\work"#)
+    let style = try #require(URL(string: "style.css", relativeTo: site.pageURL)?.absoluteURL)
+    let path = try #require(FileHTMLPreviewAddress.path(of: style))
+
+    #expect(site.isPage(site.pageURL))
+    #expect(path == "C:/site/a b/style.css")
+    #expect(site.allows(path))
+    #expect(site.allows("C:/work/asset.png"))
+    #expect(!site.allows("D:/work/asset.png"))
+    #expect(!site.allows(#"C:/work/..\private.txt"#))
+    let escape = try #require(URL(string: "codevisor-file://preview/C:/work/..%5Cprivate.txt"))
+    #expect(FileHTMLPreviewAddress.path(of: escape) == nil)
+  }
+
   @Test("Paths round-trip through preview URLs, including spaces and home-relative paths")
   func roundTrip() {
     for path in ["/work/My Site/index.html", "~/Desktop/page.html", "/work/a#b?.html"] {

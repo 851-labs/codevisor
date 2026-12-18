@@ -1,7 +1,7 @@
 import type { Sandbox } from "@codevisor/api"
 import {
   sandboxLifecycle,
-  startServerScript,
+  startServerRequest,
   type SandboxProvider
 } from "@codevisor/sandboxes/core"
 
@@ -53,7 +53,7 @@ export const startSandbox = async (
       options,
       reason
     )
-    await startServer(deps, provider, awake.providerMachineId)
+    await startServer(deps, provider, awake.providerMachineId, sandbox.platform)
     await waitUntilOnline(deps, sandbox)
     const {
       power: _power,
@@ -91,7 +91,7 @@ export const startForCleanup = async (
   if (state === "starting") throw new Error(`${sandbox.name} is still starting`)
   if (state !== "running") return startSandbox(deps, { ...sandbox, power: "paused" }, "cleanup")
 
-  await startServer(deps, provider, id)
+  await startServer(deps, provider, id, sandbox.platform)
   const { power: _power, ...running } = sandbox
   return running
 }
@@ -99,11 +99,13 @@ export const startForCleanup = async (
 const startServer = async (
   deps: ManagerDeps,
   provider: SandboxProvider,
-  providerMachineId: string
+  providerMachineId: string,
+  platform: Sandbox["platform"]
 ): Promise<void> => {
-  const started = await provider.exec(providerMachineId, {
-    script: startServerScript(deps.bootstrap.serverEnvironment)
-  })
+  const started = await provider.exec(
+    providerMachineId,
+    startServerRequest(platform, deps.bootstrap.serverEnvironment)
+  )
   if (started.exitCode !== 0) throw new Error(`Codevisor didn't start: ${started.stderr.trim()}`)
 }
 

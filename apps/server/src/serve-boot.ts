@@ -18,6 +18,7 @@ import {
 } from "@codevisor/mcp"
 
 import { type LinuxDesktops, linuxDesktops } from "./desktop/desktop-boot.js"
+import { windowsDesktops } from "./desktop/windows-desktop.js"
 import { makeCloudServerControl, startCloudBridge } from "./infra/cloud-bridge.js"
 import { makeCloudInbox } from "./infra/cloud-inbox.js"
 import { resolveLogsDir } from "./infra/data-dir.js"
@@ -52,9 +53,13 @@ export const screenSharingProvider = (
 ): Omit<LinuxDesktops, "desktops"> & {
   readonly screenSharing: ((request: ScreenSharingRequest) => Promise<unknown>) | undefined
   readonly desktops: VNCDesktops | undefined
+  readonly makeComputerProvider?: ReturnType<typeof windowsDesktops>["makeComputerProvider"]
 } => {
   const native = nativeScreenSharing(dataDir)
   if (native !== undefined) return { screenSharing: native, ...noLinuxDesktops }
+
+  if (process.platform === "win32")
+    return { ...noLinuxDesktops, screenSharing: undefined, ...windowsDesktops(dataDir) }
 
   const cli = join(dirname(fileURLToPath(import.meta.url)), "cli.js")
   return { screenSharing: undefined, ...linuxDesktops({ dataDir, logsDir: resolveLogsDir(), cli }) }
@@ -101,13 +106,15 @@ export const SERVER_UPDATE_CHECK_TTL_MS = 15 * 60 * 1_000
 
 export const resolveServeModes = (
   args: Readonly<Record<string, string>>,
-  host: string
+  host: string,
+  platform: NodeJS.Platform = process.platform
 ): {
   readonly authMode: "none" | "token"
   readonly directPathMode: "enabled" | "disabled"
   readonly resolvedKind: "local" | "remote"
 } => {
-  const authMode = args.auth ?? (host === "127.0.0.1" ? "none" : "token")
+  const defaultAuth = platform !== "win32" && host === "127.0.0.1" ? "none" : "token"
+  const authMode = args.auth ?? defaultAuth
   if (authMode !== "none" && authMode !== "token") {
     throw new Error("--auth must be either none or token")
   }

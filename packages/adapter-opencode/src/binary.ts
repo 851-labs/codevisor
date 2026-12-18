@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process"
-import { accessSync, constants, statSync } from "node:fs"
-import { delimiter, join } from "node:path"
 
-import { binaryIdentity, OPENCODE_INSTALL_PATH } from "@codevisor/agent-runtime"
+import {
+  executablePaths,
+  harnessInvocation,
+  binaryIdentity,
+  OPENCODE_INSTALL_PATH
+} from "@codevisor/agent-runtime"
 
 export interface OpenCodeBinaryDeps {
   readonly candidates?: (env: NodeJS.ProcessEnv) => ReadonlyArray<string>
@@ -10,24 +13,10 @@ export interface OpenCodeBinaryDeps {
 }
 
 /* v8 ignore start */
-const executable = (path: string): boolean => {
-  try {
-    accessSync(path, constants.X_OK)
-    return statSync(path).isFile()
-  } catch {
-    return false
-  }
-}
-
-const defaultCandidates = (env: NodeJS.ProcessEnv): ReadonlyArray<string> => {
-  const onPath = (env.PATH ?? "").split(delimiter).flatMap((directory) => {
-    const path = join(directory, "opencode")
-    return directory.length > 0 && executable(path) ? [path] : []
-  })
-  const installed =
-    env.HOME === undefined ? undefined : OPENCODE_INSTALL_PATH.replace(/^~/, env.HOME)
-  return installed !== undefined && executable(installed) ? [...onPath, installed] : onPath
-}
+const defaultCandidates = (env: NodeJS.ProcessEnv): ReadonlyArray<string> => [
+  ...executablePaths("opencode", env),
+  ...executablePaths(OPENCODE_INSTALL_PATH, env)
+]
 
 const versions = new Map<
   string,
@@ -42,7 +31,11 @@ const defaultReadVersion = (path: string): string | undefined => {
   }
   let output: string | undefined
   try {
-    output = execFileSync(path, ["--version"], { encoding: "utf8", timeout: 5_000 })
+    output = execFileSync(...harnessInvocation(path, ["--version"]), {
+      windowsHide: true,
+      encoding: "utf8",
+      timeout: 5_000
+    })
   } catch {
     output = undefined
   }

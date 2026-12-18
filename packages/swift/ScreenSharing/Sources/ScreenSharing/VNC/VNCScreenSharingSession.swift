@@ -2,12 +2,14 @@ import Foundation
 
 @MainActor
 public final class VNCScreenSharingSession: ScreenSharingViewingSession {
-  public let capabilities: ScreenSharingCapabilities = [.control, .clipboard]
+  public let capabilities: ScreenSharingCapabilities
   public let frames = ScreenSharingFrameMailbox()
   public let metrics: ScreenSharingMetrics
-  public var control: (any ScreenSharingMessageChannel<ScreenSharingControlMessage>)? { emulator.controlChannel }
+  public var control: (any ScreenSharingMessageChannel<ScreenSharingControlMessage>)? {
+    capabilities.contains(.control) ? emulator.controlChannel : nil
+  }
   public var clipboard: (any ScreenSharingMessageChannel<ScreenSharingClipboardMessage>)? {
-    emulator.clipboardChannel
+    capabilities.contains(.clipboard) ? emulator.clipboardChannel : nil
   }
   public private(set) var failure: String?
   public var onConnectionChanged: ((String) -> Void)?
@@ -17,6 +19,7 @@ public final class VNCScreenSharingSession: ScreenSharingViewingSession {
   let client: RFBClient
   private let translator: VNCInputTranslator
   private let emulator: VNCHostEmulator
+  private let audio: ScreenSharingViewerAudio?
   private let publisher = VNCFramePublisher()
   private let transportName: String
   private let outbox: AsyncStream<RFBClientMessage>.Continuation
@@ -36,7 +39,8 @@ public final class VNCScreenSharingSession: ScreenSharingViewingSession {
   private var quality = VNCQualityPolicy()
   public private(set) var closed = false
   public let initialDesktopSize: (width: Int, height: Int)?
-  public var resizesDesktop: Bool { true }
+  public let resizesDesktop: Bool
+  public var supportsAudio: Bool { audio != nil }
   public var linkBitsPerSecond: Double? { quality.bitsPerSecond }
 
   public init(
@@ -44,9 +48,12 @@ public final class VNCScreenSharingSession: ScreenSharingViewingSession {
     keys: VNCKeyTranslator = VNCKeyTranslator(),
     leaseChannel: (any RFBControlChannel)? = nil, viewerName: String = VNCViewerName.thisDevice,
     scroll: VNCScrollInput = .wheel,
+    viewOnly: Bool = false, resizesDesktop: Bool = true, supportsAudio: Bool = false,
     sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) {
     self.client = client
+    capabilities = viewOnly ? [] : [.control, .clipboard]
+    self.resizesDesktop = resizesDesktop && !viewOnly
     self.metrics = metrics
     self.sleep = sleep
     desktopSize = (parameters.width, parameters.height)
@@ -62,8 +69,15 @@ public final class VNCScreenSharingSession: ScreenSharingViewingSession {
         guard (try? await client.send(message)) != nil else { break }
       }
     }
-    emulator = VNCHostEmulator(translator: translator, leaseChannel: leaseChannel, viewerName: viewerName) {
+    emulator = VNCHostEmulator(
+      translator: translator, leaseChannel: viewOnly ? nil : leaseChannel, viewerName: viewerName
+    ) {
       continuation.yield($0)
+    }
+    if supportsAudio, !viewOnly, leaseChannel != nil {
+      audio = ScreenSharingViewerAudio(channel: emulator.makeAudioChannel(), metrics: metrics)
+    } else {
+      audio = nil
     }
     metrics.label("decoder", "RFB")
     metrics.label("videoSize", "\(parameters.width) × \(parameters.height)")
@@ -133,6 +147,7 @@ public final class VNCScreenSharingSession: ScreenSharingViewingSession {
     guard !closed else { return }
     closed = true
     resizeTask?.cancel()
+    audio?.stop()
     emulator.close()
     outbox.finish()
     sender.cancel()
@@ -144,6 +159,7 @@ public final class VNCScreenSharingSession: ScreenSharingViewingSession {
   }
 
   public func requestDesktopSize(width: Int, height: Int) {
+    guard resizesDesktop else { return }
     desiredSize = (
       min(max(width, Self.desktopSizeRange.width.lowerBound), Self.desktopSizeRange.width.upperBound),
       min(max(height, Self.desktopSizeRange.height.lowerBound), Self.desktopSizeRange.height.upperBound)
@@ -196,7 +212,15 @@ public final class VNCScreenSharingSession: ScreenSharingViewingSession {
     Task { try? await client.setQualityLevel(level) }
   }
 
-  public func setClipboardSharing(_ enabled: Bool) { emulator.sharing = enabled }
+  public func setAudioEnabled(_ enabled: Bool) {
+    if !closed { audio?.setEnabled(enabled) }
+  }
+
+  public func setAudioVolume(_ volume: Float) { audio?.setVolume(volume) }
+
+  public func setClipboardSharing(_ enabled: Bool) {
+    if capabilities.contains(.clipboard) { emulator.sharing = enabled }
+  }
   private var richClipboard = false
   public var onRichClipboardSupported: (() -> Void)? {
     didSet { if richClipboard { onRichClipboardSupported?() } }

@@ -1,5 +1,6 @@
 import AppKit
 import CodevisorClient
+import CodevisorCore
 import CodevisorUI
 import CodevisorCore
 import SwiftUI
@@ -346,7 +347,7 @@ struct WorkspaceInspectorFileTreeView: View {
     endRename(refocus: viaKeyboard)
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed != row.entry.name else { return }
-    guard Self.isUsableName(trimmed) else {
+    guard ServerFilePath.isValidName(trimmed, in: row.entry.path) else {
       model.transfers.report("“\(trimmed)” can't be used as a name.")
       return
     }
@@ -408,11 +409,7 @@ struct WorkspaceInspectorFileTreeView: View {
   private static func dropDirectory(for rowId: String, in model: WorkspaceInspectorFileTreeModel) -> String? {
     guard let row = model.rows.first(where: { $0.id == rowId }) else { return nil }
     if row.entry.isDirectory { return row.id }
-    return (row.id as NSString).deletingLastPathComponent
-  }
-
-  private static func isUsableName(_ name: String) -> Bool {
-    !name.isEmpty && !name.contains("/") && name != "." && name != ".."
+    return ServerFilePath.parent(of: row.id)
   }
 
   private static func deletionTitle(_ entries: [ServerFileEntry]) -> String {

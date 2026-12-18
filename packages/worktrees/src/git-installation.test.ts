@@ -20,6 +20,14 @@ const commandLineTools = "/Library/Developer/CommandLineTools"
 const applePath = "/usr/bin:/bin"
 
 describe("locating Git", () => {
+  it("finds Git for Windows after a quoted entry on a case-preserved Path", () => {
+    const path = "C:\\Program Files\\Git\\cmd\\git.exe"
+    const host = hostOf({ platform: "win32", executables: [path] })
+    const env = { Path: 'D:\\tools;"C:\\Program Files\\Git\\cmd";C:\\Windows' }
+
+    expect(locateGit(env, host)).toEqual({ state: "ready", path })
+  })
+
   it("uses Apple's Git when the developer tools behind it are installed", () => {
     const mac = hostOf({
       executables: ["/usr/bin/git", `${commandLineTools}/usr/bin/git`],

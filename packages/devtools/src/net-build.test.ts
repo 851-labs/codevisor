@@ -80,7 +80,8 @@ const fs = require("node:fs")
 const args = process.argv.slice(2)
 fs.appendFileSync(${JSON.stringify(calls)}, "cargo " + args.join(" ") + "\\n")
 const target = args.includes("--target") ? args[args.indexOf("--target") + 1].split(".")[0] + "/" : ""
-const library = "target/" + target + "release/libcodevisor_net_node." + (process.platform === "linux" ? "so" : "dylib")
+const file = target.includes("windows") ? "codevisor_net_node.dll" : "libcodevisor_net_node." + (process.platform === "linux" ? "so" : "dylib")
+const library = "target/" + target + "release/" + file
 fs.mkdirSync(require("node:path").dirname(library), { recursive: true })
 fs.writeFileSync(library, "host addon")
 `
@@ -90,7 +91,11 @@ fs.writeFileSync(library, "host addon")
     vi.stubEnv("HOME", join(root, "home"))
 
     await buildNodeAddon(repoRoot, hostTarget(), { PATH: process.env.PATH })
+    await buildNodeAddon(repoRoot, "win32-x64", { PATH: process.env.PATH })
     await buildSwiftFramework(repoRoot, { PATH: process.env.PATH })
+    expect(
+      await readFile(join(repoRoot, "packages/net/native/win32-x64/codevisor_net.node"), "utf8")
+    ).toBe("host addon")
 
     expect(
       await readFile(
@@ -102,6 +107,7 @@ fs.writeFileSync(library, "host addon")
       "1.98.1\n"
     )
     const log = await readFile(calls, "utf8")
+    expect(log).toMatch(/cargo xwin build .*--target x86_64-pc-windows-msvc/)
     expect(log).toContain("rustup toolchain install 1.98.1 --profile minimal")
     expect(log).toMatch(
       process.platform === "linux"
@@ -111,8 +117,8 @@ fs.writeFileSync(library, "host addon")
   })
 
   it("refuses targets it can't build from this host", async () => {
-    await expect(buildNodeAddon("/repo", "win32-x64")).rejects.toThrow(
-      /can't build the codevisor-net addon for win32-x64/
+    await expect(buildNodeAddon("/repo", "freebsd-x64")).rejects.toThrow(
+      /can't build the codevisor-net addon for freebsd-x64/
     )
   })
 })

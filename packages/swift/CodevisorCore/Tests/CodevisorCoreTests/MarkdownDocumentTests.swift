@@ -5,6 +5,24 @@ import Testing
 @Suite("Markdown document paths and persistence")
 struct MarkdownDocumentTests {
   @Test(arguments: [
+    (#"C:\Users\Ada\notes.md:15"#, "C:/Users/Ada/notes.md"),
+    ("file:///D:/My%20notes/Guide.md", "D:/My notes/Guide.md"),
+    (#"..\reference\notes.md"#, "C:/repo/reference/notes.md"),
+    ("/guide.md", "C:/guide.md"),
+    ("../../../guide.md", "C:/guide.md"),
+  ])
+  func resolvesWindowsLinks(target: String, expected: String) {
+    #expect(MarkdownDocumentPath.resolve(target, relativeTo: #"C:\repo\docs"#) == expected)
+  }
+
+  @Test(arguments: [
+    #"\\server\share\test.md"#, "file://example.org/share/report.md", "C:relative.md", "https://example.org",
+  ])
+  func rejectsNetworkAndAmbiguousWindowsLinks(target: String) {
+    #expect(MarkdownDocumentPath.resolve(target, relativeTo: #"C:\repo"#) == nil)
+  }
+
+  @Test(arguments: [
     ("docs/audit.md", "/workspace/docs/audit.md"),
     ("./docs/../audit.md:42", "/workspace/audit.md"),
     ("audit.md:42:8", "/workspace/audit.md"),

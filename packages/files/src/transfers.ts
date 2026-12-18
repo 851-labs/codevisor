@@ -6,6 +6,8 @@ import { basename, dirname, join } from "node:path"
 import { PassThrough, type Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 
+import { tarExecutable } from "@codevisor/processes/commands"
+
 import { claimKeptBothPath } from "./kept-both.js"
 
 export interface ByteRange {
@@ -67,8 +69,9 @@ const discard = (path: string): Promise<void> => rm(path, { force: true })
 
 export const archiveItem = async (path: string): Promise<Readable> => {
   await stat(path)
-  const tar = spawn("tar", ["-c", "-f", "-", "-C", dirname(path), `./${basename(path)}`], {
+  const tar = spawn(tarExecutable, ["-c", "-f", "-", "-C", dirname(path), `./${basename(path)}`], {
     env: { ...process.env, COPYFILE_DISABLE: "1" },
+    windowsHide: true,
     stdio: ["ignore", "pipe", "ignore"]
   })
   const archive = new PassThrough()

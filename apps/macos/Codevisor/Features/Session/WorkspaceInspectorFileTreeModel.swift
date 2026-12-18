@@ -1,4 +1,5 @@
 import CodevisorClient
+import CodevisorCore
 import Foundation
 import Observation
 
@@ -83,7 +84,7 @@ final class WorkspaceInspectorFileTreeModel {
     guard let client else { return nil }
 
     let parent = Self.parent(of: entry.path)
-    let target = (parent as NSString).appendingPathComponent(name)
+    let target = ServerFilePath.appending(name, to: parent)
     let moved = await transfers.perform("Renaming \(entry.name)") {
       try await client.moveFile(from: entry.path, to: target)
     }
@@ -139,14 +140,14 @@ final class WorkspaceInspectorFileTreeModel {
   }
 
   private func forget(_ path: String) {
-    let isInside = { (key: String) in key == path || key.hasPrefix(path + "/") }
+    let isInside = { (key: String) in key == path || ServerFilePath.relative(key, to: path) != nil }
     listings = listings.filter { !isInside($0.key) }
     errors = errors.filter { !isInside($0.key) }
     expanded = expanded.filter { !isInside($0) }
   }
 
   private static func parent(of path: String) -> String {
-    (path as NSString).deletingLastPathComponent
+    ServerFilePath.parent(of: path)
   }
 
   private func load(_ directory: String) async {

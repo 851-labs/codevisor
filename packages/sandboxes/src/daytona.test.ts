@@ -29,6 +29,10 @@ const fakeDaytona = (
 ) => {
   const calls: unknown[] = []
   const client: DaytonaClient = {
+    runWindows: (id, request, timeoutMs) => {
+      calls.push({ windows: id, request, timeoutMs })
+      return Promise.resolve(ok)
+    },
     create: (request, onLog) => {
       calls.push({ create: request })
       onLog("Building image")
@@ -125,6 +129,86 @@ describe("Daytona provider", () => {
         }
       }
     ])
+  })
+
+  it("uses Windows VM sizes without Linux resources and preserves the PowerShell input across reconnects", async () => {
+    const { client, calls } = fakeDaytona()
+    const options = readProfileOptions(DAYTONA_DEFINITION, {
+      platform: "win32",
+      cpu: 16,
+      snapshot: "debian",
+      macImage: "base-macos"
+    })
+    expect(options).toEqual({ platform: "win32", windowsSize: "windows-medium", pauseAfter: "30" })
+    const created = await makeDaytonaProvider(client).create(spec, options)
+    expect(created).toEqual({ providerMachineId: "sb-1", platform: "win32" })
+    const request = {
+      shell: "powershell" as const,
+      script: "[Console]::In.ReadToEnd()",
+      stdin: "hello"
+    }
+    await makeDaytonaProvider(client).exec(created.providerMachineId, request)
+    expect(calls).toEqual([
+      {
+        create: {
+          source: { kind: "windows", snapshot: "windows-medium" },
+          labels: tagged,
+          autoStopMinutes: 0
+        }
+      },
+      { windows: "sb-1", request, timeoutMs: 600000 }
+    ])
+  })
+
+  it("uses the custom Windows snapshot in place of a built-in size", async () => {
+    const { client, calls } = fakeDaytona()
+    const options = readProfileOptions(DAYTONA_DEFINITION, {
+      platform: "win32",
+      windowsSize: "windows-small",
+      windowsSnapshot: " custom-vm "
+    })
+    await makeDaytonaProvider(client).create(spec, options)
+    expect(calls).toEqual([
+      {
+        create: {
+          source: { kind: "windows", snapshot: "custom-vm" },
+          labels: tagged,
+          autoStopMinutes: 0
+        }
+      }
+    ])
+  })
+
+  it("checks a Windows size against Windows capacity in the selected region before provisioning", async () => {
+    const { client, calls } = fakeDaytona([], undefined, [
+      { regionId: "us", sandboxClass: "windows", maxCpu: 1, maxMemoryGiB: 4, maxDiskGiB: 30 },
+      { regionId: "us", sandboxClass: "container", maxCpu: 8, maxMemoryGiB: 32, maxDiskGiB: 60 },
+      { regionId: "eu", sandboxClass: "windows", maxCpu: 4, maxMemoryGiB: 16, maxDiskGiB: 50 }
+    ])
+    const options = { platform: "win32", windowsSize: "windows-medium" }
+    const provider = makeDaytonaProvider(client, "us")
+
+    expect(await provider.availability?.(options)).toContain("smaller Windows size")
+    await expect(provider.create(spec, options)).rejects.toThrow("smaller Windows size")
+    expect(await makeDaytonaProvider(client, "eu").availability?.(options)).toBeUndefined()
+    expect(await makeDaytonaProvider(client, "au").availability?.(options)).toContain("region")
+    expect(
+      await daytonaAdapter(() => client).accountMaximums?.({ apiKey: "k", target: "us" })
+    ).toEqual({ cpu: 8, memoryGiB: 32, diskGiB: 60 })
+    expect(calls).toEqual([])
+    await expect(
+      provider.create(spec, { ...options, windowsSize: "windows-small" })
+    ).resolves.toMatchObject({ platform: "win32" })
+  })
+
+  it("rejects a built-in Windows snapshot under a Linux profile without creating a VM", async () => {
+    const { client, calls } = fakeDaytona()
+    const options = readProfileOptions(DAYTONA_DEFINITION, { snapshot: "windows-medium" })
+
+    await expect(makeDaytonaProvider(client).create(spec, options)).rejects.toThrow(
+      "Select Windows"
+    )
+    expect(calls).toEqual([])
   })
 
   it("refuses resources above the account's limits, and leaves them to Daytona when it has none to give", () => {

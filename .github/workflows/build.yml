@@ -133,6 +133,36 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-server-windows-x64:
+    needs: [metadata, ci]
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build the Windows server
+        env:
+          CODEVISOR_VERSION: ${{ needs.metadata.outputs.version }}
+          CODEVISOR_BUILD_NUMBER: ${{ needs.metadata.outputs.build }}
+          CODEVISOR_LINEAR_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_LINEAR_OAUTH_CLIENT_JSON }}
+          CODEVISOR_SENTRY_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_SENTRY_OAUTH_CLIENT_JSON }}
+        run: bun run build:windows
+      - name: Install through PowerShell and check the Windows server
+        run: node scripts/release/verify-windows-install.mjs
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: codevisor-server-windows-x64
+          path: |
+            tmp/codevisor-server-windows-x64.tar.gz
+            tmp/codevisor-server-windows-x64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
+
   build-server-macos-x64:
     needs: [metadata, build-server-linux-x64]
     runs-on: macos-26-intel
@@ -201,6 +231,7 @@ jobs:
         metadata,
         build-server-linux-x64,
         build-server-linux-arm64,
+        build-server-windows-x64,
         build-server-macos-x64,
         build-macos,
         build-ios
@@ -219,7 +250,7 @@ jobs:
             --arg build_number "$BUILD" \
             --arg run_id "$GITHUB_RUN_ID" \
             --arg ghostty_stamp "$GHOSTTY_STAMP" \
-            '{channel: "alpha", version: $version, source_sha: $source_sha, build_number: $build_number, run_id: $run_id, ghostty_stamp: $ghostty_stamp}' \
+            '{channel: "alpha", version: $version, source_sha: $source_sha, build_number: $build_number, run_id: $run_id, ghostty_stamp: $ghostty_stamp, windows_server: true}' \
             > release-provenance.json
           cat release-provenance.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

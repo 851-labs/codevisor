@@ -1,4 +1,5 @@
 import CodevisorClient
+import CodevisorCore
 import Foundation
 
 nonisolated enum WorkspaceFileTransferOperations {
@@ -7,7 +8,7 @@ nonisolated enum WorkspaceFileTransferOperations {
   static func upload(
     _ local: URL, into directory: String, client: any CodevisorServerClienting
   ) async throws -> String {
-    let destination = remotePath(directory, local.lastPathComponent)
+    let destination = try remotePath(directory, local.lastPathComponent)
     guard try LocalFolderContents.isFolder(local) else {
       return try await client.putFile(from: local, toPath: destination, conflict: .keepBoth)
     }
@@ -52,7 +53,9 @@ nonisolated enum WorkspaceFileTransferOperations {
     }
   }
 
-  private static func remotePath(_ directory: String, _ relative: String) -> String {
-    directory.hasSuffix("/") ? directory + relative : "\(directory)/\(relative)"
+  private static func remotePath(_ directory: String, _ relative: String) throws -> String {
+    guard relative.split(separator: "/").allSatisfy({ ServerFilePath.isValidName(String($0), in: directory) })
+    else { throw CocoaError(.fileWriteInvalidFileName) }
+    return ServerFilePath.appending(relative, to: directory)
   }
 }

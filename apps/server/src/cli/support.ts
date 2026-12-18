@@ -1,3 +1,5 @@
+import { windowsPowerShell } from "@codevisor/processes/commands"
+
 import { DEFAULT_LISTEN_PORT, listenPortFile, parseListenPortFile } from "../infra/listen-port.js"
 import { field, recordField, stringField } from "../unknown-values.js"
 import { harnessSummaries, printRunningStatus, printUnavailableStatus } from "./status-output.js"
@@ -9,8 +11,13 @@ export interface ExecResult {
 }
 
 export interface CliDeps {
+  readonly platform: NodeJS.Platform
   readonly exec: (command: string, args: ReadonlyArray<string>) => Promise<ExecResult>
-  readonly execInteractive: (command: string, args: ReadonlyArray<string>) => Promise<number>
+  readonly execInteractive: (
+    command: string,
+    args: ReadonlyArray<string>,
+    environment?: Readonly<Record<string, string>>
+  ) => Promise<number>
   readonly spawnDetachedServer: (args: ReadonlyArray<string>, logPath: string) => Promise<number>
   readonly fetchJson: (
     url: string,
@@ -46,6 +53,7 @@ const UNIT = "codevisor-server.service"
 export const DEFAULT_PORT = DEFAULT_LISTEN_PORT
 
 const detectServiceManager = async (deps: CliDeps): Promise<ServiceManager> => {
+  if (deps.platform !== "linux") return { kind: "pidfile" }
   const system = await deps.exec("systemctl", ["cat", UNIT])
   if (system.code === 0) return { kind: "systemd-system", unitText: system.stdout }
   const user = await deps.exec("systemctl", ["--user", "cat", UNIT])
@@ -149,6 +157,8 @@ export interface UpdateCommandOptions extends CommandOptions {
   readonly alpha?: boolean | undefined
 }
 
+const startupAttempts = (deps: CliDeps): number => (deps.platform === "win32" ? 360 : 60)
+
 export const startCommand = async (
   deps: CliDeps,
   options: CommandOptions = {}
@@ -168,7 +178,7 @@ export const startCommand = async (
   }
 
   if (await isAnswering(deps, port)) {
-    if (!(await waitFor(deps, 60, () => isHealthy(deps, port)))) {
+    if (!(await waitFor(deps, startupAttempts(deps), () => isHealthy(deps, port)))) {
       deps.error(`Server on port ${port} did not finish starting; see ${logFilePath(deps)}`)
       return 1
     }
@@ -200,7 +210,7 @@ const spawnPidfileServer = async (deps: CliDeps, pinned: number | undefined): Pr
     logFilePath(deps)
   )
   deps.writeTextFile(pidFilePath(deps), `${pid}\n`)
-  if (!(await waitFor(deps, 60, () => isHealthy(deps, livePort())))) {
+  if (!(await waitFor(deps, startupAttempts(deps), () => isHealthy(deps, livePort())))) {
     deps.error(`Server did not become healthy on port ${livePort()}; see ${logFilePath(deps)}`)
     return 1
   }
@@ -217,11 +227,7 @@ export const stopCommand = async (deps: CliDeps, options: CommandOptions = {}): 
   const port = await resolvePort(deps, options.port, service)
   const pid = readPid(deps)
   if (pid !== undefined && deps.processAlive(pid)) {
-    deps.signal(pid, "SIGTERM")
-    if (!(await waitFor(deps, 20, () => Promise.resolve(!deps.processAlive(pid))))) {
-      deps.error(`Server (pid ${pid}) did not exit after SIGTERM`)
-      return 1
-    }
+    if (!(await stopProcess(deps, pid, port))) return 1
     deps.removeFile(pidFilePath(deps))
     deps.log("Codevisor server stopped")
     return 0
@@ -238,6 +244,24 @@ export const stopCommand = async (deps: CliDeps, options: CommandOptions = {}): 
   }
   deps.log("Codevisor server is not running")
   return 0
+}
+
+const stopProcess = async (deps: CliDeps, pid: number, port: number): Promise<boolean> => {
+  if (deps.platform === "win32") {
+    const health = await deps.fetchJson(`${baseUrl(port)}/v1/health`)
+    if (health?.status !== 200 || field(health.body, "processId") !== pid) {
+      deps.error(
+        `Cannot verify the server on port ${port} is process ${pid}. Check codevisor status.`
+      )
+      return false
+    }
+    await deps.fetchJson(`${baseUrl(port)}/v1/shutdown`, { method: "POST" })
+  } else {
+    deps.signal(pid, "SIGTERM")
+  }
+  if (await waitFor(deps, 20, () => Promise.resolve(!deps.processAlive(pid)))) return true
+  deps.error(`Server (pid ${pid}) did not exit after the stop request`)
+  return false
 }
 
 export const restartCommand = async (
@@ -347,7 +371,8 @@ export const updateCommand = async (
     deps.error("Server declined the update (a chat may be mid-turn); retry shortly")
     return 1
   }
-  const updated = await waitFor(deps, 240, async () => {
+  const attempts = deps.platform === "win32" ? 1800 : 240
+  const updated = await waitFor(deps, attempts, async () => {
     const info = await deps.fetchJson(`${baseUrl(port)}/v1/info`)
     const version = stringField(info?.body, "version")
     if (info === undefined || info.status !== 200) return false
@@ -396,6 +421,14 @@ export const logsCommand = async (deps: CliDeps, options: LogsOptions = {}): Pro
   if (deps.readTextFile(path) === undefined) {
     deps.error(`No log file at ${path}`)
     return 1
+  }
+  if (deps.platform === "win32") {
+    const read = "Get-Content -LiteralPath $env:CODEVISOR_LOG_FILE -Encoding UTF8 -Tail 100"
+    return deps.execInteractive(
+      windowsPowerShell(deps.env),
+      ["-NoProfile", "-NonInteractive", "-Command", follow ? read + " -Wait" : read],
+      { CODEVISOR_LOG_FILE: path }
+    )
   }
   return deps.execInteractive("tail", ["-n", "100", ...(follow ? ["-f"] : []), path])
 }

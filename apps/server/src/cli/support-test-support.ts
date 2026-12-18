@@ -39,6 +39,7 @@ export const makeWorld = (options: FakeOptions = {}): FakeWorld => {
   const httpCounts = new Map<string, number>()
 
   const deps: CliDeps = {
+    platform: "linux",
     exec: (command, args) => {
       const key = [command, ...args].join(" ")
       execCalls.push(key)

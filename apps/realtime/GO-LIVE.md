@@ -26,9 +26,10 @@ forwarded request, so the extra hop is measured in production too.
 
 ## When Fly is down or slow
 
-The Worker waits at most 3 s for Fly's response headers (15 s on
-`/api/auth/*`, where the cloud waits on Apple and email), so a long download
-isn't cut off. A GET or HEAD whose connection fails is retried once. A
+The Worker normally waits 3 s for Fly's response headers. Sign-in requests
+under `/api/auth/*` get 15 s. Sandbox long polls at `/api/sandboxes/:id/wait`
+get 55 s to cover the cloud's 50 s wait. Once the headers arrive, the
+download can continue. A GET or HEAD whose connection fails is retried once. A
 timed-out request is never retried, and neither is any other method. On
 failure the client gets `503` with `Retry-After: 5` and
 `{"error","code":"cloud_unavailable","retryable"}`. `retryable` is false only

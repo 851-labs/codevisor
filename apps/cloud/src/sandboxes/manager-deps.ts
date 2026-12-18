@@ -21,7 +21,10 @@ export interface SandboxAccountLink {
   readonly remove: (deviceId: string) => Promise<void>
 }
 
-export type CloudBootstrap = Omit<BootstrapRequest, "inviteCode" | "machineName" | "preinstalled">
+export type CloudBootstrap = Omit<
+  BootstrapRequest,
+  "inviteCode" | "machineName" | "preinstalled" | "platform"
+>
 
 export interface ManagerDeps {
   readonly services: SandboxServices

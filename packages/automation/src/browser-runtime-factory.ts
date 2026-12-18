@@ -9,6 +9,8 @@ import type { CdpConnection } from "./browser-cdp.js"
 import {
   downloadedChromiumPath,
   launchManagedBrowser,
+  managedBrowserHeadless,
+  managedViewport,
   systemChromePath
 } from "./browser-chromium.js"
 import { synchronizeManagedCookies, type ExchangeBrowserCookies } from "./browser-cookie-sync.js"
@@ -81,7 +83,7 @@ export const makeBrowserRuntimeFactory = (options: {
   ): Promise<BrowserRuntime> => {
     const opened = await open(context, backend)
     await discoverTargets(opened)
-    const active = runtimeFor(opened)
+    const active = runtimeFor(opened, backend)
     if (backend === "managed") await shareCookies(active, options.exchangeCookies)
     observeBrowserRuntime(active, downloadsDir, backend === "extension")
     return active
@@ -121,8 +123,14 @@ const shareCookies = async (
   }
 }
 
-const runtimeFor = ({ connection, processHandle, nativeHost }: OpenedBrowser): BrowserRuntime => ({
+const runtimeFor = (
+  { connection, processHandle, nativeHost }: OpenedBrowser,
+  backend: BrowserBackend
+): BrowserRuntime => ({
   connection,
+  ...(backend === "managed" && managedBrowserHeadless(process.env)
+    ? { defaultViewport: managedViewport }
+    : {}),
   native: nativeHost !== undefined,
   ...nativeFields(connection, nativeHost),
   processHandle,

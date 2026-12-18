@@ -78,7 +78,9 @@ describe("provider accounts across machines", () => {
       id: "grok-build-default",
       profileKind: "default"
     })
-    expect(context.env?.GROK_AUTH_PROVIDER_COMMAND).toContain("token.sh")
+    expect(context.env?.GROK_AUTH_PROVIDER_COMMAND).toContain(
+      process.platform === "win32" ? "token.ps1" : "token.sh"
+    )
   })
 
   it("deduplicates a joining machine's existing account and respects a global sign-out on first discovery", async () => {
@@ -466,7 +468,9 @@ describe("provider accounts across machines", () => {
       id: "grok-build-default",
       profileKind: "default"
     })
-    expect(runtime.env!.GROK_AUTH_PROVIDER_COMMAND).toMatch(/^\/bin\/sh /)
+    expect(runtime.env!.GROK_AUTH_PROVIDER_COMMAND).toMatch(
+      process.platform === "win32" ? /^powershell\.exe / : /^\/bin\/sh /
+    )
     expect(runtime.env!.GROK_AUTH_PROVIDER_COMMAND).not.toContain("access")
     expect(JSON.stringify(runtime)).not.toContain("grok-refresh")
     expect(runtime.env!.GROK_HOME).toContain(host.dataDir)

@@ -40,6 +40,7 @@ export interface NativeBrowserHost {
 
 export interface BrowserRuntime {
   readonly native?: boolean
+  readonly defaultViewport?: { readonly width: number; readonly height: number }
   nativeHost?: NativeBrowserHost
   synchronizeCookies?: () => Promise<void>
   readonly connection: CdpConnection
@@ -254,12 +255,27 @@ const attachNewTarget = async (
     parentSessionId
   )
   await enableSessionDomains(runtime, attached.sessionId)
+  if (parentSessionId === undefined && runtime.defaultViewport) {
+    await resetViewport(runtime, attached.sessionId)
+  }
   runtime.sessions.set(targetId, attached.sessionId)
   if (parentSessionId === undefined) {
     await autoAttachFrames(runtime, attached.sessionId)
     await withholdTabLocation(runtime, attached.sessionId)
   }
   return attached.sessionId
+}
+
+export const resetViewport = async (runtime: BrowserRuntime, sessionId: string): Promise<void> => {
+  if (!runtime.defaultViewport) {
+    await runtime.connection.send("Emulation.clearDeviceMetricsOverride", {}, sessionId)
+    return
+  }
+  await runtime.connection.send(
+    "Emulation.setDeviceMetricsOverride",
+    { ...runtime.defaultViewport, deviceScaleFactor: 0, mobile: false },
+    sessionId
+  )
 }
 
 export const currentPage = async (

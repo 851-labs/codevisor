@@ -15,6 +15,8 @@ export const SandboxProviderKind = Schema.Literals([
 ])
 export type SandboxProviderKind = typeof SandboxProviderKind.Type
 
+const SandboxPlatform = Schema.Literals(["linux", "darwin", "win32"])
+
 export const SandboxOrigin = Schema.Struct({
   provider: Schema.String,
   ownerDeviceId: Schema.String
@@ -99,7 +101,7 @@ export const Sandbox = Schema.Struct({
   createdAt: Schema.String,
   createdOn: Schema.optional(Schema.String),
   providerMachineId: Schema.optional(Schema.String),
-  platform: Schema.optional(Schema.Literals(["linux", "darwin"])),
+  platform: Schema.optional(SandboxPlatform),
   expiresAt: Schema.optional(Schema.String),
   deviceId: Schema.optional(Schema.String),
   machineId: Schema.optional(Schema.String),
@@ -247,7 +249,7 @@ export const SandboxProviderInfo = Schema.Struct({
   displayName: Schema.String,
   setupInstructions: Schema.optional(Schema.String),
   sandboxNoun: Schema.String,
-  platform: Schema.Literals(["linux", "darwin"]),
+  platform: SandboxPlatform,
   tested: Schema.Boolean,
   accountFields: Schema.Array(SandboxField),
   profileFields: Schema.Array(SandboxField)

@@ -1,6 +1,10 @@
 import { spawn } from "node:child_process"
 
-import { childStdioEndpoint, makeNdjsonTransport } from "@codevisor/agent-runtime"
+import {
+  harnessInvocation,
+  childStdioEndpoint,
+  makeNdjsonTransport
+} from "@codevisor/agent-runtime"
 import type { NdjsonTransport } from "@codevisor/agent-runtime"
 import {
   processIdentity,
@@ -42,16 +46,16 @@ interface Pending {
 /* v8 ignore start */
 export const spawnCodexClient: CodexConnector = async (request) => {
   const child = spawn(
-    request.command,
-    [
+    ...harnessInvocation(request.command, [
       "app-server",
       "-c",
       "features.apply_patch_streaming_events=true",
       "-c",
       "features.default_mode_request_user_input=true",
       ...(request.disabledFeatures ?? []).flatMap((feature) => ["-c", `features.${feature}=false`])
-    ],
+    ]),
     {
+      windowsHide: true,
       cwd: request.cwd,
       env: request.env,
       detached: process.platform !== "win32",

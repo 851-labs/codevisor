@@ -1,6 +1,10 @@
 import { spawn } from "node:child_process"
 
-import { childStdioEndpoint, makeNdjsonTransport } from "@codevisor/agent-runtime"
+import {
+  harnessInvocation,
+  childStdioEndpoint,
+  makeNdjsonTransport
+} from "@codevisor/agent-runtime"
 import type { NdjsonTransport } from "@codevisor/agent-runtime"
 import {
   processIdentity,
@@ -62,7 +66,8 @@ export const museExitMessage = (code: number | null, fallback: string): string =
 
 /* v8 ignore start */
 export const spawnMuseClient: MuseConnector = async (request) => {
-  const child = spawn(request.command, ["serve", ...request.args], {
+  const child = spawn(...harnessInvocation(request.command, ["serve", ...request.args]), {
+    windowsHide: true,
     cwd: request.cwd,
     env: request.env,
     detached: process.platform !== "win32",

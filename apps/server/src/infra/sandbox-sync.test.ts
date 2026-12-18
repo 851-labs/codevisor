@@ -1,9 +1,13 @@
-import { makeFakeSandboxProvider, type ExecRequest } from "@codevisor/sandboxes"
+import {
+  makeFakeSandboxProvider,
+  sandboxRemote,
+  SandboxRemoteError,
+  type ExecRequest
+} from "@codevisor/sandboxes"
 import { describe, expect, it } from "vitest"
 
 import { run } from "../server-context.js"
 import { makeServices } from "../test-support.js"
-import { sandboxRemote, SandboxRemoteError } from "./sandbox-remote.js"
 import { ONE_WAY_SYNC_NAMESPACES, pushOneWaySync } from "./sandbox-sync.js"
 
 const stamp = (wallMs: number) => ({ wallMs, counter: 0, deviceId: "owner" })
@@ -18,7 +22,10 @@ const recordingRemote = (answer: (request: ExecRequest) => string = () => "{}") 
       return { exitCode: 0, stdout: answer(request), stderr: "" }
     }
   })
-  return { requests, remote: sandboxRemote(provider, "fake-1") }
+  return {
+    requests,
+    remote: sandboxRemote(provider, { providerMachineId: "fake-1", platform: "linux" })
+  }
 }
 
 const urlOf = (request: ExecRequest): string => /'(http:[^']+)'$/.exec(request.script)?.[1] ?? ""
@@ -47,7 +54,6 @@ describe("one-way sync to a sandbox", () => {
     expect(requests.filter((request) => request.script.includes("-X 'POST'")).map(urlOf)).toEqual([
       "http://127.0.0.1:49361/v1/sync/mcps/reconcile",
       "http://127.0.0.1:49361/v1/sync/harnesses/reconcile",
-      "http://127.0.0.1:49361/v1/sync/plugins/reconcile",
       "http://127.0.0.1:49361/v1/sync/credentials/reconcile",
       "http://127.0.0.1:49361/v1/sync/accounts/publish",
       "http://127.0.0.1:49361/v1/sync/skills/reconcile"
@@ -96,14 +102,17 @@ describe("one-way sync to a sandbox", () => {
     const { services } = await makeServices("server-owner")
     const provider = makeFakeSandboxProvider({
       onExec: (_id, request) =>
-        request.script.includes("plugins/reconcile")
+        request.script.includes("credentials/reconcile")
           ? { exitCode: 22, stdout: "", stderr: "curl: (22) 501\n" }
           : { exitCode: 0, stdout: "", stderr: "" }
     })
 
-    const report = await pushOneWaySync({ db: services.db }, sandboxRemote(provider, "fake-1"))
+    const report = await pushOneWaySync(
+      { db: services.db },
+      sandboxRemote(provider, { providerMachineId: "fake-1", platform: "linux" })
+    )
 
-    expect(report.failedSteps).toEqual(["/v1/sync/plugins/reconcile"])
+    expect(report.failedSteps).toEqual(["/v1/sync/credentials/reconcile"])
   })
 })
 
@@ -116,11 +125,17 @@ describe("sandbox remote", () => {
       onExec: () => ({ exitCode: 0, stdout: "<html>", stderr: "" })
     })
 
-    await expect(sandboxRemote(failing, "fake-1").request("GET", "/v1/health")).rejects.toThrow(
-      "GET /v1/health failed on the sandbox: curl: (7) Failed to connect"
-    )
-    await expect(sandboxRemote(garbled, "fake-1").request("GET", "/v1/health")).rejects.toThrow(
-      SandboxRemoteError
-    )
+    await expect(
+      sandboxRemote(failing, { providerMachineId: "fake-1", platform: "linux" }).request(
+        "GET",
+        "/v1/health"
+      )
+    ).rejects.toThrow("GET /v1/health failed on the sandbox: curl: (7) Failed to connect")
+    await expect(
+      sandboxRemote(garbled, { providerMachineId: "fake-1", platform: "linux" }).request(
+        "GET",
+        "/v1/health"
+      )
+    ).rejects.toThrow(SandboxRemoteError)
   })
 })

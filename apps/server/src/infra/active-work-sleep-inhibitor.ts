@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process"
 
+import { windowsProcessHelper } from "@codevisor/processes/commands"
+
 export interface SessionActivityController {
   readonly update: (sessionId: string, active: boolean) => void
   readonly stop: () => void
@@ -10,7 +12,7 @@ export class ActiveWorkSleepInhibitor implements SessionActivityController {
   private assertionProcess: ChildProcess | undefined
 
   constructor(
-    private readonly spawnCaffeinate: () => ChildProcess,
+    private readonly spawnInhibitor: () => ChildProcess,
     private readonly log: (message: string) => void
   ) {}
 
@@ -37,7 +39,7 @@ export class ActiveWorkSleepInhibitor implements SessionActivityController {
 
     let child: ChildProcess
     try {
-      child = this.spawnCaffeinate()
+      child = this.spawnInhibitor()
     } catch (cause) {
       this.log(
         `Active-work sleep assertion failed: ${cause instanceof Error ? cause.message : String(cause)}`
@@ -73,9 +75,15 @@ export class ActiveWorkSleepInhibitor implements SessionActivityController {
 export const makeActiveWorkSleepInhibitor = (
   platform: NodeJS.Platform = process.platform
 ): SessionActivityController | undefined => {
-  if (platform !== "darwin") return undefined
+  if (platform !== "darwin" && platform !== "win32") return undefined
   return new ActiveWorkSleepInhibitor(
-    () => spawn("/usr/bin/caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" }),
+    () =>
+      platform === "win32"
+        ? spawn(windowsProcessHelper, ["--inhibit-sleep"], {
+            windowsHide: true,
+            stdio: ["pipe", "ignore", "ignore"]
+          })
+        : spawn("/usr/bin/caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" }),
     (message) => console.error(message)
   )
 }

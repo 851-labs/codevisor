@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@codevisor/api": "workspace:*",
+    "@codevisor/processes": "workspace:*",
     "@codevisor/worktrees": "workspace:*",
     "@napi-rs/canvas": "1.0.9",
     "effect": "4.0.0-beta.92",

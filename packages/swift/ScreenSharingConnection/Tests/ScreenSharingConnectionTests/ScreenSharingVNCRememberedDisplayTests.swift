@@ -25,11 +25,11 @@ struct ScreenSharingVNCRememberedDisplayTests {
     host.displays = [ServerScreenSharingDisplay(id: "vnc:desktop", name: "Desktop", width: 64, height: 48)]
     let harness = ConnectionHarness(host: host)
     let opened = OpenedDisplays()
-    harness.makeVNCTransport = { displayId, arbitratedByServer in
+    harness.makeVNCTransport = { displayId, options in
       opened.ids.append(displayId)
       return ScreenSharingVNCTransport(
         open: { try await VNCConnection.open(host: "127.0.0.1", port: port, password: "secret") },
-        arbitratedByServer: arbitratedByServer)
+        options: options)
     }
     harness.connection.preferredDisplayId = "vnc:5901"
 

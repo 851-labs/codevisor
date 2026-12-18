@@ -1,3 +1,4 @@
+import CodevisorProtocol
 import Foundation
 import MarkdownCore
 
@@ -191,10 +192,12 @@ public func markdownLocalFilePath(_ target: String) -> String? {
   guard !target.hasPrefix("#") else { return nil }
   guard !target.hasPrefix("//") else { return nil }
   if target.hasPrefix("file://") { return target }
-  if target.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*:"#, options: .regularExpression) != nil {
+  let decoded = target.removingPercentEncoding ?? target
+  guard !decoded.hasPrefix("//"), !decoded.hasPrefix("\\\\") else { return nil }
+  if ServerFilePath.isWindows(decoded) { return decoded }
+  if decoded.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*:"#, options: .regularExpression) != nil {
     return nil
   }
-  let decoded = target.removingPercentEncoding ?? target
   return decoded
 }
 

@@ -264,6 +264,29 @@ describe("codevisor CLI status, token, update, and logs", () => {
     expect(user.interactiveCalls[0]).toBe("journalctl --user -u codevisor-server.service -n 100 -f")
   })
 
+  it.each([true, false])("reads Windows logs as a literal path with follow=%s", async (follow) => {
+    const logsDir = "C:\\Users\\Test's [logs] & files"
+    const log = logsDir + "/server.log"
+    const world = makeWorld({ files: { [log]: "ready\n" } })
+    const result = await logsCommand(
+      {
+        ...world.deps,
+        platform: "win32",
+        logsDir,
+        execInteractive: async (command, args, env) => {
+          expect(command).toMatch(/powershell\.exe$/)
+          expect(args.join(" ")).toContain("Get-Content -LiteralPath $env:CODEVISOR_LOG_FILE")
+          expect(args.join(" ").includes("-Wait")).toBe(follow)
+          expect(env?.CODEVISOR_LOG_FILE).toBe(log)
+          return 17
+        }
+      },
+      { follow }
+    )
+    expect(result).toBe(17)
+    expect(world.execCalls).toEqual([])
+  })
+
   it("tails the log file for pidfile installs", async () => {
     const world = makeWorld({ files: { "/home/user/.codevisor/logs/server.log": "line\n" } })
     expect(await logsCommand(world.deps, { follow: true })).toBe(0)

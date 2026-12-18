@@ -56,6 +56,12 @@ curl -fsSL https://www.codevisor.dev/install.sh | sh
 brew install --cask 851-labs/tap/codevisor
 ```
 
+On x64 Windows, install [Codevisor Server](apps/server/WINDOWS.md) from 64-bit PowerShell.
+
+```powershell
+Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression
+```
+
 ### Direct Download
 
 Download the [latest release](https://www.codevisor.dev/download/macos), open the disk image, and drag Codevisor to your Applications folder.

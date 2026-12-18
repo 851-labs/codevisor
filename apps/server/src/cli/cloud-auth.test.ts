@@ -30,6 +30,7 @@ const makeWorld = (
   const httpCalls: Array<{ url: string; body?: unknown }> = []
   const sleeps: number[] = []
   const deps: CliDeps = {
+    platform: "linux",
     exec: () => Promise.resolve(failure),
     execInteractive: () => Promise.resolve(0),
     spawnDetachedServer: () => Promise.resolve(4242),

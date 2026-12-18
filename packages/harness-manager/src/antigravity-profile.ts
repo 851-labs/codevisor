@@ -1,7 +1,8 @@
-import { lstat, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { AGY_GEMINI_DIR_ENV } from "@codevisor/adapter-antigravity"
+import { linkProfileResource } from "@codevisor/agent-runtime"
 
 import { recordOrEmpty } from "./json-values.js"
 
@@ -26,11 +27,7 @@ const linkEntries = async (
   for (const name of names) {
     if (name.startsWith(".") || PRIVATE.test(name) || !include(name)) continue
     const target = join(to, name)
-    const exists = await lstat(target).then(
-      () => true,
-      () => false
-    )
-    if (!exists) await symlink(join(from, name), target).catch(() => undefined)
+    await linkProfileResource(join(from, name), target).catch(() => undefined)
   }
 }
 
@@ -70,7 +67,7 @@ export const prepareAntigravityProfile = async (
     const current = await lstat(settings).catch(() => undefined)
     if (current?.isFile() === true) await rm(settings, { force: true })
     if (current === undefined || current.isFile())
-      await symlink(userSettings, settings).catch(() => undefined)
+      await linkProfileResource(userSettings, settings, "file").catch(() => undefined)
   }
   return {
     [AGY_GEMINI_DIR_ENV]: root,

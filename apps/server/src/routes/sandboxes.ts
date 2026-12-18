@@ -20,7 +20,7 @@ import type { SandboxEventPublisher } from "../infra/sandbox-local-workspaces.js
 import { SandboxRestoreRequest, type RestoredPackage } from "../infra/sandbox-package-restore.js"
 import type { Sandboxes } from "../infra/sandboxes.js"
 import { appendAndPublish, HttpFailure, readSchema, writeJson } from "../server-context.js"
-import { isLocalhost } from "../server-http.js"
+import { isDirectLocalRequest } from "../server-http.js"
 import { isRoute, methodRouteId, type RouteContext } from "./route-context.js"
 import { receiveSandboxChats } from "./sandbox-chats.js"
 import { routeCloudSandboxes } from "./sandbox-cloud.js"
@@ -158,7 +158,7 @@ const routeSandboxArchive = async (
 ): Promise<boolean> => {
   const { request, response, url } = route
   if (!isRoute(url, request, "/v1/sandbox-archive", "POST")) return false
-  if (!isLocalhost(request.socket.remoteAddress) || service.storeArchive === undefined) {
+  if (!isDirectLocalRequest(request) || service.storeArchive === undefined) {
     throw new HttpFailure(403, "Only Codevisor Cloud, through this sandbox's provider, can do this")
   }
   const body = await readSchema(request, SandboxArchiveRequest)
@@ -172,7 +172,7 @@ const routeSandboxRestore = async (
 ): Promise<boolean> => {
   const { request, response, url } = route
   if (!isRoute(url, request, "/v1/sandbox-restore", "POST")) return false
-  if (!isLocalhost(request.socket.remoteAddress) || service.restorePackage === undefined) {
+  if (!isDirectLocalRequest(request) || service.restorePackage === undefined) {
     throw new HttpFailure(403, "Only Codevisor Cloud, through this sandbox's provider, can do this")
   }
   const body = await readSchema(request, SandboxRestoreRequest)

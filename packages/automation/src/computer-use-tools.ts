@@ -77,11 +77,11 @@ export const computerUseTools: ReadonlyArray<Tool> = [
   tool("list_apps", "List installed desktop applications, including whether each app is running."),
   tool(
     "list_recording_targets",
-    "List capturable windows and displays on macOS, with IDs, titles, owning apps and dimensions. Choose one window or one full display for a screen recording."
+    "List capturable windows and displays on macOS and Windows, with IDs, titles, owning apps and dimensions. Choose one window or one full display for a screen recording."
   ),
   tool(
     "start_recording",
-    "Start a silent MP4 screen recording on macOS and return its recordingId once capture begins. Supply exactly one observed window_id or display_id. Recording continues across tool calls so you can demonstrate a fix. Stop to obtain the file and local attachment path. No CLI is needed.",
+    "Start a silent MP4 screen recording on macOS or Windows and return its recordingId once capture begins. Supply exactly one observed window_id or display_id. Recording continues across tool calls so you can demonstrate a fix. Stop to obtain the file and local attachment path. No CLI is needed.",
     {
       window_id: window,
       display_id: {
@@ -324,7 +324,7 @@ export const computerUseTools: ReadonlyArray<Tool> = [
   ),
   tool(
     "paste_text",
-    "Paste plain text with optional HTML formatting on macOS. Requires foreground delivery and foreground_reason; prefer background type_text or set_value for plain text. Restores the clipboard unless another app changed it.",
+    "Paste plain text with optional HTML formatting on macOS and Windows. Requires foreground delivery and foreground_reason; prefer background type_text or set_value for plain text. Restores the clipboard unless another app changed it.",
     {
       ...target,
       text: { type: "string" },

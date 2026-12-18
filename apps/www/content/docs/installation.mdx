@@ -1,10 +1,41 @@
 ---
 title: Installation
-description: Install Codevisor Server and its command-line tools on macOS or Linux.
+description: Install Codevisor Server and its command-line tools on macOS, Linux, or Windows.
 icon: Download
 ---
 
-## Installer behavior
+## Windows
+
+Open 64-bit PowerShell as the Windows user who will run Codevisor. On x64 Windows, run
+
+```powershell
+Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression
+```
+
+This installs Codevisor Server and its CLI for the current user. Connect from a Codevisor app
+on another device. For a native Windows installation, use PowerShell or Git Bash. Running the
+Linux installer inside WSL installs the Linux server in that distribution.
+
+The installer checks the Windows archive's SHA-256 hash, installs portable Node, Bun, and Git
+under `$HOME\.codevisor\server`, and adds the Codevisor commands to your user PATH. It needs
+internet access, Windows PowerShell, `curl.exe`, and `tar.exe`. If the stable release has no Windows
+archive, the installer stops before changing your installation.
+
+In an interactive terminal, setup starts the server and prompts you to sign in. Run
+`codevisor setup` if you skipped this step. Check the server with `codevisor status` and
+run `codevisor start` after signing back into Windows. Use `codevisor update` to update a running
+server. Data stays in `$HOME\.codevisor\data` unless you set `CODEVISOR_DATA_DIR`.
+
+To skip sign-in, set `$env:CODEVISOR_NO_SETUP = '1'` before installation. To choose a specific
+Windows release or a different installation folder, set `CODEVISOR_VERSION` or
+`CODEVISOR_INSTALL_DIR` in that PowerShell session.
+
+Screen sharing and Computer Use give connected clients control of your signed-in desktop.
+To allow this, open PowerShell on the unlocked desktop, set
+`$env:CODEVISOR_WINDOWS_DESKTOP = '1'`, then run `codevisor restart`. Leave the variable unset
+for a server without desktop access.
+
+## macOS and Linux
 
 ```bash
 curl -fsSL https://www.codevisor.dev/install.sh | sh

@@ -206,21 +206,32 @@ describe("VNC screen sharing provider", () => {
     })
   })
 
-  it("requires the machine token when loopback is not trusted", async () => {
+  it.each([
+    { reason: "loopback is not trusted", local: false, headers: {} },
+    {
+      reason: "a local proxy forwarded the socket",
+      local: true,
+      headers: { "x-forwarded-for": "192.0.2.5" }
+    }
+  ])("requires the machine token when $reason", async ({ local, headers }) => {
     const vnc = await fakeVNC()
     const { services, socketUrl } = await start(
       { socket: vnc.socket },
-      { allowLocalhostWithoutAuth: false, requireBearerToken: true }
+      { allowLocalhostWithoutAuth: local, requireBearerToken: true }
     )
     const status = await new Promise<number>((resolve) => {
-      const socket = new WebSocket(socketUrl())
+      const socket = new WebSocket(socketUrl(), { headers })
       socket.once("unexpected-response", (_request, response) => resolve(response.statusCode ?? 0))
+      socket.once("open", () => {
+        socket.close()
+        resolve(101)
+      })
       socket.once("error", () => undefined)
     })
     expect(status).toBe(401)
     const token = await run(services.db.issuePairingToken)
     const authorized = new WebSocket(socketUrl(), {
-      headers: { authorization: `Bearer ${token}` }
+      headers: { ...headers, authorization: `Bearer ${token}` }
     })
     expect((await nextMessage(authorized)).toString()).toBe("RFB 003.008\n")
     const done = closed(authorized)

@@ -1,6 +1,8 @@
 import { accessSync, constants } from "node:fs"
 import { join } from "node:path"
 
+import { searchPath } from "@codevisor/processes/commands"
+
 import { runCli } from "./cli-process.js"
 import type { GitHostCli } from "./git-host.js"
 
@@ -15,7 +17,7 @@ export const locateCli = (
   toolsDir?: string
 ): string | undefined =>
   searchDirectories(env, toolsDir)
-    .map((directory) => join(directory, command))
+    .map((directory) => join(directory, process.platform === "win32" ? command + ".exe" : command))
     .find(isExecutable)
 
 export const detectCli = async (
@@ -38,7 +40,7 @@ const searchDirectories = (
   env: NodeJS.ProcessEnv,
   toolsDir: string | undefined
 ): ReadonlyArray<string> => {
-  const onPath = (env.PATH ?? "").split(":").filter((directory) => directory.length > 0)
+  const onPath = searchPath(env, process.platform)
   if (toolsDir === undefined) return onPath
 
   return [...onPath, managedBin(toolsDir)]

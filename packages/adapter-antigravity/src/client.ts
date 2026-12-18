@@ -1,6 +1,10 @@
 import { execFile, spawn } from "node:child_process"
 
-import { childStdioEndpoint, makeNdjsonTransport } from "@codevisor/agent-runtime"
+import {
+  harnessInvocation,
+  childStdioEndpoint,
+  makeNdjsonTransport
+} from "@codevisor/agent-runtime"
 import type { NdjsonTransport } from "@codevisor/agent-runtime"
 import {
   processIdentity,
@@ -70,7 +74,8 @@ export const wireAgyProcess = (
 
 /* v8 ignore start */
 export const spawnAgyProcess: AgyConnector = async (request) => {
-  const child = spawn(request.command, [...request.args], {
+  const child = spawn(...harnessInvocation(request.command, request.args), {
+    windowsHide: true,
     cwd: request.cwd,
     env: request.env,
     detached: process.platform !== "win32",
@@ -104,9 +109,9 @@ export const spawnAgyProcess: AgyConnector = async (request) => {
 export const runAgy: AgyRunner = (request) =>
   new Promise((resolve, reject) => {
     execFile(
-      request.command,
-      [...request.args],
+      ...harnessInvocation(request.command, request.args),
       {
+        windowsHide: true,
         cwd: request.cwd,
         env: request.env,
         timeout: request.timeoutMs,

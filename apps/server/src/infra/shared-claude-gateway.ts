@@ -4,7 +4,7 @@ import { pipeline } from "node:stream/promises"
 
 import { SharedCredentialError, type SharedTokenBundle } from "@codevisor/harness-manager"
 
-import { BoundedBody, isLocalhost } from "../server-http.js"
+import { BoundedBody, isDirectLocalRequest } from "../server-http.js"
 
 export const claudeGatewayRoute = "/harness/claude"
 
@@ -139,10 +139,8 @@ const reply = (response: ServerResponse, status: number): void => {
   response.writeHead(status).end()
 }
 
-const isForeignCaller = (request: IncomingMessage): boolean => {
-  const address = request.socket.remoteAddress
-  return request.headers.origin !== undefined || !isLocalhost(address)
-}
+const isForeignCaller = (request: IncomingMessage): boolean =>
+  request.headers.origin !== undefined || !isDirectLocalRequest(request)
 
 const accountFor = (
   credentials: ReadonlyMap<string, string>,

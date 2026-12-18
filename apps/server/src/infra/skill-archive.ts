@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gunzipSync } from "node:zlib"
 
+import { tarExecutable } from "@codevisor/processes/commands"
 import { treeHash } from "@codevisor/sync"
 
 const MANAGED_MARKER = ".codevisor-managed-skill"
@@ -15,7 +16,7 @@ export interface UnpackedSkill {
 
 const tarExec = (args: ReadonlyArray<string>, input?: Buffer): Promise<Buffer> =>
   new Promise((resolve, reject) => {
-    const child = spawn("tar", args, { env: { ...process.env, COPYFILE_DISABLE: "1" } })
+    const child = spawn(tarExecutable, args, { env: { ...process.env, COPYFILE_DISABLE: "1" } })
     const chunks: Array<Buffer> = []
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
     child.once("error", reject)

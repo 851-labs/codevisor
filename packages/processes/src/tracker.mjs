@@ -97,6 +97,8 @@ const recordDepartures = (departures, before, after, at) => {
  * @param {{detached?: boolean, list?: (options?: import('./index.mjs').ListOptions) => Promise<import('./index.mjs').ProcessIdentity[]>, stop?: typeof stopProcesses, now?: () => number}} [options]
  */
 export async function trackProcessTree(pid, options = {}) {
+  if (!Number.isSafeInteger(pid) || pid <= 1)
+    throw new Error("Refusing to track an invalid process owner")
   const list = options.list ?? listProcessIdentities
   const stop = options.stop ?? stopProcesses
   const now = options.now ?? (() => performance.now())

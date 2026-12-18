@@ -2,7 +2,7 @@ import type { Sandbox } from "@codevisor/api"
 import {
   pauseAfterMs,
   readProfileOptions,
-  startServerScript,
+  startServerRequest,
   type SandboxFieldValues,
   type SandboxPausing,
   type SandboxProvider
@@ -146,7 +146,7 @@ const woken = async (
   const spec = { name: machine.name, tags: { owner: requireOwner(deps), machine: machine.id } }
   const awake = await plan.pausing.wake(paused, spec, plan.options)
   const provider = await deps.connections.connect(connectionOf(machine))
-  await startSandboxServer(deps, provider, awake.providerMachineId).catch(
+  await startSandboxServer(deps, provider, awake.providerMachineId, machine.platform).catch(
     async (cause: unknown) => {
       if (awake.providerMachineId !== machine.providerMachineId) {
         await provider.destroy(awake.providerMachineId).catch(() => undefined)
@@ -172,11 +172,13 @@ const isOnline = (deps: SandboxDeps, deviceId: string | undefined): boolean =>
 export const startSandboxServer = async (
   deps: SandboxDeps,
   provider: SandboxProvider,
-  providerMachineId: string
+  providerMachineId: string,
+  platform: Sandbox["platform"]
 ): Promise<void> => {
-  const started = await provider.exec(providerMachineId, {
-    script: startServerScript(deps.bootstrap.serverEnvironment)
-  })
+  const started = await provider.exec(
+    providerMachineId,
+    startServerRequest(platform, deps.bootstrap.serverEnvironment)
+  )
   if (started.exitCode !== 0) throw new Error(`Codevisor didn't start: ${started.stderr.trim()}`)
 }
 

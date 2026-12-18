@@ -9,25 +9,23 @@ import { removeArchivedWorktreeFiles } from "./worktree-archive.js"
 import {
   makeTrashQueue,
   sweepWorktreeTrash,
-  type TrashCommandRunner,
+  type TrashRemover,
   trashDirectory,
   trashWorktree
 } from "./worktree-trash.js"
 
 interface HeldCommand {
-  readonly command: string
-  readonly args: ReadonlyArray<string>
+  readonly path: string
   readonly finish: (failure?: Error) => void
 }
 
 const heldCommands = () => {
   const started: Array<HeldCommand> = []
   const waiting: Array<() => void> = []
-  const run: TrashCommandRunner = (command, args) =>
+  const run: TrashRemover = (path) =>
     new Promise((resolve, reject) => {
       started.push({
-        command,
-        args,
+        path,
         finish: (failure) => (failure === undefined ? resolve() : reject(failure))
       })
       for (const wake of waiting.splice(0)) wake()
@@ -154,9 +152,7 @@ describe("worktree trash", () => {
     const first = queue.enqueue("/trash/wt-1")
     const second = queue.enqueue("/trash/wt-2")
     await startedCount(1)
-    expect(started.map(({ command, args }) => [command, ...args])).toEqual([
-      ["/bin/rm", "-rf", "--", "/trash/wt-1"]
-    ])
+    expect(started.map(({ path }) => path)).toEqual(["/trash/wt-1"])
 
     started[0]?.finish(new Error("Operation not permitted"))
     await first
@@ -164,7 +160,7 @@ describe("worktree trash", () => {
       "Couldn't delete trashed /trash/wt-1: Error: Operation not permitted"
     )
     await startedCount(2)
-    expect(started[1]?.args).toEqual(["-rf", "--", "/trash/wt-2"])
+    expect(started[1]?.path).toBe("/trash/wt-2")
     started[1]?.finish()
     await second
   })
@@ -183,7 +179,7 @@ describe("worktree trash", () => {
     await startedCount(2)
     started[1]?.finish()
     await later
-    expect(started.map(({ args }) => args.at(-1))).toEqual(["/trash/wt-1", "/trash/wt-1"])
+    expect(started.map(({ path }) => path)).toEqual(["/trash/wt-1", "/trash/wt-1"])
   })
 
   it("logs an entry it cannot delete and still clears the rest of the trash", async () => {

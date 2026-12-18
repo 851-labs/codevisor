@@ -173,6 +173,15 @@ describe("latest-version checkers", () => {
 })
 
 describe("detectInstallOrigin", () => {
+  it("recognizes Windows package and per-user paths", () => {
+    const options = { home: "C:\\Users\\dev", realpath: (path: string) => path }
+    expect(
+      detectInstallOrigin("C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js", options)
+    ).toBe("npm")
+    expect(detectInstallOrigin("C:\\Users\\dev\\.local\\bin\\a.exe", options)).toBe("curl")
+    expect(detectInstallOrigin("C:\\Users\\dev\\uv\\tools\\a\\a.exe", options)).toBe("uv")
+  })
+
   const home = "/Users/dev"
 
   it("recognizes uv tool environments before the generic home-directory origin", () => {

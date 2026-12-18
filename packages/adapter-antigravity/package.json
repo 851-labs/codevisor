@@ -20,7 +20,7 @@
     "@codevisor/processes": "workspace:*",
     "better-sqlite3": "12.9.0",
     "effect": "4.0.0-beta.92",
-    "node-pty": "1.1.0-beta34"
+    "node-pty": "1.2.0-beta.19"
   },
   "devDependencies": {
     "@codevisor/vitest-config": "workspace:*",

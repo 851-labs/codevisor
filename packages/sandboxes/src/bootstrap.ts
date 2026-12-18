@@ -1,15 +1,23 @@
 import {
   SandboxProviderError,
   type SandboxProvider,
+  type ExecRequest,
   type ExecResult,
+  type MachinePlatform,
   type OutputStream
 } from "./provider.js"
+import { windowsArchive, windowsInstall, type WindowsArchive } from "./windows-archive.js"
+import { joinWindowsServer, startWindowsServer } from "./windows-bootstrap.js"
+
+export { windowsArchive, type WindowsArchive } from "./windows-archive.js"
+export { SANDBOX_SERVER_PORT } from "./windows-bootstrap.js"
 
 export const DEFAULT_INSTALL_URL = "https://www.codevisor.dev/install.sh"
 export const SIGN_IN_MARKER = "::codevisor-stage::signIn"
 export const APP_LAUNCHER = "~/.codevisor/open-app"
 
 export interface BootstrapRequest {
+  readonly platform?: MachinePlatform | undefined
   readonly inviteCode: string
   readonly machineName: string
   readonly installUrl?: string
@@ -29,8 +37,17 @@ export const bootstrapMachine = async (
   request: BootstrapRequest,
   onOutput?: (stream: OutputStream, text: string) => void
 ): Promise<ExecResult> => {
+  const windows = request.platform === "win32"
+  if (windows && !request.preinstalled) {
+    const archive = await windowsArchive(request.installEnvironment)
+    await installWindowsMachine(provider, providerMachineId, archive, onOutput)
+  }
+
+  const command = windows
+    ? joinWindowsServer(request.machineName, request.serverEnvironment, SIGN_IN_MARKER)
+    : { script: bootstrapScript(request) }
   const result = await provider.exec(providerMachineId, {
-    script: bootstrapScript(request),
+    ...command,
     stdin: `${request.inviteCode}\n`,
     timeoutMs: request.timeoutMs ?? bootstrapTimeoutMs,
     ...(onOutput === undefined ? {} : { onOutput })
@@ -38,6 +55,28 @@ export const bootstrapMachine = async (
   if (result.exitCode !== 0) throw bootstrapFailure(provider, result, request.inviteCode)
 
   return result
+}
+
+export const installWindowsMachine = async (
+  provider: SandboxProvider,
+  id: string,
+  archive: WindowsArchive,
+  onOutput?: (stream: OutputStream, text: string) => void
+): Promise<ExecResult> => {
+  const result = await provider.exec(id, {
+    ...windowsInstall(archive),
+    ...(onOutput === undefined ? {} : { onOutput })
+  })
+  if (result.exitCode !== 0) throw bootstrapFailure(provider, result)
+  return result
+}
+
+export const startServerRequest = (
+  platform: MachinePlatform | undefined,
+  environment?: Readonly<Record<string, string>>
+): ExecRequest => {
+  if (platform === "win32") return startWindowsServer(environment)
+  return { script: startServerScript(environment) }
 }
 
 export const bootstrapScript = (request: BootstrapRequest): string =>
@@ -98,17 +137,15 @@ export const environmentAssignments = (
 const bootstrapFailure = (
   provider: SandboxProvider,
   result: ExecResult,
-  inviteCode: string
+  inviteCode?: string
 ): SandboxProviderError =>
   new SandboxProviderError(
     provider.definition.id,
     `Installing Codevisor on the ${provider.definition.displayName} machine failed (exit ${result.exitCode}):\n${outputTail(result, inviteCode)}`
   )
 
-const outputTail = (result: ExecResult, inviteCode: string): string =>
-  `${result.stdout}${result.stderr}`
-    .replaceAll(inviteCode, "[invite]")
-    .trimEnd()
-    .split("\n")
-    .slice(-outputTailLines)
-    .join("\n")
+const outputTail = (result: ExecResult, inviteCode?: string): string => {
+  const text = `${result.stdout}${result.stderr}`
+  const redacted = inviteCode ? text.replaceAll(inviteCode, "[invite]") : text
+  return redacted.trimEnd().split("\n").slice(-outputTailLines).join("\n")
+}

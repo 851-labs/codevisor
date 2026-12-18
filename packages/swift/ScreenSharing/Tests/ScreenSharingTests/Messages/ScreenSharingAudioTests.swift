@@ -1,9 +1,26 @@
 import AVFoundation
 import Foundation
+import ScreenSharingTesting
 import Testing
 @testable import ScreenSharing
 
 struct ScreenSharingAudioTests {
+  @MainActor
+  @Test func stoppingDuringOutputStartupNeverRequestsRemoteSound() {
+    let hop = ScreenSharingManualHop()
+    let (viewer, host) = ScreenSharingLocalChannel<ScreenSharingAudioMessage>.pair(hop: hop.schedule)
+    var requests: [ScreenSharingAudioMessage] = []
+    host.onMessage = { requests.append($0) }
+    let audio = ScreenSharingViewerAudio(channel: viewer, metrics: ScreenSharingMetrics())
+
+    audio.setEnabled(true)
+    viewer.onAvailabilityChanged?(true)
+    audio.stop()
+    viewer.onAvailabilityChanged?(true)
+    hop.drain()
+    #expect(requests.isEmpty)
+  }
+
   @Test func everyMessageSurvivesTheWire() throws {
     let packet = ScreenSharingAudioPacket(
       sequence: .max, timestampNs: -5, frames: 960, payload: Data([1, 2, 3, 250]))

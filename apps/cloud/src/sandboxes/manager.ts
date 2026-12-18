@@ -16,7 +16,7 @@ import { connectProfile, isoNow, type ManagerDeps } from "./manager-deps.js"
 import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding } from "./records.js"
-import { destroySandbox, recipientsFor, resumeDestroy } from "./teardown.js"
+import { destroySandbox, recipientsFor, releaseUnplaced, resumeDestroy } from "./teardown.js"
 import { tendSandbox } from "./tend.js"
 
 export const CLOUD_CREATOR = "codevisor-cloud"
@@ -49,10 +49,20 @@ const busy = new Set<string>()
 export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
   const { runtime } = deps.services
   const key = (id: string) => `${deps.userId}\n${id}`
-  const exclusively = (id: string, work: () => Promise<unknown>): void => {
+  const exclusively = async (
+    id: string,
+    work: () => Promise<unknown>,
+    queued?: Sandbox
+  ): Promise<void> => {
     if (busy.has(key(id)))
       throw new SandboxFailure(409, "That sandbox is busy; try again in a moment")
     busy.add(key(id))
+    try {
+      if (queued !== undefined) await deps.records.put(queued)
+    } catch (cause) {
+      busy.delete(key(id))
+      throw cause
+    }
     runtime.detach(
       work()
         .catch((cause: unknown) => deps.log(id, [messageOf(cause)]))
@@ -67,7 +77,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     return sandbox
   }
 
-  const create = async (asked: CreateSandboxRequest): Promise<Sandbox> => {
+  const create = async (asked: CreateSandboxRequest, failed?: Sandbox): Promise<Sandbox> => {
     const request = await withArchivedOrigin(deps, asked)
     const profile = await deps.catalog.profile(request.profileId)
     if (profile === undefined)
@@ -78,7 +88,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       preinstalled: false
     }
     const id = request.id?.toLowerCase() ?? runtime.newId()
-    if ((await deps.records.get(id)) !== undefined) {
+    if (failed === undefined && (await deps.records.get(id)) !== undefined) {
       throw new SandboxFailure(409, `A sandbox ${id} already exists`)
     }
     const stages: ReadonlyArray<SandboxSetupStage> = [
@@ -114,9 +124,30 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       ...(request.hasSavedChats === true ? { hasSavedChats: true } : {}),
       ...(request.restoreFrom === undefined ? {} : { restoreFrom: request.restoreFrom })
     }
-    await deps.records.put(sandbox)
-    exclusively(id, () => provision(deps, sandbox))
-    return sandbox
+    const queued = {
+      ...sandbox,
+      ...(failed?.providerMachineId === undefined
+        ? {}
+        : { providerMachineId: failed.providerMachineId }),
+      ...(failed?.deviceId === undefined ? {} : { deviceId: failed.deviceId })
+    }
+    await exclusively(
+      id,
+      async () => {
+        if (failed !== undefined) {
+          try {
+            await releaseUnplaced(deps, failed)
+            await deps.records.put(sandbox)
+          } catch (cause) {
+            await deps.records.put({ ...failed, error: messageOf(cause) })
+            throw cause
+          }
+        }
+        return provision(deps, sandbox)
+      },
+      queued
+    )
+    return queued
   }
 
   return {
@@ -124,13 +155,13 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     start: async (id) => {
       const sandbox = await standing(id)
       if (sandbox.power === undefined) return sandbox
-      exclusively(id, () => startSandbox(deps, sandbox))
+      await exclusively(id, () => startSandbox(deps, sandbox))
       return { ...sandbox, power: "waking" }
     },
     stop: async (id) => {
       const sandbox = await standing(id)
       if (sandbox.power !== undefined) return sandbox
-      exclusively(id, () => stopSandbox(deps, sandbox))
+      await exclusively(id, () => stopSandbox(deps, sandbox))
       return sandbox
     },
     checkArchive: async (id, candidate) => {
@@ -148,13 +179,13 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         await destroySandbox(deps, sandbox)
         return sandbox
       }
-      exclusively(id, () => destroySandbox(deps, sandbox))
+      await exclusively(id, () => destroySandbox(deps, sandbox))
       return { ...sandbox, state: "destroying" }
     },
     resumeDestroy: async (id) => {
       const sandbox = await deps.records.existing(id)
       if (sandbox?.state !== "destroying") return
-      exclusively(id, () => resumeDestroy(deps, sandbox))
+      await exclusively(id, () => resumeDestroy(deps, sandbox))
     },
     retry: async (id) => {
       const failed = await standing(id)
@@ -162,25 +193,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       if (failed.profileId === undefined) {
         throw new SandboxFailure(409, `${failed.name} has no profile to start from again`)
       }
-      await destroySandbox(deps, failed)
-      try {
-        return await create({
-          id: failed.id,
-          profileId: failed.profileId,
-          projectId: failed.projectId,
-          name: failed.name,
-          ...(failed.projectName === undefined ? {} : { projectName: failed.projectName }),
-          ...(failed.repoUrl === undefined ? {} : { repoUrl: failed.repoUrl }),
-          ...(failed.workspaceId === undefined ? {} : { workspaceId: failed.workspaceId }),
-          ...(failed.harnessId === undefined ? {} : { harnessId: failed.harnessId }),
-          ...(failed.agent === undefined ? {} : { agent: failed.agent }),
-          ...(failed.defersWorkspace === true ? { defersWorkspace: true } : {})
-        })
-      } catch (cause) {
-        const { providerMachineId: _gone, deviceId: _removed, ...unplaced } = failed
-        await deps.records.put(unplaced)
-        throw cause
-      }
+      return create({ ...failed, profileId: failed.profileId }, failed)
     },
     wait: async (id, timeoutMs) => {
       const deadline = runtime.clock.now() + Math.min(timeoutMs, MAX_CLOUD_WAIT_MS)
@@ -246,7 +259,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
             sandbox.state === "ready" &&
             sandbox.archiveMigration.retryAt <= runtime.clock.now()
           ) {
-            exclusively(sandbox.id, async () =>
+            await exclusively(sandbox.id, async () =>
               migratePausedArchive(deps, await standing(sandbox.id))
             )
           }

@@ -1,5 +1,5 @@
-type InstallMethod = "curl" | "brew"
-type InstallPlacement = "hero" | "footer" | "get-started-linux"
+type InstallMethod = "curl" | "brew" | "powershell"
+type InstallPlacement = "hero" | "footer" | "get-started-linux" | "get-started-windows"
 
 type AnalyticsEvent =
   | { name: "$pageview"; properties: { pathname: string } }

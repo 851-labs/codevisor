@@ -111,6 +111,28 @@
         "CODEVISOR_CONTAINER_ENGINE",
         "CODEVISOR_NET_ARTIFACTS_ROOT"
       ]
+    },
+    "build:node:win32-x64": {
+      "inputs": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates/**",
+        "$TURBO_ROOT$/scripts/net-artifact.mjs",
+        "$TURBO_ROOT$/scripts/net-build.mjs",
+        "$TURBO_ROOT$/packages/devtools/src/net-artifact.ts",
+        "$TURBO_ROOT$/packages/devtools/src/net-build.ts",
+        "$TURBO_ROOT$/scripts/build-net-swift.sh",
+        "$TURBO_ROOT$/scripts/net-build.lock.json",
+        "$TURBO_ROOT$/rust-toolchain.toml"
+      ],
+      "outputs": ["native/win32-x64/**"],
+      "passThroughEnv": [
+        "DEVELOPER_DIR",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "CODEVISOR_CONTAINER_ENGINE",
+        "CODEVISOR_NET_ARTIFACTS_ROOT"
+      ]
     }
   }
 }

@@ -7,6 +7,18 @@ import { cleanupSkillsTests } from "./skills-test-support.js"
 afterEach(cleanupSkillsTests)
 
 describe("parseSkillSource", () => {
+  it("recognizes local Windows repositories with drive, share and relative paths", () => {
+    for (const url of [
+      "C:\\repos\\my skills",
+      "D:/skills",
+      "\\\\host\\shared\\skills",
+      ".\\mine",
+      "..\\repo"
+    ]) {
+      expect(parseSkillSource(url + "#main")).toEqual({ kind: "git", ref: "main", url })
+    }
+  })
+
   it("parses owner/repo shorthand with refs and subpaths", () => {
     expect(parseSkillSource("vercel-labs/skills")).toEqual({
       kind: "git",

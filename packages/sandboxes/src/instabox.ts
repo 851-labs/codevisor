@@ -12,6 +12,7 @@ import {
   type CreatedMachine,
   type ExecRequest,
   type ExecResult,
+  type MachinePlatform,
   type ProviderMachineState,
   type SandboxAdapter,
   type SandboxProvider,
@@ -20,15 +21,18 @@ import {
 import { listedMachine, ownerFilter, tagsToRecord } from "./tags.js"
 
 const linux = { key: "platform", value: "linux" }
+const windows = { key: "platform", value: "win32" }
+const windowsTemplate = "windows"
 const defaultCpus = 4
 const memoryPerCpuMiB = 2048
 const minimumHours = 24
 const hourlyPrice = 0.5
 const minimumPrice = minimumHours * hourlyPrice
-const sizes = [2, 4, 8, 16, 32].map((cpu) => ({
-  value: String(cpu),
-  label: `${cpu} CPUs, ${cpu * 2} GB`
-}))
+const sizes = (cpus: ReadonlyArray<number>) =>
+  cpus.map((cpu) => ({
+    value: String(cpu),
+    label: `${cpu} CPUs, ${cpu * 2} GB`
+  }))
 
 export const INSTABOX_DEFINITION: SandboxProviderDefinition = {
   id: "instabox",
@@ -37,7 +41,7 @@ export const INSTABOX_DEFINITION: SandboxProviderDefinition = {
     "In the InstaBox dashboard, create a restricted key with machine read, write and delete access and snapshot read access.",
   sandboxNoun: "InstaBox sandbox",
   platform: "linux",
-  tested: false,
+  tested: true,
   accountFields: [
     secretField("apiKey", "API key", { required: true, placeholder: "Paste API key" })
   ],
@@ -47,6 +51,7 @@ export const INSTABOX_DEFINITION: SandboxProviderDefinition = {
       "Operating system",
       [
         { value: linux.value, label: "Linux" },
+        { value: windows.value, label: "Windows" },
         { value: "darwin", label: `macOS (Pro+, $${minimumPrice} minimum)` }
       ],
       { default: linux.value }
@@ -54,10 +59,17 @@ export const INSTABOX_DEFINITION: SandboxProviderDefinition = {
     textField("snapshot", "Snapshot ID", {
       description: "Optional. Use a snapshot of the selected OS. Linux defaults to agent-browser."
     }),
-    choiceField("vcpus", "Size", sizes, {
+    choiceField("vcpus", "Size", sizes([2, 4, 8, 16, 32]), {
       default: String(defaultCpus),
       replacedBy: "snapshot",
       visibleWhen: linux
+    }),
+    choiceField("windowsVcpus", "Size", sizes([4, 8, 16]), {
+      default: String(defaultCpus),
+      replacedBy: "snapshot",
+      visibleWhen: windows,
+      description:
+        "Windows includes a 64 GB disk and an interactive desktop for Computer Use and screen sharing."
     }),
     pauseAfterField({ never: false })
   ]
@@ -66,6 +78,11 @@ export const INSTABOX_DEFINITION: SandboxProviderDefinition = {
 export interface InstaboxAccount {
   readonly identity: string
   readonly alwaysOn: boolean
+  readonly sizes: ReadonlyArray<number>
+}
+
+export interface InstaboxWindowsTemplate {
+  readonly creatable: boolean
   readonly sizes: ReadonlyArray<number>
 }
 
@@ -93,6 +110,7 @@ export interface InstaboxCreation {
 
 export interface InstaboxClient {
   readonly account: () => Promise<InstaboxAccount>
+  readonly windowsTemplate: () => Promise<InstaboxWindowsTemplate | undefined>
   readonly lease: () => Promise<MacLease | undefined>
   readonly snapshotTemplate: (id: string) => Promise<string>
   readonly create: (body: InstaboxCreation) => Promise<Omit<CreatedMachine, "platform">>
@@ -119,7 +137,8 @@ export const instaboxAdapter = (clientForKey: (key: string) => InstaboxClient): 
     },
     accountMaximums: async (account) => {
       const plan = await clientFor(account).account()
-      return { vcpus: Math.max(defaultCpus, ...plan.sizes) }
+      const maximum = Math.max(defaultCpus, ...plan.sizes)
+      return { vcpus: maximum, windowsVcpus: maximum }
     }
   }
 }
@@ -128,9 +147,13 @@ const providerFor = (client: InstaboxClient): SandboxProvider => ({
   definition: INSTABOX_DEFINITION,
   provisionStages: ["create"],
   streamsOutput: true,
+  availability: async (options) => {
+    if (options.platform !== windows.value || optionalString(options, "snapshot")) return undefined
+    return windowsUnavailable(await client.windowsTemplate(), windowsSize(options))
+  },
   create: async (spec, options) => {
-    const platform = isMac(options) ? "darwin" : "linux"
-    const source = await sourceFor(client, options)
+    const platform = platformOf(options)
+    const source = await sourceFor(client, options, platform)
     const created = await client.create({
       ...source,
       metadata: tagsToRecord(spec.tags),
@@ -156,7 +179,8 @@ const providerFor = (client: InstaboxClient): SandboxProvider => ({
       if (box.state === "running") return { providerMachineId }
       const acceptLease = box.template.id === "macos" && reason !== "cleanup"
       if (acceptLease) {
-        if (!isMac(options)) throw failure("Choose a macOS profile to wake this Mac.")
+        if (platformOf(options) !== "darwin")
+          throw failure("Choose a macOS profile to wake this Mac.")
         await checkLeasePrice(client)
       }
       await client.start(providerMachineId, acceptLease)
@@ -165,7 +189,10 @@ const providerFor = (client: InstaboxClient): SandboxProvider => ({
   }
 })
 
-const isMac = (options: SandboxFieldValues) => options.platform === "darwin"
+const platformOf = (options: SandboxFieldValues): MachinePlatform => {
+  if (options.platform === "darwin" || options.platform === "win32") return options.platform
+  return "linux"
+}
 const failure = (message: string) => new SandboxProviderError("instabox", message)
 
 const existing = async (client: InstaboxClient, id: string) => {
@@ -185,11 +212,12 @@ const stateFor = (machine: InstaboxMachine | undefined): ProviderMachineState =>
 
 const sourceFor = async (
   client: InstaboxClient,
-  options: SandboxFieldValues
+  options: SandboxFieldValues,
+  platform: MachinePlatform
 ): Promise<Omit<InstaboxCreation, "metadata" | "vault">> => {
   const snapshotId = optionalString(options, "snapshot")
-  if (snapshotId !== undefined) await checkSnapshot(client, snapshotId, isMac(options))
-  if (isMac(options)) {
+  if (snapshotId !== undefined) await checkSnapshot(client, snapshotId, platform)
+  if (platform === "darwin") {
     await checkLeasePrice(client)
     const source = snapshotId === undefined ? { templateId: "macos" } : { snapshotId }
     return { ...source, acceptMinimumLease: true }
@@ -198,6 +226,14 @@ const sourceFor = async (
   const plan = await client.account()
   const idle = plan.alwaysOn ? { autoSuspendAfterSeconds: 0 } : {}
   if (snapshotId !== undefined) return { snapshotId, ...idle }
+  if (platform === "win32") {
+    const vcpus = windowsSize(options)
+    const reason = windowsUnavailable(await client.windowsTemplate(), vcpus)
+    if (reason) throw failure(reason)
+    if (!plan.sizes.includes(vcpus))
+      throw failure("Choose a Windows size available on your InstaBox plan.")
+    return { templateId: windowsTemplate, vcpus, memMiB: vcpus * memoryPerCpuMiB, ...idle }
+  }
 
   const vcpus = Number(options.vcpus ?? defaultCpus)
   if (!plan.sizes.includes(vcpus))
@@ -205,10 +241,25 @@ const sourceFor = async (
   return { templateId: "agent-browser", vcpus, memMiB: vcpus * memoryPerCpuMiB, ...idle }
 }
 
-const checkSnapshot = async (client: InstaboxClient, id: string, macOS: boolean) => {
+const windowsSize = (options: SandboxFieldValues) => Number(options.windowsVcpus ?? defaultCpus)
+
+const windowsUnavailable = (template: InstaboxWindowsTemplate | undefined, vcpus: number) => {
+  if (!template?.creatable) return "Windows is unavailable for this InstaBox workspace."
+  if (!template.sizes.includes(vcpus))
+    return "Choose a size offered by the InstaBox Windows template."
+  return undefined
+}
+
+const platformForTemplate = (template: string): MachinePlatform => {
+  if (template === "macos") return "darwin"
+  if (template === windowsTemplate) return "win32"
+  return "linux"
+}
+
+const checkSnapshot = async (client: InstaboxClient, id: string, platform: MachinePlatform) => {
   const template = await client.snapshotTemplate(id)
-  const compatible = macOS ? template === "macos" : template !== "macos"
-  if (!compatible) throw failure("Choose an InstaBox snapshot for the selected operating system.")
+  if (platformForTemplate(template) !== platform)
+    throw failure("Choose an InstaBox snapshot for the selected operating system.")
 }
 
 const checkLeasePrice = async (client: InstaboxClient) => {

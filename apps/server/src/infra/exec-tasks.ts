@@ -6,6 +6,7 @@ import { join } from "node:path"
 import type { Readable } from "node:stream"
 
 import type { ExecTask } from "@codevisor/api"
+import { shellInvocation } from "@codevisor/processes/commands"
 
 import { OutputTail } from "./exec-output-tail.js"
 
@@ -134,10 +135,11 @@ const spawnShell = (
   options: ExecTasksOptions,
   command: Pick<ExecCommand, "command" | "cwd">
 ): ShellChild =>
-  spawn(options.shell, ["-lc", command.command], {
+  spawn(...shellInvocation(options.shell, command.command), {
     cwd: command.cwd,
     env: options.env(),
-    detached: true,
+    detached: process.platform !== "win32",
+    windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"]
   })
 
@@ -177,6 +179,10 @@ class RunningTask {
   stop(): void {
     if (this.exitCode !== undefined) return
     this.stopped = true
+    if (process.platform === "win32") {
+      this.child.kill()
+      return
+    }
     this.signal("SIGTERM")
     setTimeout(() => this.signal("SIGKILL"), KILL_GRACE_MS).unref()
   }

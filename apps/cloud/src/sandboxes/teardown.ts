@@ -34,7 +34,8 @@ export const destroySandbox = async (
     return
   }
   if (sandbox.deviceId === undefined || sandbox.state === "failed") {
-    await discardUnplaced(deps, sandbox)
+    await releaseUnplaced(deps, sandbox)
+    await deps.records.remove(sandbox.id)
     return
   }
   if ((await recipientsFor(deps, sandbox)).length === 0) {
@@ -98,20 +99,14 @@ const saveFirst = async (
   if (recipients.length === 0) throw new Error("none of your devices can receive them")
   const { provider } = await connectFor(deps, running)
   const previous = await deps.services.store.archive(deps.userId, running.id)
-  const answer = await sandboxReach(provider, providerMachineId).request(
-    "POST",
-    SANDBOX_ARCHIVE_PATH,
-    {
-      sandboxId: running.id,
-      name: running.name,
-      provider: running.provider,
-      ...(running.workspaceId === undefined ? {} : { workspaceId: running.workspaceId }),
-      ...(running.remoteProjectId === undefined
-        ? {}
-        : { remoteProjectId: running.remoteProjectId }),
-      recipients
-    }
-  )
+  const answer = await sandboxReach(provider, running).request("POST", SANDBOX_ARCHIVE_PATH, {
+    sandboxId: running.id,
+    name: running.name,
+    provider: running.provider,
+    ...(running.workspaceId === undefined ? {} : { workspaceId: running.workspaceId }),
+    ...(running.remoteProjectId === undefined ? {} : { remoteProjectId: running.remoteProjectId }),
+    recipients
+  })
   const stored = await deps.services.store.archive(deps.userId, running.id)
   const unchanged = previous?.createdAt === stored?.createdAt && previous?.sealed === stored?.sealed
   if (stored === undefined || unchanged) {
@@ -133,7 +128,7 @@ const destroySaved = async (
   const { provider } = await connectFor(deps, running)
   if (
     destroyingForArchive &&
-    !(await linkedWorkspaceArchived(sandboxReach(provider, providerMachineId), running))
+    !(await linkedWorkspaceArchived(sandboxReach(provider, running), running))
   ) {
     throw new Error("The workspace is no longer archived")
   }
@@ -239,7 +234,7 @@ const forgetArchived = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void
   await deps.records.remove(sandbox.id)
 }
 
-const discardUnplaced = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+export const releaseUnplaced = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
   if (sandbox.providerMachineId !== undefined) {
     const { provider } = await connectFor(deps, sandbox)
     await provider.destroy(sandbox.providerMachineId)
@@ -250,5 +245,4 @@ const discardUnplaced = async (deps: ManagerDeps, sandbox: Sandbox): Promise<voi
     }
     await deps.account.remove(sandbox.deviceId)
   }
-  await deps.records.remove(sandbox.id)
 }

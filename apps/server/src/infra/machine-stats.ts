@@ -4,6 +4,7 @@ import { cpus, freemem, homedir, totalmem, uptime } from "node:os"
 import { promisify } from "node:util"
 
 import type { MachineLoadSample, MachineStats, MachineStatsUsage } from "@codevisor/api"
+import { readWindowsGpu } from "@codevisor/processes"
 
 const execFileAsync = promisify(execFile)
 
@@ -115,6 +116,22 @@ export const nvidiaGpu = (csv: string): GpuReading | undefined => {
   return { usedPercent: Math.min(usedPercent, 100), ...(model ? { model } : {}) }
 }
 
+export const windowsGpu = (
+  sample: Awaited<ReturnType<typeof readWindowsGpu>>
+): GpuReading | undefined => {
+  const totals = new Map<string, number>()
+  for (const { name, percent } of sample.engines) {
+    if (!Number.isFinite(percent) || percent < 0) continue
+    const engine = name.replace(/^pid_\d+_/, "")
+    totals.set(engine, (totals.get(engine) ?? 0) + percent)
+  }
+  if (totals.size === 0) return undefined
+  return {
+    usedPercent: Math.min(100, Math.max(...totals.values())),
+    ...withModel(sample.model || undefined)
+  }
+}
+
 /* v8 ignore start */
 const systemGpu = async (): Promise<GpuReading | undefined> => {
   try {
@@ -133,7 +150,11 @@ const systemGpu = async (): Promise<GpuReading | undefined> => {
         ).stdout
       )
     }
-    if (process.platform === "linux") {
+    if (process.platform === "win32") {
+      const counters = await readWindowsGpu().catch(() => undefined)
+      if (counters !== undefined && counters.engines.length > 0) return windowsGpu(counters)
+    }
+    if (process.platform === "linux" || process.platform === "win32") {
       return nvidiaGpu(
         (
           await execFileAsync("nvidia-smi", [

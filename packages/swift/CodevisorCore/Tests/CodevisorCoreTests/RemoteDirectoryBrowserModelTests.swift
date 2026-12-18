@@ -375,6 +375,19 @@ struct RemoteDirectoryBrowserModelTests {
 @MainActor
 @Suite("RemoteDirectoryCreationModel")
 struct RemoteDirectoryCreationModelTests {
+  @Test func createsOneChildOnWindowsIncludingAtDriveRoot() async {
+    let fake = FakeRemoteDirectoryCreator()
+    let model = RemoteDirectoryCreationModel(machineName: "Windows", create: fake.creator())
+    let root = "D:\\"
+    let folder = await model.createFolder(named: "My project", in: root)
+
+    #expect(folder == #"D:\My project"#)
+    #expect(ServerFilePath.parent(of: folder ?? "") == root)
+    #expect(await model.createFolder(named: #"..\secret"#, in: root) == nil)
+    #expect(await model.createFolder(named: "file:stream", in: root) == nil)
+    #expect(fake.createdPaths == [#"D:\My project"#])
+  }
+
   @Test("Trims a valid name and creates exactly one child folder")
   func createsChildFolder() async {
     let fake = FakeRemoteDirectoryCreator()

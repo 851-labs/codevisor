@@ -14,6 +14,12 @@ import {
 
 type Environment = Readonly<Record<string, string | undefined>>
 
+const windowsTriple = "x86_64-pc-windows-msvc"
+const windowsEnv = (env: NodeJS.ProcessEnv) => ({
+  ...env,
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-Ctarget-feature=+crt-static"
+})
+
 export async function buildNodeAddon(
   repoRoot: string,
   target: string,
@@ -76,10 +82,24 @@ async function compileNodeAddon(
   target: string,
   environment: Environment
 ): Promise<string> {
+  if (target === "win32-x64") return compileForWindows(repoRoot, environment)
   if (target === hostTarget()) return compileForHost(repoRoot, environment)
   if (target.startsWith("linux-")) return compileInLinuxContainer(repoRoot, target, environment)
 
   throw new Error(`can't build the codevisor-net addon for ${target} on ${hostTarget()}`)
+}
+
+async function compileForWindows(repoRoot: string, environment: Environment): Promise<string> {
+  const cwd = netRoot(repoRoot)
+  const env = windowsEnv(await cargoEnvironment(repoRoot, environment))
+  const build = process.platform === "win32" ? ["build"] : ["xwin", "build"]
+  await runWithProgress(
+    "cargo",
+    [...build, "--release", "--locked", "-p", "codevisor-net-node", "--target", windowsTriple],
+    { cwd, env },
+    "Compiling the Node addon for Windows"
+  )
+  return join(cwd, "target", windowsTriple, "release", "codevisor_net_node.dll")
 }
 
 async function compileForHost(repoRoot: string, environment: Environment): Promise<string> {

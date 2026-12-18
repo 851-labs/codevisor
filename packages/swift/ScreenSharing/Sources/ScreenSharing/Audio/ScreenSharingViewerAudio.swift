@@ -1,10 +1,9 @@
 import Foundation
-import ScreenSharing
 import Synchronization
 
 @MainActor
-final class ScreenSharingV2ViewerAudio {
-  final class Sink: Sendable {
+package final class ScreenSharingViewerAudio {
+  package final class Sink: Sendable {
     private let player = Mutex<ScreenSharingAudioPlayer?>(nil)
     private let packets = Atomic(0)
 
@@ -14,7 +13,7 @@ final class ScreenSharingV2ViewerAudio {
       self.player.withLock { $0 = player }
     }
 
-    func receive(_ packet: ScreenSharingAudioPacket) {
+    package func receive(_ packet: ScreenSharingAudioPacket) {
       packets.add(1, ordering: .relaxed)
       player.withLock { $0 }?.receive(packet)
     }
@@ -23,52 +22,54 @@ final class ScreenSharingV2ViewerAudio {
   static let baseDelay = 0.04
   static let maximumMargin = 0.12
 
-  let sink = Sink()
-  private let channel: ScreenSharingV2Channel<ScreenSharingAudioMessage>
+  package let sink = Sink()
+  private let channel: any ScreenSharingMessageChannel<ScreenSharingAudioMessage>
   private let metrics: ScreenSharingMetrics
   private var player: ScreenSharingAudioPlayer?
-  private var wanted = false
+  private var ready = false
   private var subscribed = false
   private var volume: Float = 1
   private var tuning: Task<Void, Never>?
 
-  init(channel: ScreenSharingV2Channel<ScreenSharingAudioMessage>, metrics: ScreenSharingMetrics) {
+  package init(channel: any ScreenSharingMessageChannel<ScreenSharingAudioMessage>, metrics: ScreenSharingMetrics) {
     self.channel = channel
     self.metrics = metrics
+    channel.onMessage = { [sink] message in
+      if case .packet(let packet) = message { sink.receive(packet) }
+    }
     channel.onAvailabilityChanged = { [weak self] available in
       if available { self?.subscribe() } else { self?.subscribed = false }
     }
   }
 
-  func setEnabled(_ enabled: Bool) {
-    wanted = enabled
+  package func setEnabled(_ enabled: Bool) {
     guard enabled else { return stop() }
+    guard player == nil else { return subscribe() }
 
-    if player == nil {
-      do {
-        let player = try ScreenSharingAudioPlayer(targetDelay: Self.baseDelay)
-        player.setVolume(volume)
-        player.start { [weak self, metrics] error in
-          metrics.label("audioError", error.localizedDescription)
-          Task { @MainActor in self?.outputFailed(player) }
+    do {
+      let player = try ScreenSharingAudioPlayer(targetDelay: Self.baseDelay)
+      self.player = player
+      player.setVolume(volume)
+      player.start(
+        ready: { [weak self] in
+          Task { @MainActor in self?.outputStarted(player) }
+        },
+        failed: { [weak self] error in
+          Task { @MainActor in self?.outputFailed(player, error) }
         }
-        self.player = player
-        sink.set(player)
-      } catch {
-        metrics.label("audioError", error.localizedDescription)
-        return
-      }
+      )
+    } catch {
+      metrics.label("audioError", error.localizedDescription)
     }
-    subscribe()
-    tuning = tuning ?? Task { [weak self] in await self?.tune() }
   }
 
-  func setVolume(_ volume: Float) {
+  package func setVolume(_ volume: Float) {
     self.volume = min(1, max(0, volume))
     player?.setVolume(self.volume)
   }
 
-  func stop() {
+  package func stop() {
+    ready = false
     if subscribed { channel.send(.unsubscribe) }
     subscribed = false
     tuning?.cancel()
@@ -83,15 +84,24 @@ final class ScreenSharingV2ViewerAudio {
   }
 
   private func subscribe() {
-    guard wanted, !subscribed, channel.isAvailable else { return }
+    guard ready, !subscribed, channel.isAvailable else { return }
 
     subscribed = channel.send(.subscribe)
   }
 
-  private func outputFailed(_ failed: ScreenSharingAudioPlayer) {
+  private func outputStarted(_ started: ScreenSharingAudioPlayer) {
+    guard player === started else { return }
+
+    sink.set(started)
+    ready = true
+    subscribe()
+    tuning = Task { [weak self] in await self?.tune() }
+  }
+
+  private func outputFailed(_ failed: ScreenSharingAudioPlayer, _ error: any Error) {
     guard player === failed else { return }
 
-    wanted = false
+    metrics.label("audioError", error.localizedDescription)
     stop()
   }
 

@@ -1,7 +1,16 @@
+import { fileURLToPath } from "node:url"
+
 const KITTY_SCHEME = "kitty-shell-cwd://"
 const FILE_SCHEME = "file://"
 
 export const shellDirectory = (reported: string): string | undefined => {
+  if (/^file:\/\/\/[a-z]:\//i.test(reported)) {
+    try {
+      return fileURLToPath(reported, { windows: true })
+    } catch {
+      return undefined
+    }
+  }
   if (reported.startsWith("/")) return reported
   if (reported.startsWith(KITTY_SCHEME)) return pathAfterHost(reported, KITTY_SCHEME)
 

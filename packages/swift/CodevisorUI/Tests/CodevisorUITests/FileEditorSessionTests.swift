@@ -30,6 +30,23 @@ struct FileEditorSessionTests {
     #expect(!FileDocumentLocation.opensRendered("/site/style.css"))
   }
 
+  @Test func opensFilesFromWindowsWorktrees() throws {
+    let root = #"C:\Users\Ada\My project"#
+    let client = CodevisorServerClient(
+      config: CodevisorServerConfig(baseURL: try #require(URL(string: "https://example.test"))))
+    let explorer = FileExplorerModel(root: root, client: client)
+    let target = try #require(
+      FileDocumentLocation.navigationTarget("../src/Test%20File.swift#L8", relativeTo: root + #"\docs"#))
+    let path = try #require(FileDocumentLocation.resolve(target, relativeTo: root))
+
+    #expect(explorer.rootName == "My project")
+    #expect(FileDocumentLocation.line(target) == 8)
+    #expect(FileDocumentLocation.name(path) == "Test File.swift")
+    #expect(explorer.relativePath(path) == "src/Test File.swift")
+    #expect(explorer.relativePath(#"C:\Users\Ada\My project\src\Test File.swift"#) == "src/Test File.swift")
+    #expect(FileDocumentLocation.opensRendered(#"C:\Users\Ada\My project\Guide.md"#))
+  }
+
   @Test func panesShareContentButKeepIndependentPresentationAndSelection() async {
     let document = document()
     await document.refresh()

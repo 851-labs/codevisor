@@ -1,3 +1,5 @@
+import { win32 } from "node:path"
+
 import { SkillsError } from "./skills-store.js"
 
 export type ParsedSkillSource =
@@ -31,7 +33,7 @@ const parseNormalizedSkillSource = (
     return { kind: "git", ref, url }
   }
 
-  if (source.startsWith("/") || source.startsWith("./") || source.startsWith("../")) {
+  if (win32.isAbsolute(source) || /^\.\.?[\\/]/.test(source)) {
     const [url, ref] = splitRef(source)
     return { kind: "git", ref, url }
   }

@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto"
 
+import { sandboxRemote, type SandboxRemote } from "@codevisor/sandboxes"
+
 import { run } from "../server-context.js"
 import type { SavedGitSignIns } from "./git-sign-ins.js"
 import { copyGitSignIns } from "./sandbox-git.js"
 import { connectionOf } from "./sandbox-profile-record.js"
-import { sandboxRemote, type SandboxRemote } from "./sandbox-remote.js"
 import { applyOnRemote, type OneWaySyncSource } from "./sandbox-sync.js"
 import type { PlacedMachine } from "./sandbox-watch.js"
 import type { SandboxDeps } from "./sandboxes.js"
@@ -116,7 +117,7 @@ const credentialVersion = async (source: SandboxSignIns): Promise<string> => {
 const tokenFingerprint = (token: string): string => createHash("sha256").update(token).digest("hex")
 
 const remoteOf = async (deps: SandboxDeps, machine: PlacedMachine): Promise<SandboxRemote> =>
-  sandboxRemote(await deps.connections.connect(connectionOf(machine)), machine.providerMachineId)
+  sandboxRemote(await deps.connections.connect(connectionOf(machine)), machine)
 
 const messageOf = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause)

@@ -15,7 +15,9 @@ public enum ScreenSharingTargetActivity {
     guard reply.version == 1 else { return nil }
 
     switch reply.status {
-    case "available", "busy": return reply.displays.contains { $0.id == target }
+    case "available", "busy":
+      if reply.provider == "vnc" { return ScreenSharingHostReply(reply).offersVNCPreview(for: target) }
+      return reply.displays.contains { $0.id == target }
     case "unavailable": return false
     default: return nil
     }

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { extname, isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
 
+import { windowsDesktopHelper, windowsDesktopStatus } from "@codevisor/automation"
+
 export type RunCommand = (file: string, args: ReadonlyArray<string>) => Promise<string>
 
 export type AppIconLoader = (
@@ -14,6 +16,27 @@ export type AppIconLoader = (
 const BUNDLE_ID = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
 
 const ICON_PIXELS = "128"
+
+export const systemAppIcons = (): { readonly appIcon?: AppIconLoader } => {
+  if (process.platform === "darwin") return { appIcon: makeAppIconLoader() }
+  if (process.platform === "win32") return { appIcon: windowsAppIcon }
+  return {}
+}
+
+const windowsAppIcon: AppIconLoader = async (id, path = id) => {
+  if (id !== path || !/^[a-z]:[\\/].+\.exe$/i.test(path) || !windowsDesktopStatus().available)
+    return undefined
+  try {
+    const { stdout } = await promisify(execFile)(windowsDesktopHelper, ["icon", path], {
+      encoding: "buffer",
+      windowsHide: true,
+      timeout: 5000
+    })
+    return stdout
+  } catch {
+    return undefined
+  }
+}
 
 export const makeAppIconLoader = (
   deps: {

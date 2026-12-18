@@ -1,19 +1,11 @@
-import { MACHINE_ENVIRONMENT_NAMESPACES } from "@codevisor/api"
+import { SANDBOX_ENVIRONMENT_APPLY_PATHS, MACHINE_ENVIRONMENT_NAMESPACES } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
+import type { SandboxRemote } from "@codevisor/sandboxes"
 import type { BlobStore, SyncEntryRecord } from "@codevisor/sync"
 
 import { run } from "../server-context.js"
-import type { SandboxRemote } from "./sandbox-remote.js"
 
 export const ONE_WAY_SYNC_NAMESPACES = MACHINE_ENVIRONMENT_NAMESPACES
-
-const applyPaths = [
-  "/v1/sync/mcps/reconcile",
-  "/v1/sync/harnesses/reconcile",
-  "/v1/sync/plugins/reconcile",
-  "/v1/sync/credentials/reconcile",
-  "/v1/sync/accounts/publish"
-]
 
 export interface OneWaySyncSource {
   readonly db: Pick<CodevisorDatabaseService, "getSyncEntries">
@@ -34,7 +26,7 @@ export const pushOneWaySync = async (
   firstHarness?: string
 ): Promise<OneWaySyncReport> => {
   const entries = await pushNamespaces(source, remote, firstHarness)
-  const failedSteps = await applyOnRemote(remote, applyPaths)
+  const failedSteps = await applyOnRemote(remote, SANDBOX_ENVIRONMENT_APPLY_PATHS)
   const skillBlobs = await pushSkills(source, remote)
   return { entries, skillBlobs, failedSteps }
 }

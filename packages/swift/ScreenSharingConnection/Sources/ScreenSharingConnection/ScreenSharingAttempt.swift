@@ -110,7 +110,10 @@ final class ScreenSharingAttempt {
     let displays = capabilities.base.displays
     report(.transport(.sharing(display: nil, displays: displays)))
 
-    if machine.target == nil, capabilities.base.provider == "vnc", let makeVNC = machine.makeVNCTransport {
+    if capabilities.base.provider == "vnc", let makeVNC = machine.makeVNCTransport {
+      if let target = machine.target, !capabilities.offersVNCPreview(for: target) {
+        throw ScreenSharingAttemptEnd.refused(.unsupportedOnThisDevice)
+      }
       let wanted = plan.wantedDisplayId()
       let before = plan.returnToDisplayId()
       let offered = displays.first { $0.id == wanted } ?? displays.first { $0.id == before }
@@ -119,7 +122,12 @@ final class ScreenSharingAttempt {
       }
 
       opening = .sharing(display: display, displays: displays)
-      return makeVNC(display.id, capabilities.base.controlLease == true)
+      return makeVNC(
+        display.id,
+        .init(
+          arbitratedByServer: capabilities.base.controlLease == true, viewOnly: machine.target != nil,
+          resizesDesktop: display.id != "vnc:screen",
+          supportsAudio: capabilities.base.abilities?.contains("vnc-audio-v1") == true))
     }
     guard capabilities.base.provider != "vnc" else { throw ScreenSharingAttemptEnd.refused(.unsupportedOnThisDevice) }
     guard capabilities.offersV2, capabilities.appChallenge != nil else {

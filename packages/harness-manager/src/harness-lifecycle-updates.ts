@@ -12,7 +12,8 @@ import {
   installCommand,
   run,
   sparkleFeedUrl,
-  upgradeCommand
+  upgradeCommand,
+  windowsHarnessCommand
 } from "./harness-lifecycle-support.js"
 import type { HarnessLifecycleManager } from "./harness-lifecycle-types.js"
 
@@ -69,10 +70,13 @@ export const makeHarnessUpdates = (
       npm !== undefined &&
       origin === "npm" &&
       replaces?.npm !== undefined &&
-      resolved.includes(`/node_modules/${replaces.npm}/`)
+      resolved.replaceAll("\\", "/").includes(`/node_modules/${replaces.npm}/`)
     )
       return {
-        command: `npm uninstall -g ${replaces.npm} && ${installCommand(npm)}`,
+        command:
+          process.platform === "win32"
+            ? `npm.cmd uninstall -g ${replaces.npm}; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; ${installCommand(npm)}`
+            : `npm uninstall -g ${replaces.npm} && ${installCommand(npm)}`,
         methodId: "npm"
       }
     return undefined
@@ -99,7 +103,10 @@ export const makeHarnessUpdates = (
     switch (source.apply.kind) {
       case "selfUpdate": {
         await runOperation({
-          command: [path, ...source.apply.args].join(" "),
+          command:
+            process.platform === "win32"
+              ? windowsHarnessCommand(path, source.apply.args)
+              : [path, ...source.apply.args].join(" "),
           harnessId,
           phase: "updating",
           ...(source.apply.env === undefined ? {} : { extraEnv: source.apply.env }),

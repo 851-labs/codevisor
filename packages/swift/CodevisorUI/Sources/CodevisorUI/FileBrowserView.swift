@@ -130,7 +130,7 @@
       }
       .searchable(
         text: $filter,
-        prompt: directory == model.root ? "Search files" : "Search \((directory as NSString).lastPathComponent)"
+        prompt: directory == model.root ? "Search files" : "Search \(ServerFilePath.name(directory))"
       )
       .textInputAutocapitalization(.never)
       .autocorrectionDisabled()
@@ -167,7 +167,7 @@
 
     private var title: String {
       guard closeBrowser == nil else { return "" }
-      return directory == model.root ? "Open File" : (directory as NSString).lastPathComponent
+      return directory == model.root ? "Open File" : ServerFilePath.name(directory)
     }
 
     private var subtitle: String {

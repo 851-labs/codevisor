@@ -102,7 +102,10 @@ it("tracks download progress, preserves supplied paths and resolves completed do
   emit("Browser.downloadProgress", { guid: "one" })
   expect(runtime.downloads.get("one")!.state).toBe("inProgress")
   emit("Browser.downloadProgress", { guid: "one", state: "completed" })
-  expect(runtime.downloads.get("one")).toMatchObject({ state: "completed", path: "/downloads/one" })
+  expect(runtime.downloads.get("one")).toMatchObject({
+    state: "completed",
+    path: join("/downloads", "one")
+  })
   emit("Page.downloadWillBegin", { guid: "two", filePath: "/custom/file" })
   emit("Page.downloadProgress", { guid: "two", state: "completed" })
   expect(runtime.downloads.get("two")).toMatchObject({

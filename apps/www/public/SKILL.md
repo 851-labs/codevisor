@@ -9,11 +9,20 @@ description: Install Codevisor on your computer and delegate coding work to agen
 
 Skip this if `codevisor status` shows a running server.
 
+On x64 Windows, run in 64-bit PowerShell.
+
+```powershell
+Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression
+codevisor start
+```
+
+On macOS or Linux, run
+
 ```bash
 curl -fsSL https://www.codevisor.dev/install.sh | sh
 ```
 
-In a root shell, the server runs as a `codevisor` account; run later commands as that account
+In a Linux root shell, the server runs as a `codevisor` account. Run later commands as that account
 (`su - codevisor -c '…'`).
 
 ## Connect to the user's account

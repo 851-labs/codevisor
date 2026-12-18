@@ -1,7 +1,7 @@
 import type { Sandbox, SandboxAgentStart } from "@codevisor/api"
+import type { SandboxRemote } from "@codevisor/sandboxes"
 
 import { FIRST_AGENT_WAIT, waitForAgent } from "./sandbox-agents.js"
-import type { SandboxRemote } from "./sandbox-remote.js"
 import type { SandboxSetupProgress } from "./sandbox-setup-log.js"
 import { isoNow, type PlacedWorkspace } from "./sandbox-workspace.js"
 import type { SandboxDeps } from "./sandboxes.js"

@@ -123,7 +123,7 @@ export const routeScreenSharing = async (
     )
   if (![payload.workspaceId, payload.paneId, payload.viewerId].every((id) => uuid.test(id)))
     throw new HttpFailure(400, "Invalid Screen Sharing identity")
-  const desktop = config.desktops?.current()
+  const desktop = config.desktops?.current(payload.displayId)
   if (desktop === undefined && !isIdentified(payload)) {
     writeJson(response, 200, updateNeeded(config))
     return true

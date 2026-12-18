@@ -259,7 +259,7 @@ private struct ScreenSharingPaneView: View {
   private var unavailableReason: String {
     pane.isLocal
       ? "Codevisor doesn't show the desktop of the Mac it's running on."
-      : "Open this pane in a workspace connected to a Mac."
+      : "Open this pane in a workspace on a machine that supports screen sharing."
   }
 
 }

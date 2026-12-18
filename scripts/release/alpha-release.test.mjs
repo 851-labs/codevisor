@@ -33,6 +33,7 @@ const provenance = {
   channel: "alpha",
   version: "1.2.3",
   build_number: "1042",
+  windows_server: true,
   run_id: "1000",
   source_sha: run.head_sha,
   ghostty_stamp: `${"c".repeat(40)}-${"d".repeat(16)}`
@@ -43,6 +44,7 @@ test("a successful Build run on main yields the identity every release step trus
   assert.deepEqual(identity, {
     version: "1.2.3",
     build: "1042",
+    windows_server: true,
     source_sha: run.head_sha,
     run_id: "1000",
     ghostty_stamp: provenance.ghostty_stamp,
@@ -76,6 +78,7 @@ test("provenance that does not describe its own run is rejected", () => {
     { build_number: "42" },
     { build_number: "1043" },
     { build_number: "0" },
+    { windows_server: "true" },
     { run_id: "1001" },
     { source_sha: "b".repeat(40) },
     { source_sha: "invalid" },
@@ -92,12 +95,18 @@ test("only a public prerelease with every artifact and its provenance counts as 
   assert.ok(assets.some(({ name }) => name === PROVENANCE_ASSET))
   assert.ok(assets.some(({ name }) => name === `GhosttyKit-${identity.ghostty_stamp}.tar.gz`))
   assert.ok(assets.some(({ name }) => name === "codevisor-server-darwin-x64.tar.gz.sha256"))
+  assert.ok(assets.some(({ name }) => name === "codevisor-server-windows-x64.tar.gz.sha256"))
   const release = { isDraft: false, isPrerelease: true, assets }
   assert.equal(isPublishedRelease(release, identity), true)
   assert.equal(isPublishedRelease(undefined, identity), false)
   assert.equal(isPublishedRelease({ ...release, isDraft: true }, identity), false)
   assert.equal(isPublishedRelease({ ...release, isPrerelease: false }, identity), false)
-  for (const missing of [PROVENANCE_ASSET, "Codevisor-arm64.dmg"])
+  for (const missing of [
+    PROVENANCE_ASSET,
+    "Codevisor-arm64.dmg",
+    "codevisor-server-windows-x64.tar.gz",
+    "codevisor-server-windows-x64.tar.gz.sha256"
+  ])
     assert.equal(
       isPublishedRelease(
         { ...release, assets: assets.filter(({ name }) => name !== missing) },
@@ -105,6 +114,19 @@ test("only a public prerelease with every artifact and its provenance counts as 
       ),
       false
     )
+})
+
+test("an Alpha built before the Windows job can still be promoted without republishing", () => {
+  const previous = { ...provenance }
+  delete previous.windows_server
+  const legacy = verifyAlphaProvenance(run, previous, repository)
+  const assets = releaseAssetNames(identity)
+    .filter((name) => !name.includes("windows-x64"))
+    .map((name) => ({ name }))
+  const release = { isDraft: false, isPrerelease: true, assets }
+  assert.equal(legacy.windows_server, false)
+  assert.equal(isPublishedRelease(release, legacy), true)
+  assert.equal(isPublishedRelease(release, identity), false)
 })
 
 test("build numbers continue above the retired workflow's last run", () => {

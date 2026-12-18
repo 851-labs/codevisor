@@ -1,4 +1,4 @@
-import { rmSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
@@ -6,15 +6,16 @@ import { basename, join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { observeCdp } from "./browser-cdp-test-support.js"
+import { removeChromeTestDirectory } from "./browser-chrome-test-support.js"
 import { pointerOverlayExpression } from "./browser-cursor-overlay.js"
 import { makeBrowserUseProvider } from "./browser-use-provider.js"
 import { expectNumber, expectRecord, expectString } from "./unknown-values.js"
 
 const directories: string[] = []
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks()
-  for (const directory of directories.splice(0)) rmSync(directory, { force: true, recursive: true })
+  for (const directory of directories.splice(0)) await removeChromeTestDirectory(directory)
 })
 
 describe("Browser Use direct CDP engine", () => {

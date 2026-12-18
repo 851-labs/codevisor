@@ -4,6 +4,7 @@
     "composite": true,
     "allowJs": true,
     "checkJs": true,
+    "rewriteRelativeImportExtensions": true,
     "outDir": "dist",
     "rootDir": "src"
   },

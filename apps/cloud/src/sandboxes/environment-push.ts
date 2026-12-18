@@ -1,18 +1,14 @@
-import { MACHINE_ENVIRONMENT_NAMESPACES, SKILLS_NAMESPACE } from "@codevisor/api"
+import {
+  SANDBOX_ENVIRONMENT_APPLY_PATHS,
+  MACHINE_ENVIRONMENT_NAMESPACES,
+  SKILLS_NAMESPACE
+} from "@codevisor/api"
 import { withCloudPointers } from "@codevisor/harness-manager/sign-ins"
 import type { SyncEntryRecord } from "@codevisor/sync/entries"
 
 import type { MachineEnvironment } from "./environment.js"
 import { messageOf } from "./errors.js"
 import { field, type SandboxReach } from "./sandbox-reach.js"
-
-const applyPaths = [
-  "/v1/sync/mcps/reconcile",
-  "/v1/sync/harnesses/reconcile",
-  "/v1/sync/plugins/reconcile",
-  "/v1/sync/credentials/reconcile",
-  "/v1/sync/accounts/publish"
-]
 
 export interface PushedEnvironment {
   readonly entries: number
@@ -33,7 +29,7 @@ export const pushEnvironment = async (
     entries += pushed.length
   }
   const failedSteps: string[] = []
-  for (const path of applyPaths) {
+  for (const path of SANDBOX_ENVIRONMENT_APPLY_PATHS) {
     await reach.request("POST", path).catch((cause: unknown) => {
       failedSteps.push(`${path}: ${messageOf(cause)}`)
     })

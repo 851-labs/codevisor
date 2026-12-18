@@ -7,6 +7,17 @@ import test, { describe } from "node:test"
 import { downloadBase, install, stableURL } from "./install-test-support.mjs"
 
 describe("install.sh", { concurrency: true }, () => {
+  test("Git Bash hands installation to native Windows PowerShell", async (t) => {
+    const result = await install(t, { platform: "MINGW64_NT-10.0" })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(
+      result.stdout,
+      /Invoke-RestMethod https:\/\/www\.codevisor\.dev\/install\.ps1 \| Invoke-Expression/
+    )
+    assert.deepEqual(result.requests, [])
+    assert.equal(result.services, "")
+  })
+
   test("Linux keeps server data in the installing account's home", async (t) => {
     const result = await install(t, { defaultDataDir: true, env: { CODEVISOR_NO_SERVICE: "1" } })
     assert.equal(result.status, 0, result.stderr)

@@ -1,3 +1,4 @@
+import { homedir } from "node:os"
 import { resolve } from "node:path"
 
 import {
@@ -75,7 +76,11 @@ export const makeOpenCodeServerSessions = (deps: OpenCodeServerSessionsDeps = {}
 
   const lease = (launch: Pick<OpenCodeServerLaunch, "command" | "env" | "toolGateway" | "cwd">) =>
     pool.acquire(serverKey(launch), () =>
-      start({ command: launch.command, env: launch.env, cwd: launch.cwd })
+      start({
+        command: launch.command,
+        env: launch.env,
+        cwd: process.platform === "win32" ? homedir() : launch.cwd
+      })
     )
 
   const open = async (

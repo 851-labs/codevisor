@@ -16,6 +16,16 @@ export class RFBClientStreamFilter {
     | "messages"
     | "passthrough" = "version"
   private unit: Buffer = Buffer.alloc(0)
+  private readonly held = new Map<number, Buffer>()
+  private pointer: Buffer | undefined
+
+  releaseInputs(): Buffer {
+    const releases = [...this.held.values()]
+    if (this.pointer !== undefined) releases.push(this.pointer)
+    this.held.clear()
+    this.pointer = undefined
+    return Buffer.concat(releases)
+  }
 
   push(chunk: Buffer, allow: (kind: RFBClientMessageKind) => boolean): Buffer {
     const out: Buffer[] = []
@@ -46,9 +56,21 @@ export class RFBClientStreamFilter {
       }
       const message = this.buffer.subarray(0, length)
       this.buffer = this.buffer.subarray(length)
-      if (allow(kind)) out.push(message)
+      if (!allow(kind)) continue
+      if (kind === "input") this.trackInput(message)
+      out.push(message)
     }
     return Buffer.concat(out)
+  }
+
+  private trackInput(message: Buffer): void {
+    if (message[0] === 5) {
+      this.pointer = message[1] === 0 ? undefined : withButtonUp(message)
+      return
+    }
+    const key = message.readUInt32BE(4)
+    if (message[1] === 0) this.held.delete(key)
+    else if (this.held.size < 256) this.held.set(key, withButtonUp(message))
   }
 
   private unitSize() {
@@ -106,4 +128,10 @@ export class RFBClientStreamFilter {
         return [0, "passthrough"]
     }
   }
+}
+
+const withButtonUp = (message: Buffer): Buffer => {
+  const release = Buffer.from(message)
+  release[1] = 0
+  return release
 }

@@ -21,6 +21,7 @@ export const startDeviceLogin = (
   }
 
   const child = spawn(login.path, [...login.args], {
+    windowsHide: true,
     env: login.env,
     stdio: ["ignore", "pipe", "pipe"]
   })

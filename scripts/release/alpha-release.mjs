@@ -28,6 +28,7 @@ export function verifyAlphaProvenance(workflowRun, provenance, repository) {
   const identity = {
     version: provenance.version,
     build,
+    windows_server: provenance.windows_server === true,
     source_sha: provenance.source_sha,
     run_id: String(workflowRun.id),
     ghostty_stamp: provenance.ghostty_stamp
@@ -53,6 +54,7 @@ function assertSuccessfulBuildRun(workflowRun, repository) {
 function assertMatchingAlphaProvenance(workflowRun, provenance, build) {
   if (
     provenance.channel !== "alpha" ||
+    (provenance.windows_server !== undefined && provenance.windows_server !== true) ||
     !/^\d+\.\d+\.\d+$/.test(provenance.version ?? "") ||
     !/^[1-9]\d*$/.test(build) ||
     build !== String(alphaBuildNumber(workflowRun.run_number)) ||
@@ -64,11 +66,12 @@ function assertMatchingAlphaProvenance(workflowRun, provenance, build) {
     throw new Error(`The provenance of run ${workflowRun.id} does not match the run.`)
 }
 
-export function releaseAssetNames({ ghostty_stamp }) {
+export function releaseAssetNames({ ghostty_stamp, windows_server }) {
+  const targets = windows_server ? [...SERVER_TARGETS, "windows-x64"] : SERVER_TARGETS
   const files = [
     "Codevisor-macOS-arm64.zip",
     "Codevisor-arm64.dmg",
-    ...SERVER_TARGETS.map((target) => `codevisor-server-${target}.tar.gz`),
+    ...targets.map((target) => `codevisor-server-${target}.tar.gz`),
     `GhosttyKit-${ghostty_stamp}.tar.gz`
   ]
   return [...files.flatMap((file) => [file, `${file}.sha256`]), PROVENANCE_ASSET]

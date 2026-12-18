@@ -11,6 +11,20 @@ import {
 } from "./test-support.js"
 
 describe("@codevisor/terminal terminal manager", () => {
+  it("opens PowerShell in the Windows project folder without a Unix login shell", async () => {
+    const spawner = makeSpawner()
+    const env = { SystemRoot: "D:\\Windows" }
+    const manager = makeTerminalManager({ platform: "win32", env, spawner })
+    const cwd = "C:\\Users\\Alex\\My Project"
+    await run(manager.createTerminal({ sessionId: "session", cwd, cols: 80, rows: 24 }))
+
+    expect(spawner.requests[0]).toMatchObject({
+      cwd,
+      shell: "D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      env: { TERM: "xterm-256color" }
+    })
+  })
+
   it("creates terminals with the default shell and rejects invalid dimensions", async () => {
     const spawner = makeSpawner()
     const manager = makeTerminalManager({ defaultShell: "/bin/zsh", env: {}, spawner })

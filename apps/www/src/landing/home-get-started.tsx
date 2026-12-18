@@ -6,9 +6,25 @@ import { captureAnalytics } from "../lib/analytics"
 import { DEVICE_SHADOW, IPhonePro, MacBookPro } from "./home-devices"
 import { SectionHead } from "./section-head"
 
-const LINUX_COMMAND = "curl -fsSL https://www.codevisor.dev/install.sh | sh"
+const SERVER_INSTALLERS = {
+  Linux: {
+    command: "curl -fsSL https://www.codevisor.dev/install.sh | sh",
+    description: "Linux on x86-64 and arm64. Run in your shell.",
+    method: "curl",
+    placement: "get-started-linux"
+  },
+  Windows: {
+    command: "Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression",
+    description: "Windows x64. Run in 64-bit PowerShell.",
+    method: "powershell",
+    placement: "get-started-windows"
+  }
+} as const
 
-function CopyCommand({ command }: { command: string }) {
+type ServerPlatform = keyof typeof SERVER_INSTALLERS
+
+function CopyCommand({ platform }: { platform: ServerPlatform }) {
+  const { command, method, placement } = SERVER_INSTALLERS[platform]
   const [copied, setCopied] = useState(false)
   const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(resetTimer.current), [])
@@ -18,7 +34,7 @@ function CopyCommand({ command }: { command: string }) {
       .then(() => {
         captureAnalytics({
           name: "www install command copied",
-          properties: { method: "curl", placement: "get-started-linux" }
+          properties: { method, placement }
         })
         setCopied(true)
         clearTimeout(resetTimer.current)
@@ -63,7 +79,7 @@ const XSERVE_PLACEMENT = SHOW_LINUX_TERMINAL
   ? "top-[-6px] left-[19px] w-[232px]"
   : "top-[-2px] left-1/2 w-[247px] -translate-x-1/2"
 
-function LinuxComposition() {
+function ServerComposition() {
   return (
     <>
       <img
@@ -87,6 +103,35 @@ function LinuxComposition() {
         />
       )}
     </>
+  )
+}
+
+function ServerCard() {
+  const [platform, setPlatform] = useState<ServerPlatform>("Linux")
+  useEffect(() => {
+    if (navigator.userAgent.includes("Windows")) setPlatform("Windows")
+  }, [])
+  return (
+    <PlatformCard
+      name="Codevisor Server"
+      body={SERVER_INSTALLERS[platform].description}
+      asset={<ServerComposition />}
+    >
+      <div role="group" aria-label="Server platform" className="flex gap-1">
+        {(["Linux", "Windows"] as const).map((name) => (
+          <button
+            type="button"
+            key={name}
+            aria-pressed={platform === name}
+            onClick={() => setPlatform(name)}
+            className="rounded-full px-3 py-1 text-[13px] font-medium text-muted transition-colors hover:text-text aria-pressed:bg-raised aria-pressed:text-text"
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <CopyCommand key={platform} platform={platform} />
+    </PlatformCard>
   )
 }
 
@@ -183,13 +228,7 @@ export function GetStarted() {
             Get iPhone &amp; iPad app
           </PrimaryAction>
         </PlatformCard>
-        <PlatformCard
-          name="Linux"
-          body="Codevisor Server for x86-64 and arm64."
-          asset={<LinuxComposition />}
-        >
-          <CopyCommand command={LINUX_COMMAND} />
-        </PlatformCard>
+        <ServerCard />
       </div>
     </section>
   )

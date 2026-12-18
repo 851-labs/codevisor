@@ -9,7 +9,7 @@ export const workspaceIsArchived = async (
 ): Promise<boolean> => {
   if (sandbox.providerMachineId === undefined) return false
   const { provider } = await connectFor(deps, sandbox)
-  return linkedWorkspaceArchived(sandboxReach(provider, sandbox.providerMachineId), sandbox)
+  return linkedWorkspaceArchived(sandboxReach(provider, sandbox), sandbox)
 }
 
 export const linkedWorkspaceArchived = async (

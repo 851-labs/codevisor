@@ -3,6 +3,7 @@ import {
   SandboxProviderError,
   type CreatedMachine,
   type CreateSpec,
+  type ExecRequest,
   type ExecResult,
   type ProviderMachineStatus,
   type SandboxProvider,
@@ -19,11 +20,7 @@ export interface StartedSandbox {
   readonly expiresAt?: string
 }
 
-export interface LifecycleExec {
-  readonly script: string
-  readonly stdin?: string
-  readonly timeoutMs?: number
-}
+export type LifecycleExec = Omit<ExecRequest, "onOutput">
 
 export interface SandboxLifecycle {
   readonly provider: SandboxProviderId

@@ -48,6 +48,7 @@ const execExitCode = (error: ExecFileException | null): number => {
 }
 
 const makeDeps = (): CliDeps => ({
+  platform: process.platform,
   exec: (command, args) =>
     new Promise((resolve) => {
       execFile(command, [...args], { encoding: "utf8" }, (error, stdout, stderr) => {
@@ -55,9 +56,12 @@ const makeDeps = (): CliDeps => ({
         resolve({ code, stdout, stderr })
       })
     }),
-  execInteractive: (command, args) =>
+  execInteractive: (command, args, environment) =>
     new Promise((resolve) => {
-      const child = spawn(command, [...args], { stdio: "inherit" })
+      const child = spawn(command, [...args], {
+        stdio: "inherit",
+        env: { ...process.env, ...environment }
+      })
       child.once("error", () => resolve(127))
       child.once("exit", (code) => resolve(code ?? 1))
     }),
@@ -66,6 +70,7 @@ const makeDeps = (): CliDeps => ({
     const log = openSync(logPath, "a")
     const child = spawn(process.execPath, [join(runtimeDir, "main.js"), ...args], {
       detached: true,
+      windowsHide: true,
       stdio: ["ignore", log, log]
     })
     child.unref()
@@ -128,7 +133,10 @@ const serve = Command.make(
       "First port to try when --port is not given (default 49361)"
     ),
     serverId: optionalString("serverId", "Stable server identifier (default local)"),
-    auth: optionalString("auth", "Auth mode: none or token (default none on loopback)"),
+    auth: optionalString(
+      "auth",
+      "Use none or token. Windows and non-loopback hosts default to token."
+    ),
     kind: optionalString("kind", "Server kind: local or remote"),
     directPath: optionalString(
       "direct-path",

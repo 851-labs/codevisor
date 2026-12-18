@@ -25,12 +25,16 @@ export const githubCliRelease: CliReleaseSpec = {
   assetSuffix: ({ os, arch }) => {
     const cpu = goArch(arch)
     if (cpu === undefined) return undefined
+    if (os === "win32") return `windows_${cpu}.zip`
     if (os === "darwin") return `macOS_${cpu}.zip`
     if (os === "linux") return `linux_${cpu}.tar.gz`
     return undefined
   },
   checksumsName: (version) => `gh_${version}_checksums.txt`,
-  binaryPath: (archiveName) => `${archiveName.replace(/\.(?:zip|tar\.gz)$/, "")}/bin/gh`
+  binaryPath: (archiveName) =>
+    archiveName.includes("_windows_")
+      ? "bin/gh.exe"
+      : `${archiveName.replace(/\.(?:zip|tar\.gz)$/, "")}/bin/gh`
 }
 
 export const gitlabCliRelease: CliReleaseSpec = {
@@ -42,11 +46,12 @@ export const gitlabCliRelease: CliReleaseSpec = {
   assetSuffix: ({ os, arch }) => {
     const cpu = goArch(arch)
     if (cpu === undefined) return undefined
+    if (os === "win32") return `windows_${cpu}.zip`
     if (os === "darwin" || os === "linux") return `${os}_${cpu}.tar.gz`
     return undefined
   },
   checksumsName: () => "checksums.txt",
-  binaryPath: () => "bin/glab"
+  binaryPath: (archiveName) => (archiveName.includes("_windows_") ? "bin/glab.exe" : "bin/glab")
 }
 
 export const archiveName = (spec: CliReleaseSpec, version: string, suffix: string): string =>

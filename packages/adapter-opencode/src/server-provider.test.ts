@@ -1,3 +1,5 @@
+import { homedir } from "node:os"
+
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 
@@ -66,7 +68,11 @@ describe("OpenCode server sessions", () => {
     expect(created.metadata.modes?.currentModeId).toBe("plan")
     expect(s.requests.some((request) => request.path === "/api/session/ses_1/model")).toBe(false)
     expect(s.starts).toEqual([
-      { command: "/bin/opencode", env: { HOME: "/home/me", PWD: "/work" }, cwd: "/work" }
+      {
+        command: "/bin/opencode",
+        env: { HOME: "/home/me", PWD: "/work" },
+        cwd: process.platform === "win32" ? homedir() : "/work"
+      }
     ])
     expect(s.requests.find((request) => request.path === "/api/session")?.body).toEqual({
       location: { directory: "/work" }

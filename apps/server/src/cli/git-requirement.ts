@@ -13,7 +13,11 @@ export const explainMissingGit = async (deps: CliDeps, port: number): Promise<vo
 
 const installInstructions = async (deps: CliDeps, port: number): Promise<ReadonlyArray<string>> => {
   const info = await deps.fetchJson(`${serverUrl(port)}/v1/info`)
-  if (stringField(info?.body, "platform") === "darwin") return macInstructions
+  const platform = stringField(info?.body, "platform")
+  if (platform === "darwin") return macInstructions
+  if (platform === "win32") {
+    return [missingOnThisMachine, "Install Git for Windows and restart the Codevisor server."]
+  }
 
   return linuxInstructions(deps)
 }

@@ -24,9 +24,14 @@ describe("CLI release assets", () => {
       ["macOS_amd64.zip", "darwin_amd64.tar.gz"],
       ["linux_arm64.tar.gz", "linux_arm64.tar.gz"],
       ["linux_amd64.tar.gz", "linux_amd64.tar.gz"],
-      [undefined, undefined],
+      ["windows_amd64.zip", "windows_amd64.zip"],
       [undefined, undefined]
     ])
+  })
+
+  it("locates Windows executables in the unwrapped release archives", () => {
+    expect(githubCliRelease.binaryPath("gh_2.0.0_windows_amd64.zip")).toBe("bin/gh.exe")
+    expect(gitlabCliRelease.binaryPath("glab_1.0.0_windows_amd64.zip")).toBe("bin/glab.exe")
   })
 
   it("reads an archive's checksum from a release checksums file", () => {

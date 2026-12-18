@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { lstat, mkdir, readdir, rename, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
@@ -25,16 +25,13 @@ const prepareTrashRoot = async (trashRoot: string): Promise<void> => {
   await writeFile(join(trashRoot, neverIndexMarker), "", { flag: "a" })
 }
 
-export type TrashCommandRunner = (command: string, args: ReadonlyArray<string>) => Promise<void>
+export type TrashRemover = (path: string) => Promise<void>
 
 export interface TrashQueue {
   readonly enqueue: (path: string) => Promise<void>
 }
 
-export const makeTrashQueue = (
-  run: TrashCommandRunner,
-  log: (line: string) => void
-): TrashQueue => {
+export const makeTrashQueue = (remove: TrashRemover, log: (line: string) => void): TrashQueue => {
   const pending = new Map<string, Promise<void>>()
   let tail: Promise<void> = Promise.resolve()
   return {
@@ -43,7 +40,7 @@ export const makeTrashQueue = (
       if (queued !== undefined) return queued
       const purged = tail.then(async () => {
         try {
-          await run("/bin/rm", ["-rf", "--", path])
+          await remove(path)
         } catch (cause) {
           log(`Couldn't delete trashed ${path}: ${String(cause)}`)
         } finally {
@@ -60,13 +57,21 @@ export const makeTrashQueue = (
 const execFileAsync = promisify(execFile)
 
 export const worktreeTrashQueue: TrashQueue = makeTrashQueue(
-  async (command, args) => {
-    await execFileAsync(command, [...args])
+  async (path) => {
+    if (process.platform === "win32")
+      return rm(path, { recursive: true, force: true, maxRetries: 5 })
+    await execFileAsync("/bin/rm", ["-rf", "--", path])
   },
   (line) => console.error(line)
 )
 
 const purge = (path: string): Promise<void> => worktreeTrashQueue.enqueue(path)
+
+const refuseLockedRemoval = (error: unknown, path: string): void => {
+  if (process.platform !== "win32" || !(error instanceof Error) || !("code" in error)) return
+  if (error.code === "EBUSY" || error.code === "EPERM" || error.code === "EACCES")
+    throw new Error("Close programs using " + path + " and try archiving again.", { cause: error })
+}
 
 export const trashWorktree = async (
   repoDir: string,
@@ -82,7 +87,8 @@ export const trashWorktree = async (
   try {
     await prepareTrashRoot(options.trashRoot)
     await rename(worktreeDir, target)
-  } catch {
+  } catch (error) {
+    refuseLockedRemoval(error, worktreeDir)
     await removeWorktree(repoDir, worktreeDir, options.env, "utility")
     return done
   }
@@ -98,7 +104,8 @@ export const trashDirectory = async (
   try {
     await prepareTrashRoot(options.trashRoot)
     await rename(directory, target)
-  } catch {
+  } catch (error) {
+    refuseLockedRemoval(error, directory)
     return { purged: purge(directory) }
   }
   return { purged: purge(target) }

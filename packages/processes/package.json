@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./commands": {
+      "@codevisor/source": "./src/commands.ts",
+      "types": "./dist/commands.d.ts",
+      "import": "./dist/commands.js"
+    },
     ".": {
       "types": "./dist/index.d.mts",
       "import": "./dist/index.mjs"

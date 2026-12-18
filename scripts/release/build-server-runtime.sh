@@ -149,27 +149,7 @@ for plugin_dir in "$repo_root"/plugins/*/; do
   fi
 done
 
-write_installed_oauth_client() {
-  local variable="$1" file="$2" provider="$3"
-  local client_json="${!variable:-}"
-  [[ -n "$client_json" ]] || return 0
-  if ! printf '%s' "$client_json" | node -e '
-    try {
-      const client = JSON.parse(require("node:fs").readFileSync(0, "utf8")).installed
-      process.exit(typeof client?.client_id === "string" && client.client_id !== "" ? 0 : 1)
-    } catch {
-      process.exit(1)
-    }
-  '; then
-    echo "error: $variable isn't a $provider installed-app client" >&2
-    exit 1
-  fi
-  mkdir -p "$runtime_dir/config"
-  (umask 077 && printf '%s' "$client_json" > "$runtime_dir/config/$file")
-}
-
-write_installed_oauth_client CODEVISOR_LINEAR_OAUTH_CLIENT_JSON linear-oauth-client.json Linear
-write_installed_oauth_client CODEVISOR_SENTRY_OAUTH_CLIENT_JSON sentry-oauth-client.json Sentry
+node "$repo_root/scripts/release/installed-oauth-clients.mjs" "$runtime_dir"
 
 node "$repo_root/scripts/net-artifact.mjs" ensure-node >/dev/null
 mkdir -p "$runtime_dir/packages/net/native/$target"
@@ -219,6 +199,11 @@ echo "Bundled $node_version from $node_runtime"
 find "$runtime_dir/apps/server/dist" "$runtime_dir/packages" "$runtime_dir/plugins" \
   \( -name "*.test.js" -o -name "*.test.d.ts" \) \
   -delete
+
+for prebuild in "$runtime_dir"/node_modules/node-pty/prebuilds/*; do
+  [[ "$(basename "$prebuild")" == "$target" ]] || rm -rf "$prebuild"
+done
+rm -rf "$runtime_dir/node_modules/node-pty/third_party/conpty"
 
 rm -rf "$runtime_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*
 rm -rf "$runtime_dir"/node_modules/.bun/@anthropic-ai+claude-agent-sdk-* 2>/dev/null || true

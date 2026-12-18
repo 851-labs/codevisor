@@ -72,12 +72,12 @@ private struct ScreenSharingModePicker: View {
           .help("View only")
           .tag(ScreenSharingViewer.InteractionMode.view)
         Label("Control", systemImage: "cursorarrow.click.2").labelStyle(.iconOnly)
-          .help("Control this Mac")
+          .help("Control the remote desktop")
           .tag(ScreenSharingViewer.InteractionMode.control)
       }
       .pickerStyle(.segmented).labelsHidden().fixedSize()
       .help(
-        "Send mouse, keyboard and app shortcuts to this Mac once you click into it. Control–Option–Escape hands the keyboard back."
+        "In Control mode, click the remote desktop to send input. Press Control–Option–Escape to release the keyboard."
       )
     }
   }

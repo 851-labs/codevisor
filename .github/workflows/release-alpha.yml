@@ -33,6 +33,7 @@ jobs:
       build: ${{ steps.alpha.outputs.build }}
       source_sha: ${{ steps.alpha.outputs.source_sha }}
       run_id: ${{ steps.alpha.outputs.run_id }}
+      windows_server: ${{ steps.alpha.outputs.windows_server }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -89,6 +90,7 @@ jobs:
       BUILD: ${{ needs.resolve.outputs.build }}
       SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
       RUN_ID: ${{ needs.resolve.outputs.run_id }}
+      WINDOWS_SERVER: ${{ needs.resolve.outputs.windows_server }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -100,6 +102,9 @@ jobs:
             codevisor-server-macos-x64 codevisor-release-provenance; do
             gh run download "$RUN_ID" --name "$name" --dir dist/release
           done
+          if [[ "$WINDOWS_SERVER" == true ]]; then
+            gh run download "$RUN_ID" --name codevisor-server-windows-x64 --dir dist/release
+          fi
           rm dist/release/Codevisor-macOS-arm64.zip* dist/release/Codevisor-arm64.dmg*
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
