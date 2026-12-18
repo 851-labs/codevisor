@@ -4,13 +4,19 @@ import { Option, Schema } from "effect"
 import { SandboxFailure } from "./errors.js"
 import type { SandboxStore } from "./store.js"
 
-const decodeSandbox = Schema.decodeUnknownOption(Sandbox)
+const StoredSandbox = Schema.Struct({
+  ...Sandbox.fields,
+  provisionId: Schema.optional(Schema.String),
+  cancelled: Schema.optional(Schema.Boolean)
+})
+export type StoredSandbox = typeof StoredSandbox.Type
+const decodeSandbox = Schema.decodeUnknownOption(StoredSandbox)
 
 export interface SandboxRecords {
-  readonly list: () => Promise<ReadonlyArray<Sandbox>>
-  readonly get: (id: string) => Promise<Sandbox | undefined>
-  readonly existing: (id: string) => Promise<Sandbox>
-  readonly put: (sandbox: Sandbox) => Promise<void>
+  readonly list: () => Promise<ReadonlyArray<StoredSandbox>>
+  readonly get: (id: string) => Promise<StoredSandbox | undefined>
+  readonly existing: (id: string) => Promise<StoredSandbox>
+  readonly put: (sandbox: StoredSandbox) => Promise<void>
   readonly remove: (id: string) => Promise<void>
 }
 

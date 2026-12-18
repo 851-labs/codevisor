@@ -28,6 +28,7 @@ export interface BootstrapRequest {
 }
 
 const bootstrapTimeoutMs = 15 * 60 * 1000
+const timeoutExitCode = 124
 const outputTailLines = 30
 const swapFloorKb = 2 * 1024 * 1024
 
@@ -40,7 +41,12 @@ export const bootstrapMachine = async (
   const windows = request.platform === "win32"
   if (windows && !request.preinstalled) {
     const archive = await windowsArchive(request.installEnvironment)
+    onOutput?.(
+      "stdout",
+      "Downloading and unpacking Codevisor for Windows and its bundled dependencies.\n"
+    )
     await installWindowsMachine(provider, providerMachineId, archive, onOutput)
+    onOutput?.("stdout", "Starting Codevisor on the Windows desktop.\n")
   }
 
   const command = windows
@@ -52,6 +58,8 @@ export const bootstrapMachine = async (
     timeoutMs: request.timeoutMs ?? bootstrapTimeoutMs,
     ...(onOutput === undefined ? {} : { onOutput })
   })
+  if (result.exitCode !== 0 && windows)
+    throw windowsJoinFailure(provider, result, request.inviteCode)
   if (result.exitCode !== 0) throw bootstrapFailure(provider, result, request.inviteCode)
 
   return result
@@ -67,6 +75,11 @@ export const installWindowsMachine = async (
     ...windowsInstall(archive),
     ...(onOutput === undefined ? {} : { onOutput })
   })
+  if (result.exitCode === timeoutExitCode)
+    throw new SandboxProviderError(
+      provider.definition.id,
+      `${provider.definition.displayName} timed out downloading or unpacking Codevisor for Windows. The server has not started yet.`
+    )
   if (result.exitCode !== 0) throw bootstrapFailure(provider, result)
   return result
 }
@@ -133,6 +146,20 @@ export const environmentAssignments = (
   Object.entries(environment ?? {})
     .map(([key, value]) => `${key}=${shellQuote(value)} `)
     .join("")
+
+const windowsJoinFailure = (
+  provider: SandboxProvider,
+  result: ExecResult,
+  inviteCode: string
+): SandboxProviderError => {
+  const { id, displayName } = provider.definition
+  const reason =
+    result.exitCode === timeoutExitCode
+      ? `${displayName} timed out while starting Codevisor on Windows and connecting it to your account.`
+      : `Codevisor couldn't start on Windows or connect to your account on ${displayName} (exit ${result.exitCode}).`
+  const details = outputTail(result, inviteCode).replace(SIGN_IN_MARKER, "").trim()
+  return new SandboxProviderError(id, details ? reason + "\n" + details : reason)
+}
 
 const bootstrapFailure = (
   provider: SandboxProvider,

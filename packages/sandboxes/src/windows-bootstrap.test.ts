@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { bootstrapMachine, startServerRequest, windowsArchive } from "./bootstrap.js"
 import { makeFakeSandboxProvider } from "./fake-provider.js"
+import { INSTABOX_DEFINITION } from "./instabox.js"
 import { sandboxRemote } from "./remote.js"
 
 const stable = "https://updates.codevisor.dev/server/stable.json"
@@ -34,6 +35,35 @@ describe("Windows sandbox installation", () => {
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
+  it("reports dependency setup and desktop startup before each buffered Windows command", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(sha256)))
+    const events: string[] = []
+    const provider = makeFakeSandboxProvider({
+      id: "daytona",
+      onExec: (_id, request) => {
+        events.push(request.stdin ? "join" : "install")
+        return { exitCode: 0, stdout: "", stderr: "" }
+      }
+    })
+    await bootstrapMachine(
+      provider,
+      machine.providerMachineId,
+      {
+        platform: machine.platform,
+        inviteCode,
+        machineName: "Test",
+        installEnvironment: { CODEVISOR_SERVER_ARCHIVE_BASE: "https://dev.example.org/build/" }
+      },
+      (_stream, line) => events.push(line)
+    )
+    expect(events).toEqual([
+      expect.stringMatching(/dependencies.*\n$/),
+      "install",
+      expect.stringMatching(/Starting Codevisor.*Windows desktop.*\n$/),
+      "join"
+    ])
+  })
+
   it("never sends an invite to a machine whose installation failed", async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(sha256))
     vi.stubGlobal("fetch", fetcher)
@@ -53,6 +83,46 @@ describe("Windows sandbox installation", () => {
     expect(provider.execs).toHaveLength(1)
     expect(provider.execs[0]?.request).toMatchObject({ shell: "powershell" })
     expect(JSON.stringify(provider.execs)).not.toContain(inviteCode)
+  })
+
+  it("identifies a timeout during Windows extraction even when the provider returns no logs", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(sha256)))
+    const provider = makeFakeSandboxProvider({
+      id: "instabox",
+      onExec: () => ({ exitCode: 124, stdout: "", stderr: "" })
+    })
+    await expect(
+      bootstrapMachine(
+        { ...provider, definition: INSTABOX_DEFINITION },
+        machine.providerMachineId,
+        {
+          platform: machine.platform,
+          inviteCode,
+          machineName: "Test",
+          installEnvironment: { CODEVISOR_SERVER_ARCHIVE_BASE: "https://dev.example.org/build/" }
+        }
+      )
+    ).rejects.toThrow(/InstaBox timed out.*unpacking.*Windows/)
+    expect(provider.execs).toHaveLength(1)
+  })
+
+  it("identifies an InstaBox timeout after the Windows install has already succeeded", async () => {
+    const provider = makeFakeSandboxProvider({
+      id: "instabox",
+      onExec: () => ({ exitCode: 124, stdout: "", stderr: "" })
+    })
+    await expect(
+      bootstrapMachine(
+        { ...provider, definition: INSTABOX_DEFINITION },
+        machine.providerMachineId,
+        {
+          platform: machine.platform,
+          preinstalled: true,
+          inviteCode,
+          machineName: "Test"
+        }
+      )
+    ).rejects.toThrow(/InstaBox timed out.*Windows.*account/)
   })
 
   it("joins and wakes a preinstalled desktop without putting the invite or name in a command", async () => {

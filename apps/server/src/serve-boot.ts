@@ -265,20 +265,7 @@ export { parseServeArgs as parseArgs } from "./startup-progress.js"
 
 const runtimeRoot = (): string => dirname(fileURLToPath(import.meta.url))
 
-export const bundledVersion = (): string | undefined => {
-  const override = process.env.CODEVISOR_VERSION ?? process.env.HERDMAN_VERSION
-  if (override !== undefined && override.length > 0) {
-    return override
-  }
-
-  const versionPath = join(runtimeRoot(), "VERSION")
-  if (!existsSync(versionPath)) {
-    return undefined
-  }
-
-  const version = readFileSync(versionPath, "utf8").trim()
-  return version.length > 0 ? version : undefined
-}
+export { bundledVersion } from "./bundled-version.js"
 
 export const bundledBuildMetadata = (): {
   readonly buildNumber?: number

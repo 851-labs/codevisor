@@ -45,7 +45,8 @@ export const managerContext = (
       presences: () => realtime.listMachines(),
       invite: (provider, sandboxId) =>
         mintSandboxInvite(env, userId, provider, sandboxId, services.runtime.clock.now()),
-      redeemedDevices: (sandboxIds) => redeemedSandboxDevices(env, userId, sandboxIds),
+      redeemedDevices: (sandboxIds, since) =>
+        redeemedSandboxDevices(env, userId, sandboxIds, since),
       remove: async (deviceId) => {
         await removeMachine(env, userId, deviceId)
       }

@@ -11,9 +11,9 @@ Extract `codevisor-server-windows-x64.tar.gz` into an empty local folder. Run th
 .\bin\codevisor-server.cmd serve
 ```
 
-The setup script uses `curl.exe` and `tar.exe` to download portable Node, Bun and MinGit, check their SHA-256 hashes and extract them under `runtime`. The launchers set PATH for their own processes. If you have the Node version from `.node-version`, Bun from `package.json` and Git for Windows on PATH, you can instead use `bun run setup:windows` and `bun run start:windows`.
+The archive includes portable Node, Bun and MinGit, production dependencies, SQLite, FFmpeg and the compiled Windows helpers. Setup uses the bundled Node executable to create local directory junctions for workspace packages. It works offline. Run setup again if you extract a fresh copy in a different directory. The launchers set PATH for their own processes.
 
-Both setup paths need network access. They install pinned production dependencies and native SQLite and FFmpeg binaries, compile the local helpers and check the runtime. Keep server data separate from the install folder. Start only one server per data directory. The default data directory is `$HOME\.codevisor\data`. Use `CODEVISOR_DATA_DIR`, `CODEVISOR_LOGS_DIR`, `CODEVISOR_WORKTREES_ROOT` and `--port` to isolate another instance.
+Keep server data separate from the install folder. Start only one server per data directory. The default data directory is `$HOME\.codevisor\data`. Use `CODEVISOR_DATA_DIR`, `CODEVISOR_LOGS_DIR`, `CODEVISOR_WORKTREES_ROOT` and `--port` to isolate another instance.
 
 The server listens on loopback by default. In another PowerShell window check `Invoke-RestMethod http://127.0.0.1:49361/v1/health`, using the port printed on startup. To manage a background server instead, use `.\bin\codevisor.cmd start`, `status`, `logs`, `restart` and `stop`. The background server listens on all interfaces with token authentication.
 
@@ -59,7 +59,7 @@ The smoke test starts a temporary local server and checks native networking, for
 
 Install development dependencies with `bun install --frozen-lockfile`. The Rust network addon needs rustup with the pinned Rust toolchain. On Windows use the Visual Studio C++ build tools with the Windows SDK. Turbo also needs the x64 Visual C++ runtime. On macOS or Linux install cargo-xwin and LLVM with lld-link on PATH, and add the Rust target `x86_64-pc-windows-msvc`.
 
-Run `bun run build:windows` to create `tmp/codevisor-server-windows-x64.tar.gz` and its `.sha256` file. Transfer them to the Windows host, compare `Get-FileHash .\codevisor-server-windows-x64.tar.gz` to the published SHA-256 and follow the setup steps above. Keep production data outside the extracted folder.
+On Windows x64 with network access, run `bun run build:windows` to create `tmp/codevisor-server-windows-x64.tar.gz` and its `.sha256` file. Transfer them to the Windows host, compare `Get-FileHash .\codevisor-server-windows-x64.tar.gz` to the published SHA-256 and follow the setup steps above. Keep production data outside the extracted folder.
 
 On a Windows checkout, `bun run dev:windows` builds and starts a development server with data and logs under `tmp`. The desktop option works here as well. Development instances leave the installed browser's native messaging registration alone. After the first successful start you can also run `bun run test:windows` from the checkout.
 

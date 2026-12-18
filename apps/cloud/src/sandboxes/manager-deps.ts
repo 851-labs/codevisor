@@ -9,14 +9,15 @@ import {
 import { adapterOf, type Catalog, type StoredAccount } from "./catalog.js"
 import type { MachineEnvironment } from "./environment.js"
 import { SandboxFailure } from "./errors.js"
-import type { SandboxRecords } from "./records.js"
+import type { SandboxRecords, StoredSandbox } from "./records.js"
 import type { SandboxServices } from "./services.js"
 
 export interface SandboxAccountLink {
   readonly presences: () => Promise<ReadonlyArray<CloudMachinePresence>>
   readonly invite: (provider: string, sandboxId: string) => Promise<string>
   readonly redeemedDevices: (
-    sandboxIds: ReadonlyArray<string>
+    sandboxIds: ReadonlyArray<string>,
+    since?: number
   ) => Promise<ReadonlyMap<string, string>>
   readonly remove: (deviceId: string) => Promise<void>
 }
@@ -73,15 +74,15 @@ export const connectProfile = async (
 }
 
 export interface RecordWriter {
-  readonly current: () => Sandbox
-  readonly update: (patch: Partial<Sandbox>) => Promise<Sandbox>
-  readonly replace: (next: Sandbox) => Promise<Sandbox>
+  readonly current: () => StoredSandbox
+  readonly update: (patch: Partial<StoredSandbox>) => Promise<Sandbox>
+  readonly replace: (next: StoredSandbox) => Promise<Sandbox>
 }
 
-export const recordWriter = (deps: ManagerDeps, initial: Sandbox): RecordWriter => {
+export const recordWriter = (deps: ManagerDeps, initial: StoredSandbox): RecordWriter => {
   let latest = initial
   let writes: Promise<unknown> = Promise.resolve()
-  const replace = async (next: Sandbox): Promise<Sandbox> => {
+  const replace = async (next: StoredSandbox): Promise<Sandbox> => {
     latest = next
     const write = writes.then(() => deps.records.put(next))
     writes = write.catch(() => undefined)

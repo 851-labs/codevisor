@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { ALPN_CHANNELS, loadNet, MESSAGE_BINARY, MESSAGE_TEXT } from "@codevisor/net"
 import { stopProcessTree } from "@codevisor/processes"
 import { windowsPowerShell } from "@codevisor/processes/commands"
+import { stdinWindowsCommand, windowsLoopback, windowsPayload } from "@codevisor/sandboxes/core"
 import { trashWorktree } from "@codevisor/worktrees"
 
 import { checkAutomation } from "./automation.mjs"
@@ -146,6 +147,7 @@ async function checkServer(api, url, health, directory, data) {
   assert.equal(health.git, "ready")
   const info = await api("info")
   assert.equal(info.platform, "win32")
+  checkWindowsSync(url)
   await checkWindowsKeepAlive(url)
   await checkForwarding(api, url)
   await checkFiles(api, url, directory)
@@ -154,6 +156,17 @@ async function checkServer(api, url, health, directory, data) {
   for (let i = 0; i < 3; i++) await checkTerminal(api, url, directory)
   await checkAutomation(api, url, directory, data, desktop)
   await checkSharing(api, url, desktop, info.features, directory)
+}
+
+function checkWindowsSync(url) {
+  const request = windowsLoopback("PUT", "/v1/sync/mcps", false, Number(new URL(url).port))
+  const [program, ...args] = stdinWindowsCommand().split(" ")
+  const reply = execFileSync(program, args, {
+    input: windowsPayload({ ...request, stdin: JSON.stringify({ entries: [] }) }),
+    encoding: "utf8",
+    timeout: 30000
+  })
+  assert.equal(JSON.parse(reply).namespace, "mcps")
 }
 
 async function checkWindowsKeepAlive(url) {

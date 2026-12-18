@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process"
-import { createHash } from "node:crypto"
 import {
   existsSync,
   mkdirSync,
@@ -70,8 +69,8 @@ const compiledFiles = (workspace, directory) => {
   return files
 }
 
-const pack = () => {
-  const output = join(root, "tmp", "codevisor-server-windows-x64.tar.gz")
+const packInputs = () => {
+  const output = join(root, "tmp", "windows-inputs.tar.gz")
   mkdirSync(dirname(output), { recursive: true })
   const files = [
     "package.json",
@@ -80,6 +79,8 @@ const pack = () => {
     "apps/server/test/windows",
     "scripts/windows-server.mjs",
     "scripts/setup-windows.ps1",
+    "scripts/windows-links.mjs",
+    "scripts/release/prepare-windows.ps1",
     "scripts/WindowsArguments.cs",
     "scripts/build-windows-helpers.mjs",
     "scripts/dev-container-natives.mjs",
@@ -109,9 +110,7 @@ const pack = () => {
   } finally {
     rmSync(stage, { recursive: true, force: true })
   }
-  const digest = createHash("sha256").update(readFileSync(output)).digest("hex")
-  writeFileSync(output + ".sha256", digest + "  " + basename(output) + "\n")
-  console.log("Windows server archive at " + output)
+  return output
 }
 
 const releaseFiles = (stage) => {
@@ -237,12 +236,25 @@ const [action, ...args] = process.argv.slice(2)
 switch (action) {
   case "build":
     await compile()
-    pack()
+    requireWindows()
+    run("powershell.exe", [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "scripts/release/package-windows.ps1",
+      packInputs()
+    ])
     break
-  case "setup":
+  case "inputs":
+    await compile()
+    console.log(packInputs())
+    break
+  case "prepare":
     requireWindows()
     if (existsSync(join(server, "src")))
-      throw new Error("Use setup:windows in the extracted archive or dev:windows in a checkout.")
+      throw new Error("Only prepare an isolated Windows runtime.")
     run("bun", [
       "install",
       "--production",
@@ -257,6 +269,7 @@ switch (action) {
     ])
     await prepare()
     installLaunchers()
+    run(process.execPath, ["scripts/windows-links.mjs", "collect"])
     console.log("Windows server ready. Start it with .\\bin\\codevisor-server.cmd serve")
     break
   case "dev":
@@ -272,5 +285,5 @@ switch (action) {
     })
     break
   default:
-    throw new Error("Expected dev, build, or setup")
+    throw new Error("Expected dev, build, inputs, or prepare")
 }

@@ -1,6 +1,6 @@
 import { toBase64Url } from "@codevisor/cloud-crypto"
 import { machineInvite } from "@codevisor/cloud-db/schema"
-import { and, eq, inArray, isNotNull } from "drizzle-orm"
+import { and, asc, eq, gte, inArray, isNotNull } from "drizzle-orm"
 
 import { sandboxCloudUrl, type CloudEnv } from "../env.js"
 import { sha256Hex } from "../tokens.js"
@@ -35,7 +35,8 @@ export const mintSandboxInvite = async (
 export const redeemedSandboxDevices = async (
   env: CloudEnv,
   userId: string,
-  sandboxIds: ReadonlyArray<string>
+  sandboxIds: ReadonlyArray<string>,
+  since?: number
 ): Promise<ReadonlyMap<string, string>> => {
   if (sandboxIds.length === 0) return new Map()
   const rows = await env.DB.select({
@@ -47,9 +48,11 @@ export const redeemedSandboxDevices = async (
       and(
         eq(machineInvite.userId, userId),
         inArray(machineInvite.sandboxId, [...sandboxIds]),
+        since === undefined ? undefined : gte(machineInvite.createdAt, since),
         isNotNull(machineInvite.redeemedDeviceId)
       )
     )
+    .orderBy(asc(machineInvite.createdAt))
   const devices = new Map<string, string>()
   for (const row of rows) {
     if (row.sandboxId !== null && row.deviceId !== null) devices.set(row.sandboxId, row.deviceId)

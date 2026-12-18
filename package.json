@@ -13,7 +13,7 @@
     "dev:ios": "bun scripts/dev.mjs --ios",
     "dev:windows": "node scripts/windows-server.mjs dev",
     "build:windows": "node scripts/windows-server.mjs build",
-    "setup:windows": "node scripts/windows-server.mjs setup",
+    "setup:windows": "node scripts/windows-links.mjs restore",
     "test:windows": "node apps/server/test/windows/main.mjs",
     "start:windows": "bun run --cwd apps/server start",
     "dev:linux": "bun scripts/dev.mjs --linux",

@@ -18,20 +18,31 @@ import {
   type RecordWriter
 } from "./manager-deps.js"
 import { restoreFromPackage } from "./package-restore.js"
+import type { StoredSandbox } from "./records.js"
 import { sandboxReach } from "./sandbox-reach.js"
+import { cleanFailedProvision } from "./teardown.js"
 import { placeWorkspace, startRequestedAgent } from "./workspace.js"
 
 const JOIN_TIMEOUT_MS = 3 * 60 * 1000
 const JOIN_POLL_MS = 1000
 
-export const provision = async (deps: ManagerDeps, initial: Sandbox): Promise<Sandbox> => {
+export const provision = async (
+  deps: ManagerDeps,
+  initial: StoredSandbox & { readonly provisionId: string }
+): Promise<Sandbox> => {
   const record = recordWriter(deps, initial)
   const say = (line: string) => deps.log(initial.id, [line])
   try {
     return await runSteps(deps, record, say)
   } catch (cause) {
     await say(`Setting up ${initial.name} failed: ${messageOf(cause)}`)
-    return record.update({ state: "failed", error: messageOf(cause) })
+    const failed = await record.update({
+      provisionId: initial.provisionId,
+      state: "failed",
+      error: messageOf(cause)
+    })
+    await cleanFailedProvision(deps, await deps.records.existing(initial.id))
+    return failed
   }
 }
 
@@ -52,7 +63,10 @@ const runSteps = async (
   }
   await say(`Creating ${sandbox.name} on ${provider.definition.displayName}`)
   const created = await provider.create(
-    { name: sandbox.name, tags: { owner: SANDBOX_OWNER_TAG, machine: sandbox.id } },
+    {
+      name: sandbox.name,
+      tags: { owner: SANDBOX_OWNER_TAG, machine: sandbox.provisionId ?? sandbox.id }
+    },
     options
   )
   await record.update({
@@ -108,7 +122,9 @@ const runSteps = async (
   }
   await steps.end("clone")
   await say(`${sandbox.name} is ready`)
-  return record.update({
+  const { provisionId: _attempt, ...ready } = record.current()
+  return record.replace({
+    ...ready,
     state: "ready",
     remoteProjectId: placed.remoteProjectId,
     ...(placed.workspaceId === undefined ? {} : { workspaceId: placed.workspaceId }),
@@ -134,24 +150,32 @@ const installAndJoin = async (
   const providerMachineId = sandbox.providerMachineId
   if (providerMachineId === undefined) throw new Error("The provider didn't return a sandbox")
   if (archive && !preinstalled) {
-    await say("Installing Codevisor for Windows")
+    await say("Downloading and unpacking the Windows server and its bundled dependencies")
     const installed = await installWindowsMachine(provider, providerMachineId, archive)
     await deps.log(sandbox.id, outputTail(installed.stdout))
+    await steps.end("install")
+  }
+  const installedBeforeJoin = preinstalled || archive !== undefined
+  if (installedBeforeJoin) {
+    await steps.begin("signIn")
+    await say("Starting Codevisor and connecting it to your account")
   }
   const inviteCode = await deps.account.invite(provider.definition.id, sandbox.id)
   const result = await bootstrapMachine(provider, providerMachineId, {
     inviteCode,
     machineName: sandbox.name,
     platform: sandbox.platform,
-    preinstalled: preinstalled || archive !== undefined,
+    preinstalled: installedBeforeJoin,
     ...deps.bootstrap
   })
   const output = `${result.stdout}\n${result.stderr}`.replaceAll(inviteCode, "[invite]")
   await deps.log(sandbox.id, outputTail(output))
-  if (!preinstalled) await steps.end("install")
-  await steps.begin("signIn")
+  if (!installedBeforeJoin) {
+    await steps.end("install")
+    await steps.begin("signIn")
+  }
   await say(`Waiting for ${sandbox.name} to join your account`)
-  const joined = await waitForJoined(deps, sandbox.id)
+  const joined = await waitForJoined(deps, sandbox)
   await say(`${sandbox.name} joined your account`)
   await steps.end("signIn")
   return joined
@@ -159,12 +183,12 @@ const installAndJoin = async (
 
 const waitForJoined = async (
   deps: ManagerDeps,
-  sandboxId: string
+  sandbox: Sandbox
 ): Promise<{ readonly deviceId: string; readonly machineId: string }> => {
   const { clock } = deps.services.runtime
   const deadline = clock.now() + JOIN_TIMEOUT_MS
   while (clock.now() < deadline) {
-    const joined = await joinedPresence(deps, sandboxId)
+    const joined = await joinedPresence(deps, sandbox)
     if (joined !== undefined) {
       return { deviceId: joined.deviceId, machineId: joined.serverId ?? `cloud:${joined.deviceId}` }
     }
@@ -175,9 +199,11 @@ const waitForJoined = async (
 
 const joinedPresence = async (
   deps: ManagerDeps,
-  sandboxId: string
+  sandbox: Sandbox
 ): Promise<CloudMachinePresence | undefined> => {
-  const deviceId = (await deps.account.redeemedDevices([sandboxId])).get(sandboxId)
+  const deviceId = (
+    await deps.account.redeemedDevices([sandbox.id], Date.parse(sandbox.createdAt))
+  ).get(sandbox.id)
   if (deviceId === undefined) return undefined
   return (await deps.account.presences()).find(
     (presence) => presence.deviceId === deviceId && presence.online

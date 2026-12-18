@@ -1,7 +1,7 @@
 import type { Sandbox } from "@codevisor/api"
 
 import { messageOf, SandboxFailure } from "./errors.js"
-import { connectFor, isoNow, type ManagerDeps } from "./manager-deps.js"
+import { connectFor, isoNow, SANDBOX_OWNER_TAG, type ManagerDeps } from "./manager-deps.js"
 import {
   discardSnapshots,
   startForCleanup,
@@ -9,6 +9,7 @@ import {
   startSandbox,
   stopSandbox
 } from "./power.js"
+import type { StoredSandbox } from "./records.js"
 import { field, sandboxReach } from "./sandbox-reach.js"
 import { linkedWorkspaceArchived, workspaceIsArchived } from "./workspace-archive.js"
 
@@ -234,15 +235,56 @@ const forgetArchived = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void
   await deps.records.remove(sandbox.id)
 }
 
-export const releaseUnplaced = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+export const releaseUnplaced = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
   if (sandbox.providerMachineId !== undefined) {
     const { provider } = await connectFor(deps, sandbox)
     await provider.destroy(sandbox.providerMachineId)
-  }
-  if (sandbox.deviceId !== undefined) {
-    if (sandbox.restoreFrom !== undefined) {
-      await deps.services.store.releaseArchive(deps.userId, sandbox.restoreFrom, sandbox.deviceId)
+  } else if (sandbox.provisionId !== undefined) {
+    const { provider } = await connectFor(deps, sandbox)
+    for (const machine of await provider.list(SANDBOX_OWNER_TAG)) {
+      if (
+        machine.tags.owner === SANDBOX_OWNER_TAG &&
+        machine.tags.machine === sandbox.provisionId
+      ) {
+        await provider.destroy(machine.providerMachineId)
+      }
     }
-    await deps.account.remove(sandbox.deviceId)
+  }
+  let deviceId = sandbox.deviceId
+  if (!deviceId && sandbox.provisionId && sandbox.providerMachineId) {
+    const redeemed = await deps.account.redeemedDevices([sandbox.id], Date.parse(sandbox.createdAt))
+    deviceId = redeemed.get(sandbox.id)
+  }
+  if (deviceId !== undefined) {
+    if (sandbox.restoreFrom !== undefined) {
+      await deps.services.store.releaseArchive(deps.userId, sandbox.restoreFrom, deviceId)
+    }
+    await deps.account.remove(deviceId)
+  }
+}
+
+export const cleanFailedProvision = async (
+  deps: ManagerDeps,
+  failed: StoredSandbox
+): Promise<void> => {
+  if (failed.state !== "failed" || !failed.provisionId) return
+  try {
+    await releaseUnplaced(deps, failed)
+    if (failed.cancelled) {
+      await deps.records.remove(failed.id)
+      return
+    }
+    const {
+      provisionId: _attempt,
+      providerMachineId: _provider,
+      deviceId: _device,
+      machineId: _machine,
+      ...record
+    } = failed
+    await deps.records.put(record)
+  } catch (cause) {
+    await deps.log(failed.id, [
+      `Could not release the failed sandbox. Codevisor will retry. ${messageOf(cause)}`
+    ])
   }
 }

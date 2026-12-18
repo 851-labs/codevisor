@@ -9,6 +9,7 @@ import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Effect, Option } from "effect"
 import { Command, Flag, Prompt } from "effect/unstable/cli"
 
+import { bundledVersion } from "./bundled-version.js"
 import { authLoginCommand } from "./cli/cloud-auth.js"
 import { offerDesktop } from "./cli/desktop-offer.js"
 import { fetchJson } from "./cli/fetch-json.js"
@@ -37,7 +38,6 @@ import {
 import { runDesktop } from "./desktop/desktop-runner.js"
 import { systemDesktopSystem } from "./desktop/desktop-system.js"
 import { resolveDataDir, resolveLogsDir } from "./infra/data-dir.js"
-import { bundledVersion, runServe } from "./serve.js"
 
 const runtimeDir = dirname(fileURLToPath(import.meta.url))
 
@@ -151,7 +151,7 @@ const serve = Command.make(
     version: optionalString("version", "Advertised server version")
   },
   (config) =>
-    Effect.promise(() => {
+    Effect.promise(async () => {
       const entries: Array<readonly [string, Option.Option<string>]> = [
         ["host", config.host],
         ["port", config.port],
@@ -172,6 +172,7 @@ const serve = Command.make(
       for (const [key, value] of entries) {
         if (Option.isSome(value)) args[key] = value.value
       }
+      const { runServe } = await import("./serve.js")
       return runServe(args)
     })
 ).pipe(Command.withDescription("Run the Codevisor server in the foreground"))
