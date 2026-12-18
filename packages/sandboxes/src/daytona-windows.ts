@@ -31,6 +31,20 @@ export const windowsSnapshot = (options: SandboxFieldValues): string =>
 export const builtInWindowsSnapshot = (name: string): boolean =>
   sizes.some((size) => size.value === name)
 
+const agentUnavailable =
+  /^Sandbox ([\w-]+) failed to start with status: error, error reason: daemon not ready: tcp not ready$/
+
+export const windowsCreateError = (cause: unknown): unknown => {
+  if (!(cause instanceof Error)) return cause
+  const id = agentUnavailable.exec(cause.message)?.[1]
+  if (!id) return cause
+
+  return new Error(
+    `Daytona couldn't reach its Windows agent during startup. Codevisor installation couldn't begin. Try creating a new sandbox. If this happens again, give Daytona support sandbox ID ${id}.`,
+    { cause }
+  )
+}
+
 export const windowsUnavailable = (
   limits: ReadonlyArray<DaytonaSandboxLimits>,
   region: string | undefined,

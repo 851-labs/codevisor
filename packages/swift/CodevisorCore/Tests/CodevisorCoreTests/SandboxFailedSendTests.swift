@@ -38,6 +38,9 @@ struct SandboxFailedSendTests {
     await controller.send()
     await awaitObserved { controller.status == refused }
 
+    controller.refreshSandboxPrewarm()
+    #expect(controller.sandboxPrewarm == nil)
+
     await controller.send()
     await client.creates.wait(for: 2)
     await awaitObserved { controller.status == refused }
@@ -58,6 +61,29 @@ struct SandboxFailedSendTests {
     #expect(controller.shouldShowNewChatComposer)
     #expect(controller.transcriptProjectionInput.pendingUserMessage == nil)
     #expect(controller.composerText == "Which machine are you running on?")
+  }
+
+  @Test("A cloud VM that fails after creation keeps its chat, logs and message for a fresh attempt")
+  func cloudSetupCanRetryInPlace() async throws {
+    let client = FailingSandboxServerClient()
+    let target = SandboxTarget(
+      profileId: "windows", profileName: "Windows", vendorId: "daytona", machineNoun: "sandbox", waitsForSend: true)
+    let controller = makeController(client: client, target: target)
+    var removed = false
+    controller.onSetupFailed = { removed = true }
+    await controller.send()
+    let held = try #require(controller.transcriptProjectionInput.pendingUserMessage)
+    let reason = "Couldn't connect to the dev cloud"
+    await awaitObserved {
+      removed || controller.transcriptProjectionInput.deliveries[held.id] == .failed(reason: reason)
+    }
+    try #require(!removed)
+    #expect(controller.setupPhases.contains { $0.failureMessage == reason })
+    #expect(!controller.shouldShowNewChatComposer)
+    #expect(held.text == "Which machine are you running on?")
+    await controller.retryUnsentMessage(id: held.id)
+    await client.creates.wait(for: 2)
+    #expect(Set(client.requests.map(\.id)).count == 2)
   }
 
   @Test("A chat with no project gets its folder, then asks for a sandbox with nothing to clone")
@@ -118,7 +144,8 @@ struct SandboxFailedSendTests {
     )
   }
 
-  private func makeController(client: FailingSandboxServerClient) -> SessionController {
+  private func makeController(client: FailingSandboxServerClient, target: SandboxTarget = .tartVM) -> SessionController
+  {
     let project = Project.fromFolder(URL(fileURLWithPath: "/tmp/hello-world"), serverId: "local")
     let controller = SessionController(
       project: project, configCache: ConfigOptionCache(store: InMemoryStore()), serverClient: client)
@@ -130,7 +157,7 @@ struct SandboxFailedSendTests {
     controller.selectedHarnessId = "codex"
     controller.configurationValidationState = .ready
     controller.onFirstSend = { _ in }
-    controller.sandboxTarget = .tartVM
+    controller.sandboxTarget = target
     controller.composerText = "Which machine are you running on?"
     return controller
   }

@@ -25,12 +25,12 @@ extension SessionController {
   }
 
   public func refreshSandboxPrewarm() {
-    guard !hasSentFirst else { return }
+    guard !hasSentFirst, !showsNewChatAfterSetupFailure else { return }
     let wanted = prewarmKey(for: sandboxTarget)
     guard sandboxPrewarm?.key != wanted else { return }
 
     abandonSandboxPrewarm()
-    guard let wanted, !wanted.target.requiresLease, sandboxTargetAvailability == .available,
+    guard let wanted, !wanted.target.waitsForSend, sandboxTargetAvailability == .available,
       let client = sandboxClient(for: wanted.target)
     else { return }
     sandboxPrewarm = SandboxPrewarm(key: wanted, project: project, harnessId: selectedHarnessId, client: client)

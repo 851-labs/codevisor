@@ -148,8 +148,7 @@ Tart and Apple containers over its realtime connection.
 - **Create** runs in the cloud: the provider's sandbox, Codevisor installed with
   a cloud-minted invite, the machine environment copied in, the repository
   cloned and the agent started, all through the provider's exec API. The guest
-  contacts its own server over loopback with PowerShell on Windows and `curl`
-  on macOS and Linux. A sandbox never
+  contacts its own server over loopback with `curl` on all three platforms. A sandbox never
   gets a sign-in's sealing key: `credential: {id, key}` becomes
   `{id, cloud: true}`, and the sandbox asks
   `POST /api/machine/sandbox-credentials/:id/token` for the current token. The
@@ -171,7 +170,8 @@ Tart and Apple containers over its realtime connection.
 Daytona and InstaBox support `platform: "win32"`. The Windows installer needs the
 `windows-x64` entry in the stable server manifest. The cloud checks the archive
 URL and reads its checksum before requesting a VM. The guest verifies the
-download before extraction. The Windows server runs in the interactive user's
+download before extraction. The archive includes tools, native helpers and production
+dependencies. Setup restores local package links without accessing a registry. The Windows server runs in the interactive user's
 session so screen sharing and Computer Use can access that desktop.
 
 Use a Windows image that signs in to a desktop at boot. To share system sound,

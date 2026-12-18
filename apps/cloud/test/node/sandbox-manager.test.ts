@@ -435,27 +435,22 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
   it("fails setup clearly when the sandbox never joins the account", async () => {
     const world = await fakeSandboxWorld()
     world.deps.services.runtime.detach(Promise.resolve())
-    const original = world.deps.account.presences
-    Object.assign(world.deps.account, {
-      presences: async () =>
-        (await original()).filter((presence) => presence.deviceId !== "sandbox-device")
-    })
+    vi.spyOn(world.deps.account, "presences").mockResolvedValue([])
 
     const sandbox = await readySandbox(world)
 
     expect(sandbox.state).toBe("failed")
     expect(sandbox.error).toContain("never came online")
+    expect(world.provider.machines.size).toBe(0)
+    expect(world.removed).toEqual(["sandbox-device"])
   })
 
   it("retries a failed sandbox from the same request on a fresh machine, deleting the failed one, and waits until it settles", async () => {
     const world = await fakeSandboxWorld()
-    const original = world.deps.account.presences
-    Object.assign(world.deps.account, {
-      presences: async () =>
-        (await original()).filter((presence) => presence.deviceId !== "sandbox-device")
-    })
+    const offline = vi.spyOn(world.deps.account, "presences").mockResolvedValue([])
+    vi.spyOn(world.provider, "destroy").mockRejectedValueOnce(new Error("Destroy unavailable"))
     const failed = await readySandbox(world)
-    Object.assign(world.deps.account, { presences: original })
+    offline.mockRestore()
     world.presences.splice(
       world.presences.findIndex((presence) => presence.deviceId === "sandbox-device"),
       1

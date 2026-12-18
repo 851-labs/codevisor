@@ -160,6 +160,28 @@ describe("Daytona provider", () => {
     ])
   })
 
+  it("explains a failed Windows agent check and keeps the sandbox ID for support", async () => {
+    const { client } = fakeDaytona()
+    const id = "00000000-1234-4000-8000-000000000001"
+    const cause = new Error(
+      `Sandbox ${id} failed to start with status: error, error reason: daemon not ready: tcp not ready`
+    )
+    const provider = makeDaytonaProvider({ ...client, create: () => Promise.reject(cause) })
+    await expect(provider.create(spec, { platform: "win32" })).rejects.toMatchObject({
+      message: expect.stringMatching(new RegExp(`Daytona.*Windows agent.*new sandbox.*${id}`)),
+      cause
+    })
+  })
+
+  it("preserves more specific startup diagnostics from Daytona", async () => {
+    const { client } = fakeDaytona()
+    const cause = new Error(
+      "Sandbox sb-1 failed to start with status: error, error reason: daemon not ready: certificate expired"
+    )
+    const provider = makeDaytonaProvider({ ...client, create: () => Promise.reject(cause) })
+    await expect(provider.create(spec, { platform: "win32" })).rejects.toBe(cause)
+  })
+
   it("uses the custom Windows snapshot in place of a built-in size", async () => {
     const { client, calls } = fakeDaytona()
     const options = readProfileOptions(DAYTONA_DEFINITION, {

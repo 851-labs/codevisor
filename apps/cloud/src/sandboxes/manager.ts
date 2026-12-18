@@ -15,8 +15,14 @@ import { messageOf, SandboxFailure } from "./errors.js"
 import { connectProfile, isoNow, type ManagerDeps } from "./manager-deps.js"
 import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
-import { isStanding } from "./records.js"
-import { destroySandbox, recipientsFor, releaseUnplaced, resumeDestroy } from "./teardown.js"
+import { isStanding, type StoredSandbox } from "./records.js"
+import {
+  cleanFailedProvision,
+  destroySandbox,
+  recipientsFor,
+  releaseUnplaced,
+  resumeDestroy
+} from "./teardown.js"
 import { tendSandbox } from "./tend.js"
 
 export const CLOUD_CREATOR = "codevisor-cloud"
@@ -44,11 +50,25 @@ export const MAX_CLOUD_WAIT_MS = 50_000
 const WAIT_POLL_MS = 1000
 const SETTLED: ReadonlySet<Sandbox["state"]> = new Set(["ready", "failed", "archived"])
 
-const busy = new Set<string>()
+const busy = new Map<string, "exclusive" | "setup" | "checking" | "destroyAfter">()
 
 export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
   const { runtime } = deps.services
   const key = (id: string) => `${deps.userId}\n${id}`
+  const finish = async (id: string): Promise<void> => {
+    try {
+      if (busy.get(key(id)) !== "destroyAfter") return
+      busy.set(key(id), "exclusive")
+      const current = await deps.records.get(id)
+      if (current?.state === "ready" || current?.state === "failed") {
+        await destroySandbox(deps, current)
+      }
+    } catch (cause) {
+      await deps.log(id, [messageOf(cause)])
+    } finally {
+      busy.delete(key(id))
+    }
+  }
   const exclusively = async (
     id: string,
     work: () => Promise<unknown>,
@@ -56,7 +76,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
   ): Promise<void> => {
     if (busy.has(key(id)))
       throw new SandboxFailure(409, "That sandbox is busy; try again in a moment")
-    busy.add(key(id))
+    busy.set(key(id), queued ? "setup" : "exclusive")
     try {
       if (queued !== undefined) await deps.records.put(queued)
     } catch (cause) {
@@ -66,10 +86,10 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     runtime.detach(
       work()
         .catch((cause: unknown) => deps.log(id, [messageOf(cause)]))
-        .finally(() => busy.delete(key(id)))
+        .finally(() => finish(id))
     )
   }
-  const standing = async (id: string): Promise<Sandbox> => {
+  const standing = async (id: string): Promise<StoredSandbox> => {
     const sandbox = await deps.records.existing(id)
     if (sandbox.createdOn !== CLOUD_CREATOR) {
       throw new SandboxFailure(409, `${sandbox.name} is managed by one of your Macs`)
@@ -98,7 +118,8 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       "sync",
       "clone"
     ]
-    const sandbox: Sandbox = {
+    const sandbox = {
+      provisionId: runtime.newId(),
       id,
       provider: profile.provider,
       name: request.name?.trim() || `${profile.name} ${id.slice(0, 8)}`,
@@ -123,7 +144,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       ...(request.hasSavedWork === true ? { hasSavedWork: true } : {}),
       ...(request.hasSavedChats === true ? { hasSavedChats: true } : {}),
       ...(request.restoreFrom === undefined ? {} : { restoreFrom: request.restoreFrom })
-    }
+    } satisfies StoredSandbox
     const queued = {
       ...sandbox,
       ...(failed?.providerMachineId === undefined
@@ -166,7 +187,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     },
     checkArchive: async (id, candidate) => {
       if (busy.has(key(id))) throw new SandboxFailure(409, "That sandbox is busy")
-      busy.add(key(id))
+      busy.set(key(id), "exclusive")
       try {
         await queueArchiveCheck(deps, await standing(id), candidate)
       } finally {
@@ -174,10 +195,20 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       }
     },
     destroy: async (id) => {
-      const sandbox = await standing(id)
+      let sandbox = await standing(id)
+      if (sandbox.provisionId && sandbox.state !== "failed") {
+        if (await deps.services.store.cancelProvision(deps.userId, id, sandbox.provisionId))
+          return { ...sandbox, state: "destroying" }
+        sandbox = await standing(id)
+      }
       if (sandbox.state === "archived") {
         await destroySandbox(deps, sandbox)
         return sandbox
+      }
+      const active = busy.get(key(id))
+      if (active === "setup" || active === "checking" || active === "destroyAfter") {
+        busy.set(key(id), "destroyAfter")
+        return { ...sandbox, state: "destroying" }
       }
       await exclusively(id, () => destroySandbox(deps, sandbox))
       return { ...sandbox, state: "destroying" }
@@ -245,6 +276,10 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       for (const listed of await deps.records.list()) {
         let sandbox = listed
         if (listed.createdOn === CLOUD_CREATOR && !busy.has(key(listed.id))) {
+          if (listed.state === "failed" && listed.provisionId) {
+            await exclusively(listed.id, () => cleanFailedProvision(deps, listed))
+            continue
+          }
           sandbox = await discardLeftoverSnapshots(deps, listed)
         }
         if (
@@ -265,13 +300,13 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
           }
           continue
         }
-        busy.add(key(sandbox.id))
+        busy.set(key(sandbox.id), "checking")
         const tended = sandbox.destroyWaitsForDevice === true ? finishWaitingDestroy : tendSandbox
         await tended(deps, sandbox)
           .catch((cause: unknown) =>
             deps.log(sandbox.id, [`Checking on it failed: ${messageOf(cause)}`])
           )
-          .finally(() => busy.delete(key(sandbox.id)))
+          .finally(() => finish(sandbox.id))
       }
     }
   }

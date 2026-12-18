@@ -9,7 +9,7 @@ import {
   sandboxSecret,
   sandboxSetupLog
 } from "@codevisor/cloud-db/schema"
-import { and, asc, desc, eq, isNull, lt, or } from "drizzle-orm"
+import { and, asc, desc, eq, isNull, lt, or, sql } from "drizzle-orm"
 
 import type { SecretBox } from "./secret-box.js"
 
@@ -46,6 +46,7 @@ export interface SandboxStore {
   readonly removeSecret: (userId: string, kind: SecretKind, name: string) => Promise<void>
   readonly records: (userId: string) => Promise<ReadonlyArray<unknown>>
   readonly record: (userId: string, id: string) => Promise<unknown>
+  readonly cancelProvision: (userId: string, id: string, provisionId: string) => Promise<boolean>
   readonly putRecord: (userId: string, id: string, record: unknown) => Promise<void>
   readonly removeRecord: (userId: string, id: string) => Promise<void>
   readonly profiles: (userId: string) => Promise<ReadonlyArray<unknown>>
@@ -185,12 +186,40 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
         .where(and(eq(sandboxRecord.userId, userId), eq(sandboxRecord.id, id)))
       return parsed(row?.record)
     },
+    cancelProvision: async (userId, id, provisionId) => {
+      const [row] = await db
+        .update(sandboxRecord)
+        .set({
+          record: sql`jsonb_set(${sandboxRecord.record}::jsonb, '{cancelled}', 'true')::text`,
+          updatedAt: now()
+        })
+        .where(
+          and(
+            eq(sandboxRecord.userId, userId),
+            eq(sandboxRecord.id, id),
+            sql`${sandboxRecord.record}::jsonb->>'provisionId' = ${provisionId}`,
+            sql`${sandboxRecord.record}::jsonb->>'state' in ('creating','bootstrapping','syncing','cloning')`
+          )
+        )
+        .returning({ id: sandboxRecord.id })
+      return row !== undefined
+    },
     putRecord: async (userId, id, record) => {
       const row = { record: JSON.stringify(record), updatedAt: now() }
-      await db
+      const cancelled = sql`${sandboxRecord.record}::jsonb @> '{"cancelled":true}'::jsonb`
+      const [saved] = await db
         .insert(sandboxRecord)
         .values({ userId, id, ...row })
-        .onConflictDoUpdate({ target: [sandboxRecord.userId, sandboxRecord.id], set: row })
+        .onConflictDoUpdate({
+          target: [sandboxRecord.userId, sandboxRecord.id],
+          set: {
+            updatedAt: row.updatedAt,
+            record: sql`case when ${cancelled} then jsonb_set(excluded.record::jsonb, '{cancelled}', 'true')::text else excluded.record end`
+          },
+          setWhere: sql`not (${cancelled}) or excluded.record::jsonb->>'state' = 'failed'`
+        })
+        .returning({ id: sandboxRecord.id })
+      if (!saved) throw new Error("Sandbox setup was cancelled")
     },
     removeRecord: async (userId, id) => {
       await db

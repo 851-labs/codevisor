@@ -10,17 +10,17 @@ private struct SandboxOrigin {
 extension SessionController {
   private static let signInSettleLimit = Duration.seconds(30)
 
-  func createRequestedSandbox(showsSetupPhases: Bool) async -> String? {
+  func createRequestedSandbox(showsSetupPhases: Bool) async -> SessionPreparation? {
     guard let sandboxTarget else { return nil }
     return await startSandbox(sandboxTarget, showsSetupPhases: showsSetupPhases)
   }
 
-  private func startSandbox(_ target: SandboxTarget, showsSetupPhases: Bool) async -> String? {
+  private func startSandbox(_ target: SandboxTarget, showsSetupPhases: Bool) async -> SessionPreparation? {
     guard let creator = sandboxClient(for: target) else {
-      return target.unreachableHostMessage
+      return .returnsToNewChat(target.unreachableHostMessage)
     }
     guard let prewarm = takeSandboxPrewarm(for: target, client: creator) else {
-      return "Choose a project to run on a \(target.machineNoun)."
+      return .returnsToNewChat("Choose a project to run on a \(target.machineNoun).")
     }
     let origin = SandboxOrigin(project: project, client: serverClient, target: target)
     let tracker = SandboxSetupTracker(
@@ -45,7 +45,10 @@ extension SessionController {
       tracker.failCurrent(message)
       try? await client.destroySandbox(id: prewarm.machineId)
       await leaveSandbox(for: origin)
-      return message
+      if target.runsInCloud && !prewarm.creationFailed {
+        return .failed(message, returnsToNewChat: false)
+      }
+      return .returnsToNewChat(message)
     }
   }
 

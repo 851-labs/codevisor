@@ -4,6 +4,7 @@ import { shellQuote } from "./bootstrap.js"
 import {
   builtInWindowsSnapshot,
   defaultWindowsSize,
+  windowsCreateError,
   windowsSizes,
   windowsSnapshot,
   windowsUnavailable
@@ -295,14 +296,19 @@ export const makeDaytonaProvider = (client: DaytonaClient, target?: string): San
       const reason = windowsUnavailable(await reportedLimits(client), target, source.snapshot)
       if (reason) throw failure(reason)
     }
-    const sandbox = await client.create(
-      {
-        source,
-        labels: tagsToRecord(spec.tags),
-        autoStopMinutes: neverAutoStop
-      },
-      (line) => progress?.log(line)
-    )
+    const sandbox = await client
+      .create(
+        {
+          source,
+          labels: tagsToRecord(spec.tags),
+          autoStopMinutes: neverAutoStop
+        },
+        (line) => progress?.log(line)
+      )
+      .catch((cause: unknown) => {
+        if (source.kind === "windows") throw windowsCreateError(cause)
+        throw cause
+      })
     return {
       providerMachineId: sandbox.id,
       platform: source.kind === "windows" ? "win32" : "linux"

@@ -96,7 +96,7 @@ extension SessionController {
       return .failed(failure, returnsToNewChat: false)
     }
     if let failure = await createRequestedSandbox(showsSetupPhases: showsSetupPhases) {
-      return .returnsToNewChat(failure)
+      return failure
     }
     if let failure = await createRequestedWorktree(showsSetupPhases: showsSetupPhases) {
       return .failed(failure, returnsToNewChat: showsSetupPhases && !SessionSetupGroup.startedSandbox(in: setupPhases))
