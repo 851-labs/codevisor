@@ -36,7 +36,7 @@ it.each([false, true])(
       )
     )
     const drain = drainPromptQueue(services, fanout, state, "server-a", session.id).then(() =>
-      promptRunsSettled(session.id)
+      promptRunsSettled(services.db)
     )
     try {
       await Promise.race([

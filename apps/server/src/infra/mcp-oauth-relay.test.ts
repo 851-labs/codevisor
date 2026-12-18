@@ -12,7 +12,8 @@ import {
   machineVault,
   manualOAuthClock,
   sharedCoordinator,
-  tempDirectory
+  tempDirectory,
+  waitForMcpConnection
 } from "./mcp-oauth-test-support.js"
 
 const cloudCallback = "https://cloud.example/oauth/callback"
@@ -77,6 +78,7 @@ describe("MCP sign-in through Codevisor Cloud", () => {
     const authorizationUrl = await manager.beginOAuth(created.id, { app: "codevisor" })
     const { code, state, issuer } = fake.approve(authorizationUrl)
     const finished = await manager.finishOAuth(state, code, issuer)
+    await waitForMcpConnection(manager, created.id)
 
     expect(redirectOf(authorizationUrl)).toBe(cloudCallback)
     expect(fake.registeredRedirects()).toEqual([cloudCallback])
@@ -90,8 +92,10 @@ describe("MCP sign-in through Codevisor Cloud", () => {
     const created = await create()
     const { code, state, issuer } = fake.approve(await manager.beginOAuth(created.id))
     await manager.finishOAuth(state, code, issuer)
+    await waitForMcpConnection(manager, created.id)
 
     const again = await manager.beginOAuth(created.id, { app: "codevisor" })
+    await waitForMcpConnection(manager, created.id)
 
     expect(again).toBe("https://cloud.example/oauth/signed-in?app=codevisor")
   })
@@ -103,6 +107,7 @@ describe("MCP sign-in through Codevisor Cloud", () => {
     const authorizationUrl = await manager.beginOAuth(created.id)
     const { code, state, issuer } = fake.approve(authorizationUrl)
     await manager.finishOAuth(state, code, issuer)
+    await waitForMcpConnection(manager, created.id)
 
     expect(redirectOf(authorizationUrl)).toBe(`${loopback}/v1/mcps/oauth/callback`)
     expect(fake.registeredRedirects()).toEqual([`${loopback}/v1/mcps/oauth/callback`])

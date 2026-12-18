@@ -14,6 +14,7 @@ import { observableFixture } from "./changes-test-support.js"
 import { dependencyConfigOptions } from "./test-support-config-options.js"
 import { stubInspectHarness } from "./test-support-inspections.js"
 import { modesIn, questionAskedBy, questionEvent } from "./test-support-questions.js"
+import { releaseHeldPrompts } from "./test-support-resources.js"
 import { harnesses, withoutTaskControls } from "./test-support-stubs.js"
 
 export const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect)
@@ -73,6 +74,8 @@ export const makeAgents = (): AgentRuntimeService & {
   }
   const cancellable = new Map<string, () => void>()
   const promptGate = Promise.withResolvers<void>()
+  const shutdown = Promise.withResolvers<void>()
+  releaseHeldPrompts.push(promptGate.resolve, shutdown.resolve)
   const steers: Array<readonly [string, string | PromptInput]> = observableFixture([])
   return {
     loads,
@@ -210,7 +213,7 @@ export const makeAgents = (): AgentRuntimeService & {
             payload: { initiatedBy: "user", turnId, turnState: "started" }
           })
           if (asked !== undefined) await emit(sessionId, questionEvent(sessionId, asked))
-          await cancelled
+          await Promise.race([cancelled, shutdown.promise])
           if (asked !== undefined) {
             await emit(sessionId, questionEvent(sessionId, asked, { outcome: "cancelled" }))
           }

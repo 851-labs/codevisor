@@ -58,7 +58,7 @@ describe("draining a chat's queue when the database fails", () => {
       .mockImplementationOnce(() => locked("claimPromptQueueItem"))
       .mockImplementation(claim)
 
-    await settleOnFakeTimers(drain().then(() => promptRunsSettled("chat")))
+    await settleOnFakeTimers(drain().then(() => promptRunsSettled(services.db)))
 
     expect(prompted()).toEqual(["queued while busy"])
     expect(await queue()).toEqual([])
@@ -73,7 +73,7 @@ describe("draining a chat's queue when the database fails", () => {
       .mockImplementationOnce(() => locked("finishPromptQueueItem"))
       .mockImplementation(finish)
 
-    await settleOnFakeTimers(drain().then(() => promptRunsSettled("chat")))
+    await settleOnFakeTimers(drain().then(() => promptRunsSettled(services.db)))
 
     expect(prompted()).toEqual(["sent once"])
     expect(await queue()).toEqual([])
@@ -98,7 +98,7 @@ describe("draining a chat's queue when the database fails", () => {
       locked("claimPromptQueueItem")
     )
 
-    await settleOnFakeTimers(drain().then(() => promptRunsSettled("chat")))
+    await settleOnFakeTimers(drain().then(() => promptRunsSettled(services.db)))
 
     expect(prompted()).toEqual([])
     expect((await queue()).map((item) => item.text)).toEqual(["never sent"])
@@ -132,7 +132,7 @@ describe("draining a chat's queue when the database fails", () => {
       outage ? locked("writeTogether") : writeTogether(...args)
     )
 
-    await settleOnFakeTimers(drain().then(() => promptRunsSettled("chat")))
+    await settleOnFakeTimers(drain().then(() => promptRunsSettled(services.db)))
 
     expect(prompted()).toEqual(["sent after the outage"])
     expect(await queue()).toEqual([])
@@ -175,7 +175,7 @@ describe("draining a chat's queue when the database fails", () => {
     const other = await idleChat()
     await run(other.services.db.createPromptQueueItem("chat", "sent by the second server"))
 
-    await other.drain().then(() => promptRunsSettled("chat"))
+    await other.drain().then(() => promptRunsSettled(other.services.db))
 
     expect(other.prompted()).toEqual(["sent by the second server"])
     await settleOnFakeTimers(retrying)

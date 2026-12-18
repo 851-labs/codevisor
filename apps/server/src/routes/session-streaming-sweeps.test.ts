@@ -280,7 +280,7 @@ describe("streaming turn sweeps and prompt gating", () => {
       expect(hasLiveTurn(services, session.id)).toBe(true)
     }
     markTurnEnded(services, session.id)
-    await promptRunsSettled(session.id)
+    await promptRunsSettled(services.db)
     unsubscribe()
   })
 
@@ -312,7 +312,7 @@ describe("streaming turn sweeps and prompt gating", () => {
 
     expect(agents.prompts).toEqual([["agent-middrain-hold", "first"]])
     expect(await run(services.db.listPromptQueue(session.id))).toMatchObject([{ text: "second" }])
-    await promptRunsSettled(session.id)
+    await promptRunsSettled(services.db)
     unsubscribe()
   })
 
