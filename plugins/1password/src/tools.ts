@@ -142,7 +142,7 @@ export const runTool = async (
   const handler = byName.get(name)
   if (!handler) return errorResult("Unknown 1Password tool.")
   if (!token)
-    return errorResult("Connect a service account in Settings › Plugins › 1Password Vaults.")
+    return errorResult(`Connect a service account in Settings › Plugins › ${manifest.title}.`)
 
   try {
     return await handler.call(open, token, args)
