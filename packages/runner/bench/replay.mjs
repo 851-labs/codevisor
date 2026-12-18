@@ -45,7 +45,8 @@ const withReplay = async (
   run,
   harness = "codex",
   workload = "text",
-  bundledModels
+  bundledModels,
+  continuation
 ) => {
   const home = mkdtempSync(join(tmpdir(), "codevisor-replay-"))
   const cwd = join(home, "workspace")
@@ -61,7 +62,7 @@ const withReplay = async (
     assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/v1$/)
     mkdirSync(cwd)
     if (harness === "codex") proxy = await titleProxy(url, sessions, workload, bundledModels)
-    else proxy = await agentProxy(harness, url)
+    else proxy = await agentProxy(harness, url, continuation)
     const base = {
       PATH: process.env.PATH,
       HOME: home,

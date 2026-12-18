@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 
+import { checkActivity, expectedWorkers } from "./lifecycle.mjs"
+
 const sorted = (numbers) => numbers.toSorted((a, b) => a - b)
 const median = (numbers) => {
   const values = sorted(numbers)
@@ -36,41 +38,64 @@ const stats = (rows, field, baseline) => {
 const byPair = (rows) => rows.toSorted((a, b) => a.pair - b.pair)
 
 const reportGroup = (trials) => {
-  const { agent, sessions, version, node, model, workload, layer = "runner" } = trials[0]
+  const {
+    agent,
+    sessions,
+    version,
+    node,
+    model,
+    workload,
+    layer = "runner",
+    baseline = "regular"
+  } = trials[0]
   assert(["runner", "server"].includes(layer), "unknown benchmark layer")
-  assert(["text", "mcp", "cancel"].includes(workload), "unknown benchmark workload")
+  assert(["text", "mcp", "cancel", "idle"].includes(workload), "unknown benchmark workload")
   assert(agent && version && model && node, "missing version or model")
   const runner = layer === "runner"
-  const names = ["regular", "kit"]
-  if (agent === "codex") names.push("shared")
+  assert(["regular", "wire", "shared-wire"].includes(baseline))
+  if (baseline !== "regular") assert(runner)
+  if (baseline === "shared-wire") assert.equal(agent, "codex")
+  const names = [baseline, baseline === "shared-wire" ? "shared" : "kit"]
+  if (agent === "codex" && baseline === "regular") names.push("shared")
   const groups = Map.groupBy(trials, (row) => row.harness)
   assert.deepEqual(new Set(groups.keys()), new Set(names), "missing or unexpected variant")
   const cancel = workload === "cancel"
+  const idle = workload === "idle"
+  if (idle) assert.equal(sessions, 4)
   assert(cancel ? sessions === 2 : sessions === 1 || sessions === 4, "wrong chat count")
   if (!runner) assert(workload === "text", "unsupported server workload")
-  const fields = cancel
-    ? ["peerFirst", "cancelMs", "rssMiB", "workers"]
-    : ["first", "follow", "batchMs", "rssMiB", "workers"]
-  if (sessions > 1 && !cancel) fields.push("additional")
-  if (runner && !cancel) {
+  let fields = ["first", "follow", "batchMs", "rssMiB", "workers"]
+  if (cancel) fields = ["peerFirst", "cancelMs", "rssMiB", "workers"]
+  if (idle) fields = ["warm", "wake", "rssMiB", "workers"]
+  if (sessions > 1 && !cancel && !idle) fields.push("additional")
+  if (runner && !cancel && !idle) {
     fields.push("setup", "turn", "batchFirst", "resume")
     if (sessions > 1) fields.push("additionalResume")
   }
   if (!runner) fields.push("setup")
-  const reference = byPair(groups.get("regular"))
+  const reference = byPair(groups.get(baseline))
   const repeats = reference.length
   const variants = {}
+  const restMs = {}
   for (const name of names) {
     const rows = byPair(groups.get(name))
     assert.equal(rows.length, repeats, "incomplete benchmark")
+    const rest = rows[0].restMs ?? 0
+    assert(Number.isSafeInteger(rest) && rest >= 0 && rest <= 2_147_483_647)
+    if (rest) {
+      assert(!runner, "only server trials support an extra pause")
+      restMs[name] = rest
+    }
     for (const [index, row] of rows.entries()) {
+      checkActivity(row)
+      assert.equal(row.restMs ?? 0, rest, "mixed pauses within a benchmark variant")
       assert.equal(row.pair, index + 1, "expected exactly one trial per round")
       assert.equal(row.version, version)
       assert.equal(row.model, model)
       assert.equal(row.node, node)
-      assert.equal(row.workers, name === "shared" ? 1 : sessions)
+      assert.equal(row.workers, expectedWorkers(row))
       let perChat = runner ? 5 : 3
-      if (cancel) perChat = 2
+      if (cancel || idle) perChat = 2
       const turns = sessions * perChat
       assert.equal(row.toolCalls, workload === "mcp" ? turns : 0)
       assert.equal(row.requests, turns + row.toolCalls)
@@ -86,6 +111,7 @@ const reportGroup = (trials) => {
       for (const field of fields) {
         const values = [row[field]].flat()
         const lengths = {
+          wake: sessions - 1,
           additional: sessions - 1,
           additionalResume: sessions - 1,
           follow: sessions * (runner ? 2 : 1),
@@ -100,14 +126,30 @@ const reportGroup = (trials) => {
         )
       }
     }
-    const paired = runner && name !== "regular" ? reference : undefined
+    const paired = runner && name !== baseline ? reference : undefined
     variants[name] = Object.fromEntries(fields.map((field) => [field, stats(rows, field, paired)]))
   }
   const retired = cancel ? { retired: reference.filter((r) => r.state === "retire").length } : {}
-  return { layer, agent, model, version, node, sessions, workload, repeats, ...retired, variants }
+  return {
+    layer,
+    baseline,
+    agent,
+    model,
+    version,
+    node,
+    sessions,
+    workload,
+    repeats,
+    ...retired,
+    ...(Object.keys(restMs).length && { restMs }),
+    variants
+  }
 }
 
-const key = (row) => [row.layer ?? "runner", row.agent, row.sessions, row.workload].join("/")
+const key = (row) =>
+  [row.layer ?? "runner", row.agent, row.sessions, row.workload, row.baseline ?? "regular"].join(
+    "/"
+  )
 
 const report = (rows) => {
   assert(rows.length, "pass one or more benchmark JSONL files")

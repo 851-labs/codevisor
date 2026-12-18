@@ -28,6 +28,7 @@ describe("sanitizeAmbientEnvironment", () => {
       CODEVISOR_ENABLE_ANALYTICS: "1",
       CODEVISOR_ENABLE_DIAGNOSTICS: "1",
       CODEVISOR_HARNESS_KIT: "1",
+      CODEVISOR_DEV_BENCHMARK: "1",
       PATH: "/usr/bin"
     }
     sanitizeAmbientEnvironment(supplied)
@@ -39,6 +40,7 @@ describe("sanitizeAmbientEnvironment", () => {
     expect(launch.CODEVISOR_ENABLE_ANALYTICS).toBe("1")
     expect(launch.CODEVISOR_ENABLE_DIAGNOSTICS).toBe("1")
     expect(launch.CODEVISOR_HARNESS_KIT).toBe("1")
+    expect(launch.CODEVISOR_DEV_BENCHMARK).toBe("1")
     expect(launch.PATH).toBe("/usr/bin")
     expect(Object.hasOwn(launch, "CODEVISOR_APP_HOSTED")).toBe(false)
     expect(Object.hasOwn(launch, "CODEVISOR_APP_BUNDLE_PATH")).toBe(false)

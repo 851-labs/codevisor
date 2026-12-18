@@ -30,13 +30,16 @@ const checkVariant = (setting, agent, mode) => {
 const commands = {
   "claude-code": "claude",
   gemini: "gemini",
+  opencode: "opencode",
+  antigravity: "agy",
   "opencode-acp": "opencode",
   "antigravity-acp": "agy"
 }
 const prefix = "codevisor-agent-replay-"
 const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'"
-const isolatedExec = (cli, env) => {
+const isolatedExec = (cli, env, passthrough = []) => {
   const args = Object.entries(env).map(([name, value]) => quote(name + "=" + value))
+  for (const name of passthrough) args.push(name + '="$' + name + '"')
   return "exec /usr/bin/env -i " + args.join(" ") + " " + quote(cli) + ' "$@"'
 }
 
@@ -44,6 +47,10 @@ const initAgents = (environment = process.env) => {
   const profile = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
   const bin = join(profile, "bin")
   mkdirSync(bin)
+  const gemini = join(profile, ".gemini")
+  const settings = join(gemini, "antigravity-cli")
+  mkdirSync(settings, { recursive: true })
+  writeFileSync(join(settings, "settings.json"), JSON.stringify({ modelProvider: "gemini" }))
   const idle = {
     PATH: environment.PATH,
     HOME: profile,
@@ -53,6 +60,8 @@ const initAgents = (environment = process.env) => {
     ANTHROPIC_API_KEY: "replay-only",
     ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
     GEMINI_API_KEY: "replay-only",
+    SSH_CLIENT: "127.0.0.1 0 0",
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     GOOGLE_GEMINI_BASE_URL: "http://127.0.0.1:1",
     GEMINI_CLI_HOME: profile,
     CLAUDE_CONFIG_DIR: join(profile, ".claude"),
@@ -62,7 +71,7 @@ const initAgents = (environment = process.env) => {
     DISABLE_AUTOUPDATER: "1"
   }
   const binaries = {}
-  for (const command of Object.values(commands)) {
+  for (const command of new Set(Object.values(commands))) {
     const cli = locateExecutableOnPath(command, environment)
     if (!cli) continue
     binaries[command] = cli
@@ -85,6 +94,7 @@ const initAgents = (environment = process.env) => {
     [
       path,
       "export ZDOTDIR=" + quote(profile),
+      "export HOME=" + quote(profile),
       "export CODEVISOR_DEV_DATA_DIR=" + quote(join(profile, "data")),
       "export CODEVISOR_DEV_LOGS_DIR=" + quote(join(profile, "logs")),
       "export CODEVISOR_DEV_CACHE_DIR=" + quote(join(profile, "cache")),
@@ -119,10 +129,36 @@ const agentProfile = (agent, pid, mode, homeDir = process.env.REPLAY_HOME) => {
   const file = join(profile, command + ".active")
   const prepare = ({ home, cwd, env }) => {
     assert(!existsSync(file), "active trial already exists")
+    const passthrough = []
+    const guards = []
+    if (agent === "opencode") {
+      guards.push('  test "$1" = serve && test "$2" = --stdio || exit 11')
+      passthrough.push("OPENCODE_PASSWORD")
+    }
+    if (agent === "antigravity") {
+      guards.push(
+        "  isolated=0",
+        '  for arg in "$@"; do',
+        '    case "$arg" in',
+        "      " + quote("--gemini_dir=" + join(profile, ".gemini")) + ") isolated=1;;",
+        "      --gemini_dir=*/codevisor-antigravity/*/gemini)",
+        '        test "${arg#--gemini_dir=}/antigravity-cli" -ef ' +
+          quote(join(profile, ".gemini/antigravity-cli")) +
+          " || exit 11",
+        "        isolated=1;;",
+        "      --gemini_dir*) exit 11;;",
+        "    esac",
+        "  done",
+        '  test "$isolated" = 1 || exit 12'
+      )
+      passthrough.push("CODEVISOR_MCP_GATEWAY_URL", "CODEVISOR_MCP_GATEWAY_TOKEN")
+      env = { ...env, SSH_CLIENT: "127.0.0.1 0 0", AGY_CLI_DISABLE_AUTO_UPDATE: "true" }
+    }
     const script = [
       'if test "$(pwd -P)" = ' + quote(realpathSync(cwd)) + "; then",
+      ...guards,
       "  : > " + quote(join(home, "worker-")) + "$$",
-      "  " + isolatedExec(cli, env),
+      "  " + isolatedExec(cli, env, passthrough),
       "fi",
       ""
     ].join("\n")

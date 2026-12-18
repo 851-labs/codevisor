@@ -82,6 +82,7 @@ test("two chats on the same worker have distinct gateway URLs", async (t) => {
   assert.throws(() => server.count(), /wrong chat gateway/)
 })
 
+const managed = { start: 1, resume: 1, prompt: 5, release: 2, close: 2 }
 const trial = (harness, first) => ({
   agent: "gemini",
   model: "gemini",
@@ -90,6 +91,7 @@ const trial = (harness, first) => ({
   sessions: 1,
   pair: 1,
   harness,
+  activity: harness === "kit" ? managed : {},
   workload: "text",
   first,
   setup: 100,
@@ -123,6 +125,9 @@ test("compare complete matched rounds, keeping repeated observations together", 
   assert.throws(() => report([control, kit, control, kit]))
   for (const bad of [
     { model: "other" },
+    { activity: {} },
+    { activity: { ...managed, prompt: 6 } },
+    { activity: { ...managed, close: 1 } },
     { requests: 6 },
     { pair: 2 },
     { follow: [1] },
@@ -134,7 +139,7 @@ test("compare complete matched rounds, keeping repeated observations together", 
 
 test("a tool round requires one extra request and one verified receipt per prompt", () => {
   const control = { ...trial("regular", 120), workload: "mcp", toolCalls: 5, requests: 10 }
-  const kit = { ...control, harness: "kit" }
+  const kit = { ...control, harness: "kit", activity: managed }
   const { prompts, tools } = report([control, kit])
   assert.equal(prompts, 10)
   assert.equal(tools, prompts)
@@ -153,7 +158,12 @@ test("interrupting one chat checks the peer, the post-cancel state and both hist
     peerFirst: 15,
     cancelMs: 9
   }
-  const kit = { ...row, harness: "kit", cancelMs: 8 }
+  const kit = {
+    ...row,
+    harness: "kit",
+    cancelMs: 8,
+    activity: { start: 2, prompt: 4, cancel: 1, close: 2, release: 2 }
+  }
   const { results, prompts } = report([row, kit])
   assert.equal(prompts, 8)
   assert.equal(results[0].retired, 0)
@@ -176,10 +186,78 @@ test("server blocks verify one connection per chat without assigning paired conf
     titles: 4,
     searches: 0
   }
-  const kit = { ...row, harness: "kit" }
-  const shared = { ...row, harness: "shared", workers: 1 }
+  const activity = { start: 4, attach: 4, prompt: 12, release: 4, close: 4 }
+  const kit = { ...row, harness: "kit", activity }
+  const shared = { ...row, harness: "shared", workers: 1, activity }
   const { results } = report([row, kit, shared])
   assert.deepEqual(results[0].variants.shared.setup, { median: 25, p95: 40 })
-  for (const invalid of [{ setup: 35 }, { workers: 2 }, { titles: 3 }, { searches: 1 }])
+  for (const invalid of [
+    { activity: { ...activity, attach: 0 } },
+    { setup: 35 },
+    { workers: 2 },
+    { titles: 3 },
+    { searches: 1 }
+  ])
     assert.throws(() => report([row, kit, { ...shared, ...invalid }]))
+})
+
+test("records extra server pauses and keeps inconsistent timings out of the same sample", () => {
+  const regular = {
+    ...trial("regular", 100),
+    agent: "opencode",
+    layer: "server",
+    sessions: 4,
+    additional: [100, 110, 105],
+    setup: [10, 20, 30, 40],
+    requests: 12,
+    workers: 4,
+    follow: [5, 6, 7, 8]
+  }
+  const kit = {
+    ...regular,
+    harness: "kit",
+    activity: { start: 4, attach: 4, prompt: 12, release: 4, close: 4 },
+    restMs: 60_000
+  }
+  assert.deepEqual(report([regular, kit]).results[0].restMs, { kit: 60_000 })
+  assert.throws(
+    () => report([regular, kit, { ...regular, pair: 2 }, { ...kit, pair: 2, restMs: 0 }]),
+    /mixed pauses/
+  )
+  assert.throws(() => report([regular, { ...kit, restMs: -1 }]))
+})
+
+test("isolates manager cost using the same transport in both arms", () => {
+  const source = { ...trial("wire", 80), baseline: "wire" }
+  const kit = { ...trial("kit", 100), baseline: "wire" }
+  const r = report([source, kit, trial("regular", 100), trial("kit", 100)])
+  assert.equal(r.results.length, 2)
+  assert.equal(r.results[0].variants.kit.first.pairedChangePct, 25)
+  assert.equal(r.results[1].variants.kit.first.pairedChangePct, 0)
+  assert.throws(() => report([{ ...source, activity: managed }, kit]))
+})
+
+test("idle pressure keeps the newest worker and restores three older sessions", () => {
+  const regular = {
+    ...trial("regular", 50),
+    sessions: 4,
+    workload: "idle",
+    warm: 5,
+    wake: [4, 6, 5],
+    requests: 8,
+    workers: 4
+  }
+  const activity = { start: 4, prompt: 8, resume: 3, release: 7, close: 4 }
+  const kit = { ...regular, harness: "kit", activity, wake: [50, 52, 54], workers: 1 }
+  const result = report([regular, kit])
+  assert.equal(result.prompts, 16)
+  assert.equal(result.results[0].variants.kit.wake.median, 52)
+  for (const bad of [
+    { workers: 4 },
+    { wake: [50, 52] },
+    { activity: { ...activity, resume: 4 } },
+    { activity: { ...activity, prompt: 9 } }
+  ]) {
+    assert.throws(() => report([regular, { ...kit, ...bad }]))
+  }
 })

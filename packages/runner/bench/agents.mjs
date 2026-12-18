@@ -121,7 +121,7 @@ const claudeMessages = (data) => {
   return Buffer.from(JSON.stringify(body))
 }
 
-const relay = async (input, output, url, harness) => {
+const relay = async (input, output, url, harness, continuation) => {
   const target = new URL(input.url, url)
   assert.equal(target.origin, new URL(url).origin)
   if (harness === "claude-code" && input.method === "GET" && target.pathname === "/v1/models") {
@@ -144,6 +144,7 @@ const relay = async (input, output, url, harness) => {
   assert.equal(input.method, "POST")
   const raw = await buffer(input)
   const bytes = harness === "claude-code" ? claudeMessages(raw) : raw
+  if (continuation?.(bytes, output, models[harness])) return
   const upstream = request(target, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Content-Length": bytes.length }
@@ -158,11 +159,11 @@ const relay = async (input, output, url, harness) => {
   response.pipe(output)
 }
 
-const agentProxy = async (harness, url) => {
+const agentProxy = async (harness, url, continuation) => {
   assert(Object.hasOwn(models, harness))
   let failure
   const server = createServer((input, output) => {
-    void relay(input, output, url, harness).catch((error) => {
+    void relay(input, output, url, harness, continuation).catch((error) => {
       failure ??= error
       output.writeHead(400)
       output.end()

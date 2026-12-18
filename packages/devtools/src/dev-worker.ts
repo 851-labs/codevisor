@@ -288,7 +288,9 @@ export async function runDevelopmentWorker(
   })
   const offerSignIn = (app: SignInTicketApp, device: string) =>
     cloudReady ? offerDevelopmentSignIn({ root: layout.runtime.signIn, app, device }) : undefined
-  const macSignInTicket = await offerSignIn("macos", "mac")
+  const benchmark = target === "macos" && process.env.CODEVISOR_DEV_BENCHMARK === "1"
+  let macSignInTicket: string | undefined
+  if (!benchmark) macSignInTicket = await offerSignIn("macos", "mac")
 
   const server = spawn(
     "node",
@@ -402,6 +404,11 @@ export async function runDevelopmentWorker(
     if (cloudRemoteServer !== undefined) {
       await waitForHealth(cloudRemotePort, cloudRemoteServer, 2400)
       console.log(`\n${cloudRemoteName} is running in its Linux container.\n`)
+    }
+    if (benchmark) {
+      console.log("Codevisor dev is ready for server benchmarks. Press Ctrl+C to stop.")
+      await serverExit
+      return
     }
     const launchEnvironment = Object.entries({
       ...withoutCloudToken(sharedEnvironment),

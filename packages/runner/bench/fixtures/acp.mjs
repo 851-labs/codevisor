@@ -75,6 +75,11 @@ for await (const line of createInterface({ input: process.stdin })) {
         process.stdout.end(() => process.exit(1))
         break
       }
+      if (params.prompt[0].text === "check model") {
+        text("model " + configOptions[0].currentValue)
+        respond(id, { stopReason: "end_turn" })
+        break
+      }
       if (params.prompt[0].text === "hold") {
         text("before cancel")
         break

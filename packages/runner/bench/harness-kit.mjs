@@ -1,21 +1,34 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { basename } from "node:path"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
+import { makeOpenCodeProvider, makeOpenCodeServerPool } from "@codevisor/adapter-opencode"
 import { locateExecutableOnPath, makeAgentRuntime } from "@codevisor/agent-runtime"
 import { Effect } from "effect"
 
 import { agentProviderFactories } from "../dist/providers.js"
+import { checkActivity, expectedWorkers } from "./lifecycle.mjs"
 import { buildReplay, withReplay } from "./replay.mjs"
 
-const [kit, count = "30", harness = "codex", sizes = "1,4", workload = "text"] =
-  process.argv.slice(2)
+const [
+  kit,
+  count = "30",
+  harness = "codex",
+  sizes = "1,4",
+  workload = "text",
+  baseline = "regular"
+] = process.argv.slice(2)
+assert(["regular", "wire", "shared-wire"].includes(baseline), "unsupported comparison")
+if (baseline === "shared-wire") assert.equal(harness, "codex")
 const repeats = Number(count)
 const binary = {
   codex: "codex",
   "claude-code": "claude",
   gemini: "gemini",
+  opencode: "opencode",
+  antigravity: "agy",
   "opencode-acp": "opencode",
   "antigravity-acp": "agy"
 }[harness]
@@ -26,13 +39,14 @@ assert(
   "Pass the path to lil-harness-kit and a positive even repeat count"
 )
 assert(cli, "Install " + binary + " on PATH")
-assert(workload === "text" || workload === "cancel" || workload === "mcp", "Unsupported workload")
+assert(["text", "cancel", "mcp", "idle"].includes(workload), "Unsupported workload")
 if (harness.endsWith("-acp")) {
   assert(
     process.env.CODEVISOR_HARNESS_KIT?.split(",").includes("acp-agents"),
     "Enable ACP aliases with CODEVISOR_HARNESS_KIT=acp-agents"
   )
 }
+const api = { opencode: "opencode-acp", antigravity: "antigravity-acp" }[harness] ?? harness
 const replay = buildReplay(kit)
 const version = execFileSync(cli, ["--version"], { encoding: "utf8" }).trim()
 const run = Effect.runPromise
@@ -63,12 +77,46 @@ const drained = async () => {
   }
 }
 
-const runtimeFor = ({ env, home, setting }) =>
-  makeAgentRuntime({
-    env,
-    locateExecutable: (name) => (name === binary ? cli : undefined),
-    providerFactories: agentProviderFactories(home, setting)
+const runtimeFor = ({ env, home, setting, variant, activity }) => {
+  const factories = agentProviderFactories(home, setting)
+  const legacyPool =
+    harness === "opencode" && variant === "regular" ? makeOpenCodeServerPool() : undefined
+  const transportOnly = variant === "wire" || variant === "shared-wire"
+  const providerFactories = factories.map((factory) => (environment) => {
+    const provider = factory(environment)
+    if (legacyPool && provider.id === "opencode")
+      return makeOpenCodeProvider(environment, { server: { pool: legacyPool } })
+    if (transportOnly) delete provider.managedSessions
+    const managed = provider.managedSessions
+    if (workload === "idle" && managed) {
+      return {
+        ...provider,
+        managedSessions: {
+          ...managed,
+          policy: { ...managed.policy, maxIdleSessions: 1, idleTimeoutMs: null }
+        }
+      }
+    }
+    return provider
   })
+  const runtime = makeAgentRuntime({
+    env:
+      harness === "antigravity" ? { ...env, CODEVISOR_AGY_GEMINI_DIR: env.HOME + "/.gemini" } : env,
+    locateExecutable: (name) => (name === binary ? cli : undefined),
+    providerFactories,
+    onSessionActivity: (event, key) => {
+      if (key.agent !== harness) activity.mismatch = true
+      activity[event] = (activity[event] ?? 0) + 1
+    }
+  })
+  return {
+    ...runtime,
+    closeAllSessions: async () => {
+      await runtime.closeAllSessions()
+      await legacyPool?.close()
+    }
+  }
+}
 
 const observer = () => {
   let firstText
@@ -119,21 +167,25 @@ const observer = () => {
     assert(Number.isFinite(firstText), "no first text")
     const expected = "harness-bench session=" + pad(n) + " turn=" + pad(turn)
     if (held) assert(expected.startsWith(text))
-    else assert.equal(text, expected)
+    else assert.equal(text, harness === "antigravity" ? expected + "\n" : expected)
     return { first: firstText - sent, duration }
   }
   return { sink, prompt }
 }
 
 const start = async (runtime, { cwd, gateways }, n, previous) => {
+  const options =
+    harness === "antigravity"
+      ? { configSelections: { model: "gemini-3.1-pro", thought_level: "high" } }
+      : undefined
   const gateway = gateways?.[n - 1]
   const reader = observer()
   const startAt = now()
   const id =
     previous ??
-    (await run(runtime.createAgentSession(harness, cwd, reader.sink, undefined, gateway)))
+    (await run(runtime.createAgentSession(harness, cwd, reader.sink, undefined, gateway, options)))
   if (previous)
-    await run(runtime.loadAgentSession(harness, id, cwd, reader.sink, undefined, gateway))
+    await run(runtime.loadAgentSession(harness, id, cwd, reader.sink, undefined, gateway, options))
   if (gateway && harness === "codex") await run(runtime.setConfigOption(id, "model", "gpt-5.5"))
   const setup = now() - startAt
   const prompt = (turn, held) => reader.prompt(runtime, id, n, turn, held)
@@ -143,6 +195,7 @@ const start = async (runtime, { cwd, gateways }, n, previous) => {
 
 const closing = async (runtime) => {
   for (const id of runtime.loadedAgentSessionIds()) await run(runtime.closeAgentSession(id))
+  await runtime.closeAllSessions()
   await drained()
 }
 
@@ -181,13 +234,41 @@ const sequence = async (open) => {
   }
 }
 
+const afterIdle = async (open, variant) => {
+  const newest = open.at(-1)
+  const expected = expectedWorkers({
+    harness: variant,
+    sessions: open.length,
+    agent: harness,
+    workload
+  })
+  const deadline = now() + 5000
+  while (workerMemory().workers > expected) {
+    assert(now() < deadline, "idle workers did not retire")
+    await delay(20)
+  }
+  const memory = workerMemory()
+  const warm = await newest.prompt(2)
+  const wake = []
+  for (const chat of open.slice(0, -1)) wake.push((await chat.prompt(2)).first)
+  return { warm: warm.first, wake, ...memory }
+}
+
 const measure = async (config, sessions) => {
+  if (harness === "antigravity") {
+    const settings = join(config.home, ".gemini", "antigravity-cli")
+    mkdirSync(settings, { recursive: true })
+    writeFileSync(join(settings, "settings.json"), JSON.stringify({ modelProvider: "gemini" }), {
+      flag: "wx"
+    })
+  }
   const open = []
   const runtime = runtimeFor(config)
   let stats
   try {
     for (let n = 1; n <= sessions; n++) open.push(await start(runtime, config, n))
     if (workload === "cancel") return await interrupt(runtime, open)
+    if (workload === "idle") return await afterIdle(open, config.variant)
     stats = await sequence(open)
   } finally {
     await closing(runtime)
@@ -214,10 +295,9 @@ const median = (values) => {
 }
 
 const summarize = (rows, variants) => {
-  const fields =
-    workload === "cancel"
-      ? ["peerFirst", "cancelMs", "workers", "rssMiB"]
-      : ["first", "additional", "follow", "batchMs", "resume", "workers", "rssMiB"]
+  let fields = ["first", "additional", "follow", "batchMs", "resume", "workers", "rssMiB"]
+  if (workload === "cancel") fields = ["peerFirst", "cancelMs", "workers", "rssMiB"]
+  if (workload === "idle") fields = ["warm", "wake", "workers", "rssMiB"]
   console.error(["Median", ...fields].join("\t"))
   for (const variant of variants) {
     const trials = rows.filter((row) => row.harness === variant)
@@ -227,18 +307,30 @@ const summarize = (rows, variants) => {
 }
 
 const trial = async (variant, sessions, pair) => {
-  const setting = { regular: "0", kit: "1", shared: "codex-shared" }[variant]
+  const activity = {}
+  const setting = {
+    regular: "0",
+    kit: "1",
+    wire: "1",
+    shared: "codex-shared",
+    "shared-wire": "codex-shared"
+  }[variant]
   const result = await withReplay(
     replay,
     sessions,
-    workload === "cancel" ? 2 : 5,
-    (config) => measure({ ...config, setting }, sessions),
-    harness,
-    workload
+    workload === "cancel" || workload === "idle" ? 2 : 5,
+    (config) => measure({ ...config, setting, variant, activity }, sessions),
+    api,
+    workload === "idle" ? "text" : workload
   )
   if (harness === "codex") assert.equal(result.titles, sessions)
-  assert.equal(result.workers, variant === "shared" ? 1 : sessions)
-  return {
+  assert.equal(
+    result.workers,
+    expectedWorkers({ harness: variant, agent: harness, workload, sessions })
+  )
+  const row = {
+    baseline,
+    activity,
     sessions,
     pair,
     workload,
@@ -248,6 +340,8 @@ const trial = async (variant, sessions, pair) => {
     node: process.version,
     ...result
   }
+  checkActivity(row)
+  return row
 }
 
 const orderFor = (variants, pair) => {
@@ -279,7 +373,9 @@ const compare = async (sessions, variants) => {
 console.error("Benchmarking", version, process.version)
 for (const size of sizes.split(",").map(Number)) {
   if (workload === "cancel") assert.equal(size, 2)
+  else if (workload === "idle") assert.equal(size, 4)
   else assert([1, 4].includes(size))
-  const variants = harness === "codex" ? ["regular", "kit", "shared"] : ["regular", "kit"]
+  const variants = [baseline, baseline === "shared-wire" ? "shared" : "kit"]
+  if (baseline === "regular" && harness === "codex") variants.push("shared")
   await compare(size, variants)
 }
