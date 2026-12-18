@@ -2,7 +2,13 @@ import type { Sandbox } from "@codevisor/api"
 
 import { messageOf, SandboxFailure } from "./errors.js"
 import { connectFor, isoNow, type ManagerDeps } from "./manager-deps.js"
-import { discardSnapshots, snapshotsOf, startSandbox, stopSandbox } from "./power.js"
+import {
+  discardSnapshots,
+  startForCleanup,
+  snapshotsOf,
+  startSandbox,
+  stopSandbox
+} from "./power.js"
 import { field, sandboxReach } from "./sandbox-reach.js"
 import { linkedWorkspaceArchived, workspaceIsArchived } from "./workspace-archive.js"
 
@@ -91,7 +97,7 @@ const saveFirst = async (
   const recipients = await recipientsFor(deps, running)
   if (recipients.length === 0) throw new Error("none of your devices can receive them")
   const { provider } = await connectFor(deps, running)
-  await deps.services.store.removeArchive(deps.userId, running.id)
+  const previous = await deps.services.store.archive(deps.userId, running.id)
   const answer = await sandboxReach(provider, providerMachineId).request(
     "POST",
     SANDBOX_ARCHIVE_PATH,
@@ -107,7 +113,10 @@ const saveFirst = async (
     }
   )
   const stored = await deps.services.store.archive(deps.userId, running.id)
-  if (stored === undefined) throw new Error("the sandbox's package never reached Codevisor Cloud")
+  const unchanged = previous?.createdAt === stored?.createdAt && previous?.sealed === stored?.sealed
+  if (stored === undefined || unchanged) {
+    throw new Error("the sandbox's new package never reached Codevisor Cloud")
+  }
   await deps.log(running.id, [
     `Saved chats and work, sealed to your machines (${stored.bytes} bytes)`
   ])
@@ -169,25 +178,29 @@ const finishDestroy = async (
   })
 }
 
-export const resumeDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
-  if (await providerStillHas(deps, sandbox)) {
-    const { destroyingSince: _since, destroyingForArchive, ...rest } = sandbox
-    const ready: Sandbox = { ...rest, state: "ready" }
-    if (destroyingForArchive && !(await workspaceIsArchived(deps, ready))) {
-      await deps.records.put(ready)
-      return
-    }
-    await destroySandbox(deps, ready, destroyingForArchive ? "workspace" : "explicit")
-    return
-  }
+export const recoverForCleanup = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox
+): Promise<Sandbox | undefined> => {
+  const recovered = await startForCleanup(deps, sandbox)
+  if (recovered !== undefined) return recovered
+
   const kept = (await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined
   await finishDestroy(deps, sandbox, { hasSavedChats: kept, hasSavedWork: kept })
+  return undefined
 }
 
-const providerStillHas = async (deps: ManagerDeps, sandbox: Sandbox): Promise<boolean> => {
-  if (sandbox.providerMachineId === undefined) return false
-  const { provider } = await connectFor(deps, sandbox)
-  return (await provider.status(sandbox.providerMachineId)).state !== "gone"
+export const resumeDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  const recovered = await recoverForCleanup(deps, sandbox)
+  if (recovered === undefined) return
+
+  const { destroyingSince: _since, destroyingForArchive, ...rest } = recovered
+  const ready: Sandbox = { ...rest, state: "ready" }
+  if (destroyingForArchive && !(await workspaceIsArchived(deps, ready))) {
+    await deps.records.put({ ...ready, archiveMigration: { state: "complete" } })
+    return
+  }
+  await destroySandbox(deps, ready, destroyingForArchive ? "workspace" : "explicit")
 }
 
 export const recipientsFor = async (

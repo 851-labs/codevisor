@@ -1,3 +1,4 @@
+import CodevisorCloud
 import CodevisorTestSupport
 import Foundation
 import Testing
@@ -10,6 +11,30 @@ extension UpdateCenterTests {
     harness.id = id
     harness.name = id
     return harness
+  }
+
+  @Test("Updates ignores sandbox machines even when an earlier check found updates")
+  func excludesSandboxUpdates() async throws {
+    let remote = makeRemote("sandbox")
+    let fake = SyncFakeServerClient(projects: [], sessions: [])
+    fake.configureUpdate(current: "0.1.0", latest: "0.2.0")
+    fake.configureHarnesses([makeHarness(updateAvailable: true)])
+    let controller = try makeController(fakes: [remote.id: fake], remotes: [])
+    defer { controller.stopEventSync() }
+    let provider = signIn(controller, machines: [remote])
+    let center = UpdateCenter(machines: controller, appUpdate: AppUpdateModel(currentVersion: "1.0.0"))
+    await controller.refreshStatus(for: remote.id)
+    await center.refresh()
+    #expect(center.availableCount == 2)
+
+    let initialProbes = fake.updateInfoRefreshes
+    provider.cloudMachines[0].ephemeral = CloudEphemeralOrigin(provider: "vercel", ownerDeviceId: "codevisor-cloud")
+    await center.refresh(force: true)
+
+    #expect(center.machineGroups.isEmpty)
+    #expect(center.availableCount == 0)
+    #expect(fake.updateInfoRefreshes == initialProbes)
+    #expect(fake.harnessCheckScopes.isEmpty)
   }
 
   @Test("A forced check covers only the shared harness list")

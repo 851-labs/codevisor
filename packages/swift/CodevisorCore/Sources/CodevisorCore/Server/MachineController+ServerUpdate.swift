@@ -6,7 +6,7 @@ extension MachineController {
   }
 
   public func refreshServerUpdates(force: Bool = false) async {
-    let machineIds = allMachines.map(\.id).filter { id in
+    let machineIds = persistentMachines.map(\.id).filter { id in
       connectionsById[id]?.status?.isReachable == true
         && connectionsById[id]?.updatePhase != .updating
     }

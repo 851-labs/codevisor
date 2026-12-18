@@ -25,6 +25,7 @@ extension MachineController {
       if id == CodevisorMachine.local.id, let deviceId = info.cloudDeviceId {
         pruneCloudTwinRecords(deviceId: deviceId)
       }
+      guard !isSandbox(id) else { return }
       do {
         connection.updateInfo = try await client.updateInfo(
           refresh: true,

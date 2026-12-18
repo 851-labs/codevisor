@@ -1,5 +1,9 @@
 import type { Sandbox } from "@codevisor/api"
-import { sandboxLifecycle, startServerScript } from "@codevisor/sandboxes/core"
+import {
+  sandboxLifecycle,
+  startServerScript,
+  type SandboxProvider
+} from "@codevisor/sandboxes/core"
 
 import { messageOf, SandboxFailure } from "./errors.js"
 import {
@@ -35,7 +39,7 @@ export const startSandbox = async (
   reason: "user" | "cleanup" = "user"
 ): Promise<Sandbox> => {
   if (sandbox.power === undefined) return sandbox
-  const providerMachineId = runningId(sandbox)
+  const providerMachineId = runningId(sandbox, reason)
   const record = recordWriter(deps, sandbox)
   await record.update({ power: "waking" })
   try {
@@ -49,10 +53,7 @@ export const startSandbox = async (
       options,
       reason
     )
-    const started = await provider.exec(awake.providerMachineId, {
-      script: startServerScript(deps.bootstrap.serverEnvironment)
-    })
-    if (started.exitCode !== 0) throw new Error(`Codevisor didn't start: ${started.stderr.trim()}`)
+    await startServer(deps, provider, awake.providerMachineId)
     await waitUntilOnline(deps, sandbox)
     const {
       power: _power,
@@ -78,6 +79,34 @@ export const startSandbox = async (
   }
 }
 
+export const startForCleanup = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox
+): Promise<Sandbox | undefined> => {
+  const id = sandbox.providerMachineId
+  if (id === undefined) return undefined
+  const { provider } = await connectFor(deps, sandbox)
+  const { state } = await provider.status(id)
+  if (state === "gone" && sandbox.pausedSnapshot === undefined) return undefined
+  if (state === "starting") throw new Error(`${sandbox.name} is still starting`)
+  if (state !== "running") return startSandbox(deps, { ...sandbox, power: "paused" }, "cleanup")
+
+  await startServer(deps, provider, id)
+  const { power: _power, ...running } = sandbox
+  return running
+}
+
+const startServer = async (
+  deps: ManagerDeps,
+  provider: SandboxProvider,
+  providerMachineId: string
+): Promise<void> => {
+  const started = await provider.exec(providerMachineId, {
+    script: startServerScript(deps.bootstrap.serverEnvironment)
+  })
+  if (started.exitCode !== 0) throw new Error(`Codevisor didn't start: ${started.stderr.trim()}`)
+}
+
 const waitUntilOnline = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
   const { clock } = deps.services.runtime
   const deadline = clock.now() + ONLINE_TIMEOUT_MS
@@ -90,8 +119,10 @@ const waitUntilOnline = async (deps: ManagerDeps, sandbox: Sandbox): Promise<voi
   throw new Error("it started but didn't come back online on your account")
 }
 
-const runningId = (sandbox: Sandbox): string => {
-  if (sandbox.providerMachineId === undefined || sandbox.state !== "ready") {
+const runningId = (sandbox: Sandbox, reason: "user" | "cleanup" = "user"): string => {
+  const recovering = reason === "cleanup" && sandbox.state === "destroying"
+  const available = sandbox.state === "ready" || recovering
+  if (sandbox.providerMachineId === undefined || !available) {
     throw new SandboxFailure(409, `${sandbox.name} isn't set up yet`)
   }
   return sandbox.providerMachineId

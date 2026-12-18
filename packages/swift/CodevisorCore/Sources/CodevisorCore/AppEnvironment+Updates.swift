@@ -164,7 +164,7 @@ extension AppEnvironment {
       value: .string(enabled ? "alpha" : "stable")
     )
     Task { [machines] in
-      for machine in machines.allMachines {
+      for machine in machines.persistentMachines {
         await machines.refreshStatus(for: machine.id)
       }
       await machines.refreshServerUpdates(force: true)
