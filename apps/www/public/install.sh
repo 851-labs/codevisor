@@ -499,7 +499,13 @@ main() {
       version=$(resolve_version)
       install_server "$version" linux
       ;;
-    *) fail "unsupported platform: $(uname -s) (Codevisor supports macOS and Linux)" ;;
+    MINGW*|MSYS*|CYGWIN*)
+      [ -z "$requested_user" ] || fail "on Windows, run the installer as the intended user"
+      command -v powershell.exe >/dev/null 2>&1 || fail "open 64-bit PowerShell and run: Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression"
+      powershell.exe -NoLogo -NoProfile -Command 'Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression'
+      note "Open a new PowerShell window to use codevisor."
+      ;;
+    *) fail "unsupported platform: $(uname -s) (Codevisor supports macOS, Linux and Windows x64)" ;;
   esac
 }
 

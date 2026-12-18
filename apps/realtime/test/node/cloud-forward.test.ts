@@ -146,8 +146,11 @@ describe("forwarding cloud paths from cloud.codevisor.dev to Fly", () => {
     expect(sent).toHaveLength(4)
   })
 
-  it("gives sign-in more time than other paths, since it waits on Apple and email", () => {
+  it("allows sandbox long polls to finish and keeps the normal deadline on interactive requests", () => {
     expect(headerTimeoutMs("/api/auth/callback/apple")).toBe(15_000)
+    expect(headerTimeoutMs("/api/sandboxes/box-1/wait")).toBeGreaterThan(50_000)
+    expect(headerTimeoutMs("/api/sandboxes/box-1/wait")).toBeLessThan(60_000)
+    expect(headerTimeoutMs("/api/sandboxes/box-1")).toBe(3_000)
     expect(headerTimeoutMs("/api/machines")).toBe(3_000)
   })
 })

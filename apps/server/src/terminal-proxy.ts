@@ -103,6 +103,7 @@ const createTerminal = async (options: ProxyOptions): Promise<TerminalCreateResp
 }
 
 const disableOutputPostProcessing = (): void => {
+  if (process.platform === "win32") return
   try {
     execFileSync("stty", ["raw", "-echo"], { stdio: ["inherit", "ignore", "ignore"] })
   } catch {}
@@ -137,7 +138,7 @@ const main = async (): Promise<void> => {
     enqueue({ type: "input", data: chunk.toString("utf8") })
   })
 
-  process.on("SIGWINCH", () => {
+  process.stdout.on("resize", () => {
     const size = terminalSize()
     enqueue({ type: "resize", cols: size.cols, rows: size.rows })
   })

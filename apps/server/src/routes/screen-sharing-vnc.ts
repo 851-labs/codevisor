@@ -35,7 +35,7 @@ export interface SharedDisplay {
 }
 
 export const displayIdOf = (config: ScreenSharingVNCConfig): string =>
-  config.screen === true ? VNC_SCREEN_ID : VNC_DISPLAY_ID
+  config.previewId ?? (config.screen === true ? VNC_SCREEN_ID : VNC_DISPLAY_ID)
 
 export const readScreenSetup = (dataDir: string): ScreenSharingVNCConfig | undefined => {
   try {
@@ -115,6 +115,7 @@ export const x11Environment = (
 export const vncDesktopClipboard = (
   config: ScreenSharingVNCConfig
 ): DesktopClipboard | undefined => {
+  if (config.clipboard !== undefined) return config.clipboard()
   const x11 = x11Environment(config)
   if (config.desktop !== "xfce" || x11 === undefined) return undefined
 
@@ -171,7 +172,8 @@ const capabilities = (
 ): ScreenSharingReply => {
   const looked = shared.map((display) => ({
     display,
-    problem: locate(display.config.socket).problem
+    problem:
+      display.config.openStream === undefined ? locate(display.config.socket).problem : undefined
   }))
   const reachable = looked.filter((one) => one.problem === undefined)
   const unavailable = [...known, ...looked.flatMap(unavailableDisplay)]
@@ -181,7 +183,12 @@ const capabilities = (
     version: 1,
     status: "available",
     provider: "vnc",
-    controlLease: true,
+    controlLease: reachable.every((one) => one.display.config.previewId === undefined),
+    ...(reachable.some(
+      ({ display }) => display.config.audio !== undefined && display.config.previewId === undefined
+    )
+      ? { abilities: ["vnc-audio-v1"] }
+      : {}),
     displays: reachable.map((one) => listed(one.display)),
     ...(unavailable.length === 0 ? {} : { unavailable })
   }
@@ -208,8 +215,8 @@ const unavailableDisplay = ({
 const listed = ({ config, scaler }: SharedDisplay) => ({
   id: displayIdOf(config),
   name: config.name,
-  width: 0,
-  height: 0,
+  width: config.size?.width ?? 0,
+  height: config.size?.height ?? 0,
   ...(scaler === undefined ? {} : { scales: [1, 2] }),
   ...(config.defaultWidth === undefined || config.defaultHeight === undefined
     ? {}
@@ -326,7 +333,10 @@ export const spliceVNCSocket = (
   const dial = options.dial ?? ((path: string) => connect({ path }))
   const arbiter = options.arbiter ?? vncControlArbiter(config.socket)
   const highWater = options.highWater ?? defaultHighWater
-  const desktopClipboard = options.desktopClipboard ?? vncDesktopClipboard(config)
+  const preview = config.previewId !== undefined
+  const desktopClipboard = preview
+    ? undefined
+    : (options.desktopClipboard ?? vncDesktopClipboard(config))
   const locate = options.locate ?? privateSocket
   if (request.headers.origin !== undefined || request.headers["sec-fetch-site"] !== undefined) {
     refuse(socket, "403 Forbidden")
@@ -337,22 +347,37 @@ export const spliceVNCSocket = (
     return
   }
   webSocketServer.handleUpgrade(request, socket, head, (webSocket) => {
-    const located = locate(config.socket)
+    const located: PrivateSocket =
+      config.openStream === undefined ? locate(config.socket) : { path: config.socket }
     if (located.path === undefined) {
       webSocket.close(1011, whyNotReachable(config, located.problem))
       return
     }
-    const upstream = dial(located.path)
+    const upstream = config.openStream?.() ?? dial(located.path)
     upstream.once("connect", () => options.viewerJoined?.(config))
     const sendText = (text: string) => webSocket.send(text, {}, () => undefined)
-    const id = arbiter.join(sendText)
+    const filter = new RFBClientStreamFilter()
+    const id = arbiter.join(sendText, () => {
+      const release = filter.releaseInputs()
+      if (release.length > 0 && upstream.writable) upstream.write(release)
+    })
     const clipboard =
       desktopClipboard === undefined
         ? undefined
         : new VNCClipboardBridge(desktopClipboard, sendText, () => arbiter.mayControl(id))
     clipboard?.start().catch(() => clipboard.close())
+    let unsubscribe: (() => void) | undefined
+    const stopAudio = () => {
+      unsubscribe?.()
+      unsubscribe = undefined
+    }
+    const sendAudio = (packet: string) => {
+      if (webSocket.readyState === WebSocket.OPEN && webSocket.bufferedAmount < highWater)
+        sendText(packet)
+    }
     let cutOff = false
     const release = () => {
+      stopAudio()
       clipboard?.close()
       arbiter.leave(id)
       upstream.destroy()
@@ -367,8 +392,8 @@ export const spliceVNCSocket = (
         webSocket.close(1011, reason)
       }
     })
-    const filter = new RFBClientStreamFilter()
     const allow = (kind: RFBClientMessageKind) => {
+      if (preview) return kind === "other"
       if (kind === "input" || kind === "clipboard") return arbiter.mayControl(id)
       if (kind === "resize") return config.screen !== true && arbiter.mayResize(id)
       return true
@@ -376,7 +401,16 @@ export const spliceVNCSocket = (
     webSocket.on("message", (bytes: Buffer, isBinary) => {
       if (cutOff) return
       if (!isBinary) {
+        if (preview) return
         const text = bytes.toString("utf8")
+        if (text === "audio:subscribe") {
+          unsubscribe ??= config.audio?.subscribe(sendAudio)
+          return
+        }
+        if (text === "audio:unsubscribe") {
+          stopAudio()
+          return
+        }
         if (clipboard?.receive(text) !== true) arbiter.receive(id, text)
         return
       }
@@ -391,6 +425,8 @@ export const spliceVNCSocket = (
     })
     upstream.once("error", () => webSocket.close(1011, "VNC server unavailable"))
     upstream.once("close", () => {
+      cutOff = true
+      stopAudio()
       if (webSocket.readyState === WebSocket.OPEN) webSocket.close()
     })
     webSocket.once("error", () => upstream.destroy())

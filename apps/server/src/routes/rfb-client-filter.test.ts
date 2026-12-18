@@ -35,6 +35,17 @@ const allExcept =
 const deny = () => false
 
 describe("RFB client stream filter (851-2338)", () => {
+  it("releases held buttons and keys when a viewer loses control", () => {
+    const filter = new RFBClientStreamFilter()
+    filter.push(Buffer.concat([handshake(), messages.key, messages.pointer]), () => true)
+    expect(filter.releaseInputs()).toEqual(
+      Buffer.concat([Buffer.from([4, 0, 0, 0, 0, 0, 0, 0x61]), Buffer.from([5, 0, 0, 10, 0, 20])])
+    )
+    expect(filter.releaseInputs()).toHaveLength(0)
+    filter.push(messages.key, deny)
+    expect(filter.releaseInputs()).toHaveLength(0)
+  })
+
   it("drops exactly the refused messages, keeping every other byte in order", () => {
     const filter = new RFBClientStreamFilter()
     const out = filter.push(

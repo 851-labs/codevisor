@@ -182,9 +182,9 @@ describe("installing a git host CLI", () => {
 
   it("won't install on an unknown platform or a server without a tools directory", async () => {
     const { server } = await githubWith({})
-    const windows = githubHost({
+    const unsupported = githubHost({
       toolsDir: testTempDir("codevisor-tools-"),
-      platform: { os: "win32", arch: "x64" },
+      platform: { os: "freebsd", arch: "x64" },
       releasesUrl: server.url
     })
     const ia32 = githubHost({
@@ -194,8 +194,8 @@ describe("installing a git host CLI", () => {
     })
     const pathOnly = githubHost({ platform: linux, releasesUrl: server.url })
 
-    expect(await installFailure(windows.install(emptyEnv()))).toBe(
-      "GitHub CLI can't be installed on win32 x64."
+    expect(await installFailure(unsupported.install(emptyEnv()))).toBe(
+      "GitHub CLI can't be installed on freebsd x64."
     )
     expect(await installFailure(ia32.install(emptyEnv()))).toBe(
       "GitHub CLI can't be installed on linux ia32."

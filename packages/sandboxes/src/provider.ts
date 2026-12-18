@@ -13,7 +13,7 @@ export const SANDBOX_PROVIDER_IDS = [
 ] as const
 export type SandboxProviderId = (typeof SANDBOX_PROVIDER_IDS)[number]
 
-export type MachinePlatform = "linux" | "darwin"
+export type MachinePlatform = "linux" | "darwin" | "win32"
 
 export interface SandboxTags {
   readonly owner: string
@@ -49,6 +49,7 @@ export type OutputStream = "stdout" | "stderr"
 
 export interface ExecRequest {
   readonly script: string
+  readonly shell?: "powershell"
   readonly stdin?: string
   readonly timeoutMs?: number
   readonly onOutput?: (stream: OutputStream, text: string) => void

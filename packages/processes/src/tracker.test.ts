@@ -21,6 +21,13 @@ const entry = (pid: number, ppid = 1, pgid = pid, startedAt = "first"): ProcessI
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
+it("refuses a pending ConPTY pid before it can claim other processes with no group", async () => {
+  const table = [entry(32, 0, 0), entry(34, 32, 0)]
+  const pending = trackProcessTree(0, { list: async () => table, detached: true })
+  onTestFinished(async () => (await pending.catch(() => undefined))?.dispose())
+  await expect(pending).rejects.toThrow("invalid process owner")
+})
+
 const fixture = async (initial: ProcessIdentity[], detached = false) => {
   let table = initial
   const list = vi.fn(async () => table)

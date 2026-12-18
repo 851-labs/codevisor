@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import { homedir } from "node:os"
 
+import { harnessInvocation } from "./executable-locator.js"
 import type { TrustFlag } from "./harness-definition-types.js"
 import type { FlagSupport, ProviderEnvironment } from "./types.js"
 import { binaryIdentity } from "./version-probe.js"
@@ -28,9 +29,8 @@ export const makeFlagSupport = (timeoutMs = 3000): FlagSupport => {
     if (cached !== undefined && cached.identity === identity) return cached.supported
     const supported = new Promise<boolean>((resolve) => {
       execFile(
-        command,
-        [...flag.probe],
-        { cwd: homedir(), env, timeout: timeoutMs },
+        ...harnessInvocation(command, flag.probe),
+        { windowsHide: true, cwd: homedir(), env, timeout: timeoutMs },
         (error, stdout, stderr) => {
           const mentioned =
             flag.probeMentions === undefined || `${stdout}${stderr}`.includes(flag.probeMentions)

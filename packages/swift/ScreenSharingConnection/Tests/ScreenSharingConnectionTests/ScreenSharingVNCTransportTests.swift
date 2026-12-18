@@ -21,10 +21,10 @@ struct ScreenSharingVNCTransportTests {
     host.provider = "vnc"
     host.displays = [ServerScreenSharingDisplay(id: "vnc:127.0.0.1:\(port)", name: "Loopback", width: 64, height: 48)]
     let harness = ConnectionHarness(host: host)
-    harness.makeVNCTransport = { _, arbitratedByServer in
+    harness.makeVNCTransport = { _, options in
       ScreenSharingVNCTransport(
         open: { try await VNCConnection.open(host: "127.0.0.1", port: port, password: "secret") },
-        arbitratedByServer: arbitratedByServer)
+        options: options)
     }
 
     _ = harness.show()

@@ -22,7 +22,10 @@ export async function serveDevEphemeralArtifacts(options: {
       response.writeHead(404).end()
       return
     }
-    response.writeHead(200, { "content-type": "application/octet-stream" })
+    const contentType = path.endsWith(".ps1")
+      ? "text/plain; charset=utf-8"
+      : "application/octet-stream"
+    response.writeHead(200, { "content-type": contentType })
     createReadStream(path)
       .on("error", () => response.destroy())
       .pipe(response)
@@ -45,7 +48,10 @@ export function devEphemeralEnvironment(options: {
 }
 
 async function artifactFiles(repoRoot: string, archiveRoot: string): Promise<Map<string, string>> {
-  const files = new Map([["/install.sh", join(repoRoot, "apps/www/public/install.sh")]])
+  const files = new Map([
+    ["/install.sh", join(repoRoot, "apps/www/public/install.sh")],
+    ["/install.ps1", join(repoRoot, "apps/www/public/install.ps1")]
+  ])
   for (const name of await readdir(archiveRoot).catch(() => [])) {
     const path = join(archiveRoot, name)
     if (archivePattern.test(name) && (await stat(path)).isFile()) files.set(`/${name}`, path)

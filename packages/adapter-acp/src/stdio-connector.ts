@@ -5,6 +5,7 @@ import { Readable, Writable } from "node:stream"
 
 import * as acp from "@agentclientprotocol/sdk"
 import {
+  harnessInvocation,
   adapterPromise,
   answersIfDefined,
   questionIdFirstPayloads,
@@ -79,7 +80,8 @@ export const makeStdioAcpConnectorWithOptions = (
 ): AcpConnector => ({
   connect: (request, emit) =>
     adapterPromise("connect", async () => {
-      const child = spawn(request.command, [...request.args], {
+      const child = spawn(...harnessInvocation(request.command, request.args), {
+        windowsHide: true,
         cwd: request.cwd,
         detached: process.platform !== "win32",
         env: request.env,
@@ -234,6 +236,9 @@ export const makeStdioAcpConnectorWithOptions = (
       })
       let initialized: acp.InitializeResponse
       const clientCapabilities = acpClientCapabilities()
+      const windowsTimeoutMs = request.harnessId === "blackbox" ? 120_000 : 60_000
+      const connectTimeoutMs =
+        options.connectTimeoutMs ?? (process.platform === "win32" ? windowsTimeoutMs : 10_000)
       try {
         initialized = await promiseWithTimeout(
           Promise.race([
@@ -249,8 +254,8 @@ export const makeStdioAcpConnectorWithOptions = (
             }),
             spawnFailure
           ]),
-          options.connectTimeoutMs ?? 10_000,
-          `ACP initialize timed out after ${options.connectTimeoutMs ?? 10_000}ms`
+          connectTimeoutMs,
+          `ACP initialize timed out after ${connectTimeoutMs}ms`
         )
       } catch (cause) {
         const raw = cause instanceof Error ? cause : new Error(String(cause))

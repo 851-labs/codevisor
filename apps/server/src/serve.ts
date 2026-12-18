@@ -43,7 +43,7 @@ import { mcpCredentialVault } from "./infra/shared-account-storage.js"
 import { makeSharedAccounts, type SharedAccounts } from "./infra/shared-accounts.js"
 import { processShutdown } from "./infra/shutdown-hooks.js"
 import { startServerTelemetry } from "./infra/telemetry/boot.js"
-import { makeAppIconLoader } from "./infra/tool-icon-apps.js"
+import { systemAppIcons } from "./infra/tool-icon-apps.js"
 import { makeToolIconStore } from "./infra/tool-icons.js"
 import { makeUsageLimitsCache, makeUsageLimitsFileStore } from "./infra/usage-limits-cache.js"
 import { pluginIconSources } from "./plugins/plugin-icon-sources.js"
@@ -111,10 +111,11 @@ export const runServe = (
     const launchDirectory = process.cwd()
     const layout = resolveServerDataLayout(args.db)
     const databasePath = layout.databasePath
+    const dataDir = dirname(databasePath)
     const requestedUpgradeStatusPath = args["upgrade-status"]
     const upgradeStatusPath =
       requestedUpgradeStatusPath === undefined
-        ? join(dirname(databasePath), "data-upgrade.json")
+        ? join(dataDir, "data-upgrade.json")
         : resolve(launchDirectory, requestedUpgradeStatusPath)
     const bootId = args["boot-id"]!
     const reportUpgrade = (progress: DataUpgradeProgress): void => {
@@ -157,7 +158,7 @@ export const runServe = (
         claimServeListener({
           args,
           env: process.env,
-          dataDir: dirname(databasePath),
+          dataDir,
           boot: {
             host,
             version,
@@ -196,7 +197,7 @@ export const runServe = (
       )
     )
     startServerTelemetry({ db, serverId, version, env: process.env })
-    const attachments = makeAttachmentStore(dirname(databasePath))
+    const attachments = makeAttachmentStore(dataDir)
     yield* Effect.tryPromise({
       try: () => migrateAttachmentBlobs(db, attachments, reportUpgrade),
       catch: (cause) =>
@@ -214,7 +215,7 @@ export const runServe = (
             currentVersion: version,
             currentBuildNumber: buildMetadata.buildNumber,
             db,
-            dataDir: dirname(databasePath),
+            dataDir,
             serveArgs: selfUpdateServeArgs({
               host,
               portArgs: listenPortArgs(claimed.plan),
@@ -227,11 +228,11 @@ export const runServe = (
             })
           })
     startup.checkpoint("restoringTerminals")
-    const { desktopResumed, ...sharing } = screenSharingProvider(dirname(databasePath))
-    const withDesktop = desktopEnvironment({ dataDir: dirname(databasePath) })
+    const { desktopResumed, makeComputerProvider, ...sharing } = screenSharingProvider(dataDir)
+    const withDesktop = desktopEnvironment({ dataDir })
     const shellEnv = makeShellEnvCache(() => resolveShellEnv())
     const runner = bootRunner({
-      dataDir: dirname(databasePath),
+      dataDir,
       refreshLocalEnvironment: shellEnv.refresh,
       desktopResumed,
       withDesktop,
@@ -265,12 +266,12 @@ export const runServe = (
     useGitEnvironment(shellEnv.current)
     const sessionActivity = makeActiveWorkSleepInhibitor()
     let sharedAccounts: SharedAccounts | undefined
-    const fromCloud = sandboxSignIns(dirname(databasePath), process.env)
+    const fromCloud = sandboxSignIns(dataDir, process.env)
     const auth = initializeOptionalServerFeature("Harness authentication", () =>
       makeHarnessAuthManager({
         sharedAccounts: () => sharedAccounts,
         sharedProviders: () => sharedAccounts?.providers,
-        dataDir: dirname(databasePath),
+        dataDir,
         db,
         agents,
         terminal,
@@ -282,7 +283,7 @@ export const runServe = (
       sharedAccounts = makeSharedAccounts({
         db,
         auth,
-        dataDir: dirname(databasePath),
+        dataDir,
         serverId,
         baseUrl: `http://127.0.0.1:${port}`,
         environment: shellEnv.current,
@@ -291,7 +292,7 @@ export const runServe = (
     const credentialFerry = initializeOptionalServerFeature("Credential ferry", () =>
       credentialFerrySources({ resolveEnv: () => Promise.resolve(process.env) })
     )
-    const skillsDir = join(dirname(databasePath), "skills")
+    const skillsDir = join(dataDir, "skills")
     const skillsEnv = { agents, env: process.env, homedir: homedir() }
     const skills = initializeOptionalServerFeature("Skills", () =>
       makeSkillStore({ dir: skillsDir })
@@ -300,11 +301,11 @@ export const runServe = (
       void migrateLegacySkills({ ...skillsEnv, storeDir: skillsDir }).catch((cause: unknown) =>
         console.log(`Skill migration failed: ${failureMessage(cause)}`)
       )
-    const syncBlobs = makeBlobStore(join(dirname(databasePath), "sync-blobs"))
+    const syncBlobs = makeBlobStore(join(dataDir, "sync-blobs"))
     const sandboxes = initializeOptionalServerFeature("Sandboxes", () =>
       startSandboxes({
         db,
-        dataDir: dirname(databasePath),
+        dataDir,
         serverId,
         machineName: () => machine.name,
         cloud: cloudControl,
@@ -320,13 +321,7 @@ export const runServe = (
       initializeOptionalServerFeature("Plugin skill", () => pluginAuthoringSkill())
     ].filter((skill) => skill !== undefined)
     const pluginCatalog = bootPluginCatalog(db, cloudControl)
-    const credentialVault = mcpCredentialVault(
-      dirname(databasePath),
-      undefined,
-      Date.now,
-      {},
-      fromCloud
-    )
+    const credentialVault = mcpCredentialVault(dataDir, undefined, Date.now, {}, fromCloud)
     const pluginPlatform = makePluginPlatform({
       db,
       serverId,
@@ -335,12 +330,13 @@ export const runServe = (
       cloud: cloudControl,
       inbox: cloudInbox,
       localBaseUrl: `http://127.0.0.1:${port}`,
-      ...bootPluginOAuth(dirname(databasePath))
+      ...bootPluginOAuth(dataDir)
     })
     const mcp = initializeOptionalServerFeature("MCP", () =>
       makeMcpManager({
         db,
-        dataDir: dirname(databasePath),
+        makeComputerProvider,
+        dataDir,
         baseUrl: `http://127.0.0.1:${port}`,
         serverId,
         machine,
@@ -358,7 +354,7 @@ export const runServe = (
     if (mcp !== undefined) pluginPlatform.attachMcp(mcp)
     if (resolvedKind === "local" || worktreeNameStyle === "production") {
       initializeOptionalServerFeature("Browser native host", () =>
-        installServerNativeHost(dirname(databasePath), {
+        installServerNativeHost(dataDir, {
           env: process.env,
           home: homedir(),
           platform: process.platform
@@ -368,7 +364,7 @@ export const runServe = (
     let nativeMcp: NativeMcpManager | undefined
     if (mcp !== undefined) {
       nativeMcp = initializeOptionalServerFeature("Native MCP discovery", () =>
-        systemNativeMcpManager({ agents, dataDir: dirname(databasePath), db, mcp })
+        systemNativeMcpManager({ agents, dataDir, db, mcp })
       )
     }
     const lifecycle = initializeOptionalServerFeature("Harness lifecycle", () => {
@@ -399,7 +395,7 @@ export const runServe = (
         checkouts: runner.checkouts,
         files: runner.files,
         runnerEvents: runner.events,
-        gitHosts: makeGitHosts({ toolsDir: join(dirname(databasePath), "tools") }),
+        gitHosts: makeGitHosts({ toolsDir: join(dataDir, "tools") }),
         terminal,
         ...(auth === undefined ? {} : { auth }),
         ...(sharedAccounts === undefined ? {} : { sharedAccounts }),
@@ -412,16 +408,16 @@ export const runServe = (
         ...(skills === undefined ? {} : { skills }),
         syncBlobs,
         toolIcons: makeToolIconStore({
-          dir: join(dirname(databasePath), "tool-icons"),
-          ...(process.platform === "darwin" ? { appIcon: makeAppIconLoader() } : {}),
+          dir: join(dataDir, "tool-icons"),
+          ...systemAppIcons(),
           mcpSources: pluginIconSources(mcp?.iconSources, pluginCatalog)
         }),
-        linkPreviews: makeLinkPreviewStore({ dir: join(dirname(databasePath), "link-previews") }),
+        linkPreviews: makeLinkPreviewStore({ dir: join(dataDir, "link-previews") }),
         voice: systemVoiceService(),
         machineStats: makeMachineStatsSampler(),
         machines: machineLink,
         ...makeRemoteWorkServices(
-          dirname(databasePath),
+          dataDir,
           machineLink,
           withDesktop,
           { id: serverId, name: () => machine.name },
@@ -432,7 +428,7 @@ export const runServe = (
         fleetTickets,
         ...(sandboxes === undefined ? {} : { sandboxes }),
         usageLimits: makeUsageLimitsCache({
-          store: makeUsageLimitsFileStore(join(dirname(databasePath), "usage-limits.json"))
+          store: makeUsageLimitsFileStore(join(dataDir, "usage-limits.json"))
         })
       },
       defaultServerConfig({
@@ -447,7 +443,7 @@ export const runServe = (
         workspaceGit: true,
         signInsFromCloud: fromCloud !== undefined,
         firstRunProjects: {
-          dataDirectory: dirname(databasePath),
+          dataDirectory: dataDir,
           homeDirectory: homedir(),
           platform: process.platform,
           canReadFolder
@@ -463,8 +459,8 @@ export const runServe = (
           allowLocalhostWithoutAuth: authMode === "token",
           requireBearerToken: authMode === "token"
         },
-        restartSnapshotPath: join(dirname(databasePath), "restart-resume.json"),
-        pausedTurnsPath: join(dirname(databasePath), "paused-for-update.json"),
+        restartSnapshotPath: join(dataDir, "restart-resume.json"),
+        pausedTurnsPath: join(dataDir, "paused-for-update.json"),
         onShutdownRequested: () => {
           console.log("Codevisor server shutting down (requested by client)")
           stopOwnerMonitor?.()
@@ -474,7 +470,7 @@ export const runServe = (
         },
         sessionActivity,
         ...sharing,
-        simulators: simulatorsProvider(dirname(databasePath)),
+        simulators: simulatorsProvider(dataDir),
         updater
       }),
       bootListener

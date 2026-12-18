@@ -2,11 +2,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { delimiter, join } from "node:path"
 
 import { CODEVISOR_BROWSER_EXTENSION_ID } from "./browser-extension-relay.js"
+import { registerWindowsNativeHost, windowsNativeLauncher } from "./browser-native-host-windows.js"
 import {
   ensureNativeHostSecret,
   nativeHostDirectory,
   nativeHostNameFor
 } from "./browser-native-host.js"
+import { windowsBrowserProfiles } from "./browser-windows.js"
 import { requireServerResource } from "./server-resources.js"
 
 export const NATIVE_MESSAGING_DIRECTORIES_ENV = "CODEVISOR_NATIVE_MESSAGING_DIRS"
@@ -17,6 +19,7 @@ export interface NativeHostInstallOptions {
   readonly nodePath: string
   readonly hostScript: string
   readonly manifestDirectories: ReadonlyArray<string>
+  readonly windows?: boolean
 }
 
 export interface NativeHostInstallation {
@@ -51,13 +54,23 @@ export const installServerNativeHost = (
     "native-host/codevisor-native-host.mjs",
     "Codevisor native messaging host"
   )
-  return installBrowserNativeHost({
+  const windows = platform === "win32"
+  const register =
+    windows &&
+    env.CODEVISOR_DEV_WORKTREE === undefined &&
+    env[NATIVE_MESSAGING_DIRECTORIES_ENV] === undefined
+  const installation = installBrowserNativeHost({
     dataDir,
     hostName: nativeHostNameFor(env.CODEVISOR_DEV_WORKTREE),
     nodePath: process.execPath,
     hostScript,
-    manifestDirectories: manifestDirectoriesFor(env, home, platform)
+    windows,
+    manifestDirectories: register
+      ? [nativeHostDirectory(dataDir)]
+      : manifestDirectoriesFor(env, home, platform)
   })
+  if (register) registerWindowsNativeHost(installation.hostName, installation.manifests[0]!)
+  return installation
 }
 
 export const browserNativeMessagingDirectories = (
@@ -72,6 +85,7 @@ export const browserUserDataRoots = (
   home: string,
   platform: NodeJS.Platform
 ): ReadonlyArray<string> => {
+  if (platform === "win32") return windowsBrowserProfiles(home)
   if (platform === "darwin") return macUserDataRoots(home)
   if (platform === "linux") return linuxUserDataRoots(home)
   return []
@@ -123,8 +137,14 @@ const manifestDirectoriesFor = (
 
 const writeLauncher = (options: NativeHostInstallOptions): string => {
   const directory = nativeHostDirectory(options.dataDir)
-  const launcher = join(directory, options.hostName)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
+  if (options.windows) {
+    const launcher = windowsNativeLauncher(directory, options.hostName)
+    const config = JSON.stringify([options.nodePath, options.hostScript, options.dataDir])
+    writeIfChanged(launcher + ".json", config, 0o600)
+    return launcher
+  }
+  const launcher = join(directory, options.hostName)
   writeIfChanged(launcher, launcherScript(options), 0o700)
   return launcher
 }

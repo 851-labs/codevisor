@@ -6,9 +6,11 @@ import { describe, expect, it } from "vitest"
 
 import { localArtifactPath } from "./markdown-artifacts.js"
 
+const windowsArtifact = (target: string) => localArtifactPath(target, "C:\\Repo", "win32")
+
 describe("Markdown artifact paths", () => {
   it("resolves local URLs and home paths without guessing a relative working directory", () => {
-    expect(localArtifactPath("file:///tmp/screen%20shot.png", undefined)).toBe(
+    expect(localArtifactPath("file:///tmp/screen%20shot.png", undefined, "darwin")).toBe(
       "/tmp/screen shot.png"
     )
     expect(localArtifactPath("~/Pictures/shot.png", undefined)).toBe(
@@ -18,6 +20,18 @@ describe("Markdown artifact paths", () => {
     expect(localArtifactPath("./shot.png", undefined)).toBeUndefined()
     expect(localArtifactPath("./shot%broken.png", "/tmp")).toBeUndefined()
     expect(localArtifactPath("file://remote-host/shot.png", "/tmp")).toBeUndefined()
+  })
+
+  it("handles local Windows links while excluding network shares and drive-relative links", () => {
+    expect(windowsArtifact("D:\\Shots\\screen%20one.png")).toBe("D:\\Shots\\screen one.png")
+    expect(windowsArtifact("file:///C:/Shots/output.png")).toBe("C:\\Shots\\output.png")
+    expect(windowsArtifact("C:/Shots/movie.mp4")).toBe("C:\\Shots\\movie.mp4")
+    expect(windowsArtifact(".\\local\\shot.png")).toBe("C:\\Repo\\local\\shot.png")
+    expect(windowsArtifact("D:output.png")).toBeUndefined()
+    expect(windowsArtifact("file://network/share/file.png")).toBeUndefined()
+    expect(windowsArtifact("%5C%5Cnetwork\\share\\file.png")).toBeUndefined()
+    expect(windowsArtifact("\\\\network\\share\\file.png")).toBeUndefined()
+    expect(windowsArtifact("https://server/file.png")).toBeUndefined()
   })
 
   it.each([

@@ -54,7 +54,7 @@ export const writeJson = (response: ServerResponse, status: number, body: unknow
     response.end()
     return
   }
-  response.writeHead(status, { "Content-Type": "application/json" })
+  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" })
   response.end(JSON.stringify(body))
 }
 

@@ -4,6 +4,18 @@ description: Install the server, connect it to your account, and verify the conn
 icon: Rocket
 ---
 
+## Install on Windows
+
+Open 64-bit PowerShell on x64 Windows and run
+
+```powershell
+Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression
+```
+
+This installs the server and CLI for your account. Open a new PowerShell window if you installed
+from Git Bash. See [Windows installation](/docs/installation#windows) for requirements and how
+to enable desktop access.
+
 ## Install on Linux
 
 The installer supports Linux on x86-64 and arm64. It downloads a self-contained runtime and starts
@@ -41,6 +53,14 @@ synced configuration (skills, MCP servers, and settings) with your other machine
 account.
 
 ## Check health locally
+
+In PowerShell, run
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:49361/v1/health
+```
+
+On Linux, run
 
 ```bash
 curl http://127.0.0.1:49361/v1/health

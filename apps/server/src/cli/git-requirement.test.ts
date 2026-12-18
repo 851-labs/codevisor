@@ -20,6 +20,13 @@ const machineWithoutGit = (platform: string, options: FakeOptions = {}) =>
   })
 
 describe("connecting a machine without Git", () => {
+  it("points Windows users to Git for Windows", async () => {
+    const world = machineWithoutGit("win32")
+    expect(await authLoginCommand(world.deps, { port, inviteCode: "invite" })).toBe(1)
+    expect(world.errors.join(" ")).toContain("Git for Windows")
+    expect(world.httpCalls(connect)).toBe(0)
+  })
+
   it("stops before connecting a Mac and points to Apple's developer tools", async () => {
     const world = machineWithoutGit("darwin")
 

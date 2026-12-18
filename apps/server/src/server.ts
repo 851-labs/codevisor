@@ -391,6 +391,7 @@ export const startCodevisorServer = (
             server = bootListener.server
             server.on("request", onRequest)
           }
+          if (process.platform === "win32") server.keepAliveTimeout = 120_000
           server.on("connect", (request, socket, head) => {
             if (app === undefined || !(socket instanceof Socket)) {
               socket.destroy()

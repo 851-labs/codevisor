@@ -288,6 +288,35 @@ const phoneResize = (clientSeq: number) =>
   JSON.stringify({ type: "resize", clientId: "phone", clientSeq, cols: 40, rows: 10 })
 
 describe("terminal socket", () => {
+  it("keeps the first input when it arrives before the runner finishes subscribing", async () => {
+    const manager = makeTerminalManager()
+    const writes: string[] = []
+    const handle = manager.registerExternalTerminal(
+      { sessionId: "socket-early" },
+      { write: (data) => writes.push(data), resize: () => undefined, kill: () => undefined }
+    )
+    const early = Promise.withResolvers<void>()
+    const slow: TerminalManagerService = {
+      ...manager,
+      connectTerminal: (...args) =>
+        Effect.flatMap(
+          Effect.promise(() => early.promise),
+          () => manager.connectTerminal(...args)
+        )
+    }
+    const subscribed = Promise.withResolvers<void>()
+    const { client, received } = await connect(async (socket) => {
+      socket.once("message", () => early.resolve())
+      await attachTerminalSocket(slow, handle.terminalId, { lastOutputSeq: 0, protocol: 1 }, socket)
+      subscribed.resolve()
+    })
+    client.send(JSON.stringify({ type: "input", clientId: "desktop", clientSeq: 1, data: "pwd\r" }))
+    await subscribed.promise
+    client.send(JSON.stringify({ type: "ping", t: 1 }))
+    await received(1)
+    expect(writes).toEqual(["pwd\r"])
+  })
+
   it("streams binary output, answers pings, and reports bad frames", async () => {
     const manager = makeTerminalManager()
     const handle = manager.registerExternalTerminal(

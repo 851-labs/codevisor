@@ -100,7 +100,7 @@ const listFilesystemDirectory = async (
     .catch((cause: unknown) => throwFilesystemListFailure(path, cause))
   const body: FsListResponse = {
     path,
-    parent: path === "/" ? null : dirname(path),
+    parent: dirname(path) === path ? null : dirname(path),
     entries
   }
   writeJson(response, 200, body)

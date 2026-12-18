@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import { statSync } from "node:fs"
 
+import { harnessInvocation } from "./executable-locator.js"
 export interface VersionProberOptions {
   readonly readVersionOutput?: (path: string, env: NodeJS.ProcessEnv) => Promise<string>
   readonly identity?: (path: string) => string | undefined
@@ -38,13 +39,17 @@ export const makeVersionProber = (options: VersionProberOptions = {}): VersionPr
     options.readVersionOutput ??
     ((path: string, env: NodeJS.ProcessEnv) =>
       new Promise<string>((resolve, reject) => {
-        execFile(path, ["--version"], { timeout: timeoutMs, env }, (error, stdout, stderr) => {
-          if (error === null) {
-            resolve(`${stdout}\n${stderr}`)
-          } else {
-            reject(error)
+        execFile(
+          ...harnessInvocation(path, ["--version"]),
+          { windowsHide: true, timeout: timeoutMs, env },
+          (error, stdout, stderr) => {
+            if (error === null) {
+              resolve(`${stdout}\n${stderr}`)
+            } else {
+              reject(error)
+            }
           }
-        })
+        )
       }))
   const identity = options.identity ?? binaryIdentity
 

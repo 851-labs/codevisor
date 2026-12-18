@@ -32,8 +32,11 @@ export interface ForwardDependencies {
 
 export const RETRY_AFTER_SECONDS = 5
 
-export const headerTimeoutMs = (path: string): number =>
-  path.startsWith("/api/auth/") ? 15_000 : 3_000
+export const headerTimeoutMs = (path: string): number => {
+  if (path.startsWith("/api/auth/")) return 15_000
+  if (/^\/api\/sandboxes\/[^/]+\/wait$/.test(path)) return 55_000
+  return 3_000
+}
 
 const isolateBreaker = new CloudBreaker()
 

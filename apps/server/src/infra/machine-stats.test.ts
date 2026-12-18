@@ -9,6 +9,7 @@ import {
   linuxUsedMemory,
   makeMachineStatsSampler,
   nvidiaGpu,
+  windowsGpu,
   type CpuTimes,
   type GpuReading,
   type MachineStatsReaders
@@ -202,5 +203,23 @@ describe("machine stats", () => {
   it("leaves out the disk when it can't be read", async () => {
     const { stats } = sampler([], false)
     expect((await stats.read()).disk).toBeUndefined()
+  })
+})
+
+it("sums Windows process counters on the same GPU engine and reports the busiest engine", () => {
+  expect(
+    windowsGpu({
+      model: "GPU",
+      engines: [
+        { name: "pid_101_luid_11_phys_0_eng_1_engtype_3D", percent: 21 },
+        { name: "pid_111_luid_11_phys_0_eng_1_engtype_3D", percent: 36 },
+        { name: "pid_101_luid_11_phys_0_eng_2_engtype_Copy", percent: 45 },
+        { name: "pid_111_luid_22_phys_0_eng_1_engtype_3D", percent: 12 }
+      ]
+    })
+  ).toEqual({ model: "GPU", usedPercent: 57 })
+  expect(windowsGpu({ engines: [] })).toBeUndefined()
+  expect(windowsGpu({ engines: [{ name: "pid_1_luid_0", percent: 101 }] })).toEqual({
+    usedPercent: 100
   })
 })

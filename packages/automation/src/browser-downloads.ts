@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, renameSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 
+import { windowsBrowserFilename } from "./browser-windows.js"
+
 export interface BrowserDownload {
   readonly guid: string
   readonly url: string
@@ -13,7 +15,8 @@ export const namedDownloadPath = (downloadsDir: string, download: BrowserDownloa
   const stored = join(downloadsDir, download.guid)
   if (download.path !== undefined && download.path !== stored) return download.path
 
-  const named = join(downloadsDir, "named", download.guid, safeFilename(download.suggestedFilename))
+  const filename = browserFilename(download.suggestedFilename, "download")
+  const named = join(downloadsDir, "named", download.guid, filename)
   if (existsSync(named)) return named
   if (!existsSync(stored)) return stored
 
@@ -24,11 +27,12 @@ export const namedDownloadPath = (downloadsDir: string, download: BrowserDownloa
 
 const firstPrintableCode = 32
 
-const safeFilename = (suggested: string): string => {
+export const browserFilename = (suggested: string, fallback: string): string => {
   const name = basename(suggested.replaceAll("\\", "/"))
     .split("")
     .filter((unit) => unit.charCodeAt(0) >= firstPrintableCode)
     .join("")
-  if (name === "" || name === "." || name === "..") return "download"
+  if (name === "" || name === "." || name === "..") return fallback
+  if (process.platform === "win32") return windowsBrowserFilename(name) || fallback
   return name
 }

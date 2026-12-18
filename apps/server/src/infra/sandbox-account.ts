@@ -30,7 +30,13 @@ export const joinAccount = async (
   const result = await bootstrapMachine(
     provider,
     machine.providerMachineId,
-    { inviteCode, machineName: machine.name, ...deps.bootstrap, preinstalled },
+    {
+      inviteCode,
+      machineName: machine.name,
+      ...deps.bootstrap,
+      platform: machine.platform,
+      preinstalled
+    },
     setup.output
   )
   if (!provider.streamsOutput) replayOutput(setup, result)

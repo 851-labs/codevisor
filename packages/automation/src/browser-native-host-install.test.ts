@@ -35,7 +35,15 @@ describe("browser native messaging directories", () => {
         "Library/Application Support/Microsoft Edge"
       ]
     ],
-    ["linux", [".config/google-chrome", ".config/chromium", ".config/BraveSoftware/Brave-Browser"]]
+    ["linux", [".config/google-chrome", ".config/chromium", ".config/BraveSoftware/Brave-Browser"]],
+    [
+      "win32",
+      [
+        "AppData/Local/Google/Chrome/User Data",
+        "AppData/Local/Microsoft/Edge/User Data",
+        "AppData/Local/BraveSoftware/Brave-Browser/User Data"
+      ]
+    ]
   ] as const)("targets only the %s browsers that have a profile root", async (platform, roots) => {
     const home = await temporaryDirectory()
     for (const root of roots) await mkdir(join(home, root), { recursive: true })
@@ -49,7 +57,7 @@ describe("browser native messaging directories", () => {
   })
 
   it("has no browser directories on platforms without Browser Use", () => {
-    expect(browserUserDataRoots("/home", "win32")).toEqual([])
+    expect(browserUserDataRoots("/home", "freebsd")).toEqual([])
   })
 })
 

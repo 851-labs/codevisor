@@ -7,6 +7,7 @@ import {
   query as sdkQuery
 } from "@anthropic-ai/claude-agent-sdk"
 import {
+  harnessInvocation,
   adapterPromise,
   adapterSession,
   listClaudeAgentSessions,
@@ -235,17 +236,21 @@ const withQueuedMessageCancel = (q: ReturnType<typeof sdkQuery>): ClaudeQuery =>
 
 const runClaudeVersion = (claudePath: string): Promise<string> =>
   new Promise((resolvePromise, rejectPromise) => {
-    execFile(claudePath, ["--version"], { timeout: 5000 }, (error, stdout) => {
-      if (error !== null) {
-        rejectPromise(new Error(`claude --version failed: ${error.message}`))
-        return
+    execFile(
+      ...harnessInvocation(claudePath, ["--version"]),
+      { windowsHide: true, timeout: 5000 },
+      (error, stdout) => {
+        if (error !== null) {
+          rejectPromise(new Error(`claude --version failed: ${error.message}`))
+          return
+        }
+        const match = /(\d+\.\d+\.\d+)/.exec(stdout)
+        if (match?.[1] === undefined) {
+          rejectPromise(new Error(`Could not parse claude version from: ${stdout.trim()}`))
+          return
+        }
+        resolvePromise(match[1])
       }
-      const match = /(\d+\.\d+\.\d+)/.exec(stdout)
-      if (match?.[1] === undefined) {
-        rejectPromise(new Error(`Could not parse claude version from: ${stdout.trim()}`))
-        return
-      }
-      resolvePromise(match[1])
-    })
+    )
   })
 /* v8 ignore stop */

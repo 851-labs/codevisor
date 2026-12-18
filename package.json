@@ -11,6 +11,11 @@
   "scripts": {
     "dev": "bun scripts/dev.mjs",
     "dev:ios": "bun scripts/dev.mjs --ios",
+    "dev:windows": "node scripts/windows-server.mjs dev",
+    "build:windows": "node scripts/windows-server.mjs build",
+    "setup:windows": "node scripts/windows-server.mjs setup",
+    "test:windows": "node apps/server/test/windows/main.mjs",
+    "start:windows": "bun run --cwd apps/server start",
     "dev:linux": "bun scripts/dev.mjs --linux",
     "build:macos": "bun scripts/build-native.mjs macos",
     "build:ios": "bun scripts/build-native.mjs ios",

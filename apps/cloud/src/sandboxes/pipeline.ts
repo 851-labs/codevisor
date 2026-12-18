@@ -1,5 +1,11 @@
 import type { CloudMachinePresence, Sandbox, SandboxSetupStage } from "@codevisor/api"
-import { bootstrapMachine, type SandboxProvider } from "@codevisor/sandboxes/core"
+import {
+  bootstrapMachine,
+  installWindowsMachine,
+  windowsArchive,
+  type SandboxProvider,
+  type WindowsArchive
+} from "@codevisor/sandboxes/core"
 
 import { pushEnvironment } from "./environment-push.js"
 import { messageOf } from "./errors.js"
@@ -39,6 +45,11 @@ const runSteps = async (
   const sandbox = record.current()
 
   await steps.begin("create")
+  let archive: WindowsArchive | undefined
+  if (options.platform === "win32") {
+    await say("Checking the Windows server release")
+    archive = await windowsArchive(deps.bootstrap.installEnvironment)
+  }
   await say(`Creating ${sandbox.name} on ${provider.definition.displayName}`)
   const created = await provider.create(
     { name: sandbox.name, tags: { owner: SANDBOX_OWNER_TAG, machine: sandbox.id } },
@@ -54,11 +65,18 @@ const runSteps = async (
   await steps.through("boot")
 
   await record.update({ state: "bootstrapping" })
-  const joined = await installAndJoin(deps, record, provider, created.preinstalled === true, say)
+  const joined = await installAndJoin(
+    deps,
+    record,
+    provider,
+    created.preinstalled === true,
+    say,
+    archive
+  )
   await record.update({ deviceId: joined.deviceId, machineId: joined.machineId, state: "syncing" })
 
   await steps.begin("sync")
-  const reach = sandboxReach(provider, created.providerMachineId)
+  const reach = sandboxReach(provider, created)
   const pushed = await pushEnvironment(reach, deps.environment)
   await say(
     `Copied ${pushed.entries} settings and sign-ins, ${pushed.skillBlobs} skills and ${pushed.gitHosts.length} git sign-ins`
@@ -107,18 +125,25 @@ const installAndJoin = async (
   record: RecordWriter,
   provider: SandboxProvider,
   preinstalled: boolean,
-  say: (line: string) => Promise<void>
+  say: (line: string) => Promise<void>,
+  archive: WindowsArchive | undefined
 ): Promise<{ readonly deviceId: string; readonly machineId: string }> => {
   const sandbox = record.current()
   const steps = stepper(deps, record)
-  const inviteCode = await deps.account.invite(provider.definition.id, sandbox.id)
   if (!preinstalled) await steps.begin("install")
   const providerMachineId = sandbox.providerMachineId
   if (providerMachineId === undefined) throw new Error("The provider didn't return a sandbox")
+  if (archive && !preinstalled) {
+    await say("Installing Codevisor for Windows")
+    const installed = await installWindowsMachine(provider, providerMachineId, archive)
+    await deps.log(sandbox.id, outputTail(installed.stdout))
+  }
+  const inviteCode = await deps.account.invite(provider.definition.id, sandbox.id)
   const result = await bootstrapMachine(provider, providerMachineId, {
     inviteCode,
     machineName: sandbox.name,
-    preinstalled,
+    platform: sandbox.platform,
+    preinstalled: preinstalled || archive !== undefined,
     ...deps.bootstrap
   })
   const output = `${result.stdout}\n${result.stderr}`.replaceAll(inviteCode, "[invite]")

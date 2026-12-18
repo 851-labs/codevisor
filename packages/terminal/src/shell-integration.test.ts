@@ -34,6 +34,16 @@ const launch = async (
 }
 
 describe("@codevisor/terminal Ghostty shell integration", () => {
+  it("preserves explicit PowerShell commands and reports directories for interactive terminals", async () => {
+    const windows = { platform: "win32" } as const
+    const shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+    const command = ["-Command", "Get-Location"]
+    expect((await launch(shell, command, {}, windows)).args).toEqual(command)
+    const { args } = await launch(shell, [], {}, windows)
+    expect(args).toContain("-NoExit")
+    expect(args?.at(-1)).toContain("AbsoluteUri")
+  })
+
   it("gives macOS shells started without a locale UTF-8, and leaves a chosen one alone", async () => {
     const mac = { platform: "darwin" } as const
     expect((await launch("/bin/zsh", [], {}, mac)).env.LANG).toBe("en_US.UTF-8")

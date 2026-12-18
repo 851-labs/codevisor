@@ -27,6 +27,7 @@
     "@codevisor/adapter-opencode": "workspace:*",
     "@codevisor/agent-runtime": "workspace:*",
     "@codevisor/api": "workspace:*",
+    "@codevisor/processes": "workspace:*",
     "@codevisor/db": "workspace:*",
     "@codevisor/terminal": "workspace:*",
     "@codevisor/updater": "workspace:*",

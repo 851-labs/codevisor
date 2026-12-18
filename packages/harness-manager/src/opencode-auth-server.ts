@@ -2,6 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { readFile } from "node:fs/promises"
 
+import { harnessInvocation } from "@codevisor/agent-runtime"
+
 import { errnoCode, optionalString, parseJsonRecord, recordOrEmpty } from "./json-values.js"
 
 export interface OpenCodeProfile {
@@ -76,9 +78,16 @@ export const stopChild = (child: ChildProcessWithoutNullStreams): Promise<void> 
 export const startServer = async (profile: OpenCodeProfile): Promise<OpenCodeServer> => {
   const password = randomBytes(24).toString("base64url")
   const child = spawn(
-    profile.command,
-    ["serve", "--hostname", "127.0.0.1", "--port", "0", "--no-mdns"],
+    ...harnessInvocation(profile.command, [
+      "serve",
+      "--hostname",
+      "127.0.0.1",
+      "--port",
+      "0",
+      "--no-mdns"
+    ]),
     {
+      windowsHide: true,
       cwd: profile.cwd,
       env: {
         ...profile.env,

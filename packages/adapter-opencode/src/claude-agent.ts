@@ -1,3 +1,7 @@
+import { fileURLToPath } from "node:url"
+
+import { harnessInvocation } from "@codevisor/agent-runtime"
+
 import { SEEDED_CREDENTIAL_PREFIX, type SeededOpenCodeCredential } from "./accounts.js"
 import { CLAUDE_AGENT_METHOD, CLAUDE_AGENT_PROVIDER } from "./integrations.js"
 
@@ -61,3 +65,15 @@ export const claudeAgentEnv = (
     })
   )
 })
+
+export const windowsClaudeAgentEnv = (launch: ClaudeAgentLaunch): Record<string, string> => {
+  const launcher = fileURLToPath(new URL("../dist/codevisor-claude-agent.exe", import.meta.url))
+  const [binary, args] = harnessInvocation(launch.claudePath, [], "win32")
+  return {
+    ...claudeAgentEnv(launcher, launch),
+    ...(args.length > 0 ? { [ENV_PREFIX + "NODE"]: binary } : {}),
+    [ENV_PREFIX + "PASSED"]: PASSED_ENV.join(","),
+    [ENV_PREFIX + "UNSET"]:
+      launch.env.CLAUDE_CONFIG_DIR === undefined ? "" : OVERRIDING_ENV.join(",")
+  }
+}

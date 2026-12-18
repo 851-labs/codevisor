@@ -19,7 +19,7 @@ public enum FileDocumentLocation {
   public static func name(_ target: String) -> String {
     if target.hasSuffix("/") { return "Open File" }
     if let device = FileDeviceLocation(target) { return device.name }
-    return markdownAttachmentFile(target)?.name ?? (target as NSString).lastPathComponent
+    return markdownAttachmentFile(target)?.name ?? ServerFilePath.name(target)
   }
 
   public static func target(for file: PreviewFile) -> String {

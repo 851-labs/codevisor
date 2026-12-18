@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Socket } from "node:net"
+import type { Duplex } from "node:stream"
 
 import type { AgentRuntimeService } from "@codevisor/agent-runtime"
 import type { ScreenSharingRequest } from "@codevisor/api"
@@ -37,6 +38,7 @@ import type { RestartCoordinator } from "./restart-drain.js"
 import type { AutoResumeScheduler } from "./routes/auto-resume-scheduler.js"
 import type { OAuthReturns } from "./routes/oauth-returns.js"
 import type { SignInHandoffs } from "./routes/sign-in-handoffs.js"
+import type { DesktopClipboard } from "./routes/vnc-clipboard-bridge.js"
 import type { Simulators } from "./simulators.js"
 import type { UpdateResumer } from "./update-resume.js"
 import type { UpdateRun } from "./update-run.js"
@@ -100,6 +102,11 @@ export interface FirstRunProjectsConfig {
 }
 
 export interface ScreenSharingVNCConfig {
+  readonly previewId?: string
+  readonly size?: { readonly width: number; readonly height: number }
+  readonly clipboard?: () => DesktopClipboard
+  readonly audio?: { readonly subscribe: (send: (packet: string) => void) => () => void }
+  readonly openStream?: () => Duplex
   readonly socket: string
   readonly name: string
   readonly desktop?: "xfce"
@@ -112,11 +119,12 @@ export interface ScreenSharingVNCConfig {
 
 export interface VNCDesktop {
   readonly displays: ReadonlyArray<ScreenSharingVNCConfig>
+  readonly supportsPreviews?: true
   readonly respond: (request: ScreenSharingRequest) => Promise<unknown>
 }
 
 export interface VNCDesktops {
-  readonly current: () => VNCDesktop | undefined
+  readonly current: (target?: string) => VNCDesktop | undefined
   readonly relays?: import("./routes/vnc-relays.js").VNCRelays
   readonly viewerJoined?: (display: ScreenSharingVNCConfig) => void
 }

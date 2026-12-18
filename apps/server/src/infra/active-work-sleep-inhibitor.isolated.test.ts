@@ -52,7 +52,7 @@ describe("ActiveWorkSleepInhibitor", () => {
     expect(children[1]?.kills).toBe(1)
   })
 
-  it("is disabled away from macOS", () => {
+  it("is disabled on Linux", () => {
     expect(makeActiveWorkSleepInhibitor("linux")).toBeUndefined()
   })
 
@@ -133,9 +133,25 @@ describe("ActiveWorkSleepInhibitor", () => {
     }
   })
 
+  it("ties the Windows sleep request to a helper with a parent pipe", () => {
+    const child = new FakeCaffeinateProcess()
+    spawnMock.mockReturnValue(child)
+    const inhibitor = makeActiveWorkSleepInhibitor("win32")
+    inhibitor?.update("session-a", true)
+    expect(spawnMock).toHaveBeenCalledWith(
+      expect.stringMatching(/codevisor-processes\.exe$/),
+      ["--inhibit-sleep"],
+      { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] }
+    )
+    inhibitor?.stop()
+    expect(child.kills).toBe(1)
+  })
+
   it("follows the host platform by default", () => {
     const inhibitor = makeActiveWorkSleepInhibitor()
-    expect(inhibitor === undefined).toBe(process.platform !== "darwin")
+    expect(inhibitor === undefined).toBe(
+      process.platform !== "darwin" && process.platform !== "win32"
+    )
     inhibitor?.stop()
   })
 })

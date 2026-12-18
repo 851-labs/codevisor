@@ -1,3 +1,4 @@
+import CodevisorCore
 import Foundation
 import TranscriptKit
 
@@ -13,8 +14,8 @@ struct FileHTMLPreviewAddress: Equatable, Sendable {
       page = "/" + attachment.name
       roots = []
     } else {
-      page = path
-      roots = [(path as NSString).deletingLastPathComponent, rootPath].filter { !$0.isEmpty }
+      page = ServerFilePath.slashed(path)
+      roots = [ServerFilePath.parent(of: page), ServerFilePath.slashed(rootPath)].filter { !$0.isEmpty }
     }
   }
 
@@ -23,29 +24,30 @@ struct FileHTMLPreviewAddress: Equatable, Sendable {
   func isPage(_ url: URL) -> Bool { Self.path(of: url) == page }
 
   func allows(_ path: String) -> Bool {
-    path == page || roots.contains { Self.path(path, isInside: $0) }
+    let file = ServerFilePath.slashed(path)
+    guard !Self.hasDotSegments(file) else { return false }
+    return file == page || roots.contains { ServerFilePath.relative(file, to: $0) != nil }
   }
 
   static func url(for path: String) -> URL {
     var components = URLComponents()
     components.scheme = scheme
     components.host = host
-    components.path = path.hasPrefix("/") ? path : "/" + path
+    components.path = path.hasPrefix("/") ? path : "/" + ServerFilePath.slashed(path)
     return components.url!
   }
 
   static func path(of url: URL) -> String? {
     guard url.scheme?.lowercased() == scheme, url.host() == host else { return nil }
-    let path = url.path(percentEncoded: false)
+    var path = url.path(percentEncoded: false)
+    if path.hasPrefix("/"), ServerFilePath.isWindows(String(path.dropFirst())) {
+      path = ServerFilePath.slashed(String(path.dropFirst()))
+    }
     guard !hasDotSegments(path) else { return nil }
     return path.hasPrefix("/~/") ? String(path.dropFirst()) : path
   }
 
   private static func hasDotSegments(_ path: String) -> Bool {
     path.split(separator: "/").contains { $0 == "." || $0 == ".." }
-  }
-
-  private static func path(_ path: String, isInside root: String) -> Bool {
-    path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
   }
 }

@@ -1,3 +1,5 @@
+import { deepStrictEqual } from "node:assert/strict"
+
 import { describe, expect, it, vi } from "vitest"
 
 import {
@@ -196,7 +198,7 @@ describe("VNC clipboard bridge", () => {
     const content = image(500_000)
     h.viewer.sendContent(content)
     await h.drain()
-    expect(h.desktop.writes).toEqual([content])
+    deepStrictEqual(h.desktop.writes, [content])
     expect(h.viewerResults).toEqual([undefined])
     expect(h.maximumInFlight()).toBe(RICH_WINDOW)
   })
@@ -237,14 +239,14 @@ describe("VNC clipboard bridge", () => {
     expect(h.viewerContents).toEqual([])
     h.clock.advance(1)
     await h.drain()
-    expect(h.viewerContents).toEqual([copied])
+    deepStrictEqual(h.viewerContents, [copied])
     expect(h.maximumInFlight()).toBe(RICH_WINDOW)
 
     h.setControlling(false)
     h.desktop.copy(image(10, 4))
     h.clock.advance(150)
     await h.drain()
-    expect(h.viewerContents).toEqual([copied])
+    deepStrictEqual(h.viewerContents, [copied])
   })
 
   it("cancels a transfer only after ten seconds without progress", async () => {

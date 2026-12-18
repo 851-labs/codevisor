@@ -42,8 +42,10 @@ const startRestartedProcess = (
 
   const launch = prepare()
   terminal.resumeToken = launch.request.resumeToken
+  const { cursorX, cursorY } = terminal.screen.state()
+  const initialCursor = { column: cursorX + 1, row: cursorY + 1 }
   const spawned = context.spawner.spawn(
-    launch.request,
+    { ...launch.request, initialCursor },
     restartedHandlers(context, terminal, launch)
   )
   void Effect.runPromise(spawned).then(

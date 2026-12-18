@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process"
 import { accessSync, constants, readdirSync } from "node:fs"
 import { homedir as osHomedir, userInfo } from "node:os"
+import { win32 } from "node:path"
+
+import { searchPath } from "@codevisor/processes/commands"
 
 export interface ShellEnvOptions {
   readonly base?: NodeJS.ProcessEnv
@@ -149,7 +152,22 @@ export const resolveShellEnv = async (
   const base = options.base ?? process.env
   const platform = options.platform ?? process.platform
   if (platform === "win32") {
-    return base
+    const home = base.HOME || base.USERPROFILE || options.homedir || osHomedir()
+    const directories = searchPath(base, "win32")
+    const prefix = base.npm_config_prefix ?? base.NPM_CONFIG_PREFIX
+    const fallbacks = [
+      ...(prefix && win32.isAbsolute(prefix) ? [prefix] : []),
+      win32.join(base.APPDATA || win32.join(home, "AppData", "Roaming"), "npm"),
+      win32.join(home, ".local", "bin")
+    ]
+    for (const path of fallbacks) {
+      if (!directories.some((entry) => entry.toLowerCase() === path.toLowerCase()))
+        directories.push(path)
+    }
+    const normalized = { ...base }
+    delete normalized.Path
+    delete normalized.path
+    return { ...normalized, HOME: home, PATH: directories.join(win32.delimiter) }
   }
   const home = base.HOME || options.homedir || osHomedir() || userInfo().homedir
   const env = { ...base, HOME: home }

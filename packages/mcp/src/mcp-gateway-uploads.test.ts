@@ -1,11 +1,12 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import { FLEET_UPLOAD_FILES_PATH, FleetUploadFilesRequest, decode } from "@codevisor/api"
 import { makeBrowserUseProvider, textToolResult } from "@codevisor/automation"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { makeGatewayUploads } from "./mcp-gateway-uploads.js"
 import {
   cleanupMcpManagerTests,
   directories,
@@ -67,6 +68,25 @@ const chromeMachine = async (agent: Awaited<ReturnType<typeof agentMachine>>) =>
 }
 
 describe("browser uploads from an agent on another machine", () => {
+  it("stages a remote filename containing a colon as an ordinary visible file", async () => {
+    const { db, directory } = await testManager({ machine: studio })
+    const name = "report 2:00.txt"
+    const data = Buffer.from("from the other machine").toString("base64")
+    const uploads = makeGatewayUploads(
+      { dataDir: directory, db, remoteInvoker: async () => ({ files: [{ name, data }] }) },
+      studio
+    )
+    const [file] = await uploads.uploadPaths(
+      "local",
+      { machineId: laptop.id, machineName: laptop.name, sessionId: "remote" },
+      "upload_files",
+      { paths: [name] }
+    )
+    const expected = process.platform === "win32" ? "report 2_00.txt" : name
+    expect(await readdir(dirname(file!))).toEqual([expected])
+    expect(await readFile(file!, "utf8")).toBe("from the other machine")
+  })
+
   it("attaches a file from the calling chat's workspace to Chrome on this machine", async () => {
     const agent = await agentMachine()
     const chrome = await chromeMachine(agent)

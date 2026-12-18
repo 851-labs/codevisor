@@ -1,9 +1,10 @@
-import { mkdir, symlink } from "node:fs/promises"
+import { constants, copyFile, mkdir, symlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
 import type { AppliedGitSignIn, GitSignIn } from "@codevisor/api"
 import type { GitHost, GitHostCli, GitHosts } from "@codevisor/git-hosts"
+import { searchPath } from "@codevisor/processes/commands"
 
 import { failureMessage } from "../server-http.js"
 
@@ -77,15 +78,18 @@ const putOnPath = async (
   cli: GitHostCli,
   env: NodeJS.ProcessEnv
 ): Promise<void> => {
-  if (pathDirectories(env).includes(dirname(cli.path))) return
+  if (searchPath(env, process.platform).includes(dirname(cli.path))) return
 
   const userBin = join(env.HOME ?? homedir(), ".local", "bin")
   await mkdir(userBin, { recursive: true })
+  if (process.platform === "win32") {
+    await copyFile(cli.path, join(userBin, command + ".exe"), constants.COPYFILE_EXCL).catch(
+      ignoreExisting
+    )
+    return
+  }
   await symlink(cli.path, join(userBin, command)).catch(ignoreExisting)
 }
-
-const pathDirectories = (env: NodeJS.ProcessEnv): ReadonlyArray<string> =>
-  (env.PATH ?? "").split(":")
 
 const ignoreExisting = (cause: NodeJS.ErrnoException): void => {
   if (cause.code !== "EEXIST") throw cause

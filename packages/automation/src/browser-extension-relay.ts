@@ -25,6 +25,11 @@ import {
   type ExtensionHello
 } from "./browser-extension-build.js"
 import { nativeHostNameFor } from "./browser-native-host.js"
+import {
+  installedWindowsBrowser,
+  windowsBrowserPage,
+  windowsBrowserProfiles
+} from "./browser-windows.js"
 import { findServerResource, type ServerResourceOptions } from "./server-resources.js"
 import { expectRecord, recordOrEmpty } from "./unknown-values.js"
 
@@ -63,6 +68,10 @@ const chromeRoots = (home: string): ReadonlyArray<string> => {
       join(home, ".config", "BraveSoftware", "Brave-Browser"),
       join(home, ".config", "microsoft-edge")
     ]
+  if (process.platform === "win32") {
+    const local = home === homedir() ? process.env.LOCALAPPDATA : undefined
+    return windowsBrowserProfiles(home, local)
+  }
   return []
 }
 
@@ -119,6 +128,7 @@ export const browserExtensionInstallation = (home = homedir()): BrowserExtension
 }
 
 export const chromeBrowserAvailable = (): boolean => {
+  if (process.platform === "win32") return installedWindowsBrowser() !== undefined
   if (process.platform === "darwin")
     return (
       existsSync("/Applications/Google Chrome.app") ||
@@ -272,6 +282,10 @@ export const openBrowserExtensionDevelopmentFolder = async (
   requireBrowserExtension(extension)
   const platform = options.platform ?? process.platform
   const launch = options.launch ?? launchDetached
+  if (platform === "win32") {
+    await launch("explorer.exe", [extension])
+    return
+  }
   if (platform === "darwin") {
     await launch("open", ["-a", "Finder", extension])
     return
@@ -290,6 +304,11 @@ export const openBrowserExtensionDevelopmentPage = async (
   requireBrowserExtension(extension)
   const platform = options.platform ?? process.platform
   const launch = options.launch ?? launchDetached
+  if (platform === "win32") {
+    const { command, page } = windowsBrowserPage(options.chromePath, "chrome://extensions/")
+    await launch(command, [page])
+    return
+  }
   if (platform === "darwin") {
     const chrome =
       options.chromePath ??
@@ -315,6 +334,14 @@ export const openBrowserExtensionWebStore = async (
 ): Promise<void> => {
   const platform = options.platform ?? process.platform
   const launch = options.launch ?? launchDetached
+  if (platform === "win32") {
+    const { command, page } = windowsBrowserPage(
+      options.chromePath,
+      CODEVISOR_BROWSER_EXTENSION_WEB_STORE_URL
+    )
+    await launch(command, [page])
+    return
+  }
   if (platform === "darwin") {
     const chrome =
       options.chromePath ??

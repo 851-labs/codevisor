@@ -5,16 +5,19 @@ import { Schema } from "effect"
 
 import type { InstaboxClient } from "./instabox.js"
 import { SandboxProviderError, type ExecRequest, type ExecResult } from "./provider.js"
+import { stdinWindowsCommand, uploadedWindowsCommand, windowsPayload } from "./windows-exec.js"
 
 const apiUrl = "https://api.instabox.sh"
 const requestTimeout = 45_000
 const operationTimeout = 10 * 60 * 1000
 const maxExecTimeout = 10 * 60 * 1000
+const windowsStdinLimit = 64 * 1024
 const template = Schema.Struct({ id: Schema.String })
+const size = Schema.Struct({ vcpus: Schema.Number, memMiB: Schema.Number })
 const machine = Schema.Struct({ state: Schema.String, template })
 const account = Schema.Struct({
   org: Schema.Struct({ name: Schema.String, alwaysOnAllowed: Schema.optional(Schema.Boolean) }),
-  allowedSpecs: Schema.Array(Schema.Struct({ vcpus: Schema.Number, memMiB: Schema.Number })),
+  allowedSpecs: Schema.Array(size),
   alwaysOnAllowed: Schema.optional(Schema.Boolean)
 })
 const lease = Schema.Struct({
@@ -27,6 +30,9 @@ const templates = Schema.Struct({
     Schema.Struct({
       id: Schema.String,
       latest: Schema.optional(Schema.Boolean),
+      creatable: Schema.optional(Schema.Boolean),
+      defaultSpec: Schema.optional(size),
+      sizes: Schema.optional(Schema.Array(size)),
       minimumLease: Schema.optional(lease)
     })
   )
@@ -57,11 +63,21 @@ export const instaboxClient = (apiKey: string): InstaboxClient => {
   return {
     account: async () => {
       const me = Schema.decodeUnknownSync(account)(await get("me"))
-      const sizes = me.allowedSpecs.filter((size) => size.memMiB === size.vcpus * 2048)
+      const sizes = me.allowedSpecs.filter((spec) => spec.memMiB === spec.vcpus * 2048)
       return {
         identity: me.org.name,
         alwaysOn: me.org.alwaysOnAllowed ?? me.alwaysOnAllowed ?? false,
-        sizes: sizes.map((size) => size.vcpus)
+        sizes: sizes.map((spec) => spec.vcpus)
+      }
+    },
+    windowsTemplate: async () => {
+      const catalog = Schema.decodeUnknownSync(templates)(await get("templates"))
+      const item = catalog.templates.find((entry) => entry.id === "windows" && entry.latest)
+      if (!item?.defaultSpec) return undefined
+      const specs = [item.defaultSpec, ...(item.sizes ?? [])]
+      return {
+        creatable: item.creatable !== false,
+        sizes: specs.filter((spec) => spec.memMiB === spec.vcpus * 2048).map((spec) => spec.vcpus)
       }
     },
     lease: async () => {
@@ -142,13 +158,32 @@ const read = async (response: Response): Promise<unknown> => {
 
 const run = async (sandbox: Sandbox, request: ExecRequest): Promise<ExecResult> => {
   const timeoutMs = Math.min(maxExecTimeout, request.timeoutMs ?? maxExecTimeout)
-  try {
-    const { exitCode, stdout, stderr } = await sandbox.commands.run(request.script, {
+  const execute = async (cmd: string, stdin?: string): Promise<ExecResult> => {
+    const options = {
       timeoutMs,
-      ...(request.stdin === undefined ? {} : { stdin: request.stdin }),
-      onStdout: (chunk) => request.onOutput?.("stdout", chunk),
-      onStderr: (chunk) => request.onOutput?.("stderr", chunk)
-    })
+      noHistory: true,
+      ...(stdin === undefined ? {} : { stdin }),
+      onStdout: (chunk: string) => request.onOutput?.("stdout", chunk),
+      onStderr: (chunk: string) => request.onOutput?.("stderr", chunk)
+    }
+    return captureExit(sandbox.commands.run(cmd, options))
+  }
+  if (request.shell !== "powershell") return execute(request.script, request.stdin)
+  const payload = windowsPayload(request)
+  if (payload.length <= windowsStdinLimit) return execute(stdinWindowsCommand(), payload)
+  const name = "codevisor-" + randomUUID() + ".tmp"
+  const path = "/tmp/" + name
+  try {
+    await sandbox.files.write(path, payload)
+    return await execute(uploadedWindowsCommand(name))
+  } finally {
+    await sandbox.files.remove(path).catch(() => undefined)
+  }
+}
+
+const captureExit = async (running: Promise<ExecResult>): Promise<ExecResult> => {
+  try {
+    const { exitCode, stdout, stderr } = await running
     return { exitCode, stdout, stderr }
   } catch (cause) {
     if (!(cause instanceof CommandExitError)) throw cause

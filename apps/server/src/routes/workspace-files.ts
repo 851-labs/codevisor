@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { isAbsolute, normalize, relative } from "node:path"
+import { isAbsolute, normalize, relative, sep } from "node:path"
 
 import type { Workspace, WorkspaceFileChange, WorkspaceFileChanges } from "@codevisor/api"
 import type { WorkspaceFileEdit } from "@codevisor/db"
@@ -18,7 +18,9 @@ import { routeParam } from "./route-params.js"
 const fileEditLimit = 500
 
 const insideRoot = (path: string): string | undefined =>
-  path === "" || path === ".." || path.startsWith("../") || isAbsolute(path) ? undefined : path
+  path === "" || path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)
+    ? undefined
+    : path.split(sep).join("/")
 
 const workspacePath = (roots: ReadonlyArray<string>, path: string): string | undefined => {
   if (!isAbsolute(path)) return insideRoot(normalize(path))

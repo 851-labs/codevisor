@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from "node:util"
 
 import {
   locateExecutableOnPath,
+  locateHarnessBinary,
   type HarnessDefinition,
   type HarnessInstallMethodSpec
 } from "@codevisor/agent-runtime"
@@ -105,11 +106,26 @@ export const makeHarnessOperationRunner = (
     if (spec === undefined) throw noRunnableInstallMethod(harnessId)
 
     return runOperation({
-      command: installCommand(spec),
+      command: installCommand(spec, platform),
       harnessId,
       methodId: method.id,
-      phase: "installing"
+      phase: "installing",
+      ...(platform === "win32" ? { verify: () => verifyWindowsInstall(definition) } : {})
     })
+  }
+
+  const verifyWindowsInstall = async (definition: HarnessDefinition): Promise<void> => {
+    const env = await resolveEnv()
+    const binary = locateHarnessBinary(definition, {
+      env,
+      locateExecutable: locateExecutableOnPath
+    })
+    const missing = definition.requiredBinaries?.find((name) => !locateExecutableOnPath(name, env))
+    if (binary === undefined || missing !== undefined) {
+      throw new Error(
+        `Installer finished but Codevisor could not find ${missing ?? definition.name}. Check the install directory and PATH.`
+      )
+    }
   }
 
   const startBundleSwap = (options: StartBundleSwapOptions): HarnessLifecycleState => {
@@ -149,7 +165,7 @@ export const makeHarnessOperationRunner = (
     env: NodeJS.ProcessEnv
   ): DescribedInstallMethod => ({
     available: !caskUnsupported(spec) && locateExecutableOnPath(spec.kind, env) !== undefined,
-    command: installCommand(spec),
+    command: installCommand(spec, platform),
     id: spec.kind,
     kind: spec.kind,
     label: methodLabel(spec.kind),

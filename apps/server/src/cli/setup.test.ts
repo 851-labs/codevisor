@@ -29,6 +29,7 @@ const makeWorld = (options: FakeOptions = {}): FakeWorld => {
   const httpCounts = new Map<string, number>()
 
   const deps: SetupDeps = {
+    platform: "linux",
     exec: () => Promise.resolve(failure),
     /* v8 ignore next 3 */
     execInteractive: () => Promise.resolve(0),

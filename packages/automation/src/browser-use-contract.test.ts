@@ -78,11 +78,12 @@ describe("Browser Use tool contract", () => {
     directories.push(home)
     expect(browserExtensionInstallation(home)).toMatchObject({ bundled: true, installed: false })
 
-    expect(["darwin", "linux"]).toContain(process.platform)
-    const profile =
-      process.platform === "darwin"
-        ? join(home, "Library", "Application Support", "Google", "Chrome", "Default")
-        : join(home, ".config", "google-chrome", "Default")
+    const roots: Partial<Record<NodeJS.Platform, string>> = {
+      darwin: "Library/Application Support/Google/Chrome",
+      linux: ".config/google-chrome",
+      win32: "AppData/Local/Google/Chrome/User Data"
+    }
+    const profile = join(home, roots[process.platform]!, "Default")
     mkdirSync(profile, { recursive: true })
     writeFileSync(
       join(profile, "Preferences"),

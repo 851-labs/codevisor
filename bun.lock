@@ -225,7 +225,7 @@
         "@codevisor/processes": "workspace:*",
         "better-sqlite3": "12.9.0",
         "effect": "4.0.0-beta.92",
-        "node-pty": "1.1.0-beta34",
+        "node-pty": "1.2.0-beta.19",
       },
       "devDependencies": {
         "@codevisor/vitest-config": "workspace:*",
@@ -333,6 +333,7 @@
       "name": "@codevisor/agent-runtime",
       "dependencies": {
         "@codevisor/api": "workspace:*",
+        "@codevisor/processes": "workspace:*",
         "diff": "8.0.2",
         "effect": "4.0.0-beta.92",
       },
@@ -363,6 +364,7 @@
         "@modelcontextprotocol/core": "2.4.0",
         "@modelcontextprotocol/server": "2.4.0",
         "effect": "4.0.0-beta.92",
+        "ffmpeg-static": "5.3.0",
         "pdfjs-dist": "6.3.289",
         "playwright": "1.62.0-alpha-1783623505000",
         "quickjs-emscripten": "0.32.0",
@@ -487,6 +489,7 @@
       "name": "@codevisor/files",
       "dependencies": {
         "@codevisor/api": "workspace:*",
+        "@codevisor/processes": "workspace:*",
         "@codevisor/worktrees": "workspace:*",
         "@napi-rs/canvas": "1.0.9",
         "effect": "4.0.0-beta.92",
@@ -503,6 +506,7 @@
       "name": "@codevisor/git-hosts",
       "dependencies": {
         "@codevisor/api": "workspace:*",
+        "@codevisor/processes": "workspace:*",
       },
       "devDependencies": {
         "@codevisor/vitest-config": "workspace:*",
@@ -520,6 +524,7 @@
         "@codevisor/agent-runtime": "workspace:*",
         "@codevisor/api": "workspace:*",
         "@codevisor/db": "workspace:*",
+        "@codevisor/processes": "workspace:*",
         "@codevisor/terminal": "workspace:*",
         "@codevisor/updater": "workspace:*",
         "@earendil-works/pi-ai": "0.80.9",
@@ -656,6 +661,7 @@
       "dependencies": {
         "@codevisor/agent-runtime": "workspace:*",
         "@codevisor/api": "workspace:*",
+        "@codevisor/processes": "workspace:*",
         "@codevisor/worktrees": "workspace:*",
         "yaml": "2.9.0",
       },
@@ -677,7 +683,7 @@
         "@codevisor/api": "workspace:*",
         "@codevisor/processes": "workspace:*",
         "effect": "4.0.0-beta.92",
-        "node-pty": "1.1.0-beta34",
+        "node-pty": "1.2.0-beta.19",
       },
       "devDependencies": {
         "@codevisor/vitest-config": "workspace:*",
@@ -705,6 +711,7 @@
       "dependencies": {
         "@codevisor/api": "workspace:*",
         "@codevisor/git-hosts": "workspace:*",
+        "@codevisor/processes": "workspace:*",
       },
       "devDependencies": {
         "@codevisor/vitest-config": "workspace:*",
@@ -2722,7 +2729,7 @@
 
     "node-gyp-build-optional-packages": ["node-gyp-build-optional-packages@5.1.1", "", { "dependencies": { "detect-libc": "^2.0.1" }, "bin": { "node-gyp-build-optional-packages": "bin.js", "node-gyp-build-optional-packages-test": "build-test.js", "node-gyp-build-optional-packages-optional": "optional.js" } }, "sha512-+P72GAjVAbTxjjwUmwjVrqrdZROD4nf8KgpBoDxqXXTiYZZt/ud60dE5yvCSr9lRO8e8yv6kgJIC0K0PfZFVQw=="],
 
-    "node-pty": ["node-pty@1.1.0-beta34", "", { "dependencies": { "node-addon-api": "^7.1.0" } }, "sha512-RraDtX9RS1G1I5iO7e4YIOIA4arzd4ZVCD4mZr7+szaNupoTg9fxDCRr0EanqS0Qlzgm3PIdHNbPmblJguJuyg=="],
+    "node-pty": ["node-pty@1.2.0-beta.19", "", { "dependencies": { "node-addon-api": "^7.1.0" } }, "sha512-0+5A9oLX4GYEaPTNAxhVKe8AF4yCnJWdR7V5l4LO9crYafPtJyU73pLDxNxpYvXVuT+4JxxRXZmq4fPTI6630A=="],
 
     "node-releases": ["node-releases@2.0.50", "", {}, "sha512-J6l92tKHX6w8Jy5nO1Vuc01NoIiRGi/d6qBKVxh+IQ8Cr3b6HbVNfKiF8ZpFKufTwpwxMmce2W3iQZ861ZRyTg=="],
 

@@ -54,6 +54,21 @@ const send = (url: string, method: string, body: unknown) =>
   })
 
 describe("file routes", () => {
+  it("specifies the encoding when returning paths and documents to Windows PowerShell", async () => {
+    const root = folder()
+    const base = await serve(root)
+    const path = join(root, "check Windows 工具.txt")
+    const content = "Windows archive marker Ω"
+    const uploaded = await fetch(`${base}/v1/fs/file?path=${at(path)}`, {
+      method: "PUT",
+      body: content
+    })
+    expect(uploaded.status).toBe(201)
+    const response = await fetch(`${base}/v1/fs/document?path=${at(path)}`)
+    expect(response.headers.get("content-type")).toMatch(/application\/json;\s*charset=utf-8/i)
+    expect(await response.json()).toMatchObject({ path, content })
+  })
+
   it("writes, reads, moves, archives and deletes files", async () => {
     const root = folder()
     const base = await serve(root)

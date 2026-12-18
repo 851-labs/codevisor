@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { constants, existsSync, readFileSync } from "node:fs"
 import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { dirname, join, relative } from "node:path"
+import { delimiter, dirname, join, relative } from "node:path"
 
 import { withArtifactLock } from "./artifact-lock.ts"
 import { runCommand } from "./commands.ts"
@@ -136,13 +136,16 @@ export async function findRustup(
 ): Promise<string | undefined> {
   for (const directory of directories) {
     if (
-      (await pathExists(join(directory, "rustup"))) &&
-      (await pathExists(join(directory, "cargo")))
+      (await pathExists(rustBin(directory, "rustup"))) &&
+      (await pathExists(rustBin(directory, "cargo")))
     )
       return directory
   }
   return undefined
 }
+
+const rustBin = (directory: string, name: string) =>
+  join(directory, process.platform === "win32" ? `${name}.exe` : name)
 
 export async function cargoEnvironment(
   repoRoot: string,
@@ -158,11 +161,11 @@ export async function cargoEnvironment(
   const rust = await rustToolchain(repoRoot)
   const cargo = {
     ...environment,
-    PATH: `${directory}:${environment.PATH ?? ""}`,
+    PATH: `${directory}${delimiter}${environment.PATH ?? environment.Path ?? ""}`,
     RUSTUP_TOOLCHAIN: rust
   }
   await runCommand(
-    join(directory, "rustup"),
+    rustBin(directory, "rustup"),
     ["toolchain", "install", rust, "--profile", "minimal"],
     { env: cargo }
   )
@@ -171,9 +174,9 @@ export async function cargoEnvironment(
 
 export async function ensureNodeAddon(
   repoRoot: string,
-  environment: Environment = process.env
+  environment: Environment = process.env,
+  target = hostTarget()
 ): Promise<string> {
-  const target = hostTarget()
   await runNetTask(repoRoot, `build:node:${target}`, environment, runSharedNetTask)
   return join(netNativeRoot(repoRoot), target, "codevisor_net.node")
 }
@@ -285,6 +288,9 @@ async function runNetTask<T>(
 }
 
 function turboCommand(repoRoot: string): TurboCommand {
+  if (process.platform === "win32") {
+    return { command: process.execPath, args: [join(repoRoot, "node_modules/turbo/bin/turbo")] }
+  }
   const installed = join(repoRoot, "node_modules", ".bin", "turbo")
   if (existsSync(installed)) return { command: installed, args: [] }
 

@@ -27,7 +27,7 @@ export const authorize = async (
   if (!config.auth.requireBearerToken) {
     return
   }
-  if (config.auth.allowLocalhostWithoutAuth && isLocalhost(request.socket.remoteAddress)) {
+  if (config.auth.allowLocalhostWithoutAuth && isDirectLocalRequest(request)) {
     return
   }
   const token = parseBearerToken(request.headers.authorization)
@@ -231,8 +231,16 @@ const parseBearerToken = (header: string | undefined): string | undefined => {
 
 const localhostAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"])
 
-export const isLocalhost = (address: string | undefined): boolean =>
-  localhostAddresses.has(String(address))
+export const isDirectLocalRequest = (request: IncomingMessage): boolean => {
+  if (!localhostAddresses.has(request.socket.remoteAddress ?? "")) return false
+  return !Object.keys(request.headers).some(
+    (name) =>
+      name === "forwarded" ||
+      name === "via" ||
+      name === "x-real-ip" ||
+      name.startsWith("x-forwarded-")
+  )
+}
 
 export class BoundedBody {
   private readonly chunks: Buffer[] = []

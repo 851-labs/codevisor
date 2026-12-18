@@ -28,7 +28,7 @@ export const makeHarnessLifecycleCore = (config: HarnessLifecycleManagerConfig) 
   const checkIntervalMs = config.checkIntervalMs ?? 6 * 60 * 60_000
   const readBundleShortVersion = config.readBundleShortVersion ?? defaultReadBundleShortVersion
   const spawnShell = config.spawnShell ?? defaultSpawnShell
-  const operationTimeoutMs = config.operationTimeoutMs ?? 10 * 60_000
+  const operationTimeoutMs = config.operationTimeoutMs ?? (platform === "win32" ? 20 : 10) * 60_000
 
   const checkState: HarnessCheckState = { inFlight: undefined, lastCheckAt: 0, states: undefined }
 

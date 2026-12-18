@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 
-import { binaryIdentity } from "@codevisor/agent-runtime"
+import { harnessInvocation, binaryIdentity } from "@codevisor/agent-runtime"
 
 export interface OpenCodeVersionProbeDeps {
   readonly run?: (command: string) => Promise<string>
@@ -9,7 +9,12 @@ export interface OpenCodeVersionProbeDeps {
 }
 
 const runVersion = async (command: string) =>
-  (await promisify(execFile)(command, ["--version"], { timeout: 5_000 })).stdout
+  (
+    await promisify(execFile)(...harnessInvocation(command, ["--version"]), {
+      windowsHide: true,
+      timeout: 5_000
+    })
+  ).stdout
 
 export const parseOpenCodeMajorVersion = (output: string): number | undefined => {
   const match = output.match(/\bv?(\d+)\.\d+\.\d+/)

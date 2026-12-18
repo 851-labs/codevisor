@@ -18,7 +18,7 @@ struct FileMarkdownPreview: View {
         case let .serverPath(target):
           guard
             let resolved = MarkdownDocumentPath.resolve(
-              target, relativeTo: (path as NSString).deletingLastPathComponent)
+              target, relativeTo: ServerFilePath.parent(of: path))
           else { throw URLError(.badURL) }
           return try await client.documentData(path: resolved)
         case .pendingCapture: throw URLError(.fileDoesNotExist)
@@ -30,7 +30,7 @@ struct FileMarkdownPreview: View {
         case let .serverPath(target):
           guard
             let resolved = MarkdownDocumentPath.resolve(
-              target, relativeTo: (path as NSString).deletingLastPathComponent)
+              target, relativeTo: ServerFilePath.parent(of: path))
           else { throw URLError(.badURL) }
           return try await client.filePreview(path: resolved, sessionId: nil)
         case .pendingCapture: throw URLError(.fileDoesNotExist)
@@ -50,7 +50,7 @@ struct FileMarkdownPreview: View {
     .markdownLinkHandler { url in
       guard
         let target = FileDocumentLocation.navigationTarget(
-          url.relativeString, relativeTo: (document.path as NSString).deletingLastPathComponent)
+          url.relativeString, relativeTo: ServerFilePath.parent(of: document.path))
       else { return false }
       return openFile(target)
     }

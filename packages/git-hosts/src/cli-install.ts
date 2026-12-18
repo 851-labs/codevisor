@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { promisify } from "node:util"
+
+import { tarExecutable } from "@codevisor/processes/commands"
 
 import { describeCli, managedBin } from "./cli-detect.js"
 import { archiveName, checksumFor, type CliPlatform, type CliReleaseSpec } from "./cli-release.js"
@@ -52,10 +54,11 @@ const installCli = async (
   const archive = await verifiedArchive(spec, tools, release)
 
   const installed = await unpack(spec, toolsDir, release, archive)
-  await linkCli(toolsDir, spec.command, join(installed, spec.binaryPath(release.archive)))
+  const executable = tools.platform.os === "win32" ? spec.command + ".exe" : spec.command
+  await linkCli(toolsDir, executable, join(installed, spec.binaryPath(release.archive)))
   await pruneOtherVersions(toolsDir, spec.command, release.version)
 
-  return runnableCli(spec, toolsDir, env)
+  return runnableCli(spec, join(managedBin(toolsDir), executable), env)
 }
 
 const requireToolsDir = (spec: CliReleaseSpec, tools: CliTools): string => {
@@ -138,7 +141,7 @@ const extract = async (
   await writeFile(archivePath, archive)
   await mkdir(unpacked)
   try {
-    await execFileAsync("tar", ["-xf", archivePath, "-C", unpacked])
+    await execFileAsync(tarExecutable, ["-xf", archivePath, "-C", unpacked], { windowsHide: true })
   } catch {
     throw new CliInstallError(`Couldn't unpack the ${spec.cliName} download.`)
   }
@@ -149,7 +152,8 @@ const linkCli = async (toolsDir: string, command: string, binary: string): Promi
   const bin = managedBin(toolsDir)
   await mkdir(bin, { recursive: true })
   const pending = join(bin, `.${command}-${randomUUID()}`)
-  await symlink(binary, pending)
+  if (command.endsWith(".exe")) await copyFile(binary, pending)
+  else await symlink(binary, pending)
   await rename(pending, join(bin, command))
 }
 
@@ -167,10 +171,10 @@ const pruneOtherVersions = async (
 
 const runnableCli = async (
   spec: CliReleaseSpec,
-  toolsDir: string,
+  path: string,
   env: NodeJS.ProcessEnv
 ): Promise<GitHostCli> => {
-  const cli = await describeCli(join(managedBin(toolsDir), spec.command), env)
+  const cli = await describeCli(path, env)
   if (cli.version !== undefined) return cli
 
   throw new CliInstallError(`${spec.cliName} was installed but doesn't run.`)

@@ -1,20 +1,70 @@
+import CodevisorClient
 import CodevisorTestSupport
 import Foundation
+import ScreenSharing
 import ScreenSharingConnection
 import ScreenSharingConnectionTesting
+import ScreenSharingTesting
 import Testing
 
 @testable import CodevisorCoreMac
 
 @MainActor
-@Suite("Screen sharing connections: a simulator's own connection on a machine", .timeLimit(.minutes(1)))
+@Suite("Screen sharing connections for a simulator or a Computer Use window", .timeLimit(.minutes(1)))
 struct ScreenSharingTargetConnectionsTests {
   typealias Fixture = ScreenSharingConnectionsFixture
 
   private static let simulator = "simulator:0B000000-0000-4000-8000-000000000001"
+  nonisolated private static let preview = "computer-use:0c000000-0000-4000-8000-000000000001"
 
   private func target(_ fixture: Fixture, _ target: String = simulator) -> ScreenSharingConnection? {
     fixture.connections.targetConnection(onMachine: Fixture.machineId, target: target)
+  }
+
+  @Test("A Computer Use preview opens the VNC stream for its own chat")
+  func showsTheWindow() async throws {
+    let server = try await RFBLoopbackServer()
+    defer { server.stop() }
+    let port = server.port
+    let fixture = Fixture(host: FakeHost(abilities: []))
+    fixture.host.provider = "vnc"
+    fixture.host.displays = [.init(id: Self.preview, name: "Notepad", width: 64, height: 48)]
+    fixture.openVNC = { _, displayId in
+      #expect(displayId == Self.preview)
+      return try await VNCConnection.open(host: "127.0.0.1", port: port, password: "secret")
+    }
+    let connection = try #require(target(fixture, Self.preview))
+    let surface = connection.attach(.pictureInPicture)
+    defer { surface.detach() }
+    surface.setOnScreen(true)
+    await awaitObserved { connection.session != nil }
+    server.enqueue([.raw(RFBRectangle(x: 0, y: 0, width: 64, height: 48))])
+    await awaitObserved { connection.state == .live }
+    #expect(connection.display?.name == "Notepad")
+    let session = try #require(connection.session)
+    #expect(session.control == nil)
+    #expect(session.clipboard == nil)
+    #expect(!session.resizesDesktop)
+    #expect(!session.supportsAudio)
+  }
+
+  @Test("A targeted viewer refuses an unrelated window, a full desktop or an ambiguous VNC response")
+  func refusesOtherDisplays() async throws {
+    for (wanted, offered) in [
+      (Self.preview, ["vnc:screen"]), (Self.preview, ["computer-use:\(UUID().uuidString)"]),
+      (Self.preview, [Self.preview, "vnc:screen"]), (Self.simulator, [Self.simulator]),
+    ] {
+      let fixture = Fixture(host: FakeHost(abilities: []))
+      fixture.host.provider = "vnc"
+      fixture.host.displays = offered.map { .init(id: $0, name: "Test", width: 64, height: 48) }
+      let active = await fixture.connections.targetIsActive(onMachine: Fixture.machineId, target: wanted)
+      #expect(active == false)
+      let connection = try #require(target(fixture, wanted))
+      let surface = connection.attach(.pictureInPicture)
+      surface.setOnScreen(true)
+      await awaitObserved { connection.state == .failed(.unsupportedOnThisDevice) }
+      surface.detach()
+    }
   }
 
   @Test("A target has its own connection next to the machine's desktop, and ending it leaves the desktop alone")

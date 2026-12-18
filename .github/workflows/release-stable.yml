@@ -44,6 +44,7 @@ jobs:
       source_sha: ${{ steps.alpha.outputs.source_sha }}
       build: ${{ steps.alpha.outputs.build }}
       ghostty_stamp: ${{ steps.alpha.outputs.ghostty_stamp }}
+      windows_server: ${{ steps.alpha.outputs.windows_server }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -103,6 +104,7 @@ jobs:
       SOURCE_SHA: ${{ needs.metadata.outputs.source_sha }}
       BUILD_NUMBER: ${{ needs.metadata.outputs.build }}
       GHOSTTY_STAMP: ${{ needs.metadata.outputs.ghostty_stamp }}
+      WINDOWS_SERVER: ${{ needs.metadata.outputs.windows_server }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -138,7 +140,7 @@ jobs:
           fi
           tagged="$(git ls-remote origin "refs/tags/$TAG" | cut -f1)"
           [[ "$tagged" == "$SOURCE_SHA" ]] || { echo "$TAG points at ${tagged:-nothing}, not $SOURCE_SHA" >&2; exit 1; }
-      - name: Release stable Sparkle and Linux feeds
+      - name: Release stable Sparkle and server feeds
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}

@@ -54,7 +54,7 @@ Call `machines.current.tools["computer.js"]({code})` through Codevisor's execute
 - `computer.getApp(name, {window_id?, delivery_mode?, foreground_reason?, emit?, screenshot?})` returns an app handle. Names, bundle IDs, and app paths are accepted. `emit: false` suppresses initial output; `screenshot: false` makes the initial observation accessibility-only.
 - `computer.write(value)` displays text, structured state, or a returned image.
 - `app.getState({screenshot?, include_frames?, disableDiff?, view?, element_index?})` explicitly observes the app. The default includes a screenshot. A follow-up observation of the same window and view returns only what changed since the previous one: `~` marks a changed element, `+` an added one, and removed indexes are listed by range; unchanged elements keep their indexes. Pass `disableDiff: true` for the full text. `computer.getApp` always shows the full text. `element_index` reads only the part of the window under that element and adds its elements to the current observation.
-- `app.find(text | {text?, role?, limit?, view?})` searches the whole accessibility tree, including list rows that are not visible, for names, values, help, placeholders or identifiers containing `text` (case- and accent-insensitive), optionally filtered by role or subrole such as `AXRow` or `AXSearchField`. Rows match by their text. Matches are added to the current observation, so `app.click(index)` works on them. The result's `matches` array gives each match's `index`, `role`, `label`, `value` and `path`, so code can use `(await app.find("Save")).matches[0].index` instead of parsing text. The default limit is 25, maximum 200. macOS only.
+- `app.find(text | {text?, role?, limit?, view?})` searches the whole accessibility tree, including list rows that are not visible, for names, values, help, placeholders or identifiers containing `text` (case- and accent-insensitive), optionally filtered by role or subrole such as `AXRow` or `AXSearchField`. Rows match by their text. Matches are added to the current observation, so `app.click(index)` works on them. The result's `matches` array gives each match's `index`, `role`, `label`, `value` and `path`, so code can use `(await app.find("Save")).matches[0].index` instead of parsing text. The default limit is 25, maximum 200. Available on macOS and Windows.
 - `app.getAXState(options?)` observes without taking a screenshot.
 - `app.getWindow(windowId)` returns a handle for a window from the observed `windows` list. Observe that handle before using elements in it.
 - `app.waitFor({text?, role?, state?, timeout_ms?, screenshot?, view?})` observes until text/role is present or absent. Supply text or role; the default wait is 10 seconds, maximum 30 seconds. It sends no input. If the condition is not met in time, it reports the last state.
@@ -66,7 +66,7 @@ Call `machines.current.tools["computer.js"]({code})` through Codevisor's execute
 - `app.setExpanded(elementIndex, expanded)` expands or collapses an outline row, sidebar section or disclosure triangle. Observations mark expandable rows `Expanded` or `Collapsed`.
 - `app.windowAction(action)` raises, minimizes, restores or closes the handle's window without activating the app. Raising orders the window within its app only. Each entry in the `windows` list has a `visibility` of `visible`, `minimized`, `appHidden` (the app is hidden, not minimized), `otherSpace` or `closed`, and the observation's `windowVisibility` gives the observed window's. Describe a window's state to the human from that field. Restore a minimized window before pointer input.
 - `app.selectText(elementIndex, text, {prefix?, suffix?, selection_type?})` selects an exact match. Selection types are `text`, `cursor_before`, and `cursor_after`.
-- `app.pasteText(text, {html?, element_index?, foreground_reason})` pastes plain or formatted text on macOS. It requires a foreground explanation and preserves the clipboard unless another app changes it. Prefer background `typeText` or `setValue` for plain text. Inspect the content and formatting afterward.
+- `app.pasteText(text, {html?, element_index?, foreground_reason})` pastes plain or formatted text on macOS and Windows. It requires a foreground explanation and preserves the clipboard unless another app changes it. Prefer background `typeText` or `setValue` for plain text. Inspect the content and formatting afterward.
 - `app.drag(from, to, options?)` accepts an element index or `{x, y}` at each endpoint.
 - `app.scroll(direction, {element_index?, pages?, delivery_mode?})` scrolls an element or selected window. Directions are up/down/left/right; pages may be fractional.
 
@@ -74,7 +74,7 @@ The handle supplies the app, window, and latest observed snapshot to element/poi
 
 ## Record and share a fix
 
-Use Computer Use recording when asked to record the screen or demonstrate an implemented fix. Recording runs in the native macOS Codevisor app using its Screen Recording permission. Prefer these tools over a CLI recorder. Video is silent H.264 MP4; microphone and system audio are not captured.
+Use Computer Use recording when asked to record the screen or demonstrate an implemented fix. On macOS the native Codevisor app needs Screen Recording permission. On Windows the server needs access to the signed-in desktop. Prefer these tools over a CLI recorder. Video is silent H.264 MP4; microphone and system audio are not captured.
 
 After implementing and checking the change, open the relevant app and observe the window. Start recording, demonstrate the changed behavior with normal tools, and stop after the result is visible. Recording continues across REPL calls and does not change focus or element references.
 
@@ -98,11 +98,11 @@ The stopped result includes `file.path`, `file.name`, `file.mimeType`, `file.siz
 - `app.startRecording(options?)` records the handle's observed window. Use `app.getWindow(windowId)` and observe it first to choose another window.
 - `computer.startRecording({window_id?, display_id?, ...options})` requires exactly one target. Use `display_id` to record a whole monitor, including switching between apps. Existing protected-app exclusions apply.
 - Options: `fps` (1–60, default 30), `max_dimension` (640–3840, default 1920; aspect ratio preserved), `max_duration_seconds` (1–300, default 60), `show_cursor` (default true).
-- `recording.status()` reports progress; `recording.stop()` waits for the file to finalize and is safe to repeat. Recordings automatically stop at the duration limit or 100 MB, when their session closes, or when the user stops them from the recording indicator.
+- `recording.status()` reports progress; `recording.stop()` waits for the file to finalize and is safe to repeat. Recordings automatically stop at the duration limit or 100 MB, when their session closes, or when the user stops them from the macOS recording indicator.
 - `computer.recordingStatus()` lists this session's recordings, including files from automatic stops. `computer.recordingStatus(recordingId)` and `computer.stopRecording(recordingId)` recover a recording after a REPL reset. Resetting JavaScript bindings does not stop recording.
 - One recording may be active per session. After an uncertain start/stop result, check status before retrying. A successful start means native recording has begun; a `stopped` result means the MP4 has finished writing. Do not claim the fix is demonstrated without observing the intended behavior.
 
-Low-level equivalents are `computer.list_recording_targets`, `computer.start_recording`, `computer.recording_status`, and `computer.stop_recording`. The status and stop tools use `recording_id`. These recording tools are currently macOS-only.
+Low-level equivalents are `computer.list_recording_targets`, `computer.start_recording`, `computer.recording_status`, and `computer.stop_recording`. The status and stop tools use `recording_id`. Recording is available on macOS and Windows.
 
 ## Observations and input
 
@@ -139,9 +139,17 @@ Low-level equivalents are `computer.list_recording_targets`, `computer.start_rec
 - macOS allows one foreground action at a time across agents. If another action owns foreground access or the human has used input in the last two seconds, the request returns busy immediately without sending input. Ownership expires after eight seconds even if the action stalls; use background input for long text. Do useful background work instead of repeatedly retrying or bypassing the lock. Focus and pointer position are restored on a best-effort basis after an action when the human has not intervened and no menu is open. Menus do not retain ownership between calls: re-observe before continuing, or use one known key sequence to complete the interaction in a single action.
 - If focus or the pointer changes unexpectedly, the human may be using the computer. Foreground input stops when human activity or a focus change is detected. Some input may already have arrived: observe the result, preserve the human's current focus, and continue in background. Do not fight for focus, move their cursor back, or repeat a partially delivered action blindly.
 
+### Windows
+
+Use `computer.getApp("notepad")`, an executable name such as `notepad.exe` or the absolute local path returned by `computer.listApps()`. App handles use Windows UI Automation. Look for roles such as `Edit`, `Document`, `MenuItem` and `Button` and use the actions advertised on the control. Observe modal windows separately using their window IDs.
+
+Use `setValue` for editable controls. Standard Windows editors can accept `ctrl+a` and `typeText` in the background. Other shortcuts and paste can require explicit foreground delivery and a reason. Use `ctrl` for Windows shortcuts. `super` is the Windows key. Foreground input requires an idle desktop and stops if focus changes. If the clipboard cannot be restored safely, use `typeText`.
+
+Desktop access requires the server to be running in the user's unlocked interactive session with `CODEVISOR_WINDOWS_DESKTOP=1`. Prefer a window recording to avoid showing unrelated windows. Protected and elevated apps can be unavailable.
+
 ### Linux
 
-Linux uses AT-SPI. Synthetic input requires explicit foreground delivery and `foreground_reason`. The macOS foreground lock and focus restoration are macOS-specific. Screenshot and synthetic input availability depend on the desktop compositor; rich-text paste is currently a macOS capability. Role names follow the platform (`AXMenu` on macOS, `menu` on Linux).
+Linux uses AT-SPI. Synthetic input requires explicit foreground delivery and `foreground_reason`. Screenshot and synthetic input availability depend on the desktop compositor. Linux lacks the foreground lock, focus restoration and rich-text paste. Role names follow the platform (`AXMenu` on macOS, `menu` on Linux).
 
 ## Common mistakes
 

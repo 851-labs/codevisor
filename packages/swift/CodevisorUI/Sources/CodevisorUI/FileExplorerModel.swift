@@ -15,12 +15,10 @@ final class FileExplorerModel {
     self.client = client
   }
 
-  var rootName: String { (root as NSString).lastPathComponent }
+  var rootName: String { ServerFilePath.name(root) }
 
   func relativePath(_ path: String) -> String {
-    let prefix = root.hasSuffix("/") ? root : root + "/"
-    guard path.hasPrefix(prefix) else { return path }
-    return String(path.dropFirst(prefix.count))
+    ServerFilePath.relative(path, to: root) ?? path
   }
 
   func searchFiles(in directory: String, query: String) async throws -> ServerFileSearch {

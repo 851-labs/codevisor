@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto"
-import { chmod, lstat, mkdir, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+
+import { linkProfileResource } from "@codevisor/agent-runtime"
 
 import { recordOrEmpty } from "./json-values.js"
 import type { SharedTokenBundle } from "./shared-credential-types.js"
@@ -70,11 +72,7 @@ const linkEntries = async (
   for (const name of names) {
     if (!include(name)) continue
     const target = join(to, name)
-    const exists = await lstat(target).then(
-      () => true,
-      () => false
-    )
-    if (!exists) await symlink(join(from, name), target).catch(() => undefined)
+    await linkProfileResource(join(from, name), target).catch(() => undefined)
   }
 }
 

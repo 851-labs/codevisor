@@ -114,6 +114,18 @@ describe("codevisor CLI support", () => {
     expect(world.logs.at(-1)).toContain("pid 777")
   })
 
+  it("allows a Windows VM to finish a slow first startup before reporting failure", async () => {
+    const loading = { status: 200, body: { ok: false, database: "migrating" } }
+    const world = makeWorld({
+      http: {
+        [health(DEFAULT_PORT)]: [undefined, ...Array.from({ length: 70 }, () => loading), ok]
+      }
+    })
+    expect(await startCommand({ ...world.deps, platform: "win32" })).toBe(0)
+    expect(world.spawned).toHaveLength(1)
+    expect(world.errors).toEqual([])
+  })
+
   it("follows a started server to the port it claimed, and passes a pinned port through", async () => {
     const world = makeWorld({ http: { [health(49365)]: [ok] }, spawnPid: 777 })
     const spawn = world.deps.spawnDetachedServer
@@ -207,6 +219,41 @@ describe("codevisor CLI support", () => {
     })
     expect(await stopCommand(world.deps)).toBe(1)
     expect(world.errors[0]).toContain("did not exit")
+  })
+
+  it("asks the Windows server to release the database before clearing its pidfile", async () => {
+    const shutdown = `POST http://127.0.0.1:${DEFAULT_PORT}/v1/shutdown`
+    const file = "/home/user/.codevisor/data/server.pid"
+    const world = makeWorld({
+      files: { [file]: "555\n" },
+      http: {
+        [health(DEFAULT_PORT)]: [{ status: 200, body: { processId: 555 } }],
+        [shutdown]: [{ status: 202 }]
+      }
+    })
+    const deps = {
+      ...world.deps,
+      platform: "win32" as const,
+      processAlive: () => world.httpCalls(shutdown) === 0
+    }
+    expect(await stopCommand(deps)).toBe(0)
+    expect(world.signals).toEqual([])
+    expect(world.execCalls).toEqual([])
+    expect(world.httpCalls(shutdown)).toBe(1)
+    expect(world.files.has(file)).toBe(false)
+  })
+
+  it("leaves a different Windows process running when the pidfile is stale", async () => {
+    const file = "/home/user/.codevisor/data/server.pid"
+    const world = makeWorld({
+      files: { [file]: "555\n" },
+      alivePids: [555],
+      http: { [health(DEFAULT_PORT)]: [{ status: 200, body: { processId: 666 } }] }
+    })
+    expect(await stopCommand({ ...world.deps, platform: "win32" })).toBe(1)
+    expect(world.signals).toEqual([])
+    expect(world.httpCalls(`POST http://127.0.0.1:${DEFAULT_PORT}/v1/shutdown`)).toBe(0)
+    expect(world.files.has(file)).toBe(true)
   })
 
   it("falls back to POST /v1/shutdown for unmanaged healthy servers", async () => {

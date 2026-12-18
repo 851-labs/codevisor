@@ -4,6 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { isPlainRecord } from "@codevisor/api"
+import { tarExecutable } from "@codevisor/processes/commands"
 import { gitExecutable } from "@codevisor/worktrees"
 
 import { isPathSafe, sanitizeName, SkillsError } from "./skills-store.js"
@@ -152,11 +153,12 @@ const extractArchive = async (bytes: Buffer, directory: string): Promise<void> =
     const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b
     const isGzip = bytes[0] === 0x1f && bytes[1] === 0x8b
     if (!isZip && !isGzip) throw new Error("Unsupported archive format")
-    const [command, args] = isZip
-      ? ["unzip", ["-q", "-o", artifact, "-d", directory]]
-      : ["tar", ["-xzf", artifact, "-C", directory]]
+    const [command, args] =
+      isZip && process.platform !== "win32"
+        ? ["unzip", ["-q", "-o", artifact, "-d", directory]]
+        : [tarExecutable, ["-xf", artifact, "-C", directory]]
     await new Promise<void>((resolvePromise, rejectPromise) => {
-      const child = spawn(command, args)
+      const child = spawn(command, args, { windowsHide: true })
       const stderr: Array<string> = []
       child.stderr.setEncoding("utf8")
       child.stderr.on("data", (chunk: string) => stderr.push(chunk))

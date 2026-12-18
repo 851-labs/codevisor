@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs"
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, dirname, isAbsolute, join, normalize, relative, sep } from "node:path"
+import { basename, dirname, join, posix, relative, sep, win32 } from "node:path"
 
 import type { ProjectEnvFile, ProjectEnvFileContent, ProjectSetupSource } from "@codevisor/api"
 
@@ -20,7 +20,10 @@ export class EnvFileError extends Error {
 export const isEnvFileName = (name: string): boolean => envFilePattern.test(name)
 
 export const isSafeRelativePath = (path: string): boolean =>
-  !isAbsolute(path) && normalize(path) === path && !path.split("/").includes("..")
+  win32.parse(path).root === "" &&
+  !path.includes("\\") &&
+  posix.normalize(path) === path &&
+  !path.split("/").includes("..")
 
 export type FolderSetupSource = Omit<ProjectSetupSource, "projectId">
 
@@ -32,7 +35,7 @@ export const folderSetupSource = async (
     listEnvFiles(folderPath, env),
     needsInitialCommit(folderPath, env)
   ])
-  const homeRelativePath = relative(homedir(), folderPath)
+  const homeRelativePath = relative(homedir(), folderPath).split(sep).join("/")
   return {
     folderPath,
     ...(isSafeRelativePath(homeRelativePath) ? { homeRelativePath } : {}),
@@ -71,6 +74,8 @@ export const writeEnvFiles = async (
 ): Promise<void> => {
   const realRoot = realpathSync(root)
   for (const file of files) {
+    if (!isSafeRelativePath(file.path))
+      throw new EnvFileError(`Env file escapes the project folder: ${file.path}`)
     const target = join(realRoot, file.path)
     await mkdir(dirname(target), { recursive: true })
     if (!insideFolder(realpathSync(dirname(target)), realRoot))

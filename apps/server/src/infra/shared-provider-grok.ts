@@ -8,7 +8,7 @@ export interface GrokCredentialPlan {
   readonly broker?: { readonly capability: string }
 }
 
-export const grokResources = ["sessions", "config.toml"]
+export const grokResources = { directories: ["sessions"], files: ["config.toml"] }
 
 export const grokCredentialPlan = (
   root: string,
@@ -21,7 +21,7 @@ export const grokCredentialPlan = (
     return { env: { GROK_AUTH_PROVIDER_COMMAND: "false" }, unset: ["GROK_AUTH", "XAI_API_KEY"] }
   return {
     env: {
-      GROK_AUTH_PROVIDER_COMMAND: `/bin/sh ${shellQuote(grokTokenCommand(root))}`,
+      GROK_AUTH_PROVIDER_COMMAND: providerCommand(root),
       GROK_AUTH_PROVIDER_LABEL: "Codevisor"
     },
     unset: ["GROK_AUTH", "XAI_API_KEY"],
@@ -45,12 +45,29 @@ export const grokEnv = (
   return { ...env, ...plan.env }
 }
 
-export const grokTokenCommand = (root: string) => join(root, "token.sh")
+const providerCommand = (root: string): string => {
+  const path = grokTokenCommand(root)
+  if (process.platform === "win32")
+    return `powershell.exe -NoProfile -NonInteractive -File "${path}"`
+  return `/bin/sh ${shellQuote(path)}`
+}
+
+export const grokTokenCommand = (root: string) =>
+  join(root, process.platform === "win32" ? "token.ps1" : "token.sh")
 
 export const grokCurlConfig = (url: string, capability: string) =>
   `url = ${JSON.stringify(url)}\nheader = ${JSON.stringify(`Authorization: Bearer ${capability}`)}\nheader = "Content-Type: application/json"\nrequest = "POST"\nsilent\nshow-error\nfail\nmax-time = 6\n`
 
-export const grokTokenScript = (curlConfig: string) =>
-  `#!/bin/sh\nif [ "\${GROK_AUTH_EXPIRED:-0}" = "1" ]; then\n  exec curl --config ${shellQuote(curlConfig)} --data '{"force":true}'\nfi\nexec curl --config ${shellQuote(curlConfig)} --data '{}'\n`
+export const grokTokenScript = (curlConfig: string) => {
+  if (process.platform === "win32") {
+    return [
+      `$body = if ($env:GROK_AUTH_EXPIRED -eq '1') { '{"force":true}' } else { '{}' }`,
+      `$body | & "$env:SystemRoot\\System32\\curl.exe" --config (Join-Path $PSScriptRoot 'curl.conf') --data-binary '@-'`,
+      "exit $LASTEXITCODE",
+      ""
+    ].join("\r\n")
+  }
+  return `#!/bin/sh\nif [ "\${GROK_AUTH_EXPIRED:-0}" = "1" ]; then\n  exec curl --config ${shellQuote(curlConfig)} --data '{"force":true}'\nfi\nexec curl --config ${shellQuote(curlConfig)} --data '{}'\n`
+}
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`

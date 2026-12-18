@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { dirname } from "node:path"
+import { dirname, relative } from "node:path"
 
 import { FsDeleteRequest, FsMoveRequest } from "@codevisor/api"
 
@@ -41,7 +41,7 @@ export const deleteFilesystemItems = async (
 }
 
 const refuseProtectedPath = (path: string, home: string): void => {
-  const isProtected = path === dirname(path) || path === home
+  const isProtected = path === dirname(path) || relative(home, path) === ""
   if (isProtected) throw new HttpFailure(400, `Refusing to delete ${path}`, "protected_path")
 }
 

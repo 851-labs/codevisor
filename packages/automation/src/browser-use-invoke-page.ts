@@ -5,14 +5,13 @@ import { basename, join } from "node:path"
 import type { CallToolResult } from "@modelcontextprotocol/server"
 
 import {
-  type BrowserRuntime,
   evaluate,
   evaluateReadOnly,
   grantClipboardPermissions,
   jsonResult,
   numberArgument,
   openDialog,
-  type PageHandle,
+  resetViewport,
   stringArgument
 } from "./browser-cdp-engine.js"
 import {
@@ -22,7 +21,6 @@ import {
   tabScopedSession
 } from "./browser-cdp-scope.js"
 import { delay, type CdpEvent } from "./browser-cdp.js"
-import { managedViewport } from "./browser-chromium.js"
 import { exportBrowserContent } from "./browser-content.js"
 import { tabSessionIds } from "./browser-frame-sessions.js"
 import { readBrowserLogs } from "./browser-logs.js"
@@ -48,22 +46,6 @@ const cdpEventSessionId = (event: CdpEvent): string | undefined =>
   (event.method === "Target.detachedFromTarget" && typeof event.params.sessionId === "string"
     ? event.params.sessionId
     : undefined)
-
-const clearViewportOverride = async (
-  active: BrowserRuntime,
-  page: PageHandle,
-  backend: string
-): Promise<void> => {
-  if (backend !== "managed") {
-    await active.connection.send("Emulation.clearDeviceMetricsOverride", {}, page.sessionId)
-    return
-  }
-  await active.connection.send(
-    "Emulation.setDeviceMetricsOverride",
-    { ...managedViewport, deviceScaleFactor: 0, mobile: false },
-    page.sessionId
-  )
-}
 
 const clipboardEntries = (value: unknown) => {
   const item = expectRecord(value, "Clipboard item")
@@ -249,7 +231,7 @@ export const invokePageTools = async (
       })
     }
     case "viewport.reset":
-      await clearViewportOverride(active, page, backend)
+      await resetViewport(active, page.sessionId)
       await active.connection.send(
         "Emulation.setTouchEmulationEnabled",
         { enabled: false },

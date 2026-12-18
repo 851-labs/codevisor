@@ -8,7 +8,7 @@ import {
 } from "@codevisor/harness-manager"
 import { Schema } from "effect"
 
-import { BoundedBody, isLocalhost } from "../server-http.js"
+import { BoundedBody, isDirectLocalRequest } from "../server-http.js"
 import { field, isRecord } from "../unknown-values.js"
 import type { PointerVault } from "./credential-pointers.js"
 import type { SharedProviderRecord, SharedProviderStore } from "./shared-provider-store.js"
@@ -68,7 +68,7 @@ const reply = (response: ServerResponse, status: number): void => {
 }
 
 const isForeignCaller = (request: IncomingMessage): boolean =>
-  request.headers.origin !== undefined || !isLocalhost(request.socket.remoteAddress)
+  request.headers.origin !== undefined || !isDirectLocalRequest(request)
 
 const capabilityBearer = (request: IncomingMessage): string | undefined =>
   request.headers.authorization?.match(/^Bearer ([\w-]{43})$/)?.[1]

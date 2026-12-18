@@ -24,6 +24,25 @@ afterEach(cleanupLifecycleTests)
 afterEach(() => vi.useRealTimers())
 
 describe("harness lifecycle install/update execution", () => {
+  it("rejects a successful Windows installer that left no executable", async () => {
+    const bin = makeBinDir(["npm"])
+    const { processes, spawnShell } = fakeSpawner()
+    const lifecycle = makeHarnessLifecycleManager({
+      agents: agentsStub([installableDefinition], []),
+      db: await makeDb(),
+      platform: "win32",
+      resolveEnv: async () => ({ PATH: bin }),
+      spawnShell,
+      terminal: fakeTerminal().terminal
+    })
+    await lifecycle.beginInstall("fake-cli", "npm")
+    const settled = waitForLifecycleSettle(lifecycle)
+    processes[0]?.emitExit(0)
+    await settled
+    const [entry] = await lifecycle.decorateHarnesses([harness("fake-cli", bin)])
+    expect(entry?.lifecycle?.phase).toBe("failed")
+  })
+
   it("resolves install methods with availability and preference", async () => {
     const db = await makeDb()
     const bin = makeBinDir(["npm"])

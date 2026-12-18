@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import type { EventEmitter } from "node:events"
 
+import { harnessInvocation } from "@codevisor/agent-runtime"
 import { isPlainRecord } from "@codevisor/api"
 
 import { serverSentEvents } from "./event-stream.js"
@@ -55,7 +56,11 @@ const STOP_GRACE_MS = 1_000
 const OUTPUT_LIMIT = 16_384
 
 const spawnOpenCode: NonNullable<OpenCodeServerOptions["spawnChild"]> = (command, args, options) =>
-  spawn(command, [...args], { ...options, stdio: ["pipe", "pipe", "pipe"] })
+  spawn(...harnessInvocation(command, args), {
+    ...options,
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"]
+  })
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref())
 

@@ -7,6 +7,7 @@ import {
   piHarness
 } from "./harness-catalog-direct.js"
 import { executableHarness } from "./harness-catalog-support.js"
+import { harnessForWindows } from "./harness-install.js"
 import { TRUSTED_LAUNCH } from "./trusted-launch.js"
 import type { HarnessDefinition } from "./types.js"
 
@@ -32,7 +33,7 @@ const auggieSubagentTools = [
 
 const removeAuggieTools = auggieSubagentTools.flatMap((tool) => ["--remove-tool", tool])
 
-export const harnessCatalog: ReadonlyArray<HarnessDefinition> = [
+const catalog: ReadonlyArray<HarnessDefinition> = [
   claudeCodeHarness,
   codexHarness,
   piHarness,
@@ -359,3 +360,6 @@ export const harnessCatalog: ReadonlyArray<HarnessDefinition> = [
   }),
   ...additionalAcpHarnesses
 ]
+
+export const harnessCatalog: ReadonlyArray<HarnessDefinition> =
+  process.platform === "win32" ? catalog.map(harnessForWindows) : catalog

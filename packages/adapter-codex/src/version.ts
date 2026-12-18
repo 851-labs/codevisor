@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process"
 
+import { harnessInvocation } from "@codevisor/agent-runtime"
+
 export const readCodexVersion = (command: string, env: NodeJS.ProcessEnv): string | undefined => {
   try {
-    const output = execFileSync(command, ["--version"], {
+    const output = execFileSync(...harnessInvocation(command, ["--version"]), {
+      windowsHide: true,
       encoding: "utf8",
       env,
       timeout: 1000

@@ -4,6 +4,7 @@ import { chmod, mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { spawnCodexClient } from "@codevisor/adapter-codex"
+import { harnessInvocation } from "@codevisor/agent-runtime"
 import type { HarnessAccount, HarnessAuthFlow } from "@codevisor/api"
 import type { HarnessAccountRecord } from "@codevisor/db"
 
@@ -168,7 +169,8 @@ export const makeHarnessLoginOperations = (
   const beginCursorLogin = async (account: HarnessAccountRecord): Promise<HarnessAuthFlow> => {
     const command = await executable("cursor")
     const execution = await accountCommand(account)
-    const child = spawn(command, ["login"], {
+    const child = spawn(...harnessInvocation(command, ["login"]), {
+      windowsHide: true,
       cwd: execution.cwd,
       env: { ...execution.env, NO_OPEN_BROWSER: "1" },
       stdio: ["ignore", "pipe", "pipe"]

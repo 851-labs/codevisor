@@ -23,6 +23,13 @@ export const MACHINE_ENVIRONMENT_NAMESPACES = [
 ] as const
 export type MachineEnvironmentNamespace = (typeof MACHINE_ENVIRONMENT_NAMESPACES)[number]
 
+export const SANDBOX_ENVIRONMENT_APPLY_PATHS = [
+  "/v1/sync/mcps/reconcile",
+  "/v1/sync/harnesses/reconcile",
+  "/v1/sync/credentials/reconcile",
+  "/v1/sync/accounts/publish"
+] as const
+
 export const CLOUD_SANDBOX_NAMESPACES = [
   "sandbox-accounts",
   "sandbox-profiles",

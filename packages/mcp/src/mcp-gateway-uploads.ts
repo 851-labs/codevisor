@@ -17,6 +17,7 @@ import {
   isExternalClientKey,
   type FleetUploadFile
 } from "@codevisor/api"
+import { browserFilename } from "@codevisor/automation"
 
 import type { GatewayOrigin, McpManagerConfig } from "./mcp-manager-types.js"
 import { run } from "./mcp-support.js"
@@ -148,15 +149,9 @@ const stage = (root: string, files: ReadonlyArray<FleetUploadFile>): Array<strin
 
 const stagedFile = (folder: string, file: FleetUploadFile): string => {
   mkdirSync(folder, { recursive: true, mode: 0o700 })
-  const path = join(folder, safeFileName(file.name))
+  const path = join(folder, browserFilename(file.name, "file"))
   writeFileSync(path, Buffer.from(file.data, "base64"), { mode: 0o600 })
   return path
-}
-
-const safeFileName = (name: string): string => {
-  const plain = basename(name)
-  if (plain === "" || plain === "." || plain === "..") return "file"
-  return plain
 }
 
 const removeExpiredUploads = (root: string): void => {

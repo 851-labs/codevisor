@@ -1,5 +1,5 @@
 import { realpathSync, existsSync } from "node:fs"
-import { join, dirname } from "node:path"
+import { join, dirname, win32 } from "node:path"
 
 import { locateExecutableOnPath } from "@codevisor/agent-runtime"
 import type { Harness } from "@codevisor/api"
@@ -7,7 +7,7 @@ import { detectBrewPackage } from "@codevisor/updater"
 
 import type { HarnessLifecycleCore } from "./harness-lifecycle-core.js"
 import type { HarnessOperationRunner } from "./harness-lifecycle-execution.js"
-import { run } from "./harness-lifecycle-support.js"
+import { run, windowsHarnessCommand } from "./harness-lifecycle-support.js"
 
 type UninstallPlan =
   | { available: false; detail: string }
@@ -56,7 +56,10 @@ export const makeHarnessUninstall = (
         ? { available: false, detail: `${tool} is required to uninstall this installation` }
         : {
             available: true,
-            command: [executable, ...args].map(quote).join(" "),
+            command:
+              process.platform === "win32"
+                ? windowsHarnessCommand(executable, args)
+                : [executable, ...args].map(quote).join(" "),
             target,
             ...(extraEnv === undefined ? {} : { extraEnv })
           }
@@ -70,23 +73,23 @@ export const makeHarnessUninstall = (
       if (owned)
         return commandFor("brew", ["uninstall", ...(brew.cask ? ["--cask"] : []), brew.formula])
     }
+    const normalized = process.platform === "win32" ? target.replaceAll("\\", "/") : target
     for (const method of definition.installMethods ?? []) {
       if (method.kind === "npm" && method.packageName !== undefined) {
-        const marker = `/lib/node_modules/${method.packageName}/`
-        const index = target.indexOf(marker)
-        if (index > 0)
+        const prefix = npmGlobalPrefix(normalized, method.packageName, env)
+        if (prefix !== undefined)
           return commandFor("npm", [
             "uninstall",
             "--global",
             "--ignore-scripts",
             "--prefix",
-            target.slice(0, index),
+            prefix,
             method.packageName
           ])
       }
       if (method.kind === "uv" && method.packageName !== undefined) {
         const marker = `/uv/tools/${method.packageName}/`
-        const index = target.indexOf(marker)
+        const index = normalized.indexOf(marker)
         if (index >= 0)
           return commandFor("uv", ["tool", "uninstall", method.packageName], {
             UV_TOOL_DIR: target.slice(0, index) + "/uv/tools"
@@ -176,4 +179,25 @@ export const makeHarnessUninstall = (
       }
     }
   }
+}
+
+export const npmGlobalPrefix = (
+  target: string,
+  name: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): string | undefined => {
+  if (platform !== "win32") {
+    const index = target.indexOf(`/lib/node_modules/${name}/`)
+    return index > 0 ? target.slice(0, index) : undefined
+  }
+  const prefix =
+    env.npm_config_prefix ??
+    env.NPM_CONFIG_PREFIX ??
+    (env.APPDATA && win32.join(env.APPDATA, "npm"))
+  if (!prefix) return undefined
+  const root = win32.join(prefix, "node_modules", name)
+  const relative = win32.relative(root, target)
+  if (!relative || relative.startsWith("..") || win32.isAbsolute(relative)) return undefined
+  return prefix
 }

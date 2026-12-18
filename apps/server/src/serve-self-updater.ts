@@ -29,6 +29,8 @@ import { processShutdown } from "./infra/shutdown-hooks.js"
 import { failedApply, handOffToHostApp, latestApplyState } from "./serve-app-handoff.js"
 import { SERVER_PROCESS_TITLE, SERVER_UPDATE_CHECK_TTL_MS } from "./serve-boot.js"
 import type { CodevisorServerUpdater } from "./server.js"
+import { windowsRelease, windowsReleaseDirectory, windowsTarget } from "./windows-release.js"
+import { installWindowsUpdate, startWindowsUpdate } from "./windows-update.js"
 
 const APP_UPDATE_HANDOFF_EXIT_CODE = 85
 
@@ -71,6 +73,7 @@ const releaseArch = () => {
 }
 
 const releaseTarget = (): string | undefined => {
+  if (process.platform === "win32" && process.arch === "x64") return windowsTarget
   const platform = releasePlatform()
   const arch = releaseArch()
   return platform !== undefined && arch !== undefined ? `${platform}-${arch}` : undefined
@@ -146,7 +149,9 @@ export const makeSelfUpdater = (options: {
       }).catch(() => undefined)
       if (release !== undefined) return release
     }
-    return fetchManifestRelease(channel, target)
+    const release = await fetchManifestRelease(channel, target)
+    if (target === windowsTarget && release && !windowsRelease(release)) return undefined
+    return release
   }
 
   const check = async (checkOptions?: {
@@ -223,7 +228,7 @@ export const makeSelfUpdater = (options: {
 
     const target = requireReleaseTarget()
     const release = await releaseFor(channel, target, info.latestVersion)
-    const installRoot = resolveInstallRoot(process.argv[1])
+    const installRoot = target === windowsTarget ? undefined : resolveInstallRoot(process.argv[1])
     const runtimeRoot = await stageRelease(release, target, installRoot)
     await restartInto(release.version, runtimeRoot, installRoot)
     return true
@@ -259,11 +264,17 @@ export const makeSelfUpdater = (options: {
     target: string,
     installRoot: string | undefined
   ): Promise<string> => {
-    await reportPrune(updates.prune([release.version]))
+    if (target === windowsTarget && !windowsRelease(release))
+      throw new Error(
+        "The Windows server release is missing its build number or verified download links"
+      )
+    const key =
+      target === windowsTarget ? windowsReleaseDirectory(release.buildNumber) : release.version
+    await reportPrune(updates.prune([key]))
     try {
-      return await installRelease(release, target, installRoot)
+      return await installRelease(release, target, installRoot, updates.versionDirectory(key))
     } catch (cause) {
-      await reportPrune(updates.discard(release.version))
+      await reportPrune(updates.discard(key))
       throw explainDiskFull(cause, updates.directory)
     }
   }
@@ -271,13 +282,15 @@ export const makeSelfUpdater = (options: {
   const installRelease = async (
     release: ServerRelease,
     target: string,
-    installRoot: string | undefined
+    installRoot: string | undefined,
+    updateDir: string
   ): Promise<string> => {
-    const updateDir = updates.versionDirectory(release.version)
     const archivePath = join(updateDir, `codevisor-server-${target}.tar.gz`)
     mkdirSync(updateDir, { recursive: true })
     await downloadArchive(release, archivePath)
     await verifyChecksum(release, archivePath)
+    if (target === windowsTarget)
+      return installWindowsUpdate(updateDir, archivePath, release.buildNumber)
     if (installRoot === undefined) return extractRuntime(archivePath, join(updateDir, "runtime"))
 
     await installRuntime({
@@ -335,6 +348,11 @@ export const makeSelfUpdater = (options: {
     installRoot: string | undefined
   ): Promise<void> => {
     console.log(`Restarting into Codevisor server ${version}`)
+    if (process.platform === "win32") {
+      await startWindowsUpdate(runtimeRoot, options.dataDir, options.serveArgs)
+      setTimeout(() => void processShutdown.exit(0), 300)
+      return
+    }
     const plan = planRestart(process.env, process.geteuid?.() ?? 0)
     if (plan.kind === "systemd" && installRoot !== undefined) {
       const managerArgs = plan.userManager ? ["--user"] : []

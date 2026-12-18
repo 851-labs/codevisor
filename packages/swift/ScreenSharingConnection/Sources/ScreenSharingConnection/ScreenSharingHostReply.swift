@@ -1,4 +1,5 @@
 import CodevisorClient
+import Foundation
 
 struct ScreenSharingHostReply {
   static let engine = "v2"
@@ -38,6 +39,12 @@ struct ScreenSharingHostReply {
   var cannotSwitchDisplay: Bool { base.reason == .displayUnavailable }
 
   var advertisesAppSessions: Bool { base.abilities?.contains(ServerScreenSharingReply.appSessions) == true }
+
+  func offersVNCPreview(for target: String) -> Bool {
+    let prefix = "computer-use:"
+    return target.hasPrefix(prefix) && UUID(uuidString: String(target.dropFirst(prefix.count))) != nil
+      && base.displays.count == 1 && base.displays.first?.id == target
+  }
 
   func isCurrentHost(forTarget hasTarget: Bool) -> Bool {
     base.provider == "vnc" || advertisesAppSessions && (hasTarget || switchesDisplays)

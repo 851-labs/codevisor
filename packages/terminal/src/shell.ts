@@ -2,6 +2,8 @@ import { accessSync, constants } from "node:fs"
 import { userInfo } from "node:os"
 import { fileURLToPath } from "node:url"
 
+import { windowsPowerShell } from "@codevisor/processes/commands"
+
 import type { TerminalManagerConfig } from "./types.js"
 
 export const GHOSTTY_TERM = "xterm-ghostty"
@@ -35,6 +37,7 @@ export const resolveDefaultShell = (
   env: NodeJS.ProcessEnv
 ): string => {
   if (config.defaultShell !== undefined) return config.defaultShell
+  if ((config.platform ?? process.platform) === "win32") return windowsPowerShell(env)
 
   const canExecute = config.executableExists ?? executableExists
   const candidates = [env.SHELL, (config.userShell ?? userShellFromPasswd)()]

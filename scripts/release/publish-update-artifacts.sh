@@ -33,6 +33,21 @@ work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 sparkle_public_key="${CODEVISOR_SPARKLE_PUBLIC_KEY:-1FsNm9QTvUciP2sETZFfeTkWHCPjRNU6mEQ1wzqQz2k=}"
 
+server_targets=(linux-arm64 linux-x64 darwin-arm64 darwin-x64)
+if [[ "${WINDOWS_SERVER:-true}" != false ]]; then
+  server_targets+=(windows-x64)
+fi
+for target in "${server_targets[@]}"; do
+  archive="$artifact_dir/codevisor-server-$target.tar.gz"
+  [[ -f "$archive" && -f "$archive.sha256" ]] || { echo "Missing server artifact for $target" >&2; exit 1; }
+  expected_checksum="$(awk '{print $1}' "$archive.sha256")"
+  actual_checksum="$(sha256sum "$archive" | awk '{print $1}')"
+  if [[ "$actual_checksum" != "$expected_checksum" ]]; then
+    echo "Server checksum validation failed for $target" >&2
+    exit 1
+  fi
+done
+
 notes_name="release-notes-$tag.md"
 aws s3 cp "$release_notes" "s3://$bucket/$prefix/$notes_name" \
   --endpoint-url "$R2_S3_API_ENDPOINT" \
@@ -75,11 +90,9 @@ for arch in arm64; do
     --cache-control "public, max-age=60"
 done
 
-server_targets=(linux-arm64 linux-x64 darwin-arm64 darwin-x64)
 for target in "${server_targets[@]}"; do
   archive="$artifact_dir/codevisor-server-$target.tar.gz"
   checksum="$archive.sha256"
-  [[ -f "$archive" && -f "$checksum" ]] || { echo "Missing server artifact for $target" >&2; exit 1; }
   for file in "$archive" "$checksum"; do
     content_type=application/gzip
     [[ "$file" == *.sha256 ]] && content_type=text/plain

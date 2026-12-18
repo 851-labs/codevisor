@@ -2,10 +2,9 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { SavedProjectWork, type Sandbox } from "@codevisor/api"
-import type { SandboxProvider } from "@codevisor/sandboxes"
+import { sandboxRemote, type SandboxRemote, type SandboxProvider } from "@codevisor/sandboxes"
 import { Schema } from "effect"
 
-import { sandboxRemote, type SandboxRemote } from "./sandbox-remote.js"
 import { forgetBroughtBackChats, keptChatsOf, type KeptChats } from "./sandbox-saved-chats.js"
 import type { SandboxSetupProgress } from "./sandbox-setup-log.js"
 import type { SandboxDeps } from "./sandboxes.js"
@@ -45,7 +44,7 @@ export const keepWork = async (
   workspaceId: string
 ): Promise<KeptWork> => {
   try {
-    const remote = sandboxRemote(provider, machine.providerMachineId)
+    const remote = sandboxRemote(provider, machine)
     const saved = await remote.request("POST", savedWorkPath(machine.remoteProjectId))
     await deps.savedWork.put(workspaceId, decodeWork(saved))
     return { hasSavedWork: true }

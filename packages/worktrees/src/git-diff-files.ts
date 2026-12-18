@@ -32,7 +32,13 @@ export const gitBytes = async (
     child = execFile(
       command.command,
       command.args,
-      { cwd, encoding: "buffer", maxBuffer: heavyGit.maxBuffer, env: env ?? process.env },
+      {
+        windowsHide: true,
+        cwd,
+        encoding: "buffer",
+        maxBuffer: heavyGit.maxBuffer,
+        env: env ?? process.env
+      },
       (error, stdout, stderr) => resolve({ error, stdout, stderr })
     )
   })

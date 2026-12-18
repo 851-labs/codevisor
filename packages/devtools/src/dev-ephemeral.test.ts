@@ -28,6 +28,7 @@ const fakeRepo = async () => {
   await writeFile(join(root, "apps/server/dist/main.js"), "export {}\n")
   await writeFile(join(root, "packages/api/dist/index.js"), "export {}\n")
   await writeFile(join(root, "apps/www/public/install.sh"), "#!/bin/sh\necho install\n")
+  await writeFile(join(root, "apps/www/public/install.ps1"), "Write-Output 'install'\n")
   await writeFile(join(root, "bun.lock"), "{}\n")
   await writeFile(
     join(root, "scripts/release/detect-target.sh"),
@@ -93,6 +94,9 @@ test("the artifacts server hands out the working tree's installer and the built 
   }
 
   assert.deepEqual(await body("/install.sh"), [200, "#!/bin/sh\necho install\n"])
+  const windows = await fetch(url + "/install.ps1")
+  assert.equal(windows.headers.get("content-type"), "text/plain; charset=utf-8")
+  assert.equal(await windows.text(), "Write-Output 'install'\n")
   assert.deepEqual(await body("/codevisor-server-darwin-arm64.tar.gz"), [200, "archive"])
   assert.deepEqual(await body("/codevisor-server-darwin-arm64.tar.gz.sha256"), [200, "digest"])
   assert.equal((await body("/inputs.sha256"))[0], 404)

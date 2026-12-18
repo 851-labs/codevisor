@@ -1,5 +1,6 @@
 export * from "./automation-provider.js"
 export * from "./browser-cdp.js"
+export { browserFilename } from "./browser-downloads.js"
 export * from "./browser-use-provider.js"
 export type {
   BrowserPreviewState,
@@ -16,3 +17,5 @@ export * from "./browser-setup-broker.js"
 export * from "./code-executor.js"
 export * from "./codevisor-provider.js"
 export * from "./server-resources.js"
+export * from "./windows-desktop.js"
+export * from "./windows-previews.js"

@@ -11,6 +11,7 @@ import {
   openCodeCredentialPluginFiles,
   OPENCODE_MANAGED_METHODS,
   SEEDED_CREDENTIAL_PREFIX,
+  windowsClaudeAgentEnv,
   type ClaudeAgentLaunch,
   type SeededOpenCodeCredential
 } from "@codevisor/adapter-opencode"
@@ -120,6 +121,7 @@ const claudeAgentRuntimeEnv = async (
   root: string,
   claude: ClaudeAgentLaunch
 ): Promise<Record<string, string>> => {
+  if (process.platform === "win32") return windowsClaudeAgentEnv(claude)
   const launcher = join(root, "claude")
   await writeExecutable(launcher, claudeAgentLauncher)
   return claudeAgentEnv(launcher, claude)

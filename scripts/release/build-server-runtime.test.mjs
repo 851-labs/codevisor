@@ -42,6 +42,10 @@ const packageRuntime = async (t, extraFiles = {}, extraEnv = {}) => {
   const script = join(root, "scripts/release/build-server-runtime.sh")
   await mkdir(dirname(script), { recursive: true })
   await copyFile(new URL("./build-server-runtime.sh", import.meta.url), script)
+  await copyFile(
+    new URL("./installed-oauth-clients.mjs", import.meta.url),
+    join(dirname(script), "installed-oauth-clients.mjs")
+  )
   for (const [path, content] of Object.entries({ ...baseFiles, ...extraFiles })) {
     const destination = join(root, path)
     await mkdir(dirname(destination), { recursive: true })

@@ -56,7 +56,11 @@ const spawnRunner = (dataDir: string): RunnerConnection => {
       "--data-dir",
       dataDir
     ],
-    { detached: true, stdio: ["ignore", "inherit", "inherit", "pipe"] }
+    {
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", "inherit", "inherit", process.platform === "win32" ? "overlapped" : "pipe"]
+    }
   )
   const pipe = child.stdio[3]
   if (!(pipe instanceof Socket)) {

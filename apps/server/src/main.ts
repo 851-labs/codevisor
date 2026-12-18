@@ -15,7 +15,8 @@ Options:
                            the next 38, then lets the OS pick
   --name <name>            Server display name (default: "Local Codevisor" or hostname)
   --serverId <id>          Server identifier (default: local)
-  --auth <none|token>      Auth mode (default: none on 127.0.0.1, token otherwise)
+  --auth <none|token>      Token by default on Windows and non-loopback hosts.
+                           Direct localhost clients do not need a token.
   --kind <kind>            Server kind
   --direct-path <mode>     Direct LAN path: enabled or disabled (default: enabled)
   --db <path>              Database path (default: canonical data directory)

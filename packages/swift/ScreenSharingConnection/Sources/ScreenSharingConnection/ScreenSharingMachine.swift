@@ -4,7 +4,7 @@ import ScreenSharingV2
 
 public struct ScreenSharingMachine {
   public typealias MakeVNCTransport =
-    @MainActor (_ displayId: String, _ arbitratedByServer: Bool) -> any ScreenSharingTransport
+    @MainActor (_ displayId: String, _ options: ScreenSharingVNCTransport.Options) -> any ScreenSharingTransport
 
   public let id: String
   public var channel: @MainActor () -> any ScreenSharingHostChannel

@@ -62,7 +62,7 @@ export const watchOne = async (
   if (state === "gone") power.pendingStarts.delete(machine.id)
   if (power.pendingStarts.has(machine.id)) {
     try {
-      await startSandboxServer(deps, provider, machine.providerMachineId)
+      await startSandboxServer(deps, provider, machine.providerMachineId, machine.platform)
       power.pendingStarts.delete(machine.id)
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)

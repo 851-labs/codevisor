@@ -8,7 +8,7 @@ import type { WebSocket, WebSocketServer } from "ws"
 
 import type { ClientControlBroker } from "../infra/client-control.js"
 import {
-  isLocalhost,
+  isDirectLocalRequest,
   matchRoute,
   type CodevisorServerConfig,
   type CodevisorServerServices,
@@ -110,8 +110,8 @@ const acceptLivePreview = (upgrade: SocketUpgrade, url: URL): boolean => {
 const spliceScreenSharing = (upgrade: SocketUpgrade, url: URL): boolean => {
   const { config, request, socket, head, webSocketServer } = upgrade
   if (!isGetTo(request, url, VNC_SOCKET_PATH)) return false
-  const displays = config.desktops?.current()?.displays ?? []
   const asked = url.searchParams.get("displayId")
+  const displays = config.desktops?.current(asked ?? undefined)?.displays ?? []
   const relayed = displays.find((display) => displayIdOf(display) === asked) ?? displays[0]
   if (relayed === undefined) return false
 
@@ -224,13 +224,13 @@ const attachTerminal = (
 const isBrowserExtensionSocket = ({ services, request }: SocketUpgrade, url: URL): boolean =>
   isGetTo(request, url, "/v1/browser-use/extension/socket") &&
   services.mcp !== undefined &&
-  isLocalhost(request.socket.remoteAddress) &&
+  isDirectLocalRequest(request) &&
   request.headers.origin === BROWSER_EXTENSION_ORIGIN
 
 const isBrowserNativeHostSocket = ({ services, request }: SocketUpgrade, url: URL): boolean =>
   isGetTo(request, url, "/v1/browser-use/extension/native") &&
   services.mcp !== undefined &&
-  isLocalhost(request.socket.remoteAddress) &&
+  isDirectLocalRequest(request) &&
   request.headers.origin === undefined
 
 const isGetTo = (request: IncomingMessage, url: URL, pathname: string): boolean =>

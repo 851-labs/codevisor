@@ -44,7 +44,12 @@ const git = (
     execFile(
       command.command,
       command.args,
-      { cwd, maxBuffer: options.maxBuffer ?? 1024 * 1024, ...(env === undefined ? {} : { env }) },
+      {
+        windowsHide: true,
+        cwd,
+        maxBuffer: options.maxBuffer ?? 1024 * 1024,
+        ...(env === undefined ? {} : { env })
+      },
       (error, stdout, stderr) => {
         if (error !== null) {
           reject(new GitError(operation, gitFailureMessage(error, stderr)))
@@ -65,7 +70,7 @@ const gitRaw = (
     execFile(
       gitExecutable(env),
       args,
-      { cwd, ...(env === undefined ? {} : { env }) },
+      { windowsHide: true, cwd, ...(env === undefined ? {} : { env }) },
       (error, stdout, stderr) => {
         if (error !== null) {
           reject(new GitError(operation, gitFailureMessage(error, stderr)))
@@ -247,6 +252,7 @@ export const addWorktree = (
       args.push(startPoint)
     }
     const child = spawn(gitExecutable(env), args, {
+      windowsHide: true,
       cwd: repoDir,
       ...(env === undefined ? {} : { env })
     })
@@ -296,6 +302,7 @@ export const cloneRepository = (
 ): Promise<void> =>
   new Promise((resolve, reject) => {
     const child = spawn(cloneExecutable(env), ["clone", "--progress", "--", url, destination], {
+      windowsHide: true,
       env: { ...nonInteractiveGitEnvironment(env), GIT_PROGRESS_DELAY: "0", LC_ALL: "C" },
       ...(signal === undefined ? {} : { signal })
     })

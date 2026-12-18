@@ -160,7 +160,7 @@ export const detectInstallOrigin = (
     readonly realpath?: (path: string) => string
   } = {}
 ): InstallOrigin => {
-  const real = resolveBinaryPath(binaryPath, options.realpath)
+  const real = resolveBinaryPath(binaryPath, options.realpath).replaceAll("\\", "/")
   if (/\/uv\/tools\/[^/]+\//.test(real)) return "uv"
   if (real.includes("/node_modules/")) return "npm"
   if (real.includes("/Cellar/") || real.includes("/Caskroom/") || real.includes("/homebrew/")) {
@@ -168,7 +168,9 @@ export const detectInstallOrigin = (
   }
   if (/\.app\//.test(real)) return "appBundle"
   const envHome = process.env.HOME
-  const home = options.home ?? (envHome === undefined || envHome === "" ? homedir() : envHome)
+  const home = (
+    options.home ?? (envHome === undefined || envHome === "" ? homedir() : envHome)
+  ).replaceAll("\\", "/")
   if (home.length > 0 && real.startsWith(`${home}/`)) {
     return /\/\.[^/]+\//.test(real.slice(home.length)) ? "curl" : "standalone"
   }

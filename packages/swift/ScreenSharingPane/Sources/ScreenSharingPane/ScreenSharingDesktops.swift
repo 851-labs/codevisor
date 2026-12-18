@@ -74,7 +74,6 @@ public final class ScreenSharingDesktops {
     guard sources.machineName(machineId) != nil, var machine = machine(machineId, sources) else { return nil }
 
     machine.target = target
-    machine.makeVNCTransport = nil
     targetMachines.insert(machineId)
     startWatching(machineId, sources)
     return manager.connection(for: machine)
@@ -104,12 +103,12 @@ public final class ScreenSharingDesktops {
   ) -> ScreenSharingMachine.MakeVNCTransport? {
     guard let openSocket = sources.openVNCSocket else { return nil }
 
-    return { [appName] displayId, arbitratedByServer in
+    return { [appName] displayId, options in
       ScreenSharingVNCTransport(
         open: {
           let relay = RFBWebSocketTransport(socket: try await openSocket(machineId, displayId))
           return try await VNCConnection.open(transport: relay, password: nil)
-        }, arbitratedByServer: arbitratedByServer, viewerName: appName,
+        }, options: options, viewerName: appName,
         keys: VNCKeyTranslator(layout: VNCUnitedStatesKeyLayout.layout), scroll: .touch)
     }
   }

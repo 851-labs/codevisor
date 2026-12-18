@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@codevisor/api": "workspace:*",
+    "@codevisor/processes": "workspace:*",
     "@codevisor/git-hosts": "workspace:*"
   },
   "devDependencies": {

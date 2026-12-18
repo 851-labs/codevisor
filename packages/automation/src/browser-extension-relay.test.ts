@@ -214,7 +214,7 @@ describe("portable browser extension archive", () => {
     }
   })
 
-  it("extracts to files anyone can read, even with Info-ZIP unzip", async () => {
+  it("extracts readable extension files with the platform's ZIP tool", async () => {
     const parent = await mkdtemp(join(tmpdir(), "codevisor-archive-modes-"))
     temporaryDirectories.push(parent)
     const root = join(parent, "extension")
@@ -223,11 +223,17 @@ describe("portable browser extension archive", () => {
     await writeFile(join(root, "icons", "16.png"), "png", { mode: 0o600 })
     const extracted = join(parent, "extracted")
 
-    await promisify(execFile)("unzip", ["-q", createBrowserExtensionArchive(root), "-d", extracted])
-
-    for (const file of ["manifest.json", join("icons", "16.png")]) {
-      expect((await stat(join(extracted, file))).mode & 0o777).toBe(0o644)
+    const archive = createBrowserExtensionArchive(root)
+    if (process.platform === "win32") {
+      await mkdir(extracted)
+      await promisify(execFile)("tar.exe", ["-xf", archive, "-C", extracted])
+    } else {
+      await promisify(execFile)("unzip", ["-q", archive, "-d", extracted])
+      for (const file of ["manifest.json", join("icons", "16.png")]) {
+        expect((await stat(join(extracted, file))).mode & 0o777).toBe(0o644)
+      }
     }
+    expect(await readFile(join(extracted, "icons", "16.png"), "utf8")).toBe("png")
     expect(await readFile(join(extracted, "manifest.json"), "utf8")).toBe('{"name":"Codevisor"}')
   })
 
@@ -243,10 +249,12 @@ describe("portable browser extension archive", () => {
       writeFile(join(root, ".DS_Store"), "omit"),
       writeFile(join(root, "nested", ".DS_Store"), "omit")
     ])
-    await symlink(join(root, "manifest.json"), join(root, "linked.json"))
+    if (process.platform === "win32")
+      await symlink(join(root, "nested"), join(root, "linked"), "junction")
+    else await symlink(join(root, "manifest.json"), join(root, "linked.json"))
     const archive = createBrowserExtensionArchive(root)
     const bytes = await readFile(archive)
-    expect((await stat(archive)).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32") expect((await stat(archive)).mode & 0o777).toBe(0o600)
     expect((await readdir(parent)).toSorted()).toEqual(["Codevisor.zip", "extension"])
     const expected = [
       { name: "empty", text: "", offset: 0 },

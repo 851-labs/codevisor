@@ -1,20 +1,21 @@
 export class VNCControlArbiter {
   private readonly viewers = new Map<
     number,
-    { send: (text: string) => void; arbitrated: boolean }
+    { send: (text: string) => void; release: () => void; arbitrated: boolean }
   >()
   private controller: number | undefined
   private nextId = 1
   private latest: number | undefined
 
-  join(send: (text: string) => void): number {
+  join(send: (text: string) => void, release: () => void = () => undefined): number {
     const id = this.nextId++
-    this.viewers.set(id, { send, arbitrated: false })
+    this.viewers.set(id, { send, release, arbitrated: false })
     this.latest = id
     return id
   }
 
   leave(id: number): void {
+    this.viewers.get(id)?.release()
     this.viewers.delete(id)
     if (this.controller === id) this.controller = undefined
     if (this.latest === id) this.latest = [...this.viewers.keys()].at(-1)
@@ -36,6 +37,7 @@ export class VNCControlArbiter {
       const previous = this.controller
       this.controller = id
       if (previous !== undefined && previous !== id) {
+        this.viewers.get(previous)?.release()
         const by =
           typeof name === "string" && name.trim() !== ""
             ? name.trim().slice(0, 100)
@@ -44,6 +46,7 @@ export class VNCControlArbiter {
       }
       viewer.send(JSON.stringify({ type: "granted" }))
     } else if (type === "release" && this.controller === id) {
+      viewer.release()
       this.controller = undefined
     }
   }

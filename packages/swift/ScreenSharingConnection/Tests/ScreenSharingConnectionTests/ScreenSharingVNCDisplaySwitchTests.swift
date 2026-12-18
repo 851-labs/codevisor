@@ -36,12 +36,12 @@ struct ScreenSharingVNCDisplaySwitchTests {
     host.unavailable = unavailable
     let harness = ConnectionHarness(host: host)
     let opened = OpenedDisplays()
-    harness.makeVNCTransport = { displayId, arbitratedByServer in
+    harness.makeVNCTransport = { displayId, options in
       opened.ids.append(displayId)
       let reached = unreachable.contains(displayId) ? Self.closedPort : port
       return ScreenSharingVNCTransport(
         open: { try await VNCConnection.open(host: "127.0.0.1", port: reached, password: "secret") },
-        arbitratedByServer: arbitratedByServer)
+        options: options)
     }
     return (harness, opened)
   }

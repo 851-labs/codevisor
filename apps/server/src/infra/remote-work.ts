@@ -1,6 +1,7 @@
 import { join } from "node:path"
 
 import type { FileService, MirrorStore } from "@codevisor/files"
+import { commandShell } from "@codevisor/processes/commands"
 
 import type { LaunchEnvironment } from "../desktop/desktop-environment.js"
 import { makeExecTasks, type ExecTasks } from "./exec-tasks.js"
@@ -28,7 +29,7 @@ export const makeRemoteWorkServices = (
 ): RemoteWorkServices => {
   const execTasks = makeExecTasks({
     directory: join(dataDir, "exec-tasks"),
-    shell: process.env.SHELL || "/bin/sh",
+    shell: commandShell(process.env),
     env: () => launchEnvironment(process.env)
   })
   const remoteExecTasks = makeRemoteExecTasks({ self, link, local: execTasks })

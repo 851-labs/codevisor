@@ -22,7 +22,11 @@ public final class ScreenSharingAudioPlayer: Sendable {
     buffer.targetFrames = Int(min(0.4, max(0.02, seconds)) * ScreenSharingAudioFormat.sampleRate)
   }
 
-  public func start(failed: @escaping @Sendable (any Error) -> Void = { _ in }) { output.start(failed: failed) }
+  public func start(
+    ready: @escaping @Sendable () -> Void = {}, failed: @escaping @Sendable (any Error) -> Void = { _ in }
+  ) {
+    output.start(ready: ready, failed: failed)
+  }
 
   public func setVolume(_ volume: Float) { output.setVolume(volume) }
 
@@ -90,7 +94,7 @@ public final class ScreenSharingAudioPlayer: Sendable {
 
     init(buffer: ScreenSharingAudioJitterBuffer) { self.buffer = buffer }
 
-    func start(failed: @escaping @Sendable (any Error) -> Void) {
+    func start(ready: @escaping @Sendable () -> Void, failed: @escaping @Sendable (any Error) -> Void) {
       queue.async { [self] in
         guard source == nil else { return }
         let buffer = buffer
@@ -109,6 +113,7 @@ public final class ScreenSharingAudioPlayer: Sendable {
         do {
           try engine.start()
           source = node
+          ready()
         } catch {
           engine.detach(node)
           failed(error)

@@ -1,11 +1,11 @@
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process"
-import { randomUUID } from "node:crypto"
+import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { createConnection, type Socket } from "node:net"
 import { join } from "node:path"
 
 import { CallToolResultSchema } from "@modelcontextprotocol/core"
 import type { CallToolResult } from "@modelcontextprotocol/server"
+import ffmpeg from "ffmpeg-static"
 
 import type { AutomationToolProvider } from "./automation-provider.js"
 import { computerResultApp, textToolResult } from "./automation-provider.js"
@@ -13,16 +13,13 @@ import { makeRecordingArtifacts } from "./computer-use-recording-artifacts.js"
 import { makeComputerUseRepls } from "./computer-use-repl.js"
 import { computerUseTools } from "./computer-use-tools.js"
 import { waitForComputerState } from "./computer-use-wait.js"
+import { connectChildHelper, jsonLineClient, type HelperClient } from "./desktop-helper.js"
 import { findServerResource, type ServerResourceOptions } from "./server-resources.js"
 import { recordOrEmpty } from "./unknown-values.js"
+import { windowsDesktopHelper, windowsDesktopStatus } from "./windows-desktop.js"
+import type { WindowsPreviews } from "./windows-previews.js"
 
 export { computerUseTools } from "./computer-use-tools.js"
-interface PendingRequest {
-  readonly resolve: (value: unknown) => void
-  readonly reject: (cause: Error) => void
-  readonly cleanup: () => void
-}
-
 const HOUSEKEEPING_TIMEOUT_MS = 30_000
 const NATIVE_REPLY_MARGIN_MS = 1_000
 
@@ -36,89 +33,10 @@ const housekeepingSignal = (): AbortSignal => {
   return controller.signal
 }
 
-const abortError = (signal: AbortSignal): Error =>
-  signal.reason instanceof Error ? signal.reason : new Error("Computer Use request was cancelled")
-
 const toolResult = (value: unknown): CallToolResult => {
   const parsed = CallToolResultSchema.safeParse(value)
   if (!parsed.success) throw new Error("Computer Use helper returned an invalid tool result")
   return parsed.data
-}
-
-interface HelperClient {
-  readonly request: (
-    payload: Readonly<Record<string, unknown>>,
-    signal: AbortSignal
-  ) => Promise<unknown>
-  readonly close: () => Promise<void>
-  readonly isClosed: () => boolean
-}
-
-const jsonLineClient = (
-  write: (line: string) => void,
-  closeTransport: () => Promise<void>,
-  subscribe: (onData: (data: Buffer) => void, onClose: (cause?: Error) => void) => void,
-  dropConnectionOnCancel: boolean
-): HelperClient => {
-  const pending = new Map<string, PendingRequest>()
-  let buffer = ""
-  let closed: Error | undefined
-  const failAll = (cause = new Error("Computer Use helper closed")) => {
-    closed = cause
-    for (const request of pending.values()) {
-      request.cleanup()
-      request.reject(cause)
-    }
-    pending.clear()
-  }
-  const close = async () => {
-    failAll()
-    await closeTransport()
-  }
-  subscribe((data) => {
-    buffer += data.toString("utf8")
-    while (true) {
-      const newline = buffer.indexOf("\n")
-      if (newline < 0) break
-      const line = buffer.slice(0, newline)
-      buffer = buffer.slice(newline + 1)
-      if (line.trim().length === 0) continue
-      try {
-        const message = recordOrEmpty(JSON.parse(line))
-        if (typeof message.id !== "string") continue
-        const request = pending.get(message.id)
-        if (request === undefined) continue
-        pending.delete(message.id)
-        request.cleanup()
-        if (typeof message.error === "string")
-          request.reject(Object.assign(new Error(message.error), { code: message.code }))
-        else request.resolve(message.result)
-      } catch {}
-    }
-  }, failAll)
-  return {
-    request: (payload, signal) => {
-      if (closed !== undefined) return Promise.reject(closed)
-      if (signal.aborted) return Promise.reject(abortError(signal))
-      const id = randomUUID()
-      return new Promise<unknown>((resolve, reject) => {
-        const onAbort = () => {
-          pending.delete(id)
-          reject(abortError(signal))
-          if (dropConnectionOnCancel) void close()
-        }
-        signal.addEventListener("abort", onAbort, { once: true })
-        pending.set(id, {
-          resolve,
-          reject,
-          cleanup: () => signal.removeEventListener("abort", onAbort)
-        })
-        write(`${JSON.stringify({ id, ...payload })}\n`)
-      })
-    },
-    close,
-    isClosed: () => closed !== undefined
-  }
 }
 
 const stablePathHash = (value: string): string => {
@@ -227,34 +145,22 @@ const linuxHelperStatus = (): { readonly available: boolean; readonly detail?: s
 const connectLinuxHelper = async (): Promise<HelperClient> => {
   const script = linuxComputerUseHelperPath()
   if (script === undefined) throw new Error("The Linux Computer Use helper is not installed")
-  const processHandle: ChildProcessWithoutNullStreams = spawn("python3", [script], {
-    env: process.env,
-    stdio: ["pipe", "pipe", "pipe"]
+  return connectChildHelper("python3", [script], process.env)
+}
+
+const connectWindowsHelper = async (dataDir: string): Promise<HelperClient> => {
+  const status = windowsDesktopStatus()
+  if (!status.available) throw new Error(status.detail)
+  return connectChildHelper(windowsDesktopHelper, ["computer"], {
+    ...process.env,
+    CODEVISOR_RECORDING_DIRECTORY: join(dataDir, "computer-use-recordings"),
+    CODEVISOR_FFMPEG: typeof ffmpeg === "string" ? ffmpeg : undefined
   })
-  let stderr = ""
-  processHandle.stdin.on("error", () => undefined)
-  processHandle.stderr.on("data", (chunk: Buffer) => {
-    stderr = `${stderr}${chunk.toString("utf8")}`.slice(-8_000)
-  })
-  return jsonLineClient(
-    (line) => processHandle.stdin.write(line),
-    async () => {
-      processHandle.stdin.end()
-      processHandle.kill("SIGTERM")
-    },
-    (onData, onClose) => {
-      processHandle.stdout.on("data", onData)
-      processHandle.once("error", onClose)
-      processHandle.once("exit", (code) =>
-        onClose(new Error(stderr.trim() || `Linux Computer Use helper exited with ${code}`))
-      )
-    },
-    false
-  )
 }
 
 const connectPlatformHelper = (dataDir: string): Promise<HelperClient> => {
   if (process.platform === "darwin") return connectMacHelper(dataDir)
+  if (process.platform === "win32") return connectWindowsHelper(dataDir)
   if (process.platform === "linux") return connectLinuxHelper()
   return Promise.reject(new Error(`Computer Use is unavailable on ${process.platform}`))
 }
@@ -265,12 +171,13 @@ const permissionRequired = (cause: unknown): boolean =>
   cause instanceof Error && "code" in cause && cause.code === "accessibilityRequired"
 
 export const makeComputerUseProvider = (
-  dataDir: string
+  dataDir: string,
+  previews?: WindowsPreviews
 ): AutomationToolProvider & {
   readonly ensureSetup: () => Promise<void>
   readonly status: () => Readonly<Record<string, unknown>>
 } => {
-  const perSessionConnections = process.platform === "darwin"
+  const perSessionConnections = process.platform === "darwin" || process.platform === "win32"
   const helpers = new Map<string, Promise<HelperClient>>()
   const repls = makeComputerUseRepls()
   const recordingArtifacts = makeRecordingArtifacts()
@@ -282,6 +189,7 @@ export const makeComputerUseProvider = (
         ? { available: false, detail: "Open the native Codevisor app to use Computer Use" }
         : { available: true }
     }
+    if (process.platform === "win32") return windowsDesktopStatus()
     if (process.platform === "linux") {
       if (linuxStatus?.available !== true) linuxStatus = linuxHelperStatus()
       return linuxStatus
@@ -333,6 +241,7 @@ export const makeComputerUseProvider = (
         return textToolResult(`Unknown Computer Use tool: ${toolName}`, true)
       }
       const signal = context.signal ?? new AbortController().signal
+      let observed: ((value: unknown) => void) | undefined
       try {
         if (toolName === "js") {
           if (typeof args.code !== "string") return textToolResult("code is required", true)
@@ -341,6 +250,7 @@ export const makeComputerUseProvider = (
           )
         }
         if (toolName === "reset") {
+          previews?.end(context.sessionId)
           await repls.reset(context.sessionId)
           return textToolResult(JSON.stringify({ reset: true }))
         }
@@ -378,17 +288,17 @@ export const makeComputerUseProvider = (
           )
         }
         if (
-          process.platform !== "darwin" &&
+          !perSessionConnections &&
           (toolName === "find" ||
             (toolName === "get_app_state" && args.element_index !== undefined))
         ) {
           return textToolResult(
-            "find and element_index reads are currently available in the native macOS Codevisor app.",
+            "find and element_index reads are available on macOS and Windows.",
             true
           )
         }
         if (
-          process.platform !== "darwin" &&
+          !perSessionConnections &&
           [
             "list_recording_targets",
             "start_recording",
@@ -396,33 +306,32 @@ export const makeComputerUseProvider = (
             "recording_status"
           ].includes(toolName)
         ) {
-          return textToolResult(
-            "Screen recording is currently available in the native macOS Codevisor app.",
-            true
-          )
+          return textToolResult("Screen recording is available on macOS and Windows.", true)
         }
-        const result = toolResult(
-          await (
-            await connect(context.sessionId)
-          ).request(
-            {
-              type: "tool",
-              sessionId: context.sessionId,
-              agentLabel: context.agentLabel,
-              tool: toolName,
-              arguments: args,
-              ...(context.deadline === undefined
-                ? {}
-                : {
-                    budgetMs: Math.max(
-                      0,
-                      Math.floor(context.deadline - performance.now() - NATIVE_REPLY_MARGIN_MS)
-                    )
-                  })
-            },
-            signal
-          )
+        if (typeof args.app === "string") observed = previews?.observe(context.sessionId)
+        const reply = await (
+          await connect(context.sessionId)
+        ).request(
+          {
+            type: "tool",
+            sessionId: context.sessionId,
+            agentLabel: context.agentLabel,
+            tool: toolName,
+            arguments: args,
+            ...(context.deadline === undefined
+              ? {}
+              : {
+                  budgetMs: Math.max(
+                    0,
+                    Math.floor(context.deadline - performance.now() - NATIVE_REPLY_MARGIN_MS)
+                  )
+                })
+          },
+          signal
         )
+        const { preview, ...content } = recordOrEmpty(reply)
+        const result = toolResult(content)
+        observed?.(preview)
         const app = computerResultApp(result)
         if (app !== undefined) context.onApp?.(app)
         if (toolName === "stop_recording" || toolName === "recording_status") {
@@ -430,6 +339,7 @@ export const makeComputerUseProvider = (
         }
         return result
       } catch (cause) {
+        observed?.(undefined)
         const { requestPermissions, ...retryContext } = context
         if (requestPermissions !== undefined && permissionRequired(cause)) {
           const allowed = await requestPermissions()
@@ -441,6 +351,7 @@ export const makeComputerUseProvider = (
       }
     },
     finishTurn: async (sessionId) => {
+      previews?.end(sessionId)
       if (!perSessionConnections) return
       void helpers
         .get(helperKey(sessionId))
@@ -448,6 +359,7 @@ export const makeComputerUseProvider = (
         .catch(() => undefined)
     },
     closeSession: async (sessionId) => {
+      previews?.end(sessionId)
       await repls.reset(sessionId)
       const active = await helpers.get(helperKey(sessionId))?.catch(() => undefined)
       await active
@@ -457,6 +369,7 @@ export const makeComputerUseProvider = (
       recordingArtifacts.closeSession(sessionId)
     },
     close: async () => {
+      previews?.clear()
       await repls.close()
       recordingArtifacts.clear()
       const pending = [...helpers.values()]

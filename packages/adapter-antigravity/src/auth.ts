@@ -1,4 +1,4 @@
-import type { HarnessAuthInspection } from "@codevisor/agent-runtime"
+import { harnessInvocation, type HarnessAuthInspection } from "@codevisor/agent-runtime"
 
 import type { AgyRunResult } from "./client.js"
 import { signedOut } from "./protocol.js"
@@ -180,7 +180,7 @@ export const startAgyLogin = async (options: AgyLoginOptions): Promise<AgyLogin>
 /* v8 ignore start */
 export const spawnAgyTerminal: AgyTerminalSpawner = async (request) => {
   const pty = await import("node-pty")
-  const child = pty.spawn(request.command, [...request.args], {
+  const child = pty.spawn(...harnessInvocation(request.command, request.args), {
     cols: 160,
     rows: 48,
     cwd: request.cwd,

@@ -54,7 +54,11 @@ public final class RemoteDirectoryCreationModel {
     }
 
     let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-    let path = (parentPath as NSString).appendingPathComponent(name)
+    guard ServerFilePath.isValidName(name, in: parentPath) else {
+      errorMessage = "The folder name contains an invalid character."
+      return nil
+    }
+    let path = ServerFilePath.appending(name, to: parentPath)
     isCreating = true
     errorMessage = nil
     defer { isCreating = false }

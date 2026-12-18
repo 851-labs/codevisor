@@ -2,7 +2,8 @@ import { execFile, spawn } from "node:child_process"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-import type { HarnessInstallMethodSpec } from "@codevisor/agent-runtime"
+import { harnessInvocation, type HarnessInstallMethodSpec } from "@codevisor/agent-runtime"
+import { commandShell, shellInvocation } from "@codevisor/processes/commands"
 import { Effect } from "effect"
 
 import type { LifecycleProcess } from "./harness-lifecycle-types.js"
@@ -23,41 +24,18 @@ export const METHOD_PREFERENCE: ReadonlyArray<HarnessInstallMethodSpec["kind"]> 
   "uv"
 ]
 
-export const installCommand = (spec: HarnessInstallMethodSpec): string => {
-  switch (spec.kind) {
-    case "brew":
-      return `brew install ${spec.cask === true ? "--cask " : ""}${spec.formula ?? ""}`.trim()
-    case "npm":
-      return `npm install -g ${spec.ignoreScripts === true ? "--ignore-scripts " : ""}${[spec.packageName, ...(spec.additionalPackages ?? [])].filter(Boolean).join(" ")}`.trim()
-    case "uv":
-      return `uv tool install ${spec.packageName ?? ""}${spec.python === undefined ? "" : ` --python ${spec.python}`}`.trim()
-    default:
-      return spec.command ?? ""
-  }
-}
+export { installCommand, upgradeCommand } from "@codevisor/agent-runtime"
 
-export const upgradeCommand = (spec: HarnessInstallMethodSpec): string => {
-  switch (spec.kind) {
-    case "brew":
-      return `brew upgrade ${spec.cask === true ? "--cask " : ""}${spec.formula ?? ""}`.trim()
-    case "npm":
-      return `npm install -g ${spec.ignoreScripts === true ? "--ignore-scripts " : ""}${[
-        spec.packageName,
-        ...(spec.additionalPackages ?? [])
-      ]
-        .filter(Boolean)
-        .map((name) => `${name}@latest`)
-        .join(" ")}`.trim()
-    case "uv":
-      return `uv tool upgrade ${spec.packageName ?? ""}`.trim()
-    default:
-      return spec.command ?? ""
-  }
+export const windowsHarnessCommand = (path: string, args: ReadonlyArray<string>): string => {
+  const [executable, params] = harnessInvocation(path, args, "win32")
+  const operands = [executable, ...params].map((value) => "'" + value.replaceAll("'", "''") + "'")
+  return "& " + operands.join(" ")
 }
 
 export const defaultSpawnShell = (command: string, env: NodeJS.ProcessEnv): LifecycleProcess => {
-  const shell = env.SHELL !== undefined && env.SHELL !== "" ? env.SHELL : "/bin/sh"
-  const child = spawn(shell, ["-lc", command], {
+  const shell = commandShell(env)
+  const child = spawn(...shellInvocation(shell, command), {
+    windowsHide: true,
     detached: process.platform !== "win32",
     env,
     stdio: ["ignore", "pipe", "pipe"]

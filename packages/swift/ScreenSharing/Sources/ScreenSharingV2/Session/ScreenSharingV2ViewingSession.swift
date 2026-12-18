@@ -20,7 +20,7 @@ public final class ScreenSharingV2ViewingSession: ScreenSharingSimulatorSession 
 
   private let connection: any ScreenSharingV2Connection
   private let channels: ScreenSharingV2Channels
-  private let audio: ScreenSharingV2ViewerAudio
+  private let audio: ScreenSharingViewerAudio
   private var viewer: ScreenSharingV2Viewer?
   private var watcher: Task<Void, Never>?
   private var closed = false
@@ -33,7 +33,7 @@ public final class ScreenSharingV2ViewingSession: ScreenSharingSimulatorSession 
       feedBox.sendDatagram(kind, payload)
     }
     frames = ScreenSharingFrameMailbox()
-    audio = ScreenSharingV2ViewerAudio(channel: channels.audio, metrics: metrics)
+    audio = ScreenSharingViewerAudio(channel: channels.audio, metrics: metrics)
     self.feedBox = feedBox
     wireChannels()
   }
@@ -44,12 +44,12 @@ public final class ScreenSharingV2ViewingSession: ScreenSharingSimulatorSession 
     try await channels.open(on: connection, token: token)
     guard !closed else { throw CancellationError() }
 
-    let audio = audio
+    let audioSink = audio.sink
     let channels = channels
     let feed = ScreenSharingV2MediaFeed(transport: await connection.openMedia()) { kind, payload in
       if kind == .audio, let packet = try? ScreenSharingAudioMessage.decode(payload), case .packet(let packet) = packet
       {
-        audio.sink.receive(packet)
+        audioSink.receive(packet)
       } else {
         Task { @MainActor in channels.receiveDatagram(kind, payload) }
       }

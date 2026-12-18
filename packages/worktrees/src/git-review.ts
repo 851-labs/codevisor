@@ -1,3 +1,5 @@
+import { normalize } from "node:path"
+
 import type { GitDiff, GitDiffMode, GitRefBranch, GitRefs } from "@codevisor/api"
 
 import { diffFiles } from "./git-diff-files.js"
@@ -191,7 +193,9 @@ export const gitDiff = async (
 ): Promise<GitDiff> => {
   const { env } = options
   await assertWorkTree(dir)
-  const repositoryRoot = await runGit("toplevel", ["rev-parse", "--show-toplevel"], dir, env)
+  const repositoryRoot = normalize(
+    await runGit("toplevel", ["rev-parse", "--show-toplevel"], dir, env)
+  )
   const { oldTree, newTree, base } = await comparedTrees(dir, mode, options.base, env)
   const revision = `${oldTree}..${newTree}`
   const header = { mode, repositoryRoot, ...(base === undefined ? {} : { base }), revision }

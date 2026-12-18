@@ -1,10 +1,9 @@
-import { makeFakeSandboxProvider, type ExecRequest } from "@codevisor/sandboxes"
+import { makeFakeSandboxProvider, sandboxRemote, type ExecRequest } from "@codevisor/sandboxes"
 import { describe, expect, it } from "vitest"
 
 import { run } from "../server-context.js"
 import { makeServices } from "../test-support.js"
 import { pushRemainingAgents } from "./sandbox-agents.js"
-import { sandboxRemote } from "./sandbox-remote.js"
 import { pushOneWaySync } from "./sandbox-sync.js"
 
 const stamp = (wallMs: number) => ({ wallMs, counter: 0, deviceId: "owner" })
@@ -27,7 +26,10 @@ const remoteAnswering = (
       return { ...answer, stderr: answer.exitCode === 0 ? "" : "not yet" }
     }
   })
-  return { requests, remote: sandboxRemote(provider, "fake-1") }
+  return {
+    requests,
+    remote: sandboxRemote(provider, { providerMachineId: "fake-1", platform: "linux" })
+  }
 }
 
 const ready = JSON.stringify([{ id: "codex", readiness: { state: "ready" } }])

@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
+import { rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -23,6 +24,9 @@ export interface ChromeBrowser {
 }
 
 export type ChromeFixturePages = (origins: ChromeFixtureOrigins) => Readonly<Record<string, string>>
+
+export const removeChromeTestDirectory = (directory: string) =>
+  rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 
 export const toolValue = (result: CallToolResult): unknown => {
   const message = result.content
@@ -68,7 +72,7 @@ export const chromeBrowserSuite = (projectId: string, pages: ChromeFixturePages)
     } finally {
       server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))
-      rmSync(directory, { recursive: true, force: true })
+      await removeChromeTestDirectory(directory)
       vi.restoreAllMocks()
     }
   })

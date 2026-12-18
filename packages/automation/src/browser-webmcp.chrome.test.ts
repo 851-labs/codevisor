@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -6,6 +6,7 @@ import { join } from "node:path"
 import type { CallToolResult } from "@modelcontextprotocol/server"
 import { afterAll, beforeAll, describe, expect, it as baseIt } from "vitest"
 
+import { removeChromeTestDirectory } from "./browser-chrome-test-support.js"
 import { makeBrowserUseProvider } from "./browser-use-provider.js"
 
 const toolsPage = `<!doctype html><title>Shop</title>
@@ -41,11 +42,15 @@ document.modelContext.registerTool({
 document.modelContext.registerTool({
   name: "wait_forever",
   description: "Never finishes until canceled",
-  execute: (_input, { signal }) => new Promise((_resolve, reject) => {
-    signal.addEventListener("abort", () => {
+  execute: (_input, { signal } = {}) => new Promise((_resolve, reject) => {
+    const onCancel = () => {
       document.querySelector("#aborted").textContent = "yes"
       reject(new Error("aborted"))
-    })
+    }
+    if (signal) signal.addEventListener("abort", onCancel, { once: true })
+    else window.addEventListener("toolcancel", event => {
+      if (event.toolName === "wait_forever") onCancel()
+    }, { once: true })
   })
 })
 document.modelContext.registerTool({
@@ -97,7 +102,7 @@ afterAll(async () => {
     else process.env.CODEVISOR_BROWSER_HEADLESS = previousHeadless
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))
-    rmSync(directory, { recursive: true, force: true })
+    await removeChromeTestDirectory(directory)
   }
 })
 

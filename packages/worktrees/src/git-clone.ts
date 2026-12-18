@@ -135,6 +135,7 @@ export const probeRemote = (
   return new Promise((resolve) => {
     const child = spawn(installation.path, ["ls-remote", "-q", url, "HEAD"], {
       env: nonInteractiveGitEnvironment(env),
+      windowsHide: true,
       stdio: ["ignore", "ignore", "pipe"],
       timeout: timeoutMs,
       killSignal: "SIGKILL",

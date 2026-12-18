@@ -29,6 +29,21 @@ it("gives a stored download its suggested name, once", () => {
   expect(readFileSync(named, "utf8")).toBe("report")
 })
 
+it("keeps downloaded bytes accessible under a name the host can open", () => {
+  const directory = downloads()
+  for (const [guid, suggested, windows] of [
+    ["report", "Résumé 2:00?.pdf", "Résumé 2_00_.pdf"],
+    ["device", "Aux.txt", "_Aux.txt"],
+    ["trailing", "graph.jpg. ", "graph.jpg"]
+  ] as const) {
+    writeFileSync(join(directory, guid), "downloaded")
+    const path = namedDownloadPath(directory, download(guid, suggested))
+    const expected = process.platform === "win32" ? windows : suggested
+    expect(path).toBe(join(directory, "named", guid, expected))
+    expect(readFileSync(path, "utf8")).toBe("downloaded")
+  }
+})
+
 it("keeps a name inside the downloads folder whatever the page suggests", () => {
   const directory = downloads()
   for (const guid of ["two", "three", "four"]) writeFileSync(join(directory, guid), guid)

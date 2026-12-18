@@ -4,6 +4,8 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 
 import { CdpConnection, delay } from "./browser-cdp.js"
+import { windowsBrowserPaths, windowsBrowserRunning } from "./browser-windows.js"
+import { isRecord } from "./unknown-values.js"
 
 const systemChromeCandidates = (taskHome: string | undefined): Array<string> => {
   if (process.platform === "darwin")
@@ -21,6 +23,7 @@ const systemChromeCandidates = (taskHome: string | undefined): Array<string> => 
       "/usr/bin/chromium",
       "/snap/bin/chromium"
     ]
+  if (process.platform === "win32") return windowsBrowserPaths(process.env)
   return []
 }
 
@@ -47,6 +50,8 @@ const downloadedChromiumCandidates = (root: string): Array<string> => {
     ]
   if (process.platform === "linux")
     return [join(root, "chrome-linux64", "chrome"), join(root, "chrome-linux", "chrome")]
+  if (process.platform === "win32")
+    return [join(root, "chrome-win64", "chrome.exe"), join(root, "chrome-win", "chrome.exe")]
   return []
 }
 
@@ -86,6 +91,7 @@ export const runBrowserInstaller = async (browsersDir: string): Promise<void> =>
   const cli = join(dirname(packageJson), "cli.js")
   await new Promise<void>((resolve, reject) => {
     const child = spawn(process.execPath, [cli, "install", "chromium", "--no-shell"], {
+      windowsHide: true,
       env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: browsersDir },
       stdio: ["ignore", "inherit", "inherit"]
     })
@@ -97,17 +103,17 @@ export const runBrowserInstaller = async (browsersDir: string): Promise<void> =>
   })
 }
 
-const devToolsEndpoint = (profileDir: string): string | undefined => {
-  const file = join(profileDir, "DevToolsActivePort")
-  if (!existsSync(file)) return undefined
-  const [port, path] = readFileSync(file, "utf8").trim().split(/\r?\n/)
-  return port !== undefined && path !== undefined ? `ws://127.0.0.1:${port}${path}` : undefined
-}
-
 const connectExistingProfile = async (profileDir: string): Promise<CdpConnection | undefined> => {
-  const endpoint = devToolsEndpoint(profileDir)
-  if (endpoint === undefined) return undefined
-  return CdpConnection.connect(endpoint).catch(() => undefined)
+  let contents: string
+  try {
+    contents = readFileSync(join(profileDir, "DevToolsActivePort"), "utf8")
+  } catch (cause) {
+    if (isRecord(cause) && (cause.code === "ENOENT" || cause.code === "EBUSY")) return undefined
+    throw cause
+  }
+  const [port, path] = contents.trim().split(/\r?\n/)
+  if (!port || !path) return undefined
+  return CdpConnection.connect(`ws://127.0.0.1:${port}${path}`).catch(() => undefined)
 }
 
 export interface ManagedBrowserLaunchEnvironment {
@@ -217,28 +223,31 @@ const startManagedBrowser = async (
       ...(userAgent === undefined ? [] : [`--user-agent=${userAgent}`]),
       "--no-startup-window"
     ],
-    { stdio: "ignore" }
+    { windowsHide: true, stdio: "ignore" }
   )
   let launchError: Error | undefined
   processHandle.once("error", (cause) => {
     launchError = cause
   })
-  const deadline = Date.now() + managedBrowserStartupTimeoutMs
-  while (Date.now() < deadline) {
-    if (launchError !== undefined) throw launchError
-    if (processHandle.exitCode !== null) {
-      throw new Error(`Chromium exited during startup with ${processHandle.exitCode}`)
+  const deadline = performance.now() + managedBrowserStartupTimeoutMs
+  try {
+    while (performance.now() < deadline) {
+      if (launchError !== undefined) throw launchError
+      if (processHandle.exitCode !== null || processHandle.signalCode) {
+        throw new Error(
+          `Chromium exited during startup with ${processHandle.exitCode ?? processHandle.signalCode}`
+        )
+      }
+      const connection = await connectExistingProfile(profileDir)
+      if (connection) return { connection, processHandle }
+      await delay(100)
     }
-    const endpoint = devToolsEndpoint(profileDir)
-    if (endpoint !== undefined) {
-      try {
-        return { connection: await CdpConnection.connect(endpoint), processHandle }
-      } catch {}
-    }
-    await delay(100)
+    throw new Error("Timed out waiting for Chromium's debugging endpoint")
+  } catch (cause) {
+    launchedProfiles.delete(profileDir)
+    if (processHandle.exitCode === null && !processHandle.signalCode) processHandle.kill("SIGTERM")
+    throw cause
   }
-  processHandle.kill("SIGTERM")
-  throw new Error("Timed out waiting for Chromium's debugging endpoint")
 }
 
 export const launchManagedBrowser = async (
@@ -271,6 +280,7 @@ export const launchManagedBrowser = async (
 
 export const userChromiumIsRunning = (): boolean => {
   if (process.env.CODEVISOR_BROWSER_CDP_URL !== undefined) return true
+  if (process.platform === "win32") return windowsBrowserRunning()
   if (process.platform !== "darwin" && process.platform !== "linux") return false
   const names =
     process.platform === "darwin"

@@ -461,11 +461,21 @@ describe("the cloud sandbox manager", { timeout: 30_000 }, () => {
       1
     )
 
-    await world.manager.retry(failed.id)
+    const destroy = world.provider.destroy
+    const during = vi.fn()
+    vi.spyOn(world.provider, "destroy").mockImplementationOnce(async (id) => {
+      during(await world.deps.records.existing(failed.id))
+      await destroy(id)
+    })
+    const retry = await world.manager.retry(failed.id)
     const waited = await world.manager.wait(failed.id, 60_000)
     await world.settled()
 
     expect(failed.state).toBe("failed")
+    expect(retry.state).toBe("creating")
+    expect(during).toHaveBeenCalledWith(
+      expect.objectContaining({ state: "creating", providerMachineId: failed.providerMachineId })
+    )
     expect(waited.id).toBe(failed.id)
     expect([...world.provider.machines.keys()]).toEqual([waited.providerMachineId])
     expect(await world.deps.records.existing(failed.id)).toMatchObject({

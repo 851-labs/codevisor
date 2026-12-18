@@ -9,6 +9,8 @@ import type {
 } from "@codevisor/api"
 import {
   readProfileOptions,
+  sandboxRemote,
+  type SandboxRemote,
   type BootstrapRequest,
   type SandboxFieldValues,
   type SandboxProvider,
@@ -40,7 +42,6 @@ import {
 import { adoptPlaceholders, archiveAgainAfterFailedRestore } from "./sandbox-placeholder.js"
 import { makeSandboxPowerState } from "./sandbox-power.js"
 import { connectionOf, profileOrMissing } from "./sandbox-profile-record.js"
-import { sandboxRemote, type SandboxRemote } from "./sandbox-remote.js"
 import {
   harnessOf,
   newRecord,
@@ -368,7 +369,7 @@ const provision = async (
   await record.advance({ ...joined, state: "syncing" })
   checkpoint()
   setup.stage("sync")
-  const remote = sandboxRemote(provider, created.providerMachineId)
+  const remote = sandboxRemote(provider, created)
   const firstHarness = planned.harness()
   const credentials = await deps.credentials.version()
   const report = await deps.sync(remote, firstHarness)

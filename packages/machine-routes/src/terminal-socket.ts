@@ -156,6 +156,10 @@ export const attachTerminalSocket = async (
   let deferredResync: number | undefined
   const lost = (): void => webSocket.terminate()
   const subscribed = (unsubscribe: () => void): void => {
+    if (webSocket.readyState !== WebSocket.OPEN) {
+      unsubscribe()
+      return
+    }
     disconnect = unsubscribe
     if (deferredResync === undefined) return
     const fromSeq = deferredResync
@@ -188,14 +192,6 @@ export const attachTerminalSocket = async (
     ...options.flowControl,
     resync: resubscribe
   })
-  if (options.protocol >= 2) webSocket.send(JSON.stringify({ type: "ready", seq: 0, protocol: 2 }))
-  try {
-    subscribed(await run(terminal.connectTerminal(terminalId, options.lastOutputSeq, sink, lost)))
-  } catch (cause) {
-    sendError(webSocket, cause)
-    webSocket.close()
-    return
-  }
   const handlePing = (message: unknown): boolean => {
     if (
       !(
@@ -215,7 +211,7 @@ export const attachTerminalSocket = async (
     }
     return true
   }
-  webSocket.on("message", (data: Buffer) => {
+  const receive = (data: Buffer) => {
     let message: unknown
     try {
       message = JSON.parse(data.toString())
@@ -243,6 +239,12 @@ export const attachTerminalSocket = async (
           webSocket.send(JSON.stringify({ type: "ack", seq: 0, clientSeq: frame.clientSeq }))
         }
       })
+  }
+  let early: Buffer[] | undefined = []
+  webSocket.on("message", (data: Buffer) => {
+    if (early === undefined) return receive(data)
+    early.push(data)
+    webSocket.pause()
   })
   webSocket.on("close", () => {
     disconnect?.()
@@ -257,4 +259,17 @@ export const attachTerminalSocket = async (
       terminal.releaseClient(terminalId, clientId)
     }
   })
+  if (options.protocol >= 2) webSocket.send(JSON.stringify({ type: "ready", seq: 0, protocol: 2 }))
+  try {
+    subscribed(await run(terminal.connectTerminal(terminalId, options.lastOutputSeq, sink, lost)))
+    if (webSocket.readyState === WebSocket.OPEN) {
+      for (const data of early) receive(data)
+    }
+  } catch (cause) {
+    if (webSocket.readyState === WebSocket.OPEN) sendError(webSocket, cause)
+    webSocket.close()
+  } finally {
+    early = undefined
+    webSocket.resume()
+  }
 }

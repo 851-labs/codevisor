@@ -6,12 +6,12 @@ import {
   type GitHostProvider,
   type GitSignIn
 } from "@codevisor/api"
+import type { SandboxRemote } from "@codevisor/sandboxes"
 import { cloneUrlHost } from "@codevisor/worktrees"
 
 import { HttpFailure } from "../server-context.js"
 import { field } from "../unknown-values.js"
 import { copiesToSandboxes, type SavedGitSignIns } from "./git-sign-ins.js"
-import type { SandboxRemote } from "./sandbox-remote.js"
 import type { SandboxSetupProgress } from "./sandbox-setup-log.js"
 
 export interface SandboxGitDeps {

@@ -81,6 +81,7 @@ const startGit = (args: ReadonlyArray<string>, options: GitOptions) =>
   spawn(gitExecutable(options.env), [...args], {
     env: { ...process.env, ...options.env, GIT_TERMINAL_PROMPT: "0" },
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"]
   })
 

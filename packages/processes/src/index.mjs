@@ -3,6 +3,9 @@ import { readlink } from "node:fs/promises"
 import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
 
+import { readWindowsProcesses } from "./windows.ts"
+
+export { readWindowsGpu } from "./windows.ts"
 export {
   ownedProcesses,
   stopTreeOnExit,
@@ -43,6 +46,7 @@ export function parseProcessTable(output) {
 /** @param {{includeCommand?: boolean}} [options]
  * @returns {Promise<ProcessTableEntry[]>} */
 export async function readProcessTable({ includeCommand = true } = {}) {
+  if (process.platform === "win32") return readWindowsProcesses(includeCommand)
   const fields = `pid=,ppid=,pgid=,lstart=,stat=${includeCommand ? ",command=" : ""}`
   const { stdout } = await exec("ps", ["-axo", fields], {
     env: { ...process.env, LC_ALL: "C" },
@@ -112,7 +116,7 @@ export function sameProcess(expected, actual) {
 
 /** @param {number} pid @returns {Promise<ProcessIdentity | undefined>} */
 export async function processIdentity(pid) {
-  return (await readProcessTable()).find(
+  return (await readProcessTable({ includeCommand: false })).find(
     (entry) => entry.pid === pid && !entry.state.startsWith("Z")
   )
 }
@@ -128,6 +132,7 @@ function parseLsofCwd(output) {
 /** @param {number} pid @param {NodeJS.Platform} [platform] @returns {Promise<string | undefined>} */
 export async function processCwd(pid, platform = process.platform) {
   try {
+    if (platform === "win32") return undefined
     if (platform === "linux") return await readlink(`/proc/${pid}/cwd`)
     const { stdout } = await exec("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"])
     return parseLsofCwd(stdout)
