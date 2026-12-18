@@ -1,8 +1,8 @@
 import type { Sandbox } from "@codevisor/api"
 
 import type { ManagerDeps } from "./manager-deps.js"
-import { startSandbox, stopSandbox } from "./power.js"
-import { destroySandbox, recipientsFor } from "./teardown.js"
+import { stopSandbox } from "./power.js"
+import { destroySandbox, recipientsFor, recoverForCleanup } from "./teardown.js"
 import { workspaceIsArchived } from "./workspace-archive.js"
 
 export interface ArchiveCandidate {
@@ -36,7 +36,8 @@ export const migratePausedArchive = async (deps: ManagerDeps, sandbox: Sandbox):
     archiveMigration: { state: "pending", retryAt: now + retryDelayMs }
   }
   await deps.records.put(attempt)
-  const awake = await startSandbox(deps, attempt, "cleanup")
+  const awake = await recoverForCleanup(deps, attempt)
+  if (awake === undefined) return
   try {
     if (await workspaceIsArchived(deps, awake)) {
       await destroySandbox(deps, awake, "workspace")

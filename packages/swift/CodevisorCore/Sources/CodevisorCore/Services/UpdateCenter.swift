@@ -54,7 +54,7 @@ public final class UpdateCenter {
 
   public var machineGroups: [UpdateMachineGroup] {
     let byMachine = Dictionary(grouping: components, by: \.machineId)
-    return machines.allMachines.compactMap { machine in
+    return machines.persistentMachines.compactMap { machine in
       guard let rows = byMachine[machine.id], !rows.isEmpty else { return nil }
       return UpdateMachineGroup(
         id: machine.id,
@@ -93,7 +93,7 @@ public final class UpdateCenter {
   }
 
   private var serverComponents: [UpdateComponent] {
-    machines.allMachines.compactMap { machine in
+    machines.persistentMachines.compactMap { machine in
       if machine.isLocal { return nil }
       guard let connection = machines.connectionsById[machine.id],
         connection.updateInfo != nil || connection.dataUpgradeProgress != nil
@@ -103,7 +103,7 @@ public final class UpdateCenter {
   }
 
   private var orderedMachineIds: [String] {
-    machines.allMachines.map(\.id)
+    machines.persistentMachines.map(\.id)
   }
 
   private var harnessComponents: [UpdateComponent] {
@@ -174,7 +174,8 @@ public final class UpdateCenter {
         dismissedHarnessFailures["harness:\(machineId):\(harness.id)"] = harness.lifecycle
       }
     }
-    for connection in machines.connectionsById.values where connection.updatePhase != .updating {
+    for id in orderedMachineIds {
+      guard let connection = machines.connectionsById[id], connection.updatePhase != .updating else { continue }
       if case .failed = connection.updatePhase, case .failed = connection.availability {
         retryMachines.append(connection.machineId)
       }
@@ -208,7 +209,7 @@ public final class UpdateCenter {
       if force { isCheckingForUpdates = false }
     }
     let retryMachines = force ? resetFailures() : []
-    let unprobed = machines.allMachines.map(\.id).filter { machines.connectionsById[$0]?.status == nil }
+    let unprobed = orderedMachineIds.filter { machines.connectionsById[$0]?.status == nil }
     await withTaskGroup(of: Void.self) { group in
       for machineId in retryMachines {
         group.addTask { await self.machines.retryMachine(machineId) }
@@ -224,7 +225,7 @@ public final class UpdateCenter {
     }
     await machines.refreshServerUpdates(force: force)
     let listed = listedHarnessIds?()
-    for machine in machines.allMachines {
+    for machine in machines.persistentMachines {
       guard machines.connectionsById[machine.id]?.status?.isReachable == true else {
         continue
       }
@@ -261,6 +262,7 @@ public final class UpdateCenter {
   }
 
   public func noteHarnessLifecycleChanged(onServer serverId: String) {
+    guard !machines.isSandbox(serverId) else { return }
     Task {
       await self.refreshHarnesses(onMachine: serverId)
       await self.runDeferredRefreshIfSettled()
