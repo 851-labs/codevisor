@@ -1,3 +1,4 @@
+import { channel as diagnosticsChannel } from "node:diagnostics_channel"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
@@ -114,6 +115,8 @@ const machineEnvironment = (): MachineEnvironment => {
   return { shell, directory }
 }
 
+const sessionActivity = diagnosticsChannel("codevisor.harness-kit.activity")
+
 const machineRuntime = (
   host: RunnerHost,
   { shell: shellEnv, directory: directoryEnv }: MachineEnvironment,
@@ -121,6 +124,9 @@ const machineRuntime = (
 ): AgentRuntimeService =>
   makeAgentRuntime({
     providerFactories,
+    ...(sessionActivity.hasSubscribers && {
+      onSessionActivity: (activity, key) => sessionActivity.publish({ activity, agent: key.agent })
+    }),
     resolveEnv: () => {
       directoryEnv.clear()
       return shellEnv.refresh()
@@ -130,6 +136,10 @@ const machineRuntime = (
   })
 
 const closeLoadedSessions = async (runtime: AgentRuntimeService): Promise<void> => {
+  if (runtime.closeAllSessions) {
+    await Promise.race([runtime.closeAllSessions(), sleep(sessionCloseLimitMs)])
+    return
+  }
   const closing = runtime
     .loadedAgentSessionIds()
     .map((sessionId) =>

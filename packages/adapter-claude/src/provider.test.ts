@@ -1,4 +1,4 @@
-import type { RuntimeEvent } from "@codevisor/agent-runtime"
+import { makeAgentRuntime, withSessions, type RuntimeEvent } from "@codevisor/agent-runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { makeClaudeProvider } from "./provider.js"
@@ -325,6 +325,48 @@ describe("ClaudeProvider", () => {
     const ended = events.map(payloadOf).filter((payload) => payload.turnState === "ended")
     expect(ended).toHaveLength(1)
     expect(ended[0]).not.toHaveProperty("stopDetail")
+  })
+
+  it("lets the session manager bound stream recovery without sending the prompt twice", async ({
+    onTestFinished
+  }) => {
+    const fake = new FakeQuery()
+    const resumed = new FakeQuery()
+    fake.successors.push(resumed)
+    const activity = vi.fn()
+    const runtime = makeAgentRuntime({
+      env: {},
+      onSessionActivity: activity,
+      providerFactories: [withSessions(() => makeProvider(fake), true, { recoveryDelaysMs: [0] })]
+    })
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    onTestFinished(async () => {
+      await runtime.closeAllSessions?.()
+      log.mockRestore()
+    })
+    const events: RuntimeEvent[] = []
+    const created = run(
+      runtime.createAgentSession("claude-code", "/tmp", (event) => {
+        events.push(event)
+      })
+    )
+    fake.push(initMessage())
+    const id = await created
+    const prompt = run(runtime.prompt(id, "do work"))
+    await fake.nextPrompt()
+    fake.finish()
+    await Promise.race([resumed.nextPrompt(), prompt])
+    expect(resumed.options?.resume).toBe(id)
+    expect(resumed.userMessages.map((m) => m.message.content)).toEqual([
+      expect.stringContaining("interrupted and restarted")
+    ])
+    resumed.finish()
+    await prompt
+    expect(activity.mock.calls.filter(([e]) => e === "recover")).toHaveLength(1)
+    expect(events.map(payloadOf).filter((event) => event.turnState === "ended")).toHaveLength(1)
+    expect(
+      log.mock.calls.filter(([message]) => String(message).includes("claude_process_ended"))
+    ).toHaveLength(2)
   })
 
   it("ends the turn with a retryable reason once stream resumptions are exhausted", async () => {

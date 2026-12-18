@@ -70,7 +70,7 @@ export interface ServerSessionOptions {
   readonly emit: RuntimeEmit
   readonly harnessName: string
   readonly account?: HarnessAccountContext
-  readonly release: () => void
+  readonly release: () => void | Promise<void>
   readonly newMessageID: () => string
   readonly readable: Readable
   readonly readText?: ReadText
@@ -264,6 +264,7 @@ export const openServerSession = (
       const current = active
       active = undefined
       fold = { ...fold, turn: undefined }
+      steers.clear()
       current?.fail(failure)
     }
   })()
@@ -309,16 +310,20 @@ export const openServerSession = (
     )
     const current = active!
     fold = { ...fold, turn: { inputID: id, started: false, pending: new Set([id]) } }
-    try {
-      await submit(input, id)
-    } catch (cause) {
-      if (active === current) {
-        active = undefined
-        fold = { ...fold, turn: undefined }
+    const completed = await Promise.all([submit(input, id), outcome]).then(
+      ([, result]) => result,
+      (cause: unknown) => {
+        if (active === current) {
+          active = undefined
+          fold = { ...fold, turn: undefined }
+        }
+        if (failure !== undefined) return failure
+        throw cause
       }
-      throw cause
-    }
-    const { terminal, turn } = await outcome
+    )
+    if (completed instanceof Error)
+      return failedTurnResult({ type: "transport", message: completed.message })
+    const { terminal, turn } = completed
     const error = terminal === "interrupted" ? undefined : turnFailure(turn)
     if (error !== undefined) return failedTurnResult(error)
     await sendUsage(turn)
@@ -394,6 +399,8 @@ export const openServerSession = (
       : result
 
   const handle: AgentSessionHandle = {
+    exited: () => failure !== undefined || server.exited?.() === true,
+    canRelease: () => active === undefined && (fold.turn?.pending.size ?? 0) === 0,
     prompt: (input) =>
       Effect.gen(function* () {
         const beforeTurn = options.account?.beforeTurn
@@ -412,11 +419,6 @@ export const openServerSession = (
     steer: (input) => adapterPromise("steer", () => steer(normalizePromptInput(input))),
     cancel: Effect.gen(function* () {
       yield* adapterPromise("cancel", cancelTurn)
-      yield* adapterPromise("cancelTurnEnd", () =>
-        options.emit(
-          turnLifecycleEvent(info.id, randomUUID(), "ended", { stopReason: "cancelled" })
-        )
-      )
       return { runtimeState: "reusable" as const }
     }),
     setMode: (modeId) =>
@@ -464,7 +466,7 @@ export const openServerSession = (
       }
       options.abort()
       await pump
-      options.release()
+      await options.release()
     })
   }
 

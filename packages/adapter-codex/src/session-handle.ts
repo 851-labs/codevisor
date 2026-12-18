@@ -39,6 +39,14 @@ const cancelTurn = (session: CodexSession) =>
 
 export const handleFor = (session: CodexSession): AgentSessionHandle => ({
   exited: () => session.exited,
+  canRelease: () =>
+    session.activeTurnId === undefined &&
+    session.heldTurnId === undefined &&
+    session.pendingPrompt === undefined &&
+    session.pendingQuestions.size === 0 &&
+    session.asyncQuestion === undefined &&
+    session.collabRunTurns.size === 0 &&
+    session.lastEmittedGoal?.status !== "active",
   cancel: cancelTurn(session),
   pauseForRestart: adapterPromise("pauseForRestart", async () => {
     const turnId = session.activeTurnId

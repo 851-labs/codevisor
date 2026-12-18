@@ -47,6 +47,37 @@ afterEach(() => {
 })
 
 describe("Antigravity chat", () => {
+  it("settles a prompt after its terminal update reaches the event sink", async ({
+    onTestFinished
+  }) => {
+    const agy = fakeConnector()
+    const ended = Promise.withResolvers<void>()
+    const receiving = Promise.withResolvers<void>()
+    const chat = await startAgyChat(
+      async (event) => {
+        if (record(event.payload).turnState === "ended") {
+          receiving.resolve()
+          await ended.promise
+        }
+      },
+      { connector: agy.connector, command: "/bin/agy", cwd: "/repo", env: {}, models }
+    )
+    onTestFinished(() => {
+      ended.resolve()
+      chat.close()
+    })
+    const settled = vi.fn()
+    const pending = chat.prompt("one").then(settled)
+    const active = agy.processes[0]!
+    await active.sends()
+    active.result()
+    await receiving.promise
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(settled).not.toHaveBeenCalled()
+    ended.resolve()
+    await pending
+    expect(settled).toHaveBeenCalledExactlyOnceWith({ stopReason: "end_turn" })
+  })
   it("runs agy headless with full access on the chosen model's variant", async () => {
     const { chat, first } = await start({ extraArgs: ["--gemini_dir=/profile/gemini"] })
     expect(first.request).toEqual({
@@ -363,8 +394,15 @@ describe("Antigravity chat", () => {
     await first.sends()
     first.exit("agy exited: panic: nil map")
     await expect(done).resolves.toEqual({ stopReason: "end_turn" })
-    expect(turnStates(events.updates()).at(-1)!.stopDetail).toBe("agy exited: panic: nil map")
+    expect(turnStates(events.updates()).at(-1)).toMatchObject({
+      stopKind: "harnessFailed",
+      stopDetail: "agy exited: panic: nil map"
+    })
     first.exit()
+    expect(turnStates(events.updates()).map((entry) => entry.turnState)).toEqual([
+      "started",
+      "ended"
+    ])
     const next = chat.prompt("again")
     const second = await agy.spawned(2)
     await second.sends()

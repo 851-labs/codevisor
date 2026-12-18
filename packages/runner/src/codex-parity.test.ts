@@ -1,6 +1,11 @@
 import { makeCodexProvider, wireCodexClient } from "@codevisor/adapter-codex"
 import { kitCodexClient, makeKitCodexPool } from "@codevisor/adapter-harness-kit"
-import { makeAgentRuntime, type NdjsonTransport, type RuntimeEvent } from "@codevisor/agent-runtime"
+import {
+  makeAgentRuntime,
+  withSessions,
+  type NdjsonTransport,
+  type RuntimeEvent
+} from "@codevisor/agent-runtime"
 import { Effect } from "effect"
 import { describe, expect, it, vi } from "vitest"
 
@@ -35,6 +40,14 @@ const replyFor = (method: string, params: Frame): unknown => {
             hidden: false,
             defaultReasoningEffort: "medium",
             supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "Medium" }]
+          },
+          {
+            id: "advanced",
+            model: "advanced",
+            displayName: "Advanced",
+            hidden: false,
+            defaultReasoningEffort: "high",
+            supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }]
           }
         ]
       }
@@ -135,27 +148,38 @@ const output = () => {
   }
 }
 
-const setup = (mode: string) => {
+const setup = (mode: string, idleTimeoutMs?: number) => {
   const servers: ReturnType<typeof server>[] = []
   const wire = mode === "regular" ? wireCodexClient : kitCodexClient
+  const activity = vi.fn()
+  const nextWorker = Promise.withResolvers<ReturnType<typeof server>>()
   const runtime = makeAgentRuntime({
+    onSessionActivity: activity,
     env: {},
     locateExecutable: () => "/bin/codex",
     providerFactories: [
-      (environment) =>
-        makeCodexProvider(environment, {
-          connector: async () => {
-            const next = server()
-            servers.push(next)
-            return { ...wire(next.transport), killAndWait: next.killAndWait }
-          },
-          ...(mode === "shared" ? { acquire: makeKitCodexPool() } : {}),
-          versionReader,
-          configFileReader: () => undefined
-        })
+      withSessions(
+        (environment) =>
+          makeCodexProvider(environment, {
+            connector: async () => {
+              const next = server()
+              servers.push(next)
+              if (servers.length === 2) nextWorker.resolve(next)
+              return { ...wire(next.transport), killAndWait: next.killAndWait }
+            },
+            ...(mode === "shared" ? { acquire: makeKitCodexPool() } : {}),
+            versionReader,
+            configFileReader: () => undefined
+          }),
+        mode !== "regular",
+        {
+          strategy: mode === "shared" ? "shared" : "per-session",
+          ...(idleTimeoutMs === undefined ? {} : { idleTimeoutMs })
+        }
+      )
     ]
   })
-  return { runtime, servers }
+  return { runtime, servers, activity, nextWorker: nextWorker.promise }
 }
 
 const decision = (choice: string) => ({
@@ -165,7 +189,7 @@ const decision = (choice: string) => ({
 
 describe.each(["regular", "kit", "shared"])("Codex runner using %s", (mode) => {
   it("resumes configuration, accepts image and skill input, steers and updates goals", async () => {
-    const { runtime, servers } = setup(mode)
+    const { runtime, servers, activity } = setup(mode)
     const chat = output()
     const metadata = await run(runtime.loadAgentSession("codex", "a", cwd, chat.sink))
     expect(metadata.modes?.availableModes.some((m) => m.id === "read-only")).toBe(true)
@@ -213,6 +237,9 @@ describe.each(["regular", "kit", "shared"])("Codex runner using %s", (mode) => {
     expect(await done).toMatchObject({ stopReason: "end_turn" })
     await run(runtime.closeAgentSession("a"))
     expect(app.close).toHaveBeenCalledOnce()
+    expect(activity.mock.calls.map(([event]) => event)).toEqual(
+      mode === "regular" ? [] : ["resume", "prompt", "release", "close"]
+    )
   })
 
   it("recovers both active chats on replacement workers without resubmitting either prompt", async () => {
@@ -347,6 +374,62 @@ describe.each(["regular", "kit", "shared"])("Codex runner using %s", (mode) => {
     await run(runtime.closeAgentSession(id))
     expect(copy.close).toHaveBeenCalledOnce()
   })
+})
+
+it("restores the Codex fork ID, permission mode and model's effective effort after eviction", async ({
+  onTestFinished
+}) => {
+  const { runtime, servers, activity, nextWorker } = setup("shared", 0)
+  onTestFinished(async () => {
+    await runtime.closeAllSessions?.()
+  })
+  const chat = output()
+  const id = await run(
+    runtime.createAgentSession("codex", cwd, chat.sink, undefined, undefined, {
+      forkFrom: "parent"
+    })
+  )
+  await run(runtime.setMode(id, "read-only"))
+  await run(runtime.setConfigOption(id, "model", "advanced"))
+  await run(runtime.setConfigOption(id, "effort", "high"))
+  const settings = await run(runtime.setConfigOption(id, "model", "test"))
+  expect(settings.find((setting) => setting.id === "effort")?.currentValue).toBe("medium")
+  for (const input of ["first", "follow-up"]) {
+    const info = await run(runtime.loadAgentSession("codex", id, cwd, chat.sink))
+    expect(info.modes?.currentModeId).toEqual("read-only")
+    expect(servers).toHaveLength(1)
+    const started =
+      input === "first"
+        ? servers[0]!.nextStart(id)
+        : nextWorker.then((worker) => worker.nextStart(id))
+    const turn = run(runtime.prompt(id, input))
+    await Promise.race([started, turn])
+    const app = servers.at(-1)!
+    expect(app.sent.find((f) => f.method === "turn/start")?.params).toMatchObject({
+      threadId: id,
+      approvalPolicy: "on-request",
+      model: "test",
+      effort: "medium"
+    })
+    app.notify("turn/completed", { threadId: id, turn: { id: "turn", status: "completed" } })
+    await turn
+    expect(app.close).toHaveBeenCalledOnce()
+    expect(runtime.loadedAgentSessionIds()).toEqual([id])
+  }
+  expect(servers).toHaveLength(2)
+  expect(activity.mock.calls.map(([event]) => event)).toEqual([
+    "fork",
+    "attach",
+    "prompt",
+    "release",
+    "attach",
+    "resume",
+    "prompt",
+    "release"
+  ])
+  expect(
+    servers.flatMap((worker) => worker.sent).filter((frame) => frame.method === "thread/fork")
+  ).toHaveLength(1)
 })
 
 it("the production opt-in preserves provider identities and leaves the prototype separate", () => {

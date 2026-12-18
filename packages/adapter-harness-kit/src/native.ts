@@ -3,6 +3,7 @@ import {
   type HarnessAccountContext,
   type NdjsonTransport
 } from "@codevisor/agent-runtime"
+import { createWorkerPool } from "@lil-tech/harness-kit"
 import { acpStream, initializeAcp, type AcpHandshake } from "@lil-tech/harness-kit/acp"
 import { openClaudeCodeQuery as kitClaudeQuery } from "@lil-tech/harness-kit/claude-code"
 import { createCodexClient, createCodexPool, type CodexClient } from "@lil-tech/harness-kit/codex"
@@ -29,6 +30,21 @@ const bindOAuth = (sources: Set<OAuth>, principal: string): OAuth => ({
     return next
   }
 })
+
+const makeKitServerPool = <
+  W extends { readonly stop: () => Promise<void>; readonly exited?: () => boolean }
+>() => {
+  const pool = createWorkerPool<W>(
+    (server) => server.stop(),
+    (server) => server.exited?.() === true
+  )
+  return {
+    acquire: async (scope: string, start: () => Promise<W>) => {
+      const lease = await pool.acquire(digest([scope]), start)
+      return { server: lease.worker, release: () => lease.release() }
+    }
+  }
+}
 
 const makeKitCodexPool = () => {
   const accounts = new Map<string, Set<OAuth>>()
@@ -130,4 +146,11 @@ const harnessKitSelection = (setting: string | undefined) => {
   }
 }
 
-export { kitAcpWire, harnessKitSelection, kitClaudeQuery, kitCodexClient, makeKitCodexPool }
+export {
+  kitAcpWire,
+  harnessKitSelection,
+  kitClaudeQuery,
+  kitCodexClient,
+  makeKitCodexPool,
+  makeKitServerPool
+}

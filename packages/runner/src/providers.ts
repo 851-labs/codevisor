@@ -10,12 +10,13 @@ import {
   kitClaudeQuery,
   kitCodexClient,
   makeHarnessKitProvider,
-  makeKitCodexPool
+  makeKitCodexPool,
+  makeKitServerPool
 } from "@codevisor/adapter-harness-kit"
 import { makeMuseProvider } from "@codevisor/adapter-muse"
-import { makeOpenCodeProvider } from "@codevisor/adapter-opencode"
+import { makeOpenCodeProvider, type OpenCodeServer } from "@codevisor/adapter-opencode"
 import { makePiProvider } from "@codevisor/adapter-pi"
-import type { ProviderFactory } from "@codevisor/agent-runtime"
+import { withSessions, type ProviderFactory } from "@codevisor/agent-runtime"
 
 const agentProviderFactories = (
   dataDir: string,
@@ -28,20 +29,35 @@ const agentProviderFactories = (
     authenticationMethod: (harness, env) =>
       harness === "antigravity-acp" && env.GEMINI_API_KEY ? "gemini-api-key" : undefined
   })
-  const codex = {
-    ...(kit.codex ? { connector: makeCodexConnector(kitCodexClient) } : {}),
-    ...(kit.shared ? { acquire: makeKitCodexPool() } : {})
-  }
+  const codex: ProviderFactory = (environment) =>
+    makeCodexProvider(environment, {
+      ...(kit.codex ? { connector: makeCodexConnector(kitCodexClient) } : {}),
+      ...(kit.shared ? { acquire: makeKitCodexPool() } : {})
+    })
   const claude = kit.claude ? { openQuery: kitClaudeQuery } : {}
   const factories: ProviderFactory[] = [
-    (environment) => makeAcpProvider(environment, { connector }),
-    makeAntigravityProvider,
-    (environment) => makeClaudeProvider(environment, claude),
-    (environment) => makeCodexProvider(environment, codex),
+    withSessions((environment) => makeAcpProvider(environment, { connector }), kit.acp, undefined, [
+      "gemini",
+      "opencode-acp",
+      "antigravity-acp"
+    ]),
+    withSessions(makeAntigravityProvider, kit.acp),
+    withSessions((environment) => makeClaudeProvider(environment, claude), kit.claude),
+    withSessions(codex, kit.codex, { strategy: kit.shared ? "shared" : "per-session" }),
     (environment) => makeCursorProvider(environment, acp),
     (environment) => makeGrokBuildProvider(environment, acp),
     makeMuseProvider,
-    (environment) => makeOpenCodeProvider(environment, acp),
+    withSessions(
+      (environment) =>
+        makeOpenCodeProvider(environment, {
+          ...acp,
+          ...(kit.acp && { server: { pool: makeKitServerPool<OpenCodeServer>() } })
+        }),
+      kit.acp,
+      {
+        strategy: "shared"
+      }
+    ),
     makePiProvider
   ]
   if (kit.prototype) factories.push((environment) => makeHarnessKitProvider(environment, dataDir))

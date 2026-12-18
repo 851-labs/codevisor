@@ -1,61 +1,64 @@
 # Harness Kit in Codevisor
 
-This experiment keeps Codevisor's existing chat IDs, saved transcripts, account selection, permissions and controls. Enable it in the development runner and open a normal Codex, Claude Code or ACP chat. Existing chats can be opened with the experiment on or off. Prompts in the app use the account selected in Codevisor and can incur charges.
+Enable the experiment in a development runner. Existing chats keep their IDs, transcripts and account selection across restarts. Normal prompts use the selected account and can incur charges.
 
 ```sh
 CODEVISOR_HARNESS_KIT=1 bun run dev
 ```
 
-For multiple Codex chats in the same workspace, try sharing one app-server. The last option adds explicit ACP entries for OpenCode and Antigravity.
+To share compatible Codex workers and show the two additional ACP choices, run the following command instead.
 
 ```sh
 CODEVISOR_HARNESS_KIT=1,codex-shared,acp-agents bun run dev
 ```
 
-Restart the dev instance to change settings. Leave the variable unset to use the existing transports.
+Restart the runner to change the setting. Leave it unset to use the existing Codevisor implementation.
 
-| Value          | Effect                                                                                              |
-| -------------- | --------------------------------------------------------------------------------------------------- |
-| `1`            | Enable all three transports with one worker per chat.                                               |
-| `codex`        | Use Kit for Codex RPC with a dedicated worker.                                                      |
-| `codex-shared` | Enable Kit's Codex RPC and share compatible workers.                                                |
-| `claude`       | Let Kit manage the Claude Code process.                                                             |
-| `acp`          | Use Kit for ACP framing and initialization, including Cursor, Grok Build and legacy OpenCode paths. |
-| `acp-agents`   | Add OpenCode (ACP) and Antigravity (ACP) to the picker. Combine with `acp` or `1` to use Kit.       |
-| `prototype`    | Use this value alone to reopen the earlier read-only `codex-kit` experiment.                        |
+| Value          | Effect                                                                                                                            |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `1`            | Manage Codex, Claude Code, Gemini CLI, OpenCode and Antigravity through Kit.                                                      |
+| `codex`        | Manage Codex with a dedicated app-server per chat.                                                                                |
+| `codex-shared` | Manage Codex with shared app-servers for compatible chats.                                                                        |
+| `claude`       | Manage Claude Code with one SDK query per chat.                                                                                   |
+| `acp`          | Manage Gemini, OpenCode and Antigravity, including their enabled ACP entries. Cursor and Grok Build use Kit's ACP transport only. |
+| `acp-agents`   | Expose OpenCode (ACP) and Antigravity (ACP). Combine with `acp` or `1` to enable Kit for these entries.                           |
+| `prototype`    | Use alone to reopen the earlier read-only `codex-kit` experiment.                                                                 |
 
-## What to try
+## Who owns a chat?
 
-1. Send a prompt, switch away mid-reply and reconnect. The same assistant item should continue streaming. Send a follow-up after restarting the runner.
-2. In Codex, try a fork, a workspace skill, attachments, approval prompts, steering, goals and a tool call. Open two chats in one workspace and check that an approval or interruption affects only the intended chat.
-3. In Claude Code, try a tool, a mode change and a queued message. Check that a completed chat can resume after its worker exits.
-4. Select Gemini CLI or one of the explicit ACP entries. Try a model option, a permission decision and cancellation. The CLI determines which capabilities it offers. Antigravity uses `gemini-api-key` when a key is configured and the agent advertises that method.
+Codevisor stores the transcript, account and native conversation ID. It authenticates the user, translates protocol events and exposes the tools and controls available in each agent. A client can reload historical events from the server's cursor.
 
-## Ownership and limits
+[The runner](../runner/src/providers.ts) registers protocol drivers with [one Kit session manager](../agent-runtime/src/managed-sessions.ts). For enabled agents Kit owns the live registry, listener changes, worker leases, turn exclusion, cancellation, recovery budget, eviction, resume and shutdown. The legacy session map and lifecycle queue serve providers outside the experiment. Managed chats never enter that map.
 
-Codevisor already owns the conversation lifecycle and event stream. This integration uses Kit's native transport functions directly. It does not add a second session manager. Codevisor still handles the tool gateway, transcript storage, auth refresh, titles, process-tree cleanup for Codex and each agent's event translation.
+[The driver](../agent-runtime/src/session-driver.ts) passes structured prompts and provider controls through unchanged. Kit pins the binding while a turn or control is in progress. Approvals, goals and background work can veto eviction. A listener can reattach during a turn. Opening an evicted chat for display keeps it asleep. A subsequent prompt or control reopens the saved ID, reapplies selections and never silently starts a different chat.
 
-- Codex uses `createCodexClient` with the existing stdio transport and initialization sequence. A shared worker requires a matching account, principal, executable, working directory, feature flags and launch environment, including gateway credentials. Per-chat account hooks keep their own worker. The scope is hashed in memory.
-- With `codex-shared`, each lease owns its thread, title and child activity. Closing a chat releases its threads. The final lease closes the worker. A worker crash affects every lease sharing it. The next explicit prompt resumes the saved thread. Codevisor never resubmits a failed prompt. A dedicated worker or the final chat on a shared worker can pause a running turn for native restart recovery. With other chats still attached, Codevisor interrupts only the requesting turn. Use dedicated workers if every chat needs independent restart recovery.
-- Claude Code uses the same version of the official Agent SDK in both modes. Kit wraps the SDK's process launcher and awaits shutdown. Hooks, queued-message cancellation, tool decisions and session IDs stay with the existing adapter.
-- ACP uses `acpStream` and `initializeAcp` with Codevisor's typed client, tools and extension handlers. The normal OpenCode v2 HTTP and Antigravity providers are unchanged. The ACP entries have separate histories and capabilities. Cancellation ends the original prompt once. An unresponsive ACP worker is retired after a 1.5 second grace period.
+- **Codex** uses Kit's RPC client. Sharing requires compatible launch settings, workspace, account, principal and environment. Chat-specific account hooks force a dedicated client. Per-thread leases route tool approvals and child activity. Pausing the only lease can retain native restart recovery. If other chats share that process, pausing interrupts just the requesting turn. A process crash interrupts all of its active turns.
+- **Claude Code** keeps the official Agent SDK, hooks, queued messages and approvals. Kit owns the stream recovery budget, with waits of one and two seconds by default. After a crash Kit checks for the user message ID in the CLI's saved transcript. A verified turn can continue without resending the prompt. If the message is missing or unverifiable, the turn ends with a visible failure. Check the effects of interrupted tools before requesting a retry.
+- **Gemini CLI and ACP entries** use Kit's stream and initialization helpers. Codevisor retains the typed handlers for tools, authentication and protocol extensions. Resumption depends on the capabilities advertised by the CLI. An unresponsive worker can be retired after cancellation.
+- **OpenCode** uses the native v2 HTTP provider and Kit's server pool. A matching launch environment and tool endpoint can share a server. The last lease stops it. Older OpenCode clients still use the ACP fallback.
+- **Antigravity** keeps its native streaming protocol, models and reasoning levels. Restoring the selected variant at launch avoids starting a second process. Its ACP entry uses a separate history and negotiates the CLI's available methods.
 
-## Parity checks
+Kit's default idle budget is 32 Codex sessions without a timer and four sessions per other agent with a 60-second timeout. These limits apply to idle, resumable sessions. A new chat may need its first successful turn before the CLI has a saved history. A crashed turn ends once. Kit can resume saved history on the next explicit input without automatically retrying a failed action.
 
-The production provider keeps translating native events and handling controls in both modes. Each test runs the same actions on the existing transport and on Kit. The Codex tests also run with sharing enabled.
+## Check the integration
 
-| Agent                                                       | What the tests compare                                                                                                                     |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| [Codex](../runner/src/codex-parity.test.ts)                 | Session configuration, images and skills, steering, goals, forking, simultaneous approval decisions, worker loss, restart and interruption |
-| [Claude Code](../runner/src/agent-transport-parity.test.ts) | SDK launch, permission mode, hooks, a denied tool, withdrawing a queued message and reopening the original conversation in a new process   |
-| [ACP](../runner/src/agent-transport-parity.test.ts)         | Authentication, model selection, HTTP tools, approvals, loading a saved chat, cancellation and a worker exiting mid-turn                   |
+1. Switch away from a streaming chat, then reconnect. Check that the same assistant message continues. Restart the runner, reopen the same chat and ask a follow-up.
+2. Open two Codex chats in one workspace. Try a fork, attachment, skill, goal, steering request and approval. Interrupt one chat while its peer is running.
+3. In Claude Code, change the permission mode and withdraw a queued message. Check that a follow-up after idle eviction uses the same conversation.
+4. Compare the native OpenCode and Antigravity entries with their ACP alternatives. In Gemini and the two ACP entries, try a model change, a tool decision and cancellation.
 
-The [worker scope tests](./src/native.test.ts) check account and credential isolation. The [ACP turn tests](../adapter-acp/src/turns.test.ts) cover cancellation during account setup, unresponsive agents and losing a process during cancellation.
-
-A failed Codex or ACP worker ends a streaming turn once with its original turn ID. The next message can reopen the saved conversation if the agent supports loading it. Claude Code retains its existing continuation behavior after a process exits mid-turn. A continuation can repeat work that was in progress, so check tool side effects after a crash.
+| Coverage                                                                            | Tests                                                                                                |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Forks, images, skills, goals, permissions, restart and worker loss                  | [Codex](../runner/src/codex-parity.test.ts)                                                          |
+| Claude controls, ACP capabilities, auth, MCP, listener replacement and cancellation | [Claude and ACP](../runner/src/agent-transport-parity.test.ts)                                       |
+| Recovery budget and continuation                                                    | [Claude Code](../adapter-claude/src/provider.test.ts)                                                |
+| Model and reasoning restoration                                                     | [Antigravity](../adapter-antigravity/src/provider.test.ts)                                           |
+| Five-agent eviction, credential rotation and failed restore                         | [Managed sessions](../agent-runtime/src/managed-sessions.test.ts)                                    |
+| Listener changes during approvals and model restoration                             | [OpenCode controls](../adapter-opencode/src/managed-session.test.ts)                                 |
+| Native server leases, account isolation and cancellation                            | [Worker scopes](./src/native.test.ts) and [OpenCode](../adapter-opencode/src/server-session.test.ts) |
 
 ## Dependencies and measurements
 
-The lockfile pins `@lil-tech/harness-kit@0.8.0`. The experimental native exports live in the [SDK commit 6569003](https://github.com/851-labs/lil-harness-kit/tree/65690039d2a941c01ed46506f15b00051163cac2). Bun applies a checked-in patch to the package's JavaScript and declarations so a clean checkout can run without a sibling repo. Remove the patch when upgrading to a published version with those exports.
+The lockfile pins `@lil-tech/harness-kit@0.8.0`. Bun applies a checked-in patch built from the [experimental SDK](https://github.com/851-labs/lil-harness-kit/tree/51613bac8d7f09ed15178c03165be30290752faa). No sibling checkout is needed to run the app. Remove the patch after upgrading to a release with the managed-provider API.
 
-See the [measurements](../runner/bench/results.md) and [benchmark guide](../runner/bench/README.md) for the results, commands and limits of the comparison.
+See the [results](../runner/bench/results.md) and [benchmark guide](../runner/bench/README.md) for comparisons against both the existing implementation and Kit's transports alone.

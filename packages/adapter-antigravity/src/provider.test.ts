@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { makeAgentRuntime, withSessions } from "@codevisor/agent-runtime"
 import { describe, expect, it, vi } from "vitest"
 
 import { AGY_GEMINI_DIR_ENV } from "./auth.js"
@@ -214,6 +215,68 @@ describe("Antigravity provider", () => {
     await run(loaded.handle.close)
     expect(first.closed).toBe(true)
   })
+
+  it.for(["initial", "changed"])(
+    "restores the %s Antigravity settings after an idle process exits",
+    async (selection, { onTestFinished }) => {
+      const agy = fakeConnector()
+      const commands = fakeRunner()
+      const activity = vi.fn()
+      const runtime = makeAgentRuntime({
+        env: {},
+        providerFactories: [
+          withSessions(
+            () =>
+              makeAntigravityProvider(environment, {
+                connector: agy.connector,
+                runner: commands.runner
+              }),
+            true
+          )
+        ],
+        onSessionActivity: activity
+      })
+      onTestFinished(async () => {
+        await runtime.closeAllSessions?.()
+      })
+      const log = recorder()
+      const initial =
+        selection === "initial"
+          ? { configSelections: { model: "gemini-4-argon", thought_level: "high" } }
+          : undefined
+      const id = await run(
+        runtime.createAgentSession("antigravity", "/repo", log.emit, undefined, undefined, initial)
+      )
+      const first = agy.processes[0]!
+      const turn = run(runtime.prompt(id, "one"))
+      await first.sends()
+      first.result()
+      await turn
+      if (selection === "changed") await run(runtime.setConfigOption(id, "thought_level", "high"))
+      first.exit()
+      const settings = await run(runtime.loadAgentSession("antigravity", id, "/repo", log.emit))
+      expect(settings.configOptions.find((item) => item.id === "thought_level")?.currentValue).toBe(
+        "high"
+      )
+      const next = run(runtime.prompt(id, "two"))
+      const active = await agy.spawned(2)
+      await active.sends()
+      expect(active.request.args).toContain("gemini-4-argon-high")
+      expect(active.request.args).toContain(id)
+      active.result()
+      await next
+      expect(agy.processes.flatMap((worker) => worker.sent)).toHaveLength(2)
+      expect(commands.calls.map((request) => request.args)).toEqual([["--version"], ["models"]])
+      expect(activity.mock.calls.map(([event]) => event)).toEqual([
+        "start",
+        "prompt",
+        "release",
+        "resume",
+        "attach",
+        "prompt"
+      ])
+    }
+  )
 
   it("lists conversations from the user's or the account's own index", async () => {
     const read = vi.fn(async (_path: string) => [

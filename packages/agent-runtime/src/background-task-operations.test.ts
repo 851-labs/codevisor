@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 
-import { makeAgentRuntime } from "./index.js"
+import { makeAgentRuntime, withSessions } from "./index.js"
 import type { AgentProvider, AgentSessionHandle } from "./types.js"
 
 const baseHandle: AgentSessionHandle = {
@@ -12,7 +12,7 @@ const baseHandle: AgentSessionHandle = {
   close: Effect.void
 }
 
-const loadedRuntime = async (handle: AgentSessionHandle) => {
+const loadWith = (variant: string) => async (handle: AgentSessionHandle) => {
   const provider: AgentProvider = {
     id: "claude",
     readiness: () => ({ state: "ready" }),
@@ -20,12 +20,16 @@ const loadedRuntime = async (handle: AgentSessionHandle) => {
       Effect.succeed({ handle, metadata: { sessionId: "agent-1", configOptions: [] } }),
     loadSession: () => Effect.succeed({ handle, sessionId: "agent-1" })
   }
-  const runtime = makeAgentRuntime({ env: { PATH: "/bin" }, providers: { claude: provider } })
+  const runtime = makeAgentRuntime({
+    env: { PATH: "/bin" },
+    providerFactories: [withSessions(() => provider, variant === "kit")]
+  })
   await Effect.runPromise(runtime.loadAgentSession("claude-code", "agent-1", "/tmp", () => {}))
   return runtime
 }
 
-describe("background task operations", () => {
+describe.each(["regular", "kit"])("background task operations via %s", (variant) => {
+  const loadedRuntime = loadWith(variant)
   it("stop a task and read its output through the harness", async () => {
     const stopped: Array<string> = []
     const runtime = await loadedRuntime({

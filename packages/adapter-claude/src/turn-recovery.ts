@@ -21,9 +21,9 @@ const FORKED_COMMAND_REPLY_PROMPT =
   "Don't run the skill again."
 
 const RESUME_AFTER_INTERRUPTION_PROMPT =
-  "Your previous process was interrupted and restarted. Any tool call that was in flight " +
-  "did not complete and any background commands it started are gone. Continue the task " +
-  "from where it left off, re-running whatever was interrupted."
+  "Your previous process was interrupted and restarted. Continue from the saved conversation. " +
+  "Check which actions completed before repeating any work. Ask before retrying an action " +
+  "whose outcome is uncertain."
 
 type ResultMessage = SDKMessage & { type: "result" }
 

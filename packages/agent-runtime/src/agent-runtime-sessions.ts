@@ -2,6 +2,7 @@ import { Effect } from "effect"
 
 import type { AgentRuntimeCore } from "./agent-runtime-core.js"
 import type { AgentRuntimeService } from "./agent-runtime-types.js"
+import { managedEffect } from "./managed-sessions.js"
 import {
   AgentRuntimeError,
   adapterPromise,
@@ -32,16 +33,39 @@ export type AgentSessionOperations = Pick<
   | "stopTask"
 >
 
+const unsupported = (operation: string, capability: string) =>
+  Effect.fail(
+    new AgentRuntimeError({ operation, message: `${capability} are not supported by this harness` })
+  )
+
 export const makeAgentSessionOperations = (core: AgentRuntimeCore): AgentSessionOperations => {
-  const { definitionFor, sessionFor, sessions, withSessionLifecycle } = core
+  const { definitionFor, managed, sessionFor, sessions, withSessionLifecycle } = core
+
+  type Action<A> = (handle: AgentSessionHandle) => Effect.Effect<A, AgentRuntimeError>
+  const control = <A>(
+    id: string,
+    action: Action<A>,
+    fallback?: Effect.Effect<A, AgentRuntimeError>
+  ): Effect.Effect<A, AgentRuntimeError> =>
+    Effect.suspend(() => {
+      const chat = managed?.get(id)
+      if (chat)
+        return managedEffect("sessionControl", (signal) =>
+          chat.control((handle) => Effect.runPromise(action(handle), { signal }))
+        )
+      if (fallback && !sessions.has(id)) return fallback
+      return Effect.flatMap(sessionFor(id), (session) => action(session.handle))
+    })
 
   const stopTurn = (
     sessionId: string,
-    operation: string,
+    operation: "cancel" | "pauseForRestart",
     stop: (handle: AgentSessionHandle) => Effect.Effect<CancelResult, AgentRuntimeError>
   ): Effect.Effect<CancelResult, AgentRuntimeError> =>
-    adapterPromise(operation, () =>
-      withSessionLifecycle(sessionId, async () => {
+    adapterPromise(operation, () => {
+      const chat = managed?.get(sessionId)
+      if (chat) return chat[operation]()
+      return withSessionLifecycle(sessionId, async () => {
         const session = sessions.get(sessionId)
         if (session === undefined) {
           throw new Error(`Agent session is not loaded: ${sessionId}`)
@@ -65,32 +89,41 @@ export const makeAgentSessionOperations = (core: AgentRuntimeCore): AgentSession
         if (closeFailure !== undefined) throw closeFailure
         return result
       })
-    )
+    })
 
   return {
     prompt: (sessionId, input) =>
-      Effect.gen(function* () {
-        const session = yield* sessionFor(sessionId)
-        return yield* session.handle.prompt(input)
+      Effect.suspend(() => {
+        const chat = managed?.get(sessionId)
+        if (chat) return managedEffect("prompt", (signal) => chat.prompt(input, { signal }))
+        return Effect.flatMap(sessionFor(sessionId), (session) => session.handle.prompt(input))
       }),
     steer: (sessionId, input, steerId) =>
-      Effect.suspend(() => {
-        const steer = sessions.get(sessionId)?.handle.steer
-        return steer === undefined ? Effect.succeed(false) : steer(input, steerId)
-      }),
+      control(
+        sessionId,
+        (handle) => handle.steer?.(input, steerId) ?? Effect.succeed(false),
+        Effect.succeed(false)
+      ),
     cancel: (sessionId) => stopTurn(sessionId, "cancel", (handle) => handle.cancel),
     interruptStep: (sessionId) =>
-      Effect.suspend(() => sessions.get(sessionId)?.handle.interruptStep ?? Effect.succeed(false)),
+      control(
+        sessionId,
+        (handle) => handle.interruptStep ?? Effect.succeed(false),
+        Effect.succeed(false)
+      ),
     withdrawSteer: (sessionId, steerId) =>
-      Effect.suspend(() => {
-        const withdraw = sessions.get(sessionId)?.handle.withdrawSteer
-        return withdraw === undefined ? Effect.succeed(false) : withdraw(steerId)
-      }),
+      control(
+        sessionId,
+        (handle) => handle.withdrawSteer?.(steerId) ?? Effect.succeed(false),
+        Effect.succeed(false)
+      ),
     pauseForRestart: (sessionId) =>
       stopTurn(sessionId, "pauseForRestart", (handle) => handle.pauseForRestart ?? handle.cancel),
     closeAgentSession: (sessionId) =>
-      adapterPromise("closeAgentSession", () =>
-        withSessionLifecycle(sessionId, async () => {
+      adapterPromise("closeAgentSession", () => {
+        const chat = managed?.get(sessionId)
+        if (chat) return chat.close()
+        return withSessionLifecycle(sessionId, async () => {
           const session = sessions.get(sessionId)
           if (session === undefined) return
           let closeFailure: unknown
@@ -106,95 +139,39 @@ export const makeAgentSessionOperations = (core: AgentRuntimeCore): AgentSession
           }
           if (closeFailure !== undefined) throw closeFailure
         })
-      ),
-    setMode: (sessionId, modeId) =>
-      Effect.gen(function* () {
-        const session = yield* sessionFor(sessionId)
-        return yield* session.handle.setMode(modeId)
       }),
+    setMode: (sessionId, modeId) => control(sessionId, (handle) => handle.setMode(modeId)),
     setConfigOption: (sessionId, configId, value) =>
-      Effect.gen(function* () {
-        const session = yield* sessionFor(sessionId)
-        return yield* session.handle.setConfigOption(configId, value)
-      }),
+      control(sessionId, (handle) => handle.setConfigOption(configId, value)),
     setGoal: (sessionId, update) =>
-      Effect.gen(function* () {
-        const session = yield* sessionFor(sessionId)
-        const setGoal = session.handle.setGoal
-        if (setGoal === undefined) {
-          return yield* Effect.fail(
-            new AgentRuntimeError({
-              operation: "setGoal",
-              message: "Goals are not supported by this harness"
-            })
-          )
-        }
-        return yield* setGoal(update)
-      }),
+      control(sessionId, (handle) => handle.setGoal?.(update) ?? unsupported("setGoal", "Goals")),
     clearGoal: (sessionId) =>
-      Effect.gen(function* () {
-        const session = yield* sessionFor(sessionId)
-        const clearGoal = session.handle.clearGoal
-        if (clearGoal === undefined) {
-          return yield* Effect.fail(
-            new AgentRuntimeError({
-              operation: "clearGoal",
-              message: "Goals are not supported by this harness"
-            })
-          )
-        }
-        return yield* clearGoal
-      }),
+      control(sessionId, (handle) => handle.clearGoal ?? unsupported("clearGoal", "Goals")),
     answerQuestion: (sessionId, questionId, answer) =>
-      Effect.gen(function* () {
-        const session = yield* sessionFor(sessionId)
-        const answerQuestion = session.handle.answerQuestion
-        if (answerQuestion === undefined) {
-          return yield* Effect.fail(
-            new AgentRuntimeError({
-              operation: "answerQuestion",
-              message: "Questions are not supported by this harness"
-            })
-          )
-        }
-        return yield* answerQuestion(questionId, answer)
-      }),
+      control(
+        sessionId,
+        (handle) =>
+          handle.answerQuestion?.(questionId, answer) ?? unsupported("answerQuestion", "Questions")
+      ),
     replyToQuestion: (sessionId, questionId, reply) =>
-      Effect.gen(function* () {
-        const session = yield* sessionFor(sessionId)
-        const replyToQuestion = session.handle.replyToQuestion
-        if (replyToQuestion === undefined) {
-          return yield* Effect.fail(
-            new AgentRuntimeError({
-              operation: "replyToQuestion",
-              message: "Questions are not supported by this harness"
-            })
-          )
-        }
-        return yield* replyToQuestion(questionId, reply)
-      }),
+      control(
+        sessionId,
+        (handle) =>
+          handle.replyToQuestion?.(questionId, reply) ?? unsupported("replyToQuestion", "Questions")
+      ),
     readSessionContext: (sessionId) =>
-      Effect.gen(function* () {
-        const session = yield* sessionFor(sessionId)
-        const readContext = session.handle.readContext
-        if (readContext === undefined) return undefined
-        return yield* readContext
-      }),
+      control(sessionId, (handle) => handle.readContext ?? Effect.succeed(undefined)),
     stopTask: (sessionId, taskId) =>
-      Effect.gen(function* () {
-        const session = yield* sessionFor(sessionId)
-        const stopTask = session.handle.stopTask
-        if (stopTask === undefined) return false
-        yield* stopTask(taskId)
-        return true
-      }),
+      control(sessionId, (handle) =>
+        handle.stopTask === undefined
+          ? Effect.succeed(false)
+          : Effect.as(handle.stopTask(taskId), true)
+      ),
     readTaskOutput: (sessionId, taskId, lineLimit) =>
-      Effect.gen(function* () {
-        const session = yield* sessionFor(sessionId)
-        const readTaskOutput = session.handle.readTaskOutput
-        if (readTaskOutput === undefined) return undefined
-        return yield* readTaskOutput(taskId, lineLimit)
-      }),
+      control(
+        sessionId,
+        (handle) => handle.readTaskOutput?.(taskId, lineLimit) ?? Effect.succeed(undefined)
+      ),
     probeHarnessAuth: (harnessId, account) =>
       Effect.gen(function* () {
         const { definition, provider } = yield* definitionFor(harnessId)

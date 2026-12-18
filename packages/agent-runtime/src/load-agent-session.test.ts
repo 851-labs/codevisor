@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 
-import { makeAgentRuntime } from "./index.js"
+import { makeAgentRuntime, withSessions } from "./index.js"
 import type {
   AgentProvider,
   AgentSessionHandle,
@@ -25,7 +25,13 @@ const handleThatExits = (closed: Array<string>, name: string) => {
   return { handle, exit: () => (exited = true) }
 }
 
-describe("loadAgentSession", () => {
+describe.each(["regular", "kit"])("loadAgentSession via %s", (variant) => {
+  const runtimeFor = (provider: AgentProvider) => {
+    return makeAgentRuntime({
+      env: { PATH: "/bin" },
+      providerFactories: [withSessions(() => provider, variant === "kit")]
+    })
+  }
   it("replaces a loaded session whose harness process exited, and keeps a live one", async () => {
     const closed: Array<string> = []
     const handles = [handleThatExits(closed, "first"), handleThatExits(closed, "second")]
@@ -37,7 +43,7 @@ describe("loadAgentSession", () => {
       loadSession: (_definition, sessionId) =>
         Effect.sync(() => ({ handle: handles[loads++]!.handle, sessionId }))
     }
-    const runtime = makeAgentRuntime({ env: { PATH: "/bin" }, providers: { claude: provider } })
+    const runtime = runtimeFor(provider)
     const load = () =>
       Effect.runPromise(runtime.loadAgentSession("claude-code", "agent-1", "/tmp/exits", () => {}))
 
@@ -66,7 +72,7 @@ describe("loadAgentSession", () => {
           return { handle: handles[emits.length - 1]!.handle, sessionId }
         })
     }
-    const runtime = makeAgentRuntime({ env: { PATH: "/bin" }, providers: { claude: provider } })
+    const runtime = runtimeFor(provider)
     const received: Array<RuntimeEvent> = []
     const load = (accountId: string) =>
       Effect.runPromise(

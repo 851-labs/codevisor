@@ -5,8 +5,9 @@ import type { TurnStopKind } from "@codevisor/api"
 
 import { claudeContent } from "./attachments.js"
 import { deferred } from "./internal.js"
+import { managedProcesses } from "./query-process.js"
 import { claudeSessionTitle } from "./session-titles.js"
-import type { ClaudeSession } from "./session.js"
+import type { ClaudeSession, DeferredClaudePrompt } from "./session.js"
 import { retiredError, startupError } from "./startup-failure.js"
 import { recordTaskWakes } from "./task-wakes.js"
 
@@ -103,6 +104,20 @@ export const finishActiveTurn = (
   return completion?.promise ?? Promise.resolve()
 }
 
+const dispatchPrompt = async (
+  session: ClaudeSession,
+  input: DeferredClaudePrompt["input"]
+): Promise<void> => {
+  await ensureTurnStarted(session, "user")
+  session.input.push({
+    message: { content: claudeContent(normalizePromptInput(input)), role: "user" },
+    parent_tool_use_id: null,
+    session_id: session.sdkSessionId,
+    type: "user",
+    ...(managedProcesses.has(session.q) && { uuid: session.turnId })
+  })
+}
+
 const dispatchNextDeferredPrompt = async (session: ClaudeSession): Promise<void> => {
   if (session.deferredPrompts.length === 0) return
   if (session.retired || session.streamEnded) {
@@ -113,13 +128,7 @@ const dispatchNextDeferredPrompt = async (session: ClaudeSession): Promise<void>
   if (next === undefined) return
   session.pendingPrompt = next.pending
   try {
-    await ensureTurnStarted(session, "user")
-    session.input.push({
-      message: { content: claudeContent(normalizePromptInput(next.input)), role: "user" },
-      parent_tool_use_id: null,
-      session_id: session.sdkSessionId,
-      type: "user"
-    })
+    await dispatchPrompt(session, next.input)
   } catch (cause) {
     if (session.pendingPrompt === next.pending) session.pendingPrompt = undefined
     next.pending.reject(cause)
@@ -166,3 +175,5 @@ export const ensureObservedTurnStarted = (session: ClaudeSession): Promise<void>
   if (initiatedBy === "agent") recordTaskWakes(session)
   return ensureTurnStarted(session, initiatedBy)
 }
+
+export { dispatchPrompt }

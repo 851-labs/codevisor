@@ -1,7 +1,13 @@
 import type { HarnessAccountContext } from "@codevisor/agent-runtime"
 import { describe, expect, it, vi } from "vitest"
 
-import { harnessKitSelection, kitAcpWire, kitCodexClient, makeKitCodexPool } from "./native.js"
+import {
+  harnessKitSelection,
+  kitAcpWire,
+  kitCodexClient,
+  makeKitCodexPool,
+  makeKitServerPool
+} from "./native.js"
 
 const profile: HarnessAccountContext = { id: "one", profileKind: "managed" }
 const launch = { command: "/bin/test", cwd: "/project", env: { A: "1", B: "2" } }
@@ -197,4 +203,28 @@ describe("Codex worker scopes", () => {
     one.close()
     two.close()
   })
+})
+
+const makeServer = () => ({ stop: vi.fn(async () => undefined), exited: vi.fn(() => false) })
+
+it("drains a compatible native OpenCode server only on its last release and replaces stale leases", async () => {
+  const pool = makeKitServerPool<ReturnType<typeof makeServer>>()
+  const start = vi.fn(async () => makeServer())
+  const a = await pool.acquire("first", start)
+  const b = await pool.acquire("first", start)
+  const other = await pool.acquire("second", start)
+  expect(start).toHaveBeenCalledTimes(2)
+  expect(a.server).toBe(b.server)
+  expect(a.server).not.toBe(other.server)
+  await a.release()
+  expect(a.server.stop).not.toHaveBeenCalled()
+  b.server.exited.mockReturnValue(true)
+  const fresh = await pool.acquire("first", start)
+  expect(fresh.server).not.toBe(b.server)
+  await b.release()
+  expect(a.server.stop).toHaveBeenCalledOnce()
+  expect(fresh.server.stop).not.toHaveBeenCalled()
+  await Promise.all([fresh.release(), other.release()])
+  expect(fresh.server.stop).toHaveBeenCalledOnce()
+  expect(other.server.stop).toHaveBeenCalledOnce()
 })

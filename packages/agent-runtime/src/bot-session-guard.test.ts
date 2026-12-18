@@ -2,7 +2,7 @@ import type { SessionConfigOption, SessionModeState } from "@codevisor/api"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 
-import { makeAgentRuntime } from "./index.js"
+import { makeAgentRuntime, withSessions } from "./index.js"
 import type {
   AgentProvider,
   AgentRuntimeError,
@@ -148,41 +148,42 @@ const fakeHarness = (harness: FakeHarness = {}) => {
   return { calls, provider }
 }
 
-const startSession = async (
-  harness: FakeHarness,
-  bot: boolean,
-  how: "create" | "load" = "create"
-) => {
-  const fake = fakeHarness(harness)
-  const runtime = makeAgentRuntime({ env: { PATH: "/bin" }, providers: { claude: fake.provider } })
-  const delivered: Array<RuntimeEvent> = []
-  const sink = (event: RuntimeEvent) => {
-    delivered.push(event)
-  }
-  const options = bot ? { bot } : undefined
-  let metadata: AgentSessionMetadata
-  if (how === "create") {
-    await Effect.runPromise(
-      runtime.createAgentSession("claude-code", "/tmp/bot", sink, undefined, undefined, options)
-    )
-    metadata = await Effect.runPromise(
-      runtime.loadAgentSession("claude-code", "agent-1", "/tmp/bot", sink)
-    )
-  } else {
-    metadata = await Effect.runPromise(
-      runtime.loadAgentSession(
-        "claude-code",
-        "agent-1",
-        "/tmp/bot",
-        sink,
-        undefined,
-        undefined,
-        options
+const startWith =
+  (variant: string) =>
+  async (harness: FakeHarness, bot: boolean, how: "create" | "load" = "create") => {
+    const fake = fakeHarness(harness)
+    const runtime = makeAgentRuntime({
+      env: { PATH: "/bin" },
+      providerFactories: [withSessions(() => fake.provider, variant === "kit")]
+    })
+    const delivered: Array<RuntimeEvent> = []
+    const sink = (event: RuntimeEvent) => {
+      delivered.push(event)
+    }
+    const options = bot ? { bot } : undefined
+    let metadata: AgentSessionMetadata
+    if (how === "create") {
+      await Effect.runPromise(
+        runtime.createAgentSession("claude-code", "/tmp/bot", sink, undefined, undefined, options)
       )
-    )
+      metadata = await Effect.runPromise(
+        runtime.loadAgentSession("claude-code", "agent-1", "/tmp/bot", sink)
+      )
+    } else {
+      metadata = await Effect.runPromise(
+        runtime.loadAgentSession(
+          "claude-code",
+          "agent-1",
+          "/tmp/bot",
+          sink,
+          undefined,
+          undefined,
+          options
+        )
+      )
+    }
+    return { ...fake, runtime, metadata, delivered }
   }
-  return { ...fake, runtime, metadata, delivered }
-}
 
 const settled = <A>(effect: Effect.Effect<A, AgentRuntimeError>) =>
   Effect.runPromise(Effect.result(effect)).then((result) =>
@@ -194,7 +195,8 @@ const choiceValues = (option: SessionConfigOption | undefined): ReadonlyArray<st
     "group" in entry ? entry.options.map((choice) => choice.value) : [entry.value]
   )
 
-describe("bot sessions", () => {
+describe.each(["regular", "kit"])("bot sessions via %s", (variant) => {
+  const startSession = startWith(variant)
   it("start without plan modes, plan choices, or goals, while other chats keep them", async () => {
     const bot = await startSession({}, true)
     const chat = await startSession({}, false)

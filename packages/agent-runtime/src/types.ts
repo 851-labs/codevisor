@@ -11,6 +11,7 @@ import type {
   SessionSkills
 } from "@codevisor/api"
 import { isRecord } from "@codevisor/api"
+import type { ProviderPolicy } from "@lil-tech/harness-kit"
 import { Effect, Schema } from "effect"
 
 import type { HarnessDefinition, ProviderId } from "./harness-definition-types.js"
@@ -176,6 +177,7 @@ export interface HarnessAuthInspection {
 }
 
 export interface AgentSessionHandle {
+  readonly canRelease?: () => boolean
   readonly resumable?: boolean
   readonly exited?: () => boolean
   readonly prompt: (input: string | PromptInput) => Effect.Effect<PromptResult, AgentRuntimeError>
@@ -225,6 +227,7 @@ export interface LoadedAgentSession {
 }
 
 export interface CreateSessionOptions {
+  readonly waitForRecovery?: () => Promise<boolean>
   readonly modelListTimeoutMs?: number
   readonly skillListTimeoutMs?: number
   readonly inspectionSteps?: InspectionSteps
@@ -235,6 +238,11 @@ export interface CreateSessionOptions {
 }
 
 export interface AgentProvider {
+  readonly managedSessions?: {
+    readonly worker: () => AgentProvider
+    readonly harnesses?: ReadonlyArray<string>
+    readonly policy: ProviderPolicy
+  }
   readonly id: ProviderId
   readonly readiness: (definition: HarnessDefinition) => Harness["readiness"]
   readonly createSession: (

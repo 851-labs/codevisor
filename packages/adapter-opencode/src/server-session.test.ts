@@ -147,6 +147,9 @@ describe("OpenCode server session turns", () => {
     s.queue.push(terminal("interrupted"))
     await expect(cancelled).resolves.toEqual({ runtimeState: "reusable" })
     await expect(turn).resolves.toEqual({ stopReason: "cancelled" })
+    const lifecycle = s.events.map(payload).filter((entry) => entry.turnState !== undefined)
+    expect(lifecycle.map((entry) => entry.turnState)).toEqual(["started", "ended"])
+    expect(lifecycle[1]).toMatchObject({ turnId: lifecycle[0]!.turnId, stopReason: "cancelled" })
     expect(s.updates("tool_call_update")).toEqual([
       expect.objectContaining({
         toolCallId: "call_1",
@@ -237,16 +240,39 @@ describe("OpenCode server session turns", () => {
     expect(failed.ended[0]).toMatchObject(stop)
   })
 
-  it("fails the running turn and later prompts once the event stream ends", async () => {
+  it("signals the running turn’s failure once and rejects later prompts after the event stream ends", async () => {
     const s = setup()
     const turn = run(Effect.result(s.handle.prompt("go")))
     await s.requested(isPrompt("msg_1"))
     s.queue.end()
-    expect(await turn).toMatchObject({ failure: { message: "OpenCode's event stream ended" } })
+    expect(await turn).toMatchObject({
+      success: {
+        stopReason: "end_turn",
+        stopKind: "harnessFailed",
+        stopDetail: "OpenCode's event stream ended"
+      }
+    })
+    expect(turnStates(s.events)).toEqual(["started", "ended"])
+    expect(s.events.map(payload).find((entry) => entry.turnState === "ended")).toMatchObject({
+      stopKind: "harnessFailed",
+      stopDetail: "OpenCode's event stream ended"
+    })
     expect(await run(Effect.result(s.handle.prompt("again")))).toMatchObject({
       failure: { message: "OpenCode's event stream ended" }
     })
     await expect(run(s.handle.steer!("steer"))).resolves.toBe(false)
+  })
+
+  it("finishes on stream loss even when the submission has not returned", async () => {
+    const request = Promise.withResolvers<void>()
+    const s = setup({ respond: () => request.promise })
+    const turn = run(s.handle.prompt("go"))
+    await s.requested(isPrompt("msg_1"))
+    s.queue.end()
+    expect(await turn).toMatchObject({ stopReason: "end_turn", stopKind: "harnessFailed" })
+    request.reject(new Error("server closed"))
+    await Promise.resolve()
+    expect(turnStates(s.events)).toEqual(["started", "ended"])
   })
 
   it("rejects a second prompt while one is running and recovers from a refused submission", async () => {

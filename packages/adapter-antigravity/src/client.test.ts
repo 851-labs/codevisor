@@ -31,13 +31,33 @@ describe("agy process wiring", () => {
     const pipe = transport()
     const agy = wireAgyProcess(pipe.fake, () => undefined)
     const events: Array<Record<string, unknown>> = []
-    pipe.line('{"event":"init"}')
     agy.onEvent((event) => events.push(event))
     pipe.line("warning: not json")
     pipe.line('{"event":"result","result":{}}')
     pipe.line("[1,2]")
     expect(events).toEqual([{ event: "result", result: {} }, {}])
   })
+
+  it.each(["init", "result"])(
+    "retains the early %s handshake until the startup listener attaches",
+    (event) => {
+      const pipe = transport()
+      const agy = wireAgyProcess(pipe.fake, () => undefined)
+      const handshake = { event, conversation_id: "first" }
+      pipe.line("warning: not json")
+      pipe.line('{"event":"status"}')
+      pipe.line(JSON.stringify(handshake))
+      pipe.line('{"event":"status"}')
+      const startup = vi.fn()
+      const running = vi.fn()
+      agy.onEvent(startup)
+      agy.onEvent(running)
+      expect(startup).toHaveBeenCalledExactlyOnceWith(handshake)
+      expect(running).not.toHaveBeenCalled()
+      pipe.line('{"event":"result"}')
+      expect(running).toHaveBeenCalledExactlyOnceWith({ event: "result" })
+    }
+  )
 
   it("keeps reading after a handler throws", () => {
     const pipe = transport()

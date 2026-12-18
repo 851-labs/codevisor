@@ -2,7 +2,7 @@ import type { OpenCodeServer } from "./server.js"
 
 export interface OpenCodeServerLease {
   readonly server: OpenCodeServer
-  readonly release: () => void
+  readonly release: () => void | Promise<void>
 }
 
 export interface OpenCodeServerPoolOptions {

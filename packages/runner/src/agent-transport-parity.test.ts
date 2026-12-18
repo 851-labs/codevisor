@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { makeAcpProvider, makeStdioAcpConnectorWithOptions } from "@codevisor/adapter-acp"
 import { makeClaudeProvider } from "@codevisor/adapter-claude"
 import { kitAcpWire, kitClaudeQuery } from "@codevisor/adapter-harness-kit"
-import { makeAgentRuntime, type RuntimeEvent } from "@codevisor/agent-runtime"
+import { makeAgentRuntime, withSessions, type RuntimeEvent } from "@codevisor/agent-runtime"
 import { Effect } from "effect"
 import { describe, expect, it, vi } from "vitest"
 
@@ -92,6 +92,81 @@ describe.each(["regular", "kit"])("native controls via %s", (variant) => {
     expect(await log.chunk).toBe("selected no ✓")
   })
 
+  it("restores the ACP model after eviction and routes an outstanding decision to the same chat", async ({
+    onTestFinished
+  }) => {
+    const connector = makeStdioAcpConnectorWithOptions({
+      ...wire,
+      authenticationMethod: () => "test-key"
+    })
+    const activity = vi.fn()
+    const runtime = makeAgentRuntime({
+      env: {},
+      onSessionActivity: activity,
+      locateExecutable: () => process.execPath,
+      providerFactories: [
+        withSessions(
+          (env) =>
+            makeAcpProvider(env, {
+              connector: { connect: (_, emit) => connector.connect(launch, emit) }
+            }),
+          variant === "kit",
+          { idleTimeoutMs: 0 }
+        )
+      ]
+    })
+    onTestFinished(async () => {
+      await runtime.closeAllSessions?.()
+    })
+    const original = events()
+    const gateway = { url: "http://127.0.0.1:1/mcp", name: "tools", bearerToken: "fixture" }
+    const id = await run(
+      runtime.createAgentSession("gemini", launch.cwd, original.emit, undefined, gateway, {
+        skillListTimeoutMs: 0
+      })
+    )
+    await run(runtime.setConfigOption(id, "model", "large"))
+    const turn = run(runtime.prompt(id, "ask"))
+    const question = await Promise.race([
+      original.question,
+      turn.then(() => {
+        throw new Error("question missing")
+      })
+    ])
+    const next = events()
+    const metadata = await run(
+      runtime.loadAgentSession("gemini", id, launch.cwd, next.emit, undefined, gateway, {
+        skillListTimeoutMs: 0
+      })
+    )
+    expect(metadata.configOptions[0]?.currentValue).toBe("large")
+    expect(runtime.loadedAgentSessionIds()).toEqual([id])
+    await run(
+      runtime.answerQuestion(id, question, {
+        outcome: "answered",
+        answers: { permission: { answers: ["Deny"] } }
+      })
+    )
+    expect(await turn).toMatchObject({ stopReason: "end_turn" })
+    expect(await next.chunk).toBe("selected no ✓")
+    expect(original.history.at(-1)?.payload).toMatchObject({ sessionUpdate: "question" })
+    expect(runtime.loadedAgentSessionIds()).toEqual([id])
+    expect(await run(runtime.prompt(id, "check model"))).toMatchObject({ stopReason: "end_turn" })
+    expect(next.history).toContainEqual(
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          content: expect.objectContaining({ text: "model large" })
+        })
+      })
+    )
+    await run(runtime.closeAgentSession(id))
+    expect(activity.mock.calls.map(([event]) => event)).toEqual(
+      variant === "kit"
+        ? ["start", "prompt", "attach", "release", "resume", "prompt", "release", "close"]
+        : []
+    )
+  })
+
   it("can cancel an ACP prompt after loading an existing chat", async ({ onTestFinished }) => {
     const log = events()
     const connector = makeStdioAcpConnectorWithOptions({
@@ -111,14 +186,19 @@ describe.each(["regular", "kit"])("native controls via %s", (variant) => {
     onTestFinished
   }) => {
     const connector = makeStdioAcpConnectorWithOptions({ ...wire })
+    const activity = vi.fn()
     const runtime = makeAgentRuntime({
+      onSessionActivity: activity,
       env: {},
       locateExecutable: () => process.execPath,
       providerFactories: [
-        (env) =>
-          makeAcpProvider(env, {
-            connector: { connect: (_, emit) => connector.connect(launch, emit) }
-          })
+        withSessions(
+          (env) =>
+            makeAcpProvider(env, {
+              connector: { connect: (_, emit) => connector.connect(launch, emit) }
+            }),
+          variant === "kit"
+        )
       ]
     })
     const id = "primary"
@@ -126,6 +206,9 @@ describe.each(["regular", "kit"])("native controls via %s", (variant) => {
     await run(runtime.loadAgentSession("gemini", id, launch.cwd, first.emit))
     onTestFinished(() => run(runtime.closeAgentSession(id)))
     const failed = await run(runtime.prompt(id, "crash"))
+    expect(activity.mock.calls.map(([event]) => event)).toEqual(
+      variant === "kit" ? ["resume", "prompt"] : []
+    )
     expect(failed).toMatchObject({ stopKind: "harnessFailed", stopReason: "end_turn" })
     expect(await first.chunk).toBe("before exit")
     const turns = first.history.flatMap(({ payload }) =>
@@ -166,17 +249,22 @@ describe.each(["regular", "kit"])("native controls via %s", (variant) => {
     onTestFinished(() => warnings.mockRestore())
     const cwd = await mkdtemp(join(tmpdir(), "claude-transport-test-"))
     const env = { HOME: cwd, CLAUDE_CONFIG_DIR: cwd, PATH: process.env.PATH }
+    const activity = vi.fn()
     const runtime = makeAgentRuntime({
+      onSessionActivity: activity,
       env,
       locateExecutable: () => fixture("claude"),
       providerFactories: [
-        (environment) =>
-          makeClaudeProvider(environment, {
-            checkVersion: async () => "2.1.351",
-            ...(variant === "kit" ? { openQuery: kitClaudeQuery } : {}),
-            getSessionInfo: async () => undefined,
-            fetch: async () => Response.json({ data: [] })
-          })
+        withSessions(
+          (environment) =>
+            makeClaudeProvider(environment, {
+              checkVersion: async () => "2.1.351",
+              ...(variant === "kit" ? { openQuery: kitClaudeQuery } : {}),
+              getSessionInfo: async () => undefined,
+              fetch: async () => Response.json({ data: [] })
+            }),
+          variant === "kit"
+        )
       ]
     })
     onTestFinished(async () => {
@@ -219,6 +307,11 @@ describe.each(["regular", "kit"])("native controls via %s", (variant) => {
     const resumed = await send(next)
     expect(resumed.pid).not.toBe(original.pid)
     expect(resumed.tag).toBe(id)
+    expect(activity.mock.calls.map(([event]) => event)).toEqual(
+      variant === "kit"
+        ? ["start", "prompt", "release", "close", "resume", "prompt", "release", "close"]
+        : []
+    )
     const permissionWarning = [
       expect.stringContaining("bypassPermissions"),
       { code: "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED" }

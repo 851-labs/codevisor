@@ -1,6 +1,5 @@
 import { Cause, Effect } from "effect"
 
-import { withSteeringSupport } from "./agent-runtime-core.js"
 import type { HarnessDefinition } from "./harness-definition-types.js"
 import {
   makeInspectionStepLog,
@@ -8,6 +7,7 @@ import {
   type InspectionSteps
 } from "./inspection-steps.js"
 import { placeConfigValue } from "./model-selection.js"
+import { withSteeringSupport } from "./session-events.js"
 import {
   AgentRuntimeError,
   runtimeError,

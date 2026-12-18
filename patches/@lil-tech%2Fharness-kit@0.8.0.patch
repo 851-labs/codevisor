@@ -388,14 +388,17 @@ index 4de9162..ec9ab1e 100644
 +export { createClaudeCode, openClaudeCodeQuery };
 diff --git a/dist/claude-code/query.d.ts b/dist/claude-code/query.d.ts
 new file mode 100644
-index 0000000..ebce043
+index 0000000..2800c30
 --- /dev/null
 +++ b/dist/claude-code/query.d.ts
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,27 @@
 +import { type ChildProcessWithoutNullStreams } from "node:child_process";
++import { type Transcript } from "./transcript.js";
 +interface ClaudeCodeQuery<Q> {
 +    readonly query: Q;
 +    readonly pid: number | undefined;
++    /** Confirm this input was saved before sending a recovery message after a crash. */
++    hasUserMessage(sessionId: string, uuid: string): Promise<boolean>;
 +    /** Wait for the local process, escalating only if graceful shutdown fails. */
 +    close(): Promise<void>;
 +}
@@ -413,18 +416,20 @@ index 0000000..ebce043
 +/** The caller supplies its native SDK query and keeps all controls and message types. */
 +declare function openClaudeCodeQuery<Q extends {
 +    close(): void;
-+}>(options: Controls, open: (spawnClaudeCodeProcess: SpawnClaude) => Q): ClaudeCodeQuery<Q>;
++}>(options: Controls, open: (spawnClaudeCodeProcess: SpawnClaude, recordTranscript: (input: Transcript) => void) => Q): ClaudeCodeQuery<Q>;
 +export { openClaudeCodeQuery };
 +export type { ClaudeCodeQuery };
 diff --git a/dist/claude-code/query.js b/dist/claude-code/query.js
 new file mode 100644
-index 0000000..593a287
+index 0000000..5485d69
 --- /dev/null
 +++ b/dist/claude-code/query.js
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,76 @@
 +import { spawn } from "node:child_process";
++import { hasUserMessage } from "./transcript.js";
 +import { deadline } from "../core/adapter.js";
 +function openClaudeCodeQuery(options, open) {
++  let transcript;
 +  let child;
 +  let exited;
 +  let closing;
@@ -454,7 +459,10 @@ index 0000000..593a287
 +  };
 +  let runtime;
 +  try {
-+    runtime = open(start);
++    runtime = open(start, ({ session_id, transcript_path, agent_id }) => {
++      if (!agent_id)
++        transcript = { session_id, transcript_path };
++    });
 +  } catch (error) {
 +    child?.once("error", () => {});
 +    child?.kill("SIGKILL");
@@ -484,6 +492,7 @@ index 0000000..593a287
 +    signal?.addEventListener("abort", onAbort, { once: true });
 +  return {
 +    query: runtime,
++    hasUserMessage: (sessionId, uuid) => hasUserMessage(transcript, sessionId, uuid),
 +    get pid() {
 +      return child?.pid;
 +    },
@@ -492,6 +501,66 @@ index 0000000..593a287
 +}
 +
 +export { openClaudeCodeQuery };
+diff --git a/dist/claude-code/transcript.d.ts b/dist/claude-code/transcript.d.ts
+new file mode 100644
+index 0000000..7dcef82
+--- /dev/null
++++ b/dist/claude-code/transcript.d.ts
+@@ -0,0 +1,9 @@
++type Transcript = {
++    session_id: string;
++    transcript_path: string;
++    agent_id?: string | undefined;
++};
++/** Fail closed when the local CLI hasn't flushed this prompt or the record is ambiguous. */
++declare function hasUserMessage(transcript: Transcript | undefined, sessionId: string, uuid: string): Promise<boolean>;
++export { hasUserMessage };
++export type { Transcript };
+diff --git a/dist/claude-code/transcript.js b/dist/claude-code/transcript.js
+new file mode 100644
+index 0000000..2d6705b
+--- /dev/null
++++ b/dist/claude-code/transcript.js
+@@ -0,0 +1,39 @@
++import { constants } from "node:fs";
++import { open } from "node:fs/promises";
++import { basename, isAbsolute } from "node:path";
++const maxTail = 4 * 1024 * 1024;
++async function hasUserMessage(transcript, sessionId, uuid) {
++  if (!transcript || sessionId !== transcript.session_id || !sessionId || !uuid)
++    return false;
++  const path = transcript.transcript_path;
++  if (!isAbsolute(path) || basename(path) !== sessionId + ".jsonl")
++    return false;
++  try {
++    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
++    try {
++      const stat = await file.stat();
++      if (!stat.isFile())
++        return false;
++      const size = Math.min(stat.size, maxTail);
++      const buffer = Buffer.alloc(size);
++      const { bytesRead } = await file.read(buffer, 0, size, stat.size - size);
++      const lines = buffer.toString("utf8", 0, bytesRead).split(`
++`);
++      for (let i = lines.length - 2;i >= (size === stat.size ? 0 : 1); i--) {
++        const line = lines[i];
++        if (!line?.includes(uuid))
++          continue;
++        try {
++          const item = JSON.parse(line);
++          if (item?.type === "user" && item.uuid === uuid && item.sessionId === sessionId && !item.isSidechain && item.message?.role === "user")
++            return true;
++        } catch {}
++      }
++    } finally {
++      await file.close();
++    }
++  } catch {}
++  return false;
++}
++
++export { hasUserMessage };
 diff --git a/dist/codex/client.d.ts b/dist/codex/client.d.ts
 new file mode 100644
 index 0000000..cd85239
@@ -1366,3 +1435,1308 @@ index eabb6ac..dc03c2b 100644
        this.#child.stdin.end();
      }
      try {
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index b2e7ea4..a75c4cc 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -1,4 +1,7 @@
+ export { HarnessError } from "./core/index.js";
+ export type { Agent, ErrorCode, Harness, HarnessEvent, PermissionRequest, QuestionRequest, QuestionAnswer, SessionModels, Session, SessionOptions, SessionRef, Turn, TurnResult, } from "./core/index.js";
++export { createWorkerPool } from "./manager/workers.js";
++export type { WorkerLease, WorkerPool } from "./manager/workers.js";
+ export { createSessionManager } from "./manager/index.js";
+ export type { AdapterName, ManagedSession, ManagedSessionOptions, SessionKey, SessionListener, SessionManager, SessionManagerOptions, SessionPolicy, SessionStore, } from "./manager/types.js";
++export type { ManagedProviderSession, OpenSession, ProviderManagerOptions, ProviderPolicy, ProviderRequest, ProviderSession, ProviderSessionManager, ProviderTypes, SessionActivity, SessionProvider, StopResult, } from "./manager/provider-types.js";
+diff --git a/dist/index.js b/dist/index.js
+index 1334bb3..6adc416 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1,2 +1,3 @@
+ export { HarnessError } from "./core/index.js";
++export { createWorkerPool } from "./manager/workers.js";
+ export { createSessionManager } from "./manager/index.js";
+diff --git a/dist/manager/index.d.ts b/dist/manager/index.d.ts
+index 4c2df42..f0c4f76 100644
+--- a/dist/manager/index.d.ts
++++ b/dist/manager/index.d.ts
+@@ -1,4 +1,7 @@
++import type { ProviderManagerOptions, ProviderSessionManager, ProviderTypes } from "./provider-types.js";
+ import type { AdapterName, SessionManager, SessionManagerOptions } from "./types.js";
++/** Preserve rich input and native controls when embedding existing protocol drivers. */
++declare function createSessionManager<T extends ProviderTypes>(options: ProviderManagerOptions<T>): ProviderSessionManager<T>;
+ /** Create one manager per account and trust boundary. Agents are started lazily. */
+ declare function createSessionManager<K extends AdapterName>(options: SessionManagerOptions<K>): SessionManager<K>;
+ export { createSessionManager };
+diff --git a/dist/manager/index.js b/dist/manager/index.js
+index 18c833a..762f35f 100644
+--- a/dist/manager/index.js
++++ b/dist/manager/index.js
+@@ -1,25 +1,18 @@
+ import { resolve } from "node:path";
+ import { HarnessError } from "../core/index.js";
+-import { Pool } from "./pool.js";
++import { createPools } from "./pool.js";
++import { manageProviders } from "./providers.js";
+ import { identity, memoryStore } from "./references.js";
++import { Registry } from "./registry.js";
+ import { Conversation } from "./session.js";
+ function createSessionManager(options) {
++  if ("providers" in options)
++    return manageProviders(options);
+   const { adapters, policies, onError } = options;
+-  const pools = new Map;
+-  for (const name of Object.keys(adapters)) {
+-    if (!name.trim() || typeof adapters[name] !== "function")
+-      throw new TypeError(`Invalid adapter: ${name}`);
+-    pools.set(name, new Pool(name, adapters[name], policies?.[name]));
+-  }
+-  if (!pools.size)
+-    throw new TypeError("At least one adapter is required");
+-  for (const name of Object.keys(policies ?? {})) {
+-    if (!pools.has(name))
+-      throw new TypeError(`No adapter for policy: ${name}`);
+-  }
++  const pools = createPools(adapters, policies);
+   const store = options.store ?? memoryStore();
+-  const conversations = new Map;
+-  let closing;
++  const registry = new Registry;
++  const conversations = registry.entries;
+   function session({
+     agent,
+     id,
+@@ -27,8 +20,7 @@ function createSessionManager(options) {
+     onPermission,
+     onQuestion
+   }) {
+-    if (closing)
+-      throw new HarnessError("closed", "Session manager closed");
++    registry.check();
+     const pool = pools.get(agent);
+     if (!pool)
+       throw new TypeError(`No adapter configured for ${agent}`);
+@@ -55,14 +47,7 @@ function createSessionManager(options) {
+     }
+     return conversation.handle;
+   }
+-  function close() {
+-    return closing ??= Promise.allSettled(Array.from(conversations.values(), (handle) => handle.close())).then((results) => {
+-      for (const result of results)
+-        if (result.status === "rejected")
+-          throw result.reason;
+-    });
+-  }
+-  return { session, close };
++  return { session, close: () => registry.close() };
+ }
+
+ export { createSessionManager };
+diff --git a/dist/manager/pool.d.ts b/dist/manager/pool.d.ts
+index 263dbdf..d7f014d 100644
+--- a/dist/manager/pool.d.ts
++++ b/dist/manager/pool.d.ts
+@@ -1,19 +1,27 @@
+ import { type Agent, type Harness, type Session } from "../core/index.js";
++import type { ProviderPolicy } from "./provider-types.js";
+ import type { AdapterName, SessionPolicy } from "./types.js";
+-interface Lease {
+-    harness: Harness;
++interface Lease<W = Harness> {
++    harness: W;
+     release(session?: Session): Promise<void>;
+ }
++type Resource = {
++    agent?: Agent;
++    close?(): Promise<void>;
++};
+ type Idle = () => Promise<void>;
+-declare class Pool {
++declare class Pool<W extends Resource = Harness> {
+     #private;
+     private readonly factory;
+     readonly agent: Agent;
++    readonly recoveryDelays: readonly number[];
+     readonly timeout: number | null;
+-    constructor(name: AdapterName, factory: () => Harness, policy?: SessionPolicy);
+-    acquire(cwd: string, signal: AbortSignal): Promise<Lease>;
++    constructor(name: AdapterName, factory: () => W, policy?: ProviderPolicy);
++    acquire(cwd: string, signal: AbortSignal, scope?: string): Promise<Lease<W>>;
+     activate(idle: Idle): void;
++    get retainsIdle(): boolean;
+     park(idle: Idle): Promise<void> | undefined;
+ }
+-export { Pool };
+-export type { Lease };
++declare function createPools<W extends Resource>(adapters: Readonly<Record<string, () => W>>, policies?: Readonly<Record<string, SessionPolicy | undefined>>): Map<string, Pool<W>>;
++export { createPools, Pool };
++export type { Lease, Resource };
+diff --git a/dist/manager/pool.js b/dist/manager/pool.js
+index b0facd9..9f08baa 100644
+--- a/dist/manager/pool.js
++++ b/dist/manager/pool.js
+@@ -1,5 +1,5 @@
+ import { HarnessError } from "../core/index.js";
+-import { abortable, checkSignal } from "../core/adapter.js";
++import { WorkerSlots } from "./workers.js";
+ function limit(name, value, min = 0, max = Number.MAX_SAFE_INTEGER) {
+   if (!Number.isSafeInteger(value) || value < min || value > max)
+     throw new RangeError(`Invalid ${name}`);
+@@ -12,13 +12,16 @@ class Pool {
+   #strategy;
+   #size;
+   #maxIdle;
++  recoveryDelays;
+   timeout;
+-  #workers = new Map;
++  #workers = new WorkerSlots((worker) => worker.close?.());
+   #idle = new Set;
+   constructor(name, factory, policy = {}) {
+     this.factory = factory;
+     const codex = name === "codex";
+     const claude = name === "claude" || name === "claude-code";
++    const delays = policy.recoveryDelaysMs ?? (claude ? [1000, 2000] : []);
++    this.recoveryDelays = delays.map((ms) => limit("recoveryDelaysMs", ms, 0, 2147483647));
+     this.agent = codex ? "codex" : claude ? "claude-code" : "acp";
+     this.#strategy = policy.strategy === undefined ? codex ? "shared" : "per-session" : policy.strategy;
+     if (!["shared", "per-workspace", "per-session", "bounded-pool"].includes(this.#strategy) || claude && this.#strategy !== "per-session")
+@@ -30,66 +33,53 @@ class Pool {
+     const timeout = policy.idleTimeoutMs === undefined ? codex ? null : 60000 : policy.idleTimeoutMs;
+     this.timeout = timeout === null ? null : limit("idleTimeoutMs", timeout, 0, 2147483647);
+   }
+-  #slot(cwd) {
++  #slot(cwd, scope) {
++    const slot = (key) => JSON.stringify([scope, key]);
+     switch (this.#strategy) {
+       case "per-session":
+         return Symbol();
+       case "per-workspace":
+-        return cwd;
++        return slot(cwd);
+       case "shared":
+-        return 0;
++        return slot(0);
+       case "bounded-pool": {
+         let best = 0;
+         let count = 1 / 0;
+         for (let i = 0;i < this.#size; i++) {
+-          const worker = this.#workers.get(i);
++          const worker = this.#workers.get(slot(i));
+           if (!worker)
+-            return i;
++            return slot(i);
+           if (!worker.closing && worker.users < count) {
+             count = worker.users;
+             best = i;
+           }
+         }
+-        return best;
++        return slot(best);
+       }
+     }
+   }
+-  async acquire(cwd, signal) {
+-    checkSignal(signal);
+-    const slot = this.#slot(cwd);
+-    let worker = this.#workers.get(slot);
+-    if (worker?.closing) {
+-      await abortable(worker.closing, signal);
+-      return this.acquire(cwd, signal);
+-    }
+-    if (!worker) {
++  async acquire(cwd, signal, scope = "") {
++    const claim = await this.#workers.acquire(() => this.#slot(cwd, scope), () => {
+       const harness = this.factory();
+-      if (harness.agent !== this.agent) {
+-        harness.close().catch(() => {});
++      if (harness.agent !== undefined && harness.agent !== this.agent) {
++        harness.close?.().catch(() => {});
+         throw new HarnessError("protocol", "Adapter factory returned a different agent");
+       }
+-      worker = { harness, users: 0 };
+-      this.#workers.set(slot, worker);
+-    }
+-    worker.users++;
+-    const owner = worker;
++      return harness;
++    }, signal);
+     return {
+-      harness: owner.harness,
+-      release: async (session) => {
+-        if (--owner.users === 0) {
+-          owner.closing = Promise.resolve().then(() => owner.harness.close()).finally(() => this.#workers.delete(slot));
+-          await owner.closing;
+-        } else {
+-          await session?.close();
+-        }
+-      }
++      harness: claim.worker,
++      release: (session) => claim.release(session ? () => session.close() : undefined)
+     };
+   }
+   activate(idle) {
+     this.#idle.delete(idle);
+   }
++  get retainsIdle() {
++    return this.timeout !== 0 && this.#maxIdle !== 0;
++  }
+   park(idle) {
+-    if (this.timeout === 0 || this.#maxIdle === 0)
++    if (!this.retainsIdle)
+       return idle();
+     this.#idle.add(idle);
+     if (this.#idle.size > this.#maxIdle) {
+@@ -99,5 +89,20 @@ class Pool {
+     }
+   }
+ }
++function createPools(adapters, policies) {
++  const pools = new Map;
++  for (const [name, factory] of Object.entries(adapters)) {
++    if (!name.trim() || typeof factory !== "function")
++      throw new TypeError(`Invalid adapter: ${name}`);
++    pools.set(name, new Pool(name, factory, policies?.[name]));
++  }
++  if (!pools.size)
++    throw new TypeError("At least one adapter is required");
++  for (const name of Object.keys(policies ?? {})) {
++    if (!pools.has(name))
++      throw new TypeError(`No adapter for policy: ${name}`);
++  }
++  return pools;
++}
+
+-export { Pool };
++export { createPools, Pool };
+diff --git a/dist/manager/provider-session.d.ts b/dist/manager/provider-session.d.ts
+new file mode 100644
+index 0000000..a1dffe3
+--- /dev/null
++++ b/dist/manager/provider-session.d.ts
+@@ -0,0 +1,36 @@
++import type { Pool } from "./pool.js";
++import type { Registry } from "./registry.js";
++import type { ManagedProviderSession, OpenSession, ProviderManagerOptions, ProviderTypes, SessionProvider, StopResult } from "./provider-types.js";
++type Connection<T extends ProviderTypes> = Pick<OpenSession<T>, "context" | "onEvent">;
++declare class ProviderConversation<T extends ProviderTypes> {
++    #private;
++    readonly agent: string;
++    readonly cwd: string;
++    readonly scope: string;
++    readonly bindingKey: string | undefined;
++    private readonly pool;
++    private readonly registry;
++    private readonly options;
++    readonly handle: ManagedProviderSession<T>;
++    constructor(agent: string, cwd: string, scope: string, bindingKey: string | undefined, connection: Connection<T>, pool: Pool<SessionProvider<T>>, registry: Registry<ProviderConversation<T>>, options: ProviderManagerOptions<T>);
++    get key(): Readonly<{
++        agent: string;
++        id: string;
++        cwd: string;
++    }>;
++    get metadata(): T["metadata"];
++    get resumable(): boolean;
++    get loaded(): boolean;
++    start(signal: AbortSignal, id?: string, parent?: string): Promise<void>;
++    attach(connection: Connection<T>, signal: AbortSignal): Promise<void>;
++    prompt(input: T["input"], options?: {
++        signal?: AbortSignal;
++    }): Promise<T["result"]>;
++    control<R>(action: (controls: T["controls"]) => Promise<R>): Promise<R>;
++    cancel(): Promise<StopResult>;
++    pauseForRestart(): Promise<StopResult>;
++    release(): Promise<void>;
++    close(): Promise<void>;
++    dispose(): Promise<void>;
++}
++export { ProviderConversation };
+diff --git a/dist/manager/provider-session.js b/dist/manager/provider-session.js
+new file mode 100644
+index 0000000..f25b26e
+--- /dev/null
++++ b/dist/manager/provider-session.js
+@@ -0,0 +1,356 @@
++import { setTimeout as wait } from "node:timers/promises";
++import { checkSignal } from "../core/adapter.js";
++import { HarnessError } from "../core/index.js";
++import { Residence } from "./residence.js";
++
++class ProviderConversation {
++  agent;
++  cwd;
++  scope;
++  bindingKey;
++  pool;
++  registry;
++  options;
++  handle;
++  #resident;
++  #lifetime = new AbortController;
++  #source;
++  #delivery = Promise.resolve();
++  #opening;
++  #closing;
++  #turn;
++  #controls = 0;
++  #stopping = false;
++  #hasHistory = false;
++  #key;
++  #metadata;
++  #resumable = true;
++  #connection;
++  constructor(agent, cwd, scope, bindingKey, connection, pool, registry, options) {
++    this.agent = agent;
++    this.cwd = cwd;
++    this.scope = scope;
++    this.bindingKey = bindingKey;
++    this.pool = pool;
++    this.registry = registry;
++    this.options = options;
++    const self = this;
++    this.handle = Object.freeze({
++      get key() {
++        return self.key;
++      },
++      get metadata() {
++        return self.metadata;
++      },
++      get loaded() {
++        return self.loaded;
++      },
++      get resumable() {
++        return self.resumable;
++      },
++      prompt: (input, settings) => this.prompt(input, settings),
++      control: (action) => this.control(action),
++      cancel: () => this.cancel(),
++      pauseForRestart: () => this.pauseForRestart(),
++      release: () => this.release(),
++      close: () => this.close()
++    });
++    this.#connection = connection;
++    this.#resident = new Residence(pool, (live) => this.#release(live), this.#report, ({ binding }) => this.#hasHistory && this.#idle && this.resumable && this.#canRelease(binding));
++  }
++  #canRelease(binding) {
++    try {
++      return binding.canRelease?.() !== false;
++    } catch (error) {
++      this.#report(error);
++      return false;
++    }
++  }
++  get key() {
++    return this.#key;
++  }
++  get metadata() {
++    return this.#metadata;
++  }
++  get resumable() {
++    return this.#resumable;
++  }
++  get loaded() {
++    const live = this.#resident.current;
++    return !!live && !live.binding.exited?.();
++  }
++  get #idle() {
++    return !this.#turn && !this.#controls && !this.#stopping && !this.#closing;
++  }
++  #report = (error) => {
++    if (!this.#key)
++      return;
++    try {
++      Promise.resolve(this.options.onError?.(error, this.key)).catch(() => {});
++    } catch {}
++  };
++  #activity(activity) {
++    if (!this.options.onActivity)
++      return;
++    try {
++      Promise.resolve(this.options.onActivity(activity, this.key)).catch(this.#report);
++    } catch (error) {
++      this.#report(error);
++    }
++  }
++  #emit(source, event) {
++    if (source !== this.#source)
++      return Promise.resolve();
++    const { onEvent } = this.#connection;
++    const metadata = this.metadata;
++    this.#delivery = this.#delivery.then(() => onEvent(metadata, event)).catch(this.#report);
++    if (this.#idle && this.#resident.current) {
++      this.#delivery.then(() => {
++        if (source === this.#source && this.#idle)
++          return this.#resident.park();
++      }).catch(this.#report);
++    }
++    return this.#delivery;
++  }
++  async#release({ binding, lease }) {
++    try {
++      await binding.close();
++    } finally {
++      this.#source = undefined;
++      await this.#delivery;
++      await lease.release();
++      this.#activity("release");
++    }
++  }
++  async#waitForRecovery(source) {
++    const turn = this.#turn;
++    if (source !== this.#source || !turn?.dispatched || this.#stopping || this.#closing || turn.waiting)
++      return false;
++    const delay = this.pool.recoveryDelays[turn.retries];
++    if (delay === undefined || turn.controller.signal.aborted)
++      return false;
++    turn.retries++;
++    turn.waiting = true;
++    try {
++      if (delay)
++        await wait(delay, undefined, { signal: turn.controller.signal });
++      if (this.#turn !== turn || source !== this.#source || this.#stopping || this.#closing || turn.controller.signal.aborted)
++        return false;
++      this.#activity("recover");
++      return true;
++    } catch (error) {
++      if (turn.controller.signal.aborted)
++        return false;
++      throw error;
++    } finally {
++      turn.waiting = false;
++    }
++  }
++  async#connect(signal, id, parent) {
++    const lease = await this.pool.acquire(this.cwd, signal, this.scope);
++    const source = {};
++    const request = {
++      agent: this.agent,
++      cwd: this.cwd,
++      context: this.#connection.context,
++      signal,
++      ...this.#key && { previous: this.#metadata },
++      waitForRecovery: () => this.#waitForRecovery(source),
++      emit: (event) => this.#emit(source, event)
++    };
++    let binding;
++    try {
++      checkSignal(signal);
++      const worker = lease.harness;
++      if (id !== undefined) {
++        binding = await worker.resume(id, request);
++      } else if (parent !== undefined) {
++        if (!worker.fork)
++          throw new HarnessError("protocol", "Provider does not support forks");
++        binding = await worker.fork(parent, request);
++      } else {
++        binding = await worker.start(request);
++      }
++      checkSignal(signal);
++      if (!binding.id?.trim() || binding.id === parent)
++        throw new HarnessError("protocol", "Expected a distinct native session ID");
++      if (id !== undefined && binding.id !== id)
++        throw new HarnessError("resume_failed", "Agent resumed a different conversation");
++      const other = this.registry.entries.get(binding.id);
++      if (other && other !== this)
++        throw new HarnessError("busy", "Native session ID is already in use");
++      this.#key ??= Object.freeze({ agent: this.agent, cwd: this.cwd, id: binding.id });
++      this.#metadata = binding.metadata;
++      this.#resumable = binding.resumable !== false;
++      this.#resident.current = { binding, lease };
++      this.#source = source;
++      this.#activity(id !== undefined ? "resume" : parent !== undefined ? "fork" : "start");
++      return binding;
++    } catch (cause) {
++      if (binding)
++        await binding.close().catch(this.#report);
++      await lease.release().catch(this.#report);
++      throw cause;
++    }
++  }
++  async start(signal, id, parent) {
++    await this.#connect(signal, id, parent);
++    if (id !== undefined) {
++      this.#hasHistory = true;
++      await this.#resident.park({ afterOpen: true });
++    }
++  }
++  async attach(connection, signal) {
++    checkSignal(signal);
++    this.#connection = connection;
++    this.#resident.activate();
++    try {
++      if (this.#resident.current || this.#opening)
++        await this.#ensure(signal);
++      this.#activity("attach");
++    } finally {
++      await this.#resident.park();
++    }
++  }
++  #ensure(signal) {
++    this.registry.check();
++    if (this.#closing)
++      throw new HarnessError("closed", "Session closed");
++    if (signal)
++      checkSignal(signal);
++    this.#resident.activate();
++    if (this.#opening)
++      return this.#opening;
++    const live = this.#resident.current;
++    if (live && (this.#turn?.dispatched || !live.binding.exited?.()))
++      return Promise.resolve(live.binding);
++    if (live && !this.resumable)
++      throw new HarnessError("resume_failed", "Exited session cannot be resumed");
++    const signals = [this.#lifetime.signal, this.registry.signal];
++    if (signal)
++      signals.push(signal);
++    const opening = AbortSignal.any(signals);
++    this.#opening = this.#resident.drop().then(() => this.#connect(opening, this.key.id)).finally(() => {
++      this.#opening = undefined;
++    });
++    return this.#opening;
++  }
++  async prompt(input, options = {}) {
++    if (this.#turn || this.#stopping)
++      throw new HarnessError("busy", "A turn is already in progress");
++    const turn = {
++      controller: new AbortController,
++      dispatched: false,
++      retries: 0,
++      waiting: false
++    };
++    const signal = options.signal;
++    if (signal)
++      checkSignal(signal);
++    this.#turn = turn;
++    const abort = () => {
++      if (this.#turn !== turn)
++        return;
++      if (!turn.dispatched)
++        turn.controller.abort();
++      else
++        this.#stop(false, turn).catch(this.#report);
++    };
++    signal?.addEventListener("abort", abort, { once: true });
++    try {
++      const binding = await this.#ensure(turn.controller.signal);
++      checkSignal(turn.controller.signal);
++      this.registry.check();
++      if (this.#closing || binding !== this.#resident.current?.binding)
++        throw new HarnessError("closed", "Session closed");
++      turn.dispatched = true;
++      this.#activity("prompt");
++      const output = await binding.prompt(input);
++      this.#hasHistory = true;
++      return output;
++    } finally {
++      signal?.removeEventListener("abort", abort);
++      if (turn.waiting)
++        turn.controller.abort();
++      turn.dispatched = false;
++      await this.#delivery;
++      this.#turn = undefined;
++      await this.#resident.park();
++    }
++  }
++  async control(action) {
++    this.#controls++;
++    try {
++      const binding = await this.#ensure();
++      if (this.#closing || binding !== this.#resident.current?.binding)
++        throw new HarnessError("closed", "Session closed");
++      return await action(binding.controls);
++    } finally {
++      this.#controls--;
++      await this.#resident.park();
++    }
++  }
++  #stop(pause, turn = this.#turn) {
++    return this.registry.run(this.key.id, async () => {
++      const idle = { runtimeState: "reusable" };
++      if (this.#closing || turn !== this.#turn)
++        return idle;
++      this.#stopping = true;
++      this.#resident.activate();
++      try {
++        this.#activity(pause ? "pause" : "cancel");
++        turn?.controller.abort();
++        if (turn && !turn.dispatched)
++          return idle;
++        const binding = this.#resident.current?.binding;
++        if (!binding)
++          return idle;
++        const result = pause && binding.pauseForRestart ? await binding.pauseForRestart() : await binding.cancel();
++        await this.#delivery;
++        if (result.runtimeState === "retire")
++          await this.dispose();
++        return result;
++      } finally {
++        this.#stopping = false;
++        await this.#resident.park();
++      }
++    });
++  }
++  cancel() {
++    return this.#stop(false);
++  }
++  pauseForRestart() {
++    return this.#stop(true);
++  }
++  release() {
++    return this.registry.run(this.key.id, async () => {
++      if (!this.#idle || this.#opening || this.#resident.current?.binding.canRelease?.() === false)
++        throw new HarnessError("busy", "Cannot release an active session");
++      if (!this.resumable)
++        throw new HarnessError("resume_failed", "Session cannot be resumed");
++      await this.#resident.drop();
++    });
++  }
++  close() {
++    return this.registry.run(this.key.id, () => this.dispose());
++  }
++  dispose() {
++    if (this.#closing)
++      return this.#closing;
++    this.#lifetime.abort();
++    this.#turn?.controller.abort();
++    this.#closing = Promise.resolve().then(async () => {
++      try {
++        await this.#opening?.catch(() => {});
++        await this.#resident.drop();
++      } finally {
++        if (this.registry.entries.get(this.key.id) === this)
++          this.registry.entries.delete(this.key.id);
++        this.#activity("close");
++      }
++    });
++    return this.#closing;
++  }
++}
++
++export { ProviderConversation };
+diff --git a/dist/manager/provider-types.d.ts b/dist/manager/provider-types.d.ts
+new file mode 100644
+index 0000000..8b9c498
+--- /dev/null
++++ b/dist/manager/provider-types.d.ts
+@@ -0,0 +1,96 @@
++import type { SessionKey, SessionPolicy } from "./types.js";
++/** Keep an existing application's rich prompt, event and control types end to end. */
++interface ProviderTypes {
++    context: unknown;
++    metadata: unknown;
++    input: unknown;
++    result: unknown;
++    event: unknown;
++    controls: unknown;
++}
++interface StopResult {
++    readonly runtimeState: "reusable" | "retire";
++    readonly resumesInterruptedTurn?: boolean;
++}
++/** A single live conversation. The manager owns this handle and its worker lease. */
++interface ProviderSession<T extends ProviderTypes> {
++    readonly id: string;
++    readonly metadata: T["metadata"];
++    readonly controls: T["controls"];
++    readonly resumable?: boolean;
++    exited?(): boolean;
++    /** Veto idle eviction, e.g. for an outstanding approval or background task. */
++    canRelease?(): boolean;
++    prompt(input: T["input"]): Promise<T["result"]>;
++    cancel(): Promise<StopResult>;
++    pauseForRestart?(): Promise<StopResult>;
++    close(): Promise<void>;
++}
++interface ProviderRequest<T extends ProviderTypes> {
++    readonly agent: string;
++    readonly cwd: string;
++    readonly context: T["context"];
++    readonly signal: AbortSignal;
++    /** State from the last binding when the same handle reopens after release or exit. */
++    readonly previous?: T["metadata"];
++    /** Wait for a bounded, cancellable recovery attempt on the current turn.
++     * The driver may continue its own protocol but must never resend the input. */
++    waitForRecovery(): Promise<boolean>;
++    emit(event: T["event"]): Promise<void>;
++}
++/** One instance per worker slot. Use a dedicated policy for single-chat protocols. */
++interface SessionProvider<T extends ProviderTypes> {
++    start(request: ProviderRequest<T>): Promise<ProviderSession<T>>;
++    resume(id: string, request: ProviderRequest<T>): Promise<ProviderSession<T>>;
++    fork?(parent: string, request: ProviderRequest<T>): Promise<ProviderSession<T>>;
++    close?(): Promise<void>;
++}
++interface OpenSession<T extends ProviderTypes> {
++    readonly agent: string;
++    readonly cwd: string;
++    /** Opaque launch identity. Include the account and any trust boundary. */
++    readonly scope: string;
++    /** Opaque identity of chat-specific resources such as a tool endpoint.
++     * Changing it replaces this binding without splitting the worker pool. */
++    readonly bindingKey?: string;
++    readonly context: T["context"];
++    /** Omit to start. Only an explicit fork can allocate another ID from a saved chat. */
++    readonly id?: string;
++    readonly forkFrom?: string;
++    readonly signal?: AbortSignal;
++    onEvent(metadata: T["metadata"], event: T["event"]): Promise<void> | void;
++}
++interface ManagedProviderSession<T extends ProviderTypes> {
++    readonly key: SessionKey;
++    readonly metadata: T["metadata"];
++    readonly loaded: boolean;
++    readonly resumable: boolean;
++    prompt(input: T["input"], options?: {
++        signal?: AbortSignal;
++    }): Promise<T["result"]>;
++    /** Pin the worker for the duration of a native operation, including permission replies. */
++    control<R>(action: (controls: T["controls"]) => Promise<R>): Promise<R>;
++    cancel(): Promise<StopResult>;
++    pauseForRestart(): Promise<StopResult>;
++    release(): Promise<void>;
++    close(): Promise<void>;
++}
++type SessionActivity = "start" | "fork" | "resume" | "attach" | "prompt" | "cancel" | "pause" | "recover" | "release" | "close";
++type ProviderPolicy = SessionPolicy & {
++    /** Backoff per interrupted stream. Defaults to [1000, 2000] for Claude Code, [] otherwise. */
++    recoveryDelaysMs?: readonly number[];
++};
++interface ProviderManagerOptions<T extends ProviderTypes> {
++    providers: Readonly<Record<string, () => SessionProvider<T>>>;
++    policies?: Readonly<Record<string, ProviderPolicy>>;
++    onError?: (error: unknown, key: SessionKey) => void;
++    onActivity?: (activity: SessionActivity, key: SessionKey) => void;
++}
++interface ProviderSessionManager<T extends ProviderTypes> {
++    /** Existing native IDs are unique within the manager. A fresh attachment replaces its listener. */
++    open(request: OpenSession<T>): Promise<ManagedProviderSession<T>>;
++    get(id: string): ManagedProviderSession<T> | undefined;
++    sessions(): IterableIterator<ManagedProviderSession<T>>;
++    close(): Promise<void>;
++}
++export type { ManagedProviderSession, OpenSession, ProviderManagerOptions, ProviderPolicy, ProviderRequest, ProviderSession, ProviderSessionManager, ProviderTypes, SessionActivity, SessionProvider, StopResult, };
+diff --git a/dist/manager/provider-types.js b/dist/manager/provider-types.js
+new file mode 100644
+index 0000000..e69de29
+diff --git a/dist/manager/providers.d.ts b/dist/manager/providers.d.ts
+new file mode 100644
+index 0000000..6934918
+--- /dev/null
++++ b/dist/manager/providers.d.ts
+@@ -0,0 +1,3 @@
++import type { ProviderManagerOptions, ProviderSessionManager, ProviderTypes } from "./provider-types.js";
++declare function manageProviders<T extends ProviderTypes>(options: ProviderManagerOptions<T>): ProviderSessionManager<T>;
++export { manageProviders };
+diff --git a/dist/manager/providers.js b/dist/manager/providers.js
+new file mode 100644
+index 0000000..e8afe92
+--- /dev/null
++++ b/dist/manager/providers.js
+@@ -0,0 +1,60 @@
++import { resolve } from "node:path";
++import { checkSignal } from "../core/adapter.js";
++import { HarnessError } from "../core/index.js";
++import { ProviderConversation } from "./provider-session.js";
++import { createPools } from "./pool.js";
++import { Registry } from "./registry.js";
++function manageProviders(options) {
++  const pools = createPools(options.providers, options.policies);
++  const registry = new Registry;
++  function open(request) {
++    const { agent, cwd, scope, bindingKey, id, forkFrom, context, onEvent } = request;
++    return registry.run(id, async () => {
++      registry.check();
++      if (!cwd?.trim() || !scope?.trim())
++        throw new TypeError("A directory and an opaque scope are required");
++      if (id !== undefined && (!id?.trim() || forkFrom !== undefined))
++        throw new TypeError("Expected one session ID");
++      if (forkFrom !== undefined && !forkFrom?.trim())
++        throw new TypeError("Expected a parent ID");
++      const pool = pools.get(agent);
++      if (!pool)
++        throw new TypeError(`No adapter configured for ${agent}`);
++      const directory = resolve(cwd);
++      const connection = { context, onEvent };
++      const signal = request.signal ? AbortSignal.any([registry.signal, request.signal]) : registry.signal;
++      checkSignal(signal);
++      const existing = id && registry.entries.get(id);
++      if (existing) {
++        if (existing.agent === agent && existing.cwd === directory && existing.scope === scope && existing.bindingKey === bindingKey) {
++          await existing.attach(connection, signal);
++          return existing.handle;
++        }
++        await existing.dispose();
++      }
++      const session = new ProviderConversation(agent, directory, scope, bindingKey, connection, pool, registry, options);
++      await session.start(signal, id, forkFrom);
++      try {
++        checkSignal(signal);
++        if (registry.entries.has(session.key.id))
++          throw new HarnessError("busy", "Duplicate native session ID");
++        registry.entries.set(session.key.id, session);
++        return session.handle;
++      } catch (error) {
++        await session.dispose();
++        throw error;
++      }
++    });
++  }
++  return {
++    open,
++    get: (id) => registry.entries.get(id)?.handle,
++    *sessions() {
++      for (const session of registry.entries.values())
++        yield session.handle;
++    },
++    close: () => registry.close()
++  };
++}
++
++export { manageProviders };
+diff --git a/dist/manager/registry.d.ts b/dist/manager/registry.d.ts
+new file mode 100644
+index 0000000..d3f0e8d
+--- /dev/null
++++ b/dist/manager/registry.d.ts
+@@ -0,0 +1,11 @@
++declare class Registry<T extends {
++    close(): Promise<void>;
++}> {
++    #private;
++    readonly entries: Map<string, T>;
++    get signal(): AbortSignal;
++    check(): void;
++    run<R>(key: string | undefined, action: () => Promise<R>): Promise<R>;
++    close(): Promise<void>;
++}
++export { Registry };
+diff --git a/dist/manager/registry.js b/dist/manager/registry.js
+new file mode 100644
+index 0000000..4031e46
+--- /dev/null
++++ b/dist/manager/registry.js
+@@ -0,0 +1,45 @@
++import { HarnessError } from "../core/index.js";
++
++class Registry {
++  entries = new Map;
++  #tails = new Map;
++  #pending = new Set;
++  #lifetime = new AbortController;
++  #closing;
++  get signal() {
++    return this.#lifetime.signal;
++  }
++  check() {
++    if (this.signal.aborted)
++      throw new HarnessError("closed", "Session manager closed");
++  }
++  async run(key, action) {
++    const previous = key ? this.#tails.get(key) : undefined;
++    const operation = Promise.resolve(previous).then(action);
++    const tail = operation.then(() => {}, () => {});
++    if (key)
++      this.#tails.set(key, tail);
++    this.#pending.add(tail);
++    try {
++      return await operation;
++    } finally {
++      this.#pending.delete(tail);
++      if (key && this.#tails.get(key) === tail)
++        this.#tails.delete(key);
++    }
++  }
++  close() {
++    if (this.#closing)
++      return this.#closing;
++    this.#lifetime.abort();
++    const closing = Array.from(this.entries.values(), (item) => item.close());
++    this.#closing = Promise.allSettled([...closing, ...this.#pending]).then((results) => {
++      for (const result of results)
++        if (result.status === "rejected")
++          throw result.reason;
++    });
++    return this.#closing;
++  }
++}
++
++export { Registry };
+diff --git a/dist/manager/residence.d.ts b/dist/manager/residence.d.ts
+new file mode 100644
+index 0000000..0721b1e
+--- /dev/null
++++ b/dist/manager/residence.d.ts
+@@ -0,0 +1,18 @@
++import type { Pool, Resource } from "./pool.js";
++type Retention = Pick<Pool<Resource>, "park" | "activate" | "timeout" | "retainsIdle">;
++declare class Residence<T> {
++    #private;
++    private readonly pool;
++    private readonly release;
++    private readonly report;
++    private readonly eligible;
++    current: T | undefined;
++    draining: Promise<void> | undefined;
++    constructor(pool: Retention, release: (value: T) => Promise<void>, report: (error: unknown) => void, eligible?: (value: T) => boolean);
++    activate(): void;
++    park({ afterOpen }?: {
++        afterOpen?: boolean | undefined;
++    }): Promise<void> | undefined;
++    drop(): Promise<void>;
++}
++export { Residence };
+diff --git a/dist/manager/residence.js b/dist/manager/residence.js
+new file mode 100644
+index 0000000..94b5a9e
+--- /dev/null
++++ b/dist/manager/residence.js
+@@ -0,0 +1,55 @@
++class Residence {
++  pool;
++  release;
++  report;
++  eligible;
++  current;
++  draining;
++  #timer;
++  constructor(pool, release, report, eligible = () => true) {
++    this.pool = pool;
++    this.release = release;
++    this.report = report;
++    this.eligible = eligible;
++  }
++  activate() {
++    clearTimeout(this.#timer);
++    this.#timer = undefined;
++    this.pool.activate(this.#expire);
++  }
++  #expire = async () => {
++    this.activate();
++    if (this.current && this.eligible(this.current))
++      await this.drop().catch(this.report);
++  };
++  park({ afterOpen = false } = {}) {
++    this.activate();
++    if (!this.current || !this.eligible(this.current))
++      return;
++    if (afterOpen && !this.pool.retainsIdle) {
++      this.#timer = setTimeout(this.#expire, 0);
++      this.#timer.unref();
++      return;
++    }
++    if (this.pool.timeout !== null && this.pool.timeout > 0) {
++      this.#timer = setTimeout(this.#expire, this.pool.timeout);
++      this.#timer.unref();
++    }
++    return this.pool.park(this.#expire);
++  }
++  drop() {
++    this.activate();
++    if (this.draining)
++      return this.draining;
++    const value = this.current;
++    if (!value)
++      return Promise.resolve();
++    this.current = undefined;
++    this.draining = Promise.resolve().then(() => this.release(value)).finally(() => {
++      this.draining = undefined;
++    });
++    return this.draining;
++  }
++}
++
++export { Residence };
+diff --git a/dist/manager/session.js b/dist/manager/session.js
+index af31f2b..748a30e 100644
+--- a/dist/manager/session.js
++++ b/dist/manager/session.js
+@@ -4,6 +4,7 @@ import { Events } from "../core/events.js";
+ import {
+   HarnessError
+ } from "../core/index.js";
++import { Residence } from "./residence.js";
+ import { References } from "./references.js";
+ function failed({ code, message }) {
+   return { status: "failed", error: { code, message } };
+@@ -19,10 +20,8 @@ class Conversation {
+   handle;
+   #refs;
+   #listeners = new Set;
+-  #live;
++  #resident;
+   #active;
+-  #timer;
+-  #draining;
+   #closing;
+   constructor(key, permission, question, pool, store, report, detach) {
+     this.key = key;
+@@ -32,6 +31,13 @@ class Conversation {
+     this.report = report;
+     this.detach = detach;
+     this.#refs = new References(key, pool.agent, store);
++    this.#resident = new Residence(pool, async ({ session, lease }) => {
++      try {
++        await this.#refs.sync(session);
++      } finally {
++        await lease.release(session);
++      }
++    }, this.#reportError);
+     const conversation = this;
+     this.handle = Object.freeze({
+       id: key.id,
+@@ -40,7 +46,7 @@ class Conversation {
+         return conversation.ref;
+       },
+       get models() {
+-        return conversation.#live?.session.models;
++        return conversation.#resident.current?.session.models;
+       },
+       get persistenceError() {
+         return conversation.#refs.error;
+@@ -52,7 +58,7 @@ class Conversation {
+     });
+   }
+   get ref() {
+-    return this.#live ? this.#live.session.ref : this.#refs.ref;
++    return this.#resident.current ? this.#resident.current.session.ref : this.#refs.ref;
+   }
+   get closing() {
+     return this.#closing !== undefined;
+@@ -78,39 +84,14 @@ class Conversation {
+     }
+   }
+   #reportError = (error) => this.report(failure(error));
+-  #activate() {
+-    clearTimeout(this.#timer);
+-    this.#timer = undefined;
+-    this.pool.activate(this.#expire);
+-  }
+-  #expire = () => this.#drop().catch(this.#reportError);
+-  #drop() {
+-    this.#activate();
+-    if (this.#draining)
+-      return this.#draining;
+-    const live = this.#live;
+-    if (!live)
+-      return Promise.resolve();
+-    this.#live = undefined;
+-    this.#draining = Promise.resolve().then(async () => {
+-      try {
+-        await this.#refs.sync(live.session);
+-      } finally {
+-        await live.lease.release(live.session);
+-      }
+-    }).finally(() => {
+-      this.#draining = undefined;
+-    });
+-    return this.#draining;
+-  }
+   async#open(signal) {
+-    if (this.#draining)
+-      await abortable(this.#draining, signal);
++    if (this.#resident.draining)
++      await abortable(this.#resident.draining, signal);
+     checkSignal(signal);
+-    if (this.#live?.session.isClosed)
+-      await this.#drop();
+-    if (this.#live)
+-      return this.#live.session;
++    if (this.#resident.current?.session.isClosed)
++      await this.#resident.drop();
++    if (this.#resident.current)
++      return this.#resident.current.session;
+     const ref = await this.#refs.load(signal);
+     checkSignal(signal);
+     const lease = await this.pool.acquire(this.key.cwd, signal);
+@@ -140,7 +121,7 @@ class Conversation {
+       if (ref && ref.id !== session.id)
+         throw new HarnessError("resume_failed", "Agent resumed a different conversation");
+       checkSignal(signal);
+-      this.#live = { lease, session };
++      this.#resident.current = { lease, session };
+       return session;
+     } catch (error) {
+       await lease.release(session).catch(this.#reportError);
+@@ -155,7 +136,7 @@ class Conversation {
+       const result = this.closing ? failed(new HarnessError("closed", "Session closed")) : this.#active ? failed(new HarnessError("busy", "A turn is already in progress")) : { status: "cancelled" };
+       return { id, events, result: Promise.resolve(result), cancel: async () => {} };
+     }
+-    this.#activate();
++    this.#resident.activate();
+     const controller = new AbortController;
+     const lifetime = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+     let native;
+@@ -204,21 +185,17 @@ class Conversation {
+         this.report(error);
+       }
+       result = await turn.result;
+-      await this.#refs.sync(this.#live?.session, result.status === "completed").catch(this.#reportError);
++      await this.#refs.sync(this.#resident.current?.session, result.status === "completed").catch(this.#reportError);
+     } catch (cause) {
+       const error = failure(cause);
+       result = signal.aborted && error.code === "aborted" ? { status: "cancelled" } : failed(error);
+     }
+     events.close();
+-    if (this.#live && !this.closing) {
+-      if (this.#live.session.isClosed || result.status === "failed" && ["transport", "protocol", "closed"].includes(result.error.code)) {
+-        await this.#expire();
++    if (this.#resident.current && !this.closing) {
++      if (this.#resident.current.session.isClosed || result.status === "failed" && ["transport", "protocol", "closed"].includes(result.error.code)) {
++        await this.#resident.drop().catch(this.#reportError);
+       } else {
+-        if (this.pool.timeout !== null && this.pool.timeout > 0) {
+-          this.#timer = setTimeout(this.#expire, this.pool.timeout);
+-          this.#timer.unref();
+-        }
+-        await this.pool.park(this.#expire);
++        await this.#resident.park();
+       }
+     }
+     this.#active = undefined;
+@@ -227,14 +204,14 @@ class Conversation {
+   async release() {
+     if (this.#active)
+       throw new HarnessError("busy", "Cannot release an active session");
+-    if (this.#live || this.#draining)
+-      await this.#drop();
++    if (this.#resident.current || this.#resident.draining)
++      await this.#resident.drop();
+     else
+       await this.#refs.sync();
+   }
+   close() {
+     return this.#closing ??= Promise.resolve().then(async () => {
+-      this.#activate();
++      this.#resident.activate();
+       this.#listeners.clear();
+       try {
+         const active = this.#active;
+@@ -242,8 +219,8 @@ class Conversation {
+           await active.cancel().catch(this.#reportError);
+           await active.result;
+         }
+-        if (this.#live || this.#draining)
+-          await this.#drop();
++        if (this.#resident.current || this.#resident.draining)
++          await this.#resident.drop();
+         else
+           await this.#refs.sync();
+       } finally {
+diff --git a/dist/manager/workers.d.ts b/dist/manager/workers.d.ts
+new file mode 100644
+index 0000000..4bfe8fe
+--- /dev/null
++++ b/dist/manager/workers.d.ts
+@@ -0,0 +1,30 @@
++type Key = string | symbol;
++type Entry<W> = {
++    value: W;
++    users: number;
++    closing?: Promise<void>;
++};
++type Claim<W> = {
++    worker: W;
++    release(onShared?: () => Promise<void>): Promise<void>;
++};
++declare class WorkerSlots<W> {
++    #private;
++    private readonly stop;
++    constructor(stop: (value: W) => Promise<void> | void);
++    get(key: Key): Entry<W> | undefined;
++    acquire(choose: () => Key, start: () => W, signal?: AbortSignal): Promise<Claim<W>>;
++    invalidate(key: Key, value: W): void;
++}
++interface WorkerLease<W> {
++    readonly worker: W;
++    release(): Promise<void>;
++}
++interface WorkerPool<W> {
++    acquire(scope: string, start: () => Promise<W>): Promise<WorkerLease<W>>;
++}
++/** Share a protocol server only while its sessions hold leases. The session
++ * manager already accounts for idle time. There is no second idle timer. */
++declare function createWorkerPool<W>(stop: (worker: W) => Promise<void>, exited?: (worker: W) => boolean): WorkerPool<W>;
++export { createWorkerPool, WorkerSlots };
++export type { WorkerPool, WorkerLease };
+diff --git a/dist/manager/workers.js b/dist/manager/workers.js
+new file mode 100644
+index 0000000..426de15
+--- /dev/null
++++ b/dist/manager/workers.js
+@@ -0,0 +1,78 @@
++import { abortable, checkSignal } from "../core/adapter.js";
++import { HarnessError } from "../core/index.js";
++
++class WorkerSlots {
++  stop;
++  #entries = new Map;
++  constructor(stop) {
++    this.stop = stop;
++  }
++  get(key) {
++    return this.#entries.get(key);
++  }
++  async acquire(choose, start, signal) {
++    if (signal)
++      checkSignal(signal);
++    const key = choose();
++    let entry = this.#entries.get(key);
++    if (entry?.closing) {
++      if (signal)
++        await abortable(entry.closing, signal);
++      else
++        await entry.closing;
++      return this.acquire(choose, start, signal);
++    }
++    if (!entry) {
++      entry = { value: start(), users: 0 };
++      this.#entries.set(key, entry);
++    }
++    entry.users++;
++    const owner = entry;
++    let closing;
++    const release = async (onShared) => {
++      if (--owner.users === 0) {
++        owner.closing = Promise.resolve().then(() => this.stop(owner.value)).finally(() => {
++          if (this.#entries.get(key) === owner)
++            this.#entries.delete(key);
++        });
++        await owner.closing;
++      } else
++        await onShared?.();
++    };
++    return { worker: entry.value, release: (onShared) => closing ??= release(onShared) };
++  }
++  invalidate(key, value) {
++    if (this.#entries.get(key)?.value === value)
++      this.#entries.delete(key);
++  }
++}
++function createWorkerPool(stop, exited) {
++  const slots = new WorkerSlots((pending) => pending.then(stop, () => {}));
++  async function acquire(scope, start) {
++    if (!scope?.trim())
++      throw new TypeError("A non-empty worker scope is required");
++    let created = false;
++    const lease = await slots.acquire(() => scope, () => {
++      created = true;
++      return Promise.resolve().then(start);
++    });
++    try {
++      const worker = await lease.worker;
++      if (exited?.(worker)) {
++        slots.invalidate(scope, lease.worker);
++        if (created)
++          throw new HarnessError("transport", "Worker exited during startup");
++        await lease.release();
++        return acquire(scope, start);
++      }
++      return { worker, release: () => lease.release() };
++    } catch (error) {
++      slots.invalidate(scope, lease.worker);
++      await lease.release().catch(() => {});
++      throw error;
++    }
++  }
++  return { acquire };
++}
++
++export { createWorkerPool, WorkerSlots };

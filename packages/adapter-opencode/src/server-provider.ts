@@ -29,7 +29,7 @@ export interface OpenCodeServerLaunch {
 }
 
 export interface OpenCodeServerSessionsDeps {
-  readonly pool?: ReturnType<typeof makeOpenCodeServerPool>
+  readonly pool?: Pick<ReturnType<typeof makeOpenCodeServerPool>, "acquire">
   readonly start?: (options: OpenCodeServerOptions) => Promise<OpenCodeServer>
   readonly newMessageID?: () => string
   readonly readable?: Readable
@@ -136,7 +136,7 @@ export const makeOpenCodeServerSessions = (deps: OpenCodeServerSessionsDeps = {}
     } catch (cause) {
       controller.abort()
       await events.return?.().catch(() => undefined)
-      held.release()
+      await held.release()
       throw cause
     }
   }
@@ -192,7 +192,7 @@ export const makeOpenCodeServerSessions = (deps: OpenCodeServerSessionsDeps = {}
         } while (cursor !== undefined && !hasEnoughSessions(sessions.length, limit))
         return sessions
       } finally {
-        held.release()
+        await held.release()
       }
     }
   }

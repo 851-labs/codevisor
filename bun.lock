@@ -347,6 +347,7 @@
       "name": "@codevisor/agent-runtime",
       "dependencies": {
         "@codevisor/api": "workspace:*",
+        "@lil-tech/harness-kit": "0.8.0",
         "diff": "8.0.2",
         "effect": "4.0.0-beta.92",
       },

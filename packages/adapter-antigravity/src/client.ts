@@ -43,7 +43,17 @@ export const wireAgyProcess = (
   interrupt: () => void,
   stop: () => void = () => transport.close()
 ): AgyProcess => {
-  let eventHandler: ((event: Record<string, unknown>) => void) | undefined
+  let handshake: Record<string, unknown> | undefined
+  let eventHandler = (event: Record<string, unknown>) => {
+    if (event.event === "init" || event.event === "result") handshake ??= event
+  }
+  const deliver = (event: Record<string, unknown>) => {
+    try {
+      eventHandler(event)
+    } catch (error) {
+      console.error("Error handling agy event", error)
+    }
+  }
   transport.onLine((line) => {
     let event: unknown
     try {
@@ -51,16 +61,15 @@ export const wireAgyProcess = (
     } catch {
       return
     }
-    try {
-      eventHandler?.(record(event))
-    } catch (error) {
-      console.error("Error handling agy event", error)
-    }
+    deliver(record(event))
   })
   return {
     send: (message) => transport.send(message),
     onEvent: (handler) => {
       eventHandler = handler
+      const pending = handshake
+      handshake = undefined
+      if (pending !== undefined) deliver(pending)
     },
     onExit: (handler) => transport.onFailure(handler),
     interrupt,
@@ -82,9 +91,6 @@ export const spawnAgyProcess: AgyConnector = async (request) => {
   })
   const transport = makeNdjsonTransport(childStdioEndpoint(child), { exitMessage: "agy exited" })
   const pid = child.pid!
-  const identity = await processIdentity(pid)
-  const tree = await trackProcessTree(pid)
-  stopTreeOnExit(child, tree)
   const interrupt = () => {
     try {
       process.kill(process.platform === "win32" ? pid : -pid, "SIGINT")
@@ -92,13 +98,17 @@ export const spawnAgyProcess: AgyConnector = async (request) => {
       child.kill("SIGINT")
     }
   }
-  return wireAgyProcess(transport, interrupt, () => {
+  const connection = wireAgyProcess(transport, interrupt, () => {
     transport.close()
     let stopping: Promise<void>
     if (identity === undefined) stopping = Promise.resolve()
     else stopping = stopProcessTree(pid, { identity })
     void stopping.catch(() => child.kill())
   })
+  const identity = await processIdentity(pid)
+  const tree = await trackProcessTree(pid)
+  stopTreeOnExit(child, tree)
+  return connection
 }
 
 export const runAgy: AgyRunner = (request) =>

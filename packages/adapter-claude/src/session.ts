@@ -190,7 +190,7 @@ export interface ClaudeSession {
   readonly abort: AbortController
   lastHarnessTitle: string | undefined
   turnActive: boolean
-  turnId: string
+  turnId: UUID
   initiatedBy: "user" | "agent"
   pendingPrompt: Deferred<{ stopReason: string }> | undefined
   deferredTaskResult: Extract<SDKMessage, { type: "result" }> | undefined

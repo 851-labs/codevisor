@@ -33,7 +33,7 @@ import { dropPendingSteers, trackSteer } from "./steer-absorption.js"
 import { interruptStepForSteer, steerMessage, withdrawSteer } from "./step-interrupts.js"
 import {
   ensureObservedTurnStarted,
-  ensureTurnStarted,
+  dispatchPrompt,
   failDeferredPrompts,
   finishActiveTurn
 } from "./turn-lifecycle.js"
@@ -147,6 +147,16 @@ const stopTurn = async (
 
 export const claudeSessionHandle = (session: ClaudeSession): AgentSessionHandle => ({
   exited: () => session.streamEnded && !session.turnActive,
+  canRelease: () =>
+    !session.turnActive &&
+    !session.requestInFlight &&
+    session.runtimeState === "idle" &&
+    session.pendingUserCommands === 0 &&
+    session.pendingQuestions.size === 0 &&
+    session.deferredPrompts.length === 0 &&
+    session.pendingSteers.length === 0 &&
+    session.backgroundTasks.size === 0 &&
+    session.currentGoal?.status !== "active",
   cancel: adapterPromise("cancel", () => stopTurn(session, interruptTurn)),
   pauseForRestart: adapterPromise("pauseForRestart", () => pauseForRestart(session)),
   close: adapterPromise("close", async () => {
@@ -176,13 +186,7 @@ export const claudeSessionHandle = (session: ClaudeSession): AgentSessionHandle 
       }
       if (session.streamEnded) throw startupError(session)
       session.pendingPrompt = pending
-      await ensureTurnStarted(session, "user")
-      session.input.push({
-        message: { content: claudeContent(normalizePromptInput(input)), role: "user" },
-        parent_tool_use_id: null,
-        session_id: session.sdkSessionId,
-        type: "user"
-      })
+      await dispatchPrompt(session, input)
       return pending.promise
     }),
   steersAtNextStep: true,

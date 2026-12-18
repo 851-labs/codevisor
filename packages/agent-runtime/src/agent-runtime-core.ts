@@ -1,16 +1,14 @@
-import { isRecord } from "@codevisor/api"
 import { Effect } from "effect"
 
 import type { AgentRuntimeConfig } from "./agent-runtime-types.js"
-import { announcedModeId } from "./bot-session-guard.js"
 import {
   locateExecutableOnPath,
   locateHarnessBinary as locateDefinitionBinary
 } from "./executable-locator.js"
-import { withPlainFailureText } from "./failure-text.js"
 import { harnessCatalog } from "./harness-catalog.js"
+import { makeManagedSessions } from "./managed-sessions.js"
 import { makeMessagePhases, type MessagePhases } from "./message-phases.js"
-import { SKILLS_UPDATE } from "./session-skills.js"
+import { labelSessionEvent, withSteeringSupport } from "./session-events.js"
 import {
   runtimeEffect,
   type AgentProvider,
@@ -25,7 +23,6 @@ import {
   type RuntimeEvent,
   type RuntimeEventSink
 } from "./types.js"
-import { withStoppedAccount } from "./usage-limit-stops.js"
 import { makeVersionProber } from "./version-probe.js"
 
 export interface ManagedSession {
@@ -113,42 +110,8 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
     if (session === undefined || session.eventSource !== eventSource) {
       return Promise.resolve()
     }
-    if (isRecord(event.payload)) {
-      const payload = event.payload
-      if (event.kind === "session.updated" && Array.isArray(payload.configOptions)) {
-        session.metadata = {
-          ...session.metadata,
-          configOptions: payload.configOptions as AgentSessionMetadata["configOptions"]
-        }
-      }
-      const modeId = announcedModeId(event)
-      if (modeId !== undefined && session.metadata.modes !== undefined) {
-        session.metadata = {
-          ...session.metadata,
-          modes: { ...session.metadata.modes, currentModeId: modeId }
-        }
-      }
-      if (
-        event.kind === "session.output" &&
-        payload.sessionUpdate === SKILLS_UPDATE &&
-        Array.isArray(payload.skills) &&
-        typeof payload.invocationPrefix === "string"
-      ) {
-        session.metadata = {
-          ...session.metadata,
-          skills: {
-            invocationPrefix: payload.invocationPrefix,
-            skills: payload.skills as NonNullable<AgentSessionMetadata["skills"]>["skills"],
-            ...(Array.isArray(payload.commands)
-              ? { commands: payload.commands as ReadonlyArray<string> }
-              : {})
-          }
-        }
-      }
-    }
     let next = session.chain
-    const stamped = withStoppedAccount(withPlainFailureText(event), session.harnessAccountId)
-    for (const labeled of session.phases.label(stamped)) {
+    for (const labeled of labelSessionEvent(session, event)) {
       next = next
         .then(() => session.sink(labeled))
         .then(
@@ -236,6 +199,7 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
     locateHarnessBinary,
     locateReadyBinaries,
     manageSession,
+    managed: makeManagedSessions(config, providers),
     providers,
     sessionFor,
     sessions,
@@ -246,12 +210,3 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
 }
 
 export type AgentRuntimeCore = ReturnType<typeof makeAgentRuntimeCore>
-
-export const withSteeringSupport = (
-  metadata: AgentSessionMetadata,
-  handle: AgentSessionHandle
-): AgentSessionMetadata => ({
-  ...metadata,
-  supportsSteering: handle.steer !== undefined,
-  ...(handle.steersAtNextStep === true ? { steersAtNextStep: true } : {})
-})

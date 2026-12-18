@@ -5,6 +5,7 @@ import type {
   SessionContext,
   SessionGoal
 } from "@codevisor/api"
+import type { SessionActivity, SessionKey } from "@lil-tech/harness-kit"
 import { Effect } from "effect"
 
 import type { AgentSessionListOptions, AgentSessionSummary } from "./agent-sessions.js"
@@ -28,6 +29,7 @@ import type {
 export type ProviderFactory = (environment: ProviderEnvironment) => AgentProvider
 
 export interface AgentRuntimeConfig {
+  readonly onSessionActivity?: (activity: SessionActivity, key: SessionKey) => void
   readonly env?: NodeJS.ProcessEnv
   readonly executableExists?: (name: string, env: NodeJS.ProcessEnv) => boolean
   readonly locateExecutable?: (name: string, env: NodeJS.ProcessEnv) => string | undefined
@@ -49,6 +51,7 @@ export interface LoadedAgentSessionInfo {
 }
 
 export interface AgentRuntimeService {
+  readonly closeAllSessions?: () => Promise<void>
   readonly catalog: ReadonlyArray<HarnessDefinition>
   readonly discoverHarnesses: Effect.Effect<ReadonlyArray<Harness>, AgentRuntimeError>
   readonly refreshEnvironment: Effect.Effect<void, AgentRuntimeError>

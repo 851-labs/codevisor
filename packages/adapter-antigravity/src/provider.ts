@@ -51,6 +51,7 @@ export interface AntigravityProviderConfig {
 }
 
 const antigravitySessionHandle = (chat: AgyChat): AgentSessionHandle => ({
+  exited: chat.exited,
   prompt: (input) => adapterPromise("prompt", () => chat.prompt(input)),
   cancel: adapterPromise("cancel", async () => {
     await chat.cancel()
@@ -154,6 +155,7 @@ export const makeAntigravityProvider = (
     emit: Parameters<AgentProvider["createSession"]>[2],
     account: HarnessAccountContext | undefined,
     toolGateway: ToolGatewayConfig | undefined,
+    sessionOptions?: Parameters<AgentProvider["createSession"]>[5],
     resume?: string
   ): Promise<AgyChat> => {
     await checkVersion(definition)
@@ -177,6 +179,9 @@ export const makeAntigravityProvider = (
       env: { ...launch.env, ...gateway.env },
       extraArgs: [...launch.args, ...gateway.args],
       models: await catalog(definition, account),
+      ...(sessionOptions?.configSelections === undefined
+        ? {}
+        : { selections: sessionOptions.configSelections }),
       ...(resume === undefined ? {} : { resume })
     })
   }
@@ -187,13 +192,21 @@ export const makeAntigravityProvider = (
       locateHarnessBinary(definition, environment) === undefined
         ? { detail: "CLI not found on PATH", state: "unavailable" }
         : { state: "ready" },
-    createSession: (definition, cwd, emit, account, toolGateway) =>
+    createSession: (definition, cwd, emit, account, toolGateway, sessionOptions) =>
       adapterSession("createSession", async () =>
-        createdSession(await start(definition, cwd, emit, account, toolGateway))
+        createdSession(await start(definition, cwd, emit, account, toolGateway, sessionOptions))
       ),
-    loadSession: (definition, agentSessionId, cwd, emit, account, toolGateway) =>
+    loadSession: (definition, agentSessionId, cwd, emit, account, toolGateway, sessionOptions) =>
       adapterSession("loadSession", async () => {
-        const chat = await start(definition, cwd, emit, account, toolGateway, agentSessionId)
+        const chat = await start(
+          definition,
+          cwd,
+          emit,
+          account,
+          toolGateway,
+          sessionOptions,
+          agentSessionId
+        )
         return { ...createdSession(chat), sessionId: chat.key }
       }),
     listAgentSessions: async (_definition, account) => {

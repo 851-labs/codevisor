@@ -28,6 +28,7 @@ interface Turn {
 
 export interface AgyChat {
   readonly key: string
+  readonly exited: () => boolean
   readonly configOptions: () => Array<SessionConfigOption>
   readonly prompt: (input: string | PromptInput) => Promise<{ stopReason: string }>
   readonly cancel: () => Promise<void>
@@ -42,6 +43,7 @@ export interface AgyChatOptions {
   readonly env: NodeJS.ProcessEnv
   readonly extraArgs?: ReadonlyArray<string>
   readonly models: ReadonlyArray<AgyModel>
+  readonly selections?: Readonly<Record<string, string>>
   readonly resume?: string
   readonly startDeadlineMs?: number
   readonly cancelGraceMs?: number
@@ -77,7 +79,10 @@ export const startAgyChat = async (
   const startDeadlineMs = options.startDeadlineMs ?? 60_000
   const cancelGraceMs = options.cancelGraceMs ?? 5_000
   let key = options.resume ?? ""
-  const selection: { modelId?: string | undefined; tier?: string | undefined } = {}
+  const selection = {
+    modelId: options.selections?.[MODEL_OPTION_ID],
+    tier: options.selections?.[EFFORT_OPTION_ID]
+  }
   const resolved = resolveSelection(options.models, selection)
   if (resolved !== undefined) {
     selection.modelId = resolved.model.id
@@ -94,22 +99,22 @@ export const startAgyChat = async (
     emit({ kind, payload, subjectId: key })
   const currentOptions = () => configOptions(options.models, selection)
 
-  const endTurn = (outcome: { detail?: string; cancelled?: boolean }) => {
+  const endTurn = (outcome: { detail?: string; cancelled?: boolean; crashed?: boolean }) => {
     const ended = turn
     if (ended === undefined) return
     turn = undefined
     clearTimeout(cancelTimer)
     const stopReason = ended.cancelled || outcome.cancelled === true ? "cancelled" : "end_turn"
+    const finish = () => ended.resolve({ stopReason })
     void send("session.updated", {
       initiatedBy: "user",
       stopReason,
       ...(outcome.detail === undefined || stopReason === "cancelled"
         ? {}
-        : agyStop(outcome.detail)),
+        : { ...(outcome.crashed && { stopKind: "harnessFailed" }), ...agyStop(outcome.detail) }),
       turnId: ended.id,
       turnState: "ended"
-    })
-    ended.resolve({ stopReason })
+    }).then(finish, finish)
   }
 
   const finished = (result: AgyResult) => {
@@ -148,7 +153,9 @@ export const startAgyChat = async (
     if (agyProcess !== owner) return
     agyProcess = undefined
     endTurn(
-      turn?.cancelled === true ? { cancelled: true } : { detail: failureDetail(error.message) }
+      turn?.cancelled === true
+        ? { cancelled: true }
+        : { crashed: true, detail: failureDetail(error.message) }
     )
   }
 
@@ -228,6 +235,7 @@ export const startAgyChat = async (
       return key
     },
     configOptions: currentOptions,
+    exited: () => agyProcess === undefined,
     prompt: (input) => {
       const next = queue.then(() => run(input))
       queue = next
@@ -265,7 +273,9 @@ export const startAgyChat = async (
       } else {
         throw new Error(`Antigravity has no setting named ${configId}`)
       }
-      return currentOptions()
+      const config = currentOptions()
+      await send("session.updated", { configId, value, configOptions: config })
+      return config
     },
     close: () => {
       endTurn({ cancelled: true })

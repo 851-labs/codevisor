@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 
-import { makeAgentRuntime } from "./index.js"
+import { makeAgentRuntime, withSessions } from "./index.js"
 import { skillsUpdateEvent } from "./session-skills.js"
 import type { AgentProvider, AgentSessionHandle, RuntimeEmit } from "./types.js"
 
@@ -13,7 +13,7 @@ const handle: AgentSessionHandle = {
   setMode: () => Effect.void
 }
 
-describe("session skills metadata", () => {
+describe.each(["regular", "kit"])("session skills metadata via %s", (variant) => {
   it("keeps the native commands, if any, from a session's latest skills update", async () => {
     let emit: RuntimeEmit | undefined
     const provider: AgentProvider = {
@@ -26,7 +26,10 @@ describe("session skills metadata", () => {
         }),
       loadSession: (_definition, sessionId) => Effect.succeed({ handle, sessionId })
     }
-    const runtime = makeAgentRuntime({ env: { PATH: "/bin" }, providers: { claude: provider } })
+    const runtime = makeAgentRuntime({
+      env: { PATH: "/bin" },
+      providerFactories: [withSessions(() => provider, variant === "kit")]
+    })
     await Effect.runPromise(runtime.createAgentSession("claude-code", "/tmp/skills", () => {}))
     const load = () =>
       Effect.runPromise(runtime.loadAgentSession("claude-code", "agent-1", "/tmp/skills", () => {}))

@@ -38,6 +38,7 @@ export interface OpenCodeServer {
   ) => Promise<unknown>
   readonly subscribe: (signal: AbortSignal) => AsyncIterable<unknown>
   readonly stop: () => Promise<void>
+  readonly exited?: () => boolean
 }
 
 export class OpenCodeServerError extends Error {
@@ -97,6 +98,10 @@ export const startOpenCodeServer = async (
   const exited = new Promise<number | null>((resolve) => {
     if (child.exitCode !== null) resolve(child.exitCode)
     else child.once("exit", (code: number | null) => resolve(code))
+  })
+  let ended = child.exitCode !== null
+  void exited.then(() => {
+    ended = true
   })
   const exitFailure = (code: number | null) =>
     new OpenCodeServerError(
@@ -207,5 +212,5 @@ export const startOpenCodeServer = async (
     }
     await wait(READY_POLL_MS)
   }
-  return { url, request: call, subscribe, stop }
+  return { url, request: call, subscribe, stop, exited: () => ended }
 }

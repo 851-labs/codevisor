@@ -35,6 +35,7 @@ export * from "./failure-text.js"
 export { makeFlagSupport, TRUSTED_LAUNCH, trustArgs } from "./trusted-launch.js"
 export { BOT_GOAL_REFUSAL, BOT_PLAN_MODE_REFUSAL, isPlanModeId } from "./bot-session-guard.js"
 export * from "./agent-runtime-types.js"
+export { withSessions } from "./managed-sessions.js"
 export { harnessCatalog, OPENCODE_INSTALL_PATH } from "./harness-catalog.js"
 export { locateExecutableOnPath, locateHarnessBinary } from "./executable-locator.js"
 export { binaryIdentity, makeVersionProber } from "./version-probe.js"
@@ -50,6 +51,7 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
     locateHarnessBinary,
     locateReadyBinaries,
     manageSession,
+    managed,
     providers,
     sessions,
     state,
@@ -69,7 +71,14 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
     return provider.readiness(definition)
   }
 
+  const operations = makeAgentSessionOperations(core)
   return {
+    closeAllSessions: async () => {
+      const legacy = [...sessions.keys()].map((id) =>
+        Effect.runPromise(operations.closeAgentSession(id))
+      )
+      await Promise.allSettled([...legacy, managed?.close()])
+    },
     catalog: harnessCatalog,
     discoverHarnesses: Effect.sync(() =>
       harnessCatalog.map((definition) => {
@@ -165,6 +174,14 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
     createAgentSession: (harnessId, cwd, sink, account, toolGateway, sessionOptions) =>
       Effect.gen(function* () {
         const { definition, provider } = yield* definitionFor(harnessId)
+        if (managed?.handles(harnessId)) {
+          const created = yield* managed.open(harnessId, cwd, sink, {
+            account,
+            toolGateway,
+            options: sessionOptions
+          })
+          return created.sessionId
+        }
         const guard = sessionGuardFor(sessionOptions)
         const events = createSessionEmitter()
         const created = yield* provider.createSession(
@@ -185,16 +202,21 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
           inspectHarnessSession({ harnessId, definition, provider, cwd, account, configSelections })
         )
       ),
-    loadedAgentSessionIds: () => [...sessions.keys()],
-    loadedAgentSessions: () =>
-      [...sessions].map(([sessionId, session]) => ({
+    loadedAgentSessionIds: () => [
+      ...sessions.keys(),
+      ...(managed?.loaded().map((item) => item.sessionId) ?? [])
+    ],
+    loadedAgentSessions: () => [
+      ...(managed?.loaded() ?? []),
+      ...[...sessions].map(([sessionId, session]) => ({
         sessionId,
         harnessId: session.harnessId,
         resumable: session.handle.resumable !== false,
         ...(session.harnessAccountId === undefined
           ? {}
           : { harnessAccountId: session.harnessAccountId })
-      })),
+      }))
+    ],
     loadAgentSession: (
       harnessId,
       agentSessionId,
@@ -203,8 +225,16 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
       account,
       toolGateway,
       sessionOptions
-    ) =>
-      adapterPromise("loadAgentSession", () =>
+    ) => {
+      if (managed?.handles(harnessId))
+        return managed.open(
+          harnessId,
+          cwd,
+          sink,
+          { account, toolGateway, options: sessionOptions },
+          agentSessionId
+        )
+      return adapterPromise("loadAgentSession", () =>
         withSessionLifecycle(agentSessionId, async () => {
           const existing = sessions.get(agentSessionId)
           if (
@@ -246,8 +276,9 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
           })
           return manageSession(harnessId, metadata, cwd, handle, events.eventSource, sink, account)
         })
-      ),
-    ...makeAgentSessionOperations(core)
+      )
+    },
+    ...operations
   }
 }
 

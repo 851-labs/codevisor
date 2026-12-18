@@ -116,7 +116,12 @@ export const makeStartSession = (deps: StartSessionDeps) => {
     })
     session = created
     void emitBackgroundTasks(created)
-    const pumped = makeStreamPump(created, { options, queryFn, readFile })(q).catch(() => undefined)
+    const pumped = makeStreamPump(created, {
+      options,
+      queryFn,
+      readFile,
+      ...(sessionOptions?.waitForRecovery && { waitForRecovery: sessionOptions.waitForRecovery })
+    })(q).catch(() => undefined)
     if (resume !== undefined || sessionOptions?.forkFrom !== undefined) {
       await confirmResumed(created, pumped)
     }

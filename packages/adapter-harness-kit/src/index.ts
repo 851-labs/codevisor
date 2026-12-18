@@ -151,5 +151,6 @@ export {
   kitAcpWire,
   kitClaudeQuery,
   kitCodexClient,
-  makeKitCodexPool
+  makeKitCodexPool,
+  makeKitServerPool
 } from "./native.js"

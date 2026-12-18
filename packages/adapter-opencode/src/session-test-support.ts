@@ -1,4 +1,4 @@
-import type { RuntimeEvent } from "@codevisor/agent-runtime"
+import type { RuntimeEmit, RuntimeEvent } from "@codevisor/agent-runtime"
 import { Effect } from "effect"
 
 import type { Catalog } from "./catalog.js"
@@ -32,6 +32,7 @@ export const setup = (
     readonly respond?: (request: RecordedRequest) => unknown
     readonly reloadCatalog?: () => Promise<Catalog>
     readonly beforeTurn?: () => Promise<void>
+    readonly emit?: RuntimeEmit
   } = {}
 ) => {
   const fake = makeFakeServer(
@@ -49,7 +50,7 @@ export const setup = (
     abort: () => fake.queue.fail(new Error("aborted")),
     catalog,
     reloadCatalog: options.reloadCatalog ?? (async () => catalog),
-    emit: sink.emit,
+    emit: options.emit ?? sink.emit,
     harnessName: "OpenCode",
     ...(options.beforeTurn === undefined
       ? {}

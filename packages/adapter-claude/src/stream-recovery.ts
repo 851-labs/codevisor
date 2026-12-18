@@ -11,6 +11,7 @@ const MAX_STREAM_RECOVERIES = 2
 const STREAM_RECOVERY_BACKOFF_MS = 1_000
 
 export interface StreamRecoveryDeps {
+  readonly waitForRecovery?: () => Promise<boolean>
   readonly options: ClaudeOptions
   readonly pump: (query: ClaudeQuery) => Promise<void>
   readonly queryFn: ClaudeQueryFn
@@ -26,11 +27,21 @@ export const resumeSessionAfterStreamDeath = async (
   deps: StreamRecoveryDeps
 ): Promise<boolean> => {
   if (session.retired || session.abort.signal.aborted || session.interruptRequested) return false
-  if (session.streamRecoveries >= MAX_STREAM_RECOVERIES) return false
-  const attempt = session.streamRecoveries
-  session.streamRecoveries += 1
-  await sleep(STREAM_RECOVERY_BACKOFF_MS * 2 ** attempt)
-  if (session.retired || session.abort.signal.aborted || !session.turnActive) return false
+  if (deps.waitForRecovery) {
+    if (!(await deps.waitForRecovery())) return false
+  } else {
+    if (session.streamRecoveries >= MAX_STREAM_RECOVERIES) return false
+    const attempt = session.streamRecoveries
+    session.streamRecoveries += 1
+    await sleep(STREAM_RECOVERY_BACKOFF_MS * 2 ** attempt)
+  }
+  if (
+    session.retired ||
+    session.abort.signal.aborted ||
+    !session.turnActive ||
+    session.interruptRequested
+  )
+    return false
   void cancelClaudePendingQuestions(session)
   if (session.backgroundTasks.size > 0) {
     session.backgroundTasks.clear()
