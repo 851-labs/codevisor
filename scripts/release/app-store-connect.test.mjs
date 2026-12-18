@@ -7,6 +7,7 @@ import {
   internalGroup,
   waitForBuild
 } from "./app-store-connect.mjs"
+import { fakeClock } from "./testflight-test-support.mjs"
 
 const build = { appId: "app", version: "1.2.3", buildNumber: "42" }
 const validBuild = {
@@ -28,19 +29,6 @@ function buildResponse(internalBuildState = "READY_FOR_BETA_TESTING") {
       { type: "buildBetaDetails", id: "unrelated", attributes: { internalBuildState: "EXPIRED" } },
       { type: "buildBetaDetails", id: "detail", attributes: { internalBuildState } }
     ]
-  }
-}
-
-function fakeClock() {
-  let elapsed = 0
-  const delays = []
-  return {
-    delays,
-    now: () => elapsed,
-    sleep: async (milliseconds) => {
-      delays.push(milliseconds)
-      elapsed += milliseconds
-    }
   }
 }
 
@@ -92,15 +80,20 @@ function missingBuildError(id = "build", type = "builds", status = 404) {
 test("readiness waits for the matching beta detail after processing becomes valid", async () => {
   const states = [
     { data: [] },
-    { data: [{ attributes: { processingState: "PROCESSING" } }] },
+    { data: [{ ...validBuild, attributes: { processingState: "PROCESSING" } }] },
     { data: [validBuild] },
     buildResponse("PROCESSING"),
     buildResponse("IN_EXPORT_COMPLIANCE_REVIEW"),
     buildResponse()
   ]
-  const delays = []
+  const clock = fakeClock()
+  let directReads = 0
   const result = await waitForBuild(
     async (path, { query }) => {
+      if (path === "builds/build/buildBetaDetail") {
+        directReads += 1
+        return { data: null }
+      }
       assert.equal(path, "builds")
       assert.equal(query["filter[app]"], "app")
       assert.equal(query["filter[version]"], "42")
@@ -110,17 +103,12 @@ test("readiness waits for the matching beta detail after processing becomes vali
       return states.shift()
     },
     build,
-    {
-      attempts: 6,
-      interval: 100,
-      sleep: async (milliseconds) => {
-        delays.push(milliseconds)
-      }
-    }
+    clock
   )
   assert.equal(result.id, "build")
   assert.equal(result.betaDetail.attributes.internalBuildState, "READY_FOR_BETA_TESTING")
-  assert.deepEqual(delays, [100, 100, 100, 100, 100])
+  assert.equal(directReads, 1)
+  assert.deepEqual(clock.delays, Array(5).fill(15_000))
 })
 
 test("a build already in internal testing is ready without sleeping", async () => {
@@ -143,8 +131,15 @@ test("unusable internal testing states fail with an actionable reason", async ()
 
 test("readiness timeout reports a valid build's missing beta detail", async () => {
   await assert.rejects(
-    waitForBuild(async () => ({ data: [validBuild] }), build, { attempts: 1 }),
-    /processing=VALID, internal=not available/
+    waitForBuild(
+      async (path) => {
+        if (path === "builds") return { data: [validBuild] }
+        return { data: { type: "buildBetaDetails", id: "detail", attributes: {} } }
+      },
+      build,
+      { ...fakeClock(), readinessTimeout: 15_000 }
+    ),
+    /processing=VALID, internal=not available.*build.*detail.*direct.*missing/
   )
 })
 
@@ -157,7 +152,7 @@ test("processing fails promptly on rejected, internal-only, unknown-audience, or
     [{ processingState: "VALID", expired: true }, /expired/]
   ]) {
     await assert.rejects(
-      waitForBuild(async () => ({ data: [{ attributes }] }), build, {
+      waitForBuild(async () => ({ data: [{ ...validBuild, attributes }] }), build, {
         sleep: async () => assert.fail("Terminal states must not sleep")
       }),
       message
@@ -165,27 +160,34 @@ test("processing fails promptly on rejected, internal-only, unknown-audience, or
   }
 })
 
-test("processing timeout is bounded without real timers", async () => {
+test("processing timeout includes requests and caps the final sleep at 45 minutes", async () => {
+  const clock = fakeClock()
   let requests = 0
-  let sleeps = 0
   await assert.rejects(
     waitForBuild(
       async () => {
         requests += 1
+        await clock.sleep(1_000)
         return { data: [] }
       },
       build,
-      {
-        attempts: 3,
-        sleep: async () => {
-          sleeps += 1
-        }
-      }
+      clock
     ),
-    /Timed out/
+    /Timed out.*processing=not found/
   )
-  assert.equal(requests, 3)
-  assert.equal(sleeps, 2)
+  assert.equal(clock.now(), 45 * 60_000)
+  assert.equal(requests, 169)
+  assert.equal(clock.delays.at(-1), 11_000)
+})
+
+test("readiness cannot switch builds between preflight and assignment", async () => {
+  let reads = 0
+  const client = async () => {
+    const response = buildResponse()
+    if (++reads > 1) response.data = [{ ...validBuild, id: "other" }]
+    return response
+  }
+  await assert.rejects(deliverInternalBuild(client, build, assert.fail, fakeClock()), /build ID/)
 })
 
 test("delivery uploads an App Store eligible build once and assigns only an internal group", async () => {
@@ -464,4 +466,19 @@ test("delivery assigns the configured group", async () => {
     { groupId: "second" }
   )
   assert.equal(result.group.id, "second")
+})
+
+test("a new group must be confirmed as internal before assignment", async () => {
+  for (const isInternalGroup of [undefined, false]) {
+    const client = async (path, { method }) => {
+      if (path === "builds") return buildResponse()
+      assert.equal(path, "betaGroups")
+      if (method === "POST") return { data: betaGroup("new", "Alpha", isInternalGroup) }
+      return { data: [] }
+    }
+    await assert.rejects(
+      deliverInternalBuild(client, build, assert.fail, fakeClock()),
+      /confirmed internal/
+    )
+  }
 })

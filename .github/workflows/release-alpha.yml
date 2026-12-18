@@ -151,7 +151,7 @@ jobs:
       !cancelled() && needs.resolve.outputs.publish_ios == 'true'
       && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
     runs-on: [self-hosted, macOS, ARM64, codevisor-macos-arm64]
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       TAG: ${{ needs.resolve.outputs.tag }}
       VERSION: ${{ needs.resolve.outputs.version }}
@@ -171,8 +171,8 @@ jobs:
           bun-version-file: package.json
       - name: Download the signed iOS build
         run: gh run download "${{ needs.resolve.outputs.run_id }}" --name codevisor-ios --dir tmp/build/ios/testflight/export
-      - name: Upload to internal TestFlight
-        id: upload
+      - name: Deliver to internal TestFlight
+        id: delivery
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
@@ -181,7 +181,7 @@ jobs:
           CODEVISOR_TESTFLIGHT_INTERNAL_GROUP_ID: ${{ vars.IOS_TESTFLIGHT_INTERNAL_GROUP_ID }}
         run: bun scripts/release/publish-ios-testflight.mjs "$VERSION"
       - name: Mark the Alpha as on TestFlight
-        if: steps.upload.outputs.uploaded == 'true'
+        if: steps.delivery.outputs.delivered == 'true'
         run: |
           cp tmp/build/ios/testflight/export/testflight-build.json "$RUNNER_TEMP/ios-testflight-build.json"
           gh release upload "$TAG" "$RUNNER_TEMP/ios-testflight-build.json" --clobber

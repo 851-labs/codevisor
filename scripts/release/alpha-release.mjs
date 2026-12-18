@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { appendFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 export const BUILD_WORKFLOW = ".github/workflows/build.yml"
 export const PROVENANCE_ARTIFACT = "codevisor-release-provenance"
 export const PROVENANCE_ASSET = "release-provenance.json"
+export const TESTFLIGHT_UPLOAD_ASSET = "ios-testflight-upload.json"
 export const TESTFLIGHT_ASSET = "ios-testflight-build.json"
 export const BUILD_NUMBER_OFFSET = 1000
 const SERVER_TARGETS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]
@@ -117,12 +118,12 @@ function succeeds(command, args) {
   }
 }
 
-function releaseView(tag) {
-  try {
-    return JSON.parse(run("gh", ["release", "view", tag, "--json", "isDraft,isPrerelease,assets"]))
-  } catch {
-    return undefined
-  }
+export function releaseView(tag) {
+  const args = ["release", "view", tag, "--json", "isDraft,isPrerelease,assets"]
+  const result = spawnSync("gh", args, { encoding: "utf8", timeout: 60_000 })
+  if (result.status === 0) return JSON.parse(result.stdout)
+  if (result.stderr?.trim() === "release not found") return undefined
+  throw new Error(`Cannot view GitHub release ${tag}. Check repository access before retrying.`)
 }
 
 async function readProvenance(directory) {
@@ -210,12 +211,17 @@ async function next(repository) {
       return writeOutputs(nothing)
     }
     assertAlphaTagIdentity(tags, identity)
-    const pending = pendingPublication(releaseView(identity.tag), identity)
+    let release
+    if (tags.has(identity.tag)) release = releaseView(identity.tag)
+    const pending = pendingPublication(release, identity)
     if (!pending.macos && !pending.ios) {
       await summarize(`Newest Alpha ${identity.tag} is already published.`)
       return writeOutputs(nothing)
     }
-    const parts = [pending.macos && "macOS and server release", pending.ios && "TestFlight upload"]
+    const parts = [
+      pending.macos && "macOS and server release",
+      pending.ios && "TestFlight delivery"
+    ]
     await summarize(
       `Alpha ${identity.tag} (run ${runId}) needs: ${parts.filter(Boolean).join(", ")}.`
     )
