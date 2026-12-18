@@ -18,7 +18,7 @@ function Install-PortableTool($Name, $Url, $Hash, $Folder, $Program) {
         Write-Output "Installing $Name"
         $archive = Join-Path $stage 'download.zip'
         $unpacked = Join-Path $stage 'unpacked'
-        & "$env:SystemRoot\System32\curl.exe" --fail --silent --show-error --location --retry 3 --output $archive $Url
+        & "$env:SystemRoot\System32\curl.exe" --fail --silent --show-error --location --retry 3 --retry-connrefused --output $archive $Url
         if ($LASTEXITCODE -ne 0) { throw "Unable to download $Name" }
         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $Hash) {
             throw "Checksum mismatch for $Name"

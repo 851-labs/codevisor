@@ -13,6 +13,7 @@ import { basename, dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { workspaceDirectories } from "./dev-container-natives.mjs"
+import { installWindowsFfmpeg, installWindowsSqlite } from "./release/windows-natives.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const target = "win32-x64"
@@ -81,6 +82,7 @@ const packInputs = () => {
     "scripts/setup-windows.ps1",
     "scripts/windows-links.mjs",
     "scripts/release/prepare-windows.ps1",
+    "scripts/release/windows-natives.mjs",
     "scripts/WindowsArguments.cs",
     "scripts/build-windows-helpers.mjs",
     "scripts/dev-container-natives.mjs",
@@ -182,16 +184,13 @@ const verifyRuntime = async () => {
   try {
     checkDatabase()
   } catch {
-    const packagePath = require.resolve("better-sqlite3/package.json")
-    const prebuild = createRequire(packagePath).resolve("prebuild-install/bin.js")
-    run(process.execPath, [prebuild], dirname(packagePath))
+    installWindowsSqlite(require.resolve("better-sqlite3/package.json"))
     checkDatabase()
   }
   const ffmpeg = require("ffmpeg-static")
   if (!ffmpeg) throw new Error("No compatible FFmpeg runtime found.")
   if (!existsSync(ffmpeg)) {
-    const installer = require.resolve("ffmpeg-static/install.js")
-    run(process.execPath, [installer], dirname(installer))
+    installWindowsFfmpeg(require.resolve("ffmpeg-static/package.json"))
   }
   execFileSync(ffmpeg, ["-version"], { stdio: "ignore" })
   const sharp = require("sharp")
