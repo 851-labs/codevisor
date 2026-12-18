@@ -23,6 +23,7 @@ import { logPromptFailure } from "./prompt-failures.js"
 import { promptInput } from "./prompt-input.js"
 import { publishPromptQueue } from "./prompt-queue-publish.js"
 import { ClaimedPromptFailure, drainWithRetries, retryUntilDone } from "./prompt-queue-retry.js"
+import { trackPromptRun } from "./prompt-runs.js"
 import { steerClaimedPrompt } from "./prompt-steering.js"
 import { beginPromptTurn, recordTurnStart, releasePromptTurn } from "./prompt-turn.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
@@ -63,6 +64,7 @@ export const reconcileStaleStreamingTurns = async (
 }
 
 export { publishPromptQueue }
+export { promptRunsSettled } from "./prompt-runs.js"
 
 export const makeTurnDispatchListener =
   (
@@ -89,10 +91,7 @@ export const makeTurnDispatchListener =
       Effect.runSync(services.db.completeEndedPrompt(event.subjectId, queueItemId))
     if (hasLiveTurn(services, event.subjectId)) return
     if (completed) releasePromptTurn(routeState, event.subjectId, [queueItemId])
-    trackPromptRun(
-      event.subjectId,
-      drainPromptQueue(services, fanout, routeState, serverId, event.subjectId)
-    )
+    void drainPromptQueue(services, fanout, routeState, serverId, event.subjectId)
   }
 
 const sessionUpdateGate = async (
@@ -135,8 +134,11 @@ export const drainPromptQueue = (
   serverId: string,
   sessionId: string
 ): Promise<void> =>
-  drainWithRetries(services, fanout, serverId, sessionId, () =>
-    drainPromptQueueOnce(services, fanout, routeState, serverId, sessionId)
+  trackPromptRun(
+    services.db,
+    drainWithRetries(services, fanout, serverId, sessionId, () =>
+      drainPromptQueueOnce(services, fanout, routeState, serverId, sessionId)
+    )
   )
 
 const drainPromptQueueOnce = async (
@@ -251,8 +253,8 @@ const dispatchNextPrompt = async (
     if (item === undefined) return
     dispatched = true
     turn.runs(item.id)
-    trackPromptRun(
-      sessionId,
+    void trackPromptRun(
+      services.db,
       runPromptInBackground(
         services,
         fanout,
@@ -265,25 +267,6 @@ const dispatchNextPrompt = async (
     )
   } finally {
     if (!dispatched) turn.release()
-  }
-}
-
-const promptRuns = new Map<string, Set<Promise<void>>>()
-
-const trackPromptRun = (sessionId: string, prompting: Promise<void>): void => {
-  const settled = prompting.catch(swallowError)
-  const runs = promptRuns.get(sessionId) ?? new Set<Promise<void>>()
-  promptRuns.set(sessionId, runs)
-  runs.add(settled)
-  void settled.finally(() => {
-    runs.delete(settled)
-    if (runs.size === 0 && promptRuns.get(sessionId) === runs) promptRuns.delete(sessionId)
-  })
-}
-
-export const promptRunsSettled = async (sessionId: string): Promise<void> => {
-  for (let runs = promptRuns.get(sessionId); runs !== undefined; runs = promptRuns.get(sessionId)) {
-    await Promise.allSettled(runs)
   }
 }
 
@@ -357,7 +340,7 @@ const steerPendingPrompts = async (
     if (await steerClaimedPrompt(services, fanout, serverId, sessionId, item)) continue
 
     if (!hasLiveTurn(services, sessionId)) {
-      trackPromptRun(sessionId, drainPromptQueue(services, fanout, routeState, serverId, sessionId))
+      void drainPromptQueue(services, fanout, routeState, serverId, sessionId)
     }
     return
   }
@@ -480,7 +463,7 @@ const finishPrompt = async (
   )
   if (finished !== true || hasLiveTurn(services, sessionId)) return
   releasePromptTurn(routeState, sessionId, [item.id])
-  trackPromptRun(sessionId, drainPromptQueue(services, fanout, routeState, serverId, sessionId))
+  void drainPromptQueue(services, fanout, routeState, serverId, sessionId)
 }
 
 const isAuthenticationFailure = (cause: unknown): boolean => {

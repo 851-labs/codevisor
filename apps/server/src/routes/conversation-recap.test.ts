@@ -39,7 +39,7 @@ const setUp = async () => {
   const send = async (text: string) => {
     await run(services.db.createPromptQueueItem(session.id, text))
     await drainPromptQueue(services, fanout, state, "server-a", session.id)
-    await promptRunsSettled(session.id)
+    await promptRunsSettled(services.db)
   }
   const loseConversation = () => {
     const load = agents.loadAgentSession

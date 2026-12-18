@@ -8,13 +8,29 @@ import { dirname, join } from "node:path"
 
 import { coordinateCredential, type CredentialRecord } from "@codevisor/api"
 import type { CredentialCoordinator } from "@codevisor/harness-manager"
-import type { McpOAuthClock } from "@codevisor/mcp"
+import type { McpManager, McpOAuthClock } from "@codevisor/mcp"
 import { Effect } from "effect"
 import { onTestFinished } from "vitest"
 
 import { tempDirs, type makeServices } from "../test-support.js"
 import { isRecord } from "../unknown-values.js"
 import { mcpCredentialVault } from "./shared-account-storage.js"
+
+export const waitForMcpConnection = async (manager: McpManager, id: string): Promise<void> => {
+  while (true) {
+    const changed = Promise.withResolvers<void>()
+    const unsubscribe = manager.subscribeServersChanged((changedId) => {
+      if (changedId === id) changed.resolve()
+    })
+    try {
+      const current = (await manager.list()).find((server) => server.id === id)
+      if (current?.connectionState === "connected") return
+      await changed.promise
+    } finally {
+      unsubscribe()
+    }
+  }
+}
 
 const listen = async (server: Server): Promise<string> => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))

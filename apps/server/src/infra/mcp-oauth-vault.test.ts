@@ -1,7 +1,6 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import type { McpManager } from "@codevisor/mcp"
 import { Client } from "@modelcontextprotocol/client"
 import { CallToolResultSchema } from "@modelcontextprotocol/core"
 import { describe, expect, it, onTestFinished } from "vitest"
@@ -18,7 +17,8 @@ import {
   manualOAuthClock,
   seedLegacyMcpOAuth,
   sharedCoordinator,
-  tempDirectory
+  tempDirectory,
+  waitForMcpConnection
 } from "./mcp-oauth-test-support.js"
 import { mcpCredentialVault } from "./shared-account-storage.js"
 
@@ -97,22 +97,6 @@ const gossip = async (from: Machine, to: Machine): Promise<void> => {
   await reconcileMcps(to.sync)
 }
 
-const settles = async (manager: McpManager, id: string, state: string) => {
-  while (true) {
-    const changed = Promise.withResolvers<void>()
-    const unsubscribe = manager.subscribeServersChanged((changedId) => {
-      if (changedId === id) changed.resolve()
-    })
-    try {
-      const current = (await manager.list()).find((server) => server.id === id)
-      if (current?.connectionState === state) return current
-      await changed.promise
-    } finally {
-      unsubscribe()
-    }
-  }
-}
-
 const signIn = async (on: Machine, fake: FakeOAuthMcpServer): Promise<void> => {
   const created = await on.manager.create({
     authType: "oauth",
@@ -123,7 +107,7 @@ const signIn = async (on: Machine, fake: FakeOAuthMcpServer): Promise<void> => {
   })
   const { code, state, issuer } = fake.approve(await on.manager.beginOAuth(created.id))
   await on.manager.finishOAuth(state, code, issuer)
-  await settles(on.manager, created.id, "connected")
+  await waitForMcpConnection(on.manager, created.id)
 }
 
 const outcomes = (fake: FakeOAuthMcpServer) =>
@@ -136,7 +120,7 @@ describe("MCP OAuth through the shared credential vault", () => {
     const b = await machine(env, "machine-b")
     await signIn(a, env.fake)
     await gossip(a, b)
-    await settles(b.manager, await b.trackerId(), "connected")
+    await waitForMcpConnection(b.manager, await b.trackerId())
     const [fromA, fromB] = [await a.chat(), await b.chat()]
 
     env.clock.sleep(2 * HOUR)
@@ -202,7 +186,7 @@ describe("MCP OAuth through the shared credential vault", () => {
     const b = await machine(env, "machine-b")
     await signIn(a, env.fake)
     await gossip(a, b)
-    await settles(b.manager, await b.trackerId(), "connected")
+    await waitForMcpConnection(b.manager, await b.trackerId())
     const [fromA, fromB] = [await a.chat(), await b.chat()]
 
     env.fake.revokeAllGrants()
@@ -222,7 +206,7 @@ describe("MCP OAuth through the shared credential vault", () => {
     const trackerOnB = await b.trackerId()
     const { code, state, issuer } = env.fake.approve(await b.manager.beginOAuth(trackerOnB))
     await b.manager.finishOAuth(state, code, issuer)
-    await settles(b.manager, trackerOnB, "connected")
+    await waitForMcpConnection(b.manager, trackerOnB)
     await gossip(b, a)
     expect(await fromA()).toContain(env.fake.grants()[1]?.id)
     expect(env.fake.registeredRedirects()).toHaveLength(2)
@@ -245,7 +229,7 @@ describe("MCP OAuth through the shared credential vault", () => {
     await gossip(a, b)
     const idA = await a.trackerId()
     const idB = await b.trackerId()
-    await settles(b.manager, idB, "connected")
+    await waitForMcpConnection(b.manager, idB)
 
     env.clock.sleep(2 * HOUR)
     env.coordinator.records.clear()
@@ -255,14 +239,14 @@ describe("MCP OAuth through the shared credential vault", () => {
 
     const { code, state, issuer } = env.fake.approve(await a.manager.beginOAuth(idA))
     await a.manager.finishOAuth(state, code, issuer)
-    await settles(a.manager, idA, "connected")
+    await waitForMcpConnection(a.manager, idA)
     const replacement = await a.manager.oauthCredential(idA)
     expect(replacement?.id).not.toBe(previous?.id)
 
     replacing = true
     await gossip(a, b)
     expect(await firstRead.promise).toBe(replacement?.id)
-    await settles(b.manager, idB, "connected")
+    await waitForMcpConnection(b.manager, idB)
     expect(await (await b.chat())()).toContain(env.fake.grants()[1]?.id)
   })
 
@@ -304,7 +288,7 @@ describe("MCP OAuth through the shared credential vault", () => {
     expect(outcomes(env.fake)).toEqual(["unavailable"])
 
     await env.clock.scheduled(env.clock.now() + 30_000)
-    const recovered = settles(a.manager, trackerId, "connected")
+    const recovered = waitForMcpConnection(a.manager, trackerId)
     env.clock.advance(30_000)
     await recovered
     expect(outcomes(env.fake)).toEqual(["unavailable", "rotated"])

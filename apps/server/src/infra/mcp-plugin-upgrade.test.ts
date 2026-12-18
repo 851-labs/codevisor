@@ -14,7 +14,8 @@ import {
   machineVault,
   manualOAuthClock,
   sharedCoordinator,
-  tempDirectory
+  tempDirectory,
+  waitForMcpConnection
 } from "./mcp-oauth-test-support.js"
 
 const serverId = "studio"
@@ -106,6 +107,7 @@ describe("upgrading user-added MCP servers to plugins", () => {
     })
     const { code, state, issuer } = fake.approve(await before.mcp.beginOAuth(tracker.id))
     await before.mcp.finishOAuth(state, code, issuer)
+    await waitForMcpConnection(before.mcp, tracker.id)
     await before.mcp.create({
       name: "Docs",
       transport: "http",

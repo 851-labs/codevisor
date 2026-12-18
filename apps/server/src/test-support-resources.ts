@@ -5,11 +5,13 @@ import type { makeMcpManager } from "@codevisor/mcp"
 import { Effect } from "effect"
 import { vi } from "vitest"
 
+import { promptRunsSettled } from "./routes/prompt-runs.js"
 import type { RunningCodevisorServer } from "./server.js"
 
 export const tempDirs: Array<string> = []
 export const runningServers: Array<RunningCodevisorServer> = []
 export const databases: Array<CodevisorDatabaseService> = []
+export const releaseHeldPrompts: Array<() => void> = []
 export const mcpManagers: Array<ReturnType<typeof makeMcpManager>> = []
 
 export const blockExternalFetch = (): void => {
@@ -19,6 +21,8 @@ export const blockExternalFetch = (): void => {
 export const closeTestResources = async (): Promise<void> => {
   const failures = [
     ...(await closeServers()),
+    ...(await closeEach(releaseHeldPrompts, (release) => release())),
+    ...(await attempt(() => promptRunsSettled(...databases))),
     ...(await closeEach(mcpManagers, (mcp) => mcp.close())),
     ...(await closeEach(databases, (database) => Effect.runPromise(database.close))),
     ...(await closeEach(tempDirs, (dir) => rmSync(dir, { force: true, recursive: true }))),
