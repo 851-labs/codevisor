@@ -165,10 +165,14 @@ Tart and Apple containers over its realtime connection.
 - `SANDBOX_CLOUD_URL` is the address a sandbox on a provider's network uses to
   reach this cloud, when that differs from the advertised API address.
 
+New sandboxes install the server from the app's update channel. When a client omits
+`releaseChannel`, the cloud uses the synced update preference and defaults to Stable.
+Development archive overrides take precedence over both channels.
+
 ### Windows guests
 
 Daytona and InstaBox support `platform: "win32"`. The Windows installer needs the
-`windows-x64` entry in the stable server manifest. The cloud checks the archive
+`windows-x64` entry in the selected server manifest. The cloud checks the archive
 URL and reads its checksum before requesting a VM. The guest verifies the
 download before extraction. The archive includes tools, native helpers and production
 dependencies. Setup restores local package links without accessing a registry. The Windows server runs in the interactive user's

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
   bootstrapMachine,
@@ -12,6 +12,44 @@ import { SandboxProviderError } from "./provider.js"
 const invite = "cvi1.aHR0cDovL2Nsb3Vk.secret-token"
 
 describe("bootstrapMachine", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("pins the Alpha archive for Unix sandbox installs and keeps development overrides", async () => {
+    const provider = makeFakeSandboxProvider()
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ version: "0.1.121-alpha.3139" }))
+    vi.stubGlobal("fetch", fetcher)
+    const request = { inviteCode: invite, machineName: "test", releaseChannel: "alpha" as const }
+    await bootstrapMachine(provider, "sandbox", request)
+    await bootstrapMachine(provider, "dev", {
+      ...request,
+      installEnvironment: {
+        CODEVISOR_SERVER_ARCHIVE_BASE: "http://local.test",
+        CODEVISOR_VERSION: "dev"
+      }
+    })
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      "https://updates.codevisor.dev/server/alpha.json"
+    ])
+    expect(provider.execs[0]?.request.script).toContain("CODEVISOR_VERSION='0.1.121-alpha.3139'")
+    expect(provider.execs[0]?.request.script).toContain(
+      "https://updates.codevisor.dev/updates/v0.1.121-alpha.3139"
+    )
+    expect(provider.execs[1]?.request.script).toContain("CODEVISOR_VERSION='dev'")
+  })
+
+  it("fails before executing an installer if the Alpha manifest has an invalid version", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ version: "../stable" }))
+    const provider = makeFakeSandboxProvider()
+    await expect(
+      bootstrapMachine(provider, "sandbox", {
+        inviteCode: invite,
+        machineName: "VM",
+        releaseChannel: "alpha"
+      })
+    ).rejects.toThrow("invalid version")
+    expect(provider.execs).toHaveLength(0)
+  })
+
   it("installs with the service and setup steps off, then starts and joins with the invite on stdin", async () => {
     const provider = makeFakeSandboxProvider()
 

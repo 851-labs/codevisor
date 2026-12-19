@@ -43,6 +43,7 @@ describe("creating a sandbox", () => {
       {
         id: "id-1",
         name: "Spike box",
+        releaseChannel: "stable",
         projectId: "project-1",
         provider: "e2b",
         profileId: "profile-1",

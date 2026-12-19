@@ -5,6 +5,7 @@ import type {
   SandboxSetupStage,
   WaitForSandboxResponse
 } from "@codevisor/api"
+import { planProvision } from "@codevisor/sandboxes/core"
 
 import {
   migratePausedArchive,
@@ -103,10 +104,8 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     if (profile === undefined)
       throw new SandboxFailure(404, `No sandbox profile ${request.profileId}`)
     const { provider, options } = await connectProfile(deps, profile)
-    const plan = (await provider.plan?.(options)) ?? {
-      stages: provider.provisionStages,
-      preinstalled: false
-    }
+    const releaseChannel = request.releaseChannel ?? (await syncedChannel(deps))
+    const plan = await planProvision(provider, options, releaseChannel)
     const id = request.id?.toLowerCase() ?? runtime.newId()
     if (failed === undefined && (await deps.records.get(id)) !== undefined) {
       throw new SandboxFailure(409, `A sandbox ${id} already exists`)
@@ -123,6 +122,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       id,
       provider: profile.provider,
       name: request.name?.trim() || `${profile.name} ${id.slice(0, 8)}`,
+      releaseChannel,
       projectId: request.projectId,
       ...(request.projectName === undefined ? {} : { projectName: request.projectName }),
       ...(request.repoUrl === undefined ? {} : { repoUrl: request.repoUrl }),
@@ -316,6 +316,12 @@ const finishWaitingDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promis
   if ((await recipientsFor(deps, sandbox)).length === 0) return
   const { destroyWaitsForDevice: _waiting, ...rest } = sandbox
   await destroySandbox(deps, rest)
+}
+
+const syncedChannel = async (deps: ManagerDeps): Promise<"stable" | "alpha"> => {
+  const settings = await deps.environment.entries("settings")
+  const channel = settings.find((entry) => entry.key === "updateChannel" && entry.deleted !== true)
+  return channel?.value === "alpha" ? "alpha" : "stable"
 }
 
 const withArchivedOrigin = async (

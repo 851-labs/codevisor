@@ -8,6 +8,7 @@ public struct ServerSandboxRequest: Encodable, Equatable, Sendable {
   public var repoUrl: String?
   public var workspaceId: UUID?
   public var harnessId: String?
+  public var releaseChannel: ServerUpdateChannel
 
   public init(
     id: String,
@@ -16,7 +17,8 @@ public struct ServerSandboxRequest: Encodable, Equatable, Sendable {
     projectName: String? = nil,
     repoUrl: String? = nil,
     workspaceId: UUID?,
-    harnessId: String?
+    harnessId: String?,
+    releaseChannel: ServerUpdateChannel = .stable
   ) {
     self.id = id
     self.profileId = profileId
@@ -25,14 +27,16 @@ public struct ServerSandboxRequest: Encodable, Equatable, Sendable {
     self.repoUrl = repoUrl
     self.workspaceId = workspaceId
     self.harnessId = harnessId
+    self.releaseChannel = releaseChannel
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, profileId, projectId, projectName, repoUrl, workspaceId, defersWorkspace, harnessId
+    case id, profileId, projectId, projectName, repoUrl, workspaceId, defersWorkspace, harnessId, releaseChannel
   }
 
   public func encode(to encoder: any Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(releaseChannel.rawValue, forKey: .releaseChannel)
     try container.encode(id, forKey: .id)
     try container.encode(profileId, forKey: .profileId)
     try container.encode(projectId.uuidString, forKey: .projectId)

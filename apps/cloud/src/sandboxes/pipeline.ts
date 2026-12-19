@@ -2,9 +2,9 @@ import type { CloudMachinePresence, Sandbox, SandboxSetupStage } from "@codeviso
 import {
   bootstrapMachine,
   installWindowsMachine,
-  windowsArchive,
+  resolveSandboxRelease,
   type SandboxProvider,
-  type WindowsArchive
+  type SandboxRelease
 } from "@codevisor/sandboxes/core"
 
 import { pushEnvironment } from "./environment-push.js"
@@ -56,11 +56,17 @@ const runSteps = async (
   const sandbox = record.current()
 
   await steps.begin("create")
-  let archive: WindowsArchive | undefined
-  if (options.platform === "win32") {
-    await say("Checking the Windows server release")
-    archive = await windowsArchive(deps.bootstrap.installEnvironment)
-  }
+  const windows = options.platform === "win32"
+  const channel = deps.bootstrap.installEnvironment?.CODEVISOR_SERVER_ARCHIVE_BASE
+    ? "development"
+    : (sandbox.releaseChannel ?? "stable")
+  if (windows) await say(`Checking the Windows server release (${channel})`)
+  else await say(`Using the ${channel} server release`)
+  const release = await resolveSandboxRelease({
+    ...deps.bootstrap,
+    platform: windows ? "win32" : undefined,
+    releaseChannel: sandbox.releaseChannel
+  })
   await say(`Creating ${sandbox.name} on ${provider.definition.displayName}`)
   const created = await provider.create(
     {
@@ -85,7 +91,7 @@ const runSteps = async (
     provider,
     created.preinstalled === true,
     say,
-    archive
+    release
   )
   await record.update({ deviceId: joined.deviceId, machineId: joined.machineId, state: "syncing" })
 
@@ -142,13 +148,14 @@ const installAndJoin = async (
   provider: SandboxProvider,
   preinstalled: boolean,
   say: (line: string) => Promise<void>,
-  archive: WindowsArchive | undefined
+  release: SandboxRelease
 ): Promise<{ readonly deviceId: string; readonly machineId: string }> => {
   const sandbox = record.current()
   const steps = stepper(deps, record)
   if (!preinstalled) await steps.begin("install")
   const providerMachineId = sandbox.providerMachineId
   if (providerMachineId === undefined) throw new Error("The provider didn't return a sandbox")
+  const { archive, ...overrides } = release
   if (archive && !preinstalled) {
     await say("Downloading and unpacking the Windows server and its bundled dependencies")
     const installed = await installWindowsMachine(provider, providerMachineId, archive)
@@ -165,8 +172,10 @@ const installAndJoin = async (
     inviteCode,
     machineName: sandbox.name,
     platform: sandbox.platform,
+    releaseChannel: sandbox.releaseChannel,
     preinstalled: installedBeforeJoin,
-    ...deps.bootstrap
+    ...deps.bootstrap,
+    ...overrides
   })
   const output = `${result.stdout}\n${result.stderr}`.replaceAll(inviteCode, "[invite]")
   await deps.log(sandbox.id, outputTail(output))

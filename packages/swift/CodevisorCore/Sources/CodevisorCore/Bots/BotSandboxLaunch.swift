@@ -97,7 +97,7 @@ final class BotSandboxLaunch {
   private func start(name: String, agent: ComposerSelectionIntent) async throws -> String {
     let request = ServerSandboxRequest(
       id: id, profileId: target.id, projectId: UUID(), projectName: name,
-      workspaceId: nil, harnessId: agent.harnessId)
+      workspaceId: nil, harnessId: agent.harnessId, releaseChannel: machines.serverUpdateChannel)
     _ = try await owner.createSandbox(request)
     let startup = SandboxStartup(target: target, tracker: nil)
     let sandbox = try await startup.awaitSandbox(id, client: owner)

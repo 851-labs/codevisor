@@ -140,9 +140,9 @@ export const makeAppleContainerProvider = (
   images: ContainerImages = noImages
 ): SandboxProvider => {
   const commands = containerCommands(host)
-  const imageFor = async (options: ContainerOptions) => {
+  const imageFor = async (options: ContainerOptions, channel?: ProvisionPlan["releaseChannel"]) => {
     if (options.image !== undefined) return undefined
-    const recipe = await images.recipe()
+    const recipe = await images.recipe(channel)
     return recipe === undefined ? undefined : preparedContainerImage(options.baseImage, recipe)
   }
   const installed = async () => (await host.locate()) !== undefined
@@ -152,14 +152,14 @@ export const makeAppleContainerProvider = (
     streamsOutput: true,
     availability: (values) => unavailableReason(host, containerOptions(values)),
     capacity: (values) => memoryFull(host, commands, containerOptions(values)),
-    plan: async (values) => {
+    plan: async (values, channel) => {
       const options = containerOptions(values)
-      return planFor(commands, options, await imageFor(options), await installed())
+      return planFor(commands, options, await imageFor(options, channel), await installed())
     },
     prepare: async (values, plan, progress) => {
       await installContainer(host, plan, progress)
       await commands.ensureSystem(progress)
-      const image = await imageFor(containerOptions(values))
+      const image = await imageFor(containerOptions(values), plan.releaseChannel)
       if (image === undefined) return values
 
       if (plan.stages.includes("image")) progress.stage("image")

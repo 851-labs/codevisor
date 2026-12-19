@@ -6,6 +6,7 @@ final class SandboxPrewarm {
   struct Key: Equatable {
     let target: SandboxTarget
     let projectId: UUID
+    let releaseChannel: ServerUpdateChannel
   }
 
   let key: Key
@@ -33,7 +34,8 @@ final class SandboxPrewarm {
     }
     let request = ServerSandboxRequest(
       id: machineId, profileId: key.target.profileId, projectId: key.projectId,
-      projectName: project.name, repoUrl: project.repoUrl, workspaceId: nil, harnessId: harnessId)
+      projectName: project.name, repoUrl: project.repoUrl, workspaceId: nil, harnessId: harnessId,
+      releaseChannel: key.releaseChannel)
     creation = Task { [weak self] in
       let result = await Self.create(request, client: client)
       if case .failure = result { self?.creationFailed = true }

@@ -6,7 +6,12 @@ import {
   type ContainerHost
 } from "./apple-container-host.js"
 import { DEFAULT_INSTALL_URL, environmentAssignments, shellQuote } from "./bootstrap.js"
-import { SandboxProviderError, type ExecResult, type ProvisionProgress } from "./provider.js"
+import {
+  SandboxProviderError,
+  type ExecResult,
+  type ProvisionProgress,
+  type SandboxReleaseChannel
+} from "./provider.js"
 
 export const CONTAINER_IMAGE_REPOSITORY = "codevisor-sandbox"
 
@@ -17,7 +22,7 @@ export interface ContainerImageRecipe {
 }
 
 export interface ContainerImages {
-  readonly recipe: () => Promise<ContainerImageRecipe | undefined>
+  readonly recipe: (channel?: SandboxReleaseChannel) => Promise<ContainerImageRecipe | undefined>
 }
 
 export interface PreparedContainerImage {

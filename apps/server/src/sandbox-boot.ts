@@ -39,6 +39,7 @@ import { scheduleEnvironmentUpload, uploadedProjects } from "./infra/environment
 import { makeSavedGitSignIns } from "./infra/git-sign-ins.js"
 import type { MachineEnrollment } from "./infra/machine-enrollment.js"
 import type { MachineLink } from "./infra/machine-link.js"
+import { machineReleaseChannel } from "./infra/release-channel.js"
 import { FIRST_AGENT_WAIT, pushRemainingAgents } from "./infra/sandbox-agents.js"
 import { importSandboxArchives } from "./infra/sandbox-archive-import.js"
 import { storeSandboxArchive } from "./infra/sandbox-archive.js"
@@ -183,6 +184,7 @@ export const startSandboxes = (
     gitSignIns,
     machineName: options.machineName,
     bootstrap: bootstrapSettings(options.env),
+    releaseChannel: machineReleaseChannel(options.dataDir, options.db, options.env),
     clock: { now: Date.now, sleep: (ms) => delay(ms) },
     newId: randomUUID,
     log: (line) => console.log(line)

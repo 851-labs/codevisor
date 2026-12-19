@@ -35,6 +35,7 @@ export const joinAccount = async (
       machineName: machine.name,
       ...deps.bootstrap,
       platform: machine.platform,
+      releaseChannel: machine.releaseChannel,
       preinstalled
     },
     setup.output

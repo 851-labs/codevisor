@@ -62,6 +62,21 @@ describe("Tart image recipe", () => {
     ])
   })
 
+  it("separates Alpha and Stable images and installs the Alpha server used for the fingerprint", async () => {
+    const appPath = await fakeApp()
+    const alphaVersion = "0.1.121-alpha.3139"
+    const fetchText = async (url: string) =>
+      JSON.stringify({ version: url.endsWith("/alpha.json") ? alphaVersion : "0.1.120" })
+    const mac = tartImages({ appPath, serverIdentityUrl: STABLE_SERVER_MANIFEST_URL }, fetchText)
+    const linux = containerImages({}, fetchText)
+    for (const images of [mac, linux]) {
+      const stable = await images.recipe("stable")
+      const alpha = await images.recipe("alpha")
+      expect(alpha?.fingerprint).not.toBe(stable?.fingerprint)
+      expect(alpha?.installEnvironment?.CODEVISOR_VERSION).toBe(alphaVersion)
+    }
+  })
+
   it("prepares a new image when the app or the server changes, and launches a dev app as a dev build", async () => {
     const appPath = await fakeApp()
     const settings = {
@@ -71,7 +86,7 @@ describe("Tart image recipe", () => {
       installEnvironment: { CODEVISOR_VERSION: "dev" },
       developmentInstance: "apricot-sandbox"
     }
-    const first = await tartImages(settings, serverIdentity("aaa")).recipe()
+    const first = await tartImages(settings, serverIdentity("aaa")).recipe("alpha")
     const newServer = await tartImages(settings, serverIdentity("bbb")).recipe()
     const executable = join(appPath, "Contents", "MacOS", "Codevisor (dev)")
     await utimes(executable, new Date(0), new Date(0))
