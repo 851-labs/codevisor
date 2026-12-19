@@ -148,9 +148,12 @@ export const makeTartProvider = (
   images: TartImages = noImages
 ): SandboxProvider => {
   const tart = tartCommands(host)
-  const imageFor = async (options: TartOptions): Promise<PreparedImage | undefined> => {
+  const imageFor = async (
+    options: TartOptions,
+    channel?: ProvisionPlan["releaseChannel"]
+  ): Promise<PreparedImage | undefined> => {
     if (options.image !== undefined || !/macos/i.test(options.baseImage)) return undefined
-    const recipe = await images.recipe()
+    const recipe = await images.recipe(channel)
     return recipe === undefined ? undefined : preparedImage(options.baseImage, recipe)
   }
   return {
@@ -162,14 +165,14 @@ export const makeTartProvider = (
       if (!looksLikeMacOS(tartOptions(values)) || !(await host.installed())) return undefined
       return macOSSlotsFull(tart)
     },
-    plan: async (values) => {
+    plan: async (values, channel) => {
       const options = tartOptions(values)
-      return planFor(tart, options, await imageFor(options), await host.installed())
+      return planFor(tart, options, await imageFor(options, channel), await host.installed())
     },
     prepare: async (values, plan, progress) => {
       await installTart(host, plan, progress)
       const options = tartOptions(values)
-      const image = await imageFor(options)
+      const image = await imageFor(options, plan.releaseChannel)
       if (image === undefined) return withPreparedImage(values, options.image ?? options.baseImage)
 
       if (plan.stages.includes("image")) progress.stage("image")

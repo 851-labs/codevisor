@@ -1,7 +1,7 @@
-import type { ExecRequest } from "./provider.js"
+import type { ExecRequest, SandboxReleaseChannel } from "./provider.js"
+import { serverManifestUrl } from "./sandbox-release.js"
 import { powerShellValue } from "./windows-exec.js"
 
-const manifestUrl = "https://updates.codevisor.dev/server/stable.json"
 const archiveName = "codevisor-server-windows-x64.tar.gz"
 const timeoutMs = 30_000
 const installTimeoutMs = 15 * 60_000
@@ -12,9 +12,10 @@ export interface WindowsArchive {
 }
 
 export const windowsArchive = async (
-  environment?: Readonly<Record<string, string>>
+  environment?: Readonly<Record<string, string>>,
+  channel: SandboxReleaseChannel = "stable"
 ): Promise<WindowsArchive> => {
-  const url = await archiveUrl(environment?.CODEVISOR_SERVER_ARCHIVE_BASE)
+  const url = await archiveUrl(channel, environment?.CODEVISOR_SERVER_ARCHIVE_BASE)
   const checksum = await download(url + ".sha256")
   const sha256 = (await checksum.text()).trim().split(/\s+/)[0]
   if (!sha256 || !/^[a-fA-F0-9]{64}$/.test(sha256))
@@ -22,13 +23,14 @@ export const windowsArchive = async (
   return { url, sha256 }
 }
 
-const archiveUrl = async (base?: string): Promise<string> => {
+const archiveUrl = async (channel: SandboxReleaseChannel, base?: string): Promise<string> => {
   if (base) return base.replace(/\/+$/, "") + "/" + archiveName
+  const manifestUrl = serverManifestUrl(channel)
   const manifest: unknown = await (await download(manifestUrl)).json()
   const target = field(field(manifest, "targets"), "windows-x64")
   const url = field(target, "archiveURL")
   if (typeof url !== "string" || !url.endsWith("/" + archiveName))
-    throw new Error("The stable release doesn't include a Windows x64 server yet.")
+    throw new Error(`The ${channel} release doesn't include a Windows x64 server yet.`)
   if (new URL(url).origin !== new URL(manifestUrl).origin)
     throw new Error("The Windows server archive isn't on the Codevisor update server.")
   return url

@@ -13,6 +13,7 @@ export const SANDBOX_PROVIDER_IDS = [
 ] as const
 export type SandboxProviderId = (typeof SANDBOX_PROVIDER_IDS)[number]
 
+export type SandboxReleaseChannel = "stable" | "alpha"
 export type MachinePlatform = "linux" | "darwin" | "win32"
 
 export interface SandboxTags {
@@ -64,6 +65,7 @@ export interface ProvisionProgress {
 }
 
 export interface ProvisionPlan {
+  readonly releaseChannel?: SandboxReleaseChannel
   readonly stages: ReadonlyArray<ProvisionStage>
   readonly preinstalled: boolean
 }
@@ -104,7 +106,7 @@ export interface SandboxProvider {
   readonly streamsOutput: boolean
   availability?(options: SandboxFieldValues): Promise<string | undefined>
   capacity?(options: SandboxFieldValues): Promise<string | undefined>
-  plan?(options: SandboxFieldValues): Promise<ProvisionPlan>
+  plan?(options: SandboxFieldValues, releaseChannel?: SandboxReleaseChannel): Promise<ProvisionPlan>
   prepare?(
     options: SandboxFieldValues,
     plan: ProvisionPlan,
@@ -153,4 +155,13 @@ export class SandboxChoiceNeeded extends Error {
   ) {
     super(message)
   }
+}
+
+export const planProvision = async (
+  provider: SandboxProvider,
+  options: SandboxFieldValues,
+  releaseChannel: SandboxReleaseChannel
+): Promise<ProvisionPlan> => {
+  const plan = await provider.plan?.(options, releaseChannel)
+  return { ...(plan ?? { stages: provider.provisionStages, preinstalled: false }), releaseChannel }
 }

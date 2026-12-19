@@ -1,14 +1,17 @@
 import {
   SandboxProviderError,
   type SandboxProvider,
+  type SandboxReleaseChannel,
   type ExecRequest,
   type ExecResult,
   type MachinePlatform,
   type OutputStream
 } from "./provider.js"
+import { alphaRelease } from "./sandbox-release.js"
 import { windowsArchive, windowsInstall, type WindowsArchive } from "./windows-archive.js"
 import { joinWindowsServer, startWindowsServer } from "./windows-bootstrap.js"
 
+export { alphaInstallEnvironment, serverManifestUrl } from "./sandbox-release.js"
 export { windowsArchive, type WindowsArchive } from "./windows-archive.js"
 export { SANDBOX_SERVER_PORT } from "./windows-bootstrap.js"
 
@@ -17,6 +20,7 @@ export const SIGN_IN_MARKER = "::codevisor-stage::signIn"
 export const APP_LAUNCHER = "~/.codevisor/open-app"
 
 export interface BootstrapRequest {
+  readonly releaseChannel?: SandboxReleaseChannel | undefined
   readonly platform?: MachinePlatform | undefined
   readonly inviteCode: string
   readonly machineName: string
@@ -39,19 +43,19 @@ export const bootstrapMachine = async (
   onOutput?: (stream: OutputStream, text: string) => void
 ): Promise<ExecResult> => {
   const windows = request.platform === "win32"
-  if (windows && !request.preinstalled) {
-    const archive = await windowsArchive(request.installEnvironment)
+  const release = await resolveSandboxRelease(request)
+  if (release.archive) {
     onOutput?.(
       "stdout",
       "Downloading and unpacking Codevisor for Windows and its bundled dependencies.\n"
     )
-    await installWindowsMachine(provider, providerMachineId, archive, onOutput)
+    await installWindowsMachine(provider, providerMachineId, release.archive, onOutput)
     onOutput?.("stdout", "Starting Codevisor on the Windows desktop.\n")
   }
 
   const command = windows
     ? joinWindowsServer(request.machineName, request.serverEnvironment, SIGN_IN_MARKER)
-    : { script: bootstrapScript(request) }
+    : { script: bootstrapScript({ ...request, ...release }) }
   const result = await provider.exec(providerMachineId, {
     ...command,
     stdin: `${request.inviteCode}\n`,
@@ -63,6 +67,30 @@ export const bootstrapMachine = async (
   if (result.exitCode !== 0) throw bootstrapFailure(provider, result, request.inviteCode)
 
   return result
+}
+
+export interface SandboxRelease {
+  readonly archive?: WindowsArchive
+  readonly installEnvironment?: Readonly<Record<string, string>>
+}
+
+export const resolveSandboxRelease = async (
+  request: Pick<
+    BootstrapRequest,
+    "platform" | "preinstalled" | "releaseChannel" | "installEnvironment"
+  >
+): Promise<SandboxRelease> => {
+  if (request.preinstalled) return {}
+  const env = request.installEnvironment
+  if (request.platform === "win32")
+    return { archive: await windowsArchive(env, request.releaseChannel) }
+  if (
+    request.releaseChannel !== "alpha" ||
+    env?.CODEVISOR_SERVER_ARCHIVE_BASE ||
+    env?.CODEVISOR_VERSION
+  )
+    return {}
+  return { installEnvironment: { ...env, ...(await alphaRelease()) } }
 }
 
 export const installWindowsMachine = async (

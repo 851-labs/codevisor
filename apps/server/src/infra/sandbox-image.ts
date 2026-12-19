@@ -6,11 +6,14 @@ import { pipeline } from "node:stream/promises"
 
 import { harnessCatalog } from "@codevisor/agent-runtime"
 import { installCommand } from "@codevisor/harness-manager"
-import type {
-  ContainerImageRecipe,
-  ContainerImages,
-  TartImageRecipe,
-  TartImages
+import {
+  alphaInstallEnvironment,
+  serverManifestUrl,
+  type SandboxReleaseChannel,
+  type ContainerImageRecipe,
+  type ContainerImages,
+  type TartImageRecipe,
+  type TartImages
 } from "@codevisor/sandboxes"
 
 export interface TartImageSettings {
@@ -26,7 +29,7 @@ export interface ContainerImageSettings {
 }
 
 export const PREINSTALLED_AGENT_IDS = ["claude-code", "codex", "gemini", "amp", "opencode"]
-export const STABLE_SERVER_MANIFEST_URL = "https://updates.codevisor.dev/server/stable.json"
+export const STABLE_SERVER_MANIFEST_URL = serverManifestUrl("stable")
 
 const standaloneServerPort = 49361
 const linuxServerArchive = "codevisor-server-linux-arm64.tar.gz"
@@ -35,9 +38,14 @@ export const tartImages = (
   settings: TartImageSettings,
   fetchText: (url: string) => Promise<string> = fetchBody
 ): TartImages => ({
-  recipe: async () => {
+  recipe: async (channel) => {
     if (settings.appPath === undefined) return undefined
 
+    if (channel === "alpha" && settings.serverIdentityUrl === STABLE_SERVER_MANIFEST_URL) {
+      const identity = await fetchText(serverManifestUrl(channel))
+      const installEnvironment = alphaInstallEnvironment(JSON.parse(identity))
+      return recipeFor(settings.appPath, { ...settings, installEnvironment }, identity)
+    }
     return recipeFor(settings.appPath, settings, await fetchText(settings.serverIdentityUrl))
   }
 })
@@ -46,9 +54,9 @@ export const containerImages = (
   settings: ContainerImageSettings,
   fetchText: (url: string) => Promise<string> = fetchBody
 ): ContainerImages => ({
-  recipe: async () =>
+  recipe: async (channel) =>
     (await developmentContainerRecipe(settings.artifactsUrl, fetchText)) ??
-    (await stableContainerRecipe(fetchText))
+    (await releasedContainerRecipe(fetchText, channel))
 })
 
 export const appBundleOf = (executablePath: string): string | undefined => {
@@ -103,11 +111,16 @@ const developmentContainerRecipe = async (
   }
 }
 
-const stableContainerRecipe = async (
-  fetchText: (url: string) => Promise<string>
+const releasedContainerRecipe = async (
+  fetchText: (url: string) => Promise<string>,
+  channel?: SandboxReleaseChannel
 ): Promise<ContainerImageRecipe | undefined> => {
-  const identity = await fetchText(STABLE_SERVER_MANIFEST_URL).catch(() => undefined)
-  return identity === undefined ? undefined : { fingerprint: sha256([identity]) }
+  const identity = await fetchText(serverManifestUrl(channel)).catch(() => undefined)
+  if (identity === undefined) return undefined
+  const fingerprint = sha256([identity])
+  if (channel === "alpha")
+    return { fingerprint, installEnvironment: alphaInstallEnvironment(JSON.parse(identity)) }
+  return { fingerprint }
 }
 
 const appIdentity = async (appPath: string): Promise<string> => {

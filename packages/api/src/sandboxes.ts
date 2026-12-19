@@ -87,7 +87,10 @@ export const RecordSandboxAgentRequest = Schema.Struct({
 })
 export type RecordSandboxAgentRequest = typeof RecordSandboxAgentRequest.Type
 
+const SandboxReleaseChannel = Schema.Literals(["stable", "alpha"])
+
 export const Sandbox = Schema.Struct({
+  releaseChannel: Schema.optional(SandboxReleaseChannel),
   id: Schema.String,
   provider: SandboxProviderKind,
   name: Schema.String,
@@ -160,6 +163,7 @@ export const DestroySandboxResponse = Schema.Struct({ destroyed: Schema.String }
 export type DestroySandboxResponse = typeof DestroySandboxResponse.Type
 
 export const CreateSandboxRequest = Schema.Struct({
+  releaseChannel: Schema.optional(SandboxReleaseChannel),
   id: Schema.optional(Schema.String),
   profileId: Schema.String,
   projectId: Schema.String,

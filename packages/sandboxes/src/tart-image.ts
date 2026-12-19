@@ -2,7 +2,12 @@ import { createHash } from "node:crypto"
 import { basename } from "node:path"
 
 import { imageSetupScript, imageToolsScript, type ImageApp } from "./image-setup.js"
-import { SandboxProviderError, type ExecResult, type ProvisionProgress } from "./provider.js"
+import {
+  SandboxProviderError,
+  type ExecResult,
+  type ProvisionProgress,
+  type SandboxReleaseChannel
+} from "./provider.js"
 import { ensurePulled } from "./tart-pull.js"
 import {
   assertDiskRoom,
@@ -27,7 +32,7 @@ export interface TartImageRecipe {
 }
 
 export interface TartImages {
-  readonly recipe: () => Promise<TartImageRecipe | undefined>
+  readonly recipe: (channel?: SandboxReleaseChannel) => Promise<TartImageRecipe | undefined>
 }
 
 export interface ToolsImage {

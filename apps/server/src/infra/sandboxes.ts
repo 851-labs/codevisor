@@ -8,6 +8,7 @@ import type {
   Project
 } from "@codevisor/api"
 import {
+  planProvision,
   readProfileOptions,
   sandboxRemote,
   type SandboxRemote,
@@ -15,6 +16,7 @@ import {
   type SandboxFieldValues,
   type SandboxProvider,
   type SandboxProviderId,
+  type SandboxReleaseChannel,
   type ProvisionPlan
 } from "@codevisor/sandboxes"
 
@@ -74,6 +76,7 @@ import { isPlaced, teardownRecord, watchOne, type PlacedMachine } from "./sandbo
 import { isoNow, placeWorkspace } from "./sandbox-workspace.js"
 
 export interface SandboxDeps {
+  readonly releaseChannel?: () => SandboxReleaseChannel | undefined
   readonly records: SandboxRecordStore
   readonly management: SandboxManagement
   readonly connections: SandboxConnections
@@ -177,7 +180,8 @@ export const makeSandboxes = (deps: SandboxDeps): Sandboxes => {
     }
     if (restoring === undefined) await requireGitSignIn(deps, await repoUrlOf(deps, request))
     const options = asBadRequest(() => readProfileOptions(provider.definition, profile.values))
-    const plan = await planFor(provider, options)
+    const channel = request.releaseChannel ?? deps.releaseChannel?.() ?? "stable"
+    const plan = await planProvision(provider, options, channel)
     const machine = { ...newRecord(deps, request, profile, plan), ...restoring }
     if ((await deps.records.get(machine.id)) !== undefined) {
       throw new HttpFailure(409, `A sandbox ${machine.id} already exists`)
@@ -431,12 +435,6 @@ const abandonWhileSettingUp = (abandonments: Abandonments, machine: Sandbox): vo
 
 const isSettingUp = (busy: ReadonlySet<string>, machine: Sandbox): boolean =>
   busy.has(machine.id) && IN_PROGRESS.has(machine.state)
-
-const planFor = async (
-  provider: SandboxProvider,
-  options: SandboxFieldValues
-): Promise<ProvisionPlan> =>
-  (await provider.plan?.(options)) ?? { stages: provider.provisionStages, preinstalled: false }
 
 const prepared = async (
   provider: SandboxProvider,

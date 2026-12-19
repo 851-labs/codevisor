@@ -24,6 +24,29 @@ struct SandboxPrewarmTests {
     sent.finish()
   }
 
+  @Test("A sandbox request carries the app update channel and switching channels replaces an unused VM")
+  func prewarmFollowsChannel() async throws {
+    let client = PrewarmFakeServerClient()
+    let machines = MachineController(
+      store: InMemoryStore(), projectList: ProjectListModel.fixture(), clientFactory: { _ in client })
+    let controller = makeController(client: client, machines: machines)
+    await machines.sandboxProfiles.load(composerId: "local", from: client) { _ in .unreachable }
+    machines.serverUpdateChannel = .alpha
+    controller.sandboxTarget = .tartVM
+    let first = await client.nextCreate()
+    let data = try JSONEncoder().encode(first)
+    let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    try #require(object["releaseChannel"] as? String == "alpha")
+
+    machines.serverUpdateChannel = .stable
+    controller.refreshSandboxPrewarm()
+    let next = await client.nextCreate()
+    #expect(first.id != next.id)
+    let nextData = try JSONEncoder().encode(next)
+    let updated = try #require(JSONSerialization.jsonObject(with: nextData) as? [String: Any])
+    #expect(updated["releaseChannel"] as? String == "stable")
+  }
+
   @Test("Picking a VM starts creating it at once, with no workspace until the send claims one")
   func pickingStartsCreating() async {
     let client = PrewarmFakeServerClient()
