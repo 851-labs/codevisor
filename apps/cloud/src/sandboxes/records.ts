@@ -7,12 +7,19 @@ import type { SandboxStore } from "./store.js"
 const StoredSandbox = Schema.Struct({
   ...Sandbox.fields,
   provisionId: Schema.optional(Schema.String),
+  setupOwner: Schema.optional(Schema.String),
+  setupAction: Schema.optional(Schema.Literals(["placing", "starting", "restoring", "restored"])),
   cancelled: Schema.optional(Schema.Boolean)
 })
 export type StoredSandbox = typeof StoredSandbox.Type
 const decodeSandbox = Schema.decodeUnknownOption(StoredSandbox)
 
 export interface SandboxRecords {
+  readonly claimSetup: (
+    id: string,
+    owner: string,
+    successor: string
+  ) => Promise<StoredSandbox | undefined>
   readonly list: () => Promise<ReadonlyArray<StoredSandbox>>
   readonly get: (id: string) => Promise<StoredSandbox | undefined>
   readonly existing: (id: string) => Promise<StoredSandbox>
@@ -24,6 +31,10 @@ export const sandboxRecords = (store: SandboxStore, userId: string): SandboxReco
   const get = async (id: string) =>
     Option.getOrUndefined(decodeSandbox(await store.record(userId, id)))
   return {
+    claimSetup: async (id, owner, successor) =>
+      Option.getOrUndefined(
+        decodeSandbox(await store.setups.claim({ userId, id, owner }, successor))
+      ),
     list: async () =>
       (await store.records(userId))
         .flatMap((raw) => Option.toArray(decodeSandbox(raw)))

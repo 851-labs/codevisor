@@ -84,7 +84,13 @@ export const recordWriter = (deps: ManagerDeps, initial: StoredSandbox): RecordW
   let writes: Promise<unknown> = Promise.resolve()
   const replace = async (next: StoredSandbox): Promise<Sandbox> => {
     latest = next
-    const write = writes.then(() => deps.records.put(next))
+    const write = writes.then(() => {
+      if (!initial.setupOwner) return deps.records.put(next)
+      return deps.services.store.setups.save(
+        { userId: deps.userId, id: initial.id, owner: initial.setupOwner },
+        next
+      )
+    })
     writes = write.catch(() => undefined)
     await write
     return next

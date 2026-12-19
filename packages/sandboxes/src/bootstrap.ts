@@ -12,7 +12,7 @@ import { windowsArchive, windowsInstall, type WindowsArchive } from "./windows-a
 import { joinWindowsServer, startWindowsServer } from "./windows-bootstrap.js"
 
 export { alphaInstallEnvironment, serverManifestUrl } from "./sandbox-release.js"
-export { windowsArchive, type WindowsArchive } from "./windows-archive.js"
+export { windowsArchive, waitForWindowsInstall, type WindowsArchive } from "./windows-archive.js"
 export { SANDBOX_SERVER_PORT } from "./windows-bootstrap.js"
 
 export const DEFAULT_INSTALL_URL = "https://www.codevisor.dev/install.sh"

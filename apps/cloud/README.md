@@ -157,9 +157,13 @@ Tart and Apple containers over its realtime connection.
   the user's machines, uploads it, and only once Codevisor Cloud has it stored
   is the sandbox destroyed. If the package can't be stored, nothing is
   destroyed and the sandbox says why.
-- **Tending** (every 2 minutes, behind an advisory lock): pauses a sandbox
-  idle for its profile's pause-after, keeps alive or renews providers with time
-  limits, and marks setup interrupted by a restart.
+- **Tending** runs every two minutes under an advisory lock. It pauses idle
+  sandboxes, renews providers with time limits and recovers interrupted setup.
+  A worker renews its setup lease every 15 seconds. After a minute without a
+  renewal, a replacement can claim that attempt and continue on the same VM.
+  The previous worker can no longer update the record. Cancellation takes
+  precedence over recovery. If a restart interrupted a workspace operation
+  whose result is unknown, setup fails without repeating that operation.
 - `SANDBOX_INSTALL_URL`, `SANDBOX_SERVER_ARCHIVE_BASE` and `SANDBOX_DEV_INSTANCE`
   point sandboxes at a development build; unset in production.
 - `SANDBOX_CLOUD_URL` is the address a sandbox on a provider's network uses to

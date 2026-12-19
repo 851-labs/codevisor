@@ -53,9 +53,11 @@ export const fakeSandboxWorld = async (
   await connection.db
     .insert(user)
     .values({ id: userId, name: "Sandbox Tester", email: `${userId}@example.test` })
+  let now = Date.parse("2026-12-07T12:00:00.000Z")
   const store = sandboxStore(
     connection.db,
-    secretBox(parseMasterKeys(`1:${Buffer.alloc(32, 7).toString("base64url")}`))
+    secretBox(parseMasterKeys(`1:${Buffer.alloc(32, 7).toString("base64url")}`)),
+    () => now
   )
   const pending: Array<Promise<unknown>> = []
   const calls: Array<SandboxServerCall> = []
@@ -71,7 +73,6 @@ export const fakeSandboxWorld = async (
   const removed: Array<string> = []
   const redeemed = new Map<string, string>()
   let invitedSandboxId: string | undefined
-  let now = Date.parse("2026-12-07T12:00:00.000Z")
   const world: Pick<FakeSandboxWorld, "archiveStores" | "saved" | "harnessAuth" | "workspaces"> = {
     workspaces: [],
     archiveStores: true,
@@ -80,7 +81,10 @@ export const fakeSandboxWorld = async (
   }
 
   const serve = async (request: ExecRequest): Promise<ExecResult> => {
-    if (request.script.includes("auth login --invite")) {
+    if (
+      request.script.includes("auth login --invite") ||
+      request.script.includes("/v1/cloud/connect")
+    ) {
       if (invitedSandboxId !== undefined) redeemed.set(invitedSandboxId, "sandbox-device")
       presences.push({
         deviceId: "sandbox-device",
@@ -94,7 +98,13 @@ export const fakeSandboxWorld = async (
       })
       return ok("installed")
     }
-    const target = /-X '([A-Z]+)'.*'http:\/\/127\.0\.0\.1:49361([^']*)'/.exec(request.script)
+    const encodedArgs = /\$start\.Arguments = .*FromBase64String\('([^']+)'/.exec(
+      request.script
+    )?.[1]
+    const windowsArgs = Buffer.from(encodedArgs ?? "", "base64").toString("utf8")
+    const target =
+      /--request ([A-Z]+).*--url "http:\/\/127\.0\.0\.1:49361([^"]*)"/.exec(windowsArgs) ??
+      /-X '([A-Z]+)'.*'http:\/\/127\.0\.0\.1:49361([^']*)'/.exec(request.script)
     if (target === null) return ok()
     const [, method = "", path = ""] = target
     const body: unknown = method === "GET" ? undefined : JSON.parse(request.stdin ?? "{}")

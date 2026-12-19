@@ -13,7 +13,7 @@ import {
   type ArchiveCandidate
 } from "./archive-migration.js"
 import { messageOf, SandboxFailure } from "./errors.js"
-import { connectProfile, isoNow, type ManagerDeps } from "./manager-deps.js"
+import { connectProfile, isoNow, recordWriter, type ManagerDeps } from "./manager-deps.js"
 import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
@@ -119,6 +119,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     ]
     const sandbox = {
       provisionId: runtime.newId(),
+      setupOwner: runtime.newId(),
       id,
       provider: profile.provider,
       name: request.name?.trim() || `${profile.name} ${id.slice(0, 8)}`,
@@ -156,11 +157,12 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       id,
       async () => {
         if (failed !== undefined) {
+          const record = recordWriter(deps, queued)
           try {
             await releaseUnplaced(deps, failed)
-            await deps.records.put(sandbox)
+            await record.replace(sandbox)
           } catch (cause) {
-            await deps.records.put({ ...failed, error: messageOf(cause) })
+            await record.replace({ ...failed, error: messageOf(cause) })
             throw cause
           }
         }
@@ -238,9 +240,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     },
     chooseHarness: async (id, harnessId) => {
       const sandbox = await standing(id)
-      const chosen = { ...sandbox, harnessId }
-      await deps.records.put(chosen)
-      return chosen
+      return recordWriter(deps, sandbox).update({ harnessId })
     },
     recordAgent: async (id, machineId, started) => {
       const sandbox = await standing(id)
@@ -276,6 +276,22 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       for (const listed of await deps.records.list()) {
         let sandbox = listed
         if (listed.createdOn === CLOUD_CREATOR && !busy.has(key(listed.id))) {
+          if (listed.setupOwner && listed.provisionId) {
+            const claimed = await deps.records.claimSetup(
+              listed.id,
+              listed.setupOwner,
+              runtime.newId()
+            )
+            if (claimed?.setupOwner && claimed.provisionId) {
+              const setup = {
+                ...claimed,
+                setupOwner: claimed.setupOwner,
+                provisionId: claimed.provisionId
+              }
+              await exclusively(listed.id, () => provision(deps, setup, true))
+            }
+            continue
+          }
           if (listed.state === "failed" && listed.provisionId) {
             await exclusively(listed.id, () => cleanFailedProvision(deps, listed))
             continue

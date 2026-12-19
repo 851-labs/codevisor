@@ -3,6 +3,8 @@ import {
   bootstrapMachine,
   installWindowsMachine,
   resolveSandboxRelease,
+  waitForWindowsInstall,
+  type CreatedMachine,
   type SandboxProvider,
   type SandboxRelease
 } from "@codevisor/sandboxes/core"
@@ -19,7 +21,9 @@ import {
 } from "./manager-deps.js"
 import { restoreFromPackage } from "./package-restore.js"
 import type { StoredSandbox } from "./records.js"
+import { recoverMachine } from "./recover-machine.js"
 import { sandboxReach } from "./sandbox-reach.js"
+import { SETUP_HEARTBEAT_MS } from "./setup-lease.js"
 import { cleanFailedProvision } from "./teardown.js"
 import { placeWorkspace, startRequestedAgent } from "./workspace.js"
 
@@ -28,28 +32,42 @@ const JOIN_POLL_MS = 1000
 
 export const provision = async (
   deps: ManagerDeps,
-  initial: StoredSandbox & { readonly provisionId: string }
+  initial: StoredSandbox & { readonly provisionId: string; readonly setupOwner: string },
+  recovering = false
 ): Promise<Sandbox> => {
   const record = recordWriter(deps, initial)
   const say = (line: string) => deps.log(initial.id, [line])
+  const lease = { userId: deps.userId, id: initial.id, owner: initial.setupOwner }
+  const heartbeat = setInterval(() => {
+    void deps.services.store.setups
+      .renew(lease)
+      .catch((cause: unknown) => console.error("Could not renew sandbox setup", messageOf(cause)))
+  }, SETUP_HEARTBEAT_MS)
   try {
+    if (initial.cancelled) throw new Error("Sandbox setup was cancelled")
+    if (recovering) return await resumeSteps(deps, record, say)
     return await runSteps(deps, record, say)
   } catch (cause) {
-    await say(`Setting up ${initial.name} failed: ${messageOf(cause)}`)
-    const failed = await record.update({
+    const { setupOwner: _owner, setupAction: _action, ...current } = record.current()
+    const failed = await record.replace({
+      ...current,
       provisionId: initial.provisionId,
       state: "failed",
       error: messageOf(cause)
     })
+    await say(`Setting up ${initial.name} failed: ${messageOf(cause)}`)
     await cleanFailedProvision(deps, await deps.records.existing(initial.id))
     return failed
+  } finally {
+    clearInterval(heartbeat)
   }
 }
 
 const runSteps = async (
   deps: ManagerDeps,
   record: RecordWriter,
-  say: (line: string) => Promise<void>
+  say: (line: string) => Promise<void>,
+  recovering = false
 ): Promise<Sandbox> => {
   const { provider, options } = await connectFor(deps, record.current())
   const steps = stepper(deps, record)
@@ -67,14 +85,19 @@ const runSteps = async (
     platform: windows ? "win32" : undefined,
     releaseChannel: sandbox.releaseChannel
   })
-  await say(`Creating ${sandbox.name} on ${provider.definition.displayName}`)
-  const created = await provider.create(
-    {
-      name: sandbox.name,
-      tags: { owner: SANDBOX_OWNER_TAG, machine: sandbox.provisionId ?? sandbox.id }
-    },
-    options
-  )
+  let created: CreatedMachine
+  if (recovering) {
+    created = await recoverMachine(deps, provider, sandbox, options.platform)
+  } else {
+    await say(`Creating ${sandbox.name} on ${provider.definition.displayName}`)
+    created = await provider.create(
+      {
+        name: sandbox.name,
+        tags: { owner: SANDBOX_OWNER_TAG, machine: sandbox.provisionId ?? sandbox.id }
+      },
+      options
+    )
+  }
   await record.update({
     providerMachineId: created.providerMachineId,
     platform: created.platform,
@@ -93,51 +116,149 @@ const runSteps = async (
     say,
     release
   )
-  await record.update({ deviceId: joined.deviceId, machineId: joined.machineId, state: "syncing" })
+  await record.update({ ...joined, state: "syncing" })
+  return finishSetup(deps, record, provider, say)
+}
 
-  await steps.begin("sync")
-  const reach = sandboxReach(provider, created)
-  const pushed = await pushEnvironment(reach, deps.environment)
-  await say(
-    `Copied ${pushed.entries} settings and sign-ins, ${pushed.skillBlobs} skills and ${pushed.gitHosts.length} git sign-ins`
-  )
-  for (const failed of pushed.failedSteps) await say(`Applying on the sandbox failed: ${failed}`)
-  await steps.end("sync")
+const resumeSteps = async (
+  deps: ManagerDeps,
+  record: RecordWriter,
+  say: (line: string) => Promise<void>
+): Promise<Sandbox> => {
+  const sandbox = record.current()
+  await say("Resuming sandbox setup after a cloud restart")
+  if (sandbox.state === "creating" && sandbox.steps?.some((step) => step.stage === "create")) {
+    return runSteps(deps, record, say, true)
+  }
+  const { provider } = await connectFor(deps, sandbox)
+  if (!sandbox.providerMachineId)
+    throw new Error("Cloud restarted during VM creation. Retry setup.")
+  if (sandbox.setupAction && sandbox.setupAction !== "restored") {
+    throw new Error(
+      "Cloud restarted during a workspace operation. Setup stopped to avoid repeating it."
+    )
+  }
+  if (sandbox.state === "bootstrapping") {
+    const joined = await resumeJoin(deps, record, provider, sandbox.providerMachineId, say)
+    await record.update({ ...joined, state: "syncing" })
+  }
+  const current = record.current()
+  if ((current.state !== "syncing" && current.state !== "cloning") || !current.deviceId)
+    throw new Error("Cloud restarted before the VM was ready. Retry setup.")
+  return finishSetup(deps, record, provider, say)
+}
 
-  await record.update({ state: "cloning" })
-  await steps.begin("clone")
-  const placed = await placeWorkspace(reach, record.current(), deps.services.runtime.newId, () =>
-    isoNow(deps)
-  )
-  const started = await startRequestedAgent(
-    reach,
-    record.current(),
-    placed,
-    deps.services.runtime.clock,
-    say
-  )
+const resumeJoin = async (
+  deps: ManagerDeps,
+  record: RecordWriter,
+  provider: SandboxProvider,
+  id: string,
+  say: (line: string) => Promise<void>
+) => {
+  const sandbox = record.current()
+  const steps = stepper(deps, record)
+  const signIn = sandbox.steps?.find((step) => step.stage === "signIn")
+  const install = sandbox.steps?.find((step) => step.stage === "install")
+  if (!signIn && !install) {
+    const release = await resolveSandboxRelease({
+      ...deps.bootstrap,
+      platform: sandbox.platform,
+      releaseChannel: sandbox.releaseChannel
+    })
+    return installAndJoin(deps, record, provider, false, say, release)
+  }
+  if (!signIn && sandbox.platform === "win32") {
+    if (!install?.endedAt) {
+      await say("Checking installation on the existing Windows VM")
+      await waitForWindowsInstall(provider, id)
+      await steps.end("install")
+    }
+    return installAndJoin(deps, record, provider, true, say, {})
+  }
+  await say("Checking whether the existing VM has joined your account")
+  const joined = await waitForJoined(deps, sandbox)
+  if (!signIn) {
+    if (!install?.endedAt) await steps.end("install")
+    await steps.begin("signIn")
+  }
+  if (!signIn?.endedAt) await steps.end("signIn")
+  return joined
+}
+
+const finishSetup = async (
+  deps: ManagerDeps,
+  record: RecordWriter,
+  provider: SandboxProvider,
+  say: (line: string) => Promise<void>
+): Promise<Sandbox> => {
+  const steps = stepper(deps, record)
+  const sandbox = record.current()
+  const reach = sandboxReach(provider, sandbox)
+  if (!sandbox.steps?.some((step) => step.stage === "sync" && step.endedAt)) {
+    await steps.begin("sync")
+    const pushed = await pushEnvironment(reach, deps.environment)
+    await say(
+      `Copied ${pushed.entries} settings and sign-ins, ${pushed.skillBlobs} skills and ${pushed.gitHosts.length} git sign-ins`
+    )
+    for (const failed of pushed.failedSteps) await say(`Applying on the sandbox failed: ${failed}`)
+    await steps.end("sync")
+  }
+  if (!sandbox.remoteProjectId) {
+    await record.update({ state: "cloning" })
+    await steps.begin("clone")
+    await record.update({ setupAction: "placing" })
+    const placed = await placeWorkspace(reach, record.current(), deps.services.runtime.newId, () =>
+      isoNow(deps)
+    )
+    const { setupAction: _placing, ...placedRecord } = record.current()
+    await record.replace({ ...placedRecord, ...placed })
+  }
+  const placed = record.current()
+  const remoteProjectId = placed.remoteProjectId
+  if (!remoteProjectId) throw new Error("The sandbox didn't report its project ID.")
+  if (placed.agent && !placed.agentId) {
+    const started = await startRequestedAgent(
+      reach,
+      placed,
+      { remoteProjectId },
+      deps.services.runtime.clock,
+      say,
+      async () => {
+        await record.update({ setupAction: "starting" })
+      }
+    )
+    const { setupAction: _launch, ...withAgent } = record.current()
+    await record.replace({ ...withAgent, ...started })
+  }
   const restoring = record.current()
   if (restoring.restoreFrom !== undefined) {
-    await restoreFromPackage(
-      deps,
-      reach,
-      { ...restoring, restoreFrom: restoring.restoreFrom },
-      placed.remoteProjectId,
-      say
-    )
+    if (restoring.setupAction !== "restored") {
+      await restoreFromPackage(
+        deps,
+        reach,
+        { ...restoring, restoreFrom: restoring.restoreFrom },
+        remoteProjectId,
+        say,
+        async () => {
+          await record.update({ setupAction: "restoring" })
+        }
+      )
+      await record.update({ setupAction: "restored" })
+    }
+    await deps.services.store.removeArchive(deps.userId, restoring.restoreFrom)
+    await deps.records.remove(restoring.restoreFrom)
   }
   await steps.end("clone")
   await say(`${sandbox.name} is ready`)
-  const { provisionId: _attempt, ...ready } = record.current()
+  const {
+    provisionId: _attempt,
+    setupOwner: _owner,
+    setupAction: _action,
+    ...ready
+  } = record.current()
   return record.replace({
     ...ready,
     state: "ready",
-    remoteProjectId: placed.remoteProjectId,
-    ...(placed.workspaceId === undefined ? {} : { workspaceId: placed.workspaceId }),
-    ...(placed.workspaceOpenedAt === undefined
-      ? {}
-      : { workspaceOpenedAt: placed.workspaceOpenedAt }),
-    ...started,
     lastActiveAt: isoNow(deps)
   })
 }
