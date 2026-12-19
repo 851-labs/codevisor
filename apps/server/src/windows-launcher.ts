@@ -4,6 +4,8 @@ import { dirname, join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
+import { makeDeps } from "./cli-deps.js"
+import { startCommand } from "./cli/support.js"
 import { resolveDataDir } from "./infra/data-dir.js"
 import {
   activeWindowsRelease,
@@ -33,6 +35,11 @@ const run = async (root: string, entry: string, args: string[]): Promise<void> =
   const main = join(root, "apps", "server", "dist", entry + ".js")
   if (root === install) {
     process.argv.splice(1, process.argv.length - 1, main, ...args)
+    const port = startPort(entry, args)
+    if (port !== undefined) {
+      process.exitCode = await startCommand(makeDeps(), { port })
+      return
+    }
     await import(pathToFileURL(main).href)
     return
   }
@@ -41,6 +48,15 @@ const run = async (root: string, entry: string, args: string[]): Promise<void> =
   child.once("exit", (code) => {
     process.exitCode = code ?? 1
   })
+}
+
+const startPort = (entry: string, args: string[]): number | undefined => {
+  if (entry !== "cli" || args.length !== 3 || args[0] !== "start" || args[1] !== "--port")
+    return undefined
+  const raw = args[2] ?? ""
+  if (!/^\d{1,5}$/.test(raw)) return undefined
+  const port = Number(raw)
+  return port > 0 && port <= 65535 ? port : undefined
 }
 
 const waitForExit = async (pid: number) => {

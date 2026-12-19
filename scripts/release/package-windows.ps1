@@ -9,7 +9,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Unable to stage the Windows server.' }
     & (Join-Path $stage 'scripts\release\prepare-windows.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare the Windows runtime.' }
-    & $tar -czf $output -C $stage .
+    & node (Join-Path $PSScriptRoot 'bundle-windows.mjs') $stage $output
     if ($LASTEXITCODE -ne 0) { throw 'Unable to package the Windows runtime.' }
     $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$output.sha256", "$hash  $([IO.Path]::GetFileName($output))`n")
