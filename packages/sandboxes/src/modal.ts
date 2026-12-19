@@ -38,6 +38,7 @@ export const MODAL_DEFINITION: SandboxProviderDefinition = {
   ],
   profileFields: [
     textField("image", "Image", {
+      section: "advanced",
       default: "debian:bookworm-slim",
       help: "A public Debian or Ubuntu based image. Codevisor adds curl, git and sudo."
     }),

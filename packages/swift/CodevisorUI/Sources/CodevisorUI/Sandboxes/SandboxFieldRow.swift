@@ -11,7 +11,7 @@ struct SandboxFieldRow: View {
   var onCommit: (() -> Void)?
 
   var body: some View {
-    SandboxFieldNotes(help: field.description, error: error) { input }
+    SandboxFieldNotes(help: field.section == .lifecycle ? nil : field.description, error: error) { input }
   }
 
   @ViewBuilder

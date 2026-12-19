@@ -26,8 +26,8 @@ public extension SandboxClienting {
     throw CodevisorServerClientError.invalidResponse
   }
 
-  func sandboxProviderMaximums(id: String) async throws -> [String: Double] {
-    [:]
+  func sandboxProfileOptions(id: String) async throws -> SandboxProfileOptions {
+    SandboxProfileOptions()
   }
 
   func deleteSandboxProviderAndProfiles(id: String) async throws {}

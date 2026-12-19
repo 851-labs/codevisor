@@ -26,6 +26,13 @@ public struct SandboxFieldDraft: Equatable, Sendable {
     return values
   }
 
+  public func customFields(in fields: [ServerSandboxField]) -> [ServerSandboxField] {
+    fields.filter { field in
+      guard !isReplaced(field), let value = value(for: field) else { return false }
+      return value != field.defaultValue
+    }
+  }
+
   public func isReplaced(_ field: ServerSandboxField) -> Bool {
     guard isApplicable(field) else { return true }
     guard let key = field.replacedBy else { return false }

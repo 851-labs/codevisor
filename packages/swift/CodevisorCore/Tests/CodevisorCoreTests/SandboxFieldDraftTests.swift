@@ -56,4 +56,53 @@ struct SandboxFieldDraftTests {
     #expect(!draft.isReplaced(snapshot))
     #expect(draft.text["cpu"] == "4")
   }
+
+  @Test("Advanced settings show only changes that affect the current profile")
+  func overrides() {
+    let template = ServerSandboxField(key: "template", label: "Template", type: .string, section: .advanced)
+    let image = ServerSandboxField(
+      key: "image", label: "Image", type: .string, section: .advanced, defaultValue: .string("base"),
+      replacedBy: "template")
+    let fields = [template, image]
+    var draft = SandboxFieldDraft(fields: fields, values: [:])
+    #expect(draft.customFields(in: fields).isEmpty)
+    draft.text["image"] = "my-image"
+    draft.text["template"] = "gpu"
+    #expect(draft.customFields(in: fields) == [template])
+    draft.text["template"] = " "
+    #expect(draft.customFields(in: fields) == [image])
+    draft.text["image"] = ""
+    #expect(draft.customFields(in: fields).isEmpty)
+  }
+
+  @MainActor
+  @Test("GPU cost follows the selected model and count, leaving an unpriced saved model selectable")
+  func gpuCost() async {
+    let model = SandboxSettingsModel()
+    let gpu = ServerSandboxField(key: "gpu", label: "GPU model", type: .string)
+    let vendor = ServerSandboxVendor(
+      id: "runpod", displayName: "Runpod", sandboxNoun: "Pod", platform: "linux", tested: true,
+      providerFields: [], profileFields: [gpu])
+    let provider = ServerSandboxProvider(id: "work", vendor: vendor.id)
+    var draft = SandboxProfileDraft(provider: provider, vendor: vendor)
+    draft.fields.text = ["gpu": "a", "gpuCount": "2"]
+    #expect(model.gpuHourlyRate(in: draft) == nil)
+
+    await model.loadProfileOptions(of: provider.id, from: PricedCatalog())
+    #expect(model.gpuHourlyRate(in: draft) == 1.78)
+    draft.fields.text["gpuCount"] = "1"
+    #expect(model.gpuHourlyRate(in: draft) == 0.89)
+    draft.fields.text["gpu"] = "retired"
+    #expect(model.gpuHourlyRate(in: draft) == nil)
+    let offered = model.offered(gpu, in: draft)
+    #expect(offered.type == .choice)
+    #expect(offered.choices?.map(\.value) == ["a", "retired"])
+  }
+}
+
+private struct PricedCatalog: SandboxClienting {
+  func sandboxProfileOptions(id: String) async throws -> SandboxProfileOptions {
+    let json = #"{"maximums":{},"choices":{"gpu":[{"value":"a","label":"GPU A","hourlyRateUSD":0.89}]}}"#
+    return try JSONDecoder().decode(SandboxProfileOptions.self, from: Data(json.utf8))
+  }
 }

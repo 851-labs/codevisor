@@ -5,7 +5,7 @@ public protocol SandboxClienting: Sendable {
   func sandboxProviders() async throws -> [ServerSandboxProvider]
   func createSandboxProvider(_ request: ServerSandboxProviderRequest) async throws -> ServerSandboxProvider
   func updateSandboxProvider(id: String, _ request: ServerSandboxProviderRequest) async throws -> ServerSandboxProvider
-  func sandboxProviderMaximums(id: String) async throws -> [String: Double]
+  func sandboxProfileOptions(id: String) async throws -> SandboxProfileOptions
   func deleteSandboxProviderAndProfiles(id: String) async throws
   func sandboxProfiles() async throws -> [ServerSandboxProfile]
   func createSandboxProfile(_ request: ServerSandboxProfileRequest) async throws -> ServerSandboxProfile

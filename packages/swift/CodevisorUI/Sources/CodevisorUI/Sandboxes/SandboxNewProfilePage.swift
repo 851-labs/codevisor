@@ -27,21 +27,13 @@ struct SandboxNewProfilePage: View {
 
   var body: some View {
     SandboxSettingsForm(
-      title: title, actionTitle: "Add Profile", canAct: draft.canSave,
+      title: "New Profile", actionTitle: "Add Profile", canAct: draft.canSave,
       isBusy: isAdding, errorMessage: model.error(outside: draft.fieldKeys), onAction: add
     ) {
       SandboxProfileFields(draft: $draft, vendor: vendor, model: model)
     }
     .onAppear { model.errorMessage = nil }
-    .task { await model.loadMaximums(of: provider.id, from: client) }
-  }
-
-  private var title: String {
-    #if os(macOS)
-      "New \(vendor.displayName) Profile"
-    #else
-      "New Profile"
-    #endif
+    .task { await model.loadProfileOptions(of: provider.id, from: client) }
   }
 
   private func add() {
@@ -49,7 +41,7 @@ struct SandboxNewProfilePage: View {
     Task {
       let saved = await model.save(draft, using: client)
       isAdding = false
-      guard saved else { return await model.loadMaximums(of: provider.id, from: client) }
+      guard saved else { return await model.loadProfileOptions(of: provider.id, from: client) }
 
       onAdded()
     }

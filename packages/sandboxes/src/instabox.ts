@@ -57,7 +57,8 @@ export const INSTABOX_DEFINITION: SandboxProviderDefinition = {
       { default: linux.value }
     ),
     textField("snapshot", "Snapshot ID", {
-      description: "Optional. Use a snapshot of the selected OS. Linux defaults to agent-browser."
+      section: "advanced",
+      description: "A snapshot sets the machine size. Choose one for this operating system."
     }),
     choiceField("vcpus", "Size", sizes([2, 4, 8, 16, 32]), {
       default: String(defaultCpus),

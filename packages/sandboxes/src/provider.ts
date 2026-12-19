@@ -1,4 +1,9 @@
-import type { SandboxField, SandboxFieldMaximums, SandboxFieldValues } from "./fields.js"
+import type {
+  SandboxField,
+  SandboxFieldChoice,
+  SandboxFieldMaximums,
+  SandboxFieldValues
+} from "./fields.js"
 import type { SandboxPausing } from "./pausing.js"
 
 export const SANDBOX_PROVIDER_IDS = [
@@ -9,7 +14,8 @@ export const SANDBOX_PROVIDER_IDS = [
   "modal",
   "vercel",
   "daytona",
-  "instabox"
+  "instabox",
+  "runpod"
 ] as const
 export type SandboxProviderId = (typeof SANDBOX_PROVIDER_IDS)[number]
 
@@ -104,6 +110,7 @@ export interface SandboxProvider {
   readonly definition: SandboxProviderDefinition
   readonly provisionStages: ReadonlyArray<ProvisionStage>
   readonly streamsOutput: boolean
+  readonly ephemeralInstallDir?: string
   availability?(options: SandboxFieldValues): Promise<string | undefined>
   capacity?(options: SandboxFieldValues): Promise<string | undefined>
   plan?(options: SandboxFieldValues, releaseChannel?: SandboxReleaseChannel): Promise<ProvisionPlan>
@@ -132,6 +139,9 @@ export interface SandboxAdapter {
   readonly connect: (account: SandboxFieldValues) => SandboxProvider
   readonly verify?: (account: SandboxFieldValues) => Promise<SandboxAccountIdentity>
   readonly hostMaximums?: () => SandboxFieldMaximums
+  readonly accountChoices?: (
+    account: SandboxFieldValues
+  ) => Promise<Readonly<Record<string, ReadonlyArray<SandboxFieldChoice>>>>
   readonly accountMaximums?: (account: SandboxFieldValues) => Promise<SandboxFieldMaximums>
 }
 

@@ -4,7 +4,6 @@ struct SandboxSettingsForm<Content: View>: View {
   @Environment(\.sandboxSheetCancel) private var cancel
   @Environment(\.sandboxSheetBack) private var back
   let title: String
-  var subtitle: String?
   var actionTitle: String?
   var canAct = true
   var status: String?
@@ -17,7 +16,7 @@ struct SandboxSettingsForm<Content: View>: View {
   var body: some View {
     #if os(macOS)
       SetupSheet(
-        symbol: nil, title: title, subtitle: subtitle, primaryTitle: actionTitle, cancelTitle: "Cancel",
+        symbol: nil, title: title, primaryTitle: actionTitle, cancelTitle: "Cancel",
         canContinue: canAct && status == nil, status: status, isBusy: isBusy, onCancel: { cancel?() },
         onBack: back.map { back in { back() } }, onContinue: onAction, onDelete: onDelete, stepsInCard: false
       ) {
@@ -25,17 +24,6 @@ struct SandboxSettingsForm<Content: View>: View {
       }
     #else
       Form {
-        if let subtitle {
-          Section {
-            Text(subtitle)
-              .font(.callout)
-              .foregroundStyle(.secondary)
-              .multilineTextAlignment(.center)
-              .frame(maxWidth: .infinity)
-              .listRowInsets(EdgeInsets())
-              .listRowBackground(Color.clear)
-          }
-        }
         SandboxSheetError(message: errorMessage)
         content
       }

@@ -16,6 +16,7 @@ import {
   instaboxClient,
   modalAdapter,
   modalSdkClient,
+  runpodAdapter,
   vercelAccountApi,
   vercelAdapter,
   vercelSdkClient
@@ -41,7 +42,8 @@ export const nodeSandboxRuntime = (detach: (work: Promise<unknown>) => void): Sa
     modalAdapter(modalSdkClient),
     vercelAdapter(vercelSdkClient, vercelAccountApi),
     daytonaAdapter(daytonaSdkClient),
-    instaboxAdapter(instaboxClient)
+    instaboxAdapter(instaboxClient),
+    runpodAdapter
   ],
   detach,
   clock: { now: Date.now, sleep: (ms) => sleep(ms) },

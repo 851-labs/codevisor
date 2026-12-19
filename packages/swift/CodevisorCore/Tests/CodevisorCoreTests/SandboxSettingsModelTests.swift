@@ -215,7 +215,7 @@ struct SandboxSettingsModelTests {
     let draft = SandboxProfileDraft(provider: try #require(model.provider("gone")), vendor: tart)
 
     let before = model.steps(for: memory, in: draft)
-    await model.loadMaximums(of: "gone", from: client)
+    await model.loadProfileOptions(of: "gone", from: client)
 
     #expect(before?.values == [4, 6, 8])
     #expect(model.steps(for: memory, in: draft)?.values == [4, 6, 8, 12])
@@ -463,7 +463,9 @@ private final class SettingsFakeServerClient: CodevisorServerClienting, @uncheck
 
   func sandboxProfiles() async throws -> [ServerSandboxProfile] { profiles }
 
-  func sandboxProviderMaximums(id: String) async throws -> [String: Double] { planMaximums }
+  func sandboxProfileOptions(id: String) async throws -> SandboxProfileOptions {
+    SandboxProfileOptions(maximums: planMaximums)
+  }
 
   func createSandboxProvider(_ request: ServerSandboxProviderRequest) async throws -> ServerSandboxProvider {
     calls.append("create provider \(request.vendor)")

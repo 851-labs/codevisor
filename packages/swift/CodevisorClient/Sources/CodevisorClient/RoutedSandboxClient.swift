@@ -1,7 +1,7 @@
 import Foundation
 
 public struct RoutedSandboxClient: SandboxClienting {
-  public static let cloudHostedVendors: Set<String> = ["daytona", "e2b", "instabox", "vercel", "modal"]
+  public static let cloudHostedVendors: Set<String> = ["daytona", "e2b", "instabox", "runpod", "vercel", "modal"]
 
   private let cloud: (any SandboxClienting)?
   private let machine: (any SandboxClienting)?
@@ -42,8 +42,8 @@ public struct RoutedSandboxClient: SandboxClienting {
       id: id, request)
   }
 
-  public func sandboxProviderMaximums(id: String) async throws -> [String: Double] {
-    try await route(cloudHosted: try await providerInCloud(id)).sandboxProviderMaximums(id: id)
+  public func sandboxProfileOptions(id: String) async throws -> SandboxProfileOptions {
+    try await route(cloudHosted: try await providerInCloud(id)).sandboxProfileOptions(id: id)
   }
 
   public func deleteSandboxProviderAndProfiles(id: String) async throws {

@@ -84,6 +84,7 @@ export const TART_DEFINITION: SandboxProviderDefinition = {
   ],
   profileFields: [
     textField("image", "Image", {
+      section: "advanced",
       default: DEFAULT_TART_BASE_IMAGE,
       help: "A Tart image. macOS images get Codevisor and its permissions built in on first use."
     }),

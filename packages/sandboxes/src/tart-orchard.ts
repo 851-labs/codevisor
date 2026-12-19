@@ -44,8 +44,12 @@ export const TART_ORCHARD_DEFINITION: SandboxProviderDefinition = {
       required: true,
       help: "A service account with the compute:read and compute:write roles."
     }),
-    secretField("serviceAccountToken", "Service account token", { required: true }),
+    secretField("serviceAccountToken", "Service account token", {
+      placeholder: "Paste token",
+      required: true
+    }),
     textField("certificateFingerprint", "Certificate fingerprint", {
+      section: "advanced",
       placeholder: "AB CD EF …",
       description: "Only for a controller with a self-signed certificate.",
       help: "Only for a controller using its self-signed certificate: the SHA-256 fingerprint that orchard context create prints."
@@ -53,6 +57,7 @@ export const TART_ORCHARD_DEFINITION: SandboxProviderDefinition = {
   ],
   profileFields: [
     textField("image", "Image", {
+      section: "advanced",
       required: true,
       default: DEFAULT_TART_BASE_IMAGE,
       help: "A macOS Tart image that the Orchard workers can pull."
@@ -65,10 +70,14 @@ export const TART_ORCHARD_DEFINITION: SandboxProviderDefinition = {
       help: "Grows the image's disk to this size. Leave empty to keep the image's size."
     }),
     textField("username", "Username", {
+      section: "advanced",
       default: "admin",
       help: "The image's administrator. Orchard runs commands as this user over SSH, so it needs passwordless sudo."
     }),
-    textField("password", "Password", { default: "admin" })
+    textField("password", "Password", {
+      section: "advanced",
+      default: "admin"
+    })
   ]
 }
 

@@ -1,5 +1,6 @@
 import type { Sandbox } from "@codevisor/api"
 import {
+  resolveSandboxRelease,
   sandboxLifecycle,
   startServerRequest,
   type SandboxProvider
@@ -53,8 +54,7 @@ export const startSandbox = async (
       options,
       reason
     )
-    await startServer(deps, provider, awake.providerMachineId, sandbox.platform)
-    await waitUntilOnline(deps, sandbox)
+    await restoreServer(deps, sandbox, provider, awake.providerMachineId)
     const {
       power: _power,
       pausedSnapshot: _snapshot,
@@ -79,6 +79,29 @@ export const startSandbox = async (
   }
 }
 
+const restoreServer = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox,
+  provider: SandboxProvider,
+  id: string
+): Promise<void> => {
+  try {
+    await startServer(deps, provider, id, sandbox)
+    await waitUntilOnline(deps, sandbox)
+  } catch (cause) {
+    if (provider.ephemeralInstallDir !== undefined) {
+      await sandboxLifecycle(provider)
+        .stop(id)
+        .catch((error: unknown) =>
+          deps.log(sandbox.id, [
+            `Stopping ${sandbox.name} after a failed wake failed: ${messageOf(error)}`
+          ])
+        )
+    }
+    throw cause
+  }
+}
+
 export const startForCleanup = async (
   deps: ManagerDeps,
   sandbox: Sandbox
@@ -91,7 +114,7 @@ export const startForCleanup = async (
   if (state === "starting") throw new Error(`${sandbox.name} is still starting`)
   if (state !== "running") return startSandbox(deps, { ...sandbox, power: "paused" }, "cleanup")
 
-  await startServer(deps, provider, id, sandbox.platform)
+  await startServer(deps, provider, id, sandbox)
   const { power: _power, ...running } = sandbox
   return running
 }
@@ -100,11 +123,24 @@ const startServer = async (
   deps: ManagerDeps,
   provider: SandboxProvider,
   providerMachineId: string,
-  platform: Sandbox["platform"]
+  sandbox: Sandbox
 ): Promise<void> => {
+  let install = deps.bootstrap
+  if (provider.ephemeralInstallDir) {
+    const release = await resolveSandboxRelease({
+      ...install,
+      releaseChannel: sandbox.releaseChannel
+    })
+    install = { ...install, ...release }
+  }
   const started = await provider.exec(
     providerMachineId,
-    startServerRequest(platform, deps.bootstrap.serverEnvironment)
+    startServerRequest(
+      sandbox.platform,
+      install.serverEnvironment,
+      provider.ephemeralInstallDir,
+      install
+    )
   )
   if (started.exitCode !== 0) throw new Error(`Codevisor didn't start: ${started.stderr.trim()}`)
 }

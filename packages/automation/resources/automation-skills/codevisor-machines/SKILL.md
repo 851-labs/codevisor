@@ -1,6 +1,6 @@
 ---
 name: codevisor-machines
-description: Use when the user mentions another computer or machine by name, when a needed tool exists only on another machine (e.g. the MacBook's simulator or Xcode from a chat on the Mac Studio), when a command must run on another machine against your workspace (Swift tests on a Mac from a Linux chat), when work should run on a different machine or a throwaway sandbox (E2B, Modal, Vercel, Daytona, InstaBox, Tart, Apple Containers), or when a server or computer should become, or stop being, a Codevisor machine.
+description: Use when the user mentions another computer or machine by name, when a needed tool exists only on another machine (e.g. the MacBook's simulator or Xcode from a chat on the Mac Studio), when a command must run on another machine against your workspace (Swift tests on a Mac from a Linux chat), when work should run on a different machine or a throwaway sandbox (E2B, Modal, Vercel, Daytona, InstaBox, Runpod, Tart, Apple Containers), or when a server or computer should become, or stop being, a Codevisor machine.
 ---
 
 # Codevisor machines
@@ -116,13 +116,14 @@ The CLI does the same things through the same routes: `codevisor machines add|in
 
 ## Sandboxes
 
-`sandboxes.*` manages throwaway machines from a vendor (Tart VMs or Apple Linux containers on a Mac, E2B, Modal, Vercel, Daytona, InstaBox, Tart Orchard). Each sandbox installs Codevisor, joins the account, gets this machine's harnesses, skills, MCPs and sign-ins copied over one way, and clones one project into its own workspace. Sandboxes cost the user money while they run, and carry `ephemeral: { provider, ownerDeviceId }` on their `machines.list()` items.
+`sandboxes.*` manages throwaway machines from a vendor (Tart VMs or Apple Linux containers on a Mac, E2B, Modal, Vercel, Daytona, InstaBox, Runpod, Tart Orchard). Each sandbox installs Codevisor, joins the account, gets this machine's harnesses, skills, MCPs and sign-ins copied over one way, and clones one project into its own workspace. Sandboxes cost the user money while they run, and carry `ephemeral: { provider, ownerDeviceId }` on their `machines.list()` items.
 
 - **Vendors:** `sandboxes.vendors()` lists each vendor's `accountFields` (credentials, or the Mac that runs Tart) and `profileFields` (image, `cpu`, `memoryGiB`, lifetime…) with defaults and limits, plus this machine's `capabilities` and CPU/memory `maximums`.
 - **Providers** (a vendor plus its credentials or Mac): `sandboxes.providers_list()`, `providers_create({ provider, label?, values })`, `providers_update({ accountId, provider, values })`, `providers_delete({ accountId, confirm })`, `providers_limits({ accountId })` (the most the account's plan allows per profile field, such as `{ cpu, memoryGiB, diskGiB }` on Daytona or `{ vcpus }` on Vercel; empty when the vendor doesn't report it).
   - Credentials are checked with the vendor before saving, and secrets are never returned: `secretsSet` only names the stored secret fields. Never repeat a secret back to the user or write it to a file.
   - Vercel needs just `{ token }` (a 409 `sandboxChoiceNeeded` asks for a team when the token reaches several). Tart needs `{ machineId }` of an Apple silicon Mac; Codevisor installs its own Tart there on first use.
 - **Profiles** (what to start: provider, image, size): `sandboxes.profiles_list()`, `profiles_availability()` (which ones this machine can start now, with a `disabledReason` for the rest), `profiles_create({ name, provider, accountId?, values })`, `profiles_update({ profileId, … })` (send every value to keep), `profiles_delete({ profileId, confirm })`. CPU, memory and disk are checked against the vendor's limits, the account's plan where the vendor reports it and, for Tart, this Mac's hardware; a refused value comes back as a 400 with code `sandboxFieldInvalid` and `details.key` naming the field.
+  - For an NVIDIA GPU on Runpod Secure Cloud, check the account’s GPU choices and hourly list prices first. Use the full GPU ID in `gpu`, and set `gpuCount` and `volumeGB`. Keep work under the home directory or `/workspace`. Only the volume survives a pause and storage charges continue. Run long jobs as tracked background commands so idle pause sees them.
   - For a Windows desktop, use `values: { platform: "win32", windowsSize: "windows-medium" }` on Daytona or `values: { platform: "win32", windowsVcpus: "4" }` on InstaBox. Check the provider's available sizes and limits first. For a custom Windows snapshot, replace the size with `windowsSnapshot` on Daytona or `snapshot` on InstaBox. Use a snapshot with a signed-in desktop.
 - **Sandboxes:**
   - `sandboxes.create({ profileId, projectId, name?, harnessId? })` returns at once with `state: "creating"`.

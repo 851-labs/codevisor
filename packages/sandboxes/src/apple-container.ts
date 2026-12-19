@@ -81,6 +81,7 @@ export const APPLE_CONTAINER_DEFINITION: SandboxProviderDefinition = {
   ],
   profileFields: [
     textField("image", "Image", {
+      section: "advanced",
       default: DEFAULT_CONTAINER_IMAGE,
       help: "A Debian or Ubuntu image for linux/arm64. Codevisor builds its server into it on first use."
     }),

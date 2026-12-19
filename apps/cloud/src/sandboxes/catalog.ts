@@ -3,6 +3,7 @@ import {
   SandboxProfile,
   SandboxProviderKind,
   type SandboxAccount,
+  type SandboxAccountMaximumsResponse,
   type SandboxProfileAvailability,
   type SaveSandboxAccountRequest,
   type SaveSandboxProfileRequest
@@ -57,7 +58,7 @@ export interface Catalog {
   ) => Promise<SandboxProfile>
   readonly removeProfile: (id: string) => Promise<void>
   readonly availability: () => Promise<ReadonlyArray<SandboxProfileAvailability>>
-  readonly accountMaximums: (id: string) => Promise<SandboxFieldMaximums>
+  readonly accountOptions: (id: string) => Promise<SandboxAccountMaximumsResponse>
 }
 
 export interface CatalogDeps {
@@ -212,9 +213,12 @@ export const catalog = (deps: CatalogDeps): Catalog => {
           ...(await unavailability(services, candidate, account))
         }))
       ),
-    accountMaximums: async (id) => {
+    accountOptions: async (id) => {
       const stored = await existingAccount(id)
-      return limitsOf(accountAdapter(stored.provider), stored)
+      const adapter = accountAdapter(stored.provider)
+      const maximums = await limitsOf(adapter, stored)
+      if (!adapter.accountChoices) return { maximums }
+      return { maximums, choices: await adapter.accountChoices(stored.values) }
     }
   }
 }

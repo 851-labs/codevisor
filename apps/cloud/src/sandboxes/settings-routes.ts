@@ -107,7 +107,7 @@ sandboxSettingsRoutes.post("/api/sandbox-accounts", limit, (c) =>
 sandboxSettingsRoutes.get("/api/sandbox-accounts/:id/maximums", (c) =>
   settled(c, async () => {
     const { catalog: cataloged } = await opened(c)
-    return c.json({ maximums: await cataloged.accountMaximums(c.req.param("id")) })
+    return c.json(await cataloged.accountOptions(c.req.param("id")))
   })
 )
 

@@ -33,9 +33,8 @@ public struct CloudSandboxClient: SandboxClienting {
     try await send("/api/sandbox-accounts/\(component(id))", method: "PUT", body: request)
   }
 
-  public func sandboxProviderMaximums(id: String) async throws -> [String: Double] {
-    let response: Maximums = try await get("/api/sandbox-accounts/\(component(id))/maximums")
-    return response.maximums
+  public func sandboxProfileOptions(id: String) async throws -> SandboxProfileOptions {
+    try await get("/api/sandbox-accounts/\(component(id))/maximums")
   }
 
   public func deleteSandboxProviderAndProfiles(id: String) async throws {
@@ -175,7 +174,6 @@ public struct CloudSandboxClient: SandboxClienting {
   private struct Devices: Decodable { var devices: [CloudSandboxDevice] }
   private struct Archive: Decodable { var sealed: String }
   private struct Accounts: Decodable { var accounts: [ServerSandboxProvider] }
-  private struct Maximums: Decodable { var maximums: [String: Double] }
   private struct Profiles: Decodable { var profiles: [ServerSandboxProfile] }
   private struct Availability: Decodable { var profiles: [ServerSandboxAvailability] }
   private struct Projects: Decodable { var projects: [CloudAccountProject] }

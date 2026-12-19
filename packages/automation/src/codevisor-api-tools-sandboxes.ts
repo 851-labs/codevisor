@@ -19,7 +19,7 @@ const CreateSandboxBody = Schema.Struct({
 export const codevisorSandboxApiTools: ReadonlyArray<CodevisorApiToolSpec> = [
   apiTool(
     "sandboxes.vendors",
-    "List the sandbox vendors Codevisor supports (tart, tart-orchard, apple-container, e2b, modal, vercel, daytona, instabox) " +
+    "List the sandbox vendors Codevisor supports (tart, tart-orchard, apple-container, e2b, modal, vercel, daytona, instabox, runpod) " +
       "with the fields each needs: accountFields for sandboxes.providers_create (a field of type " +
       "secret is a credential; type machine is the id of the Mac that runs it, from " +
       "machines.list()) and profileFields for sandboxes.profiles_create (with defaults, min/max " +
@@ -50,7 +50,8 @@ export const codevisorSandboxApiTools: ReadonlyArray<CodevisorApiToolSpec> = [
   ),
   apiTool(
     "sandboxes.providers_limits",
-    "The highest profile values a sandbox provider's plan allows, by field key (for example " +
+    "Includes account-specific choices such as Runpod GPU IDs with per-GPU hourly list prices. " +
+      "The highest profile values a sandbox provider's plan allows, by field key (for example " +
       "{ cpu, memoryGiB, diskGiB } for Daytona or { vcpus } for Vercel). Empty when the vendor " +
       "doesn't report limits; a profile over a limit is refused with code sandboxFieldInvalid.",
     "GET",

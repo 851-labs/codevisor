@@ -14,6 +14,7 @@ export type SandboxFieldValues = Readonly<Record<string, SandboxFieldValue>>
 export interface SandboxFieldChoice {
   readonly value: string
   readonly label: string
+  readonly hourlyRateUSD?: number
 }
 
 export interface SandboxField {
@@ -21,6 +22,7 @@ export interface SandboxField {
   readonly label: string
   readonly type: SandboxFieldType
   readonly required: boolean
+  readonly section?: "advanced" | "lifecycle"
   readonly default?: SandboxFieldValue
   readonly choices?: ReadonlyArray<SandboxFieldChoice>
   readonly placeholder?: string
