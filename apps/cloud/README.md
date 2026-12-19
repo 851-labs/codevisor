@@ -196,9 +196,18 @@ Pod is in use, so losing contact can also interrupt a job.
 Daytona and InstaBox support `platform: "win32"`. The Windows installer needs the
 `windows-x64` entry in the selected server manifest. The cloud checks the archive
 URL and reads its checksum before requesting a VM. The guest verifies the
-download before extraction. The archive includes tools, native helpers and production
-dependencies. Setup restores local package links without accessing a registry. The Windows server runs in the interactive user's
-session so screen sharing and Computer Use can access that desktop.
+download before extraction. The release job bundles the server, CLI, plugins and
+workers and includes their native dependencies and portable tools. Setup works
+offline once the archive has downloaded. The server runs in the interactive
+user's session so screen sharing and Computer Use can access that desktop.
+
+During setup the cloud sends settings, sign-ins and reconciliation requests in
+one provider command. The guest applies them in order over loopback. It returns
+the missing skill hashes and any optional steps that failed. Only missing skill
+archives cross the provider connection. A new Windows chat starts installation
+of its selected harness. Changing the selection during setup also prepares the
+new choice. Restores and starts without a selected harness keep all the user's
+harness preferences.
 
 Use a Windows image that signs in to a desktop at boot. To share system sound,
 the image also needs a default playback device. A virtual device works. See

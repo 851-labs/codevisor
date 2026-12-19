@@ -98,9 +98,10 @@ export const fakeSandboxWorld = async (
       })
       return ok("installed")
     }
-    const encodedArgs = /\$start\.Arguments = .*FromBase64String\('([^']+)'/.exec(
-      request.script
-    )?.[1]
+    if (request.shell === "powershell" && request.stdin?.startsWith("[")) {
+      return ok(JSON.stringify({ failedSteps: [], reply: '{"missingBlobs":[]}' }))
+    }
+    const encodedArgs = /\$arguments = .*FromBase64String\('([^']+)'/.exec(request.script)?.[1]
     const windowsArgs = Buffer.from(encodedArgs ?? "", "base64").toString("utf8")
     const target =
       /--request ([A-Z]+).*--url "http:\/\/127\.0\.0\.1:49361([^"]*)"/.exec(windowsArgs) ??

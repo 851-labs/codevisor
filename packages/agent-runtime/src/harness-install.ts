@@ -25,11 +25,15 @@ export const harnessForWindows = (definition: HarnessDefinition): HarnessDefinit
   const installer = windowsInstallers[harness.id]
   if (installer !== undefined) {
     const { command, executable, interactive } = installer
+    const alternatives =
+      harness.id === "codex" ? installMethods?.filter(({ kind }) => kind === "npm") : undefined
     return {
       ...harness,
       fallbackPaths: [...new Set([...(harness.fallbackPaths ?? []), executable])],
       installHint: command,
-      ...(interactive ? {} : { installMethods: [{ kind: "curl", command }] })
+      ...(interactive
+        ? {}
+        : { installMethods: [{ kind: "curl", command }, ...(alternatives ?? [])] })
     }
   }
   const methods: ReadonlyArray<HarnessInstallMethodSpec> | undefined =

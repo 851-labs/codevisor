@@ -11,7 +11,12 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { ALPN_CHANNELS, loadNet, MESSAGE_BINARY, MESSAGE_TEXT } from "@codevisor/net"
 import { stopProcessTree } from "@codevisor/processes"
 import { windowsPowerShell } from "@codevisor/processes/commands"
-import { stdinWindowsCommand, windowsLoopback, windowsPayload } from "@codevisor/sandboxes/core"
+import {
+  stdinWindowsCommand,
+  windowsBatch,
+  windowsLoopback,
+  windowsPayload
+} from "@codevisor/sandboxes/core"
 import { trashWorktree } from "@codevisor/worktrees"
 
 import { checkAutomation } from "./automation.mjs"
@@ -159,14 +164,40 @@ async function checkServer(api, url, health, directory, data) {
 }
 
 function checkWindowsSync(url) {
-  const request = windowsLoopback("PUT", "/v1/sync/mcps", false, Number(new URL(url).port))
+  const port = Number(new URL(url).port)
   const [program, ...args] = stdinWindowsCommand().split(" ")
-  const reply = execFileSync(program, args, {
-    input: windowsPayload({ ...request, stdin: JSON.stringify({ entries: [] }) }),
-    encoding: "utf8",
-    timeout: 30000
-  })
-  assert.equal(JSON.parse(reply).namespace, "mcps")
+  const execute = (request) => {
+    return JSON.parse(
+      execFileSync(program, args, {
+        input: windowsPayload(request),
+        encoding: "utf8",
+        stdio: "pipe",
+        timeout: 30000
+      })
+    )
+  }
+  const mcps = { method: "PUT", path: "/v1/sync/mcps", body: { entries: [] } }
+  const single = windowsLoopback(mcps.method, mcps.path, false, port)
+  assert.equal(execute({ ...single, stdin: JSON.stringify(mcps.body) }).namespace, "mcps")
+  const missing = {
+    method: "PUT",
+    path: "/v1/sync/blobs/invalid",
+    bytes: new Uint8Array([2, 255, 0])
+  }
+  const batch = windowsBatch(
+    [
+      { ...missing, optional: true },
+      { ...mcps, body: { entries: [], padding: "Windows ✓".repeat(12000) } },
+      { method: "POST", path: "/v1/sync/skills/reconcile" }
+    ],
+    port
+  )
+  assert.ok(!batch.script.includes("Windows ✓"))
+  const { failedSteps, reply } = execute(batch)
+  assert.equal(failedSteps.length, 1)
+  assert.match(failedSteps[0], /blobs\/invalid.*HTTP 400/)
+  assert.deepEqual(JSON.parse(reply).missingBlobs, [])
+  assert.throws(() => execute(windowsBatch([missing, mcps], port)), /blobs\/invalid.*HTTP 400/)
 }
 
 async function checkWindowsKeepAlive(url) {

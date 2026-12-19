@@ -96,6 +96,10 @@ export const makeHarnessUninstall = (
           })
       }
     }
+    if (process.platform === "win32" && id === "codex") {
+      const plan = windowsCodexUninstall(path, target, env, resolve)
+      if (plan) return { available: true, target, ...plan }
+    }
     const home = core.config.home ?? env.HOME
     if (id === "codex" && home !== undefined) {
       const root = join(env.CODEX_HOME ?? join(home, ".codex"), "packages/standalone")
@@ -178,6 +182,36 @@ export const makeHarnessUninstall = (
         throw cause
       }
     }
+  }
+}
+
+export const windowsCodexUninstall = (
+  path: string,
+  target: string,
+  env: NodeJS.ProcessEnv,
+  resolve: (path: string) => string
+) => {
+  if (!env.LOCALAPPDATA || !env.USERPROFILE) return undefined
+  const root = win32.join(
+    env.CODEX_HOME ?? win32.join(env.USERPROFILE, ".codex"),
+    "packages/standalone"
+  )
+  const bin = win32.join(env.LOCALAPPDATA, "Programs/OpenAI/Codex/bin")
+  if (win32.relative(bin, path).toLowerCase() !== "codex.exe") return undefined
+  const installed = win32.relative(root, target)
+  if (!/^releases\\[^\\]+\\bin\\codex\.exe$/i.test(installed)) return undefined
+  if (!win32.isAbsolute(root) || win32.relative(root, resolve(root))) return undefined
+  return {
+    extraEnv: { CODEVISOR_CODEX_BIN: bin, CODEVISOR_CODEX_STANDALONE: root },
+    command: String.raw`$ErrorActionPreference = 'Stop'
+$root = [IO.Path]::GetFullPath($env:CODEVISOR_CODEX_STANDALONE)
+$bin = Get-Item -LiteralPath $env:CODEVISOR_CODEX_BIN -Force
+$current = Get-Item -LiteralPath (Join-Path $root 'current') -Force
+if ($bin.LinkType -ne 'Junction' -or $current.LinkType -ne 'Junction' -or
+    $bin.Target[0] -ne (Join-Path $root 'current\bin')) { throw 'Unrecognized Codex installation' }
+[IO.Directory]::Delete($bin.FullName)
+[IO.Directory]::Delete($current.FullName)
+[IO.Directory]::Delete($root, $true)`
   }
 }
 
