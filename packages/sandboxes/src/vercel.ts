@@ -43,6 +43,7 @@ export const VERCEL_DEFINITION: SandboxProviderDefinition = {
   tested: false,
   accountFields: [
     secretField("token", "Access token", {
+      placeholder: "Paste token",
       required: true,
       help: `Create one in Vercel under Account Settings › Tokens. Sandboxes go in a ${VERCEL_PROJECT_NAME} project on its team.`
     }),
@@ -50,6 +51,7 @@ export const VERCEL_DEFINITION: SandboxProviderDefinition = {
   ],
   profileFields: [
     textField("image", "Image", {
+      section: "advanced",
       default: VERCEL_DEFAULT_IMAGE,
       help: "A Vercel managed image or one of your VCR images. It needs curl, git and sudo, which the universal image has."
     }),

@@ -120,7 +120,7 @@ an Actions secret, because CI signs with it.
 
 ## Sandboxes
 
-The cloud manages cloud-provider sandboxes (Daytona, E2B, InstaBox, Vercel, Modal), so
+The cloud manages cloud-provider sandboxes (Daytona, E2B, InstaBox, Runpod, Vercel, Modal), so
 none of the user's devices has to be online to create, wake, pause or destroy
 one. The code is in `src/sandboxes/`; the provider interface every provider
 implements is `SandboxLifecycle` in `packages/sandboxes/src/lifecycle.ts`
@@ -168,6 +168,24 @@ Tart and Apple containers over its realtime connection.
 New sandboxes install the server from the app's update channel. When a client omits
 `releaseChannel`, the cloud uses the synced update preference and defaults to Stable.
 Development archive overrides take precedence over both channels.
+
+### Runpod GPUs
+
+Create a scoped key under [Runpod Credentials](https://console.runpod.io/user/credentials)
+with Developer API access to Pods (Read and Write) and Catalog (Read).
+Team roles also need Terminal access. Add it under Settings › Sandboxes › Runpod.
+Codevisor lists NVIDIA GPUs on Secure Cloud with the current hourly list price per GPU.
+The actual bill includes the GPU count and storage. Capacity is checked again at creation.
+
+Use a trusted Debian or Ubuntu image running as root, or a Pod template based on one.
+Codevisor overrides the startup command and ports and uses the Runpod v2 exec API.
+The sign-in and workspace live under `/workspace/codevisor`. On wake, Codevisor
+reinstalls the server from the sandbox's release channel on local disk to avoid
+unpacking dependencies on network storage. Pausing clears the container disk and
+releases the GPU. The volume remains billable until deletion.
+Waking needs capacity on Runpod. Agents, tracked shell commands and GPU compute
+processes count as activity. Codevisor renews a provider-side stop time while the
+Pod is in use, so losing contact can also interrupt a job.
 
 ### Windows guests
 

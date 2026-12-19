@@ -29,13 +29,8 @@ struct SandboxProfilePage: View {
     Form {
       SandboxSheetError(message: model.error(outside: draft.fieldKeys))
       if let vendor = draft.vendor {
-        SandboxProfileFields(draft: $draft, vendor: vendor, model: model, onCommit: commit) {
-          if let provider {
-            LabeledContent("Provider", value: model.title(of: provider))
-          }
-        } footer: {
-          SandboxDeleteFooter(title: "Delete…", help: "Delete this profile") { confirmingDelete = true }
-        }
+        SandboxProfileFields(
+          draft: $draft, vendor: vendor, model: model, onCommit: commit, onDelete: { confirmingDelete = true })
       }
       SandboxDeleteSection(title: "Delete Profile") { confirmingDelete = true }
     }
@@ -45,15 +40,13 @@ struct SandboxProfilePage: View {
       .navigationBarTitleDisplayMode(.inline)
     #endif
     .onAppear { model.errorMessage = nil }
-    .task { await model.loadMaximums(of: profile.providerId, from: client) }
+    .task { await model.loadProfileOptions(of: profile.providerId, from: client) }
     .onChange(of: isDeleted) { leaveIfDeleted() }
     .confirmationDialog("Delete “\(profile.name)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
       Button("Delete", role: .destructive, action: delete)
       Button("Cancel", role: .cancel) {}
     }
   }
-
-  private var provider: ServerSandboxProvider? { model.provider(profile.providerId) }
 
   private var isDeleted: Bool { model.profile(profile.id) == nil }
 

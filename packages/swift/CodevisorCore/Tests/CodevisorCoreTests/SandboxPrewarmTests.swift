@@ -7,12 +7,17 @@ import Testing
 @MainActor
 @Suite("Starting a sandbox before the first send")
 struct SandboxPrewarmTests {
-  @Test("Cloud desktop VMs only start on send", arguments: ["instabox", "daytona"], ["darwin", "win32"])
-  func desktopWaitsForSend(vendor: String, platform: String) async throws {
+  @Test(
+    "Cloud desktop VMs and Runpod GPUs only start on send",
+    arguments: [
+      ("instabox", "darwin"), ("instabox", "win32"), ("daytona", "darwin"), ("daytona", "win32"), ("runpod", nil),
+    ]
+  )
+  func waitsForSend(vendor: String, platform: String?) async throws {
     let client = PrewarmFakeServerClient()
     let controller = makeController(client: client)
     let profile = ServerSandboxProfile(
-      id: "desktop", name: "Desktop", vendor: vendor, values: ["platform": .string(platform)])
+      id: "cloud", name: "Cloud", vendor: vendor, values: platform.map { ["platform": .string($0)] } ?? [:])
     let target = SandboxTarget(profile: profile, vendor: nil, provider: nil)
 
     controller.sandboxTarget = target

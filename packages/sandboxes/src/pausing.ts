@@ -22,16 +22,17 @@ export interface SandboxPausing {
     options: SandboxFieldValues,
     reason?: "user" | "cleanup"
   ) => Promise<WokenMachine>
+  readonly busy?: (providerMachineId: string) => Promise<boolean>
   readonly keepAlive?: (providerMachineId: string, untilMs: number) => Promise<string | undefined>
   readonly discard?: (snapshot: string) => Promise<void>
 }
 
 const defaultPauseAfter = "30"
 const pauseAfterChoices = [
-  { value: "15", label: "15 min" },
-  { value: "30", label: "30 min" },
-  { value: "60", label: "1 hr" },
-  { value: "240", label: "4 hr" }
+  { value: "15", label: "After 15 min" },
+  { value: "30", label: "After 30 min" },
+  { value: "60", label: "After 1 hr" },
+  { value: "240", label: "After 4 hr" }
 ]
 const neverChoice = { value: NEVER_PAUSE, label: "Never" }
 const millisecondsPerMinute = 60 * 1000
@@ -39,11 +40,11 @@ const millisecondsPerMinute = 60 * 1000
 export const pauseAfterField = (offers: { readonly never: boolean }): SandboxField =>
   choiceField(
     PAUSE_AFTER_KEY,
-    "Pause after",
+    "Pause when idle",
     offers.never ? [...pauseAfterChoices, neverChoice] : pauseAfterChoices,
     {
       default: defaultPauseAfter,
-      description: "How long a sandbox stays alive without a chat running."
+      section: "lifecycle"
     }
   )
 

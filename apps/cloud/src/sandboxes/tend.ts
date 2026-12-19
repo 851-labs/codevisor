@@ -44,7 +44,9 @@ export const tendSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<
     return
   }
   const now = deps.services.runtime.clock.now()
+  const busy = await provider.pausing?.busy?.(providerMachineId)
   const lastActive = Math.max(
+    busy ? now : 0,
     await activityOf(reach, now),
     timeOf(sandbox.lastActiveAt),
     timeOf(sandbox.workspaceOpenedAt),

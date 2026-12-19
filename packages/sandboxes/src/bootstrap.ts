@@ -55,7 +55,7 @@ export const bootstrapMachine = async (
 
   const command = windows
     ? joinWindowsServer(request.machineName, request.serverEnvironment, SIGN_IN_MARKER)
-    : { script: bootstrapScript({ ...request, ...release }) }
+    : { script: bootstrapScript({ ...request, ...release }, provider.ephemeralInstallDir) }
   const result = await provider.exec(providerMachineId, {
     ...command,
     stdin: `${request.inviteCode}\n`,
@@ -112,34 +112,54 @@ export const installWindowsMachine = async (
   return result
 }
 
+type InstallOptions = Pick<BootstrapRequest, "installUrl" | "installEnvironment" | "preinstalled">
+
 export const startServerRequest = (
   platform: MachinePlatform | undefined,
-  environment?: Readonly<Record<string, string>>
+  environment?: Readonly<Record<string, string>>,
+  ephemeralInstallDir?: string,
+  install: InstallOptions = {}
 ): ExecRequest => {
   if (platform === "win32") return startWindowsServer(environment)
-  return { script: startServerScript(environment) }
+  if (!ephemeralInstallDir) return { script: startServerScript(environment) }
+
+  const binary = shellQuote(ephemeralInstallDir + "/bin/codevisor")
+  const script = [
+    "set -eu",
+    `if [ ! -x ${binary} ]; then`,
+    ...installLines(install, ephemeralInstallDir),
+    "fi",
+    ...serverStartLines(environment),
+    ""
+  ].join("\n")
+  return { script, timeoutMs: bootstrapTimeoutMs }
 }
 
-export const bootstrapScript = (request: BootstrapRequest): string =>
+export const bootstrapScript = (request: BootstrapRequest, ephemeralInstallDir?: string): string =>
   [
     "set -eu",
-    ...installLines(request),
+    ...installLines(request, ephemeralInstallDir),
     `printf '%s\\n' ${shellQuote(SIGN_IN_MARKER)}`,
     ...serverStartLines(request.serverEnvironment),
     `as_server "$home/.local/bin/codevisor" auth login --invite - --name ${shellQuote(request.machineName)}`,
     ""
   ].join("\n")
 
-const installLines = (request: BootstrapRequest): ReadonlyArray<string> => {
+const installLines = (
+  request: InstallOptions,
+  ephemeralInstallDir?: string
+): ReadonlyArray<string> => {
   if (request.preinstalled === true) return []
 
+  const environment = { ...request.installEnvironment }
+  if (ephemeralInstallDir) environment.CODEVISOR_INSTALL_DIR = ephemeralInstallDir
   return [
     ...swapLines,
     "export CODEVISOR_NO_SETUP=1 CODEVISOR_NO_SERVICE=1 CODEVISOR_INSTALL_SERVER=1",
     "unset SUDO_USER",
     'installer="$(mktemp)"',
     `curl -fsSL ${shellQuote(request.installUrl ?? DEFAULT_INSTALL_URL)} -o "$installer"`,
-    `${environmentAssignments(request.installEnvironment)}sh "$installer"`
+    `${environmentAssignments(environment)}sh "$installer"`
   ]
 }
 

@@ -11,7 +11,8 @@ export const SandboxProviderKind = Schema.Literals([
   "modal",
   "vercel",
   "daytona",
-  "instabox"
+  "instabox",
+  "runpod"
 ])
 export type SandboxProviderKind = typeof SandboxProviderKind.Type
 
@@ -225,15 +226,20 @@ export type SandboxFieldValue = typeof SandboxFieldValue.Type
 export const SandboxFieldValues = Schema.Record(Schema.String, SandboxFieldValue)
 export type SandboxFieldValues = typeof SandboxFieldValues.Type
 
+const SandboxFieldChoice = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+  hourlyRateUSD: Schema.optional(Schema.Number)
+})
+
 export const SandboxField = Schema.Struct({
   key: Schema.String,
   label: Schema.String,
   type: Schema.Literals(["string", "secret", "url", "number", "boolean", "choice", "machine"]),
   required: Schema.Boolean,
+  section: Schema.optional(Schema.Literals(["advanced", "lifecycle"])),
   default: Schema.optional(SandboxFieldValue),
-  choices: Schema.optional(
-    Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String }))
-  ),
+  choices: Schema.optional(Schema.Array(SandboxFieldChoice)),
   placeholder: Schema.optional(Schema.String),
   help: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
@@ -282,7 +288,8 @@ export const SandboxAccountsResponse = Schema.Struct({ accounts: Schema.Array(Sa
 export type SandboxAccountsResponse = typeof SandboxAccountsResponse.Type
 
 export const SandboxAccountMaximumsResponse = Schema.Struct({
-  maximums: Schema.Record(Schema.String, Schema.Number)
+  maximums: Schema.Record(Schema.String, Schema.Number),
+  choices: Schema.optional(Schema.Record(Schema.String, Schema.Array(SandboxFieldChoice)))
 })
 export type SandboxAccountMaximumsResponse = typeof SandboxAccountMaximumsResponse.Type
 
@@ -330,6 +337,7 @@ export const CLOUD_HOSTED_SANDBOX_PROVIDERS = [
   "daytona",
   "e2b",
   "instabox",
+  "runpod",
   "vercel",
   "modal"
 ] as const

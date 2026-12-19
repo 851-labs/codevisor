@@ -5,13 +5,19 @@ public struct ServerSandboxField: Decodable, Equatable, Hashable, Sendable, Iden
     case string, secret, url, number, boolean, choice, machine
   }
 
+  public enum Section: String, Decodable, Sendable {
+    case advanced, lifecycle
+  }
+
   public struct Choice: Decodable, Equatable, Hashable, Sendable {
     public var value: String
     public var label: String
+    public var hourlyRateUSD: Double?
 
-    public init(value: String, label: String) {
+    public init(value: String, label: String, hourlyRateUSD: Double? = nil) {
       self.value = value
       self.label = label
+      self.hourlyRateUSD = hourlyRateUSD
     }
 
     func exceeds(_ maximum: Double) -> Bool {
@@ -22,6 +28,7 @@ public struct ServerSandboxField: Decodable, Equatable, Hashable, Sendable, Iden
   public var key: String
   public var label: String
   public var type: Kind
+  public var section: Section?
   public var required: Bool
   public var defaultValue: SandboxFieldValue?
   public var choices: [Choice]?
@@ -80,6 +87,7 @@ public struct ServerSandboxField: Decodable, Equatable, Hashable, Sendable, Iden
     label: String,
     type: Kind,
     required: Bool = false,
+    section: Section? = nil,
     defaultValue: SandboxFieldValue? = nil,
     choices: [Choice]? = nil,
     placeholder: String? = nil,
@@ -97,6 +105,7 @@ public struct ServerSandboxField: Decodable, Equatable, Hashable, Sendable, Iden
     self.label = label
     self.type = type
     self.required = required
+    self.section = section
     self.defaultValue = defaultValue
     self.choices = choices
     self.placeholder = placeholder
@@ -112,7 +121,8 @@ public struct ServerSandboxField: Decodable, Equatable, Hashable, Sendable, Iden
   }
 
   private enum CodingKeys: String, CodingKey {
-    case key, label, type, required, choices, placeholder, help, description, min, max, steps, fallbackMax, unit
+    case key, label, type, required, section, choices, placeholder, help, description, min, max, steps, fallbackMax,
+      unit
     case capability, replacedBy, visibleWhen
     case defaultValue = "default"
   }

@@ -53,23 +53,24 @@ const defaultMaxDiskGiB = 10
 export const DAYTONA_DEFINITION: SandboxProviderDefinition = {
   id: "daytona",
   displayName: "Daytona",
-  setupInstructions:
-    "Create a Daytona project key with Sandboxes access. Enable v0 for Linux and Windows. Windows needs Windows VM capacity in your region. For macOS, reserve a Mac in Daytona or enable auto-reserve.",
+  setupInstructions: "Create a project key with Sandboxes access. Enable v0 for Linux or Windows.",
   sandboxNoun: "Daytona sandbox",
   platform: "linux",
   tested: true,
   accountFields: [
     secretField("apiKey", "API key", {
       required: true,
+      placeholder: "Paste API key",
       help: "Enable v0 access for Linux and Windows. Custom Windows snapshots also need snapshot read access."
     }),
     urlField("apiUrl", "API URL", {
+      section: "advanced",
       default: DAYTONA_DEFAULT_API_URL,
-      help: "Change this only for self-hosted sandboxes. macOS requires Daytona Cloud."
+      description: "Change this only for self-hosted sandboxes. macOS requires Daytona Cloud."
     }),
     textField("target", "Region", {
       placeholder: "us",
-      description: "Optional. Leave empty for Daytona to choose.",
+      description: "Leave blank to let Daytona choose.",
       help: "Choose a region with capacity for your operating system."
     })
   ],
@@ -90,11 +91,12 @@ export const DAYTONA_DEFINITION: SandboxProviderDefinition = {
       replacedBy: "windowsSnapshot"
     }),
     textField("windowsSnapshot", "Windows snapshot", {
+      section: "advanced",
       visibleWhen: windows,
-      description:
-        "Optional. A custom Windows snapshot sets the size. Use an image with a signed-in desktop for Computer Use and screen sharing."
+      description: "A snapshot sets the size. Use a signed-in desktop for screen sharing."
     }),
     textField("macImage", "macOS image", {
+      section: "advanced",
       visibleWhen: mac,
       default: macImage,
       help: "A Daytona macOS image name or ID. The base image includes Xcode."
@@ -102,18 +104,20 @@ export const DAYTONA_DEFINITION: SandboxProviderDefinition = {
     textField("reservation", "Mac reservation ID", {
       visibleWhen: mac,
       description:
-        "Optional. Daytona may buy a Mac reservation on create or wake if auto-reserve is on. Stopping a VM doesn't cancel the reservation.",
+        "Daytona can charge for a new Mac reservation on start or wake if auto-reserve is on. Pausing won’t cancel it.",
       help: "Choose an existing reservation for creation or leave empty to let Daytona choose."
     }),
     textField("image", "Image", {
+      section: "advanced",
       visibleWhen: linux,
       default: "debian:bookworm-slim",
       replacedBy: snapshotKey,
       help: "A public Debian or Ubuntu image with a version tag. Codevisor adds curl, git and sudo."
     }),
     textField(snapshotKey, "Snapshot", {
+      section: "advanced",
       visibleWhen: linux,
-      description: "Start from a Daytona snapshot instead of an image.",
+      description: "A snapshot sets the image, CPU, memory and disk.",
       help: "A Daytona snapshot to start from instead of the image. CPU, memory and disk then come from the snapshot."
     }),
     numberField("cpu", "CPUs", {

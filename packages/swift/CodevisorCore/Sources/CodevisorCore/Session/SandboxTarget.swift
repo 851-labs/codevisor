@@ -35,9 +35,15 @@ public struct SandboxTarget: Equatable, Hashable, Sendable, Identifiable {
       vendorId: profile.vendor,
       machineNoun: vendor?.sandboxNoun ?? "sandbox",
       hostMachineId: profile.machineId(vendor: vendor, provider: provider),
-      waitsForSend: ["instabox", "daytona"].contains(profile.vendor)
-        && (profile.values["platform"] == .string("darwin") || profile.values["platform"] == .string("win32"))
+      waitsForSend: Self.waitsForSend(profile)
     )
+  }
+
+  private static func waitsForSend(_ profile: ServerSandboxProfile) -> Bool {
+    if profile.vendor == "runpod" { return true }
+    guard ["instabox", "daytona"].contains(profile.vendor) else { return false }
+    let platform = profile.values["platform"]
+    return platform == .string("darwin") || platform == .string("win32")
   }
 
   @MainActor

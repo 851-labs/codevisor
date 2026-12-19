@@ -23,6 +23,7 @@ export const E2B_DEFINITION: SandboxProviderDefinition = {
   ],
   profileFields: [
     textField("template", "Template", {
+      section: "advanced",
       default: "base",
       help: "An E2B template name or ID. Each template is its own profile."
     }),

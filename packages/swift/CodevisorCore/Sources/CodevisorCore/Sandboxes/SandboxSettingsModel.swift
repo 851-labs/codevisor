@@ -26,7 +26,7 @@ public final class SandboxSettingsModel {
       if errorMessage == nil { refusedFieldKey = nil }
     }
   }
-  private var planMaximums: [String: [String: Double]] = [:]
+  private var profileOptions: [String: SandboxProfileOptions] = [:]
 
   public init() {}
 
@@ -98,10 +98,10 @@ public final class SandboxSettingsModel {
     return hosts.filter { $0.capabilities.contains(capability) }
   }
 
-  public func loadMaximums(of providerId: String?, from client: any SandboxClienting) async {
-    guard let providerId, let maximums = try? await client.sandboxProviderMaximums(id: providerId) else { return }
+  public func loadProfileOptions(of providerId: String?, from client: any SandboxClienting) async {
+    guard let providerId, let options = try? await client.sandboxProfileOptions(id: providerId) else { return }
 
-    planMaximums[providerId] = maximums
+    profileOptions[providerId] = options
   }
 
   public func steps(for field: ServerSandboxField, in draft: SandboxProfileDraft) -> SandboxFieldSteps? {
@@ -112,8 +112,24 @@ public final class SandboxSettingsModel {
   }
 
   public func offered(_ field: ServerSandboxField, in draft: SandboxProfileDraft) -> ServerSandboxField {
-    field.limited(
-      to: maximum(of: field, providerId: draft.providerId), keeping: savedValue(of: field, in: draft)?.stringValue)
+    let saved = savedValue(of: field, in: draft)?.stringValue
+    var offered = field
+    if let id = draft.providerId, var choices = profileOptions[id]?.choices?[field.key], !choices.isEmpty {
+      if let value = draft.fields.text[field.key], !value.isEmpty, !choices.contains(where: { $0.value == value }) {
+        choices.append(.init(value: value, label: value))
+      }
+      offered.type = .choice
+      offered.choices = choices
+    }
+    return offered.limited(to: maximum(of: field, providerId: draft.providerId), keeping: saved)
+  }
+
+  public func gpuHourlyRate(in draft: SandboxProfileDraft) -> Double? {
+    guard draft.vendor?.id == "runpod", let id = draft.providerId,
+      let gpu = draft.fields.text["gpu"], let count = Int(draft.fields.text["gpuCount"] ?? ""), count > 0,
+      let rate = profileOptions[id]?.choices?["gpu"]?.first(where: { $0.value == gpu })?.hourlyRateUSD
+    else { return nil }
+    return rate * Double(count)
   }
 
   public func error(on key: String) -> String? {
@@ -260,7 +276,7 @@ public final class SandboxSettingsModel {
   }
 
   private func maximum(of field: ServerSandboxField, providerId: String?) -> Double? {
-    planMaximums[providerId ?? ""]?[field.key] ?? hostMaximum(of: field, providerId: providerId)
+    profileOptions[providerId ?? ""]?.maximums[field.key] ?? hostMaximum(of: field, providerId: providerId)
   }
 
   private func report(_ error: any Error) {

@@ -285,7 +285,7 @@ describe("Modal provider", () => {
       "This Modal sandbox has no snapshot to wake from"
     )
     expect(() => readProfileOptions(MODAL_DEFINITION, { pauseAfter: "never" })).toThrow(
-      "Pause after must be one of 15 min, 30 min, 1 hr, 4 hr"
+      "Pause when idle must be one of After 15 min, After 30 min, After 1 hr, After 4 hr"
     )
   })
 
@@ -385,6 +385,17 @@ describe("provider catalog", () => {
       },
       "Vercel Sandbox": {
         defaults: { image: "vercel/sandbox/universal", vcpus: "2", pauseAfter: "30" },
+        secrets: 1
+      },
+      Runpod: {
+        defaults: {
+          gpu: "NVIDIA GeForce RTX 4090",
+          gpuCount: 1,
+          dataCenter: "any",
+          volumeGB: 50,
+          image: "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404",
+          pauseAfter: "30"
+        },
         secrets: 1
       },
       InstaBox: {

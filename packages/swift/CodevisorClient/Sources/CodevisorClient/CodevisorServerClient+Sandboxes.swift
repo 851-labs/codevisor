@@ -99,10 +99,6 @@ private struct SandboxProvidersResponse: Decodable {
   var accounts: [ServerSandboxProvider]
 }
 
-private struct SandboxMaximumsResponse: Decodable {
-  var maximums: [String: Double]
-}
-
 private struct SandboxProfilesResponse: Decodable {
   var profiles: [ServerSandboxProfile]
 }
@@ -132,9 +128,8 @@ extension CodevisorServerClient {
     try await send("/v1/sandbox-accounts/\(pathComponent(id))", method: "PUT", body: request)
   }
 
-  public func sandboxProviderMaximums(id: String) async throws -> [String: Double] {
-    let response: SandboxMaximumsResponse = try await get("/v1/sandbox-accounts/\(pathComponent(id))/maximums")
-    return response.maximums
+  public func sandboxProfileOptions(id: String) async throws -> SandboxProfileOptions {
+    try await get("/v1/sandbox-accounts/\(pathComponent(id))/maximums")
   }
 
   public func deleteSandboxProviderAndProfiles(id: String) async throws {
