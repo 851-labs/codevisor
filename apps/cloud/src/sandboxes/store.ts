@@ -12,6 +12,7 @@ import {
 import { and, asc, desc, eq, isNull, lt, or, sql } from "drizzle-orm"
 
 import type { SecretBox } from "./secret-box.js"
+import { setupLeases } from "./setup-lease.js"
 
 export type SecretKind =
   | "provider-account"
@@ -32,6 +33,7 @@ export interface StoredArchive {
 }
 
 export interface SandboxStore {
+  readonly setups: ReturnType<typeof setupLeases>
   readonly consent: (userId: string) => Promise<StoredConsent | undefined>
   readonly agree: (userId: string, statementVersion: number) => Promise<void>
   readonly forgetEverything: (userId: string) => Promise<void>
@@ -97,6 +99,7 @@ const parsed = (text: string | undefined): unknown =>
 
 export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now): SandboxStore => {
   return {
+    setups: setupLeases(db, now),
     consent: async (userId) => {
       const [row] = await db
         .select({

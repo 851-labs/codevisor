@@ -43,7 +43,7 @@ const tendUser = async (env: CloudEnv, userId: string): Promise<void> => {
   const { deps, manager } = managerContext(env, services, userId)
   const now = services.runtime.clock.now()
   for (const sandbox of await deps.records.list()) {
-    if (!stalled(sandbox, now)) continue
+    if (sandbox.setupOwner || !stalled(sandbox, now)) continue
     if (sandbox.state === "destroying") {
       await manager.resumeDestroy(sandbox.id).catch((cause: unknown) => {
         console.error(`finishing an interrupted destroy failed: ${messageOf(cause)}`)

@@ -42,7 +42,8 @@ export const startRequestedAgent = async (
   sandbox: Sandbox,
   placed: PlacedWorkspace,
   clock: SandboxClock,
-  log: (line: string) => Promise<void>
+  log: (line: string) => Promise<void>,
+  beforeLaunch: () => Promise<void>
 ): Promise<StartedAgent> => {
   const { agent } = sandbox
   if (agent === undefined) return {}
@@ -53,6 +54,7 @@ export const startRequestedAgent = async (
     await log(`${agent.title} starts from the machine of the agent that asked for it`)
     return {}
   }
+  await beforeLaunch()
   const started = await reach.request("POST", "/v1/agents", {
     prompt: agent.prompt,
     title: agent.title,

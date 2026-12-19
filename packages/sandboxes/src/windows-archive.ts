@@ -1,4 +1,4 @@
-import type { ExecRequest, SandboxReleaseChannel } from "./provider.js"
+import type { ExecRequest, SandboxProvider, SandboxReleaseChannel } from "./provider.js"
 import { serverManifestUrl } from "./sandbox-release.js"
 import { powerShellValue } from "./windows-exec.js"
 
@@ -50,6 +50,28 @@ const download = async (url: string): Promise<Response> => {
 
 export const windowsRoot = String.raw`$root = Join-Path $env:ProgramData 'CodevisorSandbox'`
 
+export const waitForWindowsInstall = async (
+  provider: SandboxProvider,
+  id: string
+): Promise<void> => {
+  const result = await provider.exec(id, {
+    shell: "powershell",
+    timeoutMs: 210_000,
+    script: String.raw`
+${windowsRoot}
+$deadline = [DateTime]::UtcNow.AddMinutes(3)
+while (!(Test-Path -LiteralPath (Join-Path $root 'installed.ok') -PathType Leaf)) {
+    if ([DateTime]::UtcNow -ge $deadline) { throw 'Installation did not finish.' }
+    Start-Sleep -Seconds 2
+}
+`
+  })
+  if (result.exitCode !== 0)
+    throw new Error(
+      "Cloud restarted and could not confirm that Windows installation finished. Retry setup."
+    )
+}
+
 export const windowsInstall = (archive: WindowsArchive): ExecRequest => ({
   shell: "powershell",
   timeoutMs: installTimeoutMs,
@@ -69,5 +91,7 @@ try {
     Remove-Item -LiteralPath $archive -Force
 }
 & (Join-Path $root 'scripts\setup-windows.ps1')
+if (!$?) { throw 'Windows setup did not complete.' }
+New-Item -Path (Join-Path $root 'installed.ok') -ItemType File -Force | Out-Null
 `
 })

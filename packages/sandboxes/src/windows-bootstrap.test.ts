@@ -56,6 +56,8 @@ describe("Windows sandbox installation", () => {
       },
       (_stream, line) => events.push(line)
     )
+    const installed = provider.execs[0]?.request.script ?? ""
+    expect(installed).toMatch(/setup-windows\.ps1[\s\S]*installed\.ok/)
     expect(events).toEqual([
       expect.stringMatching(/dependencies.*\n$/),
       "install",
