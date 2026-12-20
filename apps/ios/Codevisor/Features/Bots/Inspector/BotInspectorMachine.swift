@@ -18,9 +18,6 @@ struct BotInspectorMachine: View {
 
   var body: some View {
     List {
-      Section {
-        LabeledContent(subject.machineName, value: connection?.label() ?? "Unavailable")
-      }
       if subject.supportsDesktop {
         Section("Desktop") {
           if let desktop = ScreenSharingDesktops.shared.model(
