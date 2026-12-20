@@ -7,6 +7,11 @@ afterEach(() => vi.unstubAllGlobals())
 
 const windowsSandbox = async () => {
   const world = await fakeSandboxWorld()
+  const create = world.provider.create.bind(world.provider)
+  vi.spyOn(world.provider, "create").mockImplementation(async (...args) => ({
+    ...(await create(...args)),
+    platform: "win32"
+  }))
   Object.assign(world.provider.definition, { profileFields: DAYTONA_DEFINITION.profileFields })
   const account = await world.deps.catalog.createAccount({
     provider: "daytona",
@@ -19,9 +24,10 @@ const windowsSandbox = async () => {
     accountId: account.id,
     values: { platform: "win32" }
   })
-  const start = (releaseChannel?: "alpha" | "stable") =>
+  const start = (releaseChannel?: "alpha" | "stable", harnessId?: string) =>
     world.manager.create({
       ...(releaseChannel ? { releaseChannel } : {}),
+      ...(harnessId ? { harnessId } : {}),
       profileId: profile.id,
       projectId: "project-1",
       projectName: "Hello-World",
@@ -29,6 +35,64 @@ const windowsSandbox = async () => {
     })
   return { world, start }
 }
+
+it("sends the Windows environment in one provider command and only starts the selected harness", async () => {
+  const { world, start } = await windowsSandbox()
+  release()
+  const timestamp = { wallMs: 1, counter: 0, deviceId: "mac" }
+  await world.deps.environment.merge(
+    "harnesses",
+    ["codex", "claude-code", "devin"].map((key) => ({
+      key,
+      timestamp,
+      value: { installed: true, enabled: true }
+    }))
+  )
+  await world.deps.environment.replaceGitSignIns([{ host: "github.com", token: "ghp_private" }])
+  const sandbox = await start(undefined, "codex")
+  await world.settled()
+  expect(await world.deps.records.existing(sandbox.id)).toMatchObject({ state: "ready" })
+  const commands = world.provider.execs.map(({ request }) => request)
+  const sync = commands.filter(({ stdin }) => stdin?.includes("ghp_private"))
+  expect(sync).toHaveLength(1)
+  expect(sync[0]?.script).not.toContain("ghp_private")
+  expect(sync[0]?.stdin).toContain("codex")
+  expect(sync[0]?.stdin).not.toMatch(/devin|claude-code/)
+  expect(sync[0]?.stdin).toContain("/v1/sync/skills/reconcile")
+  expect(sync[0]?.stdin).toContain("/v1/sync/harnesses/reconcile")
+  expect(sync[0]?.stdin).toContain("/v1/sync/mcps")
+})
+
+it("honors a harness change during sign-in and another after the VM is ready", async () => {
+  const { world, start } = await windowsSandbox()
+  release()
+  await world.deps.environment.merge(
+    "harnesses",
+    ["codex", "claude-code"].map((key) => ({
+      key,
+      value: { installed: true, enabled: true },
+      timestamp: { wallMs: 1, counter: 0, deviceId: "mac" }
+    }))
+  )
+  const invite = world.deps.account.invite
+  let id = ""
+  vi.spyOn(world.deps.account, "invite").mockImplementationOnce(async (...args) => {
+    await world.manager.chooseHarness(id, "claude-code")
+    return invite(...args)
+  })
+  const sandbox = await start(undefined, "codex")
+  id = sandbox.id
+  await world.settled()
+  expect(await world.deps.records.existing(id)).toMatchObject({
+    state: "ready",
+    harnessId: "claude-code"
+  })
+  const inputs = () => world.provider.execs.map(({ request }) => request.stdin).join("")
+  expect(inputs()).toContain("claude-code")
+  expect(inputs()).not.toContain("codex")
+  await world.manager.chooseHarness(id, "codex")
+  expect(inputs()).toContain("codex")
+})
 
 it("checks the Windows release before buying a VM or minting a machine invite", async () => {
   const { world, start } = await windowsSandbox()

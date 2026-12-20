@@ -4,10 +4,18 @@ import { codexHarness, piHarness } from "./harness-catalog-direct.js"
 import { harnessCatalog } from "./harness-catalog.js"
 import { harnessForWindows, installCommand, upgradeCommand } from "./harness-install.js"
 
-it("presents the npm installer and drops shell-only instructions on Windows", () => {
+it("installs native Codex noninteractively on Windows and retains the npm option", () => {
   const codex = harnessForWindows(codexHarness)
-  expect(codex.installMethods).toEqual([{ kind: "npm", packageName: "@openai/codex" }])
-  expect(codex.installHint).toBe("npm.cmd install -g @openai/codex")
+  expect(codex.installMethods).toEqual([
+    { kind: "curl", command: codex.installHint },
+    { kind: "npm", packageName: "@openai/codex" }
+  ])
+  expect(codex.installHint).toContain("CODEX_NON_INTERACTIVE='1'")
+  expect(codex.installHint).toContain("https://chatgpt.com/codex/install.ps1")
+  expect(codex.fallbackPaths).toContain("%LOCALAPPDATA%/Programs/OpenAI/Codex/bin/codex.exe")
+})
+
+it("retains install flags for npm-only Windows harnesses", () => {
   expect(harnessForWindows(piHarness).installHint).toContain("--ignore-scripts")
 })
 

@@ -5,6 +5,7 @@ import { once } from "node:events"
 import { createServer } from "node:http"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { inflateSync } from "node:zlib"
 
 import ffmpeg from "ffmpeg-static"
 import sharp from "sharp"
@@ -50,6 +51,8 @@ export async function checkSharing(api, url, desktop, features, directory) {
     await first.frame()
     const second = await viewer(endpoint)
     try {
+      await second.stream()
+      await second.frame()
       if (reply.abilities?.includes("vnc-audio-v1")) await checkAudio(api, first, second, directory)
       await second.control()
       await until(() => first.notes.includes("revoked"), "control handoff")
@@ -216,6 +219,78 @@ async function viewer(url, preview = false) {
     write([0, 0, 0, 0, ...header.subarray(4, 20)])
     if (preview) write([2, 0, 0, 1, 0, 0, 0, 7])
     else write([2, 0, 0, 3, 0, 0, 0, 7, 255, 255, 255, 17, 255, 255, 255, 24])
+    const area = [0, 0, 0, 0, w >> 8, w, h >> 8, h]
+    const readFrame = async (full) => {
+      const count = (await take(3)).readUInt16BE(1)
+      assert.ok(count > 0)
+      let pixels = 0
+      let shape = false
+      for (let i = 0; i < count; i++) {
+        const rect = await take(12)
+        const encoding = rect.readInt32BE(8)
+        if (encoding === -239) {
+          const width = rect.readUInt16BE(4)
+          const height = rect.readUInt16BE(6)
+          assert.ok(width <= 256 && height <= 256)
+          const image = await take(width * height * 4 + Math.ceil(width / 8) * height)
+          if (image.length > 0) assert.ok(image.subarray(width * height * 4).some(Boolean))
+          shape = true
+        } else if (encoding === -232) {
+          assert.ok(rect.readUInt16BE(0) < w && rect.readUInt16BE(2) < h)
+        } else pixels += await tightRectangle(take, rect)
+      }
+      if (full) {
+        assert.equal(shape, !preview)
+        assert.equal(pixels, w * h)
+      }
+    }
+    const stream = async () => {
+      const encodings = [7, -239, -232, -312, -313]
+      const message = Buffer.alloc(4 + 4 * encodings.length)
+      message[0] = 2
+      message.writeUInt16BE(encodings.length, 2)
+      for (const [index, value] of encodings.entries()) message.writeInt32BE(value, 4 + 4 * index)
+      write(message)
+      assert.deepEqual(await take(10), Buffer.from([248, 0, 0, 0, 128, 0, 0, 0, 0, 150]))
+      write([248, 0, 0, 0, 0, 0, 0, 0, 0])
+      write([150, 1, ...area])
+      let frames = 0
+      let confirmed = false
+      let probeAfterFeedbackTimeout
+      try {
+        for (;;) {
+          const type = (await take(1))[0]
+          if (type === 150) break
+          if (type === 248) {
+            assert.deepEqual(await take(9), Buffer.from([0, 0, 0, 0, 0, 0, 0, 1, 42]))
+            confirmed = true
+            write([150, 0, ...area])
+            continue
+          }
+          assert.equal(type, 0)
+          await readFrame(frames === 0)
+          const fence = await take(9)
+          assert.equal(fence[0], 248)
+          assert.equal(fence.readUInt32BE(4), 0x80000001)
+          assert.equal(fence[8], 8)
+          const id = await take(8)
+          if (++frames === 1) {
+            write([3, 0, 0, 0, 0, 0, 0, 1, 0, 1])
+            continue
+          }
+          write([248, 0, 0, 0, 0, 0, 0, 1, 8, ...id])
+          if (frames === 2) {
+            probeAfterFeedbackTimeout = setTimeout(
+              () => write([248, 0, 0, 0, 128, 0, 0, 0, 1, 42]),
+              5250
+            )
+          }
+        }
+      } finally {
+        clearTimeout(probeAfterFeedbackTimeout)
+      }
+      assert.ok(confirmed, "Missed frame acknowledgment stopped continuous updates")
+    }
     if (!preview) await until(() => notes.includes("clipboard-host"), "clipboard host")
     return {
       width: w,
@@ -232,28 +307,11 @@ async function viewer(url, preview = false) {
         write([4, 1, 0, 0, 0, 0, 0, 97, 4, 0, 0, 0, 0, 0, 0, 97])
         write([6, 0, 0, 0, 0, 0, 0, 1, 65])
       },
+      stream,
       frame: async () => {
-        write([3, 0, 0, 0, 0, 0, w >> 8, w, h >> 8, h])
-        const count = (await take(4)).readUInt16BE(2)
-        assert.ok(count > 0)
-        let pixels = 0
-        let shape = false
-        for (let i = 0; i < count; i++) {
-          const rect = await take(12)
-          const encoding = rect.readInt32BE(8)
-          if (encoding === -239) {
-            const width = rect.readUInt16BE(4)
-            const height = rect.readUInt16BE(6)
-            assert.ok(width <= 256 && height <= 256)
-            const image = await take(width * height * 4 + Math.ceil(width / 8) * height)
-            if (image.length > 0) assert.ok(image.subarray(width * height * 4).some(Boolean))
-            shape = true
-          } else if (encoding === -232) {
-            assert.ok(rect.readUInt16BE(0) < w && rect.readUInt16BE(2) < h)
-          } else pixels += await jpegRectangle(take, rect)
-        }
-        assert.equal(shape, !preview)
-        assert.equal(pixels, w * h)
+        write([3, 0, ...area])
+        assert.equal((await take(1))[0], 0)
+        await readFrame(true)
       },
       control: async () => {
         send({ type: "request", name: "Windows Test" })
@@ -278,21 +336,43 @@ async function viewer(url, preview = false) {
   }
 }
 
-async function jpegRectangle(take, rect) {
+async function tightRectangle(take, rect) {
   assert.equal(rect.readUInt32BE(8), 7)
-  assert.equal((await take(1))[0], 0x90)
+  const width = rect.readUInt16BE(4)
+  const height = rect.readUInt16BE(6)
+  const control = (await take(1))[0]
+  if (control === 0x80) {
+    await take(3)
+  } else if (control === 0x41) {
+    const header = await take(2)
+    assert.equal(header[0], 1)
+    const colors = header[1] + 1
+    await take(3 * colors)
+    const expected = (colors === 2 ? Math.ceil(width / 8) : width) * height
+    let indices
+    if (expected < 12) indices = await take(expected)
+    else indices = inflateSync(await compactBytes(take))
+    assert.equal(indices.length, expected)
+    if (colors > 2) assert.ok(indices.every((index) => index < colors))
+  } else {
+    assert.equal(control, 0x90)
+    const image = await sharp(await compactBytes(take))
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    assert.equal(image.info.width, width)
+    assert.equal(image.info.height, height)
+  }
+  return width * height
+}
+
+async function compactBytes(take) {
   let length = (await take(1))[0]
   if (length & 128) {
     const byte = (await take(1))[0]
     length = (length & 127) | ((byte & 127) << 7)
     if (byte & 128) length |= (await take(1))[0] << 14
   }
-  const image = await sharp(await take(length))
-    .raw()
-    .toBuffer({ resolveWithObject: true })
-  assert.equal(image.info.width, rect.readUInt16BE(4))
-  assert.equal(image.info.height, rect.readUInt16BE(6))
-  return image.info.width * image.info.height
+  return take(length)
 }
 
 async function checkClipboard(first, second, api) {

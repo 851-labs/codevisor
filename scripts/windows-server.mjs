@@ -268,7 +268,6 @@ switch (action) {
     ])
     await prepare()
     installLaunchers()
-    run(process.execPath, ["scripts/windows-links.mjs", "collect"])
     console.log("Windows server ready. Start it with .\\bin\\codevisor-server.cmd serve")
     break
   case "dev":

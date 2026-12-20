@@ -40,14 +40,23 @@ export const setupLeases = (db: CloudDatabase, now: () => number) => ({
       .returning({ record: sandboxRecord.record })
     return claimed === undefined ? undefined : JSON.parse(claimed.record)
   },
+  chooseHarness: async (userId: string, id: string, harnessId: string): Promise<void> => {
+    await db
+      .update(sandboxRecord)
+      .set({
+        record: sql`jsonb_set(${sandboxRecord.record}::jsonb, '{harnessId}', to_jsonb(${harnessId}::text))::text`
+      })
+      .where(and(eq(sandboxRecord.userId, userId), eq(sandboxRecord.id, id)))
+  },
   save: async (lease: SetupLease, next: StoredSandbox): Promise<void> => {
     const cancelled = sql`${sandboxRecord.record}::jsonb @> '{"cancelled":true}'::jsonb`
-    const record = JSON.stringify(next)
+    const choice = sql`jsonb_strip_nulls(jsonb_build_object('harnessId', ${sandboxRecord.record}::jsonb->'harnessId'))`
+    const record = sql`(${JSON.stringify(next)}::jsonb || ${choice})`
     const [saved] = await db
       .update(sandboxRecord)
       .set({
         updatedAt: now(),
-        record: sql`case when ${cancelled} then jsonb_set(${record}::jsonb, '{cancelled}', 'true')::text else ${record}::text end`
+        record: sql`case when ${cancelled} then jsonb_set(${record}, '{cancelled}', 'true')::text else ${record}::text end`
       })
       .where(and(owned(lease), next.state === "failed" ? undefined : sql`not (${cancelled})`))
       .returning({ id: sandboxRecord.id })

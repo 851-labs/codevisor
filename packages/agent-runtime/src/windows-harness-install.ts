@@ -4,9 +4,9 @@ interface WindowsInstaller {
   readonly interactive?: boolean
 }
 
-const vendor = (url: string, executable: string): WindowsInstaller => ({
+const vendor = (url: string, executable: string, setup = ""): WindowsInstaller => ({
   executable,
-  command: `$ProgressPreference = 'SilentlyContinue'
+  command: `${setup ? setup + "\n" : ""}$ProgressPreference = 'SilentlyContinue'
 $installer = curl.exe -qfsSL --proto '=https' '${url}'
 if ($LASTEXITCODE -ne 0) { throw 'Installer download failed' }
 & ([scriptblock]::Create($installer -join [Environment]::NewLine))`
@@ -52,6 +52,11 @@ $sha256 = $asset[0].digest -replace '^sha256:', ''`
   )
 
 export const windowsInstallers: Readonly<Partial<Record<string, WindowsInstaller>>> = {
+  codex: vendor(
+    "https://chatgpt.com/codex/install.ps1",
+    "%LOCALAPPDATA%/Programs/OpenAI/Codex/bin/codex.exe",
+    "$env:CODEX_NON_INTERACTIVE='1'"
+  ),
   "muse-code": vendor("https://dev.meta.ai/install.ps1", "%LOCALAPPDATA%/Programs/muse/muse.cmd"),
   antigravity: vendor(
     "https://antigravity.google/cli/install.ps1",

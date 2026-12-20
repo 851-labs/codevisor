@@ -11,7 +11,7 @@ Extract `codevisor-server-windows-x64.tar.gz` into an empty local folder. Run th
 .\bin\codevisor-server.cmd serve
 ```
 
-The archive includes portable Node, Bun and MinGit, production dependencies, SQLite, FFmpeg and the compiled Windows helpers. Setup uses the bundled Node executable to create local directory junctions for workspace packages. It works offline. Run setup again if you extract a fresh copy in a different directory. The launchers set PATH for their own processes.
+The archive includes portable Node, Bun and MinGit, bundled JavaScript modules, native dependencies, SQLite, FFmpeg and the compiled Windows helpers. Setup uses the bundled Node executable to create local directory junctions for workspace packages. It works offline. Run setup again if you extract a fresh copy in a different directory. The launchers set PATH for their own processes.
 
 Keep server data separate from the install folder. Start only one server per data directory. The default data directory is `$HOME\.codevisor\data`. Use `CODEVISOR_DATA_DIR`, `CODEVISOR_LOGS_DIR`, `CODEVISOR_WORKTREES_ROOT` and `--port` to isolate another instance.
 
@@ -36,6 +36,14 @@ $env:CODEVISOR_WINDOWS_DESKTOP = '1'
 
 This makes the signed-in desktop visible and controllable through Codevisor. Use a dedicated test account or VM. Windows services in session zero have no interactive desktop. App observations use Windows UI Automation. Protected windows and elevated applications can restrict input and capture. Windows reports its screens as one virtual desktop to the viewer. Recordings can target a single window or a single display.
 
+The Mac viewer negotiates continuous updates with the Windows server. On a
+single, unrotated display, the helper tries Desktop Duplication for a viewer
+that draws its own pointer. Other display layouts and drivers use GDI capture.
+The helper compares changed regions, reuses matching pixels during scrolling,
+and limits queued frames based on viewer acknowledgements. Solid colors and
+regions with up to 256 colors use lossless Tight encoding. Other regions use
+JPEG. Viewers without continuous updates can request individual frames.
+
 When Windows has a default playback device, the viewer can turn on system sound. All sounds playing on that device are included. Capture starts with the first listening viewer and stops when the last listener mutes or disconnects. This uses playback audio only and leaves the microphone alone.
 
 Some Windows sandbox images have no audio hardware. Screen sharing still works, and the viewer hides the sound option. To enable sound, include a physical or virtual playback device in your image, start the Windows Audio and Windows Audio Endpoint Builder services, and select the default output in Sound settings. Reconnect the viewer after changing devices. Codevisor does not install audio drivers.
@@ -53,7 +61,7 @@ $env:Path = "$PWD\runtime\node;$PWD\runtime\bun;$PWD\runtime\git\cmd;$env:Path"
 bun run test:windows
 ```
 
-The smoke test starts a temporary local server and checks native networking, forwarded requests, files, Git, locked worktrees, process cleanup, terminals, machine statistics, ZIP skill imports and managed Browser Use. Run `bun run test:windows --desktop` from a signed-in session on a disposable desktop to also exercise Computer Use, recording and screen sharing with two viewers. This test opens a window, captures the desktop, checks playback audio when available and replaces the clipboard.
+The smoke test starts a temporary local server and checks native networking, forwarded requests, files, Git, locked worktrees, process cleanup, terminals, machine statistics, ZIP skill imports and managed Browser Use. Run `bun run test:windows --desktop` from a signed-in session on a disposable desktop to also exercise Computer Use, recording and screen sharing with two viewers. This test opens a window, captures the desktop, switches between continuous and requested updates, checks playback audio when available and replaces the clipboard.
 
 ## Build from a checkout
 
@@ -66,5 +74,9 @@ On a Windows checkout, `bun run dev:windows` builds and starts a development ser
 ## Run in a managed sandbox
 
 Choose Windows in a Daytona or InstaBox sandbox profile. Codevisor installs the verified x64 archive under `C:\ProgramData\CodevisorSandbox` and starts the server on the signed-in desktop with desktop control enabled. A custom snapshot must have a signed-in interactive user and allow the provider to run PowerShell and create a temporary scheduled task. Start with a clean snapshot. Keep personal accounts and unrelated documents off that desktop.
+
+When a chat selects a harness, the cloud prepares that harness first. The default
+Codex installer uses OpenAI's Windows installer. You can still choose npm when
+installing Codex manually.
 
 For development builds, see the [cloud sandbox settings](../cloud/README.md#sandboxes).

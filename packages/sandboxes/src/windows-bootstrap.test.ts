@@ -147,6 +147,20 @@ describe("Windows sandbox installation", () => {
     expect(waking.stdin).toBeUndefined()
   })
 
+  it("names the Windows sync timeout when a provider returns an empty exit 124", async () => {
+    const provider = makeFakeSandboxProvider({
+      id: "instabox",
+      onExec: () => ({ exitCode: 124, stdout: "", stderr: "" })
+    })
+    const remote = sandboxRemote({ ...provider, definition: INSTABOX_DEFINITION }, machine)
+    await expect(remote.request("PUT", "/v1/sync/mcps")).rejects.toThrow(
+      /PUT \/v1\/sync\/mcps.*InstaBox.*timed out.*5 minutes/
+    )
+    await expect(remote.batch?.([{ method: "PUT", path: "/v1/sync/mcps" }])).rejects.toThrow(
+      /syncing.*InstaBox.*timed out.*5 minutes/
+    )
+  })
+
   it("uses the actual Windows machine for JSON and binary requests under a Linux-default provider", async () => {
     const provider = makeFakeSandboxProvider({
       onExec: () => ({ exitCode: 0, stdout: '{"ok":true}', stderr: "" })

@@ -61,6 +61,10 @@ export const startWindowsServer = (environment: Environment = {}): ExecRequest =
     script: String.raw`
 function Test-CodevisorServer {
     try {
+        $network = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        if ($network.GetActiveTcpListeners().Port -notcontains ${SANDBOX_SERVER_PORT}) { return $false }
+    } catch {}
+    try {
         $health = Invoke-RestMethod -Uri 'http://127.0.0.1:${SANDBOX_SERVER_PORT}/v1/health' -TimeoutSec 5
         return $health.ok -and (Get-Process -Id $health.processId).SessionId -ne 0
     } catch { return $false }

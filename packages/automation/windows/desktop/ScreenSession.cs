@@ -1,5 +1,5 @@
 using System;
-using System.Diagnostics;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -14,7 +14,10 @@ sealed class ScreenSession
     readonly Stream input = new BufferedStream(Console.OpenStandardInput(), 8192);
     readonly Stream output = new BufferedStream(Console.OpenStandardOutput(), 65536);
     readonly ScreenInput controls = new ScreenInput();
-    readonly Stopwatch interval = Stopwatch.StartNew();
+    readonly Queue<Action> messages = new Queue<Action>();
+    readonly ScreenFlow flow = new ScreenFlow();
+    Exception readError;
+    bool closed, offered, canStream;
     readonly ScreenFrames frames = new ScreenFrames();
     readonly ScreenCursor cursor = new ScreenCursor();
     readonly AppWindow window;
@@ -35,10 +38,55 @@ sealed class ScreenSession
         try
         {
             Handshake();
+            var reader = new Thread(ReadMessages) { IsBackground = true, Name = "Screen input" };
+            reader.SetApartmentState(ApartmentState.STA);
+            reader.Start();
+            Render();
+        }
+        catch (EndOfStreamException) {}
+        finally
+        {
+            lock (messages) closed = true;
+            lock (controls) controls.Release();
+            frames.Dispose();
+        }
+    }
+
+    void Render()
+    {
+        for (;;)
+        {
+            Action message = null;
+            lock (messages)
+            {
+                if (readError != null) throw readError;
+                if (closed) return;
+                if (messages.Count > 0) message = messages.Dequeue();
+                else
+                {
+                    int wait = flow.Area.HasValue ? flow.Delay(true) : Timeout.Infinite;
+                    if (wait != 0)
+                    {
+                        Monitor.Wait(messages, wait);
+                        continue;
+                    }
+                }
+            }
+            if (message != null) message();
+            else if (flow.TimedOut) EndContinuous();
+            else Update(flow.Area.Value, true, false);
+            output.Flush();
+        }
+    }
+
+    void ReadMessages()
+    {
+        try
+        {
             for (;;)
             {
                 var message = ReadByte();
-                Desktop.RequireInteractiveDesktop();
+                lock (messages) if (closed) return;
                 if (window != null && (message == 4 || message == 5 || message == 6 || message == 251))
                     throw new InvalidDataException("Window previews are view-only.");
                 switch (message)
@@ -48,27 +96,71 @@ sealed class ScreenSession
                         if (!Read(16).Take(13).SequenceEqual(Format.Take(13)))
                             throw new InvalidDataException("Expected BGRA pixels.");
                         break;
-                    case 2: Encodings(); break;
-                    case 3: Update(); break;
-                    case 4:
-                        var down = ReadByte() != 0;
-                        Read(2);
-                        controls.Key(ReadInt(), down);
-                        break;
-                    case 5:
-                        controls.Pointer(bounds, ReadByte(), ReadShort(), ReadShort());
-                        break;
+                    case 2: ReadEncodings(); break;
+                    case 3: ReadRequest(); break;
+                    case 4: Key(); break;
+                    case 5: Pointer(); break;
                     case 6: CutText(); break;
-                    case 150: Read(9); break;
-                    case 248: Fence(); break;
-                    case 251: Resize(); break;
+                    case 150: ReadContinuous(); break;
+                    case 248: ReadFence(); break;
+                    case 251:
+                        Read(5);
+                        Read(1 + 16 * ReadByte());
+                        Enqueue(Resize);
+                        break;
                     default: throw new InvalidDataException("Invalid screen sharing message.");
                 }
-                output.Flush();
             }
         }
         catch (EndOfStreamException) {}
-        finally { controls.Release(); }
+        catch (Exception error) { lock (messages) readError = error; }
+        finally
+        {
+            lock (messages)
+            {
+                closed = true;
+                Monitor.Pulse(messages);
+            }
+            lock (controls) controls.Release();
+        }
+    }
+
+    void Enqueue(Action action)
+    {
+        lock (messages)
+        {
+            if (messages.Count >= 128) throw new InvalidDataException("Too many pending RFB requests.");
+            messages.Enqueue(action);
+            Monitor.Pulse(messages);
+        }
+    }
+
+    void Key()
+    {
+        bool down = ReadByte() != 0;
+        Read(2);
+        int symbol = ReadInt();
+        Input(() => controls.Key(symbol, down));
+    }
+
+    void Pointer()
+    {
+        int mask = ReadByte(), x = ReadShort(), y = ReadShort();
+        Rectangle display;
+        lock (messages) display = bounds;
+        Input(() => controls.Pointer(display, mask, x, y));
+    }
+
+    void Input(Action action)
+    {
+        Desktop.RequireInteractiveDesktop();
+        lock (controls)
+        {
+            lock (messages) if (closed) return;
+            action();
+        }
+        flow.Input();
+        lock (messages) Monitor.Pulse(messages);
     }
 
     void Handshake()
@@ -93,80 +185,133 @@ sealed class ScreenSession
         output.Flush();
     }
 
-    void Encodings()
+    void ReadEncodings()
     {
         ReadByte();
         int count = ReadShort();
         if (count > 1024) throw new InvalidDataException("Too many encodings.");
-        canResize = false;
-        frames.Tight = false;
-        bool wantsShape = false, wantsPosition = false;
-        for (int i = 0; i < count; i++)
-        {
-            var encoding = ReadInt();
-            if (encoding == 7) frames.Tight = true;
-            if (encoding == -223) canResize = true;
-            if (encoding == ScreenCursor.Shape) wantsShape = true;
-            if (encoding == ScreenCursor.Position) wantsPosition = true;
-            if (encoding >= -32 && encoding <= -23) frames.Quality = 30 + (encoding + 32) * 7;
-        }
-        cursor.Separate = window == null && wantsShape && wantsPosition;
+        var encodings = new int[count];
+        for (int i = 0; i < count; i++) encodings[i] = ReadInt();
+        Enqueue(() => Encodings(encodings));
     }
 
-    void Update()
+    void Encodings(int[] encodings)
+    {
+        canResize = encodings.Contains(-223);
+        frames.Tight = encodings.Contains(7);
+        frames.CanCopy = encodings.Contains(1);
+        frames.Quality = 86;
+        foreach (int encoding in encodings)
+            if (encoding >= -32 && encoding <= -23) frames.Quality = 30 + (encoding + 32) * 7;
+        cursor.Separate = window == null && encodings.Contains(ScreenCursor.Shape)
+            && encodings.Contains(ScreenCursor.Position);
+        canStream = encodings.Contains(-313) && encodings.Contains(-312);
+        if (!canStream && flow.Area.HasValue) EndContinuous();
+        if (canStream && !offered)
+        {
+            offered = true;
+            flow.Probe();
+            WriteFence(Int32.MinValue, new byte[0]);
+            output.WriteByte(150);
+        }
+    }
+
+    Rectangle ReadArea()
+    {
+        return new Rectangle(ReadShort(), ReadShort(), ReadShort(), ReadShort());
+    }
+
+    void ReadContinuous()
+    {
+        bool enable = ReadByte() != 0;
+        var area = ReadArea();
+        Enqueue(() =>
+        {
+            if (!canStream) return;
+            if (!enable) { EndContinuous(); return; }
+            if (area.Width == 0 || area.Height == 0) throw new InvalidDataException("Empty stream area.");
+            flow.Enable(area);
+        });
+    }
+
+    void EndContinuous()
+    {
+        flow.Enable(null);
+        output.WriteByte(150);
+    }
+
+    void ReadRequest()
     {
         bool incremental = ReadByte() != 0;
-        var requested = new Rectangle(ReadShort(), ReadShort(), ReadShort(), ReadShort());
+        var area = ReadArea();
+        Enqueue(() =>
+        {
+            if (incremental && flow.Area.HasValue) return;
+            if (incremental) Thread.Sleep(flow.Delay(false));
+            Update(area, incremental, true);
+        });
+    }
+
+    void Update(Rectangle requested, bool incremental, bool explicitRequest)
+    {
+        Desktop.RequireInteractiveDesktop();
         var current = CurrentBounds();
-        if (current.Size != bounds.Size)
+        bool resized = current.Size != bounds.Size;
+        lock (messages) bounds = current;
+        flow.Begin();
+        if (resized)
         {
             if (!canResize) throw new InvalidOperationException("Windows display configuration changed.");
-            bounds = current;
-            frames.Reset();
             Header(1);
             RectangleHeader(new Rectangle(Point.Empty, bounds.Size), -223);
+            if (flow.Area.HasValue) flow.Enable(new Rectangle(Point.Empty, bounds.Size));
             return;
         }
         requested.Intersect(new Rectangle(Point.Empty, bounds.Size));
         if (requested.Width <= 0 || requested.Height <= 0) throw new InvalidDataException("Empty update area.");
-        int remaining = (frames.Idle ? 100 : 33) - (int)interval.ElapsedMilliseconds;
-        if (incremental && remaining > 0) Thread.Sleep(remaining);
-        interval.Restart();
-        bounds = current;
-        using (var frame = Capture.Frame(window, bounds, !cursor.Separate))
+        var regions = frames.CaptureChanges(window, bounds, requested, incremental, !cursor.Separate);
+        int count = regions.Count + cursor.Update(bounds, incremental) + (frames.Copy == null ? 0 : 1);
+        if (count == 0 && !explicitRequest) return;
+        if (count > 0) flow.Changed();
+        Header(count);
+        cursor.Write(output, RectangleHeader);
+        int bytes = 4 + count * 12;
+        if (frames.Copy != null)
         {
-            var regions = frames.Changed(frame, requested, incremental);
-            var pointerUpdates = cursor.Update(bounds, incremental);
-            if (pointerUpdates > 0) frames.Idle = false;
-            Header(regions.Count + pointerUpdates);
-            cursor.Write(output, RectangleHeader);
-            foreach (var region in regions)
-            {
-                RectangleHeader(region, frames.Tight ? 7 : 0);
-                frames.Write(frame, region, output);
-            }
+            RectangleHeader(frames.Copy.Target, 1);
+            WriteShort(frames.Copy.Target.Left);
+            WriteShort(frames.Copy.SourceY);
+            bytes += 4;
         }
+        foreach (var region in regions)
+        {
+            RectangleHeader(region, frames.Tight ? 7 : 0);
+            bytes += frames.Write(region, output, flow.QualityLimit);
+        }
+        if (flow.Area.HasValue) WriteFence(Int32.MinValue | 1, flow.Sent(bytes));
     }
 
-    void Fence()
+    void ReadFence()
     {
         Read(3);
         var flags = ReadInt();
         var length = ReadByte();
         if (length > 64) throw new InvalidDataException("Invalid fence.");
         var data = Read(length);
-        if (flags >= 0) return;
+        if (flags < 0) Enqueue(() => WriteFence(flags & 3, data));
+        else Enqueue(() => flow.Acknowledge(data));
+    }
+
+    void WriteFence(int flags, byte[] data)
+    {
         Write(new byte[] { 248, 0, 0, 0 });
-        WriteInt(flags & 3);
-        output.WriteByte((byte)length);
+        WriteInt(flags);
+        output.WriteByte((byte)data.Length);
         Write(data);
     }
 
     void Resize()
     {
-        Read(5);
-        var count = ReadByte();
-        Read(1 + 16 * count);
         Header(1);
         RectangleHeader(new Rectangle(1, 1, bounds.Width, bounds.Height), -308);
         Write(new byte[] { 1, 0, 0, 0 });
@@ -183,7 +328,7 @@ sealed class ScreenSession
         int length = ReadInt();
         if (length < -1048576 || length > 1048576) throw new InvalidDataException("Clipboard too large.");
         var data = Read(Math.Abs(length));
-        if (length > 0) Clipboard.SetText(Encoding.GetEncoding(28591).GetString(data));
+        if (length > 0) Input(() => Clipboard.SetText(Encoding.GetEncoding(28591).GetString(data)));
     }
 
     void Header(int count)

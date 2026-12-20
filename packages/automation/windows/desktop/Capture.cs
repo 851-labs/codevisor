@@ -40,8 +40,7 @@ static class Capture
 
     public static Bitmap Frame(AppWindow window, Rectangle bounds, bool cursor)
     {
-        if (bounds.Width <= 0 || bounds.Height <= 0 || (long)bounds.Width * bounds.Height > 33554432)
-            throw new InvalidOperationException("The capture area is empty or too large.");
+        Validate(bounds);
         var image = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb);
         try
         {
@@ -50,8 +49,17 @@ static class Capture
                 if (window == null)
                     g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
                 else
-                    DrawWindow(g, window, bounds);
-                if (cursor) DrawCursor(g, window, bounds);
+                {
+                    var dc = g.GetHdc();
+                    try { DrawWindow(dc, window, bounds); }
+                    finally { g.ReleaseHdc(dc); }
+                }
+                if (cursor)
+                {
+                    var dc = g.GetHdc();
+                    try { DrawCursor(dc, window, bounds); }
+                    finally { g.ReleaseHdc(dc); }
+                }
             }
             return image;
         }
@@ -62,17 +70,18 @@ static class Capture
         }
     }
 
-    static void DrawWindow(Graphics g, AppWindow window, Rectangle bounds)
+    public static void Validate(Rectangle bounds)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0 || (long)bounds.Width * bounds.Height > 33554432)
+            throw new InvalidOperationException("The capture area is empty or too large.");
+    }
+
+    public static void DrawWindow(IntPtr dc, AppWindow window, Rectangle bounds)
     {
         if (!window.Available() || window.Bounds != bounds)
             throw new InvalidOperationException("Window closed, moved or minimized. Observe it again before capturing.");
-        var dc = g.GetHdc();
-        try
-        {
-            if (!PrintWindow(window.Handle, dc, 2) || !window.Available())
-                throw new InvalidOperationException("This window cannot be captured.");
-        }
-        finally { g.ReleaseHdc(dc); }
+        if (!PrintWindow(window.Handle, dc, 2) || !window.Available())
+            throw new InvalidOperationException("This window cannot be captured.");
     }
 
     public static IntPtr CursorAt(AppWindow window, Rectangle bounds, out Point position)
@@ -85,20 +94,15 @@ static class Capture
         return info.Cursor;
     }
 
-    static void DrawCursor(Graphics g, AppWindow window, Rectangle bounds)
+    public static void DrawCursor(IntPtr dc, AppWindow window, Rectangle bounds)
     {
         Point position;
         var handle = CursorAt(window, bounds, out position);
         if (handle == IntPtr.Zero) return;
-        var dc = g.GetHdc();
-        try
+        using (var cursor = new Cursor(handle))
         {
-            using (var cursor = new Cursor(handle))
-            {
-                var hot = cursor.HotSpot;
-                DrawIconEx(dc, position.X - hot.X, position.Y - hot.Y, handle, 0, 0, 0, IntPtr.Zero, 3);
-            }
+            var hot = cursor.HotSpot;
+            DrawIconEx(dc, position.X - hot.X, position.Y - hot.Y, handle, 0, 0, 0, IntPtr.Zero, 3);
         }
-        finally { g.ReleaseHdc(dc); }
     }
 }

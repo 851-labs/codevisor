@@ -73,6 +73,7 @@
   "devDependencies": {
     "@types/node": "26.0.0",
     "@vitest/coverage-v8": "4.1.6",
+    "esbuild": "0.28.2",
     "lefthook": "2.2.2",
     "node-gyp": "13.0.0",
     "oxfmt": "0.68.0",

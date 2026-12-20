@@ -2,9 +2,23 @@ import { Buffer } from "node:buffer"
 
 import { SANDBOX_SERVER_PORT, shellQuote } from "./bootstrap.js"
 import type { ExecRequest, ExecResult, MachinePlatform, SandboxProvider } from "./provider.js"
-import { windowsLoopback } from "./windows-loopback.js"
+import { windowsBatch, windowsLoopback } from "./windows-loopback.js"
+
+export type SandboxBatchRequest = {
+  readonly path: string
+  readonly optional?: boolean
+} & (
+  | { readonly method: "PUT" | "POST"; readonly body?: unknown; readonly bytes?: never }
+  | { readonly method: "PUT"; readonly bytes: Uint8Array; readonly body?: never }
+)
+
+export interface SandboxBatchResult {
+  readonly failedSteps: ReadonlyArray<string>
+  readonly lastReply: unknown
+}
 
 export interface SandboxRemote {
+  readonly batch?: (requests: ReadonlyArray<SandboxBatchRequest>) => Promise<SandboxBatchResult>
   readonly request: (method: string, path: string, body?: unknown) => Promise<unknown>
   readonly putBytes: (path: string, bytes: Uint8Array) => Promise<void>
 }
@@ -37,18 +51,43 @@ export const sandboxRemote = (provider: SandboxProvider, machine: RemoteMachine)
       timeoutMs: requestTimeoutMs
     })
     if (result.exitCode !== 0)
-      throw new SandboxRemoteError(`${method} ${path} failed on the sandbox: ${failureOf(result)}`)
+      throw new SandboxRemoteError(
+        `${method} ${path} failed on the sandbox: ${failureOf(provider, result)}`
+      )
     return result.stdout
   }
   const request = async (method: string, path: string, body?: unknown): Promise<unknown> =>
     parsed(await send(method, path, JSON.stringify(body ?? {})))
   return {
     request,
+    ...(machine.platform === "win32" ? { batch: batchOnWindows(provider, providerMachineId) } : {}),
     putBytes: async (path, bytes) => {
       await send("PUT", path, Buffer.from(bytes).toString("base64"), true)
     }
   }
 }
+
+const batchOnWindows =
+  (provider: SandboxProvider, id: string) =>
+  async (requests: ReadonlyArray<SandboxBatchRequest>): Promise<SandboxBatchResult> => {
+    const result = await provider.exec(id, {
+      ...windowsBatch(requests),
+      timeoutMs: requestTimeoutMs
+    })
+    if (result.exitCode !== 0)
+      throw new SandboxRemoteError(
+        "Error syncing the Windows sandbox. " + failureOf(provider, result)
+      )
+    const response = parsed(result.stdout)
+    const failedSteps = field(response, "failedSteps")
+    const reply = field(response, "reply")
+    if (!Array.isArray(failedSteps) || typeof reply !== "string")
+      throw new SandboxRemoteError("The Windows sandbox returned an incomplete sync result.")
+    return {
+      failedSteps: failedSteps.filter((message) => typeof message === "string"),
+      lastReply: parsed(reply)
+    }
+  }
 
 const unixLoopback = (method: string, path: string, binary: boolean): ExecRequest => {
   const url = shellQuote(`http://127.0.0.1:${SANDBOX_SERVER_PORT}${path}`)
@@ -68,7 +107,10 @@ const parsed = (stdout: string): unknown => {
   }
 }
 
-const failureOf = (result: ExecResult): string => {
+const failureOf = (provider: SandboxProvider, result: ExecResult): string => {
+  const name = provider.definition.displayName
+  if (result.exitCode === 124)
+    return `${name} timed out after ${requestTimeoutMs / 60_000} minutes waiting for the sandbox command to finish.`
   let answered = ""
   try {
     const error = field(JSON.parse(result.stdout) as unknown, "error")
@@ -77,7 +119,8 @@ const failureOf = (result: ExecResult): string => {
   } catch {
     answered = ""
   }
-  return [result.stderr.trim(), answered].filter((part) => part !== "").join(": ")
+  const message = [result.stderr.trim(), answered].filter((part) => part !== "").join(": ")
+  return message || `${name} reported exit ${result.exitCode} without an error message.`
 }
 
 const field = (value: unknown, key: string): unknown =>

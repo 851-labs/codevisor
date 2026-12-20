@@ -196,7 +196,11 @@ const finishSetup = async (
   const reach = sandboxReach(provider, sandbox)
   if (!sandbox.steps?.some((step) => step.stage === "sync" && step.endedAt)) {
     await steps.begin("sync")
-    const pushed = await pushEnvironment(reach, deps.environment)
+    let selected: string | undefined
+    if (sandbox.platform === "win32" && !sandbox.restoreFrom) {
+      selected = sandbox.agent?.harness ?? (await deps.records.existing(sandbox.id)).harnessId
+    }
+    const pushed = await pushEnvironment(reach, deps.environment, selected)
     await say(
       `Copied ${pushed.entries} settings and sign-ins, ${pushed.skillBlobs} skills and ${pushed.gitHosts.length} git sign-ins`
     )

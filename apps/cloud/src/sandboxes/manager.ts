@@ -12,11 +12,19 @@ import {
   queueArchiveCheck,
   type ArchiveCandidate
 } from "./archive-migration.js"
+import { pushHarness } from "./environment-push.js"
 import { messageOf, SandboxFailure } from "./errors.js"
-import { connectProfile, isoNow, recordWriter, type ManagerDeps } from "./manager-deps.js"
+import {
+  connectFor,
+  connectProfile,
+  isoNow,
+  recordWriter,
+  type ManagerDeps
+} from "./manager-deps.js"
 import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
+import { sandboxReach } from "./sandbox-reach.js"
 import {
   cleanFailedProvision,
   destroySandbox,
@@ -50,6 +58,13 @@ export interface SandboxManager {
 export const MAX_CLOUD_WAIT_MS = 50_000
 const WAIT_POLL_MS = 1000
 const SETTLED: ReadonlySet<Sandbox["state"]> = new Set(["ready", "failed", "archived"])
+
+const canPrepareHarness = (sandbox: StoredSandbox, harnessId: string) =>
+  sandbox.platform === "win32" &&
+  sandbox.harnessId === harnessId &&
+  sandbox.agent === undefined &&
+  sandbox.power !== "paused" &&
+  (sandbox.state === "syncing" || sandbox.state === "cloning" || sandbox.state === "ready")
 
 const busy = new Map<string, "exclusive" | "setup" | "checking" | "destroyAfter">()
 
@@ -239,8 +254,14 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       }
     },
     chooseHarness: async (id, harnessId) => {
+      await standing(id)
+      await deps.services.store.setups.chooseHarness(deps.userId, id, harnessId)
       const sandbox = await standing(id)
-      return recordWriter(deps, sandbox).update({ harnessId })
+      if (canPrepareHarness(sandbox, harnessId)) {
+        const { provider } = await connectFor(deps, sandbox)
+        await pushHarness(sandboxReach(provider, sandbox), deps.environment, harnessId)
+      }
+      return sandbox
     },
     recordAgent: async (id, machineId, started) => {
       const sandbox = await standing(id)
