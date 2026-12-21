@@ -14,6 +14,8 @@ static class NativeInput
         [FieldOffset(8)] public ushort Key;
         [FieldOffset(10)] public ushort Scan;
         [FieldOffset(12)] public int KeyFlags;
+        [FieldOffset(8)] public int MouseX;
+        [FieldOffset(12)] public int MouseY;
         [FieldOffset(16)] public int MouseData;
         [FieldOffset(20)] public int MouseFlags;
     }
@@ -78,6 +80,23 @@ static class NativeInput
         if (!unicode && extended) flags |= 1;
         if (!down) flags |= 2;
         Send(new Input { Type = 1, Key = (ushort)(unicode ? 0 : key), Scan = (ushort)scan, KeyFlags = flags });
+    }
+
+    public static void MovePointer(Size desktop, int x, int y)
+    {
+        const int Move = 0x0001, VirtualDesktop = 0x4000, Absolute = 0x8000;
+        Send(new Input
+        {
+            MouseX = AbsolutePixelCenter(x, desktop.Width),
+            MouseY = AbsolutePixelCenter(y, desktop.Height),
+            MouseFlags = Move | VirtualDesktop | Absolute
+        });
+    }
+
+    static int AbsolutePixelCenter(int pixel, int size)
+    {
+        const int Range = 1 << 16;
+        return (int)(((long)Math.Min(pixel, size - 1) * Range + Range / 2) / size);
     }
 
     public static void Mouse(int flags, int data = 0)

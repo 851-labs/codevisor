@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
+import { existsSync } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -14,6 +16,9 @@ import { WebSocket, WebSocketServer } from "ws"
 import { windowsDesktops } from "../../dist/desktop/windows-desktop.js"
 import { spliceVNCSocket } from "../../dist/routes/screen-sharing-vnc.js"
 import { ClipboardTransfer } from "../../dist/routes/vnc-clipboard.js"
+
+const desktopViewer = (url) =>
+  viewer(url.replace("http:", "ws:") + "/v1/screen-sharing/vnc/socket?displayId=vnc:screen")
 
 export async function checkSharing(api, url, desktop, features, directory) {
   const request = {
@@ -41,15 +46,13 @@ export async function checkSharing(api, url, desktop, features, directory) {
   assert.deepEqual(missing.displays, [])
   const [display] = reply.displays
   assert.equal(display.id, "vnc:screen")
-  const endpoint =
-    url.replace("http:", "ws:") + "/v1/screen-sharing/vnc/socket?displayId=" + display.id
-  const first = await viewer(endpoint)
+  const first = await desktopViewer(url)
   try {
     assert.equal(first.width, display.width)
     assert.equal(first.height, display.height)
     await first.control()
     await first.frame()
-    const second = await viewer(endpoint)
+    const second = await desktopViewer(url)
     try {
       await second.stream()
       await second.frame()
@@ -64,6 +67,21 @@ export async function checkSharing(api, url, desktop, features, directory) {
     first.close()
   }
   console.log("Screen frames, control handoff and Windows clipboard passed")
+}
+
+export async function checkHover(url, editor) {
+  const target = await readFile(editor + ".target", "utf8")
+  const [x, y] = target.split(" ").map(Number)
+  const client = await desktopViewer(url)
+  try {
+    await client.control()
+    assert.ok(!existsSync(editor + ".hovered"), "Pointer already over the test target")
+    client.move(x, y)
+    await until(() => existsSync(editor + ".hovered"), "a pointer update without a click")
+  } finally {
+    client.close()
+  }
+  console.log("Windows pointer hover passed")
 }
 
 export async function checkPreview(data, editor, image) {
@@ -301,6 +319,7 @@ async function viewer(url, preview = false) {
       received,
       errors,
       closed: () => once(socket, "close", { signal: AbortSignal.timeout(10000) }),
+      move: (x, y) => write([5, 0, x >> 8, x, y >> 8, y]),
       attemptInput: () => {
         socket.send("audio:subscribe")
         send({ type: "request", name: "Windows Test" })
