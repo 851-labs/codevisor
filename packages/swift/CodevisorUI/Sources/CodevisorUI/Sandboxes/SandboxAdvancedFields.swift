@@ -8,13 +8,25 @@ struct SandboxAdvancedFields<Row: View, Footer: View>: View {
   @ViewBuilder let row: (ServerSandboxField) -> Row
   @ViewBuilder let footer: () -> Footer
   @State private var expanded = false
+  @State private var showingImageGuide = false
 
   var body: some View {
     Section {
       if expanded {
         ForEach(fields, content: row)
         if fields.contains(where: { $0.supportsImageInstall == true }) {
-          SandboxImageInstallStep()
+          Button("How to start sandboxes faster") {
+            showingImageGuide = true
+          }
+          #if os(macOS)
+            .buttonStyle(.link)
+          #else
+            .buttonStyle(.borderless)
+          #endif
+          .tint(.blue)
+          .sheet(isPresented: $showingImageGuide) {
+            SandboxImageInstallSheet()
+          }
         }
       }
     } header: {
