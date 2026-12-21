@@ -7,7 +7,7 @@ import {
   type MachinePlatform,
   type OutputStream
 } from "./provider.js"
-import { alphaRelease } from "./sandbox-release.js"
+import { alphaRelease, stableImageVersion } from "./sandbox-release.js"
 import { windowsArchive, windowsInstall, type WindowsArchive } from "./windows-archive.js"
 import { joinWindowsServer, startWindowsServer } from "./windows-bootstrap.js"
 
@@ -20,6 +20,7 @@ export const SIGN_IN_MARKER = "::codevisor-stage::signIn"
 export const APP_LAUNCHER = "~/.codevisor/open-app"
 
 export interface BootstrapRequest {
+  readonly linuxServerVersion?: string | undefined
   readonly releaseChannel?: SandboxReleaseChannel | undefined
   readonly platform?: MachinePlatform | undefined
   readonly inviteCode: string
@@ -70,6 +71,7 @@ export const bootstrapMachine = async (
 }
 
 export interface SandboxRelease {
+  readonly linuxServerVersion?: string | undefined
   readonly archive?: WindowsArchive
   readonly installEnvironment?: Readonly<Record<string, string>>
 }
@@ -77,20 +79,26 @@ export interface SandboxRelease {
 export const resolveSandboxRelease = async (
   request: Pick<
     BootstrapRequest,
-    "platform" | "preinstalled" | "releaseChannel" | "installEnvironment"
-  >
+    "platform" | "preinstalled" | "releaseChannel" | "installEnvironment" | "installUrl"
+  >,
+  useLinuxImage = false
 ): Promise<SandboxRelease> => {
   if (request.preinstalled) return {}
   const env = request.installEnvironment
   if (request.platform === "win32")
     return { archive: await windowsArchive(env, request.releaseChannel) }
-  if (
-    request.releaseChannel !== "alpha" ||
-    env?.CODEVISOR_SERVER_ARCHIVE_BASE ||
-    env?.CODEVISOR_VERSION
-  )
-    return {}
-  return { installEnvironment: { ...env, ...(await alphaRelease()) } }
+  if (env?.CODEVISOR_SERVER_ARCHIVE_BASE || env?.CODEVISOR_VERSION) return {}
+  const publicImage = useLinuxImage && !request.installUrl && !env
+  if (request.releaseChannel === "alpha") {
+    const installEnvironment = { ...env, ...(await alphaRelease()) }
+    if (publicImage)
+      return { installEnvironment, linuxServerVersion: installEnvironment.CODEVISOR_VERSION }
+    return { installEnvironment }
+  }
+  if (!publicImage) return {}
+  const version = await stableImageVersion()
+  if (!version) return {}
+  return { linuxServerVersion: version, installEnvironment: { CODEVISOR_VERSION: version } }
 }
 
 export const installWindowsMachine = async (
@@ -112,7 +120,10 @@ export const installWindowsMachine = async (
   return result
 }
 
-type InstallOptions = Pick<BootstrapRequest, "installUrl" | "installEnvironment" | "preinstalled">
+type InstallOptions = Pick<
+  BootstrapRequest,
+  "installUrl" | "installEnvironment" | "preinstalled" | "linuxServerVersion"
+>
 
 export const startServerRequest = (
   platform: MachinePlatform | undefined,
@@ -153,13 +164,21 @@ const installLines = (
 
   const environment = { ...request.installEnvironment }
   if (ephemeralInstallDir) environment.CODEVISOR_INSTALL_DIR = ephemeralInstallDir
-  return [
-    ...swapLines,
+  const install = [
     "export CODEVISOR_NO_SETUP=1 CODEVISOR_NO_SERVICE=1 CODEVISOR_INSTALL_SERVER=1",
     "unset SUDO_USER",
     'installer="$(mktemp)"',
     `curl -fsSL ${shellQuote(request.installUrl ?? DEFAULT_INSTALL_URL)} -o "$installer"`,
     `${environmentAssignments(environment)}sh "$installer"`
+  ]
+  if (!request.linuxServerVersion || ephemeralInstallDir) return [...swapLines, ...install]
+  return [
+    ...swapLines,
+    `if (${linuxRuntimeInstalled(request.linuxServerVersion)}); then`,
+    `  echo ${shellQuote(`Using Codevisor ${request.linuxServerVersion} from the sandbox image`)}`,
+    "else",
+    ...install,
+    "fi"
   ]
 }
 
@@ -172,9 +191,21 @@ const swapLines: ReadonlyArray<string> = [
 export const startServerScript = (serverEnvironment?: Readonly<Record<string, string>>): string =>
   ["set -eu", ...serverStartLines(serverEnvironment), ""].join("\n")
 
+const codevisorHome = "home=$(getent passwd codevisor | cut -d: -f6)"
+
+export const linuxRuntimeInstalled = (version: string): string =>
+  [
+    `if [ "$(id -u)" = 0 ]; then ${codevisorHome}; else home="$HOME"; fi;`,
+    'runtime="$home/.codevisor/server";',
+    '[ -n "$home" ] && [ -x "$home/.local/bin/codevisor" ] && [ -x "$runtime/bin/node" ] &&',
+    '[ -s "$runtime/main.js" ] && [ -x "$runtime/bin/codevisor-server" ] &&',
+    '[ "$home/.local/bin/codevisor" -ef "$runtime/bin/codevisor" ] &&',
+    `[ "$(cat "$runtime/VERSION" 2>/dev/null)" = ${shellQuote(version)} ]`
+  ].join(" ")
+
 export const serverUserLines: ReadonlyArray<string> = [
   'if [ "$(id -u)" = 0 ]; then',
-  "  home=$(getent passwd codevisor | cut -d: -f6)",
+  codevisorHome,
   '  as_server() { runuser -u codevisor -- env HOME="$home" USER=codevisor "$@"; }',
   "else",
   '  home="$HOME"',

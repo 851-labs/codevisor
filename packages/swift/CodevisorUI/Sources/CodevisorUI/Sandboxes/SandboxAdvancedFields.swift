@@ -1,34 +1,45 @@
 import CodevisorCore
 import SwiftUI
 
-struct SandboxAdvancedFields<Row: View>: View {
+struct SandboxAdvancedFields<Row: View, Footer: View>: View {
   let fields: [ServerSandboxField]
   let draft: SandboxFieldDraft
   let refusedKey: String?
   @ViewBuilder let row: (ServerSandboxField) -> Row
+  @ViewBuilder let footer: () -> Footer
   @State private var expanded = false
 
   var body: some View {
-    if !fields.isEmpty {
-      SettingsDisclosureRows(isExpanded: $expanded, chevronEdge: .trailing) {
-        HStack {
+    Section {
+      if expanded {
+        ForEach(fields, content: row)
+        if fields.contains(where: { $0.supportsImageInstall == true }) {
+          SandboxImageInstallStep()
+        }
+      }
+    } header: {
+      if !fields.isEmpty {
+        SettingsDisclosureRow(isExpanded: $expanded, chevronEdge: .trailing) {
           Text("Advanced").foregroundStyle(.primary)
           if !expanded, !custom.isEmpty {
-            Spacer()
             Text(custom.map(\.label).joined(separator: ", "))
               .foregroundStyle(.secondary)
+              .fontWeight(.regular)
               .lineLimit(1)
           }
+        } content: {
+          EmptyView()
         }
-      } content: {
-        ForEach(fields, content: row)
+        .textCase(nil)
       }
-      .onAppear {
-        if !custom.isEmpty { expanded = true }
-      }
-      .onChange(of: refusedKey, initial: true) {
-        if fields.contains(where: { $0.key == refusedKey }) { expanded = true }
-      }
+    } footer: {
+      footer()
+    }
+    .onAppear {
+      if !custom.isEmpty { expanded = true }
+    }
+    .onChange(of: refusedKey, initial: true) {
+      if fields.contains(where: { $0.key == refusedKey }) { expanded = true }
     }
   }
 

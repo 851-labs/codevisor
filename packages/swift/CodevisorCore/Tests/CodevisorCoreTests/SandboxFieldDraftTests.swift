@@ -6,6 +6,24 @@ import Testing
 
 @Suite("Sandbox fields while they are filled in")
 struct SandboxFieldDraftTests {
+  @Test("The image installation step follows the profile's operating system")
+  func imageInstall() throws {
+    let json = #"""
+      [
+        {"key":"platform","type":"choice","required":false,"label":"OS","default":"linux"},
+        {"key":"image","type":"string","required":false,"label":"Image","section":"advanced",
+         "visibleWhen":{"key":"platform","value":"linux"},"supportsImageInstall":true}
+      ]
+      """#
+    let fields = try JSONDecoder().decode([ServerSandboxField].self, from: Data(json.utf8))
+    var draft = SandboxFieldDraft(fields: fields, values: [:])
+    #expect(fields[0].supportsImageInstall == nil)
+    #expect(fields[1].supportsImageInstall == true)
+    #expect(!draft.isReplaced(fields[1]))
+    draft.text["platform"] = "win32"
+    #expect(draft.isReplaced(fields[1]))
+  }
+
   @Test("Changing operating systems omits Linux sizing and restores it when switching back")
   func platformFields() throws {
     let json = #"""

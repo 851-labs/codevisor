@@ -24,6 +24,7 @@ export const E2B_DEFINITION: SandboxProviderDefinition = {
   profileFields: [
     textField("template", "Template", {
       section: "advanced",
+      supportsImageInstall: true,
       default: "base",
       help: "An E2B template name or ID. Each template is its own profile."
     }),
@@ -61,7 +62,11 @@ export interface E2bClient {
   readonly setTimeout: (sandboxId: string, timeoutMs: number) => Promise<void>
   readonly kill: (sandboxId: string) => Promise<void>
   readonly list: (metadata: Record<string, string>) => Promise<ReadonlyArray<E2bSandboxInfo>>
-  readonly sizedTemplate: (template: string, size: E2bSize) => Promise<string>
+  readonly sizedTemplate: (
+    template: string,
+    size: E2bSize,
+    serverVersion?: string
+  ) => Promise<string>
 }
 
 const mebibytesPerGiB = 1024
@@ -84,11 +89,16 @@ export const makeE2bProvider = (
   definition: E2B_DEFINITION,
   provisionStages: ["create"],
   streamsOutput: false,
+  supportsLinuxImage: () => true,
   create: async (spec, options) => {
-    const template = await client.sizedTemplate(stringValue(options, "template"), {
-      cpuCount: numberValue(options, "cpu", 2),
-      memoryMB: numberValue(options, "memoryGiB", 4) * mebibytesPerGiB
-    })
+    const template = await client.sizedTemplate(
+      stringValue(options, "template"),
+      {
+        cpuCount: numberValue(options, "cpu", 2),
+        memoryMB: numberValue(options, "memoryGiB", 4) * mebibytesPerGiB
+      },
+      spec.linuxServerVersion
+    )
     const sandbox = await client.create(template, {
       timeoutMs: vendorWindowMs,
       metadata: tagsToRecord(spec.tags)

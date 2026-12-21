@@ -88,7 +88,7 @@ describe("Daytona provider", () => {
     const { progress, lines } = recordingProgress()
 
     const created = await provider.create(
-      spec,
+      { ...spec, linuxServerVersion: "0.1.121-alpha.3139" },
       readProfileOptions(DAYTONA_DEFINITION, {}),
       progress
     )
@@ -100,7 +100,10 @@ describe("Daytona provider", () => {
           source: {
             kind: "image",
             image: "debian:bookworm-slim",
-            setupCommands: DAYTONA_SETUP_COMMANDS,
+            setupCommands: [
+              ...DAYTONA_SETUP_COMMANDS,
+              expect.stringContaining("CODEVISOR_VERSION='0.1.121-alpha.3139'")
+            ],
             resources: { cpu: 2, memory: 4, disk: 10 }
           },
           labels: tagged,
@@ -117,7 +120,7 @@ describe("Daytona provider", () => {
     const provider = makeDaytonaProvider(client)
     const options = readProfileOptions(DAYTONA_DEFINITION, { snapshot: "codevisor-base" })
 
-    const created = await provider.create(spec, options)
+    const created = await provider.create({ ...spec, linuxServerVersion: "0.1.120" }, options)
 
     expect(created).toEqual({ providerMachineId: "sb-1", platform: "linux" })
     expect(calls).toEqual([

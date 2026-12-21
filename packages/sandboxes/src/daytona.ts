@@ -21,6 +21,7 @@ import {
   type SandboxFieldMaximums,
   type SandboxFieldValues
 } from "./fields.js"
+import { linuxImageInstall } from "./linux-image.js"
 import { pauseAfterField, type SandboxPausing } from "./pausing.js"
 import {
   SandboxProviderError,
@@ -109,6 +110,7 @@ export const DAYTONA_DEFINITION: SandboxProviderDefinition = {
     }),
     textField("image", "Image", {
       section: "advanced",
+      supportsImageInstall: true,
       visibleWhen: linux,
       default: "debian:bookworm-slim",
       replacedBy: snapshotKey,
@@ -116,6 +118,7 @@ export const DAYTONA_DEFINITION: SandboxProviderDefinition = {
     }),
     textField(snapshotKey, "Snapshot", {
       section: "advanced",
+      supportsImageInstall: true,
       visibleWhen: linux,
       description: "A snapshot sets the image, CPU, memory and disk.",
       help: "A Daytona snapshot to start from instead of the image. CPU, memory and disk then come from the snapshot."
@@ -272,6 +275,7 @@ export const makeDaytonaProvider = (client: DaytonaClient, target?: string): San
   definition: DAYTONA_DEFINITION,
   provisionStages: ["create"],
   streamsOutput: false,
+  supportsLinuxImage: (options) => options.platform === linux.value,
   availability: async (options) => {
     if (options.platform === windows.value)
       return windowsUnavailable(await reportedLimits(client), target, windowsSnapshot(options))
@@ -295,7 +299,7 @@ export const makeDaytonaProvider = (client: DaytonaClient, target?: string): San
       }
     }
 
-    const source = sourceFor(options)
+    const source = sourceFor(options, spec.linuxServerVersion)
     if (source.kind === "windows") {
       const reason = windowsUnavailable(await reportedLimits(client), target, source.snapshot)
       if (reason) throw failure(reason)
@@ -419,7 +423,7 @@ const credentialsFor = (account: SandboxFieldValues): DaytonaCredentials => {
   }
 }
 
-const sourceFor = (options: SandboxFieldValues): DaytonaSource => {
+const sourceFor = (options: SandboxFieldValues, version?: string): DaytonaSource => {
   if (options.platform === windows.value)
     return { kind: "windows", snapshot: windowsSnapshot(options) }
   const snapshot = optionalString(options, snapshotKey)
@@ -430,7 +434,9 @@ const sourceFor = (options: SandboxFieldValues): DaytonaSource => {
   return {
     kind: "image",
     image: stringValue(options, "image"),
-    setupCommands: DAYTONA_SETUP_COMMANDS,
+    setupCommands: version
+      ? [...DAYTONA_SETUP_COMMANDS, linuxImageInstall(version)]
+      : DAYTONA_SETUP_COMMANDS,
     resources: {
       cpu: numberValue(options, "cpu", 2),
       memory: numberValue(options, "memoryGiB", 4),

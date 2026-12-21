@@ -251,7 +251,8 @@ export const SandboxField = Schema.Struct({
   unit: Schema.optional(Schema.String),
   capability: Schema.optional(Schema.String),
   visibleWhen: Schema.optional(Schema.Struct({ key: Schema.String, value: Schema.String })),
-  replacedBy: Schema.optional(Schema.String)
+  replacedBy: Schema.optional(Schema.String),
+  supportsImageInstall: Schema.optional(Schema.Boolean)
 })
 export type SandboxField = typeof SandboxField.Type
 

@@ -52,6 +52,7 @@ export const VERCEL_DEFINITION: SandboxProviderDefinition = {
   profileFields: [
     textField("image", "Image", {
       section: "advanced",
+      supportsImageInstall: true,
       default: VERCEL_DEFAULT_IMAGE,
       help: "A Vercel managed image or one of your VCR images. It needs curl, git and sudo, which the universal image has."
     }),
@@ -174,6 +175,7 @@ export const makeVercelProvider = (client: VercelClient): SandboxProvider => ({
   definition: VERCEL_DEFINITION,
   provisionStages: ["create"],
   streamsOutput: false,
+  supportsLinuxImage: (options) => options.image !== VERCEL_DEFAULT_IMAGE,
   create: async (spec, options) => {
     const sandbox = await client.create({
       image: stringValue(options, "image"),

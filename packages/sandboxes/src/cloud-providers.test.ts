@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { SANDBOX_PROVIDER_DEFINITIONS, sandboxDefinition } from "./catalog.js"
 import {
@@ -229,6 +229,28 @@ const fakeModal = (running: Record<string, boolean>) => {
 }
 
 describe("Modal provider", () => {
+  it("keeps the image constant across machines and invalidates it on release changes", async () => {
+    const { client } = fakeModal({})
+    const requests = vi.spyOn(client, "create")
+    const provider = makeModalProvider(client)
+    const options = readProfileOptions(MODAL_DEFINITION, {})
+    const create = async (version: string, machine: string) => {
+      await provider.create(
+        { name: machine, tags: { ...spec.tags, machine }, linuxServerVersion: version },
+        options
+      )
+      const request = requests.mock.calls.at(-1)?.[0]
+      return request?.setupCommands.join("\n")
+    }
+    const first = await create("0.1.120", "private-machine")
+    expect(first).toContain("RUN apt-get")
+    expect(first).toContain("--sandbox-image")
+    expect(first).toContain("CODEVISOR_VERSION='0.1.120'")
+    expect(first).not.toMatch(/private-machine|device-a|auth login|INVITE/)
+    expect(await create("0.1.120", "second")).toBe(first)
+    expect(await create("0.1.121", "third")).not.toBe(first)
+  })
+
   it("creates a tagged sandbox that lives Modal's full 24 hours", async () => {
     const { client, calls } = fakeModal({})
     const provider = makeModalProvider(client, () => start)
@@ -348,6 +370,21 @@ describe("provider adapters", () => {
 })
 
 describe("provider catalog", () => {
+  it("offers the Dockerfile step on supported Linux image, snapshot and template fields", () => {
+    const fields = SANDBOX_PROVIDER_DEFINITIONS.flatMap((provider) =>
+      provider.profileFields
+        .filter((field) => field.supportsImageInstall)
+        .map((field) => [provider.id, field.key, field.visibleWhen?.value])
+    )
+    expect(fields).toEqual([
+      ["e2b", "template", undefined],
+      ["modal", "image", undefined],
+      ["vercel", "image", undefined],
+      ["daytona", "image", "linux"],
+      ["daytona", "snapshot", "linux"]
+    ])
+  })
+
   it("lists each provider's profile defaults and keeps its tokens secret", () => {
     const summary = Object.fromEntries(
       SANDBOX_PROVIDER_DEFINITIONS.map((definition) => [

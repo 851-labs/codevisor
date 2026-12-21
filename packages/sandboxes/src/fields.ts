@@ -36,6 +36,7 @@ export interface SandboxField {
   readonly capability?: string
   readonly visibleWhen?: { readonly key: string; readonly value: string }
   readonly replacedBy?: string
+  readonly supportsImageInstall?: boolean
 }
 
 export type SandboxFieldMaximums = Readonly<Record<string, number>>
