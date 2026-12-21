@@ -89,8 +89,9 @@ to skip the confirmation, for example when no terminal is attached. Homebrew use
 ## Custom Linux sandbox images
 
 For faster starts, preinstall Codevisor Server in your own Linux image. In Codevisor, open a
-sandbox profile and expand **Advanced** to copy the Dockerfile step. It works with an E2B
-template, a Modal image, a Linux Daytona image or snapshot, or a custom Vercel image.
+sandbox profile, expand **Advanced** and select **How to start sandboxes faster** to copy
+the Dockerfile step. It works with an E2B template, a Modal image, a Linux Daytona image
+or snapshot, or a custom Vercel image.
 
 Start with a Debian or Ubuntu image that has `curl`, CA certificates, Git, `tar`, `procps` and
 `sudo`. Run this step as root before switching to another user.
