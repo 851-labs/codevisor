@@ -267,7 +267,7 @@ struct WorkspaceInspectorView: View {
           if let size = checkoutSize.formatted(for: workspace.id) {
             detail("Size", icon: Image(systemName: "internaldrive"), value: size)
           }
-          if let machineName {
+          if tabs.contains(.machine), let machineName {
             detail(
               "Machine", icon: Image(systemName: machineSymbol ?? MachineIcon.fallback.systemImage), value: machineName)
           }

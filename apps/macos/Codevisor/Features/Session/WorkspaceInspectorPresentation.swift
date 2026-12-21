@@ -16,6 +16,7 @@ struct WorkspaceInspectorPresentation: ViewModifier {
     let project: Project
     let chat: ChatSession?
     let agent: ChatSession?
+    let tabs: [WorkspaceInspectorTab]
   }
 
   private struct InspectedPlace {
@@ -132,7 +133,7 @@ struct WorkspaceInspectorPresentation: ViewModifier {
 
   private func actions(for inspected: Inspected, isVisible: Bool) -> WorkspaceInspectorActions {
     WorkspaceInspectorActions(
-      isVisible: isVisible, tabs: tabs(for: inspected), harnessId: harnessChat(for: inspected)?.harnessId,
+      isVisible: isVisible, tabs: inspected.tabs, harnessId: harnessChat(for: inspected)?.harnessId,
       toggle: toggleInspector, show: showInspector)
   }
 
@@ -185,7 +186,7 @@ struct WorkspaceInspectorPresentation: ViewModifier {
       agents: shownTab(for: inspected) == .info ? chat.flatMap { childAgents?.children(of: $0) } ?? [] : [],
       store: store,
       harness: harness,
-      tabs: tabs(for: inspected),
+      tabs: inspected.tabs,
       tab: Binding(get: { shownTab(for: inspected) }, set: { tab = $0 }),
       media: media,
       fileTree: fileTree,
@@ -254,18 +255,14 @@ struct WorkspaceInspectorPresentation: ViewModifier {
     }
   }
 
-  private func showsHarness(_ inspected: Inspected) -> Bool {
-    guard inspected.workspace.selectedCenterTab != nil else { return inspected.chat != nil }
-    let pane = inspected.workspace.focusedPane
+  private func showsHarness(in workspace: Workspace, chat: ChatSession?) -> Bool {
+    guard workspace.selectedCenterTab != nil else { return chat != nil }
+    let pane = workspace.focusedPane
     return pane?.kind == .chat && pane?.chatSessionId != nil
   }
 
-  private func tabs(for inspected: Inspected) -> [WorkspaceInspectorTab] {
-    WorkspaceInspectorTab.available(showsHarness: showsHarness(inspected))
-  }
-
   private func shownTab(for inspected: Inspected) -> WorkspaceInspectorTab {
-    tab == .harness && !showsHarness(inspected) ? .info : tab
+    inspected.tabs.contains(tab) ? tab : .info
   }
 
   private func place(of inspected: Inspected, chat: ChatSession?, store: SessionStore?) -> InspectedPlace {
@@ -365,8 +362,11 @@ struct WorkspaceInspectorPresentation: ViewModifier {
   }
 
   private func inspected(_ workspace: Workspace, project: Project, chat: ChatSession?) -> Inspected {
-    Inspected(
-      workspace: workspace, project: project, chat: chat, agent: environment.botPages.agentPage(in: workspace))
+    let session = chat.flatMap { store?.activeController(for: $0) }
+    let tabs = WorkspaceInspectorTab.available(showsHarness: showsHarness(in: workspace, chat: chat), session: session)
+    return Inspected(
+      workspace: workspace, project: project, chat: chat, agent: environment.botPages.agentPage(in: workspace),
+      tabs: tabs)
   }
 
   private func project(serverId: String, id: UUID) -> Project? {
