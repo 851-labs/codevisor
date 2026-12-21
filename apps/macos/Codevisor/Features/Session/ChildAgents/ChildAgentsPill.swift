@@ -2,8 +2,6 @@ import CodevisorUI
 import SwiftUI
 
 struct ChildAgentsPill: View {
-  static let height: CGFloat = 28
-
   let content: ChildAgentsPillContent
   let glassNamespace: Namespace.ID
   @State private var isShowingChildren = false
@@ -37,11 +35,8 @@ private struct ChildAgentsPillLabel: View {
   let summary: ChildAgentsSummary
 
   var body: some View {
-    HStack(spacing: 4) {
+    ComposerAccessoryLabel(Text(summary.title).monospacedDigit()) {
       glyph
-        .frame(width: 18)
-      Text(summary.title)
-        .monospacedDigit()
     }
     .fixedSize()
   }
@@ -51,7 +46,7 @@ private struct ChildAgentsPillLabel: View {
     if summary.isWorking {
       AgentActivityIndicator(color: .secondary)
     } else if let harnessId = summary.sharedHarnessId {
-      HarnessIcon(harnessId: harnessId, fallbackSymbolName: "bubble.and.pencil", size: SidebarRowIcon.size)
+      HarnessIcon(harnessId: harnessId, fallbackSymbolName: "bubble.and.pencil", size: ComposerAccessoryRow.iconSize)
         .foregroundStyle(.secondary)
     } else {
       Circle()
@@ -75,10 +70,9 @@ private struct ChildAgentsPillButtonBody: View {
 
   var body: some View {
     configuration.label
-      .font(.system(size: 12))
       .padding(.leading, 6)
       .padding(.trailing, 10)
-      .frame(height: ChildAgentsPill.height)
+      .frame(height: ComposerAccessoryRow.height)
       .background(Capsule().fill(isHovered ? Color.primary.opacity(0.06) : .clear))
       .contentShape(Capsule())
       .contentShape(.focusEffect, Capsule())

@@ -111,7 +111,18 @@ struct ChatScreen: View {
       }
       .focusesComposerAfterAddToChat(controller, focus: focus)
       .overlay { initialLoadingOverlay }
-      .overlay(alignment: .bottom) { bottomChromeOverlay }
+      .overlay {
+        TranscriptReconnectStatus(controller: controller, isReady: isInitialTranscriptReady) { showsReconnect in
+          bottomChromeOverlay(showsReconnect: showsReconnect)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .overlay(alignment: .top) {
+              if isReadOnly, showsReconnect {
+                TranscriptReconnectIndicator()
+                  .padding(.top, paneHeaderClearance + 8)
+              }
+            }
+        }
+      }
       .overlay(alignment: .topTrailing) { findBarOverlay.padding(.top, paneHeaderClearance) }
       .focusedValue(\.transcriptFind, presentationSurface.findModel)
       .overlay { livePreviewPiPOverlay.padding(.top, paneHeaderClearance) }

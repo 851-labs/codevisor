@@ -92,6 +92,16 @@ extension SessionController {
     model != nil && model === cachedTranscriptModel
   }
 
+  public var isReconnectingCachedTranscript: Bool {
+    guard showsCachedTranscript, presentedThread == nil, transcriptSandboxPower == nil else { return false }
+    guard !isAwaitingInitialHistory else { return false }
+    switch status {
+    case .connecting: return true
+    case .idle: return !isServerReady
+    case .failed: return false
+    }
+  }
+
   func preserveTranscriptForReconnect() {
     guard let model, !showsCachedTranscript else { return }
     model.shutdown()

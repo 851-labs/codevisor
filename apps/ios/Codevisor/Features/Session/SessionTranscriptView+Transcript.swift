@@ -98,7 +98,7 @@ extension SessionTranscriptView {
           allowsLiveTextAnimation: textAnimationVisibility.isVisible,
           reduceMotion: reduceMotion,
           scrollIndicatorBottomInset: transcriptBottomObstruction + 6,
-          topContentClearance: topContentClearance,
+          topContentClearance: topContentClearance + reconnectIndicatorHeight,
           bottomContentClearance: transcriptBottomObstruction + Self.transcriptBottomBreathingRoom
         ),
         callbacks: TranscriptSurfaceCallbacks(
