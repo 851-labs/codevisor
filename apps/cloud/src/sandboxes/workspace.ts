@@ -51,12 +51,15 @@ export const startRequestedAgent = async (
   if (agent === undefined) return {}
 
   await log(`Waiting for ${agent.harness} to be installed and signed in on ${sandbox.name}`)
+  const waitingAt = clock.now()
   await waitForHarness(reach, agent.harness, clock)
+  const waited = `Waited ${clock.now() - waitingAt} ms for ${agent.harness}`
   if (agent.createdByAgentMachineId !== undefined) {
-    await log(`${agent.title} starts from the machine of the agent that asked for it`)
+    await log(`${waited}. ${agent.title} starts from the machine of the agent that asked for it`)
     return {}
   }
   await beforeLaunch()
+  const startingAt = clock.now()
   const started = await reach.request("POST", "/v1/agents", {
     prompt: agent.prompt,
     title: agent.title,
@@ -67,7 +70,9 @@ export const startRequestedAgent = async (
     ...(agent.labels === undefined ? {} : { labels: agent.labels }),
     ...(agent.standalone === true ? { standalone: true } : {})
   })
-  await log(`Started ${agent.title} on ${sandbox.name}`)
+  await log(
+    `${waited}. Started ${agent.title} on ${sandbox.name} in ${clock.now() - startingAt} ms`
+  )
   const agentId = field(started, "agentId")
   if (typeof agentId !== "string") throw new Error("The sandbox didn't say which agent it started")
   const workspaceId = field(started, "workspaceId")

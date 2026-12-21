@@ -1,4 +1,4 @@
-import type { CloudMachinePresence, Sandbox, SandboxSetupStage } from "@codevisor/api"
+import type { CloudMachinePresence, Sandbox } from "@codevisor/api"
 import {
   bootstrapMachine,
   installWindowsMachine,
@@ -9,8 +9,7 @@ import {
   type SandboxRelease
 } from "@codevisor/sandboxes/core"
 
-import { cloneProject } from "./clone.js"
-import { pushEnvironment } from "./environment-push.js"
+import { pushPreferences } from "./environment-push.js"
 import { messageOf } from "./errors.js"
 import {
   connectFor,
@@ -21,12 +20,14 @@ import {
   type RecordWriter
 } from "./manager-deps.js"
 import { restoreFromPackage } from "./package-restore.js"
+import { prepareWorkspace } from "./prepare-workspace.js"
 import type { StoredSandbox } from "./records.js"
 import { recoverMachine } from "./recover-machine.js"
 import { sandboxReach } from "./sandbox-reach.js"
 import { SETUP_HEARTBEAT_MS } from "./setup-lease.js"
+import { stepper } from "./setup-steps.js"
 import { cleanFailedProvision } from "./teardown.js"
-import { placeWorkspace, startRequestedAgent } from "./workspace.js"
+import { startRequestedAgent } from "./workspace.js"
 
 const JOIN_TIMEOUT_MS = 3 * 60 * 1000
 const JOIN_POLL_MS = 1000
@@ -196,39 +197,7 @@ const finishSetup = async (
   const steps = stepper(deps, record)
   const sandbox = record.current()
   const reach = sandboxReach(provider, sandbox)
-  if (!sandbox.steps?.some((step) => step.stage === "sync" && step.endedAt)) {
-    await steps.begin("sync")
-    let selected: string | undefined
-    if (sandbox.platform === "win32" && !sandbox.restoreFrom) {
-      selected = sandbox.agent?.harness ?? (await deps.records.existing(sandbox.id)).harnessId
-    }
-    const pushed = await pushEnvironment(reach, deps.environment, selected)
-    await say(
-      `Copied ${pushed.entries} settings and sign-ins, ${pushed.skillBlobs} skills and ${pushed.gitHosts.length} git sign-ins`
-    )
-    for (const failed of pushed.failedSteps) await say(`Applying on the sandbox failed: ${failed}`)
-    await steps.end("sync")
-  }
-  if (!sandbox.remoteProjectId) {
-    await record.update({ state: "cloning" })
-    if (!sandbox.cloneId) await steps.begin("clone")
-    await record.update({ setupAction: "placing" })
-    let cloned: string | undefined
-    if (sandbox.repoUrl !== undefined) {
-      cloned = await cloneProject(deps, record, provider, reach)
-      const { cloneId: _clone, cloneProgress: _progress, ...prepared } = record.current()
-      await record.replace(prepared)
-    }
-    const placed = await placeWorkspace(
-      reach,
-      record.current(),
-      cloned,
-      deps.services.runtime.newId,
-      () => isoNow(deps)
-    )
-    const { setupAction: _placing, ...placedRecord } = record.current()
-    await record.replace({ ...placedRecord, ...placed })
-  }
+  await prepareWorkspace({ deps, record, provider, reach, steps, say })
   const placed = record.current()
   const remoteProjectId = placed.remoteProjectId
   if (!remoteProjectId) throw new Error("The sandbox didn't report its project ID.")
@@ -265,18 +234,27 @@ const finishSetup = async (
     await deps.records.remove(restoring.restoreFrom)
   }
   await steps.end("clone")
-  await say(`${sandbox.name} is ready`)
+  const elapsed = deps.services.runtime.clock.now() - Date.parse(sandbox.createdAt)
+  await say(`${sandbox.name} is ready. Setup took ${elapsed} ms`)
   const {
     provisionId: _attempt,
     setupOwner: _owner,
     setupAction: _action,
     ...ready
   } = record.current()
-  return record.replace({
+  const result = await record.replace({
     ...ready,
     state: "ready",
     lastActiveAt: isoNow(deps)
   })
+  if (sandbox.platform === "linux") {
+    deps.services.runtime.detach(
+      pushPreferences(reach, deps.environment).catch((cause: unknown) =>
+        say(`Copying sandbox preferences failed: ${messageOf(cause)}`)
+      )
+    )
+  }
+  return result
 }
 
 const installAndJoin = async (
@@ -362,33 +340,3 @@ const outputTail = (output: string): ReadonlyArray<string> =>
     .map((line) => line.trimEnd())
     .filter((line) => line !== "")
     .slice(-40)
-
-interface Stepper {
-  readonly begin: (stage: SandboxSetupStage) => Promise<void>
-  readonly end: (stage: SandboxSetupStage) => Promise<void>
-  readonly through: (stage: SandboxSetupStage) => Promise<void>
-}
-
-const stepper = (deps: ManagerDeps, record: RecordWriter): Stepper => {
-  const planned = (stage: SandboxSetupStage) => record.current().plan?.includes(stage) === true
-  const begin = async (stage: SandboxSetupStage) => {
-    if (!planned(stage)) return
-    const steps = (record.current().steps ?? []).filter((step) => step.stage !== stage)
-    await record.update({ steps: [...steps, { stage, startedAt: isoNow(deps) }] })
-  }
-  const end = async (stage: SandboxSetupStage) => {
-    if (!planned(stage)) return
-    const steps = (record.current().steps ?? []).map((step) =>
-      step.stage === stage ? { ...step, endedAt: isoNow(deps) } : step
-    )
-    await record.update({ steps })
-  }
-  return {
-    begin,
-    end,
-    through: async (stage) => {
-      await begin(stage)
-      await end(stage)
-    }
-  }
-}
