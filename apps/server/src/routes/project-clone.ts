@@ -45,6 +45,7 @@ import {
 } from "../server-context.js"
 import { reachableCloneUrl } from "./project-clone-access.js"
 import { startCloneOnNewBranch } from "./project-clone-branch.js"
+import { startCloneJob } from "./project-clone-jobs.js"
 import { logCloneFailure } from "./project-clone-log.js"
 import { cloneBaseFolder } from "./project-clone-settings.js"
 import { cloneDirectoryName, looksLikeGitUrl } from "./project-git-url.js"
@@ -69,15 +70,25 @@ export const cancelProjectSetup = (projectId: string): boolean => {
 export const routeProjectFromGit = async (
   context: ProjectSetupContext,
   request: IncomingMessage,
-  response: ServerResponse
+  response: ServerResponse,
+  background: boolean
 ): Promise<void> => {
   const payload = await readSchema(request, CreateProjectFromGitRequestSchema)
+  if (background) {
+    const id = payload.id ?? randomUUID()
+    startCloneJob(context.services, id, async (progress) => {
+      const setup = await setUpProjectFromGit({ ...context, progress }, { ...payload, id })
+      return probeProject(context.services.checkouts, context.serverId, setup.project)
+    })
+    return writeJson(response, 202, { cloneId: id })
+  }
   const setUp = await setUpProjectFromGit(context, payload)
   const project = await probeProject(context.services.checkouts, context.serverId, setUp.project)
   writeJson(response, setUp.adopted ? 200 : 201, project)
 }
 
 export interface ProjectSetupContext {
+  readonly progress?: (progress: ProjectCloneProgress) => void
   readonly services: CodevisorServerServices
   readonly fanout: EventFanout
   readonly serverId: string
@@ -94,13 +105,18 @@ export const setUpProjectFromGit = async (
   payload: CreateProjectFromGitRequest
 ): Promise<ProjectSetUp> => {
   const clone = cloneRequest(payload)
-  const environment = await gitEnvironment(context.services)
-
-  const existing = await existingProjectFor(context.services, context.serverId, clone.repoUrl)
-  if (existing !== undefined) return adoptExistingProject(context, clone, existing)
-  assertNotSettingUp(clone.repository)
-
-  return cloneNewProject(context, clone, environment)
+  const id = payload.id ?? randomUUID()
+  assertNotSettingUp(clone.repository, id)
+  const setup = beginSetup(context, clone, id)
+  try {
+    const environment = await gitEnvironment(context.services)
+    const existing = await existingProjectFor(context.services, context.serverId, clone.repoUrl)
+    if (setup.controller.signal.aborted) throw new CloneError("Clone cancelled", "cancelled")
+    if (existing !== undefined) return await adoptExistingProject(context, clone, existing)
+    return await cloneNewProject(context, clone, environment, setup)
+  } finally {
+    activeSetups.delete(setupKey(id))
+  }
 }
 
 interface CloneRequest {
@@ -171,8 +187,8 @@ const adoptExistingProject = async (
   return { project, adopted: true }
 }
 
-const assertNotSettingUp = (repository: string): void => {
-  if (isSettingUp(repository)) {
+const assertNotSettingUp = (repository: string, id: string): void => {
+  if (activeSetups.has(setupKey(id)) || isSettingUp(repository)) {
     throw new HttpFailure(
       409,
       "This repository is already being set up on this machine",
@@ -187,10 +203,10 @@ const isSettingUp = (repository: string): boolean =>
 const cloneNewProject = async (
   context: ProjectSetupContext,
   clone: CloneRequest,
-  environment: NodeJS.ProcessEnv
+  environment: NodeJS.ProcessEnv,
+  setup: CloneSetup
 ): Promise<ProjectSetUp> => {
   const { checkouts } = context.services
-  const setup = beginSetup(context, clone)
   let createdFolder: string | undefined
   try {
     await setup.publish({ state: "started" })
@@ -257,21 +273,26 @@ const cloneNewProject = async (
     await setup.publish(failedUpdate(cause, clone.repoUrl, setup.startedAt))
     if (createdFolder !== undefined) await checkouts.removeDirectory(createdFolder)
     throw cause
-  } finally {
-    activeSetups.delete(setupKey(setup.projectId))
   }
 }
 
-const beginSetup = (context: ProjectSetupContext, clone: CloneRequest): CloneSetup => {
-  const projectId = clone.payload.id ?? randomUUID()
+const beginSetup = (
+  context: ProjectSetupContext,
+  clone: CloneRequest,
+  projectId: string
+): CloneSetup => {
   const controller = new AbortController()
   activeSetups.set(setupKey(projectId), { controller, repository: clone.repository })
-  const publish = makeProjectSetupPublisher(
+  const send = makeProjectSetupPublisher(
     context.services.db,
     context.fanout,
     projectId,
     clone.repoUrl
   )
+  const publish: ProjectSetupPublisher = (detail) => {
+    if (detail.progress) context.progress?.(detail.progress)
+    return send(detail)
+  }
   return { projectId, controller, publish, startedAt: Date.now() }
 }
 

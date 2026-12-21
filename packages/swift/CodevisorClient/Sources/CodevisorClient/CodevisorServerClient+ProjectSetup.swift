@@ -166,6 +166,22 @@ private struct ReadProjectEnvFilesBody: Encodable {
   var paths: [String]
 }
 
+private enum CloneResponse: Decodable {
+  case pending(UUID)
+  case completed(ServerProject)
+
+  private enum CodingKeys: String, CodingKey { case cloneId }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    if let id = try container.decodeIfPresent(UUID.self, forKey: .cloneId) {
+      self = .pending(id)
+    } else {
+      self = .completed(try ServerProject(from: decoder))
+    }
+  }
+}
+
 private struct PublishProjectRemoteBody: Encodable {
   var url: String
   var initialize: Bool
@@ -223,7 +239,16 @@ extension CodevisorServerClient {
   }
 
   public func setUpProjectFromGit(_ request: ServerProjectSetupRequest) async throws -> ServerProject {
-    try await send("/v1/projects/from-git", method: "POST", body: request, timeout: 1800)
+    var response: CloneResponse = try await send("/v1/projects/from-git?background=1", method: "POST", body: request)
+    while true {
+      try Task.checkCancellation()
+      switch response {
+      case let .completed(project): return project
+      case let .pending(id):
+        response = try await get("/v1/projects/from-git/\(id.uuidString)")
+        if case .pending = response { try await Task.sleep(for: .seconds(1)) }
+      }
+    }
   }
 
   public func cancelProjectSetup(id: UUID) async throws {

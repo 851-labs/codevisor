@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises"
+
 import { isExternalClientKey } from "@codevisor/api"
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server"
 
@@ -13,7 +15,7 @@ import { codevisorPluginTools } from "./codevisor-plugin-tools.js"
 import { codevisorToolName } from "./codevisor-tool-aliases.js"
 import { toolInputSchema } from "./codevisor-tool-schema.js"
 import { shapedToolResult } from "./codevisor-tool-shapes.js"
-import type { UnknownRecord } from "./unknown-values.js"
+import { recordOrEmpty, type UnknownRecord } from "./unknown-values.js"
 
 export { CODEVISOR_TOOL_ALIASES, codevisorToolName } from "./codevisor-tool-aliases.js"
 export { CODEVISOR_BOT_TOOL_NAMES } from "./codevisor-api-tools.js"
@@ -49,7 +51,8 @@ const invokeApiTool = async (
 
   const headers = bearerHeaders(await getBearerToken(), context)
   const request = requestBody(spec, context, args, url)
-  const response = await fetch(url, requestInit(spec, context, headers, request))
+  const init = requestInit(spec, context, headers, request)
+  const response = await sendRequest(spec, url, init)
   if (!response.ok) throw await responseError(spec, response)
 
   if (spec.response === "image") {
@@ -62,6 +65,26 @@ const invokeApiTool = async (
     return resourceResult(url, response, bytes)
   }
   return textResult(response, shapedText(spec, await response.text()), request.clampedToMs)
+}
+
+const sendRequest = async (spec: CodevisorApiToolSpec, url: URL, init: RequestInit) => {
+  if (spec.name !== "projects.clone") return fetch(url, init)
+
+  url.searchParams.set("background", "1")
+  let response = await fetch(url, init)
+  while (response.status === 202) {
+    const id = recordOrEmpty(await response.json()).cloneId
+    if (typeof id !== "string" || !id || id === "." || id === "..")
+      throw new Error("The server didn't return a clone ID")
+    const status = new URL(url.pathname + "/" + encodeURIComponent(id), url)
+    response = await fetch(status, {
+      method: "GET",
+      headers: init.headers ?? {},
+      signal: init.signal ?? null
+    })
+    if (response.status === 202) await sleep(1000, undefined, { signal: init.signal ?? undefined })
+  }
+  return response
 }
 
 const shapedText = (spec: CodevisorApiToolSpec, text: string): string => {

@@ -122,6 +122,7 @@ export const Sandbox = Schema.Struct({
   placeholderPending: Schema.optional(Schema.Boolean),
   plan: Schema.optional(Schema.Array(SandboxSetupStage)),
   steps: Schema.optional(Schema.Array(SandboxSetupStep)),
+  cloneProgress: Schema.optional(Schema.String),
   harnessId: Schema.optional(Schema.String),
   agent: Schema.optional(SandboxAgentStart),
   agentId: Schema.optional(Schema.String),

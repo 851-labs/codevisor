@@ -18,7 +18,7 @@ struct SandboxStartup {
     client: any SandboxClienting
   ) async throws -> ServerSandbox {
     let deadline = ContinuousClock.now + .seconds(30 * 60)
-    while ContinuousClock.now < deadline {
+    while true {
       try Task.checkCancellation()
       let machine = try await sandbox(id, client: client)
       if let failure = Self.sandboxFailure(machine) {
@@ -26,9 +26,11 @@ struct SandboxStartup {
       }
       tracker?.apply(machine)
       if machine.resolvedState == .ready { return machine }
+      if machine.resolvedState != .cloning, ContinuousClock.now >= deadline {
+        throw SandboxSetupError(message: "The \(target.machineNoun) took too long to start")
+      }
       try await Task.sleep(for: .seconds(1))
     }
-    throw SandboxSetupError(message: "The \(target.machineNoun) took too long to start")
   }
 
   func sandbox(

@@ -1,4 +1,4 @@
-import type { Schema } from "effect"
+import { Schema } from "effect"
 
 import {
   ApplyGitSignInsRequest,
@@ -13,6 +13,7 @@ import {
   CreateProjectFromGitRequest,
   Project,
   ProjectCloneAccess,
+  ProjectCloneProgress,
   ProjectCloneSettings,
   ProjectSetupSource,
   PublishProjectRemoteRequest,
@@ -31,8 +32,14 @@ export const projectSetupRequestSchemas: Partial<Record<Endpoint, Schema.Constra
   "POST /v1/projects/:id/remote": PublishProjectRemoteRequest
 }
 
+const cloneResponse = Schema.Union([
+  Project,
+  Schema.Struct({ cloneId: Schema.String, progress: Schema.optional(ProjectCloneProgress) })
+])
+
 export const projectSetupResponseSchemas: Partial<Record<Endpoint, Schema.Constraint>> = {
-  "POST /v1/projects/from-git": Project,
+  "POST /v1/projects/from-git": cloneResponse,
+  "GET /v1/projects/from-git/:id": cloneResponse,
   "GET /v1/projects/clone-settings": ProjectCloneSettings,
   "PUT /v1/projects/clone-settings": ProjectCloneSettings,
   "GET /v1/projects/:id/setup-source": ProjectSetupSource,

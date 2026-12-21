@@ -113,6 +113,9 @@ export const fakeSandboxWorld = async (
     return answer(path, body)
   }
   const answer = async (path: string, body: unknown): Promise<ExecResult> => {
+    if (path === "/v1/projects/from-git?background=1")
+      return ok(JSON.stringify({ cloneId: "clone" }))
+    if (path === "/v1/projects/from-git/clone") return ok(JSON.stringify({ id: "remote-project" }))
     if (path === "/v1/workspaces") return ok(JSON.stringify(world.workspaces))
     if (path === "/v1/harnesses") {
       const state = world.harnessAuth.shift()
@@ -133,7 +136,6 @@ export const fakeSandboxWorld = async (
       return ok(JSON.stringify({ workspaceId: "ws-1", chats: true, work: true }))
     if (path !== "/v1/gateway/invoke") return ok("{}")
     const toolPath = field(body, "path")
-    if (toolPath === "codevisor.projects.clone") return tool({ projectId: "remote-project" })
     if (toolPath === "codevisor.agents.list") return tool({ items: [] })
     if (toolPath === "codevisor.shell.activity") return tool({ running: 0 })
     return tool({})

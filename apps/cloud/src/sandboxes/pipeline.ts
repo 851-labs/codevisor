@@ -9,6 +9,7 @@ import {
   type SandboxRelease
 } from "@codevisor/sandboxes/core"
 
+import { cloneProject } from "./clone.js"
 import { pushEnvironment } from "./environment-push.js"
 import { messageOf } from "./errors.js"
 import {
@@ -133,7 +134,8 @@ const resumeSteps = async (
   const { provider } = await connectFor(deps, sandbox)
   if (!sandbox.providerMachineId)
     throw new Error("Cloud restarted during VM creation. Retry setup.")
-  if (sandbox.setupAction && sandbox.setupAction !== "restored") {
+  const resumingClone = sandbox.setupAction === "placing" && sandbox.cloneId !== undefined
+  if (sandbox.setupAction && sandbox.setupAction !== "restored" && !resumingClone) {
     throw new Error(
       "Cloud restarted during a workspace operation. Setup stopped to avoid repeating it."
     )
@@ -209,10 +211,20 @@ const finishSetup = async (
   }
   if (!sandbox.remoteProjectId) {
     await record.update({ state: "cloning" })
-    await steps.begin("clone")
+    if (!sandbox.cloneId) await steps.begin("clone")
     await record.update({ setupAction: "placing" })
-    const placed = await placeWorkspace(reach, record.current(), deps.services.runtime.newId, () =>
-      isoNow(deps)
+    let cloned: string | undefined
+    if (sandbox.repoUrl !== undefined) {
+      cloned = await cloneProject(deps, record, provider, reach)
+      const { cloneId: _clone, cloneProgress: _progress, ...prepared } = record.current()
+      await record.replace(prepared)
+    }
+    const placed = await placeWorkspace(
+      reach,
+      record.current(),
+      cloned,
+      deps.services.runtime.newId,
+      () => isoNow(deps)
     )
     const { setupAction: _placing, ...placedRecord } = record.current()
     await record.replace({ ...placedRecord, ...placed })

@@ -7,6 +7,7 @@ import type { SandboxStore } from "./store.js"
 const StoredSandbox = Schema.Struct({
   ...Sandbox.fields,
   provisionId: Schema.optional(Schema.String),
+  cloneId: Schema.optional(Schema.String),
   setupOwner: Schema.optional(Schema.String),
   setupAction: Schema.optional(Schema.Literals(["placing", "starting", "restoring", "restored"])),
   cancelled: Schema.optional(Schema.Boolean)
