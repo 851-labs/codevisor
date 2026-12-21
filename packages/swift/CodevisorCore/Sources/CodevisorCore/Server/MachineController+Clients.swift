@@ -114,7 +114,7 @@ extension MachineController {
 
   public func keepSandboxAwake(forMachineId id: String) async {
     guard let cloud = cloudMachine(forMachineId: id), let origin = cloud.ephemeral,
-      let sandboxId = sandboxMachineProfiles.sandboxId(forDevice: cloud.deviceId, ownedBy: origin.ownerDeviceId),
+      let sandboxId = sandboxMachineProfiles.record(forDevice: cloud.deviceId, ownedBy: origin.ownerDeviceId)?.id,
       let owner = sandboxOwnerClient(of: origin)
     else { return }
     _ = try? await owner.wakeSandbox(id: sandboxId)

@@ -29,6 +29,7 @@ struct UpdatesSettingsScreen: View {
       summarySection
       if hasLoaded {
         machineSections
+        SandboxUpdateSection(center: center)
       }
     }
     .navigationTitle("Updates")
@@ -72,7 +73,7 @@ struct UpdatesSettingsScreen: View {
           ProgressView()
         }
         VStack(alignment: .leading, spacing: 2) {
-          Text(summaryTitle)
+          Text(center.summaryTitle)
             .font(.headline)
           if let refreshed = center.lastRefreshedAt {
             Text("Last checked \(refreshed.formatted(date: .omitted, time: .shortened))")
@@ -85,22 +86,12 @@ struct UpdatesSettingsScreen: View {
         Button(center.isUpdatingAll ? "Updating…" : "Update All") {
           Task { await center.updateAll() }
         }
-        .disabled(center.isUpdatingAll || center.isCheckingForUpdates)
+        .disabled(center.hasUpdateInFlight || center.isCheckingForUpdates)
       }
     } footer: {
       if let notice = center.updateAllNotice {
         Label(notice, systemImage: "exclamationmark.triangle")
       }
-    }
-  }
-
-  private var summaryTitle: String {
-    if center.isUpdatingAll { return "Updating…" }
-    if !hasLoaded { return "Checking for updates…" }
-    switch center.availableCount {
-    case 0: return "Everything is up to date"
-    case 1: return "1 update available"
-    case let count: return "\(count) updates available"
     }
   }
 

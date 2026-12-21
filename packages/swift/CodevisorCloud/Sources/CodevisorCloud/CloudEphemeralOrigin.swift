@@ -15,7 +15,12 @@ public struct CloudEphemeralOrigin: Codable, Equatable, Sendable {
     switch provider {
     case "e2b": "E2B"
     case "modal": "Modal"
+    case "daytona": "Daytona"
+    case "vercel": "Vercel Sandbox"
+    case "instabox": "InstaBox"
+    case "runpod": "Runpod"
     case "tart": "Tart"
+    case "tart-orchard": "Tart Orchard"
     case "apple-container": "Apple Containers"
     default: provider
     }
