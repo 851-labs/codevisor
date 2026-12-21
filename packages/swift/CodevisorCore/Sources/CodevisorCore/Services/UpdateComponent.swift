@@ -27,9 +27,12 @@ public struct UpdateComponent: Identifiable, Equatable, Sendable {
   public var progress: Double?
   public var notes: String?
   public var canCancel = false
+  var sandboxProvider: SandboxUpdateGroup.ID?
 
   @MainActor
-  static func server(machine: CodevisorMachine, connection: MachineConnection) -> UpdateComponent {
+  static func server(
+    machine: CodevisorMachine, connection: MachineConnection, sandboxProvider: SandboxUpdateGroup.ID? = nil
+  ) -> UpdateComponent {
     let info = connection.updateInfo
     let migration = connection.updatePhase == .idle ? connection.dataUpgradeProgress : nil
     let phase = serverPhase(connection, migration: migration)
@@ -51,7 +54,8 @@ public struct UpdateComponent: Identifiable, Equatable, Sendable {
       updateAvailable: info?.updateAvailable ?? false,
       phase: phase,
       statusMessage: phase == .updating ? (migration?.name ?? connection.updateStatusMessage) : nil,
-      progress: phase == .updating ? (migration?.fractionCompleted ?? connection.updateProgress) : nil
+      progress: phase == .updating ? (migration?.fractionCompleted ?? connection.updateProgress) : nil,
+      sandboxProvider: sandboxProvider
     )
   }
 

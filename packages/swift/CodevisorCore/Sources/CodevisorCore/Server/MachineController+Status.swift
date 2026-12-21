@@ -3,7 +3,7 @@ import Foundation
 import os
 
 extension MachineController {
-  public func refreshStatus(for id: String) async {
+  public func refreshStatus(for id: String, afterUpdate: Bool = false) async {
     let client = client(for: id)
     let connection = connection(for: id)
     do {
@@ -25,7 +25,7 @@ extension MachineController {
       if id == CodevisorMachine.local.id, let deviceId = info.cloudDeviceId {
         pruneCloudTwinRecords(deviceId: deviceId)
       }
-      guard !isSandbox(id) else { return }
+      guard afterUpdate || !isSandbox(id) else { return }
       do {
         connection.updateInfo = try await client.updateInfo(
           refresh: true,

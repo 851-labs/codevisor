@@ -32,6 +32,7 @@ struct UpdateCenterView: View {
         ForEach(center.machineGroups) { group in
           machineSection(group)
         }
+        SandboxUpdateSection(center: center)
       }
     }
     .formStyle(.grouped)
@@ -46,7 +47,7 @@ struct UpdateCenterView: View {
     Section {
       HStack(alignment: .center, spacing: 16) {
         VStack(alignment: .leading, spacing: 3) {
-          Text(summaryTitle)
+          Text(center.summaryTitle)
           Text(summaryDetail)
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -65,7 +66,7 @@ struct UpdateCenterView: View {
             BusyButtonLabel(title: "Update All", isBusy: center.isUpdatingAll)
           }
           .buttonStyle(.borderedProminent)
-          .disabled(center.isUpdatingAll || center.isCheckingForUpdates)
+          .disabled(center.hasUpdateInFlight || center.isCheckingForUpdates)
         }
       }
       .padding(.vertical, 4)
@@ -75,16 +76,6 @@ struct UpdateCenterView: View {
           .foregroundStyle(.secondary)
           .font(.callout)
       }
-    }
-  }
-
-  private var summaryTitle: String {
-    if center.isUpdatingAll { return "Updating…" }
-    if !hasLoaded { return "Checking for updates…" }
-    switch center.availableCount {
-    case 0: return "Everything is up to date"
-    case 1: return "1 update available"
-    case let count: return "\(count) updates available"
     }
   }
 

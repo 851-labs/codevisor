@@ -77,6 +77,34 @@ struct SandboxMachineProfilesTests {
 
     #expect(controller.availability(for: studioB.id) == .ready)
     #expect(controller.sandboxPower(forMachineId: studioB.id) == SandboxMachinePower(sandboxId: "b", power: .paused))
+    await controller.refreshStatus(for: studioA.id)
+    await controller.refreshStatus(for: studioB.id)
+    let center = UpdateCenter(machines: controller, appUpdate: AppUpdateModel(currentVersion: "1"))
+    await center.refresh(force: true)
+    #expect(center.sandboxGroups.flatMap(\.servers).map(\.machineId) == [studioA.id])
+    #expect(controller.serverUpdateInfo(for: studioB.id) == nil)
+    #expect(ownerFake.wokenIds.isEmpty)
+  }
+
+  @Test("Updates separates two accounts at the same provider and excludes machines still being set up")
+  func providerAccounts() async {
+    let controller = makeController()
+    defer { controller.stopEventSync() }
+    let client = SandboxOwnerFakeServerClient(
+      sandboxes: [
+        .init(id: "a", vendor: "tart", name: "A", state: "ready", accountId: "first", deviceId: "studio-a"),
+        .init(id: "b", vendor: "tart", name: "B", state: "ready", accountId: "second", deviceId: "studio-b"),
+        .init(id: "c", vendor: "tart", name: "C", state: "syncing", accountId: "first", deviceId: "orphan"),
+      ], profiles: [],
+      providers: [
+        .init(id: "first", vendor: "tart", label: "Office"),
+        .init(id: "second", vendor: "tart", label: "Home"),
+      ])
+    await controller.sandboxMachineProfiles.load(from: [SandboxOwner(deviceId: "owner", client: client)])
+    for machine in [studioA, studioB, orphan] { await controller.refreshStatus(for: machine.id) }
+    let center = UpdateCenter(machines: controller, appUpdate: AppUpdateModel(currentVersion: "1"))
+    #expect(center.sandboxGroups.map(\.title) == ["Tart · Home", "Tart · Office"])
+    #expect(center.sandboxGroups.map(\.machineIds) == [[studioB.id], [studioA.id]])
   }
 
   @Test("A queued workspace archive wakes its paused host so the server can accept the change")
@@ -176,13 +204,17 @@ struct SandboxMachineProfilesTests {
 private final class SandboxOwnerFakeServerClient: CodevisorServerClienting, @unchecked Sendable {
   let sandboxes: [ServerSandbox]
   let profiles: [ServerSandboxProfile]
+  let providers: [ServerSandboxProvider]
   var failing = false
   var wokenIds: [String] = []
 
-  init(sandboxes: [ServerSandbox], profiles: [ServerSandboxProfile]) {
+  init(sandboxes: [ServerSandbox], profiles: [ServerSandboxProfile], providers: [ServerSandboxProvider] = []) {
     self.sandboxes = sandboxes
     self.profiles = profiles
+    self.providers = providers
   }
+
+  func sandboxProviders() async throws -> [ServerSandboxProvider] { providers }
 
   func sandboxes() async throws -> [ServerSandbox] {
     if failing { throw CodevisorServerClientError.invalidResponse }

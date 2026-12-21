@@ -17,10 +17,16 @@ public final class UpdateCenter {
     case running(Task<Void, Never>, forced: Bool)
   }
 
+  private enum UpdateScope: Equatable {
+    case all
+    case sandboxes
+  }
+
   private var refreshState = RefreshState.idle
   public private(set) var isCheckingForUpdates = false
   private var hasDeferredRefresh = false
-  public private(set) var isUpdatingAll = false
+  private var updateScope: UpdateScope?
+  public var isUpdatingAll: Bool { updateScope == .all }
   public private(set) var lastRefreshedAt: Date?
   @ObservationIgnored private let now: @MainActor () -> Date
   public internal(set) var updateAllNotice: String?
@@ -45,15 +51,34 @@ public final class UpdateCenter {
   }
 
   public var components: [UpdateComponent] {
+    machineComponents + sandboxGroups.flatMap(\.servers)
+  }
+
+  private var machineComponents: [UpdateComponent] {
     appComponents + serverComponents + harnessComponents
   }
 
+  public var sandboxGroups: [SandboxUpdateGroup] {
+    SandboxUpdateGroup.groups(in: machines)
+  }
+
   public var availableCount: Int {
-    components.count(where: \.updateAvailable)
+    machineComponents.count(where: \.updateAvailable) + sandboxGroups.count(where: \.updateAvailable)
+  }
+
+  public var summaryTitle: String {
+    if isUpdatingAll { return "Updating…" }
+    if lastRefreshedAt == nil { return "Checking for updates…" }
+    switch availableCount {
+    case 0:
+      return sandboxGroups.contains(where: \.hasUncheckedServers) ? "No updates found" : "Everything is up to date"
+    case 1: return "1 update available"
+    case let count: return "\(count) updates available"
+    }
   }
 
   public var machineGroups: [UpdateMachineGroup] {
-    let byMachine = Dictionary(grouping: components, by: \.machineId)
+    let byMachine = Dictionary(grouping: machineComponents, by: \.machineId)
     return machines.persistentMachines.compactMap { machine in
       guard let rows = byMachine[machine.id], !rows.isEmpty else { return nil }
       return UpdateMachineGroup(
@@ -174,9 +199,9 @@ public final class UpdateCenter {
         dismissedHarnessFailures["harness:\(machineId):\(harness.id)"] = harness.lifecycle
       }
     }
-    for id in orderedMachineIds {
+    for id in machines.allMachines.map(\.id) {
       guard let connection = machines.connectionsById[id], connection.updatePhase != .updating else { continue }
-      if case .failed = connection.updatePhase, case .failed = connection.availability {
+      if !machines.isSandbox(id), case .failed = connection.updatePhase, case .failed = connection.availability {
         retryMachines.append(connection.machineId)
       }
       connection.updatePhase = .idle
@@ -244,7 +269,14 @@ public final class UpdateCenter {
   }
 
   public var hasUpdateInFlight: Bool {
-    isUpdatingAll || components.contains { $0.phase == .updating }
+    updateScope != nil || components.contains { $0.phase == .updating }
+  }
+
+  public func checkNewSandboxes() async {
+    while case let .running(running, _) = refreshState { await running.value }
+    guard !Task.isCancelled, !hasUpdateInFlight else { return }
+    let unchecked = sandboxGroups.flatMap(\.servers).filter { $0.installedVersion == nil }
+    await machines.refreshServerUpdates(for: unchecked.map(\.machineId), force: false)
   }
 
   public func backgroundRefresh() async {
@@ -279,6 +311,12 @@ public final class UpdateCenter {
     case .app:
       await appUpdate.installUpdate()
     case .server:
+      if let provider = component.sandboxProvider {
+        guard let group = sandboxGroups.first(where: { $0.id == provider }),
+          let current = group.servers.first(where: { $0.id == component.id }),
+          current.updateAvailable, current.phase != .updating
+        else { return }
+      }
       await machines.updateServer(machineId: component.machineId)
     case .harness:
       dismissedHarnessFailures[component.id] = nil
@@ -303,6 +341,12 @@ public final class UpdateCenter {
     await runDeferredRefreshIfSettled()
   }
 
+  public func updateSandboxes(in id: SandboxUpdateGroup.ID) async {
+    guard !hasUpdateInFlight, !isRefreshing, let group = sandboxGroups.first(where: { $0.id == id }) else { return }
+    await run(components: group.servers.filter(\.updateAvailable), scope: .sandboxes)
+    await runDeferredRefreshIfSettled()
+  }
+
   public func cancel(_ component: UpdateComponent) async {
     guard component.canCancel else { return }
 
@@ -313,11 +357,11 @@ public final class UpdateCenter {
     await refreshHarnesses(onMachine: component.machineId)
   }
 
-  private func run(components snapshot: [UpdateComponent]) async {
-    guard !isUpdatingAll, !snapshot.isEmpty else { return }
-    isUpdatingAll = true
+  private func run(components snapshot: [UpdateComponent], scope: UpdateScope = .all) async {
+    guard updateScope == nil, !snapshot.isEmpty else { return }
+    updateScope = scope
     updateAllNotice = nil
-    defer { isUpdatingAll = false }
+    defer { updateScope = nil }
     let run = UpdateAllRun(
       center: self,
       machines: machines,

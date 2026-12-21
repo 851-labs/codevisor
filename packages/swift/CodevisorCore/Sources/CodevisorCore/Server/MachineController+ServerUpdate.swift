@@ -5,24 +5,39 @@ extension MachineController {
     connectionsById.values.contains { $0.updatePhase == .updating }
   }
 
+  func isRunningSandbox(_ id: String) -> Bool {
+    guard let cloud = cloudMachine(forMachineId: id), let origin = cloud.ephemeral,
+      cloud.online, availability(for: id) == .ready, connectionsById[id]?.status?.isReachable == true,
+      sandboxPower(forMachineId: id) == nil
+    else { return false }
+
+    return sandboxMachineProfiles.record(forDevice: cloud.deviceId, ownedBy: origin.ownerDeviceId)?.ready != false
+  }
+
   public func refreshServerUpdates(force: Bool = false) async {
-    let machineIds = persistentMachines.map(\.id).filter { id in
-      connectionsById[id]?.status?.isReachable == true
-        && connectionsById[id]?.updatePhase != .updating
-    }
-    for machineId in machineIds {
-      let client = client(for: machineId)
-      guard
-        let update = try? await client.updateInfo(
-          refresh: force,
-          channel: serverUpdateChannel
-        )
-      else { continue }
-      connection(for: machineId).updateInfo = update
+    await refreshServerUpdates(for: allMachines.map(\.id), force: force)
+  }
+
+  func refreshServerUpdates(for machineIds: [String], force: Bool) async {
+    await withTaskGroup(of: Void.self) { group in
+      for id in machineIds {
+        group.addTask { await self.refreshServerUpdate(for: id, force: force) }
+      }
     }
   }
 
+  private func refreshServerUpdate(for id: String, force: Bool) async {
+    guard let connection = connectionsById[id], connection.status?.isReachable == true,
+      connection.updatePhase != .updating, !isSandbox(id) || isRunningSandbox(id)
+    else { return }
+
+    let update = try? await client(for: id).updateInfo(refresh: force, channel: serverUpdateChannel)
+    guard connection.updatePhase != .updating else { return }
+    if update != nil || isSandbox(id) { connection.updateInfo = update }
+  }
+
   public func updateServer(machineId: String, harnessIds: [String] = []) async {
+    if isSandbox(machineId), !isRunningSandbox(machineId) { return }
     let connection = connection(for: machineId)
     guard connection.updatePhase != .updating else { return }
 
@@ -49,7 +64,7 @@ extension MachineController {
       markFailed: { self.markFailed(for: machineId, message: $0) },
       scheduleRecovery: { self.connection(for: machineId).reconnector.connectionLost() },
       resumeEventStream: { self.resumeEventStream(for: machineId) },
-      refreshStatus: { await self.refreshStatus(for: machineId) },
+      refreshStatus: { await self.refreshStatus(for: machineId, afterUpdate: true) },
       refreshNavigation: { await self.refreshNavigationState(for: machineId) },
       probeDataUpgrade: { await self.probeDataUpgrade(for: machineId, client: client) }
     )

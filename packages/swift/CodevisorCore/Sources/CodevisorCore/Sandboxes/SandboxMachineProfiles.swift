@@ -33,7 +33,7 @@ public final class SandboxMachineProfiles {
 
   private var profilesByOwner: [String: [String: SandboxMachineProfile]] = [:]
   private var powersByOwner: [String: [String: SandboxMachinePower]] = [:]
-  private var sandboxIdsByOwner: [String: [String: String]] = [:]
+  private var recordsByOwner: [String: [String: Record]] = [:]
   private var restoringByOwner: [String: [UUID: RestoringWorkspace]] = [:]
 
   public init() {}
@@ -50,8 +50,15 @@ public final class SandboxMachineProfiles {
     restoringByOwner.values.reduce(into: [:]) { all, owned in all.merge(owned) { current, _ in current } }
   }
 
-  func sandboxId(forDevice deviceId: String, ownedBy ownerDeviceId: String) -> String? {
-    sandboxIdsByOwner[ownerDeviceId]?[deviceId]
+  struct Record: Equatable, Sendable {
+    let id: String
+    let ready: Bool
+    let accountId: String?
+    let accountName: String?
+  }
+
+  func record(forDevice deviceId: String, ownedBy ownerDeviceId: String) -> Record? {
+    recordsByOwner[ownerDeviceId]?[deviceId]
   }
 
   func setPower(_ power: SandboxPower, device deviceId: String, ownedBy ownerDeviceId: String) {
@@ -74,7 +81,7 @@ public final class SandboxMachineProfiles {
   private func store(_ loaded: OwnerSandboxes, for ownerDeviceId: String) {
     if profilesByOwner[ownerDeviceId] != loaded.profiles { profilesByOwner[ownerDeviceId] = loaded.profiles }
     if powersByOwner[ownerDeviceId] != loaded.powers { powersByOwner[ownerDeviceId] = loaded.powers }
-    if sandboxIdsByOwner[ownerDeviceId] != loaded.sandboxIds { sandboxIdsByOwner[ownerDeviceId] = loaded.sandboxIds }
+    if recordsByOwner[ownerDeviceId] != loaded.records { recordsByOwner[ownerDeviceId] = loaded.records }
     if restoringByOwner[ownerDeviceId] != loaded.restoring { restoringByOwner[ownerDeviceId] = loaded.restoring }
   }
 
@@ -84,16 +91,24 @@ public final class SandboxMachineProfiles {
     guard let sandboxes = await sandboxes, let profiles = await profiles else { return nil }
     return OwnerSandboxes(
       profiles: matching(sandboxes, to: profiles), powers: SandboxMachinePower.byDevice(sandboxes),
-      sandboxIds: sandboxIdsByDevice(sandboxes), restoring: RestoringWorkspace.byWorkspace(sandboxes))
+      records: await records(sandboxes, on: client), restoring: RestoringWorkspace.byWorkspace(sandboxes))
   }
 
-  private nonisolated static func sandboxIdsByDevice(_ sandboxes: [ServerSandbox]) -> [String: String] {
-    var ids: [String: String] = [:]
+  private nonisolated static func records(
+    _ sandboxes: [ServerSandbox], on client: any SandboxClienting
+  ) async -> [String: Record] {
+    let byVendor = Dictionary(grouping: sandboxes, by: \.vendor)
+    let multipleAccounts = byVendor.values.contains { Set($0.compactMap(\.accountId)).count > 1 }
+    let providers = multipleAccounts ? try? await client.sandboxProviders() : nil
+    var records: [String: Record] = [:]
     for sandbox in sandboxes {
       guard let deviceId = sandbox.deviceId else { continue }
-      ids[deviceId] = sandbox.id
+      let provider = providers?.first { $0.id == sandbox.accountId }
+      records[deviceId] = Record(
+        id: sandbox.id, ready: sandbox.resolvedState == .ready, accountId: sandbox.accountId,
+        accountName: provider?.identity ?? provider?.label)
     }
-    return ids
+    return records
   }
 
   private nonisolated static func matching(
@@ -114,6 +129,6 @@ public final class SandboxMachineProfiles {
 private struct OwnerSandboxes: Sendable {
   let profiles: [String: SandboxMachineProfile]
   let powers: [String: SandboxMachinePower]
-  let sandboxIds: [String: String]
+  let records: [String: SandboxMachineProfiles.Record]
   let restoring: [UUID: RestoringWorkspace]
 }

@@ -205,6 +205,15 @@ for prebuild in "$runtime_dir"/node_modules/node-pty/prebuilds/*; do
 done
 rm -rf "$runtime_dir/node_modules/node-pty/third_party/conpty"
 
+if [[ "$target" == linux-* ]] && "$runtime_dir/bin/node" -e '
+  process.exit(process.report.getReport().header.glibcVersionRuntime ? 0 : 1)
+'; then
+  arch="${target#linux-}"
+  rm -rf "$runtime_dir/node_modules/@img/sharp-linuxmusl-$arch" \
+    "$runtime_dir/node_modules/@img/sharp-libvips-linuxmusl-$arch" \
+    "$runtime_dir/node_modules/@napi-rs/canvas-linux-$arch-musl"
+fi
+
 rm -rf "$runtime_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*
 rm -rf "$runtime_dir"/node_modules/.bun/@anthropic-ai+claude-agent-sdk-* 2>/dev/null || true
 leftover=$(find "$runtime_dir/node_modules" -maxdepth 3 -type d -name "claude-agent-sdk-*" | head -1)
@@ -278,6 +287,13 @@ runtime_root="$(cd "$runtime_dir" && pwd -P)"
     const { existsSync } = await import("node:fs")
     const { pathToFileURL } = await import("node:url")
     const runtime = process.env.CODEVISOR_SMOKE_RUNTIME
+    if (process.platform === "linux") {
+      const { createRequire } = await import("node:module")
+      const require = createRequire(`${runtime}/packages/files/package.json`)
+      const { createCanvas } = require("@napi-rs/canvas")
+      const sharp = require("sharp")
+      await sharp(await createCanvas(1, 1).encode("png")).png().toBuffer()
+    }
     const relay = await import(
       pathToFileURL(`${runtime}/packages/automation/dist/browser-extension-relay.js`)
     )

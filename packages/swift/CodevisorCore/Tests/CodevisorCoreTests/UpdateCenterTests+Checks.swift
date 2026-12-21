@@ -13,8 +13,8 @@ extension UpdateCenterTests {
     return harness
   }
 
-  @Test("Updates ignores sandbox machines even when an earlier check found updates")
-  func excludesSandboxUpdates() async throws {
+  @Test("An offline sandbox drops earlier server and harness updates without another probe")
+  func excludesOfflineSandboxUpdates() async throws {
     let remote = makeRemote("sandbox")
     let fake = SyncFakeServerClient(projects: [], sessions: [])
     fake.configureUpdate(current: "0.1.0", latest: "0.2.0")
@@ -29,9 +29,11 @@ extension UpdateCenterTests {
 
     let initialProbes = fake.updateInfoRefreshes
     provider.cloudMachines[0].ephemeral = CloudEphemeralOrigin(provider: "vercel", ownerDeviceId: "codevisor-cloud")
+    provider.cloudMachines[0].online = false
     await center.refresh(force: true)
 
     #expect(center.machineGroups.isEmpty)
+    #expect(center.sandboxGroups.isEmpty)
     #expect(center.availableCount == 0)
     #expect(fake.updateInfoRefreshes == initialProbes)
     #expect(fake.harnessCheckScopes.isEmpty)
