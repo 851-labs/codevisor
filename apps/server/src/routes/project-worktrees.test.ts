@@ -8,7 +8,7 @@ import { decode, SessionSummary, Worktree, WorktreeSetupUpdate } from "@codeviso
 import { worktreePath } from "@codevisor/db"
 import { productionFoodWorktreeNames } from "@codevisor/worktrees"
 import { Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { jsonRequest, run, start, tempDirs, waitFor, listEvents } from "../test-support.js"
 import { itemsOf } from "./response-test-support.js"
@@ -76,6 +76,38 @@ const setUpGitProjects = async () => {
 }
 
 describe("project worktree routes", () => {
+  it("avoids archived handles for generated names but honors an explicit name", async () => {
+    await withWorktreesRoot(async () => {
+      const { server, services, repoFolder } = await setUpGitProjects()
+      const workspace = await run(
+        services.db.upsertWorkspace({
+          id: "00000000-0000-4000-8000-000000000000",
+          projectId: "git-project",
+          name: "Archived",
+          hasCustomName: false,
+          rootDirectory: repoFolder,
+          isArchived: true
+        })
+      )
+      expect(workspace.handle).toBe(productionFoodWorktreeNames[0])
+
+      const create = async (name?: string) => {
+        const response = await jsonRequest(server, "/v1/projects/git-project/worktrees", {
+          method: "POST",
+          body: JSON.stringify({ name })
+        })
+        return decodeWorktree(response.body)
+      }
+      const random = vi.spyOn(Math, "random").mockReturnValue(0)
+      try {
+        expect((await create()).name).not.toBe(workspace.handle)
+      } finally {
+        random.mockRestore()
+      }
+      expect((await create(workspace.handle)).name).toBe(workspace.handle)
+    })
+  })
+
   it("skips names a remote already has as Codevisor branches", async () => {
     await withWorktreesRoot(async () => {
       const { repoFolder, server } = await setUpGitProjects()

@@ -18,7 +18,7 @@ const execFileAsync = promisify(execFile)
 const git = (args: ReadonlyArray<string>, cwd: string) => execFileAsync("git", [...args], { cwd })
 const decodeWorktree = decode(Worktree)
 const decodeRooted = decode(
-  Schema.Struct({ isArchived: Schema.Boolean, rootDirectory: Schema.String })
+  Schema.Struct({ isArchived: Schema.Boolean, rootDirectory: Schema.String, handle: Schema.String })
 )
 const decodeChatCwd = decode(Schema.Struct({ session: Schema.Struct({ cwd: Schema.String }) }))
 
@@ -202,6 +202,7 @@ describe("project worktree archive routes", () => {
       )
       expect(squatter.name).toBe(ignoredTree.name)
       const suffixed = decodeRooted((await setArchived("ignored-ws", false)).body)
+      expect(suffixed.handle).toBe(ignoredTree.name)
       expect(suffixed.rootDirectory).not.toBe(squatter.path)
       expect(suffixed.rootDirectory).not.toBe(ignoredTree.path)
       expect(existsSync(suffixed.rootDirectory)).toBe(true)
@@ -334,7 +335,7 @@ describe("project worktree archive routes", () => {
             })
           ).body
         )
-        await jsonRequest(server, `/v1/workspaces/${workspaceId}`, {
+        const workspace = await jsonRequest(server, `/v1/workspaces/${workspaceId}`, {
           body: JSON.stringify({
             projectId: "git-project",
             name: workspaceId,
@@ -344,7 +345,7 @@ describe("project worktree archive routes", () => {
           method: "PUT"
         })
         writeFileSync(join(worktree.path, file), file)
-        return worktree
+        return { path: worktree.path, handle: decodeRooted(workspace.body).handle }
       }
       const setArchived = async (id: string, isArchived: boolean) => {
         const response = await jsonRequest(server, `/v1/workspaces/${id}`, {
@@ -355,13 +356,16 @@ describe("project worktree archive routes", () => {
         return response
       }
       const first = await workIn("first-ws", "first.txt")
+      expect(first.handle).toBe("sushi")
       await setArchived("first-ws", true)
       const second = await workIn("second-ws", "second.txt")
       expect(second.path).toBe(first.path)
+      expect(second.handle).not.toBe(first.handle)
       await setArchived("second-ws", true)
 
       const restored = decodeRooted((await setArchived("first-ws", false)).body)
 
+      expect(restored.handle).toBe(first.handle)
       expect(readdirSync(restored.rootDirectory).filter((name) => name.endsWith(".txt"))).toEqual([
         "first.txt"
       ])
