@@ -1,4 +1,4 @@
-export const dishNames = [
+[
   "arepa",
   "aspic",
   "bagel",
@@ -111,10 +111,7 @@ export const dishNames = [
   "tortilla",
   "waffle",
   "wonton",
-  "ziti"
-] as const
-
-export const sweetNames = [
+  "ziti",
   "affogato",
   "ambrosia",
   "bonbon",
@@ -150,10 +147,7 @@ export const sweetNames = [
   "tiramisu",
   "toffee",
   "trifle",
-  "truffle"
-] as const
-
-export const pantryNames = [
+  "truffle",
   "agave",
   "aioli",
   "balsamic",
@@ -183,10 +177,7 @@ export const pantryNames = [
   "stock",
   "syrup",
   "tahini",
-  "vinegar"
-] as const
-
-export const drinkNames = [
+  "vinegar",
   "ale",
   "beer",
   "cider",
@@ -206,4 +197,4 @@ export const drinkNames = [
   "tea",
   "tisane",
   "toddy"
-] as const
+]

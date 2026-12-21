@@ -28,12 +28,9 @@ import type {
   UpdateInfo,
   UpdateProjectRequest,
   UpdateSessionRequest,
-  UpdateWorkspaceRequest,
   UpdateWorkspacePaneRequest,
   UpsertWorkspacePaneRequest,
-  Workspace,
   WorkspacePane,
-  WorkspaceSnapshot,
   Worktree
 } from "@codevisor/api"
 import type { SyncEntryRecord } from "@codevisor/sync"
@@ -87,7 +84,7 @@ import type {
 import type {
   CreateWorkspaceWithSession,
   DeleteWorkspacePane,
-  UpsertWorkspaceRecord
+  WorkspaceRegistry
 } from "./workspace-service-types.js"
 
 export interface CodevisorDatabaseConfig {
@@ -103,6 +100,7 @@ export interface CodevisorDatabaseService
     SavedChatService,
     CreatedAgentsService,
     CheckoutsService,
+    WorkspaceRegistry,
     FleetBotsService,
     BotsService,
     SessionSubscriptionsService,
@@ -154,16 +152,6 @@ export interface CodevisorDatabaseService
     projectId: string
   ) => Effect.Effect<ReadonlyArray<ArchivedWorktree>, DatabaseError>
   readonly deleteArchivedWorktree: (id: string) => Effect.Effect<void, DatabaseError>
-  readonly listWorkspaces: Effect.Effect<ReadonlyArray<Workspace>, DatabaseError>
-  readonly upsertWorkspace: (
-    request: UpsertWorkspaceRecord
-  ) => Effect.Effect<Workspace, DatabaseError>
-  readonly updateWorkspace: (
-    id: string,
-    request: UpdateWorkspaceRequest
-  ) => Effect.Effect<Workspace, DatabaseError>
-  readonly deleteWorkspace: (id: string) => Effect.Effect<void, DatabaseError>
-  readonly getWorkspaceSnapshot: Effect.Effect<WorkspaceSnapshot, DatabaseError>
   readonly listWorkspacePanes: Effect.Effect<ReadonlyArray<WorkspacePane>, DatabaseError>
   readonly upsertWorkspacePane: (
     workspaceId: string,

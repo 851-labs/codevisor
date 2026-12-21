@@ -351,14 +351,13 @@ let package = Package(
     .target(
       name: "CodevisorCore",
       dependencies: [
-        "ACPKit",
-        "CodevisorProtocol",
-        "TranscriptKit",
-        "CodevisorClient",
-        "CodevisorCloud",
-        "CodevisorNet",
+        "ACPKit", "CodevisorProtocol", "TranscriptKit", "CodevisorClient", "CodevisorCloud", "CodevisorNet",
       ],
       path: "CodevisorCore/Sources/CodevisorCore",
+      resources: [
+        .embedInCode("Panes/worktree-names-ingredients.json"),
+        .embedInCode("Panes/worktree-names-dishes.json"),
+      ],
       swiftSettings: strictSwiftSettings,
       linkerSettings: [
         .linkedLibrary("sqlite3"),

@@ -8,6 +8,7 @@ extension WorkspaceSyncModel {
       serverId: workspace.serverId,
       projectId: workspace.projectId.uuidString,
       name: workspace.name,
+      handle: workspace.handle,
       hasCustomName: workspace.hasCustomName,
       rootDirectory: workspace.rootDirectory,
       isArchived: workspace.isArchived,

@@ -21,19 +21,21 @@ public struct WorkspaceDraft: Codable, Equatable, Sendable {
   public var serverId: String
   public var projectId: UUID
   public var name: String
+  public var handle: String?
   public var rootDirectory: String?
   public var worktreeName: String?
   public var createdAt: Date
   public var sidebarPosition: String?
 
   public init(
-    id: UUID, serverId: String, projectId: UUID, name: String, rootDirectory: String?,
+    id: UUID, serverId: String, projectId: UUID, name: String, handle: String? = nil, rootDirectory: String?,
     worktreeName: String?, createdAt: Date, sidebarPosition: String? = nil
   ) {
     self.id = id
     self.serverId = serverId
     self.projectId = projectId
     self.name = name
+    self.handle = handle
     self.rootDirectory = rootDirectory
     self.worktreeName = worktreeName
     self.createdAt = createdAt

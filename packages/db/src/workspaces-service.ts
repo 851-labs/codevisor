@@ -13,6 +13,7 @@ import { ensureCheckout, listCheckoutRows } from "./checkouts.js"
 import { attempt } from "./errors.js"
 import { canonicalUuid } from "./ids.js"
 import { reorderPanePositions } from "./pane-position.js"
+import { worktreeNameAt } from "./paths.js"
 import {
   checkoutFromRow,
   serializeLabels,
@@ -25,6 +26,7 @@ import { archivedStamp, type ServiceContext } from "./service-context.js"
 import type { CodevisorDatabaseService } from "./service.js"
 import { followWorkspaceArchive } from "./session-archive.js"
 import { makeSessionWorkspacesService } from "./session-workspaces-service.js"
+import { projectHandleAllocator, projectHandles } from "./workspace-handles.js"
 import * as panes from "./workspace-pane-operations.js"
 import type { UpsertWorkspaceRecord } from "./workspace-service-types.js"
 
@@ -36,7 +38,8 @@ export const listWorkspaceRows = (sqlite: ServiceContext["sqlite"]) =>
 
 export const upsertWorkspaceRow = (
   context: ServiceContext,
-  request: UpsertWorkspaceRecord
+  request: UpsertWorkspaceRecord,
+  worktreeName?: string
 ): Workspace => {
   const { sqlite, config, getProject } = context
 
@@ -54,9 +57,18 @@ export const upsertWorkspaceRow = (
     existing?.archived_at ?? request.archivedAt
   )
   sqlite.transaction(() => {
+    const handle =
+      existing?.project_id === projectId && existing.handle
+        ? existing.handle
+        : projectHandleAllocator(sqlite, projectId)(
+            id,
+            existing?.handle ||
+              worktreeName ||
+              (request.rootDirectory && worktreeNameAt(projectId, request.rootDirectory))
+          )
     writeWorkspace(
       sqlite,
-      { id, serverId: config.serverId, projectId, position, stamp, now },
+      { id, serverId: config.serverId, projectId, handle, position, stamp, now },
       request
     )
     assignDefaultCheckout(sqlite, id, config.serverId, projectId, request.rootDirectory)
@@ -71,6 +83,7 @@ export const makeWorkspacesService = (
   context: ServiceContext
 ): Pick<
   CodevisorDatabaseService,
+  | "listWorkspaceHandles"
   | "listWorkspaces"
   | "upsertWorkspace"
   | "updateWorkspace"
@@ -88,6 +101,8 @@ export const makeWorkspacesService = (
 
   return {
     ...makeSessionWorkspacesService(context),
+    listWorkspaceHandles: (projectId) =>
+      attempt("listWorkspaceHandles", () => projectHandles(sqlite, canonicalUuid(projectId))),
     listWorkspaces: attempt("listWorkspaces", () => listWorkspaceRows(sqlite)),
     upsertWorkspace: (request) =>
       attempt("upsertWorkspace", () => upsertWorkspaceRow(context, request)),
@@ -169,6 +184,7 @@ interface WorkspaceWrite {
   readonly id: string
   readonly serverId: string
   readonly projectId: string
+  readonly handle: string
   readonly position: string
   readonly stamp: string | null
   readonly now: string
@@ -214,6 +230,7 @@ const writeWorkspace = (
       write.serverId,
       write.projectId,
       request.name,
+      write.handle,
       request.hasCustomName ? 1 : 0,
       write.stamp === null ? 0 : 1,
       write.stamp,
@@ -261,13 +278,14 @@ const workspaceSql = {
   list: `${workspaceSelectSql} order by workspaces.sidebar_position, workspaces.id`,
   headPosition: "select sidebar_position from workspaces order by sidebar_position limit 1",
   upsert: `insert into workspaces (
-                 id, server_id, project_id, name, has_custom_name,
+                 id, server_id, project_id, name, handle, has_custom_name,
                  is_archived, archived_at, created_at, updated_at, sidebar_position,
                  labels
-               ) values (?, ?, ?, ?, ?, ?, ?, ?, null, ?, ?)
+               ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?, ?)
                on conflict(id) do update set
                  project_id = excluded.project_id,
                  name = excluded.name,
+                 handle = excluded.handle,
                  has_custom_name = excluded.has_custom_name,
                  is_archived = excluded.is_archived,
                  archived_at = excluded.archived_at,

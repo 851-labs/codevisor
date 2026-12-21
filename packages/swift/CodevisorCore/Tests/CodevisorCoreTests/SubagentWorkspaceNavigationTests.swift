@@ -61,6 +61,7 @@ struct SubagentWorkspaceNavigationTests {
     let lead = chat("Lead")
     var snapshot = ServerNavigationSnapshot.fixture(
       projects: [project], sessions: [lead], workspaces: [workspace(lead)])
+    snapshot.workspaces[0].handle = "popcorn"
     snapshot.sessions[0].checkoutId = "C1"
     snapshot.checkouts = [
       ServerCheckout(
@@ -77,6 +78,7 @@ struct SubagentWorkspaceNavigationTests {
     #expect(checkout.serverId == projected.serverId)
     #expect(checkout.path == "/src/app")
     #expect(checkout.worktreeName == "spicy-pesto")
+    #expect(fixture.store.projection.handle(for: projected) == "popcorn")
   }
 
   @Test("An agent that stands alone has no parent, though the agent that started it is known")

@@ -125,7 +125,7 @@
           title: workspace.name,
           projectName: projects.first { $0.id == entry.projectId }?.name,
           branch: entry.branch,
-          worktreeName: nil,
+          handle: nil,
           groupNamesProject: preferences.grouping == .project && heading != nil
         )
         workspace.machine =

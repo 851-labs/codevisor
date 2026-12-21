@@ -106,40 +106,50 @@ struct SidebarWorkspaceGroupTests {
     let details: [SidebarRowDetail] = [.project, .branch]
     #expect(
       SidebarRowSubtitle.make(
-        details: details, title: "Fix login", projectName: "api", branch: "main", worktreeName: nil,
+        details: details, title: "Fix login", projectName: "api", branch: "main", handle: nil,
         groupNamesProject: false)
         == "api · main")
     #expect(
       SidebarRowSubtitle.make(
-        details: details, title: "Fix login", projectName: "api", branch: "main", worktreeName: nil,
+        details: details, title: "Fix login", projectName: "api", branch: "main", handle: nil,
         groupNamesProject: true)
         == "main")
     #expect(
       SidebarRowSubtitle.make(
-        details: [.machine], title: "Fix login", projectName: "api", branch: "main", worktreeName: nil,
+        details: [.machine], title: "Fix login", projectName: "api", branch: "main", handle: nil,
         groupNamesProject: false)
         == nil)
     #expect(
       SidebarRowSubtitle.make(
-        details: [.branch, .worktree], title: "Fix login", projectName: "api", branch: "main",
-        worktreeName: "emmer", groupNamesProject: false)
+        details: [.branch, .handle], title: "Fix login", projectName: "api", branch: "main",
+        handle: "emmer", groupNamesProject: false)
         == "main · emmer")
   }
 
-  @Test func subtitleDropsAWorktreeTheTitleAlreadyNames() {
+  @Test func subtitleDropsAHandleTheTitleAlreadyNames() {
     #expect(
       SidebarRowSubtitle.make(
-        details: [.branch, .worktree], title: "emmer", projectName: "api", branch: "codevisor/emmer",
-        worktreeName: "emmer", groupNamesProject: false)
+        details: [.branch, .handle], title: "emmer", projectName: "api", branch: "codevisor/emmer",
+        handle: "emmer", groupNamesProject: false)
         == "codevisor/emmer")
   }
 
   @MainActor @Test func unsetRowDetailsFollowTheDefaultsAndSetOnesKeepTheirValue() {
     let preferences = ClientPreferences()
-    #expect(preferences.sidebarRowDetails == [.pullRequest, .machine, .status, .project, .worktree])
+    #expect(preferences.sidebarRowDetails == [.pullRequest, .machine, .status, .project, .handle])
     preferences.setSidebarRowDetail(.branch, shown: true)
     preferences.setSidebarRowDetail(.project, shown: false)
-    #expect(preferences.sidebarRowDetails == [.pullRequest, .machine, .status, .branch, .worktree])
+    #expect(preferences.sidebarRowDetails == [.pullRequest, .machine, .status, .branch, .handle])
+  }
+
+  @MainActor @Test func handleInheritsWorktreeVisibilityUntilChanged() {
+    let preferences = ClientPreferences()
+    preferences.set(["project", "worktree"], forKey: SidebarRowDetail.legacyPreferenceKey)
+    #expect(preferences.sidebarRowDetails == [.project, .handle])
+    preferences.set(false, forKey: "sidebar.rowDetail.worktree")
+    #expect(preferences.sidebarRowDetails == [.project])
+    preferences.setSidebarRowDetail(.handle, shown: true)
+    #expect(preferences.sidebarRowDetails == [.project, .handle])
   }
 
   @MainActor @Test func rowDetailsKeepTheLegacyListUntilEachDetailIsSetOnItsOwn() {
@@ -147,7 +157,7 @@ struct SidebarWorkspaceGroupTests {
     preferences.set([SidebarRowDetail.project], forKey: SidebarRowDetail.legacyPreferenceKey)
     #expect(preferences.sidebarRowDetails == [.project])
     preferences.setSidebarRowDetail(.project, shown: false)
-    preferences.setSidebarRowDetail(.worktree, shown: true)
-    #expect(preferences.sidebarRowDetails == [.worktree])
+    preferences.setSidebarRowDetail(.handle, shown: true)
+    #expect(preferences.sidebarRowDetails == [.handle])
   }
 }

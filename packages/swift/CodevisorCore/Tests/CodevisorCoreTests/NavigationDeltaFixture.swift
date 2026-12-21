@@ -11,6 +11,7 @@ func navigationFixtureJSON(_ row: ServerWorkspace) -> JSONValue {
     "name": .string(row.name), "hasCustomName": .bool(row.hasCustomName), "isArchived": .bool(row.isArchived),
     "createdAt": .string(row.createdAt),
   ]
+  object["handle"] = row.handle.map(JSONValue.string)
   object["rootDirectory"] = row.rootDirectory.map(JSONValue.string)
   object["archivedAt"] = row.archivedAt.map(JSONValue.string)
   object["updatedAt"] = row.updatedAt.map(JSONValue.string)

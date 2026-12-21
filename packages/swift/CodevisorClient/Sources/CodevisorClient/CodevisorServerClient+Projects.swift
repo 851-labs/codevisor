@@ -126,6 +126,7 @@ public struct ServerWorkspace: Codable, Equatable, Sendable {
   public var serverId: String
   public var projectId: String
   public var name: String
+  public var handle: String?
   public var hasCustomName: Bool
   public var rootDirectory: String?
   public var isArchived: Bool
@@ -141,6 +142,7 @@ public struct ServerWorkspace: Codable, Equatable, Sendable {
     serverId: String,
     projectId: String,
     name: String,
+    handle: String? = nil,
     hasCustomName: Bool,
     rootDirectory: String? = nil,
     isArchived: Bool,
@@ -161,6 +163,7 @@ public struct ServerWorkspace: Codable, Equatable, Sendable {
     self.serverId = serverId
     self.projectId = projectId
     self.name = name
+    self.handle = handle
     self.hasCustomName = hasCustomName
     self.rootDirectory = rootDirectory
     self.isArchived = isArchived

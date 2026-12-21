@@ -106,6 +106,7 @@ export const planProjectWorktree = async (
   }
 
   const existing = worktreeNameSet(await run(services.db.listWorktrees(project.id)))
+  addNames(existing, await run(services.db.listWorkspaceHandles(project.id)))
   addNames(existing, await checkouts.listCodevisorWorktreeBranchNames(location.folderPath))
   addNames(existing, await checkouts.listRemoteCodevisorBranchNames(location.folderPath))
   const requested = slugifyWorktreeName(payload.name)

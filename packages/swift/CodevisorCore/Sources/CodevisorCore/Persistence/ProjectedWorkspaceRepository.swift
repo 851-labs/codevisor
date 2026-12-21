@@ -119,6 +119,7 @@ public final class ProjectedWorkspaceRepository: WorkspaceRepository, @unchecked
   private func createDraft(from workspace: Workspace) {
     let draft = WorkspaceDraft(
       id: workspace.id, serverId: workspace.serverId, projectId: workspace.projectId, name: workspace.name,
+      handle: workspace.handle,
       rootDirectory: workspace.rootDirectory, worktreeName: workspace.worktreeName,
       createdAt: workspace.createdAt, sidebarPosition: workspace.sidebarPosition)
     let layout = DeviceLayout(workspace)

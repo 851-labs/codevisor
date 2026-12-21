@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 
-import { isoTimestamp, type SessionSummary, type Workspace } from "@codevisor/api"
+import { isoTimestamp, type Workspace } from "@codevisor/api"
 
 import { adoptDefaultCheckout, sessionCheckoutId } from "./checkouts.js"
 import { attempt } from "./errors.js"
@@ -23,9 +23,20 @@ export const makeWorkspaceCreationService = (
     createWorkspaceWithSession: (request) =>
       attempt("createWorkspaceWithSession", () =>
         sqlite.transaction(() => {
-          const workspace = existingOrNewWorkspace(context, request)
           const sessionId = canonicalUuid(request.session.id ?? randomUUID())
-          const session = existingOrNewSession(context, request, sessionId, workspace)
+          const existing = sessionExists(sqlite, sessionId) ? getSession(sessionId) : undefined
+          const workspace = existingOrNewWorkspace(
+            context,
+            request,
+            existing === undefined ? request.session.worktreeName : existing.worktreeName
+          )
+          const session =
+            existing ??
+            insertSessionRow(context, {
+              ...request.session,
+              id: sessionId,
+              workspaceId: workspace.id
+            })
           if (session.projectId.toLowerCase() !== workspace.projectId.toLowerCase()) {
             throw new Error(
               `Session ${sessionId} and workspace ${workspace.id} belong to different projects`
@@ -62,22 +73,13 @@ export const makeWorkspaceCreationService = (
 
 const existingOrNewWorkspace = (
   context: ServiceContext,
-  request: CreateWorkspaceWithSessionRecord
+  request: CreateWorkspaceWithSessionRecord,
+  worktreeName?: string
 ): Workspace => {
   const workspaceId = canonicalUuid(request.workspace.id ?? randomUUID())
   const existing = readWorkspaceRow(context.sqlite, workspaceId)
   if (existing !== undefined) return workspaceFromRow(existing)
-  return upsertWorkspaceRow(context, { ...request.workspace, id: workspaceId })
-}
-
-const existingOrNewSession = (
-  context: ServiceContext,
-  request: CreateWorkspaceWithSessionRecord,
-  sessionId: string,
-  workspace: Workspace
-): SessionSummary => {
-  if (sessionExists(context.sqlite, sessionId)) return context.getSession(sessionId)
-  return insertSessionRow(context, { ...request.session, id: sessionId, workspaceId: workspace.id })
+  return upsertWorkspaceRow(context, { ...request.workspace, id: workspaceId }, worktreeName)
 }
 
 const sessionExists = (sqlite: ServiceContext["sqlite"], sessionId: string): boolean =>
