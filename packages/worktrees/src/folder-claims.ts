@@ -17,12 +17,18 @@ export interface FolderClaim {
 
 const claimAttempts = 100
 
+export const availableFolderName = (naming: FolderNaming, taken: ReadonlySet<string>): string => {
+  if ("base" in naming) return availableWorktreeName(naming.base, taken)
+  if (naming.style === "development") return availableDevelopmentWorktreeName(taken)
+  return availableProductionWorktreeName(taken)
+}
+
 export const claimNamedFolder = async (claim: FolderClaim): Promise<string | undefined> => {
   await mkdir(claim.root, { recursive: true })
   const listed = await Promise.all([claim.root, ...claim.alsoTakenIn].map(namesIn))
   const taken = new Set([...listed.flat(), ...(claim.takenNames ?? [])])
   for (let attempt = 0; attempt < claimAttempts; attempt += 1) {
-    const candidate = nameFor(claim.naming, taken)
+    const candidate = availableFolderName(claim.naming, taken)
     if (await claimed(join(claim.root, candidate))) return candidate
     taken.add(candidate)
   }
@@ -35,12 +41,6 @@ export const removeEmptyDirectory = async (path: string): Promise<void> => {
 
 const namesIn = (directory: string): Promise<ReadonlyArray<string>> =>
   readdir(directory).catch(() => [])
-
-const nameFor = (naming: FolderNaming, taken: ReadonlySet<string>): string => {
-  if ("base" in naming) return availableWorktreeName(naming.base, taken)
-  if (naming.style === "development") return availableDevelopmentWorktreeName(taken)
-  return availableProductionWorktreeName(taken)
-}
 
 const claimed = (path: string): Promise<boolean> =>
   mkdir(path).then(

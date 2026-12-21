@@ -11,11 +11,10 @@ import type {
 import { CreateWorktreeRequest as CreateWorktreeRequestSchema } from "@codevisor/api"
 import { DatabaseError, type CodevisorDatabaseService, worktreePath } from "@codevisor/db"
 import {
-  availableDevelopmentWorktreeName,
-  availableProductionWorktreeName,
-  availableWorktreeName,
+  availableFolderName,
   isWorktreeBranchCollision,
-  type CheckoutService
+  type CheckoutService,
+  type FolderNaming
 } from "@codevisor/worktrees"
 
 import {
@@ -68,13 +67,12 @@ export interface AllocatedWorktree {
 
 export interface WorktreePlan {
   readonly services: CodevisorServerServices
-  readonly config: CodevisorServerConfig
   readonly fanout: EventFanout
   readonly payload: CreateWorktreeRequest
   readonly project: Project
   readonly location: ProjectLocation
   readonly existing: Set<string>
-  readonly requested: string | undefined
+  readonly naming: FolderNaming
   readonly environment: NodeJS.ProcessEnv
   readonly startPoint: string | undefined
 }
@@ -105,11 +103,13 @@ export const planProjectWorktree = async (
     throw notAGitRepository(location.folderPath)
   }
 
+  const naming = worktreeNaming(config.worktreeNameStyle, payload.name)
   const existing = worktreeNameSet(await run(services.db.listWorktrees(project.id)))
-  addNames(existing, await run(services.db.listWorkspaceHandles(project.id)))
+  if ("style" in naming) {
+    addNames(existing, await run(services.db.listWorkspaceHandles(project.id)))
+  }
   addNames(existing, await checkouts.listCodevisorWorktreeBranchNames(location.folderPath))
   addNames(existing, await checkouts.listRemoteCodevisorBranchNames(location.folderPath))
-  const requested = slugifyWorktreeName(payload.name)
 
   const environment = await locationGitEnvironment(services, location)
   const startPoint = await checkouts.worktreeStartPoint(
@@ -119,13 +119,12 @@ export const planProjectWorktree = async (
   )
   return {
     services,
-    config,
     fanout,
     payload,
     project,
     location,
     existing,
-    requested,
+    naming,
     environment,
     startPoint
   }
@@ -187,6 +186,15 @@ const worktreeableLocation = async (
 const notAGitRepository = (folderPath: string): HttpFailure =>
   new HttpFailure(422, `Project folder is not a git repository: ${folderPath}`)
 
+const worktreeNaming = (
+  style: CodevisorServerConfig["worktreeNameStyle"],
+  name: string | undefined
+): FolderNaming => {
+  if (style === "development") return { style }
+  const base = slugifyWorktreeName(name)
+  return base === undefined ? { style } : { base }
+}
+
 const worktreeNameSet = (worktrees: ReadonlyArray<Worktree>): Set<string> =>
   new Set(worktrees.map((worktree) => worktree.name))
 
@@ -202,10 +210,10 @@ const locationGitEnvironment = (
 ): Promise<NodeJS.ProcessEnv> => services.checkouts.gitEnvironment(location.folderPath)
 
 export const addPlannedWorktree = async (plan: WorktreePlan): Promise<Worktree> => {
-  const { services, config, fanout, payload, project, location, existing } = plan
-  const { requested, environment, startPoint } = plan
+  const { services, fanout, payload, project, location, existing } = plan
+  const { naming, environment, startPoint } = plan
   for (let attempt = 0; attempt < maxWorktreeAttempts; attempt += 1) {
-    const name = nextWorktreeName(config, requested, existing)
+    const name = availableFolderName(naming, existing)
     const path = worktreePath(project.id, name)
     if ((await services.checkouts.existingPaths([path])).length > 0) {
       existing.add(name)
@@ -260,16 +268,6 @@ export const addPlannedWorktree = async (plan: WorktreePlan): Promise<Worktree> 
 }
 
 export const worktreeBranchName = (name: string): string => `codevisor/${name}`
-
-export const nextWorktreeName = (
-  config: Pick<CodevisorServerConfig, "worktreeNameStyle">,
-  requested: string | undefined,
-  existing: ReadonlySet<string>
-): string => {
-  if (config.worktreeNameStyle === "development") return availableDevelopmentWorktreeName(existing)
-  if (requested === undefined) return availableProductionWorktreeName(existing)
-  return availableWorktreeName(requested, existing)
-}
 
 const beginWorktreeSetup = (
   plan: WorktreePlan,

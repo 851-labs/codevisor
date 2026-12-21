@@ -1,8 +1,8 @@
 import type { ProjectWorktreeBase } from "@codevisor/api"
-import type { CheckoutService } from "@codevisor/worktrees"
+import { availableFolderName, type CheckoutService } from "@codevisor/worktrees"
 
 import type { CodevisorServerConfig } from "../server-context.js"
-import { nextWorktreeName, worktreeBranchName } from "./project-worktree-create.js"
+import { worktreeBranchName } from "./project-worktree-create.js"
 
 export interface NewCloneBranch {
   readonly worktreeBase: ProjectWorktreeBase | undefined
@@ -20,6 +20,6 @@ export const startCloneOnNewBranch = async (
     ...(await checkouts.listRemoteCodevisorBranchNames(folderPath, environment))
   ])
   const startPoint = await checkouts.worktreeStartPoint(folderPath, worktreeBase, environment)
-  const branch = worktreeBranchName(nextWorktreeName({ worktreeNameStyle }, undefined, taken))
+  const branch = worktreeBranchName(availableFolderName({ style: worktreeNameStyle }, taken))
   await checkouts.checkoutNewBranch(folderPath, branch, startPoint, environment)
 }
