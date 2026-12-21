@@ -3,8 +3,15 @@ public enum WorkspaceInspectorTab: String, Sendable, Codable, CaseIterable, Iden
 
   public var id: Self { self }
 
-  public static func available(showsHarness: Bool) -> [Self] {
-    allCases.filter { $0 != .harness || showsHarness }
+  @MainActor
+  public static func available(showsHarness: Bool, session: SessionController?) -> [Self] {
+    allCases.filter { tab in
+      switch tab {
+      case .harness: showsHarness
+      case .machine: session?.sandboxTarget == nil && session?.isStartingSandbox != true
+      default: true
+      }
+    }
   }
 
   public var title: String {
