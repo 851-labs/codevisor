@@ -28,6 +28,7 @@ export interface BotFork {
 export const forkSpec = (source: Bot, payload: ForkBotRequest): BotSpec => ({
   id: (payload.id ?? randomUUID()).toLowerCase(),
   name: payload.name ?? `${source.name}${forkSuffix}`,
+  about: source.about,
   symbolName: source.symbolName,
   mascot: applyBotMascotPatch(source.mascot, payload.mascot),
   harnessId: payload.harnessId,

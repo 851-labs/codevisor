@@ -183,6 +183,7 @@ const rollBack = async (
 export interface BotSpec {
   readonly id: string
   readonly name: string
+  readonly about?: string | undefined
   readonly symbolName: string
   readonly mascot: BotMascot
   readonly harnessId: string
@@ -246,6 +247,7 @@ export const buildBot = async (
     }
     writeInstructions(slug, {
       name,
+      about: spec.about,
       repositories: created.checkouts.map(checkoutRepository)
     })
     const home = await run(services.db.createProject({ folderPath: botPath(slug), name }))
@@ -271,6 +273,7 @@ export const buildBot = async (
       services.db.createBot({
         id: spec.id,
         name,
+        about: spec.about,
         symbolName: spec.symbolName,
         mascot: spec.mascot,
         slug,

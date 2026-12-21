@@ -168,7 +168,7 @@ export const codevisorBotApiTools: ReadonlyArray<CodevisorApiToolSpec> = [
   ),
   apiTool(
     "bots.fork",
-    "Fork a bot onto another harness, model or machine, the same as Fork… in the app. The fork gets the bot's projects, mascot, notes and conversation, and on its first turn a summary of where things stand. Returns the new bot.",
+    "Fork a bot onto another harness, model or machine, the same as Fork… in the app. The fork gets the bot's projects, mascot, notes and conversation, and on its first turn a summary of where things stand. On the same machine, event subscriptions and reminders are copied so both bots receive future events. Returns the new bot.",
     "POST",
     "/v1/bots/:id/fork",
     { body: ForkBotBody }

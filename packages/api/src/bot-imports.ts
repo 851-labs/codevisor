@@ -22,6 +22,7 @@ export type BotImportMessage = typeof BotImportMessage.Type
 export const BotImportSpec = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
+  about: Schema.optional(Schema.String),
   symbolName: Schema.String,
   mascot: BotMascot,
   harnessId: Schema.String,

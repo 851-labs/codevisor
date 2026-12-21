@@ -88,6 +88,7 @@ export const makeBotsService = (
               id,
               config.serverId,
               record.name,
+              record.about ?? null,
               record.symbolName,
               record.mascot.color,
               record.mascot.hat,
@@ -227,10 +228,10 @@ const botSql = {
   byId: `${botSelect} where bots.id = ?`,
   list: `${botSelect} order by bots.created_at asc, bots.id asc`,
   insert: `insert into bots (
-                id, server_id, name, symbol_name, mascot_color, mascot_hat, mascot_hat_color,
+                id, server_id, name, about, symbol_name, mascot_color, mascot_hat, mascot_hat_color,
                 mascot_eyewear, mascot_eyewear_color, slug, project_id, session_id, workspace_id,
                 created_at
-              ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   update: `update bots set name = ?, symbol_name = ?, mascot_color = ?, mascot_hat = ?,
        mascot_hat_color = ?, mascot_eyewear = ?, mascot_eyewear_color = ?,
        archived_at = ?, about = ?, updated_at = ? where id = ?`,

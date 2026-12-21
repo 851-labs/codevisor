@@ -98,6 +98,8 @@ describe("forking a bot onto another machine", () => {
     await useBaseFolder(remote.server)
     await checkedOutProject(home, await publishedRepo())
     const source = await botOn(home, ["widget"])
+    const about = "Coordinates releases."
+    await run(home.services.db.updateBot(source.id, { about }))
     appendFileSync(join(source.rootPath, "AGENTS.md"), "\nPrefer squash merges.\n")
     const shot = await uploaded(home, "PNG-BYTES")
     await run(
@@ -128,6 +130,7 @@ describe("forking a bot onto another machine", () => {
 
     expect(response.status).toBe(201)
     expect(forked.serverId).toBe(laptop.id)
+    expect(forked.about).toBe(about)
     expect((await listBots(remote)).map((bot) => bot.id)).toContain(forked.id)
     expect((await listBots(home)).map((bot) => bot.id)).not.toContain(forked.id)
     expect((await listProjects(remote)).map((project) => project.name)).toContain("widget")

@@ -113,6 +113,7 @@ export interface BotProjectRecord {
 export interface CreateBotRecord {
   readonly id: string
   readonly name: string
+  readonly about?: string | undefined
   readonly symbolName: string
   readonly mascot: BotMascot
   readonly slug: string

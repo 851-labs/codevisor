@@ -31,6 +31,10 @@ export interface PluginEventSubscriptionsService {
   readonly createPluginEventSubscription: (
     subscription: NewPluginEventSubscription
   ) => Effect.Effect<PluginEventSubscriptionRecord, DatabaseError>
+  readonly copyPluginEventSubscriptions: (
+    sourceSessionId: string,
+    targetSessionId: string
+  ) => Effect.Effect<number, DatabaseError>
   readonly listPluginEventSubscriptions: (
     sessionId?: string
   ) => Effect.Effect<ReadonlyArray<PluginEventSubscriptionRecord>, DatabaseError>
@@ -49,14 +53,24 @@ export const makePluginEventSubscriptionsService = (
 ): PluginEventSubscriptionsService => {
   const { sqlite, getSession } = context
 
+  const insertSubscription = (subscription: NewPluginEventSubscription) => {
+    const record = newSubscription(subscription)
+    getSession(record.sessionId)
+    sqlite.prepare(subscriptionSql.insert).run(...insertValues(record))
+    return record
+  }
+
   return {
     createPluginEventSubscription: (subscription) =>
-      attempt("createPluginEventSubscription", () => {
-        const record = newSubscription(subscription)
-        getSession(record.sessionId)
-        sqlite.prepare(subscriptionSql.insert).run(...insertValues(record))
-        return record
-      }),
+      attempt("createPluginEventSubscription", () => insertSubscription(subscription)),
+    copyPluginEventSubscriptions: (sourceSessionId, sessionId) =>
+      attempt("copyPluginEventSubscriptions", () =>
+        sqlite.transaction(() => {
+          const rows = subscriptionsFor(sqlite, sourceSessionId)
+          for (const row of rows) insertSubscription({ ...subscriptionFromRow(row), sessionId })
+          return rows.length
+        })()
+      ),
     listPluginEventSubscriptions: (sessionId) =>
       attempt("listPluginEventSubscriptions", () =>
         subscriptionsFor(sqlite, sessionId).map(subscriptionFromRow)

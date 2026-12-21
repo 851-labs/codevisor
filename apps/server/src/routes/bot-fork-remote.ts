@@ -119,6 +119,7 @@ const importSpec = async (fork: BotFork, parts: ImportParts): Promise<BotImportS
   return {
     id: spec.id,
     name: spec.name,
+    ...(spec.about === undefined ? {} : { about: spec.about }),
     symbolName: spec.symbolName,
     mascot: spec.mascot,
     harnessId: spec.harnessId,
