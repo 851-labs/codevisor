@@ -11,7 +11,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import ffmpeg from "ffmpeg-static"
 import sharp from "sharp"
 
-import { checkPreview } from "./screen.mjs"
+import { checkHover, checkPreview } from "./screen.mjs"
 
 export async function checkAutomation(api, url, directory, data, desktop) {
   await checkSkillImport(api, directory)
@@ -150,6 +150,7 @@ async function checkEditor(url, directory, data, run) {
       computer.write((await app.getAXState({disableDiff:true})).text)
     `)
     assert.match(first.text, /First observation/)
+    await checkHover(url, editor)
     await checkPreview(data, editor, image)
     const started = await run(
       "var video=await app.startRecording({fps:8,max_duration_seconds:12,show_cursor:false}); computer.write(await video.status())"

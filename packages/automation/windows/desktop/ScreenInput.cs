@@ -49,7 +49,7 @@ sealed class ScreenInput
 
     public void Pointer(Rectangle bounds, int mask, int x, int y)
     {
-        NativeInput.SetCursorPos(bounds.X + Math.Min(x, bounds.Width - 1), bounds.Y + Math.Min(y, bounds.Height - 1));
+        NativeInput.MovePointer(bounds.Size, x, y);
         Buttons(mask);
         if ((mask & 8) != 0) NativeInput.Mouse(0x800, 120);
         if ((mask & 16) != 0) NativeInput.Mouse(0x800, -120);
