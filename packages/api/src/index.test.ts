@@ -155,6 +155,7 @@ describe("@codevisor/api", () => {
       serverId: "local",
       projectId: "project-1",
       name: "Main",
+      handle: "popcorn",
       hasCustomName: false,
       isArchived: false,
       createdAt: "2026-07-01T00:00:00.000Z"

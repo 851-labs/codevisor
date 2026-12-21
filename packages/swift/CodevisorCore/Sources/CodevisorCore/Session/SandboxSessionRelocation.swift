@@ -19,6 +19,7 @@ public enum SandboxSessionRelocation {
     var moved = Workspace(
       id: workspace.id,
       name: workspace.name,
+      handle: workspace.handle,
       hasCustomName: workspace.hasCustomName,
       rootDirectory: nil,
       serverId: project.serverId,

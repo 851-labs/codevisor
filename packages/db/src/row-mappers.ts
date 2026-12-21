@@ -176,6 +176,7 @@ export const workspaceFromRow = (row: WorkspaceRow): Workspace => {
     serverId: row.server_id,
     projectId: row.project_id,
     name: row.name,
+    handle: row.handle,
     hasCustomName: row.has_custom_name === 1,
     ...(rootDirectory === null ? {} : { rootDirectory }),
     isArchived: row.is_archived === 1,

@@ -1,4 +1,4 @@
-export const produceNames = [
+[
   "ackee",
   "acorn",
   "alfalfa",
@@ -138,10 +138,7 @@ export const produceNames = [
   "watermelon",
   "yam",
   "yuzu",
-  "zucchini"
-] as const
-
-export const grainNutNames = [
+  "zucchini",
   "adzuki",
   "almond",
   "amaranth",
@@ -184,10 +181,7 @@ export const grainNutNames = [
   "triticale",
   "walnut",
   "wheat",
-  "wildrice"
-] as const
-
-export const herbSpiceNames = [
+  "wildrice",
   "ajwain",
   "allspice",
   "angelica",
@@ -244,10 +238,7 @@ export const herbSpiceNames = [
   "turmeric",
   "vanilla",
   "wasabi",
-  "zaatar"
-] as const
-
-export const dairyNames = [
+  "zaatar",
   "asiago",
   "brie",
   "butter",
@@ -286,10 +277,7 @@ export const dairyNames = [
   "skyr",
   "stilton",
   "taleggio",
-  "yogurt"
-] as const
-
-export const proteinNames = [
+  "yogurt",
   "abalone",
   "anchovy",
   "bass",
@@ -360,4 +348,4 @@ export const proteinNames = [
   "venison",
   "whitefish",
   "whelk"
-] as const
+]

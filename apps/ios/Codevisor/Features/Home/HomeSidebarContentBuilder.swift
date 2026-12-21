@@ -124,7 +124,7 @@ struct HomeSidebarContentBuilder {
         title: chat.title,
         projectName: environment.projectList.projectGroups.name(ofProject: chat.projectId, onServer: chat.serverId),
         branch: checkout?.git.flatMap(SidebarGitLookups.head(of:)),
-        worktreeName: checkout?.worktreeName,
+        handle: environment.navigationStore.projection.handle(for: chat),
         groupNamesProject: false
       ),
       rowStatus: status,
@@ -174,7 +174,7 @@ struct HomeSidebarContentBuilder {
         title: workspace.name,
         projectName: projectName,
         branch: gitLookups.branch(for: workspace),
-        worktreeName: workspace.worktreeName,
+        handle: workspace.handle,
         groupNamesProject: preferences.grouping == .project && heading != nil
       ),
       rowStatus: rowStatus,

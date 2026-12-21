@@ -5,6 +5,7 @@ public struct Workspace: Sendable, Equatable, Identifiable {
   public var sidebarPosition: String?
   public var sidebarOrderRevision: Int = 0
   public var name: String
+  public let handle: String
   public var hasCustomName: Bool
   public var rootDirectory: String?
   public var worktreeName: String?
@@ -26,6 +27,7 @@ public struct Workspace: Sendable, Equatable, Identifiable {
   public init(
     id: UUID = UUID(),
     name: String,
+    handle: String? = nil,
     hasCustomName: Bool = false,
     rootDirectory: String?,
     worktreeName: String? = nil,
@@ -39,6 +41,7 @@ public struct Workspace: Sendable, Equatable, Identifiable {
   ) {
     self.id = id
     self.name = name
+    self.handle = handle ?? worktreeName ?? WorkspaceHandle.preferred(for: id)
     self.hasCustomName = hasCustomName
     self.rootDirectory = rootDirectory
     self.worktreeName = worktreeName
@@ -58,6 +61,7 @@ public struct Workspace: Sendable, Equatable, Identifiable {
   public init(
     id: UUID = UUID(),
     name: String,
+    handle: String? = nil,
     hasCustomName: Bool = false,
     rootDirectory: String?,
     worktreeName: String? = nil,
@@ -73,6 +77,7 @@ public struct Workspace: Sendable, Equatable, Identifiable {
     precondition(!centerTabs.isEmpty, "A workspace must contain at least one center tab")
     self.id = id
     self.name = name
+    self.handle = handle ?? worktreeName ?? WorkspaceHandle.preferred(for: id)
     self.hasCustomName = hasCustomName
     self.rootDirectory = rootDirectory
     self.worktreeName = worktreeName

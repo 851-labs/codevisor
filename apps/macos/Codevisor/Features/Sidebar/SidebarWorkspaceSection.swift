@@ -103,7 +103,7 @@ struct SidebarRowContent {
         title: chat.title,
         projectName: projectName(onServer: chat.serverId, projectId: chat.projectId),
         branch: checkout?.git.flatMap(SidebarGitLookups.head(of:)),
-        worktreeName: checkout?.worktreeName,
+        handle: environment.navigationStore.projection.handle(for: chat),
         groupNamesProject: false
       ),
       status: status,
@@ -120,7 +120,7 @@ struct SidebarRowContent {
       title: workspace.name,
       projectName: projectName(onServer: workspace.serverId, projectId: workspace.projectId),
       branch: store?.gitLookups.branch(for: workspace),
-      worktreeName: workspace.worktreeName,
+      handle: workspace.handle,
       groupNamesProject: grouping == .project && isUnderGroupHeading(workspace, isPinned: isPinned)
     )
   }

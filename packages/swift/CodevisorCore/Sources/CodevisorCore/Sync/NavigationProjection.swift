@@ -8,6 +8,10 @@ public struct NavigationProjection: Sendable {
   public var sessionIndex: [UUID: UUID] = [:]
   public var checkouts: [String: Checkout] = [:]
 
+  public func handle(for session: ChatSession) -> String? {
+    sessionIndex[session.id].flatMap { workspacesById[$0]?.handle }
+  }
+
   public func checkout(for session: ChatSession) -> Checkout? {
     session.checkoutId.flatMap { checkouts[$0.lowercased()] }
   }
@@ -27,7 +31,8 @@ enum NavigationProjectionBuilder {
     }
     let placeholder = WorkspaceTab.placeholder()
     var workspace = Workspace(
-      id: id, name: record.name, hasCustomName: record.hasCustomName, rootDirectory: record.rootDirectory,
+      id: id, name: record.name, handle: record.handle, hasCustomName: record.hasCustomName,
+      rootDirectory: record.rootDirectory,
       worktreeName: worktreeName, serverId: machineId, projectId: projectId, centerTabs: [placeholder],
       createdAt: createdAt, isArchived: record.isArchived, isServerSynced: true)
     workspace.sidebarPosition = record.sidebarPosition
@@ -41,7 +46,8 @@ enum NavigationProjectionBuilder {
 
   static func workspace(from draft: WorkspaceDraft, layout: DeviceLayout) -> Workspace {
     var workspace = Workspace(
-      id: draft.id, name: draft.name, rootDirectory: draft.rootDirectory, worktreeName: draft.worktreeName,
+      id: draft.id, name: draft.name, handle: draft.handle, rootDirectory: draft.rootDirectory,
+      worktreeName: draft.worktreeName,
       serverId: draft.serverId, projectId: draft.projectId, centerTabs: layout.tabs,
       selectedCenterTabId: layout.selectedTabId, createdAt: draft.createdAt, isServerSynced: false,
       sidebarOrderHead: nil)

@@ -1,25 +1,9 @@
 import { randomUUID } from "node:crypto"
 
-import { dishNames, drinkNames, pantryNames, sweetNames } from "./worktree-names-dishes.js"
-import {
-  dairyNames,
-  grainNutNames,
-  herbSpiceNames,
-  produceNames,
-  proteinNames
-} from "./worktree-names-ingredients.js"
+import dishes from "./worktree-names-dishes.json" with { type: "json" }
+import ingredients from "./worktree-names-ingredients.json" with { type: "json" }
 
-export const productionFoodWorktreeNames: ReadonlyArray<string> = [
-  ...produceNames,
-  ...grainNutNames,
-  ...herbSpiceNames,
-  ...dairyNames,
-  ...proteinNames,
-  ...dishNames,
-  ...sweetNames,
-  ...pantryNames,
-  ...drinkNames
-]
+export const productionFoodWorktreeNames: ReadonlyArray<string> = [...ingredients, ...dishes]
 
 const randomNameAttempts = 20
 const randomIdAttempts = 20

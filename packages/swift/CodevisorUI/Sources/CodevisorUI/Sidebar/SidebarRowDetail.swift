@@ -8,14 +8,15 @@ public enum SidebarRowDetail: String, CaseIterable, Codable, Identifiable, Senda
   case status
   case project
   case branch
-  case worktree
+  case handle
 
   public static let legacyPreferenceKey = "sidebar.rowDetails"
-  public static let preferenceKeys = allCases.map(\.preferenceKey) + [legacyPreferenceKey]
+  fileprivate static let worktreePreferenceKey = "sidebar.rowDetail.worktree"
+  public static let preferenceKeys = allCases.map(\.preferenceKey) + [legacyPreferenceKey, worktreePreferenceKey]
   public static let defaults = allCases.filter(\.isShownByDefault)
 
   public static let trailingDetails: [SidebarRowDetail] = [.pullRequest, .machine]
-  public static let subtitleDetails: [SidebarRowDetail] = [.status, .project, .branch, .worktree]
+  public static let subtitleDetails: [SidebarRowDetail] = [.status, .project, .branch, .handle]
 
   public var id: String { rawValue }
 
@@ -30,7 +31,7 @@ public enum SidebarRowDetail: String, CaseIterable, Codable, Identifiable, Senda
     case .status: "Status"
     case .project: "Project"
     case .branch: "Branch"
-    case .worktree: "Worktree"
+    case .handle: "Handle"
     }
   }
 
@@ -41,7 +42,7 @@ public enum SidebarRowDetail: String, CaseIterable, Codable, Identifiable, Senda
     case .status: Image(systemName: "bolt.circle")
     case .project: Image(systemName: EntitySystemSymbol.projectList)
     case .branch: CodevisorSymbol.gitBranch.image
-    case .worktree: Image(systemName: CodevisorSymbol.worktreeSystemName)
+    case .handle: Image(systemName: "at")
     }
   }
 }
@@ -52,9 +53,14 @@ extension ClientPreferences {
   }
 
   public func isSidebarRowDetailShown(_ detail: SidebarRowDetail) -> Bool {
-    valueIfPresent(forKey: detail.preferenceKey, as: Bool.self)
-      ?? valueIfPresent(forKey: SidebarRowDetail.legacyPreferenceKey, as: [SidebarRowDetail].self)?.contains(detail)
-      ?? detail.isShownByDefault
+    if let shown = valueIfPresent(forKey: detail.preferenceKey, as: Bool.self) { return shown }
+    if detail == .handle, let shown = valueIfPresent(forKey: SidebarRowDetail.worktreePreferenceKey, as: Bool.self) {
+      return shown
+    }
+    guard let legacy = valueIfPresent(forKey: SidebarRowDetail.legacyPreferenceKey, as: [String].self) else {
+      return detail.isShownByDefault
+    }
+    return legacy.contains(detail.rawValue) || (detail == .handle && legacy.contains("worktree"))
   }
 
   public func setSidebarRowDetail(_ detail: SidebarRowDetail, shown: Bool) {

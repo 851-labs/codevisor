@@ -10,6 +10,7 @@ export interface WorkspaceRow {
   readonly server_id: string
   readonly project_id: string
   readonly name: string
+  readonly handle: string
   readonly has_custom_name: number
   readonly is_archived: number
   readonly archived_at: string | null
@@ -51,6 +52,7 @@ export const workspaceRows = rowReader<WorkspaceRow>({
   server_id: text,
   project_id: text,
   name: text,
+  handle: text,
   has_custom_name: integer,
   is_archived: integer,
   archived_at: nullable(text),

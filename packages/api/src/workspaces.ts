@@ -11,6 +11,7 @@ export const Workspace = Schema.Struct({
   serverId: Schema.String,
   projectId: Schema.String,
   name: Schema.String,
+  handle: Schema.String,
   hasCustomName: Schema.Boolean,
   rootDirectory: Schema.optional(Schema.String),
   isArchived: Schema.Boolean,

@@ -10,6 +10,15 @@ struct SandboxSessionRelocationTests {
   private let owner = Project(id: UUID(), serverId: "local", name: "hello-world")
   private let remote = Project(id: UUID(), serverId: "cloud:vm", name: "hello-world")
 
+  @Test("A sandbox draft uses the server's first choice of handle before it connects")
+  func provisionalHandle() throws {
+    let id = try #require(UUID(uuidString: "00000000-0000-4000-8000-000012345678"))
+    let workspace = Workspace(
+      id: id, name: "Fix sidebar", rootDirectory: nil, serverId: owner.serverId, projectId: owner.id,
+      centerTabs: [.placeholder()])
+    #expect(SandboxSessionRelocation.relocatedWorkspace(workspace, to: remote).handle == "havarti")
+  }
+
   @Test("The chat's workspace moves to the new machine and stays routed once that machine lists it")
   func workspaceFollowsTheChat() async {
     await navigation.install(projects: [owner])
@@ -23,6 +32,7 @@ struct SandboxSessionRelocationTests {
     await listOnRemote(relocated, workspace: SandboxSessionRelocation.relocatedWorkspace(draft, to: remote))
 
     #expect(navigation.workspaces.workspace(id: draft.id)?.serverId == remote.serverId)
+    #expect(navigation.workspaces.workspace(id: draft.id)?.handle == draft.handle)
     #expect(navigation.store.layouts.draft(id: draft.id) == nil)
     #expect(
       navigation.workspaceSync.routeDisposition(

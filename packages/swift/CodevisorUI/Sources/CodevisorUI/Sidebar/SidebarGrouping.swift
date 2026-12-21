@@ -241,7 +241,7 @@ public enum SidebarRowSubtitle {
   }
 
   public static func make(
-    details: [SidebarRowDetail], title: String, projectName: String?, branch: String?, worktreeName: String?,
+    details: [SidebarRowDetail], title: String, projectName: String?, branch: String?, handle: String?,
     groupNamesProject: Bool
   ) -> String? {
     var parts: [String] = []
@@ -250,7 +250,7 @@ public enum SidebarRowSubtitle {
         switch detail {
         case .project: groupNamesProject ? nil : projectName
         case .branch: branch
-        case .worktree: worktreeName == title ? nil : worktreeName
+        case .handle: handle == title ? nil : handle
         default: nil
         }
       guard let part, !part.isEmpty, !parts.contains(part) else { continue }
