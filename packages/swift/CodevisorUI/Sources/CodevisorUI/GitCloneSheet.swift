@@ -237,39 +237,45 @@ public struct GitCloneSheet: View {
         outcomeSink.finish()
       }
       defer { follow.cancel() }
-      do {
-        let created = try await client.createProjectFromGit(
-          id: projectId,
-          url: repoUrl,
-          name: projectName.isEmpty ? nil : projectName
-        )
-        let folderPath = created.locations.first?.folderPath ?? ""
-        let project = environment.projectList.adoptServerProject(
-          id: UUID(uuidString: created.id) ?? projectId,
-          folderURL: URL(fileURLWithPath: folderPath),
-          name: created.name,
-          serverId: serverId
-        )
-        finish(project)
-      } catch let error as CodevisorServerClientError {
-        fail(error)
-      } catch {
-        for await outcome in outcomes {
-          switch outcome {
-          case .created:
-            if let project = await adoptClonedProject(id: projectId) {
-              finish(project)
-            } else {
-              fail(error)
-            }
-            return
-          case let .failed(message, code):
-            fail(code: code, message: message)
-            return
+      await createProject(id: projectId, repoUrl: repoUrl, name: projectName, outcomes: outcomes)
+    }
+  }
+
+  private func createProject(
+    id projectId: UUID, repoUrl: String, name projectName: String, outcomes: AsyncStream<ProjectCloneOutcome>
+  ) async {
+    do {
+      let created = try await client.createProjectFromGit(
+        id: projectId,
+        url: repoUrl,
+        name: projectName.isEmpty ? nil : projectName
+      )
+      let folderPath = created.locations.first?.folderPath ?? ""
+      let project = environment.projectList.adoptServerProject(
+        id: UUID(uuidString: created.id) ?? projectId,
+        folderURL: URL(fileURLWithPath: folderPath),
+        name: created.name,
+        serverId: serverId
+      )
+      finish(project)
+    } catch let error as CodevisorServerClientError {
+      fail(error)
+    } catch {
+      for await outcome in outcomes {
+        switch outcome {
+        case .created:
+          if let project = await adoptClonedProject(id: projectId) {
+            finish(project)
+          } else {
+            fail(error)
           }
+          return
+        case let .failed(message, code):
+          fail(code: code, message: message)
+          return
         }
-        fail(error)
       }
+      fail(error)
     }
   }
 
