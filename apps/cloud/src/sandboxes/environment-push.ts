@@ -1,7 +1,9 @@
 import {
   SANDBOX_ENVIRONMENT_APPLY_PATHS,
   MACHINE_ENVIRONMENT_NAMESPACES,
-  SKILLS_NAMESPACE
+  SKILLS_NAMESPACE,
+  type MachineEnvironmentNamespace,
+  type Sandbox
 } from "@codevisor/api"
 import { withCloudPointers } from "@codevisor/harness-manager/sign-ins"
 import type { SandboxBatchRequest, SandboxBatchResult } from "@codevisor/sandboxes/core"
@@ -14,21 +16,55 @@ import { field, type SandboxReach } from "./sandbox-reach.js"
 export interface PushedEnvironment {
   readonly entries: number
   readonly skillBlobs: number
-  readonly gitHosts: ReadonlyArray<string>
+  readonly gitSignIns: number
   readonly failedSteps: ReadonlyArray<string>
 }
 
 const skillReconcile = { method: "POST", path: "/v1/sync/skills/reconcile" } as const
 const maxBatchBytes = 2 * 1024 * 1024
 
+const preferences = new Set<MachineEnvironmentNamespace>([
+  "client-preferences",
+  "bot-sections",
+  "workspace-sections",
+  "voice"
+])
+const startupNamespaces = MACHINE_ENVIRONMENT_NAMESPACES.filter((name) => !preferences.has(name))
+
+export const selectsHarness = (sandbox: Sandbox): boolean =>
+  (sandbox.platform === "win32" || sandbox.platform === "linux") &&
+  !sandbox.restoreFrom &&
+  !sandbox.restoresWorkspace
+
+export const pushGitSignIns = async (
+  reach: SandboxReach,
+  environment: MachineEnvironment
+): Promise<number> => {
+  const signIns = await environment.gitSignIns()
+  if (signIns.length) await reach.request("PUT", "/v1/git/auth/sign-ins", { signIns })
+  return signIns.length
+}
+
+export const pushPreferences = async (
+  reach: SandboxReach,
+  environment: MachineEnvironment
+): Promise<void> => {
+  const requests = await environmentRequests(environment, [...preferences])
+  const populated = requests.filter((request) => request.body.entries.length > 0)
+  if (populated.length) await send(reach, populated)
+}
+
 export const pushEnvironment = async (
   reach: SandboxReach,
   environment: MachineEnvironment,
-  harnessId?: string
+  platform: Sandbox["platform"],
+  harnessId: string | undefined
 ): Promise<PushedEnvironment> => {
+  const linuxStartup = platform === "linux"
+  const names = linuxStartup ? startupNamespaces : MACHINE_ENVIRONMENT_NAMESPACES
   const [namespaces, signIns] = await Promise.all([
-    environmentRequests(environment, harnessId),
-    environment.gitSignIns()
+    environmentRequests(environment, names, harnessId),
+    linuxStartup ? [] : environment.gitSignIns()
   ])
   const requests: SandboxBatchRequest[] = [
     ...namespaces,
@@ -45,14 +81,18 @@ export const pushEnvironment = async (
   return {
     entries: namespaces.reduce((sum, request) => sum + request.body.entries.length, 0),
     skillBlobs,
-    gitHosts: signIns.map((signIn) => signIn.host),
+    gitSignIns: signIns.length,
     failedSteps
   }
 }
 
-const environmentRequests = (environment: MachineEnvironment, harnessId?: string) =>
+const environmentRequests = (
+  environment: MachineEnvironment,
+  names: ReadonlyArray<MachineEnvironmentNamespace>,
+  harnessId?: string
+) =>
   Promise.all(
-    MACHINE_ENVIRONMENT_NAMESPACES.map(async (namespace) => {
+    names.map(async (namespace) => {
       const all = await environment.entries(namespace)
       const entries =
         namespace === "harnesses" && harnessId

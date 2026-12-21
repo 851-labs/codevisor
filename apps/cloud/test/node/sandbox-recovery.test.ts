@@ -230,3 +230,35 @@ it("resumes from the guest installer marker without running setup twice", async 
   expect(commands.join(" ")).not.toContain("setup-windows.ps1")
   expect((await world.deps.records.existing(setup.id)).state).toBe("ready")
 })
+
+it("finishes an interrupted Linux sync alongside the original clone and launches once", async () => {
+  const { world, setup, manager } = await interrupted()
+  const { records, services } = world.deps
+  await records.put({
+    ...setup,
+    platform: "linux",
+    state: "cloning",
+    deviceId: "sandbox-device",
+    setupAction: "placing",
+    cloneId: "clone",
+    steps: [
+      { stage: "sync", startedAt: setup.createdAt },
+      { stage: "clone", startedAt: setup.createdAt }
+    ]
+  })
+  await services.runtime.clock.sleep(90_000)
+  await manager.tend()
+  await world.settled()
+  const result = await records.existing(setup.id)
+  expect(result).toMatchObject({ state: "ready", remoteProjectId: "remote-project" })
+  expect(result.steps).toEqual([
+    { stage: "sync", startedAt: setup.createdAt, endedAt: expect.any(String) },
+    { stage: "clone", startedAt: setup.createdAt, endedAt: expect.any(String) }
+  ])
+  const paths = world.calls.map((call) => call.path)
+  expect(paths.filter((path) => path.startsWith("/v1/projects/from-git"))).toEqual([
+    "/v1/projects/from-git/clone"
+  ])
+  expect(paths).toContain("/v1/sync/harnesses/reconcile")
+  expect(paths.filter((path) => path === "/v1/agents")).toHaveLength(1)
+})

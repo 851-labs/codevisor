@@ -11,7 +11,8 @@ export const cloneProject = async (
   deps: ManagerDeps,
   record: RecordWriter,
   provider: SandboxProvider,
-  reach: SandboxReach
+  reach: SandboxReach,
+  signal?: AbortSignal
 ): Promise<string> => {
   const sandbox = record.current()
   let id = sandbox.cloneId
@@ -31,6 +32,7 @@ export const cloneProject = async (
   const { clock } = deps.services.runtime
   let failures = 0
   for (;;) {
+    signal?.throwIfAborted()
     const current = await deps.records.existing(sandbox.id)
     if (current.cancelled || current.setupOwner !== sandbox.setupOwner)
       throw new Error("Sandbox setup was cancelled or moved to another worker")
@@ -39,6 +41,7 @@ export const cloneProject = async (
       const expiresAt = await extendActiveLease(provider, current, clock.now())
       if (expiresAt) await record.update({ expiresAt })
     }
+    signal?.throwIfAborted()
     let status: unknown
     try {
       status = await reach.request("GET", path)

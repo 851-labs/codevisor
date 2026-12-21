@@ -172,16 +172,20 @@ const swapLines: ReadonlyArray<string> = [
 export const startServerScript = (serverEnvironment?: Readonly<Record<string, string>>): string =>
   ["set -eu", ...serverStartLines(serverEnvironment), ""].join("\n")
 
-const serverStartLines = (
-  serverEnvironment: Readonly<Record<string, string>> | undefined
-): ReadonlyArray<string> => [
+export const serverUserLines: ReadonlyArray<string> = [
   'if [ "$(id -u)" = 0 ]; then',
   "  home=$(getent passwd codevisor | cut -d: -f6)",
   '  as_server() { runuser -u codevisor -- env HOME="$home" USER=codevisor "$@"; }',
   "else",
   '  home="$HOME"',
   '  as_server() { env "$@"; }',
-  "fi",
+  "fi"
+]
+
+const serverStartLines = (
+  serverEnvironment: Readonly<Record<string, string>> | undefined
+): ReadonlyArray<string> => [
+  ...serverUserLines,
   `as_server ${environmentAssignments(serverEnvironment)}"$home/.local/bin/codevisor" start </dev/null`,
   `if [ -x "$home/${APP_LAUNCHER.slice(2)}" ]; then "$home/${APP_LAUNCHER.slice(2)}"; fi`
 ]

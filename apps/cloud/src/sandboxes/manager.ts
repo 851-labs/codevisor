@@ -12,7 +12,7 @@ import {
   queueArchiveCheck,
   type ArchiveCandidate
 } from "./archive-migration.js"
-import { pushHarness } from "./environment-push.js"
+import { pushHarness, selectsHarness } from "./environment-push.js"
 import { messageOf, SandboxFailure } from "./errors.js"
 import {
   connectFor,
@@ -60,7 +60,7 @@ const WAIT_POLL_MS = 1000
 const SETTLED: ReadonlySet<Sandbox["state"]> = new Set(["ready", "failed", "archived"])
 
 const canPrepareHarness = (sandbox: StoredSandbox, harnessId: string) =>
-  sandbox.platform === "win32" &&
+  selectsHarness(sandbox) &&
   sandbox.harnessId === harnessId &&
   sandbox.agent === undefined &&
   sandbox.power !== "paused" &&

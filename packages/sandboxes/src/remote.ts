@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer"
 
 import { SANDBOX_SERVER_PORT, shellQuote } from "./bootstrap.js"
+import { linuxBatch } from "./linux-batch.js"
 import type { ExecRequest, ExecResult, MachinePlatform, SandboxProvider } from "./provider.js"
 import { windowsBatch, windowsLoopback } from "./windows-loopback.js"
 
@@ -60,29 +61,35 @@ export const sandboxRemote = (provider: SandboxProvider, machine: RemoteMachine)
     parsed(await send(method, path, JSON.stringify(body ?? {})))
   return {
     request,
-    ...(machine.platform === "win32" ? { batch: batchOnWindows(provider, providerMachineId) } : {}),
+    ...batchTransport(provider, providerMachineId, machine.platform),
     putBytes: async (path, bytes) => {
       await send("PUT", path, Buffer.from(bytes).toString("base64"), true)
     }
   }
 }
 
-const batchOnWindows =
-  (provider: SandboxProvider, id: string) =>
+const batchTransport = (provider: SandboxProvider, id: string, platform?: MachinePlatform) => {
+  if (platform === "linux") return { batch: batchSender(provider, id, linuxBatch, "Linux") }
+  if (platform === "win32") return { batch: batchSender(provider, id, windowsBatch, "Windows") }
+  return {}
+}
+
+const batchSender =
+  (provider: SandboxProvider, id: string, command: typeof windowsBatch, system: string) =>
   async (requests: ReadonlyArray<SandboxBatchRequest>): Promise<SandboxBatchResult> => {
     const result = await provider.exec(id, {
-      ...windowsBatch(requests),
+      ...command(requests),
       timeoutMs: requestTimeoutMs
     })
     if (result.exitCode !== 0)
       throw new SandboxRemoteError(
-        "Error syncing the Windows sandbox. " + failureOf(provider, result)
+        `Error syncing the ${system} sandbox. ` + failureOf(provider, result)
       )
     const response = parsed(result.stdout)
     const failedSteps = field(response, "failedSteps")
     const reply = field(response, "reply")
     if (!Array.isArray(failedSteps) || typeof reply !== "string")
-      throw new SandboxRemoteError("The Windows sandbox returned an incomplete sync result.")
+      throw new SandboxRemoteError(`The ${system} sandbox returned an incomplete sync result.`)
     return {
       failedSteps: failedSteps.filter((message) => typeof message === "string"),
       lastReply: parsed(reply)

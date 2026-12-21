@@ -370,6 +370,11 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
     appendLog: async (userId, sandboxId, lines) => {
       if (lines.length === 0) return
       await db.transaction(async (tx) => {
+        await tx
+          .select({ id: sandboxRecord.id })
+          .from(sandboxRecord)
+          .where(and(eq(sandboxRecord.userId, userId), eq(sandboxRecord.id, sandboxId)))
+          .for("update")
         const [latest] = await tx
           .select({ seq: sandboxSetupLog.seq })
           .from(sandboxSetupLog)

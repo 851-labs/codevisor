@@ -101,6 +101,17 @@ export const fakeSandboxWorld = async (
     if (request.shell === "powershell" && request.stdin?.startsWith("[")) {
       return ok(JSON.stringify({ failedSteps: [], reply: '{"missingBlobs":[]}' }))
     }
+    if (request.stdin?.startsWith("[")) {
+      const batch: ReadonlyArray<SandboxServerCall> = JSON.parse(request.stdin)
+      let reply = ""
+      for (const call of batch) {
+        calls.push(call)
+        const response = await answer(call.path, call.body)
+        if (response.exitCode !== 0) return response
+        reply = response.stdout
+      }
+      return ok(JSON.stringify({ failedSteps: [], reply }))
+    }
     const encodedArgs = /\$arguments = .*FromBase64String\('([^']+)'/.exec(request.script)?.[1]
     const windowsArgs = Buffer.from(encodedArgs ?? "", "base64").toString("utf8")
     const target =
