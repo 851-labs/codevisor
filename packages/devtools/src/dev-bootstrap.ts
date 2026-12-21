@@ -17,10 +17,9 @@ export async function bootstrapDevelopment(
   options: BootstrapOptions = {}
 ): Promise<void> {
   console.log("\n$ bun install --frozen-lockfile")
-  await runCommand("bun", ["install", "--frozen-lockfile"], {
-    cwd: repoRoot,
-    env: options.environment ?? process.env
-  })
+  const commandOptions = { cwd: repoRoot, env: options.environment ?? process.env }
+  await runCommand("bun", ["install", "--frozen-lockfile"], commandOptions)
+  await runCommand("bun", ["run", "build:model-viewer"], commandOptions)
   await ensureSwiftFramework(repoRoot, options.environment)
   if (options.ghostty === true) await ensureNativeFrameworks(repoRoot, options)
   else if (options.ghosttyKit === true) await ensureGhosttyFramework(repoRoot, options.environment)

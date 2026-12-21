@@ -88,7 +88,7 @@ prepare_server_runtime() {
 }
 
 mkdir -p "$output_dir"
-(cd "$repo_root" && bun run build)
+(cd "$repo_root" && bun run build && bun run build:model-viewer)
 rm -rf "$runtime_root"
 prepare_server_runtime
 finish_phase "Local server build and runtime preparation"

@@ -55,6 +55,8 @@ jobs:
         run: xcodebuild -downloadComponent MetalToolchain
       - name: Fetch GhosttyKit
         run: apps/macos/scripts/build-ghostty.sh
+      - name: Bundle the 3D file viewer
+        run: bun install --frozen-lockfile && bun run build:model-viewer
       - name: Build the tunnel xcframework
         run: node scripts/net-artifact.mjs ensure-swift
       - name: Archive and cloud-sign the iOS build

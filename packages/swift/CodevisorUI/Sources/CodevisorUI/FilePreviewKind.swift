@@ -4,10 +4,16 @@ import UniformTypeIdentifiers
 public enum FilePreviewKind: Equatable, Sendable {
   case image
   case video
+  case model
   case document
   case none
 
   public init(name: String, mimeType: String? = nil) {
+    let name = FileDocumentLocation.typedName(name, mimeType: mimeType ?? "")
+    if FileModelFormat(name: name) != nil {
+      self = .model
+      return
+    }
     let type = Self.contentType(name: name, mimeType: mimeType)
     if type.conforms(to: .image) {
       self = .image

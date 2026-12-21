@@ -17,6 +17,7 @@
     "test:windows": "node apps/server/test/windows/main.mjs",
     "start:windows": "bun run --cwd apps/server start",
     "dev:linux": "bun scripts/dev.mjs --linux",
+    "build:model-viewer": "esbuild packages/model-viewer/src/viewer.ts --bundle --minify --format=esm --outfile=packages/swift/CodevisorUI/Sources/CodevisorUI/Resources/ModelViewer/viewer.js",
     "build:macos": "bun scripts/build-native.mjs macos",
     "build:ios": "bun scripts/build-native.mjs ios",
     "check:noop-build": "bun scripts/check-noop-build.mjs",

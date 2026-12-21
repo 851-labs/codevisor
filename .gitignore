@@ -22,6 +22,7 @@ xcuserdata/
 !.env.example
 apps/macos/Frameworks/
 packages/swift/Frameworks/
+packages/swift/CodevisorUI/Sources/CodevisorUI/Resources/ModelViewer/viewer.js
 packages/swift/CodevisorNet/Sources/CodevisorNet/Generated/
 .wrangler/
 tmp/

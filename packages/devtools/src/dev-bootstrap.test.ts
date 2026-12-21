@@ -75,7 +75,11 @@ it("installs dependencies and prepares the native frameworks each build needs", 
   const { repoRoot, environment, ghostty, calls } = await fixture()
 
   await bootstrapDevelopment(repoRoot, { environment })
-  expect(await calls()).toEqual(["bun install --frozen-lockfile", "turbo build:swift"])
+  expect(await calls()).toEqual([
+    "bun install --frozen-lockfile",
+    "bun run build:model-viewer",
+    "turbo build:swift"
+  ])
 
   await bootstrapDevelopment(repoRoot, { environment, ghosttyKit: true })
   expect(await readlink(ghostty)).toMatch(/stamp-1\/GhosttyKit\.xcframework$/)

@@ -16,8 +16,8 @@ final class FileHTMLPreviewController: NSObject {
   private var pendingScroll: [Double]?
   private var resourceWatch: Task<Void, Never>?
 
-  init(address: FileHTMLPreviewAddress, text: String, resources: FileHTMLSchemeHandler) {
-    self.address = address
+  init(text: String, resources: FileHTMLSchemeHandler) {
+    address = resources.address
     self.resources = resources
     shownText = text
     let configuration = WKWebViewConfiguration()

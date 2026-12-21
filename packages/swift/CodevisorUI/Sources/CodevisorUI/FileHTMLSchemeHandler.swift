@@ -10,7 +10,7 @@ final class FileHTMLSchemeHandler: NSObject, WKURLSchemeHandler {
     "mjs": "text/javascript", "json": "application/json", "svg": "image/svg+xml", "wasm": "application/wasm",
   ]
 
-  private let address: FileHTMLPreviewAddress
+  let address: FileHTMLPreviewAddress
   private let pageText: @MainActor () -> String
   private let read: @Sendable (String) async throws -> ServerFileContents
   private let version: @Sendable (String) async throws -> String?

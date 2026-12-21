@@ -21,6 +21,9 @@ public struct FileIcon: View {
     Group {
       if isDirectory {
         folder
+      } else if FileModelFormat(name: path) != nil {
+        Image(systemName: "cube")
+          .resizable().scaledToFit().foregroundStyle(.secondary)
       } else if let name = FileIconCatalog.assetName(for: path) {
         Image(name, bundle: .module)
           .resizable().scaledToFit().foregroundStyle(.secondary)

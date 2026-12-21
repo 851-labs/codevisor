@@ -1,0 +1,18 @@
+{
+  "name": "@codevisor/model-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --pretty false",
+    "test": "vitest run src",
+    "test:coverage": "vitest run src --coverage"
+  },
+  "dependencies": {
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@codevisor/vitest-config": "workspace:*",
+    "@types/three": "0.188.0",
+    "vitest": "4.1.6"
+  }
+}

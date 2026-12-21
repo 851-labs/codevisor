@@ -17,7 +17,10 @@ struct FileViewerContent: View {
     } else if document.isMissing {
       FileMissingView(model: model)
     } else if let snapshot = document.snapshot {
-      if snapshot.content == nil {
+      if let format = document.modelFormat, model.editor.preview || snapshot.content == nil {
+        FileModelViewer(document: document, format: format, client: model.client, size: snapshot.size)
+          .id(snapshot.version)
+      } else if snapshot.content == nil {
         FileMediaPreview(path: model.path, client: model.client, size: snapshot.size)
           .id(snapshot.version)
       } else {
