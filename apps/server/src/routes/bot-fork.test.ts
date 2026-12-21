@@ -71,6 +71,8 @@ const queueDrained = async (running: Running, bot: Bot) =>
 describe("forking a bot", () => {
   it("makes a new bot on the same projects with the source's notes and conversation", async () => {
     const { running, source } = await startBot()
+    const about = "Coordinates releases."
+    await run(running.services.db.updateBot(source.id, { about }))
     appendFileSync(join(source.rootPath, "AGENTS.md"), "\nPrefer squash merges.\n")
     await say(running, source, "user", "Ship the release")
     await say(running, source, "bot", "Shipping it now.")
@@ -79,6 +81,8 @@ describe("forking a bot", () => {
 
     expect(forked.id).not.toBe(source.id)
     expect(forked.name).toBe("Release Helper Fork")
+    expect(forked.about).toBe(about)
+    expect(instructions(forked)).toContain(`Yours says: "${about}"`)
     expect(forked.projects.map((project) => project.projectId)).toEqual(["api-project"])
     expect(forked.projects[0]?.branch).not.toBe(source.projects[0]?.branch)
     expect(instructions(forked)).toContain("# Release Helper Fork")
@@ -87,6 +91,48 @@ describe("forking a bot", () => {
       ["user", "Ship the release"],
       ["bot", "Shipping it now."]
     ])
+  })
+
+  it("carries over scheduled reminders and paused plugin subscriptions", async () => {
+    const { running, source } = await startBot()
+    const { db } = running.services
+    const reminder = await post(running, "/v1/plugins/events/subscriptions", {
+      sessionId: source.sessionId,
+      plugin: "clock",
+      event: "after",
+      arguments: { days: 1, timezone: "UTC" },
+      note: "Check the release"
+    })
+    expect(reminder.status).toBe(200)
+    await run(
+      db.createPluginEventSubscription({
+        sessionId: source.sessionId,
+        serverId: "alerts",
+        accountId: "work",
+        eventName: "alert.firing",
+        arguments: { severity: "critical" },
+        filter: 'host == "db-1"',
+        explained: 'host is "db-1"',
+        once: false,
+        createdBy: "user",
+        pausedReason: "Daily limit reached"
+      })
+    )
+    const originals = await run(db.listPluginEventSubscriptions(source.sessionId))
+
+    const forked = await fork(running, source, false)
+
+    const subscriptions = await run(db.listPluginEventSubscriptions(forked.sessionId))
+    expect(subscriptions).toEqual(
+      originals.map((subscription) => ({
+        ...subscription,
+        id: expect.any(String),
+        createdAt: expect.any(String),
+        sessionId: forked.sessionId
+      }))
+    )
+    await run(db.deletePluginEventSubscription(subscriptions[0]!.id))
+    expect(await run(db.listPluginEventSubscriptions(source.sessionId))).toEqual(originals)
   })
 
   it("holds the handoff until the first message, then delivers both in one turn", async () => {

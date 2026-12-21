@@ -36,6 +36,7 @@ const importBot = async (route: RouteContext, spec: BotImportSpec): Promise<Bot>
   const bot = await buildBot(route.services, route.config, route.fanout, route.routeState, {
     id: spec.id,
     name: spec.name,
+    about: spec.about,
     symbolName: spec.symbolName,
     mascot: spec.mascot,
     harnessId: spec.harnessId,

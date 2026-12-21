@@ -59,6 +59,7 @@ const forkHere = async (
   try {
     await copyBotNotes(services, source, forked)
     await copyConversation(services, fanout, source, forked)
+    await routeState.pluginEvents?.copySubscriptions(source.sessionId, forked.sessionId)
   } catch (cause) {
     await removeBot(services, config, fanout, routeState, forked)
     throw cause

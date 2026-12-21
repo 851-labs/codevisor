@@ -50,6 +50,7 @@ export interface PluginEvents {
     request: CreatePluginEventSubscriptionRequest
   ) => Promise<PluginEventSubscription>
   readonly subscriptions: (sessionId?: string) => Promise<ReadonlyArray<PluginEventSubscription>>
+  readonly copySubscriptions: (sourceSessionId: string, targetSessionId: string) => Promise<void>
   readonly unsubscribe: (subscriptionId: string) => Promise<boolean>
   readonly preview: (request: PluginEventPreviewRequest) => Promise<PluginEventPreview>
   readonly event: (eventId: string) => Promise<PluginEventRecord | undefined>
@@ -149,6 +150,12 @@ export const makePluginEvents = (deps: PluginEventsDeps): PluginEvents => {
       return created
     },
     subscriptions: (sessionId) => listSubscriptions(subscriptionDeps, sessionId),
+    copySubscriptions: async (sourceSessionId, targetSessionId) => {
+      const count = await run(
+        deps.db.copyPluginEventSubscriptions(sourceSessionId, targetSessionId)
+      )
+      if (count > 0) subscriptionsChanged(targetSessionId)
+    },
     unsubscribe: async (subscriptionId) => {
       const existing = await run(deps.db.getPluginEventSubscription(subscriptionId))
       const removed = await run(deps.db.deletePluginEventSubscription(subscriptionId))
