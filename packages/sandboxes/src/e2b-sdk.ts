@@ -3,11 +3,18 @@ import { randomUUID } from "node:crypto"
 import { CommandExitError, NotFoundError, Sandbox, Template, type SandboxInfo } from "e2b"
 
 import { shellQuote } from "./bootstrap.js"
-import { sizedTemplateName, type E2bClient, type E2bSandboxInfo } from "./e2b.js"
+import { sizedTemplateName, type E2bClient, type E2bSandboxInfo, type E2bSize } from "./e2b.js"
+import { linuxImageInstall } from "./linux-image.js"
 import type { ExecResult } from "./provider.js"
 
 export const e2bSdkClient = (apiKey: string): E2bClient => ({
-  sizedTemplate: async (template, size) => {
+  sizedTemplate: async (template, size, serverVersion) => {
+    if (serverVersion) {
+      const prepared = await runtimeTemplate(apiKey, template, size, serverVersion).catch(
+        () => undefined
+      )
+      if (prepared) return prepared
+    }
     const name = sizedTemplateName(template, size)
     if (await Template.exists(name, { apiKey })) return name
     await Template.build(Template().fromTemplate(template), name, { apiKey, ...size })
@@ -54,6 +61,26 @@ export const e2bSdkClient = (apiKey: string): E2bClient => ({
     return sandboxes
   }
 })
+
+const runtimeTemplate = async (
+  apiKey: string,
+  template: string,
+  size: E2bSize,
+  version: string
+) => {
+  const name = sizedTemplateName(template, size) + "-server"
+  const tag = "v" + version
+  const target = name + ":" + tag
+  if (await Template.exists(name, { apiKey })) {
+    const tags = await Template.getTags(name, { apiKey })
+    if (tags.some((entry) => entry.tag === tag)) return target
+  }
+  const image = Template()
+    .fromTemplate(template)
+    .runCmd(linuxImageInstall(version), { user: "root" })
+  await Template.build(image, name, { apiKey, ...size, tags: [tag] })
+  return target
+}
 
 const pauseOnTimeout = { onTimeout: "pause", autoResume: false } as const
 

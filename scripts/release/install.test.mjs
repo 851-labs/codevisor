@@ -7,6 +7,39 @@ import test, { describe } from "node:test"
 import { downloadBase, install, stableURL } from "./install-test-support.mjs"
 
 describe("install.sh", { concurrency: true }, () => {
+  test("a sandbox image gets the server under codevisor without starting or signing in", async (t) => {
+    const result = await install(t, {
+      uid: 0,
+      args: ["--sandbox-image"],
+      cli: 'touch "$TEST_ROOT/ran-cli"',
+      env: {
+        SUDO_USER: "alice",
+        CODEVISOR_USER: "alice",
+        CODEVISOR_NO_SETUP: "0",
+        CODEVISOR_INVITE: "unused-invite"
+      }
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const home = join(result.root, "home", "codevisor")
+    assert.ok(existsSync(join(home, ".local", "bin", "codevisor")))
+    assert.ok(existsSync(join(home, ".codevisor", "server", "bin", "codevisor-server")))
+    assert.ok(existsSync(join(result.runtime, "old-runtime")))
+    assert.ok(!existsSync(join(result.root, "ran-cli")))
+    assert.ok(!existsSync(join(home, ".config", "systemd")))
+    assert.doesNotMatch(result.services, /loginctl|--user/)
+    assert.doesNotMatch(result.stdout + result.stderr, /unused-invite/)
+  })
+
+  test("the sandbox image installer rejects incompatible platforms and users before downloading", async (t) => {
+    const args = ["--sandbox-image"]
+    for (const options of [{ platform: "Darwin", args }, { args: [...args, "--user", "alice"] }]) {
+      const result = await install(t, options)
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /--sandbox-image/)
+      assert.deepEqual(result.requests, [])
+    }
+  })
+
   test("Git Bash hands installation to native Windows PowerShell", async (t) => {
     const result = await install(t, { platform: "MINGW64_NT-10.0" })
     assert.equal(result.status, 0, result.stderr)

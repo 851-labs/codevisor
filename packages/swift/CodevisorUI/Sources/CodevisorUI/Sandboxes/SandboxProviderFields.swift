@@ -9,17 +9,20 @@ struct SandboxProviderFields: View {
   var body: some View {
     Section {
       ForEach(draft.shownFields.filter { $0.section != .advanced }) { field in row(field) }
-      SandboxAdvancedFields(
-        fields: draft.shownFields.filter { $0.section == .advanced }, draft: draft.fields,
-        refusedKey: model.refusedFieldKey
-      ) { row($0) }
+    }
+    .onAppear(perform: chooseOnlyMac)
+    .onChange(of: vendor.id) { _, _ in chooseOnlyMac() }
+
+    SandboxAdvancedFields(
+      fields: draft.shownFields.filter { $0.section == .advanced }, draft: draft.fields,
+      refusedKey: model.refusedFieldKey
+    ) {
+      row($0)
     } footer: {
       if let instructions {
         Text(instructions)
       }
     }
-    .onAppear(perform: chooseOnlyMac)
-    .onChange(of: vendor.id) { _, _ in chooseOnlyMac() }
   }
 
   private var instructions: String? {

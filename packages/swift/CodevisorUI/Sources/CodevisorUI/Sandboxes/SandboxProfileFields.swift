@@ -39,10 +39,8 @@ struct SandboxProfileFields: View {
       }
     }
 
-    Section {
-      SandboxAdvancedFields(fields: fields(in: .advanced), draft: draft.fields, refusedKey: model.refusedFieldKey) {
-        row($0)
-      }
+    SandboxAdvancedFields(fields: fields(in: .advanced), draft: draft.fields, refusedKey: model.refusedFieldKey) {
+      row($0)
     } footer: {
       if let onDelete {
         SandboxDeleteFooter(title: "Delete…", help: "Delete this profile", onDelete: onDelete)

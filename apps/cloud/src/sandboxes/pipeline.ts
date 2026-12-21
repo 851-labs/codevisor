@@ -82,11 +82,15 @@ const runSteps = async (
     : (sandbox.releaseChannel ?? "stable")
   if (windows) await say(`Checking the Windows server release (${channel})`)
   else await say(`Using the ${channel} server release`)
-  const release = await resolveSandboxRelease({
-    ...deps.bootstrap,
-    platform: windows ? "win32" : undefined,
-    releaseChannel: sandbox.releaseChannel
-  })
+  const useLinuxImage = provider.supportsLinuxImage?.(options) === true
+  const release = await resolveSandboxRelease(
+    {
+      ...deps.bootstrap,
+      platform: windows ? "win32" : undefined,
+      releaseChannel: sandbox.releaseChannel
+    },
+    useLinuxImage
+  )
   let created: CreatedMachine
   if (recovering) {
     created = await recoverMachine(deps, provider, sandbox, options.platform)
@@ -95,6 +99,7 @@ const runSteps = async (
     created = await provider.create(
       {
         name: sandbox.name,
+        linuxServerVersion: release.linuxServerVersion,
         tags: { owner: SANDBOX_OWNER_TAG, machine: sandbox.provisionId ?? sandbox.id }
       },
       options

@@ -28,6 +28,7 @@ export interface SandboxTags {
 }
 
 export interface CreateSpec {
+  readonly linuxServerVersion?: string | undefined
   readonly name: string
   readonly tags: SandboxTags
 }
@@ -111,6 +112,7 @@ export interface SandboxProvider {
   readonly provisionStages: ReadonlyArray<ProvisionStage>
   readonly streamsOutput: boolean
   readonly ephemeralInstallDir?: string
+  supportsLinuxImage?(options: SandboxFieldValues): boolean
   availability?(options: SandboxFieldValues): Promise<string | undefined>
   capacity?(options: SandboxFieldValues): Promise<string | undefined>
   plan?(options: SandboxFieldValues, releaseChannel?: SandboxReleaseChannel): Promise<ProvisionPlan>

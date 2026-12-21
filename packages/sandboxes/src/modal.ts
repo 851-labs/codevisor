@@ -6,6 +6,7 @@ import {
   textField,
   type SandboxFieldValues
 } from "./fields.js"
+import { linuxImageInstall } from "./linux-image.js"
 import { pauseAfterField, type SandboxPausing } from "./pausing.js"
 import type {
   CreateSpec,
@@ -39,6 +40,7 @@ export const MODAL_DEFINITION: SandboxProviderDefinition = {
   profileFields: [
     textField("image", "Image", {
       section: "advanced",
+      supportsImageInstall: true,
       default: "debian:bookworm-slim",
       help: "A public Debian or Ubuntu based image. Codevisor adds curl, git and sudo."
     }),
@@ -111,6 +113,7 @@ export const makeModalProvider = (
   definition: MODAL_DEFINITION,
   provisionStages: ["create"],
   streamsOutput: false,
+  supportsLinuxImage: () => true,
   create: async (spec, options) => {
     const sandboxId = await client.create(createRequest(spec, options))
     return {
@@ -155,7 +158,9 @@ const modalPausing = (client: ModalClient, now: () => number): SandboxPausing =>
 
 const createRequest = (spec: CreateSpec, options: SandboxFieldValues): ModalCreateRequest => ({
   image: stringValue(options, "image"),
-  setupCommands: defaultSetupCommands,
+  setupCommands: spec.linuxServerVersion
+    ? [...defaultSetupCommands, `RUN ${linuxImageInstall(spec.linuxServerVersion)}`]
+    : defaultSetupCommands,
   cpu: numberValue(options, "cpu", 2),
   memoryMiB: numberValue(options, "memoryGiB", 4) * mebibytesPerGiB,
   timeoutMs: maxLifetimeMs,

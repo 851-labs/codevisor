@@ -5,6 +5,22 @@ const updates = "https://updates.codevisor.dev"
 export const serverManifestUrl = (channel: SandboxReleaseChannel = "stable"): string =>
   channel === "alpha" ? updates + "/server/alpha.json" : updates + "/server/stable.json"
 
+export const serverArchiveBase = (version: string): string => `${updates}/updates/v${version}`
+
+export const stableImageVersion = async (): Promise<string | undefined> => {
+  try {
+    const response = await fetch(serverManifestUrl(), { signal: AbortSignal.timeout(3000) })
+    if (!response.ok) return undefined
+    const manifest: unknown = await response.json()
+    if (typeof manifest !== "object" || !manifest || !("version" in manifest)) return undefined
+    const { version } = manifest
+    if (typeof version === "string" && /^\d+\.\d+\.\d+$/.test(version)) return version
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
 export const alphaInstallEnvironment = (manifest: unknown): Readonly<Record<string, string>> => {
   const version =
     typeof manifest === "object" && manifest !== null && "version" in manifest
@@ -14,7 +30,7 @@ export const alphaInstallEnvironment = (manifest: unknown): Readonly<Record<stri
     throw new Error("The Alpha server manifest has an invalid version.")
   return {
     CODEVISOR_VERSION: version,
-    CODEVISOR_SERVER_ARCHIVE_BASE: `${updates}/updates/v${version}`
+    CODEVISOR_SERVER_ARCHIVE_BASE: serverArchiveBase(version)
   }
 }
 

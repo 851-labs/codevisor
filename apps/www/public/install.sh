@@ -419,6 +419,10 @@ install_server() {
 
   download_server_archive
   activate_server_runtime
+  if [ "$sandbox_image" = 1 ]; then
+    say "Codevisor $version installed in the sandbox image"
+    return
+  fi
   configure_server_service
   finish_server_onboarding
   mention_desktop
@@ -464,9 +468,14 @@ stop_unsupported_mac_app() {
 }
 
 main() {
-  requested_user="${CODEVISOR_USER:-}"
+  sandbox_image=0
+  requested_user=""
   while [ $# -gt 0 ]; do
     case "$1" in
+      --sandbox-image)
+        sandbox_image=1
+        shift
+        ;;
       --user)
         [ $# -ge 2 ] || fail "--user needs an account name"
         requested_user="$2"
@@ -479,6 +488,15 @@ main() {
       *) fail "unknown option: $1" ;;
     esac
   done
+
+  if [ "$sandbox_image" = 1 ]; then
+    [ "$(uname -s)" = Linux ] || fail "--sandbox-image requires Linux"
+    [ -z "$requested_user" ] || fail "--sandbox-image cannot be combined with --user"
+    unset SUDO_USER CODEVISOR_INVITE CODEVISOR_INSTALL_DIR HERDMAN_INSTALL_DIR
+    unset CODEVISOR_BIN_DIR HERDMAN_BIN_DIR CODEVISOR_DATA_DIR CODEVISOR_LOGS_DIR
+  else
+    requested_user="${requested_user:-${CODEVISOR_USER:-}}"
+  fi
 
   case "$(uname -s)" in
     Darwin)

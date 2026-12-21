@@ -48,6 +48,7 @@ public struct ServerSandboxField: Decodable, Equatable, Hashable, Sendable, Iden
 
   public var visibleWhen: Visibility?
   public var replacedBy: String?
+  public var supportsImageInstall: Bool?
 
   public var id: String { key }
 
@@ -99,7 +100,8 @@ public struct ServerSandboxField: Decodable, Equatable, Hashable, Sendable, Iden
     fallbackMax: Double? = nil,
     unit: String? = nil,
     capability: String? = nil,
-    replacedBy: String? = nil
+    replacedBy: String? = nil,
+    supportsImageInstall: Bool? = nil
   ) {
     self.key = key
     self.label = label
@@ -118,12 +120,13 @@ public struct ServerSandboxField: Decodable, Equatable, Hashable, Sendable, Iden
     self.unit = unit
     self.capability = capability
     self.replacedBy = replacedBy
+    self.supportsImageInstall = supportsImageInstall
   }
 
   private enum CodingKeys: String, CodingKey {
     case key, label, type, required, section, choices, placeholder, help, description, min, max, steps, fallbackMax,
       unit
-    case capability, replacedBy, visibleWhen
+    case capability, replacedBy, visibleWhen, supportsImageInstall
     case defaultValue = "default"
   }
 }

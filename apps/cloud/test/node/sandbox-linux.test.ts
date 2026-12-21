@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
 import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
 
@@ -214,4 +214,23 @@ it("keeps all harnesses for chats in a restored workspace even when one is selec
       ])
     }
   ])
+})
+
+afterEach(() => vi.unstubAllGlobals())
+
+it("pins the Linux image and its fallback installer to one stable release", async () => {
+  const world = await fakeSandboxWorld()
+  Object.assign(world.provider, { supportsLinuxImage: () => true })
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ version: "0.1.120" }))
+  vi.stubGlobal("fetch", fetcher)
+  const sandbox = await readySandbox(world)
+  expect(sandbox.state).toBe("ready")
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  const machine = world.provider.machines.get(sandbox.providerMachineId ?? "")
+  expect(machine?.spec.linuxServerVersion).toBe("0.1.120")
+  const command = world.provider.execs[0]?.request
+  expect(command?.script).toContain("CODEVISOR_VERSION='0.1.120'")
+  expect(command?.script).toContain("from the sandbox image")
+  expect(command?.script).not.toContain("invite-token")
+  expect(command?.stdin).toContain("invite-token")
 })

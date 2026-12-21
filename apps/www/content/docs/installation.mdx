@@ -86,6 +86,36 @@ to skip the confirmation, for example when no terminal is attached. Homebrew use
 | `CODEVISOR_NO_SETUP=1`       | Skip signing in during installation               | setup runs when a terminal is available           |
 | `CODEVISOR_INSTALL_SERVER=1` | Install the server on an Intel Mac without asking | asks for confirmation                             |
 
+## Custom Linux sandbox images
+
+For faster starts, preinstall Codevisor Server in your own Linux image. In Codevisor, open a
+sandbox profile and expand **Advanced** to copy the Dockerfile step. It works with an E2B
+template, a Modal image, a Linux Daytona image or snapshot, or a custom Vercel image.
+
+Start with a Debian or Ubuntu image that has `curl`, CA certificates, Git, `tar`, `procps` and
+`sudo`. Run this step as root before switching to another user.
+
+```dockerfile
+RUN installer=$(mktemp) && \
+    curl -fsSL https://www.codevisor.dev/install.sh -o "$installer" && \
+    sh "$installer" --sandbox-image && \
+    rm -f "$installer"
+```
+
+The installer uses the `codevisor` account, creating it if necessary. As with a regular
+[root install](#installing-with-sudo), a newly created account gets passwordless sudo when
+available. The build skips service setup and sign-in. Keep invites, provider keys and
+personal data out of the image. Each sandbox signs in separately when it starts.
+
+Build the image for your sandbox's CPU architecture, publish it to your provider and enter
+its image reference, template or snapshot in **Advanced**. Codevisor reuses a complete
+installation of the requested version and installs a fresh copy if needed.
+
+The step installs the latest stable release when it runs. Docker may reuse a cached layer.
+To pin a release and refresh the layer when the version changes, add `ARG CODEVISOR_VERSION`
+directly above the step and pass `--build-arg CODEVISOR_VERSION=0.1.120` to `docker build`
+with your chosen version.
+
 ## Git
 
 Codevisor needs Git on every machine it runs on. `codevisor setup` and `codevisor auth login` stop
