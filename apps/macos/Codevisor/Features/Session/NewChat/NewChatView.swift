@@ -68,6 +68,7 @@ struct NewChatView: View {
   var favoriteProjectIDs: [ProjectGroup.ID]
   @Namespace private var composerGlassNamespace
   @Environment(\.openSettings) var openSettings
+  @Environment(\.fileLightbox) private var fileLightbox
 
   private var selectedProject: Project? {
     projects.first { $0.id == selectedProjectId && !$0.isScratch }
@@ -76,10 +77,23 @@ struct NewChatView: View {
   var body: some View {
     if paneDraftId == nil {
       machineScopedBody
+        .environment(\.fileOpener, draftFileOpener)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     } else {
       machineScopedBody
     }
+  }
+
+  private var draftFileOpener: FileOpener? {
+    guard let controller, let fileLightbox else { return nil }
+
+    let serverId = controller.project.serverId
+    let site = FileOpener.Site(
+      rootPath: controller.sessionCwdURL.path, machineId: serverId, client: environment.machines.client(for: serverId))
+    var opener = FileOpener(identity: HandlerIdentity(ObjectIdentifier(controller)), site: site, lightbox: fileLightbox)
+    opener.transfers = MacFileTransfers.transfers
+    opener.presentMenu = FileMenuPopup.present
+    return opener
   }
 
   var content: some View {
