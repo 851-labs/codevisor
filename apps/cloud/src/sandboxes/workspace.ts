@@ -18,10 +18,12 @@ export type StartedAgent = Pick<Sandbox, "agentId" | "workspaceId" | "workspaceO
 export const placeWorkspace = async (
   reach: SandboxReach,
   sandbox: Sandbox,
+  cloned: string | undefined,
   newId: () => string,
   isoNow: () => string
 ): Promise<PlacedWorkspace> => {
-  const remoteProjectId = await remoteProjectFor(reach, sandbox)
+  const remoteProjectId =
+    cloned ?? idOf(await reach.invoke("codevisor.projects.create_scratch", {}), "projectId")
   if (sandbox.workspaceId !== undefined)
     return { remoteProjectId, workspaceId: sandbox.workspaceId }
   if (sandbox.defersWorkspace === true) return { remoteProjectId }
@@ -74,18 +76,6 @@ export const startRequestedAgent = async (
     ...(typeof workspaceId === "string" ? { workspaceId: workspaceId.toLowerCase() } : {}),
     workspaceOpenedAt: new Date(clock.now()).toISOString()
   }
-}
-
-const remoteProjectFor = async (reach: SandboxReach, sandbox: Sandbox): Promise<string> => {
-  if (sandbox.repoUrl === undefined) {
-    return idOf(await reach.invoke("codevisor.projects.create_scratch", {}), "projectId")
-  }
-  const cloned = await reach.invoke("codevisor.projects.clone", {
-    url: sandbox.repoUrl,
-    name: sandbox.projectName ?? sandbox.name,
-    startsOnNewBranch: sandbox.restoresWorkspace !== true || sandbox.hasSavedWork !== true
-  })
-  return idOf(cloned, "projectId")
 }
 
 const waitForHarness = async (

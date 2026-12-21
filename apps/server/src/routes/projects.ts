@@ -29,6 +29,7 @@ import {
 } from "../server-context.js"
 import { assertNotOwnedByBot } from "./bot-guards.js"
 import { routeProjectCloneAccess } from "./project-clone-access.js"
+import { readCloneJob } from "./project-clone-jobs.js"
 import { routeProjectCloneSettings } from "./project-clone-settings.js"
 import { cancelProjectSetup, routeProjectFromGit } from "./project-clone.js"
 import { addProject } from "./project-create.js"
@@ -63,7 +64,12 @@ export const routeProjects = async (
     return createProject(services, fanout, serverId, request, response)
   if (request.method === "POST" && url.pathname === "/v1/projects/from-git") {
     const { worktreeNameStyle } = config
-    await routeProjectFromGit({ services, fanout, serverId, worktreeNameStyle }, request, response)
+    await routeProjectFromGit(
+      { services, fanout, serverId, worktreeNameStyle },
+      request,
+      response,
+      url.searchParams.get("background") === "1"
+    )
     return true
   }
   if (request.method === "POST" && url.pathname === "/v1/projects/clone-access") {
@@ -74,10 +80,14 @@ export const routeProjects = async (
     await routeProjectCloneSettings(services.db, request, response)
     return true
   }
-  const cancelSetupId = matchRoute(url.pathname, "/v1/projects/from-git/:id")
-  if (cancelSetupId !== undefined && request.method === "DELETE") {
-    if (!cancelProjectSetup(cancelSetupId)) {
-      throw new HttpFailure(404, `No setup in progress for ${cancelSetupId}`)
+  const setupId = matchRoute(url.pathname, "/v1/projects/from-git/:id")
+  if (setupId !== undefined && request.method === "GET") {
+    readCloneJob(services, setupId, response)
+    return true
+  }
+  if (setupId !== undefined && request.method === "DELETE") {
+    if (!cancelProjectSetup(setupId)) {
+      throw new HttpFailure(404, `No setup in progress for ${setupId}`)
     }
     response.writeHead(204).end()
     return true

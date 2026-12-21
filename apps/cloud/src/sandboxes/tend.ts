@@ -1,5 +1,5 @@
 import type { Sandbox } from "@codevisor/api"
-import { pauseAfterMs } from "@codevisor/sandboxes/core"
+import { pauseAfterMs, type SandboxProvider } from "@codevisor/sandboxes/core"
 
 import { messageOf } from "./errors.js"
 import { connectFor, type ManagerDeps } from "./manager-deps.js"
@@ -68,13 +68,25 @@ export const tendSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<
     if (expiresAt !== 0 && expiresAt - now < CYCLE_MARGIN_MS) await cycle(deps, noted)
     return
   }
-  const until = Math.min(
-    now + KEEP_ALIVE_HORIZON_MS,
+  const idleDeadline =
     limit === undefined ? Number.POSITIVE_INFINITY : lastActive + limit + BACKSTOP_SLACK_MS
-  )
-  if (expiresAt !== 0 && (expiresAt >= until || expiresAt - now >= REFRESH_BELOW_MS)) return
-  const extended = await keepAlive(providerMachineId, until)
+  const extended = await extendActiveLease(provider, noted, now, idleDeadline)
   if (extended !== undefined) await deps.records.put({ ...noted, expiresAt: extended })
+}
+
+export const extendActiveLease = async (
+  provider: SandboxProvider,
+  sandbox: Sandbox,
+  now: number,
+  idleDeadline = Number.POSITIVE_INFINITY
+): Promise<string | undefined> => {
+  const keepAlive = provider.pausing?.keepAlive
+  if (!keepAlive || !sandbox.providerMachineId) return undefined
+  const until = Math.min(now + KEEP_ALIVE_HORIZON_MS, idleDeadline)
+  const expiresAt = timeOf(sandbox.expiresAt)
+  if (expiresAt !== 0 && (expiresAt >= until || expiresAt - now >= REFRESH_BELOW_MS))
+    return undefined
+  return keepAlive(sandbox.providerMachineId, until)
 }
 
 const cycle = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {

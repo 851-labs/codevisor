@@ -1,7 +1,7 @@
 import Foundation
 
 extension ProjectMachineSetup {
-  static func progress(for clone: ProjectCloneProgress) -> SetupProgress {
+  public static func progress(for clone: ProjectCloneProgress) -> SetupProgress {
     let fraction = clone.percent.map { $0 / 100 }
     switch clone.stage {
     case "connecting":

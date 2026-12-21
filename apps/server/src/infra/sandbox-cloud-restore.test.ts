@@ -33,7 +33,7 @@ const ready: Sandbox = {
   restoresWorkspace: true
 }
 
-const restoring = (afterCreate: Sandbox) => {
+const restoring = (afterCreate: Sandbox, cloningPolls = 0) => {
   const cloudCalls: string[] = []
   const toolCalls: Array<{ tool: string; args: unknown }> = []
   const kept: ArchivedWorkspace[] = []
@@ -48,7 +48,13 @@ const restoring = (afterCreate: Sandbox) => {
           created = body
           return { ...afterCreate, state: "creating" }
         }
-        if (path.endsWith("/wait")) return { ...afterCreate, timedOut: false }
+        if (path.endsWith("/wait")) {
+          if (cloningPolls > 0) {
+            cloningPolls -= 1
+            return { ...afterCreate, state: "cloning", timedOut: true }
+          }
+          return { ...afterCreate, timedOut: false }
+        }
         return undefined
       }
     },
@@ -87,7 +93,7 @@ const restoring = (afterCreate: Sandbox) => {
 
 describe("restoring a cloud sandbox's archived workspace from the machine that kept it", () => {
   it("starts a new sandbox on the same branch, puts the work back, and only then forgets the old one", async () => {
-    const run = restoring(ready)
+    const run = restoring(ready, 60)
 
     await restoreFromCloud(run.deps, "workspace-1", "old-sandbox", "Identify OS and hostname")
 

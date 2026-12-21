@@ -313,12 +313,6 @@ private struct CreateWorktreeBody: Encodable {
   var name: String?
 }
 
-private struct CreateProjectFromGitBody: Encodable {
-  var id: String
-  var url: String
-  var name: String?
-}
-
 private struct CreateScratchProjectBody: Encodable {
   var id: String
 }
@@ -482,12 +476,7 @@ extension CodevisorServerClient {
   }
 
   public func createProjectFromGit(id: UUID, url: String, name: String?) async throws -> ServerProject {
-    try await send(
-      "/v1/projects/from-git",
-      method: "POST",
-      body: CreateProjectFromGitBody(id: id.uuidString, url: url, name: name),
-      timeout: 1800
-    )
+    try await setUpProjectFromGit(ServerProjectSetupRequest(id: id, url: url, name: name))
   }
 
   private func createProject(_ project: Project) async throws -> ServerProject {

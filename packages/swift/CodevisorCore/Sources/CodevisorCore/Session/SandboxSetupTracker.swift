@@ -9,6 +9,7 @@ final class SandboxSetupTracker {
   private var begun: Set<SandboxSetupStage> = []
   private var finished: Set<SandboxSetupStage> = []
   private var upcoming: Set<SandboxSetupStage> = []
+  private var cloneProgress: String?
   private var current: SandboxSetupStage?
 
   init(controller: any SandboxSetupDisplay, steps: SandboxSetupSteps, showsPhases: Bool) {
@@ -25,6 +26,10 @@ final class SandboxSetupTracker {
       case let .begin(stage, startedAt): begin(stage, startedAt: startedAt)
       case let .succeed(stage, durationMs): succeed(stage, durationMs: durationMs)
       }
+    }
+    if let line = machine.cloneProgress, line != cloneProgress {
+      cloneProgress = line
+      note(line, in: .clone)
     }
   }
 

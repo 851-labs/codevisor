@@ -13,7 +13,9 @@ public struct GitCloneSheet: View {
   @State private var name = ""
   @State private var nameWasEdited = false
   @State private var logLines: [String] = []
-  @State private var isCloning = false
+  @State private var cloneId: UUID?
+  @State private var progress: ProjectMachineSetup.SetupProgress?
+  private var isCloning: Bool { cloneId != nil }
   @State private var errorMessage: String?
 
   public init(
@@ -43,8 +45,7 @@ public struct GitCloneSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") { dismiss() }
-              .disabled(isCloning)
+            Button("Cancel", action: cancel)
           }
           ToolbarItem(placement: .confirmationAction) {
             Button(action: clone) {
@@ -72,10 +73,9 @@ public struct GitCloneSheet: View {
         subtitle: "On \(machineName)",
         primaryTitle: "Clone",
         cancelTitle: "Cancel",
-        canCancel: !isCloning,
         canContinue: !isCloning && !trimmedUrl.isEmpty,
         isBusy: isCloning,
-        onCancel: { dismiss() },
+        onCancel: cancel,
         onContinue: clone,
         stepsInCard: false
       ) {
@@ -121,6 +121,13 @@ public struct GitCloneSheet: View {
         prompt: Text(Self.namePrompt)
       )
       .disabled(isCloning)
+      if isCloning, let progress {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(progress.line).font(.callout)
+          ProgressView(value: progress.fraction)
+          if let detail = progress.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+        }
+      }
     }
   }
 
@@ -183,12 +190,27 @@ public struct GitCloneSheet: View {
       : ""
   }
 
+  private func cancel() {
+    guard let cloneId else {
+      dismiss()
+      return
+    }
+    Task {
+      do {
+        try await client.cancelProjectSetup(id: cloneId)
+      } catch {
+        if self.cloneId == cloneId { errorMessage = error.localizedDescription }
+      }
+    }
+  }
+
   private func clone() {
     guard !isCloning, !trimmedUrl.isEmpty else { return }
-    isCloning = true
+    progress = nil
     errorMessage = nil
     logLines = []
     let projectId = UUID()
+    cloneId = projectId
     let repoUrl = trimmedUrl
     let projectName = name.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -203,11 +225,10 @@ public struct GitCloneSheet: View {
             outcomeSink.finish()
             continue
           }
-          if case let .log(_, line) = ProjectSetupEvent.from(
-            envelope,
-            projectId: projectId.uuidString
-          ) {
-            logLines.append(line)
+          switch ProjectSetupEvent.from(envelope, projectId: projectId.uuidString) {
+          case let .log(_, line): logLines.append(line)
+          case let .progress(value): progress = ProjectMachineSetup.progress(for: value)
+          default: break
           }
           if let outcome = ProjectCloneOutcome.from(envelope, projectId: projectId.uuidString) {
             outcomeSink.yield(outcome)
@@ -243,8 +264,7 @@ public struct GitCloneSheet: View {
             }
             return
           case let .failed(message, code):
-            isCloning = false
-            errorMessage = Self.guidance(code: code, fallback: message)
+            fail(code: code, message: message)
             return
           }
         }
@@ -254,17 +274,22 @@ public struct GitCloneSheet: View {
   }
 
   private func finish(_ project: Project) {
-    isCloning = false
+    cloneId = nil
     onCloned(project)
     dismiss()
   }
 
   private func fail(_ error: any Error) {
-    isCloning = false
-    errorMessage = Self.guidance(
-      code: serverErrorCode(error),
-      fallback: serverErrorMessage(error)
-    )
+    fail(code: serverErrorCode(error), message: serverErrorMessage(error))
+  }
+
+  private func fail(code: String?, message: String) {
+    cloneId = nil
+    if code == "cancelled" {
+      dismiss()
+      return
+    }
+    errorMessage = Self.guidance(code: code, fallback: message)
   }
 
   private func adoptClonedProject(id: UUID) async -> Project? {

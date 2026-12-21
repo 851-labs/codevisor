@@ -8,6 +8,15 @@ export const queryParameters = (endpoint: Endpoint): ReadonlyArray<JsonObject> =
 type QueryParameterBuilder = () => ReadonlyArray<JsonObject>
 
 const queryParameterBuilders: Partial<Record<Endpoint, QueryParameterBuilder>> = {
+  "POST /v1/projects/from-git": () => [
+    {
+      name: "background",
+      in: "query",
+      description:
+        "Return a clone ID immediately. Poll GET /v1/projects/from-git/{id} until it returns the project.",
+      schema: { type: "string", enum: ["1"] }
+    }
+  ],
   "GET /v1/capabilities": () => [stringQuery("cwd"), stringQuery("harnessId")],
   "GET /v1/plugins/search": () => [stringQuery("query")],
   "GET /v1/plugins/events/types": () => [stringQuery("query")],

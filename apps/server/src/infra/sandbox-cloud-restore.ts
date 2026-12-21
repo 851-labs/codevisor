@@ -96,7 +96,8 @@ export const restoreFromCloud = async (
 }
 
 const untilReady = async (deps: CloudRestoreDeps, id: string): Promise<Ready> => {
-  for (let round = 0; round < WAIT_ROUNDS; round += 1) {
+  let remaining = WAIT_ROUNDS
+  while (remaining > 0) {
     const sandbox = decodeWait(
       await deps.cloud.request("POST", `/api/sandboxes/${id}/wait`, { timeoutMs: WAIT_MS })
     )
@@ -106,6 +107,7 @@ const untilReady = async (deps: CloudRestoreDeps, id: string): Promise<Ready> =>
       sandbox.remoteProjectId !== undefined
     )
       return { ...sandbox, machineId: sandbox.machineId, remoteProjectId: sandbox.remoteProjectId }
+    if (sandbox.state !== "cloning") remaining -= 1
     if (sandbox.state === "failed" || sandbox.state === "archived")
       throw new Error(sandbox.error ?? `${sandbox.name} didn't start`)
   }

@@ -79,6 +79,7 @@ export const endpoints = [
   "POST /v1/first-run/claude-code-login",
   "POST /v1/projects",
   "POST /v1/projects/from-git",
+  "GET /v1/projects/from-git/:id",
   "DELETE /v1/projects/from-git/:id",
   "GET /v1/projects/clone-settings",
   "PUT /v1/projects/clone-settings",

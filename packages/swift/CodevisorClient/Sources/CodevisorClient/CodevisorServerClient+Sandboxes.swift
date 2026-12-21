@@ -25,6 +25,7 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
   public var workspaceId: String?
   public var plan: [String]?
   public var steps: [ServerSandboxSetupStep]?
+  public var cloneProgress: String?
   public var power: String?
   public var error: String?
   public var restoresWorkspace: Bool?
@@ -43,7 +44,7 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
 
   private enum CodingKeys: String, CodingKey {
     case id, name, state, profileId, profileName, accountId, deviceId, remoteProjectId, workspaceId, plan, steps
-    case power, error, restoresWorkspace, projectId, workspaceName, keptInCloud, destroyWaitsForDevice
+    case cloneProgress, power, error, restoresWorkspace, projectId, workspaceName, keptInCloud, destroyWaitsForDevice
     case createdOn, archiveMigration, createdAt, archivedAt
     case vendor = "provider"
   }

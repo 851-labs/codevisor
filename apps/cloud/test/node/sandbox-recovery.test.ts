@@ -114,6 +114,43 @@ it("finds the provider VM by its attempt tag if the worker died before saving it
   expect(world.provider.machines.size).toBe(1)
 })
 
+it("follows the original clone through a cloud restart and extends the running VM lease", async () => {
+  const { world, setup, manager } = await interrupted()
+  const { clock } = world.deps.services.runtime
+  await world.deps.records.put({
+    ...setup,
+    state: "cloning",
+    deviceId: "sandbox-device",
+    setupAction: "placing",
+    cloneId: "clone",
+    expiresAt: new Date(clock.now() + 60 * 60_000).toISOString(),
+    steps: [
+      ...setup.steps,
+      { stage: "sync", startedAt: setup.createdAt, endedAt: setup.createdAt },
+      { stage: "clone", startedAt: setup.createdAt }
+    ]
+  })
+  await clock.sleep(45 * 60_000)
+  vi.spyOn(world.provider, "exec")
+    .mockRejectedValueOnce(new Error("Connection lost"))
+    .mockResolvedValueOnce({
+      exitCode: 0,
+      stdout: JSON.stringify({ cloneId: "clone", progress: { stage: "receiving", percent: 76 } }),
+      stderr: ""
+    })
+  await manager.tend()
+  await world.settled()
+  const result = await world.deps.records.existing(setup.id)
+  expect(result).toMatchObject({ state: "ready", remoteProjectId: "remote-project" })
+  expect(result.cloneId).toBeUndefined()
+  expect(world.provider.keptAlive.at(-1)?.untilMs).toBeGreaterThan(clock.now() + 15 * 60_000)
+  const log = await world.deps.services.store.log(world.deps.userId, setup.id, 100)
+  expect(log.map((entry) => entry.line)).toContain("Receiving objects 76%")
+  expect(world.calls.filter(({ path }) => path.startsWith("/v1/projects/from-git"))).toEqual([
+    { method: "GET", path: "/v1/projects/from-git/clone", body: undefined }
+  ])
+})
+
 it("does not replay an agent launch or clone after the VM saved the resulting IDs", async () => {
   const { world, setup, manager } = await interrupted()
   await world.deps.records.put({

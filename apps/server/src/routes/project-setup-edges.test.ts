@@ -278,6 +278,32 @@ describe("project setup transport", () => {
     ])
   })
 
+  it("keeps a background clone observable and cancellable after the start request ends", async () => {
+    const { url, connected } = await silentGitDaemon()
+    const { server } = await startServer()
+    await useBaseFolder(server)
+    const started = await jsonRequest(server, "/v1/projects/from-git?background=1", {
+      body: JSON.stringify({ id: "background", url }),
+      method: "POST"
+    })
+    expect(started.status).toBe(202)
+    await connected
+    const path = `/v1/projects/from-git/${String(field(started.body, "cloneId"))}`
+    expect(await jsonRequest(server, path)).toMatchObject({
+      status: 202,
+      body: { progress: { stage: "connecting" } }
+    })
+    expect(
+      (await jsonRequest(server, "/v1/projects/from-git/background", { method: "DELETE" })).status
+    ).toBe(204)
+    await vi.waitFor(async () => {
+      expect(await jsonRequest(server, path)).toMatchObject({
+        status: 422,
+        body: { code: "cancelled" }
+      })
+    })
+  })
+
   it("cancels a setup in progress and refuses a second one for the same repository", async () => {
     const { url, connected } = await silentGitDaemon()
     const { server, services } = await startServer()
