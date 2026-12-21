@@ -9,12 +9,20 @@ public struct FileLightboxStage: View {
 
   public var body: some View {
     #if os(iOS)
-      TabView(selection: selection) {
-        ForEach(lightbox.files) { file in
-          FileLightboxPage(lightbox: lightbox, file: file).tag(file.id)
+      if let file = lightbox.current, file.previewKind == .model {
+        FileLightboxPage(lightbox: lightbox, file: file)
+          .id(file.id)
+          .overlay {
+            if lightbox.canPage { FileModelPagingButtons(lightbox: lightbox) }
+          }
+      } else {
+        TabView(selection: selection) {
+          ForEach(lightbox.files) { file in
+            FileLightboxPage(lightbox: lightbox, file: file).tag(file.id)
+          }
         }
+        .tabViewStyle(.page(indexDisplayMode: .never))
       }
-      .tabViewStyle(.page(indexDisplayMode: .never))
     #else
       if let file = lightbox.current {
         FileLightboxPage(lightbox: lightbox, file: file).id(file.id)
@@ -31,6 +39,24 @@ public struct FileLightboxStage: View {
       })
   }
 }
+
+#if os(iOS)
+  private struct FileModelPagingButtons: View {
+    let lightbox: FileLightbox
+
+    var body: some View {
+      HStack {
+        Button("Previous", systemImage: "chevron.left", action: lightbox.showPrevious)
+        Spacer()
+        Button("Next", systemImage: "chevron.right", action: lightbox.showNext)
+      }
+      .labelStyle(.iconOnly)
+      .buttonStyle(.glass)
+      .buttonBorderShape(.circle)
+      .padding(.horizontal, 8)
+    }
+  }
+#endif
 
 private struct FileLightboxPage: View {
   let lightbox: FileLightbox

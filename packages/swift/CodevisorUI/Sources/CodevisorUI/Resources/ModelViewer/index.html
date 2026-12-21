@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self' blob: data:; img-src 'self' blob: data:; base-uri 'none'">
+  <title>3D model preview</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 13px -apple-system, system-ui;
+      color: light-dark(#565960, #b4b7be);
+    }
+    body {
+      margin: 0;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+      background: radial-gradient(ellipse, light-dark(#fff, #303339), light-dark(#e8eaed, #191a1d));
+    }
+    [hidden] { display: none !important }
+    canvas { width: 100vw; height: 100vh; display: block; touch-action: none; cursor: grab }
+    canvas:active { cursor: grabbing }
+    section {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      padding: 24px;
+      text-align: center;
+      gap: 12px;
+    }
+    strong { font-size: 17px; color: light-dark(#202124, #f2f3f5) }
+    #retry { cursor: pointer; padding: 6px 16px; font: inherit }
+    #missing {
+      position: absolute;
+      bottom: max(16px, env(safe-area-inset-bottom));
+      inset-inline: 16px;
+      text-align: center;
+      pointer-events: none;
+    }
+  </style>
+  <script type="module" src="viewer.js"></script>
+</head>
+<body data-format="MODEL_FORMAT">
+  <canvas aria-label="3D model"></canvas>
+  <section id="loading" role="status">Loading 3D model…</section>
+  <section id="failure" role="alert" hidden>
+    <strong>3D preview unavailable</strong>
+    <span id="reason"></span>
+    <button id="retry">Try Again</button>
+  </section>
+  <div id="missing" role="status" hidden>Some materials or textures couldn’t be loaded.</div>
+</body>
+</html>

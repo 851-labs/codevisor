@@ -18,6 +18,7 @@ public final class FileEditorSession {
 
   init(document: FileDocumentModel, access: FileAccess = .editing) {
     self.document = document
+    preview = document.modelFormat != nil
     self.access = access
   }
 

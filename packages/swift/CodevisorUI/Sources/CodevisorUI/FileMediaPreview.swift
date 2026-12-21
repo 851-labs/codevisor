@@ -8,7 +8,7 @@ struct FileMediaPreview: View {
   @State private var url: URL?
   @State private var error: String?
 
-  private static let byteLimit = 100 * 1024 * 1024
+  static let byteLimit = 100 * 1024 * 1024
 
   private var name: String { FileDocumentLocation.name(path) }
 

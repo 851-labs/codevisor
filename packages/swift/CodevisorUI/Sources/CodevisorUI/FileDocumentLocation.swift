@@ -34,9 +34,9 @@ public enum FileDocumentLocation {
   }
 
   static func typedName(_ name: String, mimeType: String) -> String {
-    guard (name as NSString).pathExtension.isEmpty,
-      let inferred = UTType(mimeType: mimeType)?.preferredFilenameExtension
-    else { return name }
+    guard (name as NSString).pathExtension.isEmpty, !mimeType.isEmpty else { return name }
+    let model = FileModelFormat(mimeType: mimeType)
+    guard let inferred = model?.rawValue ?? UTType(mimeType: mimeType)?.preferredFilenameExtension else { return name }
     return "\(name).\(inferred)"
   }
 
@@ -44,7 +44,9 @@ public enum FileDocumentLocation {
     ["html", "htm"].contains((path as NSString).pathExtension.lowercased())
   }
 
-  public static func hasPreview(_ path: String) -> Bool { MarkdownDocumentPath.isMarkdown(path) || isHTML(path) }
+  public static func hasPreview(_ path: String) -> Bool {
+    MarkdownDocumentPath.isMarkdown(path) || isHTML(path) || FileModelFormat(name: path) != nil
+  }
 
   public static func opensRendered(_ target: String) -> Bool {
     guard line(target) == nil, let path = resolve(target, relativeTo: "/") else { return false }

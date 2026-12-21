@@ -13,32 +13,33 @@ struct FileHTMLPreview: View {
 
   var body: some View {
     FileHTMLWebView(
-      document: document, address: FileHTMLPreviewAddress(document: document.path, rootPath: rootPath),
-      text: document.text, isActive: scenePhase == .active, client: client, openFile: openFile,
+      text: document.text, isActive: scenePhase == .active, makeResources: makeResources, openFile: openFile,
       openWebLink: { url in if !openWebLink(url) { openURL(url) } },
       openExternally: { openURL($0) }
     )
     .id(document.path)
   }
+
+  private func makeResources() -> FileHTMLSchemeHandler {
+    FileHTMLSchemeHandler(
+      address: FileHTMLPreviewAddress(document: document.path, rootPath: rootPath),
+      pageText: { [weak document] in document?.text ?? "" },
+      read: { [client] in try await client.documentContents(path: $0) },
+      version: { [client] in try await client.documentVersion(path: $0) })
+  }
 }
 
 @MainActor
-private struct FileHTMLWebView {
-  let document: FileDocumentModel
-  let address: FileHTMLPreviewAddress
+struct FileHTMLWebView {
   let text: String
   let isActive: Bool
-  let client: any CodevisorServerClienting
-  let openFile: (String) -> Bool
-  let openWebLink: (URL) -> Void
-  let openExternally: (URL) -> Void
+  let makeResources: () -> FileHTMLSchemeHandler
+  var openFile: (String) -> Bool = { _ in false }
+  var openWebLink: (URL) -> Void = { _ in }
+  var openExternally: (URL) -> Void = { _ in }
 
   func makeCoordinator() -> FileHTMLPreviewController {
-    let resources = FileHTMLSchemeHandler(
-      address: address, pageText: { [weak document] in document?.text ?? "" },
-      read: { [client] in try await client.documentContents(path: $0) },
-      version: { [client] in try await client.documentVersion(path: $0) })
-    return FileHTMLPreviewController(address: address, text: text, resources: resources)
+    FileHTMLPreviewController(text: text, resources: makeResources())
   }
 
   private func update(_ controller: FileHTMLPreviewController) {

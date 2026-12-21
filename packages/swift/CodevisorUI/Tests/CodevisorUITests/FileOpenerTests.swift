@@ -145,11 +145,37 @@ struct FileOpenerTests {
     #expect(!page.editor.isEditable)
   }
 
-  private func openedPage(writable: Bool) async throws -> FilePaneModel {
+  @Test func textModelOpensRenderedAndCanSwitchToSourceAndBack() async throws {
+    let page = try await openedPage(writable: true, name: "mesh.obj")
+    #expect(page.editor.preview)
+    #expect(FilePanePreviewToggle.isShown(for: page))
+
+    page.startEditing()
+    #expect(!page.editor.preview)
+    #expect(page.editor.isEditable)
+    page.stopEditing()
+    #expect(page.editor.preview)
+  }
+
+  @Test func binaryModelHasNoSourceToggle() async throws {
     let fixture = OpenerFixture()
     fixture.transport.respond(
-      #"{"path":"/project/notes.txt","content":"hello","version":"v1","size":5,"writable":\#(writable)}"#)
-    let notes = file("notes.txt")
+      #"{"path":"/project/scene.glb","content":null,"version":"v1","size":200,"writable":false}"#)
+    let model = file("scene.glb")
+    fixture.opener.open(model)
+    let page = try #require(fixture.lightbox.page(for: model))
+    await page.refreshDocument()
+
+    #expect(page.document.snapshot?.size == 200)
+    #expect(!FilePanePreviewToggle.isShown(for: page))
+    #expect(FileEditModeToggle(page: page) == nil)
+  }
+
+  private func openedPage(writable: Bool, name: String = "notes.txt") async throws -> FilePaneModel {
+    let fixture = OpenerFixture()
+    fixture.transport.respond(
+      #"{"path":"/project/\#(name)","content":"hello","version":"v1","size":5,"writable":\#(writable)}"#)
+    let notes = file(name)
     fixture.opener.open(notes)
     let page = try #require(fixture.lightbox.page(for: notes))
     await page.refreshDocument()
