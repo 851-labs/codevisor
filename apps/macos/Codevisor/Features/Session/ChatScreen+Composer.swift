@@ -6,57 +6,10 @@ import StreamMarkdown
 import TranscriptKit
 
 extension ChatScreen {
-  var composerOverlay: some View {
-    let childAgents = visibleChildAgents
-    return VStack(spacing: ComposerGlassStyle.clusterSpacing) {
-      if let childAgents {
-        ChildAgentsRowLayout {
-          ChildAgentsPill(content: childAgents, glassNamespace: composerGlassNamespace)
-            .padding(.leading, composerFieldLeadingInset)
-          animatingTranscriptScrollControls {
-            if showsTranscriptScrollControls {
-              transcriptScrollControls
-            }
-          }
-        }
-      }
-      if let todos = controller.visibleTodos {
-        TodoPanelView(
-          plan: todos,
-          isExpanded: $controller.isTodosExpanded,
-          glassNamespace: composerGlassNamespace
-        )
-        .transition(Motion.unfold(reduceMotion: reduceMotion, anchor: .bottom))
-        .id(ObjectIdentifier(controller))
-      }
-      if controller.supportsGoals, !controller.isGoalEditing {
-        if let model = controller.model {
-          LiveGoalBannerView(
-            controller: controller,
-            model: model,
-            glassNamespace: composerGlassNamespace
-          )
-          .id(ObjectIdentifier(controller))
-        } else if let goal = controller.draftGoal {
-          GoalBannerView(
-            controller: controller,
-            goal: goal,
-            glassNamespace: composerGlassNamespace
-          )
-          .id(ObjectIdentifier(controller))
-        }
-      }
-      if showsPromptQueue {
-        PromptQueueView(
-          controller: controller,
-          glassNamespace: composerGlassNamespace,
-          onEditInComposer: { item in
-            controller.beginEditingQueuedPrompt(item)
-            focus.focusComposer()
-          }
-        )
-        .id(ObjectIdentifier(controller))
-      }
+  func composerOverlay(childAgents: ChildAgentsPillContent?, showsReconnect: Bool) -> some View {
+    VStack(spacing: ComposerGlassStyle.clusterSpacing) {
+      composerAccessoryRow(childAgents: childAgents, showsReconnect: showsReconnect)
+      composerPanels
       VoiceCallBanner()
       composerNoticeRail
       ComposerCard(
@@ -94,12 +47,73 @@ extension ChatScreen {
     )
   }
 
-  var showsChildAgentsRow: Bool {
-    !isReadOnly && visibleChildAgents != nil
+  @ViewBuilder
+  private func composerAccessoryRow(childAgents: ChildAgentsPillContent?, showsReconnect: Bool) -> some View {
+    if childAgents != nil || showsReconnect {
+      ComposerAccessoryRow {
+        HStack(spacing: ComposerGlassStyle.clusterSpacing) {
+          if let childAgents {
+            ChildAgentsPill(content: childAgents, glassNamespace: composerGlassNamespace)
+          }
+          if showsReconnect {
+            TranscriptReconnectIndicator(glassNamespace: composerGlassNamespace)
+          }
+        }
+        .padding(.leading, composerFieldLeadingInset)
+        animatingTranscriptScrollControls {
+          if showsTranscriptScrollControls {
+            transcriptScrollControls
+          }
+        }
+      }
+    }
   }
 
-  private var visibleChildAgents: ChildAgentsPillContent? {
-    guard !isSlashPalettePresented, let workspaceChildAgents, let chat = controller.serverSession else { return nil }
+  @ViewBuilder
+  private var composerPanels: some View {
+    if let todos = controller.visibleTodos {
+      TodoPanelView(
+        plan: todos,
+        isExpanded: $controller.isTodosExpanded,
+        glassNamespace: composerGlassNamespace
+      )
+      .transition(Motion.unfold(reduceMotion: reduceMotion, anchor: .bottom))
+      .id(ObjectIdentifier(controller))
+    }
+    if controller.supportsGoals, !controller.isGoalEditing {
+      if let model = controller.model {
+        LiveGoalBannerView(
+          controller: controller,
+          model: model,
+          glassNamespace: composerGlassNamespace
+        )
+        .id(ObjectIdentifier(controller))
+      } else if let goal = controller.draftGoal {
+        GoalBannerView(
+          controller: controller,
+          goal: goal,
+          glassNamespace: composerGlassNamespace
+        )
+        .id(ObjectIdentifier(controller))
+      }
+    }
+    if showsPromptQueue {
+      PromptQueueView(
+        controller: controller,
+        glassNamespace: composerGlassNamespace,
+        onEditInComposer: { item in
+          controller.beginEditingQueuedPrompt(item)
+          focus.focusComposer()
+        }
+      )
+      .id(ObjectIdentifier(controller))
+    }
+  }
+
+  var visibleChildAgents: ChildAgentsPillContent? {
+    guard !isReadOnly, !isSlashPalettePresented, let workspaceChildAgents, let chat = controller.serverSession else {
+      return nil
+    }
     return workspaceChildAgents.pill(for: chat)
   }
 

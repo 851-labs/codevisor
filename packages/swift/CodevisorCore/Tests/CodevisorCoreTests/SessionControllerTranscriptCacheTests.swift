@@ -35,24 +35,38 @@ struct SessionControllerTranscriptCacheTests {
 
     #expect(fixture.userTexts() == ["saved"])
     #expect(fixture.controller.showsCachedTranscript)
+    #expect(!fixture.controller.isReconnectingCachedTranscript)
   }
 
   @Test("A transcript shown while the machine was unreachable gives way to the live chat once it connects")
   func cachedDisplayFromAnUnreachableClientIsReplaced() async throws {
     let fixture = try Fixture()
     defer { fixture.tearDown() }
+    let machines = MachineController(store: InMemoryStore(), projectList: ProjectListModel.fixture())
+    fixture.controller.machines = machines
+    machines.beginWaiting(for: "local", reason: .connecting)
     fixture.client.openSessionFailure = .invalidResponse
     await awaitObserved { fixture.controller.model != nil }
+    #expect(fixture.controller.isReconnectingCachedTranscript)
     let cached = fixture.controller.model
     let live = FakeSessionServerClient(sessionId: fixture.sessionId)
     live.openSessionResponse = fixture.client.openSessionResponse
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    live.openSessionGate = gate
+    defer { release.finish() }
 
+    machines.markReady(for: "local")
     fixture.controller.adoptServerClient(live, forServer: "local")
-    await fixture.controller.connectIfNeeded()
+    let connect = Task { await fixture.controller.connectIfNeeded() }
+    await live.openSessionRequests.wait()
+    #expect(fixture.controller.isReconnectingCachedTranscript)
 
+    release.finish()
+    await connect.value
     #expect(fixture.controller.model !== cached)
     #expect(fixture.userTexts() == ["fresh"])
     #expect(!fixture.controller.showsCachedTranscript)
+    #expect(!fixture.controller.isReconnectingCachedTranscript)
   }
 
   @Test("A failed open still shows the saved page")
@@ -176,9 +190,11 @@ struct SessionControllerTranscriptCacheTests {
     #expect(fixture.userTexts() == ["fresh"])
     if bot { #expect(fixture.botTexts() == ["hello"]) }
     #expect(!controller.isAwaitingInitialHistory)
+    #expect(controller.isReconnectingCachedTranscript)
 
     release.finish()
     await reconnect.value
+    #expect(!controller.isReconnectingCachedTranscript)
     #expect(fixture.userTexts() == ["fresh"])
     if bot { #expect(fixture.botTexts() == ["hello"]) }
 

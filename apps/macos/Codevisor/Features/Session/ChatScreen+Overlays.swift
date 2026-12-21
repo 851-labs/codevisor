@@ -84,18 +84,21 @@ extension ChatScreen {
     )
   }
 
-  var bottomChromeOverlay: some View {
-    GlassEffectContainer(spacing: ComposerGlassStyle.clusterSpacing) {
+  func bottomChromeOverlay(showsReconnect: Bool) -> some View {
+    let showsPill = showsReconnect && !isReadOnly && !isSlashPalettePresented
+    let childAgents = visibleChildAgents
+    let hasRow = childAgents != nil || showsPill
+    return GlassEffectContainer(spacing: ComposerGlassStyle.clusterSpacing) {
       ZStack(alignment: .bottom) {
         animatingTranscriptScrollControls {
-          if showsTranscriptScrollControls, !showsChildAgentsRow {
+          if showsTranscriptScrollControls, !hasRow {
             transcriptScrollControls
-              .frame(height: ChildAgentsPill.height)
+              .frame(height: ComposerAccessoryRow.height)
               .padding(.bottom, transcriptScrollControlsBottomInset)
           }
         }
         if !isReadOnly {
-          composerOverlay
+          composerOverlay(childAgents: childAgents, showsReconnect: showsPill)
         }
       }
     }

@@ -57,6 +57,7 @@ struct SessionTranscriptView: View {
   @State var offeredChatWindowFrame: CGRect = .zero
   @State var keyboardOverlap: CGFloat = 0
   @State var voiceCallBarHeight: CGFloat = 0
+  @State var reconnectIndicatorHeight: CGFloat = 0
   @Environment(\.returnToVoiceCall) var returnToVoiceCall
   @State var keyboardFreeChatHeight: CGFloat = 0
   @State var keyboardAvoidingChatHeight: CGFloat = 0
@@ -284,27 +285,49 @@ struct SessionTranscriptView: View {
           .allowsHitTesting(false)
       }
 
-      if isReadOnly {
-        readOnlyScrollControl
-      } else {
-        composerChrome
-          .opacity(controller.hidesComposerForAnswer ? 0 : 1)
-          .allowsHitTesting(!controller.hidesComposerForAnswer)
-          .accessibilityHidden(controller.hidesComposerForAnswer)
-          .animation(Motion.quick(reduceMotion: reduceMotion), value: controller.hidesComposerForAnswer)
+      TranscriptReconnectStatus(
+        controller: controller, isReady: presentationRole == .foreground && !isLoadingTranscriptContent
+      ) { showsReconnect in
+        if isReadOnly {
+          readOnlyScrollControl
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .overlay(alignment: .top) {
+              if showsReconnect {
+                TranscriptReconnectIndicator()
+                  .padding(.top, 8)
+                  .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                  } action: {
+                    reconnectIndicatorHeight = $0
+                  }
+                  .onDisappear { reconnectIndicatorHeight = 0 }
+                  .padding(.top, topContentClearance)
+              }
+            }
+        } else {
+          composerChrome(showsReconnect: showsReconnect)
+            .opacity(controller.hidesComposerForAnswer ? 0 : 1)
+            .allowsHitTesting(!controller.hidesComposerForAnswer)
+            .accessibilityHidden(controller.hidesComposerForAnswer)
+            .animation(Motion.quick(reduceMotion: reduceMotion), value: controller.hidesComposerForAnswer)
+        }
       }
     }
   }
 
-  var composerCluster: some View {
+  func composerCluster(agents: [ChatSession], showsReconnect: Bool) -> some View {
     VStack(spacing: 0) {
       IOSComposerAccessoryStack(
         controller: controller,
         isComposerExpanded: composerExpanded,
         maximumTodoHeight: max(132, min(240, availableHeight * 0.35)),
         glassNamespace: composerGlassNamespace,
-        holdsQueueEntrance: holdsQueueEntrance
-      )
+        holdsQueueEntrance: holdsQueueEntrance,
+        agents: agents,
+        showsReconnect: showsReconnect
+      ) {
+        transcriptScrollControls
+      }
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height
       } action: { height in
@@ -313,45 +336,49 @@ struct SessionTranscriptView: View {
         }
       }
 
-      ComposerBar(
-        controller: controller,
-        maxHeight: composerMaxHeight,
-        collapsedHeight: $composerCardHeight,
-        isExpanded: $composerExpanded,
-        showsRunPickers: showsRunPickers,
-        initialFocusRequest: initialComposerFocusRequest,
-        onInitialFocusRequestFulfilled:
-          onInitialComposerFocusRequestFulfilled,
-        preservesFocusAfterSend: preservesComposerFocusOnSend,
-        textEditorHandoffRole: composerTextEditorHandoffRole,
-        textEditorHandoffID: composerTextEditorHandoffID,
-        sendAnimationsStarted: sendAnimationsStarted,
-        glassNamespace: composerGlassNamespace,
-        onSendSourceFrameChange: { frame in
-          sendAnimationSourceFrame = frame
-        },
-        onWillSend: { text, delivery in
-          if controller.sendLandsInQueue(delivery) {
-            TranscriptSendStaging.shared.cancel(session: ObjectIdentifier(controller))
-            holdsQueueEntrance = keyboardOverlap > 0 && !preservesComposerFocusOnSend
-            return
-          }
-          if !reduceMotion {
-            SentAttachmentThumbnails.prepare(controller.composerAttachments)
-            ComposerSendStaging.stage(
-              session: ObjectIdentifier(controller),
-              sourceFrame: sendAnimationSourceFrame ?? .zero,
-              style: userBubbleStyle,
-              followsComposer: !preservesComposerFocusOnSend,
-              attachmentIDs: flyingAttachmentIDs
-            )
-          }
-          onComposerWillSend?(text, sendAnimationSourceFrame ?? .zero)
-        }
-      )
+      composerBar
     }
     .animation(Motion.quick(reduceMotion: reduceMotion), value: composerExpanded)
     .onChange(of: ObjectIdentifier(controller), initial: true) { installQueuedPromptFlight() }
+  }
+
+  private var composerBar: some View {
+    ComposerBar(
+      controller: controller,
+      maxHeight: composerMaxHeight,
+      collapsedHeight: $composerCardHeight,
+      isExpanded: $composerExpanded,
+      showsRunPickers: showsRunPickers,
+      initialFocusRequest: initialComposerFocusRequest,
+      onInitialFocusRequestFulfilled:
+        onInitialComposerFocusRequestFulfilled,
+      preservesFocusAfterSend: preservesComposerFocusOnSend,
+      textEditorHandoffRole: composerTextEditorHandoffRole,
+      textEditorHandoffID: composerTextEditorHandoffID,
+      sendAnimationsStarted: sendAnimationsStarted,
+      glassNamespace: composerGlassNamespace,
+      onSendSourceFrameChange: { frame in
+        sendAnimationSourceFrame = frame
+      },
+      onWillSend: { text, delivery in
+        if controller.sendLandsInQueue(delivery) {
+          TranscriptSendStaging.shared.cancel(session: ObjectIdentifier(controller))
+          holdsQueueEntrance = keyboardOverlap > 0 && !preservesComposerFocusOnSend
+          return
+        }
+        if !reduceMotion {
+          SentAttachmentThumbnails.prepare(controller.composerAttachments)
+          ComposerSendStaging.stage(
+            session: ObjectIdentifier(controller),
+            sourceFrame: sendAnimationSourceFrame ?? .zero,
+            style: userBubbleStyle,
+            followsComposer: !preservesComposerFocusOnSend,
+            attachmentIDs: flyingAttachmentIDs
+          )
+        }
+        onComposerWillSend?(text, sendAnimationSourceFrame ?? .zero)
+      }
+    )
   }
 }
 
@@ -426,20 +453,24 @@ extension SessionTranscriptView {
 }
 
 extension SessionTranscriptView {
-  var showsAgentsPill: Bool {
-    guard !composerExpanded, let chat = controller.serverSession else { return false }
-    return !environment.projectList.children(of: chat).isEmpty
+  private var visibleAgents: [ChatSession] {
+    guard !composerExpanded, let chat = controller.serverSession else { return [] }
+    return environment.projectList.children(of: chat)
   }
 
-  var composerChrome: some View {
-    GlassEffectContainer(spacing: ComposerGlassStyle.clusterSpacing) {
-      composerCluster
+  func composerChrome(showsReconnect: Bool) -> some View {
+    let agents = visibleAgents
+    let showsPill = showsReconnect && !composerExpanded
+    return GlassEffectContainer(spacing: ComposerGlassStyle.clusterSpacing) {
+      composerCluster(agents: agents, showsReconnect: showsPill)
         .frame(maxWidth: VirtualizedTranscriptScrollView.maxRowWidth)
         .overlay(alignment: .topTrailing) {
-          GlassEffectContainer(spacing: ComposerGlassStyle.clusterSpacing) {
-            transcriptScrollControls
+          if agents.isEmpty, !showsPill {
+            GlassEffectContainer(spacing: ComposerGlassStyle.clusterSpacing) {
+              transcriptScrollControls
+            }
+            .offset(y: -ComposerAccessoryRow.height - ComposerGlassStyle.clusterSpacing)
           }
-          .offset(y: showsAgentsPill ? 0 : -52)
         }
     }
     .animation(Motion.quick(reduceMotion: reduceMotion), value: showsScrollToBottom)

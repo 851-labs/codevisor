@@ -3,7 +3,7 @@ import CodevisorCore
 import CodevisorUI
 import SwiftUI
 
-struct IOSComposerAccessoryStack: View {
+struct IOSComposerAccessoryStack<ScrollControls: View>: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(AppEnvironment.self) private var environment
   @Environment(\.callableBot) private var callableBot
@@ -12,6 +12,9 @@ struct IOSComposerAccessoryStack: View {
   let maximumTodoHeight: CGFloat
   let glassNamespace: Namespace.ID
   let holdsQueueEntrance: Bool
+  let agents: [ChatSession]
+  let showsReconnect: Bool
+  @ViewBuilder let scrollControls: () -> ScrollControls
   @State private var isPresentingQueue = false
   @State private var showsQueue = false
   @State private var awaitsQueueEntrance = false
@@ -30,14 +33,11 @@ struct IOSComposerAccessoryStack: View {
     controller.configurationValidationError != nil || callFailure != nil
   }
 
-  private var agents: [ChatSession] {
-    controller.serverSession.map(environment.projectList.children(of:)) ?? []
-  }
-
   private var hasInformationalAccessory: Bool {
     guard !isComposerExpanded else { return false }
     return controller.visibleTodos != nil
       || !agents.isEmpty
+      || showsReconnect
       || visibleGoal != nil
       || (controller.configurationValidationError == nil
         && controller.configurationAdjustmentMessage != nil)
@@ -68,9 +68,19 @@ struct IOSComposerAccessoryStack: View {
   var body: some View {
     VStack(spacing: ComposerGlassStyle.clusterSpacing) {
       if !isComposerExpanded {
-        if !agents.isEmpty {
-          IOSAgentsAccessory(agents: agents, glassNamespace: glassNamespace)
-            .transition(.opacity)
+        if !agents.isEmpty || showsReconnect {
+          ComposerAccessoryRow {
+            HStack(spacing: ComposerGlassStyle.clusterSpacing) {
+              if !agents.isEmpty {
+                IOSAgentsAccessory(agents: agents, glassNamespace: glassNamespace)
+              }
+              if showsReconnect {
+                TranscriptReconnectIndicator(glassNamespace: glassNamespace)
+              }
+            }
+            scrollControls()
+          }
+          .transition(.opacity)
         }
 
         if let todos = controller.visibleTodos {
