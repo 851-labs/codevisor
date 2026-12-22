@@ -25,7 +25,7 @@ struct FileVideoPlayer: View {
     case .loading:
       ProgressView("Loading video…")
     case let .ready(player):
-      FileVideoSurface(player: player)
+      FileVideoPreview(player: player)
         .accessibilityLabel(FileDocumentLocation.name(path))
     case let .failed(message):
       ContentUnavailableView {
@@ -50,6 +50,23 @@ struct FileVideoPlayer: View {
   private func pause() {
     guard case let .ready(player) = phase else { return }
     player.pause()
+  }
+}
+
+private struct FileVideoPreview: View {
+  let player: AVPlayer
+  @State private var ready = false
+
+  var body: some View {
+    FileVideoSurface(player: player)
+      .onReceive(player.publisher(for: \.status)) { ready = $0 == .readyToPlay }
+      .modifier(
+        FileMarkupCapture(
+          ready: ready,
+          choices: { [player] in
+            guard let video = FileVideoFrame(player: player) else { return [] }
+            return [FileMarkupSource.Choice(adjustment: .video(video), capture: video.capture)]
+          }))
   }
 }
 

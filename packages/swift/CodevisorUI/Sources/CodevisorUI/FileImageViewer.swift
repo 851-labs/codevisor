@@ -5,7 +5,6 @@ struct FileImageViewer: View {
   let path: String
   let client: any CodevisorServerClienting
   var poster: OSImage?
-  var onImageLoaded: ((Data) -> Void)?
   @State private var phase = Phase.loading
 
   private enum Phase {
@@ -29,7 +28,7 @@ struct FileImageViewer: View {
       ZoomableImage(image: image)
         .accessibilityLabel(FileDocumentLocation.name(path))
         .accessibilityAddTraits(.isImage)
-        .onChange(of: onImageLoaded != nil, initial: true) { onImageLoaded?(data) }
+        .modifier(FileMarkupCapture { await FileMarkupSnapshot.decode(data) })
     case let .undecodable(size):
       FileMediaPreview(path: path, client: client, size: size)
     case let .failed(message):

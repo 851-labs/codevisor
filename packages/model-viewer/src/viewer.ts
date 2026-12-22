@@ -8,14 +8,20 @@ const canvas = document.querySelector("canvas")!
 
 declare global {
   interface Window {
+    captureModel?: (maximumSide: number) => string | null
     webkit?: {
-      messageHandlers?: { modelThumbnail?: { postMessage: (png: string | null) => void } }
+      messageHandlers?: {
+        modelThumbnail?: { postMessage: (png: string | null) => void }
+        modelReady?: { postMessage: (ready: boolean) => void }
+      }
     }
   }
 }
 
 const bridge = window.webkit?.messageHandlers?.modelThumbnail
 const sendThumbnail = bridge?.postMessage.bind(bridge)
+const markup = window.webkit?.messageHandlers?.modelReady
+const signalReady = markup?.postMessage.bind(markup)
 
 async function open() {
   const manager = new LoadingManager()
@@ -34,12 +40,42 @@ async function open() {
     return
   }
   const model = await loadModel(format, manager)
-  manager.onLoad = createStage(canvas, model)
+  const render = createStage(canvas, model)
+  manager.onLoad = render
   byId("loading").hidden = true
+  if (signalReady) {
+    window.captureModel = (maximumSide) => captureModel(render, maximumSide)
+    signalReady(true)
+    window.addEventListener("pagehide", () => signalReady(false))
+  }
+}
+
+function captureModel(render: () => void, maximumSide: number) {
+  const scale = Math.min(1, maximumSide / Math.max(canvas.width, canvas.height))
+  const output = document.createElement("canvas")
+  output.width = Math.round(canvas.width * scale)
+  output.height = Math.round(canvas.height * scale)
+  const context = output.getContext("2d")
+  if (!context) return null
+
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches
+  context.save()
+  context.scale(output.width, output.height)
+  const background = context.createRadialGradient(0.5, 0.5, 0, 0.5, 0.5, Math.SQRT1_2)
+  background.addColorStop(0, dark ? "#303339" : "#fff")
+  background.addColorStop(1, dark ? "#191a1d" : "#e8eaed")
+  context.fillStyle = background
+  context.fillRect(0, 0, 1, 1)
+  context.restore()
+
+  render()
+  context.drawImage(canvas, 0, 0, output.width, output.height)
+  return output.toDataURL("image/png")
 }
 
 function fail(message: string) {
   if (sendThumbnail) return sendThumbnail(null)
+  signalReady?.(false)
   byId("loading").hidden = true
   byId("missing").hidden = true
   byId("failure").hidden = false

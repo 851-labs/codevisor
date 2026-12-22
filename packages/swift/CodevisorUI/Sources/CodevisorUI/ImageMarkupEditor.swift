@@ -1,29 +1,63 @@
 import SwiftUI
 
-struct ImageMarkupEditor: View {
-  let markup: ImageMarkup
+struct ImageMarkupEditor<Preview: View>: View {
+  let markup: ImageMarkup?
+  @ViewBuilder let preview: () -> Preview
 
   var body: some View {
+    VStack(spacing: 0) {
+      GeometryReader { geometry in
+        let size = previewSize(in: geometry.size)
+        let interactive = markup == nil || (markup?.isMoving == true && markup?.isExporting == false)
+        preview()
+          .frame(width: size.width, height: size.height)
+          .opacity(markup == nil || markup?.modelSize != nil ? 1 : 0)
+          .allowsHitTesting(interactive)
+          .accessibilityHidden(!interactive)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      .overlay {
+        if let markup { canvas(markup).allowsHitTesting(!markup.isMoving) }
+      }
+      if let markup, markup.canvas != nil { footer(markup) }
+    }
+    .disabled(markup?.isExporting == true)
+  }
+
+  private func previewSize(in bounds: CGSize) -> CGSize {
+    guard let size = markup?.modelSize else { return bounds }
+    let scale = max(0, min((bounds.width - 24) / size.width, (bounds.height - 24) / size.height))
+    return CGSize(width: size.width * scale, height: size.height * scale)
+  }
+
+  @ViewBuilder
+  private func canvas(_ markup: ImageMarkup) -> some View {
     switch markup.phase {
     case .loading:
-      ProgressView("Preparing image…")
+      ProgressView("Preparing markup…")
     case .unavailable:
-      ContentUnavailableView("Can’t mark up this image", systemImage: "photo.badge.exclamationmark")
+      ContentUnavailableView(
+        "Couldn’t capture this view", systemImage: "photo.badge.exclamationmark",
+        description: Text("Cancel and try again once the preview has loaded."))
     case let .editing(image), let .exporting(image):
-      VStack(spacing: 0) {
-        ImageMarkupCanvas(image: image, markup: markup)
-          .padding(12)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-        if let error = markup.error {
-          Label(error, systemImage: "exclamationmark.triangle")
-            .foregroundStyle(.secondary)
-            .padding(8)
-        }
-        Divider()
-        ImageMarkupToolbar(markup: markup)
-      }
-      .disabled(markup.isExporting)
+      ImageMarkupCanvas(image: image, markup: markup)
+        .padding(12)
     }
+  }
+
+  @ViewBuilder
+  private func footer(_ markup: ImageMarkup) -> some View {
+    if let error = markup.error {
+      Label(error, systemImage: "exclamationmark.triangle")
+        .foregroundStyle(.secondary)
+        .padding(8)
+    }
+    Divider()
+    if let video = markup.video, video.canScrub {
+      FileVideoScrubber(video: video)
+        .task(id: video.time) { await markup.updateFrame() }
+    }
+    ImageMarkupToolbar(markup: markup)
   }
 }
 
@@ -37,6 +71,7 @@ private struct ImageMarkupCanvas: View {
     Image(decorative: image, scale: 1)
       .resizable()
       .scaledToFit()
+      .opacity(markup.isModel ? 0 : 1)
       .overlay {
         GeometryReader { geometry in
           let scale = CGFloat(image.width) / max(1, geometry.size.width)

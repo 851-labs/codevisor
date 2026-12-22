@@ -5,6 +5,7 @@ struct FileMediaPreview: View {
   let path: String
   let client: any CodevisorServerClienting
   let size: Int
+  var showsPDF = false
   @State private var url: URL?
   @State private var error: String?
 
@@ -16,6 +17,8 @@ struct FileMediaPreview: View {
     Group {
       if !FilePreviewKind.hasSystemPreview(name: name) {
         FileNoPreview(name: name)
+      } else if let url, showsPDF {
+        FilePDFPreview(url: url).id(url)
       } else if let url {
         NativeFilePreview(url: url)
       } else if let error {
