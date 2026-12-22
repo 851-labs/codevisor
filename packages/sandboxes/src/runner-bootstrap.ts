@@ -4,6 +4,7 @@ import type { ExecRequest } from "./provider.js"
 const runnerHome = [
   ...serverUserLines,
   'test -n "$home"',
+  'cd "$home"',
   'runner="$home/.codevisor/runner"',
   'data="$home/.codevisor/runner-data"',
   'as_runner() { as_server env PATH="$home/.local/bin:$PATH" "$@"; }'
