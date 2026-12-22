@@ -113,7 +113,7 @@ test("promoting an older runner keeps clients on the server if either architectu
   const { publish, feed } = publishFixture(t, { legacyArm: true })
   publish("stable", "1.2.3", true)
   assert.equal(feed("stable").runnerProtocol, undefined)
-  assert.equal(feed("stable").runnerArchiveBaseURL, undefined)
+  assert.equal(feed("stable").runnerArchiveBaseURL, "https://updates.codevisor.dev/updates/v1.2.3")
 })
 
 test("a bad runner checksum blocks publication before any upload", (t) => {
