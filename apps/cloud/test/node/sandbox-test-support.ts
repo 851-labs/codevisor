@@ -4,6 +4,7 @@ import {
   makeFakeSandboxProvider,
   type ExecRequest,
   type ExecResult,
+  type FakeProviderOptions,
   type FakeSandboxProvider,
   type SandboxAdapter
 } from "@codevisor/sandboxes/core"
@@ -48,7 +49,8 @@ const tool = (value: unknown) =>
   ok(JSON.stringify({ result: { content: [{ type: "text", text: JSON.stringify(value) }] } }))
 
 export const fakeSandboxWorld = async (
-  pauses: "in-place" | "snapshot" = "in-place"
+  pauses: "in-place" | "snapshot" = "in-place",
+  { id = "daytona", platform = "linux" }: Pick<FakeProviderOptions, "id" | "platform"> = {}
 ): Promise<FakeSandboxWorld> => {
   const { connection } = await freshDatabase()
   const userId = crypto.randomUUID()
@@ -102,7 +104,7 @@ export const fakeSandboxWorld = async (
         lastSeenAt: new Date(now).toISOString(),
         serverId: "sandbox-server",
         addedBy: CLOUD_INVITER,
-        ephemeral: { provider: "daytona", ownerDeviceId: "codevisor-cloud" }
+        ephemeral: { provider: id, ownerDeviceId: "codevisor-cloud" }
       })
       return ok("installed")
     }
@@ -155,13 +157,15 @@ export const fakeSandboxWorld = async (
       return ok(JSON.stringify({ workspaceId: "ws-1", chats: true, work: true }))
     if (path !== "/v1/gateway/invoke") return ok("{}")
     const toolPath = field(body, "path")
+    if (toolPath === "codevisor.projects.create_scratch") return tool({ projectId: "scratch" })
     if (toolPath === "codevisor.agents.list") return tool({ items: world.agents })
     if (toolPath === "codevisor.shell.activity") return tool({ running: 0 })
     return tool({})
   }
 
   const provider = makeFakeSandboxProvider({
-    id: "daytona",
+    id,
+    platform,
     pauses,
     onExec: (_id, request) => serve(request)
   })
@@ -180,7 +184,7 @@ export const fakeSandboxWorld = async (
       },
       newId: () => crypto.randomUUID()
     },
-    adapter: (id) => (id === "daytona" ? adapter : undefined)
+    adapter: (providerId) => (providerId === id ? adapter : undefined)
   }
   const records = sandboxRecords(store, userId)
   let manager: SandboxManager | undefined
