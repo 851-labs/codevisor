@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { dirname } from "node:path"
 
 import type { PluginAccountSpec } from "@codevisor/api"
+import type { ManagedOAuthClients } from "@codevisor/mcp"
 import type { McpOAuthRelay } from "@codevisor/mcp"
 import type { SyncEntryRecord } from "@codevisor/sync"
 import { expect } from "vitest"
@@ -29,6 +30,7 @@ export const clientFields: PluginAccountSpec["fields"] = [
 ]
 
 export interface FixtureOptions {
+  readonly managedClients?: ManagedOAuthClients
   readonly check?: AccountChecker
   readonly catalogId?: string
   readonly revokeFails?: boolean
@@ -46,7 +48,10 @@ export const oauthFixture = async (
   const vault = mcpCredentialVault(
     dirname(services.attachments.root),
     sharedCoordinator(clock).machine("server-a"),
-    clock.now
+    clock.now,
+    {},
+    undefined,
+    fixtureOptions.managedClients
   )
   const provider = await fakeOAuthProvider(options)
   const server = await savePluginRow(
@@ -70,6 +75,7 @@ export const oauthFixture = async (
       spec: () => specFor(provider),
       redirects: { loopbackUri: callbackUrl, relay: fixtureOptions.relay },
       pendingStorage,
+      managedClients: fixtureOptions.managedClients,
       ...(fixtureOptions.installedClients === undefined
         ? {}
         : { installedClients: fixtureOptions.installedClients }),

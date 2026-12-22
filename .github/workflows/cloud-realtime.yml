@@ -158,6 +158,7 @@ jobs:
           PRODUCTION_MCP_FLY_API_TOKEN: ${{ inputs.target == 'production' && secrets.FLY_MCP_API_TOKEN || '' }}
           REHEARSAL_FLY_API_TOKEN: ${{ secrets.FLY_REHEARSAL_API_TOKEN }}
           RELAY_AUTHORIZE_TOKEN: ${{ inputs.target == 'production' && secrets.RELAY_AUTHORIZE_TOKEN || '' }}
+          GITHUB_PLUGIN_WEBHOOK_SECRET: ${{ inputs.target == 'production' && secrets.CODEVISOR_GITHUB_WEBHOOK_SECRET || '' }}
           LINEAR_WEBHOOK_SECRET: ${{ inputs.target == 'production' && secrets.LINEAR_WEBHOOK_SECRET || '' }}
           SENTRY_WEBHOOK_SECRET: ${{ inputs.target == 'production' && secrets.SENTRY_WEBHOOK_SECRET || '' }}
           WRANGLER_BUILD_CONDITIONS: "@codevisor/source,workerd,worker,browser"

@@ -4,6 +4,7 @@ import { Hono } from "hono"
 import { forwardUnmatchedToCloud } from "./cloud-forward.js"
 import { connectRoutes } from "./connect.js"
 import type { RealtimeBindings } from "./env.js"
+import { githubPush } from "./github-push.js"
 import { hostedMcpForward } from "./hosted-mcp-forward.js"
 import { inboxIngress } from "./inbox-ingress.js"
 import { internalAccounts } from "./internal-accounts.js"
@@ -35,6 +36,7 @@ export const realtimeApp = app
 app.route("/", connectRoutes)
 app.route("/", relayAuthorize)
 app.route("/", inboxIngress)
+app.route("/", githubPush)
 app.route("/", linearPush)
 app.route("/", sentryPush)
 app.route("/", hostedMcpForward)

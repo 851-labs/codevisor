@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { access, mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { userInfo } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -13,6 +13,7 @@ const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)))
 const { values: options } = parseArgs({
   options: {
     org: { type: "string" },
+    plugin: { type: "boolean", default: false },
     prod: { type: "boolean", default: false },
     name: { type: "string" },
     out: { type: "string" },
@@ -32,6 +33,16 @@ const mainRoot = (() => {
   }
 })()
 
+if (options.plugin && (!options.prod || !options.out || !options.org))
+  throw new Error("Use --plugin with --prod --org and --out")
+if (
+  options.plugin &&
+  (await access(resolve(repoRoot, options.out)).then(
+    () => true,
+    () => false
+  ))
+)
+  throw new Error("The GitHub App output file already exists")
 const devVarsPath = join(mainRoot, "apps/cloud/.dev.vars")
 const outPath = options.prod ? resolve(repoRoot, options.out ?? "tmp/github-app.json") : devVarsPath
 
@@ -57,16 +68,65 @@ const callback = options.prod
   ? "https://cloud.codevisor.dev/api/auth/callback/github"
   : "http://localhost:8787/api/auth/callback/github"
 
-const manifest = (redirectUrl) => ({
-  name: appName,
+const pluginManifest = (redirectUrl) => ({
+  name: options.name ?? "Codevisor Agent",
   url: homepage,
-  callback_urls: [callback],
+  public: true,
+  description: [
+    "Use [Codevisor](https://codevisor.dev) to triage issues, review code, and open pull requests in the repositories you choose.",
+    "Ask an agent to follow a pull request, report when CI passes, or investigate a failed GitHub Actions job."
+  ].join("\n\n"),
   redirect_url: redirectUrl,
-  public: options.prod,
-  default_permissions: { emails: "read" },
-  hook_attributes: { url: "https://example.com/unused", active: false }
+  callback_urls: ["https://cloud.codevisor.dev/oauth/plugins/callback"],
+  hook_attributes: { url: "https://cloud.codevisor.dev/push/github", active: true },
+  default_permissions: {
+    contents: "write",
+    pull_requests: "write",
+    issues: "write",
+    actions: "write",
+    checks: "read",
+    statuses: "read",
+    deployments: "read",
+    discussions: "write",
+    security_events: "read",
+    vulnerability_alerts: "read",
+    merge_queues: "read"
+  },
+  default_events: [
+    "pull_request",
+    "pull_request_review",
+    "pull_request_review_comment",
+    "pull_request_review_thread",
+    "issues",
+    "issue_comment",
+    "workflow_run",
+    "workflow_job",
+    "check_run",
+    "check_suite",
+    "status",
+    "push",
+    "create",
+    "delete",
+    "release",
+    "deployment",
+    "deployment_status",
+    "code_scanning_alert",
+    "dependabot_alert",
+    "merge_group"
+  ]
 })
-
+const manifest = (redirectUrl) => {
+  if (options.plugin) return pluginManifest(redirectUrl)
+  return {
+    name: appName,
+    url: homepage,
+    callback_urls: [callback],
+    redirect_url: redirectUrl,
+    public: options.prod,
+    default_permissions: { emails: "read" },
+    hook_attributes: { url: "https://example.com/unused", active: false }
+  }
+}
 const creationUrl =
   options.org !== undefined
     ? `https://github.com/organizations/${options.org}/settings/apps/new?state=${state}`
@@ -82,7 +142,10 @@ const done = new Promise((resolveDone, rejectDone) => {
     const url = new URL(request.url, redirectUrl)
     if (url.pathname === "/") {
       const payload = JSON.stringify(manifest(redirectUrl)).replaceAll("'", "&#39;")
-      response.writeHead(200, { "content-type": "text/html" })
+      response.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store"
+      })
       response.end(
         `<!doctype html><meta charset="utf-8"><title>Codevisor GitHub setup</title>
          <body style="font-family:system-ui;padding:2rem">
@@ -113,12 +176,15 @@ const done = new Promise((resolveDone, rejectDone) => {
                 name: app.name,
                 html_url: app.html_url,
                 client_id: app.client_id,
-                client_secret: app.client_secret
+                client_secret: app.client_secret,
+                ...(options.plugin
+                  ? { id: app.id, webhook_secret: app.webhook_secret, pem: app.pem }
+                  : {})
               },
               null,
               2
             ),
-            { mode: 0o600 }
+            { mode: 0o600, flag: options.plugin ? "wx" : "w" }
           )
         } else {
           const block = `GITHUB_CLIENT_ID=${app.client_id}\nGITHUB_CLIENT_SECRET=${app.client_secret}\n`
@@ -128,7 +194,10 @@ const done = new Promise((resolveDone, rejectDone) => {
               : `# Created by scripts/setup-github-oauth.mjs (${app.html_url})\n${block}`
           await writeFile(outPath, content, { mode: 0o600 })
         }
-        response.writeHead(200, { "content-type": "text/html" })
+        response.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store"
+        })
         response.end(
           `<body style="font-family:system-ui;padding:2rem">
            <p>✅ <b>${app.name}</b> created and configured. You can close this tab.</p>`
@@ -145,7 +214,9 @@ const done = new Promise((resolveDone, rejectDone) => {
   })
 })
 
-console.log(`Creating GitHub App "${appName}"${options.org ? ` under ${options.org}` : ""}…`)
+console.log(
+  `Creating GitHub App "${manifest("").name}"${options.org ? ` under ${options.org}` : ""}…`
+)
 const startUrl = `http://127.0.0.1:${port}/`
 console.log(`Start URL: ${startUrl}`)
 console.log("Click [1mCreate GitHub App[0m when the browser prompts.")

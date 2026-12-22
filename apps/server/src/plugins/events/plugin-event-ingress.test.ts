@@ -247,3 +247,38 @@ describe("routed ingress", () => {
     expect(cloud.calls).toEqual([])
   })
 })
+
+it("routes only the watched GitHub repositories for each device and account", async () => {
+  const fixture = await eventsFixture()
+  const server = await savePluginRow(fixture.db, "GitHub", {
+    catalogId: "dev.codevisor/github",
+    capabilities: capabilitiesWith({ ingress: [{ name: "github", route: "github" }] })
+  })
+  fixture.fake.add(server, {})
+  const registrations: unknown[] = []
+  const ingress = makePluginEventIngress({
+    connections: fixture.fake.connections,
+    inboxes: fakeInboxes().inboxes,
+    pluginKey: pluginKeyOf,
+    routeKeys: async () => [],
+    deviceId: () => "studio",
+    githubRoute: async (id, serverId, account, repos) => {
+      registrations.push({ id, serverId, account, repos })
+      return {}
+    }
+  })
+  const watch = (account: string, repo: string) => ({
+    ...source(server.id, account, "issue.opened"),
+    arguments: { repo }
+  })
+  await ingress.refresh([
+    watch("work", "Acme/Widgets"),
+    watch("work", "acme/widgets"),
+    watch("home", "user/personal")
+  ])
+  expect(registrations).toEqual([
+    { id: "work-github.studio", serverId: server.id, account: "work", repos: ["acme/widgets"] },
+    { id: "home-github.studio", serverId: server.id, account: "home", repos: ["user/personal"] }
+  ])
+  expect(await ingress.meta(server.id, "work")).toEqual({})
+})

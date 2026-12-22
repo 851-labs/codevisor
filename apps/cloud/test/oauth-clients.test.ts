@@ -190,3 +190,24 @@ const slackTokenUrl = "https://slack.com/api/oauth.v2.user.access"
 
 const sentSecret = (init: RequestInit | undefined): string | null =>
   new URLSearchParams(typeof init?.body === "string" ? init.body : "").get("client_secret")
+
+it("uses the first-party GitHub App secret only for the plugin client", async () => {
+  const apiKey = await machineKey()
+  const fetcher = vi.fn(async (_url: string, _init?: RequestInit) =>
+    Response.json({ access_token: "user-token", token_type: "bearer" })
+  )
+  const bindings = {
+    ...configured(fetcher),
+    GITHUB_PLUGIN_CLIENT_ID: "plugin",
+    GITHUB_PLUGIN_CLIENT_SECRET: "plugin-secret"
+  }
+  const response = await call(bindings, "/api/machine/oauth-clients/github-plugin/token", apiKey, {
+    tokenUrl: githubTokenUrl,
+    form: codeForm("plugin")
+  })
+  expect(response.status).toBe(200)
+  const body = fetcher.mock.calls[0]?.[1]?.body
+  expect(typeof body === "string" && new URLSearchParams(body).get("client_secret")).toBe(
+    "plugin-secret"
+  )
+})

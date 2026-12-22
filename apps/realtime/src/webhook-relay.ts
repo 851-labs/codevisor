@@ -33,7 +33,7 @@ export const relayPing = async (
   request: Request
 ): Promise<void> => {
   const targets = await routedInboxes(directory(env), route, await routeKeyOf(routedBy))
-  const inboxRequest = pingRequest(ping)
+  const inboxRequest = pingRequest(ping, route)
   await Promise.all(
     targets.map((target) =>
       userHub(env, target.userId, request).ingestInbox(target.inboxId, inboxRequest)
@@ -41,9 +41,12 @@ export const relayPing = async (
   )
 }
 
-export const pingRequest = (ping: unknown): InboxRequest => ({
+export const pingRequest = (ping: unknown, route?: string): InboxRequest => ({
   method: "POST",
-  headers: { "content-type": "application/json" },
+  headers: {
+    "content-type": "application/json",
+    ...(route === "github" ? { "x-codevisor-verified-github": "1" } : {})
+  },
   body: Buffer.from(JSON.stringify(ping), "utf8").toString("base64"),
   receivedAt: new Date().toISOString()
 })

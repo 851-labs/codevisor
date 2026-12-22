@@ -22,7 +22,13 @@ import type {
   SharedOAuthHarness,
   SharedTokenBundle
 } from "@codevisor/harness-manager"
-import { McpRefreshRejected, McpRefreshUnavailable, refreshOAuthGrant } from "@codevisor/mcp"
+import {
+  managedTokenFetch,
+  type ManagedOAuthClients,
+  McpRefreshRejected,
+  McpRefreshUnavailable,
+  refreshOAuthGrant
+} from "@codevisor/mcp"
 import { Schema } from "effect"
 
 import { errorCode } from "../unknown-values.js"
@@ -73,13 +79,21 @@ export const sharedAccountVault = (
 
 export const rotateOAuthGrant = async (
   bundle: SharedTokenBundle,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  clients?: ManagedOAuthClients
 ): Promise<SharedTokenBundle> => {
   if (!isOAuthGrantKind(bundle)) throw new SharedCredentialError("reauthenticate")
   try {
+    const client = bundle.credential?.managedClient
+    let request = fetch
+    if (typeof client === "string") {
+      if (!clients) throw new OAuthRefreshUnavailable("Cloud sign-in unavailable")
+      const exchange = managedTokenFetch({ client, clients }, fetch)
+      request = (url, init) => exchange(url instanceof Request ? url.url : url, init)
+    }
     const refreshed = await refreshOAuthGrant(
       { ...bundle, harnessId: "mcp", ownership: "managed" },
-      { now }
+      { now, fetch: request }
     )
     return { ...refreshed, harnessId: bundle.harnessId }
   } catch (cause) {
@@ -99,11 +113,12 @@ export const mcpCredentialVault = (
   provided?: CredentialCoordinator,
   now: () => number = Date.now,
   leaseWait: Partial<Pick<SharedCredentialVaultConfig, "elapsed" | "wait">> = {},
-  cloud?: CloudSignIns
+  cloud?: CloudSignIns,
+  clients?: ManagedOAuthClients
 ): PointerVault =>
   pointerVault(
     sharedAccountVault(dataDir, provided, {
-      rotate: (bundle) => rotateOAuthGrant(bundle, now),
+      rotate: (bundle) => rotateOAuthGrant(bundle, now, clients),
       now,
       ...leaseWait
     }),

@@ -21,6 +21,7 @@ export interface RealtimeBindings {
   readonly RELAY_AUTHORIZE_TOKEN?: string
   readonly RESUME_GRACE_MS?: string
   readonly OAUTH_RESULT_WAIT_MS?: string
+  readonly GITHUB_PLUGIN_WEBHOOK_SECRET?: string
   readonly LINEAR_WEBHOOK_SECRET?: string
   readonly SENTRY_WEBHOOK_SECRET?: string
 }

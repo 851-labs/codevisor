@@ -80,6 +80,9 @@
       "path": "./plugins/kit"
     },
     {
+      "path": "./plugins/github"
+    },
+    {
       "path": "./plugins/gmail-imap"
     },
     {

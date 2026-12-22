@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
 
+import { githubInboxKeys } from "./github-inbox.js"
 import { forgetLegacyInbox, legacyInbox, type InboxTarget } from "./legacy-inboxes.js"
 import { requireMachine, type MachineEnv } from "./machine-auth.js"
 import { forwardToRealtime } from "./realtime-forward.js"
@@ -29,8 +30,20 @@ inboxRoutes.delete("/api/machine/inboxes/:id/devices/self", (c) =>
   forwardToRealtime(c, c.var.machine.userId, deviceSubscriptionPath(c))
 )
 
-inboxRoutes.put("/api/machine/inboxes/:id/routes/:route", bodyLimit({ maxSize: 8_192 }), (c) =>
-  forwardToRealtime(c, c.var.machine.userId, `${inboxPath(c)}/routes/${segment(c, "route")}`)
+inboxRoutes.put(
+  "/api/machine/inboxes/:id/routes/:route",
+  bodyLimit({ maxSize: 8_192 }),
+  async (c) => {
+    const path = `${inboxPath(c)}/routes/${segment(c, "route")}`
+    if (c.req.param("route") !== "github") return forwardToRealtime(c, c.var.machine.userId, path)
+    const keys = await githubInboxKeys(parsedJson(await c.req.text()), c.env.OAUTH_CLIENT_FETCH)
+    if (!keys.length) return c.json({ error: "No accessible GitHub repositories" }, 403)
+    return accountRealtime(c.env, c.var.machine.userId, c.req.raw).forward(path, {
+      method: "PUT",
+      query: "",
+      body: JSON.stringify({ keys })
+    })
+  }
 )
 
 inboxRoutes.delete("/api/machine/inboxes/:id", async (c) => {

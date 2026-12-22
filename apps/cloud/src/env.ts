@@ -14,6 +14,8 @@ export interface CloudBindings {
   BETTER_AUTH_SECRET?: string
   GITHUB_CLIENT_ID?: string
   GITHUB_CLIENT_SECRET?: string
+  GITHUB_PLUGIN_CLIENT_ID?: string
+  GITHUB_PLUGIN_CLIENT_SECRET?: string
   MCP_GITHUB_CLIENT_ID?: string
   MCP_GITHUB_CLIENT_SECRET?: string
   MCP_SLACK_CLIENT_ID?: string

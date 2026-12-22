@@ -10,6 +10,7 @@ import {
   type SavePluginAccountRequest
 } from "@codevisor/api"
 import type { SharedTokenBundle } from "@codevisor/harness-manager"
+import type { ManagedOAuthClients } from "@codevisor/mcp"
 import type { SyncEntryRecord } from "@codevisor/sync"
 
 import { HttpFailure } from "../../server-context.js"
@@ -65,6 +66,7 @@ export interface PluginAccountsDeps {
   readonly spec: (server: McpServer) => PluginAccountSpec | undefined
   readonly redirects: OAuthRedirects
   readonly pendingStorage?: PendingOAuthStorage | undefined
+  readonly managedClients?: ManagedOAuthClients | undefined
   readonly installedClients?: InstalledOAuthClients | undefined
   readonly beforeRemove?: (serverId: string, accountId: string) => Promise<void>
   readonly check?: AccountChecker

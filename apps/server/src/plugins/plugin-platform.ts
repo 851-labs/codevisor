@@ -76,6 +76,7 @@ export const makePluginPlatform = (deps: PluginPlatformDeps): PluginPlatform => 
     pendingStorage:
       deps.secretKey === undefined ? undefined : sealedPendingOAuthStorage(deps.db, deps.secretKey),
     installedClients: deps.installedClients,
+    managedClients: managedOAuthClients(deps),
     check: (found, account) =>
       checkPluginAccount((id) => requireMcp(mcp).pluginConnection(id), found, account),
     beforeRemove: async (serverId, accountId) => {
@@ -162,7 +163,9 @@ const oauthRelayFor = (deps: PluginPlatformDeps): OAuthRelay =>
     log: (message) => console.log(message)
   })
 
-const managedOAuthClients = (deps: PluginPlatformDeps): ManagedOAuthClients => ({
+export const managedOAuthClients = (
+  deps: Pick<PluginPlatformDeps, "cloud">
+): ManagedOAuthClients => ({
   client: async (client) => {
     const reply = await requireCloudRequest(deps)("GET", `/api/machine/oauth-clients/${client}`)
     const clientId = field(reply, "clientId")
@@ -176,7 +179,7 @@ const managedOAuthClients = (deps: PluginPlatformDeps): ManagedOAuthClients => (
     })
 })
 
-const requireCloudRequest = (deps: PluginPlatformDeps) => {
+const requireCloudRequest = (deps: Pick<PluginPlatformDeps, "cloud">) => {
   const request = deps.cloud?.machineRequest
   if (request === undefined)
     throw new HttpFailure(409, "Sign in to Codevisor to connect this plugin")

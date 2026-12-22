@@ -108,6 +108,7 @@ export const oauthBundle = (
     authorizationServerUrl: issuerOf(spec),
     authorizationServerMetadata: authorizationMetadata(spec),
     client: clientInformation(flow.client),
+    ...(spec.client === "managed" ? { managedClient: spec.provider } : {}),
     secrets: flow.secrets
   }
 })

@@ -1,0 +1,671 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.codevisor/github",
+  "title": "GitHub",
+  "description": "Manage repositories, pull requests, reviews, issues and Actions. Wake agents when CI finishes.",
+  "version": "1.0.0",
+  "websiteUrl": "https://codevisor.dev",
+  "icons": [
+    {
+      "src": "https://github.com/github.png"
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/851-labs/codevisor",
+    "source": "github",
+    "subfolder": "plugins/github"
+  },
+  "_meta": {
+    "dev.codevisor/plugin": {
+      "bundled": "github",
+      "entry": "dist/main.js",
+      "ageRating": 4,
+      "accounts": {
+        "label": "GitHub account",
+        "oauth": {
+          "provider": "github-plugin",
+          "authorizeUrl": "https://github.com/login/oauth/authorize",
+          "tokenUrl": "https://github.com/login/oauth/access_token",
+          "scopes": [],
+          "client": "managed",
+          "redirectUrl": "https://cloud.codevisor.dev/oauth/plugins/callback",
+          "setupUrl": "https://github.com/apps/codevisor-agent/installations/new"
+        },
+        "fields": []
+      },
+      "capabilities": {
+        "tools": [
+          {
+            "name": "enable_auto_merge",
+            "description": "Enable Pull Request Auto Merge using GitHub GraphQL node IDs. Pass the fields of EnablePullRequestAutoMergeInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "disable_auto_merge",
+            "description": "Disable Pull Request Auto Merge using GitHub GraphQL node IDs. Pass the fields of DisablePullRequestAutoMergeInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "enqueue_pull_request",
+            "description": "Enqueue Pull Request using GitHub GraphQL node IDs. Pass the fields of EnqueuePullRequestInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "dequeue_pull_request",
+            "description": "Dequeue Pull Request using GitHub GraphQL node IDs. Pass the fields of DequeuePullRequestInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "convert_to_draft",
+            "description": "Convert Pull Request To Draft using GitHub GraphQL node IDs. Pass the fields of ConvertPullRequestToDraftInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "mark_ready_for_review",
+            "description": "Mark Pull Request Ready For Review using GitHub GraphQL node IDs. Pass the fields of MarkPullRequestReadyForReviewInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "resolve_review_thread",
+            "description": "Resolve Review Thread using GitHub GraphQL node IDs. Pass the fields of ResolveReviewThreadInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "unresolve_review_thread",
+            "description": "Unresolve Review Thread using GitHub GraphQL node IDs. Pass the fields of UnresolveReviewThreadInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "create_discussion",
+            "description": "Create Discussion using GitHub GraphQL node IDs. Pass the fields of CreateDiscussionInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "update_discussion",
+            "description": "Update Discussion using GitHub GraphQL node IDs. Pass the fields of UpdateDiscussionInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "add_discussion_comment",
+            "description": "Add Discussion Comment using GitHub GraphQL node IDs. Pass the fields of AddDiscussionCommentInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "mark_discussion_answer",
+            "description": "Mark Discussion Comment As Answer using GitHub GraphQL node IDs. Pass the fields of MarkDiscussionCommentAsAnswerInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "create_project",
+            "description": "Create Project V2 using GitHub GraphQL node IDs. Pass the fields of CreateProjectV2Input as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "update_project",
+            "description": "Update Project V2 using GitHub GraphQL node IDs. Pass the fields of UpdateProjectV2Input as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "update_project_field",
+            "description": "Update Project V2Item Field Value using GitHub GraphQL node IDs. Pass the fields of UpdateProjectV2ItemFieldValueInput as input.",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_discussions",
+            "description": "Read discussions, categories and repository node ID.",
+            "effects": "read"
+          },
+          {
+            "name": "list_review_threads",
+            "description": "Get inline review threads with IDs, resolution and comments.",
+            "effects": "read"
+          },
+          {
+            "name": "get_pull_request_checks",
+            "description": "Check CI and merge readiness on the current PR revision. Includes required checks, external statuses, failures and Actions job links.",
+            "effects": "read"
+          },
+          {
+            "name": "search_operations",
+            "description": "Search GitHub REST operations by words, including teams, projects, labels, environments, security and administration.",
+            "effects": "read"
+          },
+          {
+            "name": "describe_operation",
+            "description": "Look up the inputs and effect of one GitHub operation.",
+            "effects": "read"
+          },
+          {
+            "name": "read_operation",
+            "description": "Read from GitHub using a named read operation. Call describe_operation for its arguments first.",
+            "effects": "read"
+          },
+          {
+            "name": "write_operation",
+            "description": "Change GitHub using a named write operation. Call describe_operation for its arguments first.",
+            "effects": "external-write"
+          },
+          {
+            "name": "get_me",
+            "description": "Get the authenticated user",
+            "effects": "read"
+          },
+          {
+            "name": "search_code",
+            "description": "Search code",
+            "effects": "read"
+          },
+          {
+            "name": "search_repositories",
+            "description": "Search repositories",
+            "effects": "read"
+          },
+          {
+            "name": "search_issues_and_pull_requests",
+            "description": "Search issues and pull requests",
+            "effects": "read"
+          },
+          {
+            "name": "search_commits",
+            "description": "Search commits",
+            "effects": "read"
+          },
+          {
+            "name": "search_users",
+            "description": "Search users",
+            "effects": "read"
+          },
+          {
+            "name": "get_repository",
+            "description": "Get a repository",
+            "effects": "read"
+          },
+          {
+            "name": "list_repositories",
+            "description": "List repositories for the authenticated user",
+            "effects": "read"
+          },
+          {
+            "name": "create_repository",
+            "description": "Create a repository for the authenticated user",
+            "effects": "external-write"
+          },
+          {
+            "name": "update_repository",
+            "description": "Update a repository",
+            "effects": "external-write"
+          },
+          {
+            "name": "fork_repository",
+            "description": "Create a fork",
+            "effects": "external-write"
+          },
+          {
+            "name": "get_content",
+            "description": "Get repository content",
+            "effects": "read"
+          },
+          {
+            "name": "save_file",
+            "description": "Create or update file contents",
+            "effects": "external-write"
+          },
+          {
+            "name": "delete_file",
+            "description": "Delete a file",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_branches",
+            "description": "List branches",
+            "effects": "read"
+          },
+          {
+            "name": "create_ref",
+            "description": "Create a reference",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_commits",
+            "description": "List commits",
+            "effects": "read"
+          },
+          {
+            "name": "get_commit",
+            "description": "Get a commit",
+            "effects": "read"
+          },
+          {
+            "name": "compare_commits",
+            "description": "Compare two commits",
+            "effects": "read"
+          },
+          {
+            "name": "list_issues",
+            "description": "List repository issues",
+            "effects": "read"
+          },
+          {
+            "name": "get_issue",
+            "description": "Get an issue",
+            "effects": "read"
+          },
+          {
+            "name": "create_issue",
+            "description": "Create an issue",
+            "effects": "external-write"
+          },
+          {
+            "name": "update_issue",
+            "description": "Update an issue",
+            "effects": "external-write"
+          },
+          {
+            "name": "add_labels",
+            "description": "Add labels to an issue",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_comments",
+            "description": "List issue comments",
+            "effects": "read"
+          },
+          {
+            "name": "create_comment",
+            "description": "Create an issue comment",
+            "effects": "external-write"
+          },
+          {
+            "name": "update_comment",
+            "description": "Update an issue comment",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_pull_requests",
+            "description": "List pull requests",
+            "effects": "read"
+          },
+          {
+            "name": "get_pull_request",
+            "description": "Get a pull request",
+            "effects": "read"
+          },
+          {
+            "name": "create_pull_request",
+            "description": "Create a pull request",
+            "effects": "external-write"
+          },
+          {
+            "name": "update_pull_request",
+            "description": "Update a pull request",
+            "effects": "external-write"
+          },
+          {
+            "name": "merge_pull_request",
+            "description": "Merge a pull request",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_pull_request_files",
+            "description": "List pull requests files",
+            "effects": "read"
+          },
+          {
+            "name": "request_reviewers",
+            "description": "Request reviewers for a pull request",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_reviews",
+            "description": "List reviews for a pull request",
+            "effects": "read"
+          },
+          {
+            "name": "create_review",
+            "description": "Create a review for a pull request",
+            "effects": "external-write"
+          },
+          {
+            "name": "submit_review",
+            "description": "Submit a review for a pull request",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_review_comments",
+            "description": "List review comments on a pull request",
+            "effects": "read"
+          },
+          {
+            "name": "create_review_comment",
+            "description": "Create a review comment for a pull request",
+            "effects": "external-write"
+          },
+          {
+            "name": "reply_to_review_comment",
+            "description": "Create a reply for a review comment",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_workflows",
+            "description": "List repository workflows",
+            "effects": "read"
+          },
+          {
+            "name": "list_runs",
+            "description": "List workflow runs for a repository",
+            "effects": "read"
+          },
+          {
+            "name": "get_run",
+            "description": "Get a workflow run",
+            "effects": "read"
+          },
+          {
+            "name": "list_jobs",
+            "description": "List jobs for a workflow run",
+            "effects": "read"
+          },
+          {
+            "name": "get_job",
+            "description": "Get a job for a workflow run",
+            "effects": "read"
+          },
+          {
+            "name": "get_job_logs",
+            "description": "Download job logs for a workflow run",
+            "effects": "read"
+          },
+          {
+            "name": "list_artifacts",
+            "description": "List workflow run artifacts",
+            "effects": "read"
+          },
+          {
+            "name": "download_artifact",
+            "description": "Download an artifact",
+            "effects": "read"
+          },
+          {
+            "name": "rerun_failed_jobs",
+            "description": "Re-run failed jobs from a workflow run",
+            "effects": "external-write"
+          },
+          {
+            "name": "rerun_workflow",
+            "description": "Re-run a workflow",
+            "effects": "external-write"
+          },
+          {
+            "name": "cancel_workflow",
+            "description": "Cancel a workflow run",
+            "effects": "external-write"
+          },
+          {
+            "name": "dispatch_workflow",
+            "description": "Create a workflow dispatch event",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_check_runs",
+            "description": "List check runs for a Git reference",
+            "effects": "read"
+          },
+          {
+            "name": "list_check_annotations",
+            "description": "List check run annotations",
+            "effects": "read"
+          },
+          {
+            "name": "list_releases",
+            "description": "List releases",
+            "effects": "read"
+          },
+          {
+            "name": "create_release",
+            "description": "Create a release",
+            "effects": "external-write"
+          },
+          {
+            "name": "update_release",
+            "description": "Update a release",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_deployments",
+            "description": "List deployments",
+            "effects": "read"
+          },
+          {
+            "name": "create_deployment",
+            "description": "Create a deployment",
+            "effects": "external-write"
+          },
+          {
+            "name": "list_teams",
+            "description": "List teams",
+            "effects": "read"
+          },
+          {
+            "name": "list_projects",
+            "description": "List projects for organization",
+            "effects": "read"
+          },
+          {
+            "name": "list_security_alerts",
+            "description": "List code scanning alerts for a repository",
+            "effects": "read"
+          },
+          {
+            "name": "list_dependabot_alerts",
+            "description": "List Dependabot alerts for a repository",
+            "effects": "read"
+          }
+        ],
+        "events": [
+          {
+            "name": "pull_request.ci_result",
+            "description": "Wake on the first failure or final CI result for the current PR revision. Use once for one result."
+          },
+          {
+            "name": "pull_request.ci_passed",
+            "description": "All selected checks pass on the current PR revision."
+          },
+          {
+            "name": "pull_request.ci_failed",
+            "description": "A selected check fails on the current PR revision."
+          },
+          {
+            "name": "pull_request.ci_completed",
+            "description": "Wake after all selected checks settle, including failed or cancelled runs."
+          },
+          {
+            "name": "pull_request.approved",
+            "description": "GitHub pull request approved in owner/repository."
+          },
+          {
+            "name": "pull_request.mergeable",
+            "description": "GitHub pull request mergeable in owner/repository."
+          },
+          {
+            "name": "pull_request.conflicted",
+            "description": "GitHub pull request conflicted in owner/repository."
+          },
+          {
+            "name": "pull_request.stale",
+            "description": "An open PR has been inactive for staleHours (default 72)."
+          },
+          {
+            "name": "pull_request.opened",
+            "description": "GitHub pull request opened in owner/repository."
+          },
+          {
+            "name": "pull_request.updated",
+            "description": "GitHub pull request updated in owner/repository."
+          },
+          {
+            "name": "pull_request.synchronized",
+            "description": "GitHub pull request synchronized in owner/repository."
+          },
+          {
+            "name": "pull_request.merged",
+            "description": "GitHub pull request merged in owner/repository."
+          },
+          {
+            "name": "pull_request.closed",
+            "description": "GitHub pull request closed in owner/repository."
+          },
+          {
+            "name": "pull_request.ready_for_review",
+            "description": "GitHub pull request ready for review in owner/repository."
+          },
+          {
+            "name": "pull_request.review_requested",
+            "description": "GitHub pull request review requested in owner/repository."
+          },
+          {
+            "name": "pull_request.changes_requested",
+            "description": "GitHub pull request changes requested in owner/repository."
+          },
+          {
+            "name": "issue.opened",
+            "description": "GitHub issue opened in owner/repository."
+          },
+          {
+            "name": "issue.updated",
+            "description": "GitHub issue updated in owner/repository."
+          },
+          {
+            "name": "issue.closed",
+            "description": "GitHub issue closed in owner/repository."
+          },
+          {
+            "name": "issue.reopened",
+            "description": "GitHub issue reopened in owner/repository."
+          },
+          {
+            "name": "issue.assigned",
+            "description": "GitHub issue assigned in owner/repository."
+          },
+          {
+            "name": "issue.labeled",
+            "description": "GitHub issue labeled in owner/repository."
+          },
+          {
+            "name": "review.submitted",
+            "description": "GitHub review submitted in owner/repository."
+          },
+          {
+            "name": "review_comment.created",
+            "description": "GitHub review comment created in owner/repository."
+          },
+          {
+            "name": "review_thread.resolved",
+            "description": "GitHub review thread resolved in owner/repository."
+          },
+          {
+            "name": "comment.created",
+            "description": "GitHub comment created in owner/repository."
+          },
+          {
+            "name": "workflow_run.requested",
+            "description": "GitHub workflow run requested in owner/repository."
+          },
+          {
+            "name": "workflow_run.started",
+            "description": "GitHub workflow run started in owner/repository."
+          },
+          {
+            "name": "workflow_run.completed",
+            "description": "GitHub workflow run completed in owner/repository."
+          },
+          {
+            "name": "workflow_run.changed",
+            "description": "GitHub workflow run changed in owner/repository."
+          },
+          {
+            "name": "workflow_job.started",
+            "description": "GitHub workflow job started in owner/repository."
+          },
+          {
+            "name": "workflow_job.completed",
+            "description": "GitHub workflow job completed in owner/repository."
+          },
+          {
+            "name": "workflow_job.changed",
+            "description": "GitHub workflow job changed in owner/repository."
+          },
+          {
+            "name": "check_run.completed",
+            "description": "GitHub check run completed in owner/repository."
+          },
+          {
+            "name": "check_run.changed",
+            "description": "GitHub check run changed in owner/repository."
+          },
+          {
+            "name": "check_suite.completed",
+            "description": "GitHub check suite completed in owner/repository."
+          },
+          {
+            "name": "commit_status.changed",
+            "description": "GitHub commit status changed in owner/repository."
+          },
+          {
+            "name": "push.created",
+            "description": "GitHub push created in owner/repository."
+          },
+          {
+            "name": "branch.created",
+            "description": "GitHub branch created in owner/repository."
+          },
+          {
+            "name": "branch.deleted",
+            "description": "GitHub branch deleted in owner/repository."
+          },
+          {
+            "name": "tag.created",
+            "description": "GitHub tag created in owner/repository."
+          },
+          {
+            "name": "release.published",
+            "description": "GitHub release published in owner/repository."
+          },
+          {
+            "name": "deployment.created",
+            "description": "GitHub deployment created in owner/repository."
+          },
+          {
+            "name": "deployment.status_changed",
+            "description": "GitHub deployment status changed in owner/repository."
+          },
+          {
+            "name": "deployment.failed",
+            "description": "GitHub deployment failed in owner/repository."
+          },
+          {
+            "name": "deployment.succeeded",
+            "description": "GitHub deployment succeeded in owner/repository."
+          },
+          {
+            "name": "security_alert.created",
+            "description": "GitHub security alert created in owner/repository."
+          }
+        ],
+        "skills": [
+          {
+            "name": "github",
+            "description": "Work with GitHub repositories, issues, reviews, Actions, releases and CI watches."
+          }
+        ],
+        "panes": [],
+        "ingress": [
+          {
+            "name": "github",
+            "route": "github",
+            "title": "GitHub App webhooks"
+          }
+        ]
+      }
+    }
+  }
+}
