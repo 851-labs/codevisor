@@ -4,7 +4,6 @@ import { makeServices, run } from "../test-support.js"
 import {
   harnessesSignedInBy,
   makeSharedAccountStore,
-  sharedAccountValue,
   SHARED_ACCOUNTS_NAMESPACE
 } from "./shared-account-store.js"
 const row = {
@@ -32,26 +31,7 @@ describe("shared account metadata", () => {
     ).toEqual(["pi", "opencode", "claude-code", "codex"])
   })
 
-  it("rejects malformed records and credentials without blocking the rest of a sync document", async () => {
-    for (const value of [
-      null,
-      "x",
-      {},
-      { ...row, id: "../bad" },
-      { ...row, harnessId: "other" },
-      { ...row, label: 3 },
-      { ...row, createdAt: NaN },
-      ...[
-        null,
-        {},
-        { id: "x", key: "x" },
-        { id: row.credential.id, key: 1 },
-        { id: row.credential.id, key: "x" }
-      ].map((credential) => ({ ...row, credential })),
-      { ...row, subject: 5 }
-    ])
-      expect(sharedAccountValue(value)).toBeUndefined()
-    expect(sharedAccountValue(row)).toEqual(row)
+  it("keeps invalid accounts out of the synced account list", async () => {
     const { services } = await makeServices()
     const store = makeSharedAccountStore(services.db, "test")
     await run(

@@ -1,6 +1,6 @@
-import { isRecord, type ManagedRunnerSetup } from "@codevisor/api"
+import { SHARED_ACCOUNTS_NAMESPACE, type ManagedRunnerSetup } from "@codevisor/api"
 import { toBase64Url } from "@codevisor/cloud-crypto"
-import { credentialPointer } from "@codevisor/harness-manager/sign-ins"
+import { selectedSharedAccount } from "@codevisor/harness-manager/sign-ins"
 import {
   installRunnerRequest,
   joinRunnerRequest,
@@ -13,25 +13,10 @@ import type { ManagerDeps, RecordWriter } from "./manager-deps.js"
 import { stepper } from "./setup-steps.js"
 
 const codexAccount = async (environment: MachineEnvironment, pinned?: string) => {
-  const entries = (await environment.entries("harness-shared-accounts")).filter(
-    (entry) => !entry.deleted
-  )
-  const accounts = entries.flatMap(({ key, value }) => {
-    if (
-      !isRecord(value) ||
-      value.harnessId !== "codex" ||
-      value.id !== key ||
-      !/^shared-[a-zA-Z0-9-]+$/.test(key)
-    )
-      return []
-    const credential = credentialPointer(value.credential)
-    if (!credential || !("key" in credential)) return []
-    return [{ accountId: key, credentialId: credential.id }]
-  })
-  const selection = entries.find((entry) => entry.key === "selected:codex")?.value
-  if (!pinned && accounts.length === 1) return accounts[0]
-  const selected = isRecord(selection) && selection.automatic !== true ? selection.id : undefined
-  return accounts.find((account) => account.accountId === (pinned ?? selected))
+  const entries = await environment.entries(SHARED_ACCOUNTS_NAMESPACE)
+  const account = selectedSharedAccount(entries, "codex", pinned)
+  if (!account?.credential || !("key" in account.credential)) return undefined
+  return { accountId: account.id, credentialId: account.credential.id }
 }
 
 const githubRepo = /^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/?$/i

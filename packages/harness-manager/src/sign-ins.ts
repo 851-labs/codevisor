@@ -10,3 +10,4 @@ export {
   type SharedTokenBundle
 } from "./shared-credential-types.js"
 export { refreshSharedOAuth } from "./shared-oauth-refresh.js"
+export * from "./shared-account-selection.js"
