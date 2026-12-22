@@ -310,7 +310,7 @@ public protocol CodevisorServerClienting: BrowserStateClienting, BrowserFaviconC
   func downloadArchive(path: String, to destination: URL) async throws
   func searchFileEntries(path: String, query: String) async throws -> ServerFileSearch
   func documentData(path: String) async throws -> Data
-  func documentContents(path: String) async throws -> ServerFileContents
+  func documentContents(path: String, range: ClosedRange<Int>?) async throws -> ServerFileContents
   func documentVersion(path: String) async throws -> String?
   func gitDiff(path: String, mode: ServerGitDiffMode, base: String?, revision: String?) async throws -> ServerGitDiff
   func gitRefs(path: String) async throws -> ServerGitRefs

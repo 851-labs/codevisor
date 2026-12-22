@@ -1,6 +1,5 @@
 import CodevisorCore
 import Foundation
-import TranscriptKit
 
 struct FileHTMLPreviewAddress: Equatable, Sendable {
   static let scheme = "codevisor-file"
@@ -10,8 +9,8 @@ struct FileHTMLPreviewAddress: Equatable, Sendable {
   private let roots: [String]
 
   init(document path: String, rootPath: String) {
-    if let attachment = markdownAttachmentFile(path) {
-      page = "/" + attachment.name
+    if FileDocumentLocation.isSavedCopy(path) {
+      page = "/" + FileDocumentLocation.name(path)
       roots = []
     } else {
       page = ServerFilePath.slashed(path)
@@ -23,10 +22,23 @@ struct FileHTMLPreviewAddress: Equatable, Sendable {
 
   func isPage(_ url: URL) -> Bool { Self.path(of: url) == page }
 
-  func allows(_ path: String) -> Bool {
+  func files(for path: String) -> [String] {
     let file = ServerFilePath.slashed(path)
-    guard !Self.hasDotSegments(file) else { return false }
-    return file == page || roots.contains { ServerFilePath.relative(file, to: $0) != nil }
+    guard !Self.hasDotSegments(file) else { return [] }
+    guard file != page else { return [page] }
+
+    var files = isInsideRoot(file) ? [file] : []
+    for nested in siteRelativeFiles(for: file) where !files.contains(nested) { files.append(nested) }
+    return files
+  }
+
+  private func isInsideRoot(_ file: String) -> Bool {
+    roots.contains { ServerFilePath.relative(file, to: $0) != nil }
+  }
+
+  private func siteRelativeFiles(for file: String) -> [String] {
+    guard file.hasPrefix("/") else { return [] }
+    return roots.map { ServerFilePath.appending(String(file.dropFirst()), to: $0) }
   }
 
   static func url(for path: String) -> URL {

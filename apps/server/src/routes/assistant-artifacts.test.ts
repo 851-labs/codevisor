@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { makeEventFanout } from "../server.js"
 import { makeServices, run, tempDirs } from "../test-support.js"
+import { captureMarkdownFiles } from "./assistant-artifacts.js"
 import { macChatStore } from "./mac-chat-store.js"
 import { field } from "./response-test-support.js"
 import { sessionEventSink } from "./session-events.js"
@@ -18,6 +19,22 @@ afterEach(() => {
 })
 
 describe("assistant artifact promotion", () => {
+  it("copies linked documents but leaves files that load their neighbours in place", async () => {
+    const { services } = await makeServices("server-links")
+    const folder = mkdtempSync(join(tmpdir(), "codevisor-artifacts-"))
+    tempDirs.push(folder)
+    const inPlace = ["report.html", "OLD.HTM", "scene.gltf", "mesh.obj"]
+    for (const name of ["paper.pdf", ...inPlace]) writeFileSync(join(folder, name), name)
+    const links = inPlace.map((name) => `[${name}](${name})`).join(" ")
+
+    const captured = await captureMarkdownFiles(services, `[paper](paper.pdf) ${links}`, folder, [])
+
+    expect(captured.attachments.map((file) => file.name)).toEqual(["paper.pdf"])
+    expect(captured.markdown).toBe(
+      `[paper](https://attachments.codevisor.invalid/${captured.attachments[0]!.fileId}?name=paper.pdf) ${links}`
+    )
+  })
+
   it("attaches referenced artifacts to the assistant item before the turn ends", async () => {
     const { services } = await makeServices("server-a")
     const fanout = await run(makeEventFanout)

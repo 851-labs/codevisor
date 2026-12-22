@@ -20,6 +20,8 @@ struct FileViewerContent: View {
       if let format = document.modelFormat, model.editor.preview || snapshot.content == nil {
         FileModelViewer(document: document, format: format, client: model.client, size: snapshot.size)
           .id(snapshot.version)
+      } else if snapshot.content == nil, document.isHTML, snapshot.size <= FileMediaPreview.byteLimit {
+        FileHTMLContent(model: model, openFile: openLocalFile)
       } else if snapshot.content == nil {
         FileMediaPreview(path: model.path, client: model.client, size: snapshot.size)
           .id(snapshot.version)
@@ -59,12 +61,21 @@ private struct FileTextContent: View {
         .allowsHitTesting(!model.editor.preview)
         .accessibilityHidden(model.editor.preview)
       if model.editor.preview && document.isHTML {
-        FileHTMLPreview(
-          document: document, rootPath: model.rootPath, client: model.client, openFile: openFile,
-          openWebLink: { model.onOpenWebLink?($0) == true })
+        FileHTMLContent(model: model, openFile: openFile)
       } else if model.editor.preview {
         FileMarkdownPreview(document: document, client: model.client, openFile: openFile)
       }
     }
+  }
+}
+
+private struct FileHTMLContent: View {
+  let model: FilePaneModel
+  let openFile: (String) -> Bool
+
+  var body: some View {
+    FileHTMLPreview(
+      document: model.document, rootPath: model.rootPath, client: model.client, openFile: openFile,
+      openWebLink: { model.onOpenWebLink?($0) == true })
   }
 }
