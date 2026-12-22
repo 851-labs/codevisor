@@ -22,7 +22,8 @@ struct TranscriptPagePayload: Sendable {
     let response = try object(from: data)
     guard let transcript = response["transcript"] as? [String: Any] else { throw ParseError.missing("transcript") }
 
-    let runtime = try response["runtime"].map { try JSONSerialization.data(withJSONObject: $0) }
+    let metadata = response["runtime"] as? [String: Any]
+    let runtime = try metadata.map { try JSONSerialization.data(withJSONObject: $0) }
     return try page(transcript, runtime: runtime)
   }
 
@@ -65,7 +66,9 @@ struct TranscriptPagePayload: Sendable {
   }
 
   private static func attachments(in raw: [String: Any]) -> [ServerAttachmentRef] {
-    guard let list = raw["attachments"], let data = try? JSONSerialization.data(withJSONObject: list) else { return [] }
+    guard let list = raw["attachments"] as? [Any],
+      let data = try? JSONSerialization.data(withJSONObject: list)
+    else { return [] }
     return (try? JSONDecoder().decode([ServerAttachmentRef].self, from: data)) ?? []
   }
 

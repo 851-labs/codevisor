@@ -88,7 +88,10 @@ machineSessionRoutes.post(`${sessionPath}/open`, (c) =>
           undefined,
           request.transcriptLimit?.toString()
         ),
-        runtime: null
+        runtime: {
+          sessionId: loaded.session.agentSessionId ?? loaded.session.id,
+          configOptions: []
+        }
       }
       return { response, moved }
     })
