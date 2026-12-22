@@ -53,6 +53,7 @@ public final class SandboxMachineProfiles {
   struct Record: Equatable, Sendable {
     let id: String
     let ready: Bool
+    let usesRunner: Bool
     let accountId: String?
     let accountName: String?
   }
@@ -110,7 +111,8 @@ public final class SandboxMachineProfiles {
       guard let deviceId = sandbox.deviceId else { continue }
       let provider = providers?.first { $0.id == sandbox.accountId }
       records[deviceId] = Record(
-        id: sandbox.id, ready: sandbox.resolvedState == .ready, accountId: sandbox.accountId,
+        id: sandbox.id, ready: sandbox.resolvedState == .ready, usesRunner: sandbox.runner != nil,
+        accountId: sandbox.accountId,
         accountName: provider?.identity ?? provider?.label)
     }
     return records

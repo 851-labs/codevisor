@@ -4,6 +4,7 @@ import type { FakeProviderOptions } from "@codevisor/sandboxes/core"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { runnerCredential, setupForRunner } from "../../src/sandboxes/runner-setup.ts"
+import { runnerUpdateInfo } from "../../src/sandboxes/runner-update.ts"
 import { fakeSandboxWorld } from "./sandbox-test-support.ts"
 
 afterEach(() => vi.unstubAllGlobals())
@@ -324,3 +325,49 @@ it.each([
     expect((await deps.records.existing(second.id)).runner).toBeUndefined()
   }
 )
+
+it("updates a running runner in place, pins recovery to the verified release and never wakes paused devices", async () => {
+  const { world, manager, deps, request, signIn, feed } = await environment()
+  await signIn()
+  const { id } = await manager.create(request)
+  await world.settled()
+  const before = await deps.records.existing(id)
+  const device = before.deviceId!
+  const version = "0.1.121-alpha.3141"
+  feed.mockImplementation(async () =>
+    Response.json({ version, runnerArchiveBaseURL: base(version), runnerProtocol: 1 })
+  )
+  const exec = vi.spyOn(world.provider, "exec")
+  await expect(manager.updateRunner(id, "another-device", "alpha")).rejects.toMatchObject({
+    status: 409
+  })
+  await expect(runnerUpdateInfo(deps, id, device, "alpha")).resolves.toMatchObject({
+    currentVersion: alpha,
+    latestVersion: version,
+    updateAvailable: true
+  })
+  exec.mockResolvedValueOnce({ exitCode: 75, stdout: "", stderr: "" })
+  await manager.updateRunner(id, device, "alpha")
+  await world.settled()
+  await expect(runnerUpdateInfo(deps, id, device, "alpha")).resolves.toMatchObject({
+    currentVersion: alpha,
+    updateAvailable: true,
+    lastApply: { state: "failed" }
+  })
+  exec.mockResolvedValueOnce({ exitCode: 0, stdout: "", stderr: "" })
+  await expect(manager.updateRunner(id, device, "alpha")).resolves.toMatchObject({
+    accepted: true,
+    targetVersion: version
+  })
+  await world.settled()
+  expect(await deps.records.existing(id)).toMatchObject({
+    deviceId: device,
+    providerMachineId: before.providerMachineId,
+    runner: { ...before.runner, archiveBase: base(version) }
+  })
+  await expect(manager.updateRunner(id, device, "alpha")).resolves.toEqual({ accepted: false })
+  expect(exec).toHaveBeenCalledTimes(2)
+  await deps.records.put({ ...before, power: "paused" })
+  await expect(manager.updateRunner(id, device, "alpha")).rejects.toMatchObject({ status: 409 })
+  expect(exec).toHaveBeenCalledTimes(2)
+})

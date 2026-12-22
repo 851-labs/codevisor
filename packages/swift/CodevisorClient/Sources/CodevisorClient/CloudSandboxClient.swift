@@ -78,6 +78,22 @@ public struct CloudSandboxClient: SandboxClienting {
     _ = try await perform("DELETE", "/api/sandboxes/\(component(id))", nil)
   }
 
+  public func runnerUpdateInfo(
+    id: String, deviceId: String, channel: ServerUpdateChannel
+  ) async throws -> ServerUpdateInfo {
+    try await send(
+      "/api/sandboxes/\(component(id))/update", method: "POST",
+      body: ["deviceId": deviceId, "channel": channel.rawValue])
+  }
+
+  public func applyRunnerUpdate(
+    id: String, deviceId: String, channel: ServerUpdateChannel
+  ) async throws -> ServerUpdateApplied {
+    try await send(
+      "/api/sandboxes/\(component(id))/update/apply", method: "POST",
+      body: ["deviceId": deviceId, "channel": channel.rawValue])
+  }
+
   public func wakeSandbox(id: String) async throws -> ServerSandbox {
     try await send("/api/sandboxes/\(component(id))/wake", method: "POST", body: Optional<Empty>.none)
   }

@@ -9,13 +9,22 @@ import {
   installRunnerRequest,
   joinRunnerRequest,
   runnerWorkRequest,
-  startRunnerRequest
+  startRunnerRequest,
+  updateRunnerRequest
 } from "./runner-bootstrap.js"
 
 it.each([
   ["install", installRunnerRequest("https://example.org/runner")],
   ["join", joinRunnerRequest("invite", "sandbox", "test")],
   ["wake", startRunnerRequest()],
+  [
+    "update",
+    updateRunnerRequest(
+      { archiveBase: "https://example.org/runner", version: "0.1.1" },
+      "device",
+      true
+    )
+  ],
   ["save work", runnerWorkRequest({ sandboxId: "sandbox" })]
 ] as const)(
   "leaves the provider's root directory before switching users to %s",

@@ -5,7 +5,8 @@ import { join } from "node:path"
 import {
   AgentRuntimeError,
   type AgentRuntimeService,
-  type RuntimeEvent
+  type RuntimeEvent,
+  type RuntimeEventSink
 } from "@codevisor/agent-runtime"
 import { Effect } from "effect"
 import { describe, expect, it, onTestFinished } from "vitest"
@@ -258,4 +259,62 @@ describe("chat commands", () => {
       "hasn't started chat other"
     )
   })
+})
+
+it("continues the interrupted Codex turn once without ending it in Cloud or replaying its prompt", async () => {
+  const dir = dataDir()
+  const before = recordingRuntime()
+  let emit!: RuntimeEventSink
+  const runtime: AgentRuntimeService = {
+    ...before.runtime,
+    createAgentSession: (harness, cwd, sink) => {
+      emit = sink
+      return before.runtime.createAgentSession(harness, cwd, sink)
+    },
+    pauseForRestart: (subjectId) =>
+      Effect.promise(async () => {
+        await emit({
+          kind: "session.updated",
+          subjectId,
+          payload: { turnState: "ended", stopReason: "cancelled" }
+        })
+        before.finishTurn()
+        return { runtimeState: "retire" as const, resumesInterruptedTurn: true }
+      })
+  }
+  const first = commandsFor(dir, runtime)
+  const prompt = { type: "prompt", promptId: "original", text: "append once" } as const
+  await first.commands.run("chat", { ...start, harnessId: "codex" })
+  await first.commands.run("chat", prompt)
+  await expect(first.commands.pauseForUpdate()).rejects.toThrow("starting")
+  await emit({ kind: "session.updated", subjectId: "agent-1", payload: { turnState: "started" } })
+  await first.commands.pauseForUpdate()
+  await first.commands.idle()
+  expect(first.events).toHaveLength(1)
+  const after = recordingRuntime()
+  const resumed: string[] = []
+  const next = commandsFor(dir, {
+    ...after.runtime,
+    loadAgentSession: (harness, id, cwd, sink, account, gateway, options) => {
+      if (options?.resumeInterruptedTurn) resumed.push(id)
+      emit = sink
+      return after.runtime.loadAgentSession(harness, id, cwd, sink, account, gateway, options)
+    }
+  })
+  await next.commands.settleLostTurns()
+  await next.commands.run("chat", prompt)
+  expect(after.calls).toEqual(["load agent-1"])
+  await emit({ kind: "session.updated", subjectId: "agent-1", payload: { turnState: "started" } })
+  await emit({
+    kind: "session.updated",
+    subjectId: "agent-1",
+    payload: { turnState: "ended", stopReason: "end_turn" }
+  })
+  expect(next.events).toHaveLength(1)
+  expect(next.events[0]?.[1].payload).toMatchObject({ turnState: "ended" })
+  expect(resumed).toEqual(["agent-1"])
+  const later = commandsFor(dir, recordingRuntime().runtime)
+  await later.commands.settleLostTurns()
+  expect(later.events).toEqual([])
+  expect(later.bindings.get("chat")?.promptId).toBeUndefined()
 })

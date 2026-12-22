@@ -27,10 +27,7 @@ extension MachineController {
       }
       guard afterUpdate || !isSandbox(id) else { return }
       do {
-        connection.updateInfo = try await client.updateInfo(
-          refresh: true,
-          channel: serverUpdateChannel
-        )
+        connection.updateInfo = try await serverUpdate(for: id, client: client).info(true, serverUpdateChannel)
       } catch {
         connection.updateInfo = nil
         Log.machines.debug(

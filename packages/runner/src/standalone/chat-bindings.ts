@@ -9,6 +9,7 @@ const ChatBinding = Schema.Struct({
   cwd: Schema.String,
   configSelections: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   agentSessionId: Schema.optionalKey(Schema.String),
+  resumeForUpdate: Schema.optionalKey(Schema.Boolean),
   promptId: Schema.optionalKey(Schema.String)
 })
 export type ChatBinding = typeof ChatBinding.Type

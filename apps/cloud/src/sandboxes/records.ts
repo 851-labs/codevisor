@@ -13,6 +13,14 @@ const StoredSandbox = Schema.Struct({
       archiveBase: Schema.NonEmptyString
     })
   ),
+  runnerUpdate: Schema.optional(
+    Schema.Struct({
+      state: Schema.Literals(["draining", "failed"]),
+      targetVersion: Schema.String,
+      message: Schema.optional(Schema.String),
+      at: Schema.String
+    })
+  ),
   checkpointAt: Schema.optional(Schema.Number),
   replacingDevice: Schema.optional(Schema.String),
   previousDeviceIds: Schema.optional(Schema.Array(Schema.String)),

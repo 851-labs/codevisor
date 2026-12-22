@@ -4,7 +4,9 @@ The Linux builds produce `codevisor-runner-linux-<arch>` artifacts for x64 and a
 
 ## Managed provisioning
 
-The alpha release publishes the runner archives and checksums alongside the server. Stable promotion publishes the same bytes at the stable version's URL. Cloud requires a matching `runnerArchiveBaseURL` and `runnerProtocol: 1` in the requested channel's server manifest. Both Linux core archives must declare protocol 1, which includes the native client's info and health checks. Older releases use the full server. Each runner sandbox keeps its original download URL for recovery.
+The alpha release publishes the runner archives and checksums alongside the server. Stable promotion publishes the same bytes at the stable version's URL. Cloud requires a matching `runnerArchiveBaseURL` and `runnerProtocol: 1` in the requested channel's server manifest. Both Linux core archives must declare protocol 1, which includes the native client's info and health checks. Older releases use the full server. Cloud pins the download URL for recovery and advances it after a successful update.
+
+Updates groups running sandboxes by provider. Cloud stages and verifies a compatible release before stopping the runner. Active Codex chats resume their interrupted turns on the same device, and queued prompts stay in Cloud. Older runners without pause support can update when idle. If the replacement fails to connect, the sandbox restarts the previous runner.
 
 Codevisor Cloud uses the same runner across Linux sandbox providers, including those that can't preinstall the full server. Start a new sandbox from the native composer with Codex selected, a synced Codex sign-in, and a GitHub HTTPS repository or scratch project. Other starts keep their existing setup. No app setting is needed.
 

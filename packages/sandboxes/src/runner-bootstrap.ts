@@ -98,3 +98,31 @@ export const joinRunnerRequest = (
     ""
   ].join("\n")
 })
+
+const stageUpdate = [
+  "set -eu",
+  "umask 077",
+  'base="$1"; runner="$2"; data="$3"; device="$4"; idle="$5"; version="$6"',
+  'test -f "$data/runner.json"',
+  'stage=$(mktemp -d "$runner.next.XXXXXXXX")',
+  `trap 'rm -rf "$stage"' EXIT`,
+  `sh -ec ${shellQuote(install)} sh "$base" "$stage" "$data"`,
+  'test "$(cat "$stage/RUNNER_PROTOCOL")" = 1',
+  'test "$(cat "$stage/RUNNER_UPDATE")" = 1',
+  '"$stage/bin/codevisor-runner" --data-dir "$data" --activate-update "$stage" "$device" "$idle" "$version"'
+].join("\n")
+
+export const updateRunnerRequest = (
+  release: { archiveBase: string; version: string },
+  deviceId: string,
+  idle: boolean,
+  env?: Readonly<Record<string, string>>
+): ExecRequest => ({
+  timeoutMs: 10 * 60_000,
+  script: [
+    "set -eu",
+    ...runnerHome,
+    `as_runner ${environmentAssignments(env)}flock -n -E 75 -o "$data/update.lock" sh -ec ${shellQuote(stageUpdate)} sh ${shellQuote(release.archiveBase)} "$runner" "$data" ${shellQuote(deviceId)} ${idle ? "idle" : "active"} ${shellQuote(release.version)} </dev/null`,
+    ""
+  ].join("\n")
+})
