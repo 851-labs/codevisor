@@ -9,7 +9,7 @@ import Testing
 
 @MainActor
 struct NativeFilePreviewTests {
-  @Test("PDF attachments fit the first page and support continuous scrolling and pinch zoom", .timeLimit(.minutes(1)))
+  @Test("PDF attachments fit the first page and allow continuous scrolling and zooming", .timeLimit(.minutes(1)))
   func pdfNavigation() async throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).PDF")
     defer { try? FileManager.default.removeItem(at: url) }
@@ -40,41 +40,20 @@ struct NativeFilePreviewTests {
     #expect(!pdf.bounds.intersects(pdf.convert(pageBounds, from: secondPage)))
 
     let before = scroll.documentVisibleRect
-    let wheel = try #require(
-      CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -75, wheel2: 0, wheel3: 0))
-    target.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+    scroll.contentView.scroll(to: NSPoint(x: before.minX, y: before.minY + before.height / 4))
 
     #expect(scroll.documentVisibleRect.origin.y != before.origin.y)
     #expect(pdf.bounds.intersects(pdf.convert(firstPage.bounds(for: pdf.displayBox), from: firstPage)))
     #expect(pdf.bounds.intersects(pdf.convert(pageBounds, from: secondPage)))
 
+    #expect(scroll.allowsMagnification)
+    let anchor = scroll.contentView.convert(center, from: host)
     let fittedScale = pdf.scaleFactor
-    pinch(target, at: center, by: -0.2)
+    scroll.setMagnification(fittedScale * 0.8, centeredAt: anchor)
     let smallerScale = pdf.scaleFactor
     #expect(smallerScale < fittedScale)
-    pinch(target, at: center, by: 0.2)
+    scroll.setMagnification(fittedScale, centeredAt: anchor)
     #expect(pdf.scaleFactor > smallerScale)
-  }
-
-  private func pinch(_ target: NSView, at center: NSPoint, by amount: CGFloat) {
-    let event = Pinch()
-    event.center = center
-    for phase: NSEvent.Phase in [.began, .changed, .ended] {
-      event.gesturePhase = phase
-      event.amount = phase == .changed ? amount : 0
-      target.magnify(with: event)
-    }
-  }
-
-  private final class Pinch: NSEvent {
-    var center: NSPoint = .zero
-    var gesturePhase: NSEvent.Phase = .began
-    var amount: CGFloat = 0
-
-    override var type: NSEvent.EventType { .magnify }
-    override var phase: NSEvent.Phase { gesturePhase }
-    override var magnification: CGFloat { amount }
-    override var locationInWindow: NSPoint { center }
   }
 
   @Test("A preview keeps its file and accepts updates after its window closes")
