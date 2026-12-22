@@ -1,32 +1,22 @@
+import { SHARED_ACCOUNTS_NAMESPACE } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import {
-  credentialPointer,
+  selectedSharedAccount,
+  sharedAccounts,
+  sharedAccountValue,
   sharedOAuthIdentity,
-  type CredentialPointer,
+  type SharedHarnessAccount,
   type SharedCredentialReference,
-  type SharedOAuthHarness,
   type SharedTokenBundle
 } from "@codevisor/harness-manager"
 import { latestSyncTimestamp, nextSyncTimestamp, type SyncEntryRecord } from "@codevisor/sync"
 import { Effect } from "effect"
 
-import { field, isRecord, stringField } from "../unknown-values.js"
 import { CLAUDE_AGENT_LINK_PREFIX } from "./shared-claude-agent-links.js"
 
-export const SHARED_ACCOUNTS_NAMESPACE = "harness-shared-accounts"
+export { SHARED_ACCOUNTS_NAMESPACE }
 
-export interface SharedHarnessAccount {
-  readonly id: string
-  readonly harnessId: SharedOAuthHarness
-  readonly label: string
-  readonly subject?: string
-  readonly email?: string
-  readonly organizationId?: string
-  readonly createdAt: number
-  readonly credential?: CredentialPointer
-  readonly sourceMachineId?: string
-  readonly sourceExpiresAt?: number
-}
+export { sharedHarness, type SharedHarnessAccount } from "@codevisor/harness-manager"
 
 export const sharedAccountLabel = (bundle: SharedTokenBundle, chosen?: string): string => {
   if (chosen && chosen !== "New Account" && !/^Account [0-9a-f]{6}$/.test(chosen)) return chosen
@@ -64,29 +54,6 @@ export const sharedAccountFor = (
       : {})
   }
 }
-
-export const sharedHarness = (id: string): id is SharedOAuthHarness =>
-  id === "claude-code" || id === "codex" || id === "muse-code" || id === "antigravity"
-const isSharedAccount = (value: unknown): value is SharedHarnessAccount => {
-  if (!isRecord(value)) return false
-  const { id, harnessId, label, createdAt, credential } = value
-  if (
-    typeof id !== "string" ||
-    !/^shared-[a-zA-Z0-9-]+$/.test(id) ||
-    typeof harnessId !== "string" ||
-    !sharedHarness(harnessId) ||
-    typeof label !== "string" ||
-    !Number.isFinite(createdAt)
-  )
-    return false
-  if (credential !== undefined && credentialPointer(credential) === undefined) return false
-  return [value.subject, value.email, value.organizationId, value.sourceMachineId].every(
-    (optional) => optional === undefined || typeof optional === "string"
-  )
-}
-
-export const sharedAccountValue = (value: unknown): SharedHarnessAccount | undefined =>
-  isSharedAccount(value) ? value : undefined
 
 export const harnessesSignedInBy = (
   entries: ReadonlyArray<Pick<SyncEntryRecord, "key" | "value">>
@@ -132,12 +99,7 @@ export const makeSharedAccountStore = (db: CodevisorDatabaseService, serverId: s
     await Effect.runPromise(db.mergeSyncEntries(SHARED_ACCOUNTS_NAMESPACE, [entry]))
     for (const listener of listeners) listener([entry])
   }
-  const accounts = async (): Promise<SharedHarnessAccount[]> =>
-    (await entries()).flatMap((entry) => {
-      if (entry.deleted === true || !entry.key.startsWith("shared-")) return []
-      const value = sharedAccountValue(entry.value)
-      return value && value.id === entry.key ? [value] : []
-    })
+  const accounts = async () => sharedAccounts(await entries())
   return {
     accounts,
     entries,
@@ -145,20 +107,7 @@ export const makeSharedAccountStore = (db: CodevisorDatabaseService, serverId: s
     get: async (id: string) => (await accounts()).find((account) => account.id === id),
     save: (account: SharedHarnessAccount) => write(account.id, account),
     remove: (id: string) => write(id, null, true),
-    selected: async (harnessId: string): Promise<string | undefined> => {
-      const available = (await accounts())
-        .filter((account) => account.harnessId === harnessId && account.credential !== undefined)
-        .toSorted((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-      const selected = (await entries()).find((entry) => entry.key === `selected:${harnessId}`)
-      const selectedId = stringField(selected?.value, "id")
-      if (
-        selected?.deleted !== true &&
-        field(selected?.value, "automatic") !== true &&
-        available.some((account) => account.id === selectedId)
-      )
-        return selectedId
-      return available[0]?.id
-    },
+    selected: async (harnessId: string) => selectedSharedAccount(await entries(), harnessId)?.id,
     select: (harnessId: string, id: string) =>
       write(`selected:${harnessId}`, { id, automatic: false }),
     subscribe: (listener: (entries: ReadonlyArray<SyncEntryRecord>) => void) => {

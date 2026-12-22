@@ -41,15 +41,17 @@ const environment = async () => {
     harnessId: "codex",
     repoUrl: "https://github.com/octocat/Hello-World.git"
   }
-  const signIn = async () => {
+  const signIn = async (id = "shared-test", createdAt = 1, credentialId = "test-credential-id") => {
     await deps.environment.replaceGitSignIns([{ host: "github.com", token: "test-git-token" }])
     await deps.environment.merge("harness-shared-accounts", [
       {
-        key: "shared-test",
+        key: id,
         value: {
           harnessId: "codex",
-          id: "shared-test",
-          credential: { id: "test-credential-id", key: "a".repeat(43) }
+          id,
+          label: id,
+          createdAt,
+          credential: { id: credentialId, key: "a".repeat(43) }
         },
         timestamp: { wallMs: 1, counter: 0, deviceId: "mac" }
       }
@@ -57,6 +59,37 @@ const environment = async () => {
   }
   return { world, manager, deps, request, signIn, feed }
 }
+
+it("uses the app's default Codex account, then honors explicit changes only for new runners", async () => {
+  const { world, manager, deps, request, signIn } = await environment()
+  await signIn()
+  await signIn("shared-another", 2, "second-credential-id")
+  const start = async () => {
+    const { id } = await manager.create(request)
+    await world.settled()
+    return (await deps.records.existing(id)).runner?.accountId
+  }
+  const first = await start()
+  expect(first).toBe("shared-test")
+  await deps.environment.merge("harness-shared-accounts", [
+    {
+      key: "selected:codex",
+      value: { id: "shared-another", automatic: false },
+      timestamp: { wallMs: 3, counter: 0, deviceId: "mac" }
+    }
+  ])
+  expect(await start()).toBe("shared-another")
+  await expect(
+    runnerCredential(deps.environment, first!, "test-credential-id")
+  ).resolves.toMatchObject({
+    accountId: first
+  })
+  await expect(
+    runnerCredential(deps.environment, first!, "second-credential-id")
+  ).rejects.toMatchObject({
+    status: 403
+  })
+})
 
 it("only gives the joining runner its setup and keeps its identity across machine loss", async () => {
   const { world, manager, deps, request, signIn, feed } = await environment()
