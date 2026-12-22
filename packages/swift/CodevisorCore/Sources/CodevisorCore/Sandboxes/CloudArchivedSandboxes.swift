@@ -62,7 +62,8 @@ public final class CloudArchivedSandboxes {
     guard let all = try? await client.sandboxes() else { return }
     if let identity = cloud.appDeviceIdentity {
       for sandbox in all
-      where sandbox.createdOn == "codevisor-cloud" && ["bootstrapping", "syncing", "cloning"].contains(sandbox.state)
+      where sandbox.createdOn == "codevisor-cloud"
+        && [.bootstrapping, .syncing, .cloning].contains(sandbox.resolvedState)
         && sandbox.keptInCloud == true && sandbox.restoresWorkspace == true
       {
         await shareCheckpoint(sandbox, cloud: cloud, identity: identity, client: client)
