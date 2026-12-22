@@ -23,7 +23,7 @@ import { restoreFromPackage } from "./package-restore.js"
 import { prepareWorkspace } from "./prepare-workspace.js"
 import type { StoredSandbox } from "./records.js"
 import { recoverMachine } from "./recover-machine.js"
-import { installRunner, selectRunner } from "./runner-setup.js"
+import { installRunner, runnerPlan, selectRunner } from "./runner-setup.js"
 import { sandboxReach } from "./sandbox-reach.js"
 import { SETUP_HEARTBEAT_MS } from "./setup-lease.js"
 import { stepper } from "./setup-steps.js"
@@ -77,27 +77,24 @@ const runSteps = async (
   const sandbox = record.current()
 
   await steps.begin("create")
-  const windows = options.platform === "win32"
+  const platform = options.platform ?? provider.definition.platform
+  const windows = platform === "win32"
   const channel = deps.bootstrap.installEnvironment?.CODEVISOR_SERVER_ARCHIVE_BASE
     ? "development"
     : (sandbox.releaseChannel ?? "stable")
   if (windows) await say(`Checking the Windows server release (${channel})`)
-  const useLinuxImage = provider.supportsLinuxImage?.(options) === true
+  const plan = runnerPlan(sandbox, platform)
+  const linuxImage = provider.supportsLinuxImage?.(options) === true
   const release = await resolveSandboxRelease(
     {
       ...deps.bootstrap,
-      preinstalled: !!sandbox.runner,
+      preinstalled: plan === "pinned",
       platform: windows ? "win32" : undefined,
       releaseChannel: sandbox.releaseChannel
     },
-    useLinuxImage
+    { linuxImage, runner: plan === "candidate" }
   )
-  const runner = await selectRunner(
-    deps,
-    record,
-    options.platform ?? provider.definition.platform,
-    release.runnerArchiveBase
-  )
+  const runner = await selectRunner(deps, record, plan, release.runnerArchiveBase)
   if (runner) await say("Using the standalone Linux runner")
   else if (!windows) await say(`Using the ${channel} server release`)
   let created: CreatedMachine

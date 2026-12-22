@@ -1,5 +1,6 @@
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
+import type { FakeProviderOptions } from "@codevisor/sandboxes/core"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { runnerCredential, setupForRunner } from "../../src/sandboxes/runner-setup.ts"
@@ -11,10 +12,19 @@ const alpha = "0.1.121-alpha.3140"
 const stable = "0.1.120"
 const base = (version: string) => "https://updates.codevisor.dev/updates/v" + version
 
-const environment = async () => {
-  const world = await fakeSandboxWorld()
+interface RunnerProvider extends Pick<FakeProviderOptions, "id" | "platform" | "pauses"> {
+  readonly images?: boolean
+}
+
+const environment = async ({
+  id: provider = "daytona",
+  platform = "linux",
+  pauses,
+  images = true
+}: RunnerProvider = {}) => {
+  const world = await fakeSandboxWorld(pauses, { id: provider, platform })
   const { manager, deps } = world
-  Object.assign(world.provider, { supportsLinuxImage: () => true })
+  if (images) Object.assign(world.provider, { supportsLinuxImage: () => true })
   const feed = vi.fn(async (url: string) => {
     if (url === "https://updates.codevisor.dev/server/alpha.json")
       return Response.json({ version: alpha, runnerArchiveBaseURL: base(alpha), runnerProtocol: 1 })
@@ -24,12 +34,12 @@ const environment = async () => {
   })
   vi.stubGlobal("fetch", feed)
   const account = await deps.catalog.createAccount({
-    provider: "daytona",
+    provider,
     values: { apiKey: "dtn_secret" }
   })
   const profile = await deps.catalog.createProfile({
-    name: "Linux",
-    provider: "daytona",
+    name: "Test profile",
+    provider,
     accountId: account.id,
     values: { size: "small" }
   })
@@ -91,7 +101,10 @@ it("uses the app's default Codex account, then honors explicit changes only for 
 })
 
 it("only gives the joining runner its setup and keeps its identity across machine loss", async () => {
-  const { world, manager, deps, request, signIn, feed } = await environment()
+  const { world, manager, deps, request, signIn, feed } = await environment({
+    id: "vercel",
+    images: false
+  })
   await signIn()
   const setups: Array<Awaited<ReturnType<typeof setupForRunner>>> = []
   const exec = world.provider.exec
@@ -163,13 +176,14 @@ it("only gives the joining runner its setup and keeps its identity across machin
 })
 
 it("requires a confirmed archive before destroying a runner and restores its chat key and project", async () => {
-  const { world, manager, deps, request, signIn } = await environment()
+  const { world, manager, deps, request, signIn } = await environment({ id: "e2b" })
   await signIn()
   const { id } = await manager.create(request)
   await world.settled()
   const ready = await manager.claimWorkspace(id, "workspace")
   const store = deps.services.store
   const key = await store.secret(deps.userId, "runner-key", id)
+  expect(key).toMatch(/^[\w-]{43}$/)
   await manager.destroy(id)
   await world.settled()
   expect(world.provider.machines.has(ready.providerMachineId!)).toBe(true)
@@ -210,6 +224,48 @@ it("requires a confirmed archive before destroying a runner and restores its cha
   expect(await store.secret(deps.userId, "runner-key", id)).toBeUndefined()
 })
 
+it("keeps the same runner when waking a snapshot on a new machine", async () => {
+  const { world, manager, deps, request, signIn } = await environment({
+    id: "modal",
+    pauses: "snapshot"
+  })
+  await signIn()
+  const { id } = await manager.create(request)
+  await world.settled()
+  const started = await deps.records.existing(id)
+  expect(started.runner?.archiveBase).toBe(base(alpha))
+  await manager.stop(id)
+  await world.settled()
+  expect((await deps.records.existing(id)).power).toBe("paused")
+  await manager.start(id)
+  await world.settled()
+  const awake = await deps.records.existing(id)
+  expect(awake.power).toBeUndefined()
+  expect(awake.providerMachineId).not.toBe(started.providerMachineId)
+  expect(awake.runner).toEqual(started.runner)
+  expect(awake.deviceId).toBe(started.deviceId)
+  expect(world.provider.snapshots.size).toBe(0)
+})
+
+it.each(["linux", "darwin"] as const)(
+  "selects the runtime by platform for an InstaBox %s scratch project",
+  async (platform) => {
+    const { world, manager, deps, request, signIn } = await environment({
+      id: "instabox",
+      platform,
+      images: false
+    })
+    await signIn()
+    const { repoUrl: _repo, ...scratch } = request
+    const { id } = await manager.create(scratch)
+    await world.settled()
+    const record = await deps.records.existing(id)
+    expect(record.state).toBe("ready")
+    if (platform === "linux") expect(record.runner?.archiveBase).toBe(base(alpha))
+    else expect(record.runner).toBeUndefined()
+  }
+)
+
 it("uses the server for older runner archives that cannot connect to the native app", async () => {
   const { world, manager, deps, request, signIn, feed } = await environment()
   await signIn()
@@ -224,39 +280,47 @@ it("uses the server for older runner archives that cannot connect to the native 
   )
 })
 
-it("keeps stable starts on the full server until promotion and skips unsupported projects and accounts", async () => {
-  const { world, manager, deps, request, signIn, feed } = await environment()
-  const first = await manager.create(request)
-  await world.settled()
-  await signIn()
-  const second = await manager.create({ ...request, releaseChannel: "stable" })
-  await world.settled()
-  const third = await manager.create({
-    ...request,
-    repoUrl: "https://gitlab.com/octocat/Hello-World"
-  })
-  await world.settled()
-  for (const { id } of [first, second, third]) {
-    const record = await deps.records.existing(id)
-    expect(record.runner).toBeUndefined()
-    expect(record.state).toBe("ready")
-    expect(await deps.services.store.secret(deps.userId, "runner-key", id)).toBeUndefined()
+it.each([
+  { id: "daytona", images: true },
+  { id: "runpod", images: false }
+] as const)(
+  "keeps $id on the server until promotion and skips unsupported projects and accounts",
+  async (provider) => {
+    const { world, manager, deps, request, signIn, feed } = await environment(provider)
+    const first = await manager.create(request)
+    await world.settled()
+    await signIn()
+    const second = await manager.create({ ...request, releaseChannel: "stable" })
+    await world.settled()
+    const third = await manager.create({
+      ...request,
+      repoUrl: "https://gitlab.com/octocat/Hello-World"
+    })
+    await world.settled()
+    for (const { id } of [first, second, third]) {
+      const record = await deps.records.existing(id)
+      expect(record.runner).toBeUndefined()
+      expect(record.state).toBe("ready")
+      expect(await deps.services.store.secret(deps.userId, "runner-key", id)).toBeUndefined()
+    }
+    const old = await deps.records.existing(second.id)
+    expect(world.provider.machines.get(old.providerMachineId!)?.spec.linuxServerVersion).toBe(
+      provider.images ? stable : undefined
+    )
+    const promoted = "0.1.121"
+    feed.mockResolvedValueOnce(
+      Response.json({ version: promoted, runnerArchiveBaseURL: base(promoted), runnerProtocol: 1 })
+    )
+    const next = await manager.create({ ...request, releaseChannel: "stable" })
+    await world.settled()
+    expect(feed).toHaveBeenLastCalledWith(
+      "https://updates.codevisor.dev/server/stable.json",
+      expect.anything()
+    )
+    expect(await deps.records.existing(next.id)).toMatchObject({
+      state: "ready",
+      runner: { archiveBase: base(promoted) }
+    })
+    expect((await deps.records.existing(second.id)).runner).toBeUndefined()
   }
-  const old = await deps.records.existing(second.id)
-  expect(world.provider.machines.get(old.providerMachineId!)?.spec.linuxServerVersion).toBe(stable)
-  const promoted = "0.1.121"
-  feed.mockResolvedValueOnce(
-    Response.json({ version: promoted, runnerArchiveBaseURL: base(promoted), runnerProtocol: 1 })
-  )
-  const next = await manager.create({ ...request, releaseChannel: "stable" })
-  await world.settled()
-  expect(feed).toHaveBeenLastCalledWith(
-    "https://updates.codevisor.dev/server/stable.json",
-    expect.anything()
-  )
-  expect(await deps.records.existing(next.id)).toMatchObject({
-    state: "ready",
-    runner: { archiveBase: base(promoted) }
-  })
-  expect((await deps.records.existing(second.id)).runner).toBeUndefined()
-})
+)

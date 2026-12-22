@@ -1,4 +1,8 @@
-import { SHARED_ACCOUNTS_NAMESPACE, type ManagedRunnerSetup } from "@codevisor/api"
+import {
+  isCloudHostedSandboxProvider,
+  SHARED_ACCOUNTS_NAMESPACE,
+  type ManagedRunnerSetup
+} from "@codevisor/api"
 import { toBase64Url } from "@codevisor/cloud-crypto"
 import { selectedSharedAccount } from "@codevisor/harness-manager/sign-ins"
 import {
@@ -10,6 +14,7 @@ import {
 import type { MachineEnvironment } from "./environment.js"
 import { SandboxFailure } from "./errors.js"
 import type { ManagerDeps, RecordWriter } from "./manager-deps.js"
+import type { StoredSandbox } from "./records.js"
 import { stepper } from "./setup-steps.js"
 
 const codexAccount = async (environment: MachineEnvironment, pinned?: string) => {
@@ -32,31 +37,36 @@ export const runnerCredential = async (
   return account.credential
 }
 
+const runnerHost = (sandbox: StoredSandbox, platform: unknown) =>
+  platform === "linux" &&
+  sandbox.createdOn === "codevisor-cloud" &&
+  isCloudHostedSandboxProvider(sandbox.provider)
+
+export const runnerPlan = (sandbox: StoredSandbox, platform: unknown) => {
+  if (sandbox.runner) {
+    if (!runnerHost(sandbox, platform)) throw new Error("The sandbox runner is unavailable")
+    return "pinned"
+  }
+  const eligible =
+    runnerHost(sandbox, platform) &&
+    sandbox.harnessId === "codex" &&
+    sandbox.defersWorkspace &&
+    !sandbox.agent &&
+    !sandbox.restoreFrom &&
+    !sandbox.restoresWorkspace &&
+    !sandbox.replacingDevice &&
+    (!sandbox.repoUrl || githubRepo.test(sandbox.repoUrl))
+  return eligible ? "candidate" : "server"
+}
+
 export const selectRunner = async (
   deps: ManagerDeps,
   record: RecordWriter,
-  platform: unknown,
+  plan: ReturnType<typeof runnerPlan>,
   archiveBase: string | undefined
 ) => {
-  const sandbox = record.current()
-  if (sandbox.runner) {
-    if (platform !== "linux" || sandbox.provider !== "daytona")
-      throw new Error("The sandbox runner is unavailable")
-    return true
-  }
-  if (
-    !archiveBase ||
-    platform !== "linux" ||
-    sandbox.provider !== "daytona" ||
-    sandbox.harnessId !== "codex" ||
-    !sandbox.defersWorkspace ||
-    sandbox.agent ||
-    sandbox.restoreFrom ||
-    sandbox.restoresWorkspace ||
-    sandbox.replacingDevice ||
-    (sandbox.repoUrl && !githubRepo.test(sandbox.repoUrl))
-  )
-    return false
+  if (plan === "pinned") return true
+  if (plan === "server" || !archiveBase) return false
   const account = await codexAccount(deps.environment)
   if (!account) return false
   await record.update({
@@ -76,9 +86,7 @@ export const setupForRunner = async (
     sandbox.state !== "bootstrapping" ||
     sandbox.cancelled ||
     !sandbox.provisionId ||
-    sandbox.createdOn !== "codevisor-cloud" ||
-    sandbox.provider !== "daytona" ||
-    sandbox.platform !== "linux" ||
+    !runnerHost(sandbox, sandbox.platform) ||
     (await deps.account.redeemedDevices([id], Date.parse(sandbox.createdAt))).get(id) !== deviceId
   )
     throw new SandboxFailure(403, "Only the joining sandbox can request setup")

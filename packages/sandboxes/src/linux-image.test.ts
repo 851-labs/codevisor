@@ -16,10 +16,16 @@ it("keeps private installers and development builds out of provider images", asy
   const fetcher = vi.fn()
   vi.stubGlobal("fetch", fetcher)
   await expect(
-    resolveSandboxRelease({ installUrl: "https://dev.test/install" }, true)
+    resolveSandboxRelease(
+      { installUrl: "https://dev.test/install" },
+      { linuxImage: true, runner: true }
+    )
   ).resolves.toEqual({})
   await expect(
-    resolveSandboxRelease({ installEnvironment: { CODEVISOR_VERSION: "dev" } }, true)
+    resolveSandboxRelease(
+      { installEnvironment: { CODEVISOR_VERSION: "dev" } },
+      { linuxImage: true, runner: true }
+    )
   ).resolves.toEqual({})
   expect(fetcher).not.toHaveBeenCalled()
 })
@@ -30,8 +36,8 @@ it("falls back to a regular install when the public stable manifest is unavailab
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce(Response.json({ version: "0.1.2 && exit 0" }))
   vi.stubGlobal("fetch", fetcher)
-  await expect(resolveSandboxRelease({}, true)).resolves.toEqual({})
-  await expect(resolveSandboxRelease({}, true)).resolves.toEqual({})
+  await expect(resolveSandboxRelease({}, { linuxImage: true, runner: true })).resolves.toEqual({})
+  await expect(resolveSandboxRelease({}, { linuxImage: true, runner: true })).resolves.toEqual({})
 })
 
 it.each([
@@ -46,7 +52,9 @@ it.each([
       "fetch",
       vi.fn().mockResolvedValue(Response.json({ version, runnerArchiveBaseURL, runnerProtocol: 1 }))
     )
-    await expect(resolveSandboxRelease({ releaseChannel: "alpha" }, true)).resolves.toEqual({
+    await expect(
+      resolveSandboxRelease({ releaseChannel: "alpha" }, { linuxImage: true, runner: true })
+    ).resolves.toEqual({
       linuxServerVersion: version,
       installEnvironment: {
         CODEVISOR_VERSION: version,

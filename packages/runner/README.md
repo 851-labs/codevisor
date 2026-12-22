@@ -6,7 +6,7 @@ The Linux builds produce `codevisor-runner-linux-<arch>` artifacts for x64 and a
 
 The alpha release publishes the runner archives and checksums alongside the server. Stable promotion publishes the same bytes at the stable version's URL. Cloud requires a matching `runnerArchiveBaseURL` and `runnerProtocol: 1` in the requested channel's server manifest. Both Linux core archives must declare protocol 1, which includes the native client's info and health checks. Older releases use the full server. Each runner sandbox keeps its original download URL for recovery.
 
-Cloud selects the runner for a new Daytona Linux sandbox requested from the native composer with Codex selected, a synced Codex sign-in, and a GitHub HTTPS repository or scratch project. Other starts keep their existing setup. No app setting is needed.
+Codevisor Cloud uses the same runner across Linux sandbox providers, including those that can't preinstall the full server. Start a new sandbox from the native composer with Codex selected, a synced Codex sign-in, and a GitHub HTTPS repository or scratch project. Other starts keep their existing setup. No app setting is needed.
 
 Cloud passes a single-use invite over standard input. After redemption, the joining machine receives its project, the sandbox chat key, a reference to the selected Codex account, and a GitHub token for cloning if one is available. The runner fetches Codex tokens on demand. Cloud keeps the chat key encrypted with the other sandbox secrets.
 

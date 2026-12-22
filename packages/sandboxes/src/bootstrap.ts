@@ -77,29 +77,43 @@ export interface SandboxRelease {
   readonly installEnvironment?: Readonly<Record<string, string>>
 }
 
+interface LinuxReleaseOptions {
+  readonly linuxImage?: boolean
+  readonly runner?: boolean
+}
+
 export const resolveSandboxRelease = async (
   request: Pick<
     BootstrapRequest,
     "platform" | "preinstalled" | "releaseChannel" | "installEnvironment" | "installUrl"
   >,
-  useLinuxImage = false
+  options: LinuxReleaseOptions = {}
 ): Promise<SandboxRelease> => {
   if (request.preinstalled) return {}
   const env = request.installEnvironment
   if (request.platform === "win32")
     return { archive: await windowsArchive(env, request.releaseChannel) }
   if (env?.CODEVISOR_SERVER_ARCHIVE_BASE || env?.CODEVISOR_VERSION) return {}
-  const publicImage = useLinuxImage && !request.installUrl && !env
+  const publicRelease = !request.installUrl && !env
+  const publicImage = publicRelease && options.linuxImage
+  const runner = publicRelease && options.runner
   if (request.releaseChannel === "alpha") {
     const release = await alphaRelease()
     if (publicImage) return release
-    return { installEnvironment: { ...env, ...release.installEnvironment } }
+    return {
+      ...runnerArchive(release, runner),
+      installEnvironment: { ...env, ...release.installEnvironment }
+    }
   }
-  if (!publicImage) return {}
+  if (!publicImage && !runner) return {}
   const release = await stableImageRelease()
   if (!release) return {}
+  if (!publicImage) return runnerArchive(release, runner)
   return { ...release, installEnvironment: { CODEVISOR_VERSION: release.linuxServerVersion } }
 }
+
+const runnerArchive = (release: SandboxRelease, enabled: boolean | undefined) =>
+  enabled && release.runnerArchiveBase ? { runnerArchiveBase: release.runnerArchiveBase } : {}
 
 export const installWindowsMachine = async (
   provider: SandboxProvider,
