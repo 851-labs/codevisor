@@ -230,8 +230,8 @@ struct FileOpenerTests {
     fixture.opener.forComposer(controller).open(pdf)
     let source = try #require(lightbox.markupSource(for: pdf))
     let old = UUID()
-    source.register(old) { FilePDFViewer.choices(url: url, indices: [0]) }
-    source.register(UUID()) { FilePDFViewer.choices(url: url, indices: [0, 1]) }
+    source.register(old) { FilePDFMarkup.choices(url: url, indices: [0]) }
+    source.register(UUID()) { FilePDFMarkup.choices(url: url, indices: [0, 1]) }
     source.remove(old)
 
     lightbox.startMarkup()

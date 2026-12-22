@@ -18,7 +18,7 @@ struct FileMediaPreview: View {
       if !FilePreviewKind.hasSystemPreview(name: name) {
         FileNoPreview(name: name)
       } else if let url, showsPDF {
-        FilePDFViewer(url: url)
+        FilePDFPreview(url: url).id(url)
       } else if let url {
         NativeFilePreview(url: url)
       } else if let error {
