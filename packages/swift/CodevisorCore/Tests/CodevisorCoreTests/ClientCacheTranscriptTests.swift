@@ -6,6 +6,18 @@ import Testing
 
 @Suite("Client cache transcripts")
 struct ClientCacheTranscriptTests {
+  @Test("Cloud chats can be cached when runtime metadata and attachments are null")
+  func nullMetadata() throws {
+    let data = Data(
+      """
+      {"runtime":null,"transcript":{"items":[{"id":"item","sequence":1,"attachments":null}],"eventCursor":1}}
+      """.utf8)
+    let payload = try TranscriptPagePayload.opened(data)
+    #expect(payload.runtime == nil)
+    #expect(payload.items.count == 1)
+    #expect(payload.items.first?.attachments.isEmpty == true)
+  }
+
   @Test("An opened chat, its older pages, and a later refresh read back as one contiguous transcript")
   func pagesStitchIntoOneWindow() async throws {
     let fixture = try ClientCacheFixture()

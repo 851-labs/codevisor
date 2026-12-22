@@ -385,6 +385,7 @@ describe("native chat on a standalone runner", () => {
     const { id, call, session, project } = sessionClient(machine)
     const open = Schema.decodeUnknownSync(OpenSessionResponse)
     const initial = open(await call("open", { session, project }))
+    expect(initial.runtime).toEqual({ sessionId: id, configOptions: [] })
     expect(initial.session).toMatchObject({
       id,
       workspaceId: session.workspaceId,
@@ -408,6 +409,7 @@ describe("native chat on a standalone runner", () => {
       await call("open", { session: { ...session, title: "New Chat" }, transcriptLimit: 1 })
     )
     expect(reopened.session.title).toBe("Private chat")
+    expect(reopened.runtime).toEqual({ sessionId: id, configOptions: [] })
     expect(reopened.transcript.items).toMatchObject([{ role: "assistant", text: "Saved the code" }])
     expect(reopened.transcript.hasMore).toBe(true)
     const older = Schema.decodeUnknownSync(TranscriptPage)(
