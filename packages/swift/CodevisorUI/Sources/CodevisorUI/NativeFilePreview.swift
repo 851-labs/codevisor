@@ -3,7 +3,19 @@ import SwiftUI
 #if canImport(AppKit)
   import Quartz
 
-  struct NativeFilePreview: NSViewRepresentable {
+  struct NativeFilePreview: View {
+    let url: URL
+
+    var body: some View {
+      if url.pathExtension.lowercased() == "pdf" {
+        FilePDFPreview(url: url).id(url)
+      } else {
+        QuickLookPreview(url: url)
+      }
+    }
+  }
+
+  private struct QuickLookPreview: NSViewRepresentable {
     let url: URL
 
     func makeNSView(context: Context) -> QLPreviewView {
