@@ -191,6 +191,7 @@ public final class AppEnvironment {
       self?.machines.reconcileCloudSelection()
       self?.machines.pruneDeadCloudRecords()
       self?.machines.applyCloudPresence()
+      if let archives = self?.cloudArchives { Task { await archives.machinesChanged() } }
       if let projects = self?.cloudProjects { Task { await projects.refresh() } }
       if let self, self.directMachineAdoption.hasPendingMachines {
         Task { await self.directMachineAdoption.adoptPendingMachines(cloud: self.cloud) }

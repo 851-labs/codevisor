@@ -20,7 +20,7 @@ export class UploadRefused extends Error {
 export interface UploadClientOptions {
   readonly api: () => string
   readonly apiKey: string
-  readonly chatKey: string
+  readonly keyFor: (chatId: string) => string
   readonly fetch?: typeof fetch
   readonly timeoutMs?: number
 }
@@ -36,7 +36,7 @@ export const chatUploadClient = (options: UploadClientOptions): PostChatBatch =>
         headers: {
           "content-type": "application/json",
           "x-api-key": options.apiKey,
-          [CHAT_KEY_HEADER]: options.chatKey
+          [CHAT_KEY_HEADER]: options.keyFor(chatId)
         },
         body: JSON.stringify(batch),
         signal: AbortSignal.timeout(timeoutMs)

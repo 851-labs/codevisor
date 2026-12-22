@@ -105,6 +105,13 @@ jobs:
             dist/release/codevisor-server-*.tar.gz.sha256
           if-no-files-found: error
           retention-days: 14
+      - run: node scripts/release/build-runner-archive.mjs dist/release/work/server-linux-x64/runtime dist/runner
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: codevisor-runner-linux-x64
+          path: dist/runner/
+          if-no-files-found: error
+          retention-days: 14
 
   build-server-linux-arm64:
     needs: [metadata, ci]
@@ -130,6 +137,13 @@ jobs:
           path: |
             dist/release/codevisor-server-*.tar.gz
             dist/release/codevisor-server-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - run: node scripts/release/build-runner-archive.mjs dist/release/work/server-linux-arm64/runtime dist/runner
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: codevisor-runner-linux-arm64
+          path: dist/runner/
           if-no-files-found: error
           retention-days: 14
 

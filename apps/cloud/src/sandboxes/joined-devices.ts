@@ -1,7 +1,7 @@
 import type { Sandbox } from "@codevisor/api"
 
 import type { SandboxAccountLink } from "./manager-deps.js"
-import { isStanding } from "./records.js"
+import { isStanding, type StoredSandbox } from "./records.js"
 
 export const withJoinedDevices = async (
   account: Pick<SandboxAccountLink, "redeemedDevices">,
@@ -18,15 +18,24 @@ export const withJoinedDevices = async (
   })
 }
 
+const needsPackage = (sandbox: StoredSandbox) =>
+  sandbox.state === "archived" ||
+  ((sandbox.state === "bootstrapping" ||
+    sandbox.state === "syncing" ||
+    sandbox.state === "cloning") &&
+    sandbox.replacingDevice !== undefined &&
+    sandbox.restoreFrom === sandbox.id &&
+    sandbox.deviceId !== undefined &&
+    sandbox.deviceId !== sandbox.replacingDevice &&
+    sandbox.restoresWorkspace === true)
+
 export const withKeptPackages = async (
   archivedIds: () => Promise<ReadonlySet<string>>,
   sandboxes: ReadonlyArray<Sandbox>
 ): Promise<ReadonlyArray<Sandbox>> => {
-  if (!sandboxes.some((sandbox) => sandbox.state === "archived")) return sandboxes
+  if (!sandboxes.some(needsPackage)) return sandboxes
   const kept = await archivedIds()
   return sandboxes.map((sandbox) =>
-    sandbox.state === "archived" && kept.has(sandbox.id)
-      ? { ...sandbox, keptInCloud: true }
-      : sandbox
+    needsPackage(sandbox) && kept.has(sandbox.id) ? { ...sandbox, keptInCloud: true } : sandbox
   )
 }

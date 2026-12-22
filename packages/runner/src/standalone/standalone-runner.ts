@@ -5,7 +5,6 @@ import type { ProviderFactory } from "@codevisor/agent-runtime"
 import { CloudMachineConnection, type MachineConnectionState } from "@codevisor/cloud-client"
 import { machineChannelHandlers } from "@codevisor/cloud-client/node-proxy"
 import { nodeSocketFactory } from "@codevisor/cloud-client/node-socket"
-import { chatCipher, fromBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import { serveMachineRoutes } from "@codevisor/machine-routes"
 
 import { openEventJournal } from "../event-journal.js"
@@ -14,7 +13,8 @@ import type { RunnerHost } from "../runner-host.js"
 import { machineServices } from "../runner-process.js"
 import { openChatBindings } from "./chat-bindings.js"
 import { makeChatCommands } from "./chat-commands.js"
-import { chatInbox } from "./chat-inbox.js"
+import { chatInbox, runnerKeys } from "./chat-inbox.js"
+import { chatRecoveryClient } from "./chat-recovery.js"
 import { chatUploadClient } from "./chat-upload-client.js"
 import { uploadChatEvents } from "./chat-uploads.js"
 import { discoverEndpoints, readStandaloneConfig } from "./standalone-config.js"
@@ -44,25 +44,23 @@ export const startStandaloneRunner = async (
   const log = options.log ?? ((line: string) => console.log(`[runner] ${line}`))
   const config = readStandaloneConfig(options.dataDir)
   const endpoints = await discoverEndpoints(config.serverUrl)
-  const cipher = await chatCipher(fromBase64Url(config.chatKey))
   const journal = openEventJournal(join(options.dataDir, "runner-events"))
   const delivery = makeEventDelivery(journal)
   const services = machineServices(standaloneHost, options.dataDir, options.providerFactories)
   const bindings = openChatBindings(options.dataDir)
+  const keys = runnerKeys(config, bindings)
+  const cloud = { api: () => endpoints.api, apiKey: config.apiKey, keyFor: keys.keyFor }
   const commands = makeChatCommands({
     runtime: services.runtime,
     bindings,
+    recover: chatRecoveryClient(cloud),
     sink: delivery.sinkFor,
     log
   })
   await commands.settleLostTurns()
   const uploads = uploadChatEvents({
     journal,
-    post: chatUploadClient({
-      api: () => endpoints.api,
-      apiKey: config.apiKey,
-      chatKey: config.chatKey
-    }),
+    post: chatUploadClient(cloud),
     log
   })
   const routes = await serveMachineRoutes({
@@ -87,7 +85,7 @@ export const startStandaloneRunner = async (
     channelHandlers: machineChannelHandlers(routes.baseUrl, log),
     onInboxItem: chatInbox({
       secretKey: config.secretKey,
-      cipher,
+      open: keys.open,
       commands,
       ack: (itemId) => connection?.ackInboxItems([itemId]),
       log

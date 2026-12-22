@@ -235,8 +235,13 @@ const finishSetup = async (
       )
       await record.update({ setupAction: "restored" })
     }
-    await deps.services.store.removeArchive(deps.userId, restoring.restoreFrom)
-    await deps.records.remove(restoring.restoreFrom)
+    if (restoring.restoreFrom === restoring.id) {
+      if (restoring.deviceId)
+        await deps.services.store.releaseArchive(deps.userId, restoring.id, restoring.deviceId)
+    } else {
+      await deps.services.store.removeArchive(deps.userId, restoring.restoreFrom)
+      await deps.records.remove(restoring.restoreFrom)
+    }
   }
   await steps.end("clone")
   const elapsed = deps.services.runtime.clock.now() - Date.parse(sandbox.createdAt)
@@ -245,10 +250,17 @@ const finishSetup = async (
     provisionId: _attempt,
     setupOwner: _owner,
     setupAction: _action,
+    replacingDevice,
+    restoreFrom,
     ...ready
   } = record.current()
   const result = await record.replace({
     ...ready,
+    ...(replacingDevice
+      ? { previousDeviceIds: [...(ready.previousDeviceIds ?? []), replacingDevice] }
+      : {}),
+    ...(restoreFrom === ready.id ? { checkpointAt: deps.services.runtime.clock.now() } : {}),
+    ...(restoreFrom && restoreFrom !== ready.id ? { restoreFrom } : {}),
     state: "ready",
     lastActiveAt: isoNow(deps)
   })

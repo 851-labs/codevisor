@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url"
 
 import { build } from "esbuild"
 
+import { runtimePackages, workspaceResources } from "./runtime-bundle.mjs"
+
 const external = [
   "@1password/sdk",
   "@anthropic-ai/claude-agent-sdk",
@@ -70,21 +72,6 @@ const bundledProviders = (root) => ({
   }
 })
 
-const workspaceResources = (outdir) => ({
-  name: "workspace-resources",
-  setup(builder) {
-    builder.onLoad({ filter: /\.[cm]?js$/ }, ({ path }) => {
-      if (path.includes(sep + "node_modules" + sep)) return undefined
-      const source = readFileSync(path, "utf8")
-      if (!source.includes("import.meta.url")) return undefined
-      const location = JSON.stringify(forward(relative(outdir, path)))
-      return {
-        contents: source.replaceAll("import.meta.url", `new URL(${location},import.meta.url).href`)
-      }
-    })
-  }
-})
-
 const bundle = async (root) => {
   const outdir = join(root, "runtime", "modules")
   const entries = entryPoints(root)
@@ -116,34 +103,6 @@ const bundle = async (root) => {
   return new Set(entries)
 }
 
-const packageAt = (root, from, name) => {
-  let directory = from
-  for (;;) {
-    const candidate = join(directory, "node_modules", name)
-    if (existsSync(join(candidate, "package.json"))) return candidate
-    if (directory === root) return undefined
-    directory = dirname(directory)
-  }
-}
-
-const runtimePackages = (root) => {
-  const keep = new Set(external.map((name) => join(root, "node_modules", name)))
-  for (const directory of keep) {
-    const pkg = manifest(join(directory, "package.json"))
-    const dependencies = {
-      ...pkg.dependencies,
-      ...pkg.optionalDependencies,
-      ...pkg.peerDependencies
-    }
-    for (const name of Object.keys(dependencies)) {
-      if (name.startsWith("@anthropic-ai/claude-agent-sdk-")) continue
-      const dependency = packageAt(root, directory, name)
-      if (dependency) keep.add(dependency)
-    }
-  }
-  return keep
-}
-
 const neededPackageFile = (file) => {
   if (/\/(license|copying|notice)/i.test(file)) return true
   if (/\.(?:[cm]?tsx?|map|md|markdown|pdb)$/i.test(file)) return false
@@ -153,7 +112,7 @@ const neededPackageFile = (file) => {
 }
 
 const fileList = (root, entries) => {
-  const packages = runtimePackages(root)
+  const packages = runtimePackages(root, external)
   const files = []
   const notices = []
   const visit = (directory, included) => {

@@ -1,5 +1,6 @@
 import type { Sandbox } from "@codevisor/api"
 
+import type { StoredSandbox } from "./records.js"
 import { field, type SandboxReach } from "./sandbox-reach.js"
 import type { SandboxClock } from "./services.js"
 
@@ -17,18 +18,18 @@ export type StartedAgent = Pick<Sandbox, "agentId" | "workspaceId" | "workspaceO
 
 export const placeWorkspace = async (
   reach: SandboxReach,
-  sandbox: Sandbox,
+  sandbox: StoredSandbox,
   cloned: string | undefined,
   newId: () => string,
   isoNow: () => string
 ): Promise<PlacedWorkspace> => {
   const remoteProjectId =
     cloned ?? idOf(await reach.invoke("codevisor.projects.create_scratch", {}), "projectId")
-  if (sandbox.workspaceId !== undefined)
+  if (sandbox.workspaceId !== undefined && (!sandbox.replacingDevice || sandbox.restoreFrom))
     return { remoteProjectId, workspaceId: sandbox.workspaceId }
   if (sandbox.defersWorkspace === true) return { remoteProjectId }
 
-  const workspaceId = newId()
+  const workspaceId = sandbox.workspaceId ?? newId()
   await reach.invoke("codevisor.workspaces.upsert", {
     workspaceId,
     projectId: remoteProjectId,

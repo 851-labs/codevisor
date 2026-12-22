@@ -1,3 +1,4 @@
+import { RunnerChatStartCommand } from "@codevisor/api"
 import type {
   ChatEntryRow,
   ChatItemRow,
@@ -27,6 +28,7 @@ export interface ChatRecord {
 }
 
 export interface PostgresChatRows extends ChatRows {
+  readonly runnerStart: Effect.Effect<ChatValues["runnerStart"]>
   readonly flush: Effect.Effect<void>
   readonly touchedItems: () => ReadonlyArray<string>
   readonly revision: () => number
@@ -69,6 +71,7 @@ const io = <A>(work: () => Promise<A>) => Effect.promise(work)
 const nullableNumber = Schema.NullOr(Schema.Number)
 
 const StoredValues = Schema.Struct({
+  runnerStart: Schema.optionalKey(RunnerChatStartCommand),
   values: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   usage: Schema.Struct({
     used: nullableNumber,
@@ -86,6 +89,12 @@ const StoredValues = Schema.Struct({
 
 export const decodeChatValues = (raw: string): ChatValues =>
   Schema.decodeUnknownSync(StoredValues)(JSON.parse(raw))
+
+export const initialChatValues = (runnerStart: typeof RunnerChatStartCommand.Type): ChatValues => ({
+  runnerStart,
+  values: {},
+  usage: noUsage
+})
 
 export const postgresChatRows = (
   tx: CloudQueries,
@@ -201,6 +210,7 @@ export const postgresChatRows = (
     touchedItems: () => [...unit.touched].filter((id) => id.length > 0),
     revision: () => unit.revision,
     usage: io(async () => (await values()).usage),
+    runnerStart: io(async () => (await values()).runnerStart),
     chatState: Effect.sync(() => unit.state),
     setChatState: (state) =>
       Effect.sync(() => {

@@ -12,6 +12,12 @@ export const servedMediaPreview = async (preview: () => Promise<Buffer>): Promis
 
 const mediaPreviewFailure = (cause: unknown): unknown => {
   if (cause instanceof MediaPreviewBusy) return new HttpFailure(503, cause.message, "preview_busy")
+  if (errorCode(cause) === "ERR_MODULE_NOT_FOUND")
+    return new HttpFailure(
+      422,
+      "Media previews are unavailable on this machine.",
+      "preview_unavailable"
+    )
   if (isServerFault(cause)) return cause
 
   console.error(`Could not create media preview: ${failureMessage(cause)}`)

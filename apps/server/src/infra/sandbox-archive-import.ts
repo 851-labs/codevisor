@@ -1,8 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, normalize } from "node:path"
 
-import { SavedProjectWork, Sandbox } from "@codevisor/api"
-import { openForDevice, parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
+import { SavedProjectWork, Sandbox, type CloudMachinePresence } from "@codevisor/api"
+import {
+  openForDevice,
+  parseSealedPackage,
+  reshareForDevices
+} from "@codevisor/cloud-crypto/sealed-package"
 import { Schema } from "effect"
 
 import type { CloudSandboxClient } from "./cloud-sandbox-client.js"
@@ -11,6 +15,7 @@ import type { SavedWorkStore } from "./sandbox-saved-work.js"
 import type { SandboxDeps } from "./sandboxes.js"
 
 export interface ArchiveImportDeps {
+  readonly machines?: ReadonlyArray<CloudMachinePresence> | undefined
   readonly cloud: Pick<CloudSandboxClient, "identity" | "request">
   readonly dataDir: string
   readonly savedWork: Pick<SavedWorkStore, "put">
@@ -37,9 +42,21 @@ export const importSandboxArchives = async (deps: ArchiveImportDeps): Promise<nu
   if (identity === undefined) return 0
   let imported = 0
   for (const sandbox of decodeSandboxes(await deps.cloud.request("GET", "/api/sandboxes"))) {
-    if (!awaitsSaving(sandbox)) continue
-    if (!(await deps.hasProject(sandbox.projectId))) continue
     try {
+      if (
+        (sandbox.state === "bootstrapping" ||
+          sandbox.state === "syncing" ||
+          sandbox.state === "cloning") &&
+        sandbox.createdOn === "codevisor-cloud" &&
+        sandbox.keptInCloud &&
+        sandbox.restoresWorkspace &&
+        sandbox.restoreFrom === sandbox.id
+      ) {
+        await shareCheckpoint(deps, identity, sandbox)
+        continue
+      }
+      if (!awaitsSaving(sandbox)) continue
+      if (!(await deps.hasProject(sandbox.projectId))) continue
       if (await importOne(deps, identity, sandbox)) imported += 1
     } catch (cause) {
       deps.log(
@@ -48,6 +65,34 @@ export const importSandboxArchives = async (deps: ArchiveImportDeps): Promise<nu
     }
   }
   return imported
+}
+
+const shareCheckpoint = async (
+  deps: ArchiveImportDeps,
+  identity: { readonly secretKey: string; readonly deviceId: string },
+  sandbox: Sandbox
+) => {
+  const target = deps.machines?.find((machine) => machine.deviceId === sandbox.deviceId)
+  if (
+    target?.ephemeral?.ownerDeviceId !== "codevisor-cloud" ||
+    target.ephemeral.provider !== sandbox.provider
+  )
+    return
+  const path = `/api/sandbox-archives/${encodeURIComponent(sandbox.id)}`
+  const sealed = parseSealedPackage(decodeClaimed(await deps.cloud.request("GET", path)).sealed)
+  if (
+    !sealed.recipients.some((item) => item.deviceId === identity.deviceId) ||
+    sealed.recipients.some((item) => item.deviceId === target.deviceId)
+  )
+    return
+  const recipients = reshareForDevices(
+    identity.secretKey,
+    identity.deviceId,
+    sealed.sender,
+    sealed,
+    [target]
+  )
+  await deps.cloud.request("POST", path + "/recipients", { recipients })
 }
 
 const importOne = async (

@@ -15,6 +15,7 @@ export const CHAT_COMMAND_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export const ChatChangedBody = z.object({ revision: z.number().int().nonnegative() })
 
 export const ChatCommandBody = z.object({
+  sealedKey: z.string().max(4096).optional(),
   chatId: z.string().min(1).max(200),
   sealed: z.string().min(1).max(4_000_000)
 })

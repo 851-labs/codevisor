@@ -11,6 +11,7 @@ import { makeSavedChatsStore } from "./sandbox-saved-chats-store.js"
 import { keepChats } from "./sandbox-saved-chats.js"
 
 export const SandboxArchiveRequest = Schema.Struct({
+  checkpoint: Schema.optional(Schema.Boolean),
   sandboxId: Schema.String,
   name: Schema.String,
   provider: SandboxProviderKind,
@@ -67,6 +68,9 @@ export const storeSandboxArchive = async (
       chatFiles = await saveChatsInto(deps, request, folder, request.workspaceId)
       workspaceName = await workspaceNameOf(deps.local, request.workspaceId)
     }
+    const manifest = chatFiles.find((file) => file.path === "manifest.json")
+    const chats = manifest === undefined ? 0 : chatCount(manifest.data)
+    if (request.checkpoint && chats === 0) throw new Error("No chats to checkpoint")
     const payload: SandboxArchivePayload = {
       format: 1,
       sandboxId: request.sandboxId,
@@ -81,9 +85,8 @@ export const storeSandboxArchive = async (
       new TextEncoder().encode(JSON.stringify(payload))
     )
     await uploadArchive(deps, request.sandboxId, JSON.stringify(sealed))
-    const manifest = chatFiles.find((file) => file.path === "manifest.json")
     return {
-      chats: manifest === undefined ? 0 : chatCount(manifest.data),
+      chats,
       work: work !== undefined
     }
   } finally {

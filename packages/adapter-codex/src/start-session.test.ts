@@ -237,7 +237,7 @@ describe("CodexProvider", () => {
 
     await expect(
       run(provider.loadSession(definition, "missing-thread", "/tmp/project", async () => {}))
-    ).rejects.toThrow("thread not found")
+    ).rejects.toMatchObject({ message: "thread not found", conversationMissing: true })
     expect(client.closed).toBe(true)
   })
 

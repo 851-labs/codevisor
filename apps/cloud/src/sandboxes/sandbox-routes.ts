@@ -213,10 +213,22 @@ sandboxRoutes.post("/api/sandboxes/import", bodyLimit({ maxSize: 4_000_000 }), (
     for (const sandbox of request.sandboxes) {
       if (!isCloudHostedSandboxProvider(sandbox.provider)) continue
       if ((await context.deps.records.get(sandbox.id)) !== undefined) continue
-      await context.deps.records.put({ ...sandbox, createdOn: CLOUD_CREATOR })
+      const { keptInCloud: _kept, ...adoptedSandbox } = sandbox
+      await context.deps.records.put({ ...adoptedSandbox, createdOn: CLOUD_CREATOR })
       adopted += 1
     }
     return c.json({ adopted })
+  })
+)
+
+sandboxRoutes.post("/api/machine/sandbox-checkpoint", (c) =>
+  settledSandboxRequest(c, async () => {
+    const machine = await machineCallerOf(c.env, c.req.raw.headers)
+    const services = sandboxServices(c.env)
+    await requireConsent(services, machine.userId)
+    const { manager } = managerContext(c.env, services, machine.userId)
+    await manager.checkpoint(machine.deviceId)
+    return c.body(null, 204)
   })
 )
 
