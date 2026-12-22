@@ -97,6 +97,7 @@ final class FileLightboxOverlayView: NSView {
 
   func consume(_ event: NSEvent) -> Bool {
     guard event.window === window else { return false }
+    if lightbox.isMarkingUp, consumeMarkupCommand(event) { return true }
     if event.keyCode == Key.escape || isClose(event) {
       lightbox.dismiss()
       return true
@@ -110,6 +111,20 @@ final class FileLightboxOverlayView: NSView {
   override func mouseDown(with event: NSEvent) {}
 
   override func scrollWheel(with event: NSEvent) {}
+
+  private func consumeMarkupCommand(_ event: NSEvent) -> Bool {
+    if event.keyCode == Key.escape {
+      lightbox.cancelMarkup()
+      return true
+    }
+    guard event.charactersIgnoringModifiers?.lowercased() == "z" else { return false }
+    switch event.modifierFlags.intersection(.deviceIndependentFlagsMask) {
+    case .command: lightbox.undoMarkup()
+    case [.command, .shift]: lightbox.redoMarkup()
+    default: return false
+    }
+    return true
+  }
 
   private var holdsFocus: Bool {
     (window?.firstResponder as? NSView)?.isDescendant(of: self) == true

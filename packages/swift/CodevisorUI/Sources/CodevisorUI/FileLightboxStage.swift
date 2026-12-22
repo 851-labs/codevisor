@@ -8,6 +8,16 @@ public struct FileLightboxStage: View {
   }
 
   public var body: some View {
+    pages
+      .opacity(lightbox.isMarkingUp ? 0 : 1)
+      .allowsHitTesting(!lightbox.isMarkingUp)
+      .accessibilityHidden(lightbox.isMarkingUp)
+      .overlay {
+        if let markup = lightbox.markup { ImageMarkupEditor(markup: markup) }
+      }
+  }
+
+  @ViewBuilder private var pages: some View {
     #if os(iOS)
       if let file = lightbox.current, file.previewKind == .model {
         FileLightboxPage(lightbox: lightbox, file: file)
@@ -90,9 +100,14 @@ private struct FileLightboxPage: View {
     } else {
       VStack(spacing: 0) {
         FileDocumentBanners(model: page)
-        FileViewerContent(model: page, poster: lightbox.opener?.poster(file))
+        FileViewerContent(model: page, poster: lightbox.opener?.poster(file), onImageLoaded: onImageLoaded)
       }
     }
+  }
+
+  private var onImageLoaded: ((Data) -> Void)? {
+    guard lightbox.current == file, lightbox.opener?.addMarkupToChat != nil else { return nil }
+    return { data in lightbox.loadedImage(data, for: file) }
   }
 
   private func load(_ page: FilePaneModel) async {

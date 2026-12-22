@@ -11,6 +11,14 @@ extension SessionController {
     }
   }
 
+  public func addAnnotatedImage(_ png: Data, name: String) -> String? {
+    if let error = attachments.stageImageData(png, name: name, mimeType: "image/png") { return error }
+
+    transcriptPickSignal &+= 1
+    addToChatSignal &+= 1
+    return nil
+  }
+
   public func addRemoteImage(_ url: URL) {
     let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "image/png"
     let name = Self.imageName(url.deletingPathExtension().lastPathComponent, mimeType: mimeType)

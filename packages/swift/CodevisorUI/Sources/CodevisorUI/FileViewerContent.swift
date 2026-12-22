@@ -3,13 +3,14 @@ import SwiftUI
 struct FileViewerContent: View {
   let model: FilePaneModel
   var poster: OSImage?
+  var onImageLoaded: ((Data) -> Void)?
   @Environment(\.openFileDocument) private var openFile
 
   private var document: FileDocumentModel { model.document }
 
   var body: some View {
     if model.mediaKind == .image {
-      FileImageViewer(path: model.path, client: model.client, poster: poster)
+      FileImageViewer(path: model.path, client: model.client, poster: poster, onImageLoaded: onImageLoaded)
         .id(model.path)
     } else if model.mediaKind == .video {
       FileVideoPlayer(path: model.path, client: model.client)

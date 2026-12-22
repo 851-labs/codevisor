@@ -14,7 +14,8 @@ private struct FileLightboxSheetPresenter: ViewModifier {
     content.sheet(isPresented: isPresented) {
       FileLightboxSheet(lightbox: lightbox)
         .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+        .presentationDragIndicator(lightbox.isMarkingUp ? .hidden : .visible)
+        .interactiveDismissDisabled(lightbox.isMarkingUp)
     }
   }
 
@@ -33,17 +34,29 @@ private struct FileLightboxSheet: View {
   var body: some View {
     NavigationStack {
       FileLightboxStage(lightbox: lightbox)
-        .ignoresSafeArea(.container, edges: .bottom)
-        .navigationTitle(title)
+        .ignoresSafeArea(.container, edges: lightbox.isMarkingUp ? [] : .bottom)
+        .navigationTitle(lightbox.isMarkingUp ? "" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Close", systemImage: "xmark", action: lightbox.dismiss)
-          }
-          ToolbarItemGroup(placement: .primaryAction) {
-            if let page { FileLightboxSheetModeButtons(page: page) }
-            if let file = lightbox.current, let opener = lightbox.opener {
-              FileLightboxSheetActions(opener: opener, file: file)
+          if lightbox.isMarkingUp {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Cancel", action: lightbox.cancelMarkup)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+              FileLightboxAddMarkupButton(lightbox: lightbox)
+            }
+          } else {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Close", systemImage: "xmark", action: lightbox.dismiss)
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+              if lightbox.canMarkUp {
+                Button("Mark Up", systemImage: "paintbrush", action: lightbox.startMarkup)
+              }
+              if let page { FileLightboxSheetModeButtons(page: page) }
+              if let file = lightbox.current, let opener = lightbox.opener {
+                FileLightboxSheetActions(opener: opener, file: file)
+              }
             }
           }
         }

@@ -153,13 +153,17 @@ public final class ComposerAttachments {
     let name =
       suggestedName
       ?? "Pasted image \(AttachmentFileStager.pastedImageNameDate()).\(ext)"
+    if let message = stageImageData(data, name: name, mimeType: mimeType) {
+      reportFailure(message)
+    }
+  }
+
+  func stageImageData(_ data: Data, name: String, mimeType: String) -> String? {
     let id = UUID()
     guard beginLoadingAttachment(id: id, name: name, mimeType: mimeType, kind: .image) else {
-      reportFailure("A message can carry at most \(Self.maxAttachments) attachments.")
-      return
+      return "A message can carry at most \(Self.maxAttachments) attachments."
     }
-    resolveLoadingAttachmentReportingFailure(
-      id: id, name: name, mimeType: mimeType, kind: .image, data: data)
+    return resolveLoadingAttachment(id: id, name: name, mimeType: mimeType, kind: .image, data: data)
   }
 
   public func attachPhotoData(_ data: Data, mimeType: String) {

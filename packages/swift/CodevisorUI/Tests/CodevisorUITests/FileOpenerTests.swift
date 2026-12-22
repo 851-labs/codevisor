@@ -1,4 +1,8 @@
 import CodevisorClient
+import CodevisorCore
+import CodevisorTestSupport
+import CoreGraphics
+import ImageIO
 import Foundation
 import Synchronization
 import Testing
@@ -100,6 +104,133 @@ struct FileOpenerTests {
 
     #expect(added.map(\.name) == ["before.png"])
     #expect(!fixture.lightbox.isPresented)
+  }
+
+  @Test("Markup adds a PNG to the existing draft with strokes at the image coordinates")
+  func addsMarkedUpCopy() async throws {
+    let fixture = OpenerFixture()
+    let files = ComposerAttachmentFileStore.temporary()
+    defer { try? FileManager.default.removeItem(at: files.root) }
+    let controller = SessionController(
+      project: Project.fromFolder(files.root), configCache: ConfigOptionCache(store: InMemoryStore()),
+      attachmentFiles: files)
+    controller.composerText = "Look here"
+    let original = try transparentImage()
+    controller.attachments.attachImageData(original, suggestedName: "Screenshot.png")
+    await awaitObserved { controller.composerAttachments.first?.state != .loading }
+    let attachment = try #require(controller.composerAttachments.first)
+    let shot = try #require(ViewableFile(attachment))
+    let lightbox = fixture.lightbox
+    let composer = fixture.opener.forComposer(controller)
+    composer.open(shot)
+    let draft = try await beginMarkup(lightbox, file: shot, data: original)
+
+    var stroke = ImageMarkupStroke(tool: .pen, ink: .red, width: 4, start: CGPoint(x: 2, y: 4))
+    stroke.extend(to: CGPoint(x: 18, y: 4))
+    draft.append(stroke)
+    lightbox.undoMarkup()
+    #expect(!lightbox.canAddMarkup)
+    lightbox.redoMarkup()
+    await lightbox.addMarkupToChat()
+
+    #expect(!lightbox.isPresented)
+    #expect(controller.composerText == "Look here")
+    #expect(controller.addToChatSignal == 1)
+    #expect(controller.composerAttachments.map(\.name) == ["Screenshot.png", "Screenshot annotated.png"])
+    await awaitObserved { controller.composerAttachments.last?.state != .loading }
+    let copy = try #require(controller.composerAttachments.last)
+    #expect(copy.mimeType == "image/png")
+    let url = try #require(copy.fileURL)
+    try checkMarkedPixels(Data(contentsOf: url))
+    let originalURL = try #require(attachment.fileURL)
+    #expect(try Data(contentsOf: originalURL) == original)
+
+    composer.open(try #require(ViewableFile(copy)))
+    lightbox.showPrevious()
+    #expect(lightbox.current == shot)
+    lightbox.dismiss()
+  }
+
+  @Test("A rejected copy keeps the edits on the same page until cancelled")
+  func rejectedMarkupStaysOpen() async throws {
+    let fixture = OpenerFixture()
+    let first = file("first.png")
+    let next = file("second.png")
+    let data = try transparentImage()
+    let files = ComposerAttachmentFileStore.temporary()
+    defer { try? FileManager.default.removeItem(at: files.root) }
+    let controller = SessionController(
+      project: Project.fromFolder(files.root), configCache: ConfigOptionCache(store: InMemoryStore()),
+      attachmentFiles: files)
+    for index in 1...ComposerAttachments.maxAttachments {
+      controller.attachments.beginLoadingAttachment(
+        id: UUID(), name: "Photo \(index).png", mimeType: "image/png", kind: .image)
+    }
+
+    let lightbox = fixture.lightbox
+    fixture.opener.forTranscript(controller, isReadOnly: true).open(first)
+    lightbox.loadedImage(data, for: first)
+    lightbox.startMarkup()
+    #expect(!lightbox.isMarkingUp)
+
+    var opener = fixture.opener.forTranscript(controller, isReadOnly: false)
+    opener.siblings = { _ in [first, next] }
+    opener.open(first)
+    let draft = try await beginMarkup(lightbox, file: first, data: data)
+    draft.append(ImageMarkupStroke(tool: .pen, ink: .blue, width: 5, start: CGPoint(x: 5, y: 5)))
+
+    lightbox.showNext()
+    await lightbox.addMarkupToChat()
+    #expect(lightbox.current == first)
+    #expect(draft.error?.contains("at most") == true)
+    #expect(controller.addToChatSignal == 0)
+    #expect(lightbox.canAddMarkup)
+
+    lightbox.cancelMarkup()
+    lightbox.showNext()
+    lightbox.loadedImage(data, for: first)
+    #expect(lightbox.current == next)
+    #expect(!lightbox.canMarkUp)
+    let secondDraft = try await beginMarkup(lightbox, file: next, data: data)
+    #expect(secondDraft.strokes.isEmpty)
+    lightbox.dismiss()
+  }
+
+  private func beginMarkup(_ lightbox: FileLightbox, file: ViewableFile, data: Data) async throws -> ImageMarkup {
+    lightbox.loadedImage(data, for: file)
+    lightbox.startMarkup()
+    let draft = try #require(lightbox.markup)
+    await awaitObserved {
+      if case .loading = draft.phase { return false }
+      return true
+    }
+    return draft
+  }
+
+  private func transparentImage() throws -> Data {
+    let context = try #require(
+      CGContext(
+        data: nil, width: 32, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let image = try #require(context.makeImage())
+    return try #require(AttachmentPreviewCodec.pngData(for: AttachmentPreviewCodec.osImage(image)))
+  }
+
+  private func checkMarkedPixels(_ data: Data) throws {
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    #expect(CGImageSourceGetType(source) as String? == "public.png")
+    let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    #expect(image.width == 32)
+    #expect(image.height == 24)
+    let context = try #require(
+      CGContext(
+        data: nil, width: 32, height: 24, bitsPerComponent: 8, bytesPerRow: 128,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 24))
+    let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+    #expect(pixels[4 * 128 + 10 * 4] > 240)
+    #expect(pixels[4 * 128 + 10 * 4 + 3] == 255)
+    #expect(pixels[20 * 128 + 10 * 4 + 3] == 0)
   }
 
   @Test("An attachment that has not been sent yet is read from this device")
