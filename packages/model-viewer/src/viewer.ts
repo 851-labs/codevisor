@@ -1,22 +1,45 @@
 import { LoadingManager } from "three"
 
 import { loadModel } from "./load.js"
-import { createStage } from "./scene.js"
+import { createStage, renderThumbnail } from "./scene.js"
 
 const byId = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector("canvas")!
+
+declare global {
+  interface Window {
+    webkit?: {
+      messageHandlers?: { modelThumbnail?: { postMessage: (png: string | null) => void } }
+    }
+  }
+}
+
+const bridge = window.webkit?.messageHandlers?.modelThumbnail
+const sendThumbnail = bridge?.postMessage.bind(bridge)
 
 async function open() {
   const manager = new LoadingManager()
   manager.onError = () => {
     if (byId("failure").hidden) byId("missing").hidden = false
   }
-  const model = await loadModel(document.body.dataset.format!, manager)
+  const format = document.body.dataset.format!
+  if (sendThumbnail) {
+    const ready = Promise.withResolvers<void>()
+    manager.onLoad = ready.resolve
+    manager.itemStart("thumbnail")
+    const model = await loadModel(format, manager)
+    manager.itemEnd("thumbnail")
+    await ready.promise
+    sendThumbnail(renderThumbnail(canvas, model))
+    return
+  }
+  const model = await loadModel(format, manager)
   manager.onLoad = createStage(canvas, model)
   byId("loading").hidden = true
 }
 
 function fail(message: string) {
+  if (sendThumbnail) return sendThumbnail(null)
   byId("loading").hidden = true
   byId("missing").hidden = true
   byId("failure").hidden = false

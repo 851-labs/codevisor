@@ -11,7 +11,7 @@ struct TranscriptCaptionedThumbnail<Thumbnail: View>: View {
     VStack(alignment: .leading, spacing: 4) {
       thumbnail
         .accessibilityLabel(label)
-      if showsCaption, file.kind != .image {
+      if showsCaption, file.kind != .image, file.modelFormat == nil {
         Text(label)
           .font(.caption)
           .foregroundStyle(.secondary)

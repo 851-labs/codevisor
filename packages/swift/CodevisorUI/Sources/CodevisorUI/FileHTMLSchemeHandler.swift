@@ -28,6 +28,13 @@ final class FileHTMLSchemeHandler: NSObject, WKURLSchemeHandler {
     self.version = version
   }
 
+  func configuration() -> WKWebViewConfiguration {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    configuration.setURLSchemeHandler(self, forURLScheme: FileHTMLPreviewAddress.scheme)
+    return configuration
+  }
+
   func resourcesChanged() async -> Bool {
     for (path, served) in versions {
       if await hasChanged(path, from: served) { return true }

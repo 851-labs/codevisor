@@ -45,7 +45,7 @@ struct FileModelViewer: View {
       return
     }
     do {
-      phase = .ready(try await resources.page())
+      phase = .ready(try await FileModelResources.page(for: format))
     } catch {
       if !isTaskCancellation(error) { phase = .failed("The 3D viewer could not be loaded.") }
     }

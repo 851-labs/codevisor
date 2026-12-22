@@ -20,10 +20,7 @@ final class FileHTMLPreviewController: NSObject {
     address = resources.address
     self.resources = resources
     shownText = text
-    let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = .nonPersistent()
-    configuration.setURLSchemeHandler(resources, forURLScheme: FileHTMLPreviewAddress.scheme)
-    webView = WKWebView(frame: .zero, configuration: configuration)
+    webView = WKWebView(frame: .zero, configuration: resources.configuration())
     super.init()
     webView.navigationDelegate = self
     webView.uiDelegate = self

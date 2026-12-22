@@ -24,6 +24,6 @@ export const attachingFilesSkill = (
     name,
     path,
     summary:
-      "Use when the user should see or receive a file: a screenshot, recording, image, or report"
+      "Use to show or send files, including screenshots, recordings, images, 3D models, and reports"
   }
 }
