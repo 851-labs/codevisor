@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 extension PreviewFile {
   public var showsTextPreview: Bool {
-    guard kind == .file else { return false }
+    guard kind == .file, modelFormat == nil else { return false }
     if highlightLanguage != nil { return true }
     guard let type = declaredType else { return true }
     return type.conforms(to: .text) || type.isDynamic || type == .data

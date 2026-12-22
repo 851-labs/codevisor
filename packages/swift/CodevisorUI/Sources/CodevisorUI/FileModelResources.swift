@@ -11,21 +11,39 @@ struct FileModelResources: Sendable {
   ]
 
   @concurrent
-  func page() async throws -> String {
+  static func page(for format: FileModelFormat) async throws -> String {
     let template = try String(contentsOf: Self.resource("index", extension: "html"), encoding: .utf8)
     return template.replacingOccurrences(of: "MODEL_FORMAT", with: format.rawValue)
   }
 
   @MainActor
   func handler(page: String, client: any CodevisorServerClienting) -> FileHTMLSchemeHandler {
-    FileHTMLSchemeHandler(
-      address: FileHTMLPreviewAddress(document: "/viewer/index.html", rootPath: "/asset"),
-      pageText: { page },
-      read: { try await read($0, client: client) },
+    Self.handler(
+      page: page, read: { try await read($0, client: client) },
       version: { request in
         guard let path = companion(request) else { return nil }
         return try await client.documentVersion(path: path)
       })
+  }
+
+  @MainActor
+  static func handler(
+    page: String, read: @escaping @Sendable (String) async throws -> ServerFileContents,
+    version: @escaping @Sendable (String) async throws -> String? = { _ in nil }
+  ) -> FileHTMLSchemeHandler {
+    FileHTMLSchemeHandler(
+      address: FileHTMLPreviewAddress(document: "/viewer/index.html", rootPath: "/asset"),
+      pageText: { page },
+      read: { request in
+        if request == "/viewer/viewer.js" { return try await script() }
+        return try await read(request)
+      }, version: version)
+  }
+
+  @concurrent
+  private static func script() async throws -> ServerFileContents {
+    let script = try Data(contentsOf: resource("viewer", extension: "js"), options: .mappedIfSafe)
+    return ServerFileContents(data: script, version: nil)
   }
 
   func companion(_ request: String) -> String? {
@@ -42,10 +60,6 @@ struct FileModelResources: Sendable {
 
   @concurrent
   private func read(_ request: String, client: any CodevisorServerClienting) async throws -> ServerFileContents {
-    if request == "/viewer/viewer.js" {
-      let script = try Data(contentsOf: Self.resource("viewer", extension: "js"), options: .mappedIfSafe)
-      return ServerFileContents(data: script, version: nil)
-    }
     if request == "/asset/model.\(format.rawValue)" {
       if let text { return ServerFileContents(data: Data(text.utf8), version: nil) }
       let data = try await FileDocumentLocation.data(path: path, client: client)

@@ -132,7 +132,7 @@ public final class AttachmentImageStore {
     }
     if let stored = await storedPreview(key: key, version: resolvedVersion) { return .loaded(stored) }
 
-    let outcome = await sharedFetch(file.source, key: key, version: resolvedVersion)
+    let outcome = await sharedFetch(file, key: key, version: resolvedVersion)
     if case let .loaded(preview) = outcome { remember(preview, key: key) }
     return outcome
   }
@@ -149,26 +149,28 @@ public final class AttachmentImageStore {
   }
 
   private func sharedFetch(
-    _ source: PreviewFile.Source, key: String, version: String
+    _ file: PreviewFile, key: String, version: String
   ) async -> AttachmentPreviewOutcome {
     let requestKey = "\(key)\u{0}\(version)"
     if let task = Self.inFlight[requestKey] { return await task.value }
 
-    let fetchPreview = self.fetchPreview
-    let task = Task { await Self.fetchOutcome(source, version: version, using: fetchPreview) }
+    let task = Task { await fetchOutcome(file, version: version) }
     Self.inFlight[requestKey] = task
     let outcome = await task.value
     Self.inFlight[requestKey] = nil
     return outcome
   }
 
-  private static func fetchOutcome(
-    _ source: PreviewFile.Source, version: String, using fetchPreview: Fetch
-  ) async -> AttachmentPreviewOutcome {
-    guard await acquirePreviewSlot() else { return .failed }
-    defer { releasePreviewSlot() }
+  private func fetchOutcome(_ file: PreviewFile, version: String) async -> AttachmentPreviewOutcome {
+    guard await Self.acquirePreviewSlot() else { return .failed }
+    defer { Self.releasePreviewSlot() }
     do {
-      return await decodedOutcome(try await fetchPreview(source), version: version)
+      if let format = file.modelFormat {
+        let model = try await dataPrefix(for: file.source, length: FileMediaPreview.byteLimit + 1)
+        guard let png = await FileModelThumbnail.render(model, format: format) else { return .unavailable }
+        return await Self.decodedOutcome(png, version: version)
+      }
+      return await Self.decodedOutcome(try await fetchPreview(file.source), version: version)
     } catch {
       return AttachmentPreviewOutcome(failure: error)
     }

@@ -22,6 +22,23 @@ struct TranscriptFilePreviewTests {
     #expect(PreviewFile(serverPath: path).showsTextPreview == previews)
   }
 
+  @Test("An embedded model shows a thumbnail and opens the same captured file in the lightbox")
+  func modelEmbed() {
+    let attachment = Attachment(
+      fileId: "part", name: "part.obj", mimeType: "application/octet-stream", sizeBytes: 120, kind: .file)
+    let embed = "https://attachments.codevisor.invalid/part"
+    let url = "\(embed)?name=part.obj"
+    let link = "[Source](\(url))"
+    let segments = assistantMarkdownSegments("![Part](\(embed))\n\n\(link)", attachments: [attachment])
+    let file = PreviewFile(attachment: attachment)
+
+    #expect(segments == [.file(file, label: "Part"), .markdown("\n\n\(link)")])
+    #expect(file.hasVisualPreview)
+    #expect(!file.showsTextPreview)
+    #expect(ViewableFile(file).target == url)
+    #expect(ViewableFile(file).previewKind == .model)
+  }
+
   @Test("A short text file keeps every line and reports its count")
   func wholeFile() throws {
     let excerpt = try #require(FileTextExcerpt(data: Data("one\r\ntwo\nthree\n".utf8)))

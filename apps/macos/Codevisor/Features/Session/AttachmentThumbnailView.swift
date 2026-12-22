@@ -4,16 +4,6 @@ import CodevisorCore
 import CodevisorUI
 import StreamMarkdown
 
-extension PreviewFile {
-  var isPDF: Bool {
-    mimeType == "application/pdf" || name.lowercased().hasSuffix(".pdf")
-  }
-
-  var isVideo: Bool { attachmentIsVideo(name: name, mimeType: mimeType) }
-
-  var hasVisualPreview: Bool { kind == .image || isPDF || isVideo }
-}
-
 struct AttachmentThumbnailView: View {
   @Environment(\.fileOpener) private var fileOpener
   @Environment(\.attachmentImages) private var attachmentImages
@@ -90,7 +80,7 @@ struct AttachmentThumbnailView: View {
           .resizable()
           .aspectRatio(contentMode: .fit)
       } else {
-        Image(systemName: file.isVideo ? "video" : "photo")
+        Image(systemName: file.thumbnailSymbol)
           .foregroundStyle(.tertiary)
       }
     }
@@ -156,7 +146,7 @@ struct AttachmentThumbnailView: View {
   }
 
   private var fallbackAspectRatio: CGFloat {
-    Self.fallbackAspectRatio(isPDF: file.isPDF)
+    file.modelThumbnailAspectRatio ?? Self.fallbackAspectRatio(isPDF: file.isPDF)
   }
 
   private func apply(_ preview: AttachmentPreviewImage) {

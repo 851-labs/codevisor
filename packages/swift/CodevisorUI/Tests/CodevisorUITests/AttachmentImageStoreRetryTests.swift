@@ -33,6 +33,21 @@ struct AttachmentImageStoreRetryTests {
     #expect(await script.calls == 1)
   }
 
+  @Test("An empty model uses the file fallback without requesting an image preview or retrying")
+  func emptyModel() async {
+    let model = PreviewFile(
+      source: .attachment(fileId: "part"), name: "Part", mimeType: "model/gltf-binary", kind: .file)
+    let previews = FetchScript([])
+    let content = FetchScript([.success(Data())])
+    let store = AttachmentImageStore(
+      namespace: "empty-model", fetch: { _ in try await content.next() },
+      fetchPreview: { _ in try await previews.next() }, version: { _ in "empty" })
+
+    #expect(await store.image(for: model) == nil)
+    #expect(await content.calls == 1)
+    #expect(await previews.calls == 0)
+  }
+
   @Test("Retrying stops when the caller goes away")
   func stopsWhenCancelled() async {
     let script = FetchScript(Array(repeating: .failure(URLError(.notConnectedToInternet)), count: 10_000))
