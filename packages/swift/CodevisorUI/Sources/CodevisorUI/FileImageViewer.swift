@@ -5,11 +5,12 @@ struct FileImageViewer: View {
   let path: String
   let client: any CodevisorServerClienting
   var poster: OSImage?
+  var onImageLoaded: ((Data) -> Void)?
   @State private var phase = Phase.loading
 
   private enum Phase {
     case loading
-    case loaded(OSImage)
+    case loaded(OSImage, Data)
     case undecodable(size: Int)
     case failed(String)
   }
@@ -24,10 +25,11 @@ struct FileImageViewer: View {
     switch phase {
     case .loading:
       FileImagePoster(poster: poster)
-    case let .loaded(image):
+    case let .loaded(image, data):
       ZoomableImage(image: image)
         .accessibilityLabel(FileDocumentLocation.name(path))
         .accessibilityAddTraits(.isImage)
+        .onChange(of: onImageLoaded != nil, initial: true) { onImageLoaded?(data) }
     case let .undecodable(size):
       FileMediaPreview(path: path, client: client, size: size)
     case let .failed(message):
@@ -41,7 +43,7 @@ struct FileImageViewer: View {
       let bytes = try await FileDocumentLocation.data(path: path, client: client)
       let image = await Self.decode(bytes)
       try Task.checkCancellation()
-      phase = image.map(Phase.loaded) ?? .undecodable(size: bytes.count)
+      phase = image.map { Phase.loaded($0, bytes) } ?? .undecodable(size: bytes.count)
     } catch {
       if !isTaskCancellation(error) { phase = .failed(serverErrorMessage(error)) }
     }

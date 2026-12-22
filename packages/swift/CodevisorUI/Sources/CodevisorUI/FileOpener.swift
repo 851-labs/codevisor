@@ -22,12 +22,13 @@ public struct FileOpener {
 
   public let site: Site
   public let lightbox: FileLightbox
-  private let identity: HandlerIdentity
+  private var identity: HandlerIdentity
   public let openInTab: (@MainActor (String) -> Bool)?
   public var transfers = FileTransfers()
   public var presentMenu: (@MainActor (FileMenu) -> Void)?
   public var siblings: @MainActor (ViewableFile) -> [ViewableFile] = { [$0] }
   public var poster: @MainActor (ViewableFile) -> OSImage? = { _ in nil }
+  private(set) var addMarkupToChat: (@MainActor (Data, String) -> String?)?
   public var addToChat: (@MainActor (PreviewFile) -> Void)?
 
   public init(
@@ -39,15 +40,42 @@ public struct FileOpener {
     self.openInTab = openInTab
   }
 
+  public func forTranscript(_ controller: SessionController, isReadOnly: Bool) -> FileOpener {
+    let images = SessionAttachmentImages.store(for: controller)
+    var opener = scoped(to: ObjectIdentifier(controller))
+    opener.siblings = { [weak controller] file in
+      guard let machineFile = file.machineFile, let conversation = controller?.conversation else { return [file] }
+      return TranscriptFileGroups.siblings(of: machineFile, in: conversation).map(ViewableFile.init)
+    }
+    opener.poster = { file in file.machineFile.flatMap { images.memoryPreview(for: $0)?.image } }
+    if !isReadOnly {
+      opener.addToChat = { [weak controller] image in controller?.addTranscriptImage(image) }
+      opener.enableMarkup(for: controller)
+    }
+    return opener
+  }
+
+  public func forComposer(_ controller: SessionController) -> FileOpener {
+    var opener = scoped(to: ObjectIdentifier(controller.attachments))
+    opener.siblings = { [weak controller] file in
+      controller?.composerAttachments.compactMap(ViewableFile.init) ?? [file]
+    }
+    opener.poster = { _ in nil }
+    opener.addToChat = nil
+    opener.enableMarkup(for: controller)
+    return opener
+  }
+
+  private mutating func enableMarkup(for controller: SessionController) {
+    addMarkupToChat = { [weak controller] png, name in
+      guard let controller else { return "This chat is no longer available." }
+      return controller.addAnnotatedImage(png, name: name)
+    }
+  }
+
   public func scoped(to scope: some Hashable & Sendable) -> FileOpener {
-    var opener = FileOpener(
-      identity: HandlerIdentity(FileOpenerScope(base: identity, scope: scope)), site: site, lightbox: lightbox,
-      openInTab: openInTab)
-    opener.transfers = transfers
-    opener.presentMenu = presentMenu
-    opener.siblings = siblings
-    opener.poster = poster
-    opener.addToChat = addToChat
+    var opener = self
+    opener.identity = HandlerIdentity(FileOpenerScope(base: identity, scope: scope))
     return opener
   }
 
@@ -169,7 +197,7 @@ extension FileOpener: Equatable {
   nonisolated public static func == (lhs: FileOpener, rhs: FileOpener) -> Bool {
     lhs.identity == rhs.identity && lhs.site.rootPath == rhs.site.rootPath
       && lhs.site.machineId == rhs.site.machineId && (lhs.openInTab == nil) == (rhs.openInTab == nil)
-      && lhs.lightbox === rhs.lightbox
+      && (lhs.addMarkupToChat == nil) == (rhs.addMarkupToChat == nil) && lhs.lightbox === rhs.lightbox
   }
 }
 

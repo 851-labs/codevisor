@@ -12,11 +12,19 @@ struct FileLightboxBar: View {
       if let file = lightbox.current {
         FileLightboxTitle(name: page?.title ?? file.name)
         Spacer(minLength: 12)
-        FileLightboxActions(lightbox: lightbox, file: file, page: page)
+        if lightbox.isMarkingUp {
+          Button("Cancel", action: lightbox.cancelMarkup)
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 10)
+          FileLightboxAddMarkupButton(lightbox: lightbox)
+            .padding(.trailing, 6)
+        } else {
+          FileLightboxActions(lightbox: lightbox, file: file, page: page)
+          FileLightboxBarButton(title: "Close", systemImage: "xmark", action: lightbox.dismiss)
+        }
       } else {
         Spacer()
       }
-      FileLightboxBarButton(title: "Close", systemImage: "xmark", action: lightbox.dismiss)
     }
     .padding(.leading, 14)
     .padding(.trailing, 8)
@@ -48,6 +56,9 @@ private struct FileLightboxActions: View {
   let page: FilePaneModel?
 
   var body: some View {
+    if lightbox.canMarkUp {
+      FileLightboxBarButton(title: "Mark Up", systemImage: "paintbrush", action: lightbox.startMarkup)
+    }
     if let toggle = page.flatMap(FileEditModeToggle.init(page:)) {
       FileLightboxBarButton(title: toggle.title, systemImage: toggle.systemImage, action: toggle.toggle)
     }

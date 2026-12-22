@@ -12,7 +12,7 @@ struct FileLightboxPanel: View {
     ZStack {
       Color.black.opacity(0.5)
         .contentShape(Rectangle())
-        .onTapGesture { lightbox.dismiss() }
+        .onTapGesture { if !lightbox.isMarkingUp { lightbox.dismiss() } }
         .accessibilityHidden(true)
       HStack(spacing: 0) {
         FileLightboxPagingButton(direction: .previous, lightbox: lightbox)

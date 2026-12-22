@@ -201,17 +201,7 @@ struct ComposerAttachmentStrip: View {
       .padding(.vertical, 2)
     }
     .scrollClipDisabled()
-    .environment(\.fileOpener, composerFileOpener)
-  }
-
-  private var composerFileOpener: FileOpener? {
-    let attachments = controller.composerAttachments
-    guard var opener = fileOpener?.scoped(to: attachments.map(\.id)) else { return nil }
-
-    opener.siblings = { _ in attachments.compactMap(ViewableFile.init) }
-    opener.poster = { _ in nil }
-    opener.addToChat = nil
-    return opener
+    .environment(\.fileOpener, fileOpener?.forComposer(controller))
   }
 }
 

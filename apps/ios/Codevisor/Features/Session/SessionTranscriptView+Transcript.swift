@@ -12,16 +12,9 @@ extension SessionTranscriptView {
       rootPath: controller.sessionCwdURL.path, machineId: serverId, client: environment.machines.client(for: serverId))
     var opener = FileOpener(
       identity: HandlerIdentity(presentationOwner), site: site, lightbox: lightbox, openInTab: openFileInTab)
-    let images = attachmentImages
     opener.transfers = IOSFileTransfers.transfers
     opener.presentMenu = presentationSurface.fileMenuPrompt.present
-    opener.siblings = { [weak controller] file in
-      guard let machineFile = file.machineFile, let conversation = controller?.conversation else { return [file] }
-      return TranscriptFileGroups.siblings(of: machineFile, in: conversation).map(ViewableFile.init)
-    }
-    opener.poster = { file in file.machineFile.flatMap { images.memoryPreview(for: $0)?.image } }
-    opener.addToChat = { [weak controller] image in controller?.addTranscriptImage(image) }
-    return opener
+    return opener.forTranscript(controller, isReadOnly: isReadOnly)
   }
 
   private var openFileInTab: (@MainActor (String) -> Bool)? {
