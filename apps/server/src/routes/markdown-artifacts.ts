@@ -61,8 +61,12 @@ const sourceExtensions = new Set([
   ".json"
 ])
 
+const extensionsLoadingNearbyFiles = new Set([".html", ".htm", ".gltf", ".obj"])
+
+const opensInPlace = (extension: string): boolean =>
+  extension === "" || sourceExtensions.has(extension) || extensionsLoadingNearbyFiles.has(extension)
+
 export const shouldCaptureFile = (reference: MarkdownFileReference): boolean =>
   reference.embedded ||
   (!/(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)$/.test(reference.target) &&
-    extname(reference.target) !== "" &&
-    !sourceExtensions.has(extname(reference.target).toLowerCase()))
+    !opensInPlace(extname(reference.target).toLowerCase()))

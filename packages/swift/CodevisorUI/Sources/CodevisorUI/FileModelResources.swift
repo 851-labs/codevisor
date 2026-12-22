@@ -34,7 +34,7 @@ struct FileModelResources: Sendable {
     FileHTMLSchemeHandler(
       address: FileHTMLPreviewAddress(document: "/viewer/index.html", rootPath: "/asset"),
       pageText: { page },
-      read: { request in
+      read: { request, _ in
         if request == "/viewer/viewer.js" { return try await script() }
         return try await read(request)
       }, version: version)
@@ -66,7 +66,7 @@ struct FileModelResources: Sendable {
       return ServerFileContents(data: data, version: nil)
     }
     guard let file = companion(request) else { throw URLError(.noPermissionsToReadFile) }
-    return try await client.documentContents(path: file)
+    return try await client.documentContents(path: file, range: nil)
   }
 
   private static func resource(_ name: String, extension suffix: String) throws -> URL {

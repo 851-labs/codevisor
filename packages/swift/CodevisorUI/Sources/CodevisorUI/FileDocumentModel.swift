@@ -33,8 +33,8 @@ public final class FileDocumentModel {
   public var isHTML: Bool { FileDocumentLocation.isHTML(name) }
   var modelFormat: FileModelFormat? { FileModelFormat(name: name) }
   public var hasPreview: Bool {
-    if modelFormat != nil { return snapshot?.content != nil }
-    return FileDocumentLocation.hasPreview(name)
+    guard let snapshot else { return modelFormat == nil && FileDocumentLocation.hasPreview(name) }
+    return snapshot.content != nil && FileDocumentLocation.hasPreview(name)
   }
   public var name: String { FileDocumentLocation.name(path) }
 

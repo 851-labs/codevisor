@@ -52,6 +52,15 @@ private actor DocumentFixture {
 @MainActor
 struct FileDocumentModelTests {
   #if canImport(AppKit)
+    @Test("Only files whose text is available offer a switch between preview and source", arguments: [true, false])
+    func previewToggleNeedsText(hasText: Bool) async {
+      let page = ServerFileDocument(
+        path: "/work/page.html", content: hasText ? "<p>hi</p>" : nil, version: "1", size: 9, writable: hasText)
+      let model = FileDocumentModel(path: page.path, read: { page }, write: { _, _ in page })
+      await model.refresh()
+      #expect(model.hasPreview == hasText)
+    }
+
     @Test(arguments: [false, true])
     func resizingEditorKeepsFirstColumnBesideCompactGutter(wrapping: Bool) async {
       let clock = TestClock()

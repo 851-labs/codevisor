@@ -21,10 +21,16 @@ struct FileHTMLPreview: View {
   }
 
   private func makeResources() -> FileHTMLSchemeHandler {
-    FileHTMLSchemeHandler(
-      address: FileHTMLPreviewAddress(document: document.path, rootPath: rootPath),
-      pageText: { [weak document] in document?.text ?? "" },
-      read: { [client] in try await client.documentContents(path: $0) },
+    let address = FileHTMLPreviewAddress(document: document.path, rootPath: rootPath)
+    return FileHTMLSchemeHandler(
+      address: address,
+      pageText: { [weak document] in document?.snapshot?.content == nil ? nil : document?.text },
+      read: { [client, path = document.path] file, range in
+        if file == address.page, FileDocumentLocation.isSavedCopy(path) {
+          return ServerFileContents(data: try await FileDocumentLocation.data(path: path, client: client), version: nil)
+        }
+        return try await client.documentContents(path: file, range: range)
+      },
       version: { [client] in try await client.documentVersion(path: $0) })
   }
 }

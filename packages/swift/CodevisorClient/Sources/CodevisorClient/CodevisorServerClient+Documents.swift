@@ -17,9 +17,10 @@ public struct ServerFileDocument: Codable, Equatable, Sendable {
 public struct ServerFileContents: Sendable {
   public let data: Data
   public let version: String?
+  public let part: ServerFilePart?
 
-  public init(data: Data, version: String?) {
-    self.data = data; self.version = version
+  public init(data: Data, version: String?, part: ServerFilePart? = nil) {
+    self.data = data; self.version = version; self.part = part
   }
 }
 
@@ -74,10 +75,11 @@ extension CodevisorServerClient {
     try await performRaw(fileRequestPath("/v1/fs/file", path: path), method: "GET", body: nil, contentType: nil)
   }
 
-  public func documentContents(path: String) async throws -> ServerFileContents {
+  public func documentContents(path: String, range: ClosedRange<Int>?) async throws -> ServerFileContents {
+    let headers = range.map { ["Range": "bytes=\($0.lowerBound)-\($0.upperBound)"] } ?? [:]
     let (data, response) = try await performRawResponse(
-      fileRequestPath("/v1/fs/file", path: path), method: "GET", body: nil, contentType: nil)
-    return ServerFileContents(data: data, version: Self.fileVersion(of: response))
+      fileRequestPath("/v1/fs/file", path: path), method: "GET", body: nil, contentType: nil, headers: headers)
+    return ServerFileContents(data: data, version: Self.fileVersion(of: response), part: ServerFilePart(response))
   }
 
   public func documentVersion(path: String) async throws -> String? {
@@ -112,7 +114,7 @@ extension CodevisorServerClienting {
     throw CodevisorServerClientError.invalidResponse
   }
   public func documentData(path: String) async throws -> Data { throw CodevisorServerClientError.invalidResponse }
-  public func documentContents(path: String) async throws -> ServerFileContents {
+  public func documentContents(path: String, range: ClosedRange<Int>?) async throws -> ServerFileContents {
     throw CodevisorServerClientError.invalidResponse
   }
   public func documentVersion(path: String) async throws -> String? { throw CodevisorServerClientError.invalidResponse }
