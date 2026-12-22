@@ -12,6 +12,11 @@ extension VirtualizedTranscriptScrollView {
     )
   }
 
+  func needsInitialMount(_ key: String) -> Bool {
+    guard let host = mountedHosts[key] else { return true }
+    return key != deferredActivePlaceholderKey && host.needsLayoutPreparation
+  }
+
   func mountViewportRows(
     at indices: [Int],
     budgetsInitialWindow: Bool,
@@ -19,13 +24,11 @@ extension VirtualizedTranscriptScrollView {
   ) {
     for index in indices {
       if budgetsInitialWindow, virtualLayout.keys.indices.contains(index) {
-        let host = mountedHosts[virtualLayout.keys[index]]
-        if host?.isPresentationReady != true {
-          guard remainingMountsThisFrame > 0,
-            mountWorkTime() - workStartedAt < mountWorkBudget
-          else { break }
-          remainingMountsThisFrame -= 1
-        }
+        guard needsInitialMount(virtualLayout.keys[index]) else { continue }
+        guard remainingMountsThisFrame > 0,
+          mountWorkTime() - workStartedAt < mountWorkBudget
+        else { break }
+        remainingMountsThisFrame -= 1
       }
       mountRow(at: index, requiresImmediatePresentation: true)
     }

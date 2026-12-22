@@ -22,7 +22,7 @@ final class TranscriptRowHost: TranscriptMountedRowHost {
   override var isPresentationReady: Bool { presentationReady }
   override var isAttachmentGeometryReady: Bool { attachmentGeometryReady }
 
-  override var needsRunwayPreparation: Bool {
+  override var needsLayoutPreparation: Bool {
     !presentationReady
       && attachmentGeometryReady
       && (!hasAttemptedPresentation || needsStableConstraintPass)

@@ -84,6 +84,20 @@ struct TranscriptContentLayoutTests {
     }
   }
 
+  @Test("A row reports its placed height once AppKit catches up to the transcript width")
+  func nativeWidthCatchesUpAfterContentLayout() throws {
+    try withController(nativeWidth: 300) { controller, content, heights in
+      try #require(heights.values.isEmpty)
+      controller.view.setFrameSize(NSSize(width: content.width, height: 100))
+      controller.view.needsLayout = true
+      controller.view.layoutSubtreeIfNeeded()
+
+      let height = try #require(heights.values.last)
+      try expectTextFits(controller, height: height, text: content.text)
+      #expect(heights.values.count == 1)
+    }
+  }
+
   @Test("A native settled renderer verifies a height inherited from another surface")
   func nativeRendererVerifiesCachedHeight() async {
     let host = TranscriptMarkdownRowHost(frame: NSRect(x: 0, y: 0, width: 320, height: 16))
@@ -136,12 +150,13 @@ struct TranscriptContentLayoutTests {
   }
 
   private func withController(
+    nativeWidth: CGFloat? = nil,
     _ check: (TranscriptContentHostingController, Content, Heights) throws -> Void
   ) throws {
     _ = NSApplication.shared
     let content = Content()
     let controller = TranscriptContentHostingController(rootView: AnyView(ContentView(content: content)))
-    let frame = NSRect(x: 0, y: 0, width: content.width, height: 100)
+    let frame = NSRect(x: 0, y: 0, width: nativeWidth ?? content.width, height: 100)
     let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentViewController = controller

@@ -20,7 +20,7 @@ class TranscriptMountedRowHost: NSView {
 
   var isPresentationReady: Bool { false }
   var isAttachmentGeometryReady: Bool { true }
-  var needsRunwayPreparation: Bool { !isPresentationReady }
+  var needsLayoutPreparation: Bool { !isPresentationReady }
 
   func prepareForMountedRow() {}
   func syncContentWidth() -> Bool { false }
