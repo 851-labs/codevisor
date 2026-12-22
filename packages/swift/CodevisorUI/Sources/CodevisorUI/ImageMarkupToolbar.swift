@@ -22,10 +22,18 @@ struct ImageMarkupToolbar: View {
   }
 
   private func row(@ViewBuilder colors: () -> some View) -> some View {
-    HStack(spacing: 5) {
+    HStack(spacing: markup.isModel ? 1 : 5) {
       HStack(spacing: 0) {
+        if markup.isModel {
+          control("Move Model", symbol: "rotate.3d", selected: markup.isMoving) {
+            markup.isMoving.toggle()
+          }
+        }
         ForEach(ImageMarkupStroke.Tool.allCases, id: \.self) { tool in
-          control(tool.rawValue, symbol: tool.symbol, selected: markup.tool == tool) { markup.tool = tool }
+          control(tool.rawValue, symbol: tool.symbol, selected: !markup.isMoving && markup.tool == tool) {
+            markup.isMoving = false
+            markup.tool = tool
+          }
         }
       }
       Divider().frame(height: 20)

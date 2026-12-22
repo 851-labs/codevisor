@@ -10,15 +10,17 @@ public final class FileLightbox {
   @ObservationIgnored private var pages: [String: FilePaneModel] = [:]
 
   private(set) var markup: ImageMarkup?
-  private var imageData: Data?
+  var markupChoices: [FileMarkupSource.Choice] = []
+  private var sources: [String: FileMarkupSource] = [:]
 
   public init() {}
 
   public var isPresented: Bool { !files.isEmpty }
   public var canPage: Bool { files.count > 1 && !isMarkingUp }
   public var isMarkingUp: Bool { markup != nil }
-  public var canMarkUp: Bool { imageData != nil && opener?.addMarkupToChat != nil }
-  public var canAddMarkup: Bool { markup?.canUndo == true && !isExportingMarkup }
+  public var canMarkUp: Bool { source?.choices != nil }
+  private var source: FileMarkupSource? { current.flatMap { sources[$0.id] } }
+  public var canAddMarkup: Bool { markup?.canExport == true }
   public var isExportingMarkup: Bool { markup?.isExporting == true }
 
   public var current: ViewableFile? {
@@ -29,6 +31,9 @@ public final class FileLightbox {
     closePages()
     self.opener = opener
     files = group
+    if opener.addMarkupToChat != nil {
+      for file in group { sources[file.id] = FileMarkupSource() }
+    }
     index = group.firstIndex(of: file) ?? 0
   }
 
@@ -41,17 +46,26 @@ public final class FileLightbox {
     closePages()
   }
 
-  func loadedImage(_ data: Data, for file: ViewableFile) {
-    guard current == file, file.previewKind == .image else { return }
-    imageData = data
-  }
+  func markupSource(for file: ViewableFile) -> FileMarkupSource? { sources[file.id] }
 
   public func startMarkup() {
-    guard canMarkUp, markup == nil, let imageData else { return }
+    guard markup == nil, let choices = source?.choices?(), let first = choices.first else { return }
+    if choices.count == 1 {
+      startMarkup(first)
+    } else {
+      markupChoices = choices
+    }
+  }
 
-    let draft = ImageMarkup()
+  func startMarkup(_ choice: FileMarkupSource.Choice) {
+    guard markup == nil, let source else { return }
+    markupChoices = []
+    let draft = ImageMarkup(choice: choice)
     markup = draft
-    Task { await draft.load(imageData) }
+    Task { [weak self] in
+      guard self?.markup === draft, self?.source === source else { return }
+      await draft.load()
+    }
   }
 
   public func cancelMarkup() { markup = nil }
@@ -66,7 +80,8 @@ public final class FileLightbox {
     else { return }
 
     let base = (file.name as NSString).deletingPathExtension
-    if let error = add(png, "\(base) annotated.png") {
+    let name = [base, draft.context, "annotated.png"].filter { !$0.isEmpty }.joined(separator: " ")
+    if let error = add(png, name) {
       draft.error = error
       return
     }
@@ -79,7 +94,7 @@ public final class FileLightbox {
 
   public func show(_ file: ViewableFile) {
     guard !isMarkingUp, let position = files.firstIndex(of: file), position != index else { return }
-    imageData = nil
+    markupChoices = []
     index = position
   }
 
@@ -102,7 +117,8 @@ public final class FileLightbox {
 
   private func closePages() {
     markup = nil
-    imageData = nil
+    markupChoices = []
+    sources = [:]
     for page in pages.values { page.close() }
     pages = [:]
   }

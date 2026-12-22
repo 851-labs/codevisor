@@ -40,12 +40,13 @@ struct FileHTMLWebView {
   let text: String
   let isActive: Bool
   let makeResources: () -> FileHTMLSchemeHandler
+  var configure: (WKWebViewConfiguration) -> Void = { _ in }
   var openFile: (String) -> Bool = { _ in false }
   var openWebLink: (URL) -> Void = { _ in }
   var openExternally: (URL) -> Void = { _ in }
 
   func makeCoordinator() -> FileHTMLPreviewController {
-    FileHTMLPreviewController(text: text, resources: makeResources())
+    FileHTMLPreviewController(text: text, resources: makeResources(), configure: configure)
   }
 
   private func update(_ controller: FileHTMLPreviewController) {

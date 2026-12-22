@@ -7,6 +7,8 @@ struct FileModelViewer: View {
   let client: any CodevisorServerClienting
   let size: Int
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.fileMarkupSource) private var markupSource
+  @State private var capture = FileModelCapture()
   @State private var phase = Phase.loading
 
   private enum Phase {
@@ -28,9 +30,18 @@ struct FileModelViewer: View {
       case let .ready(page):
         FileHTMLWebView(
           text: page, isActive: scenePhase == .active,
-          makeResources: { resources.handler(page: page, client: client) }
+          makeResources: { resources.handler(page: page, client: client) },
+          configure: { configuration in
+            if markupSource != nil { capture.install(in: configuration) }
+          }
         )
         .id(document.path)
+        .modifier(
+          FileMarkupCapture(
+            ready: capture.isReady,
+            choices: { [capture] in
+              [FileMarkupSource.Choice(adjustment: .model, capture: capture.snapshot)]
+            }))
       case let .failed(message):
         ContentUnavailableView("Preview unavailable", systemImage: "cube", description: Text(message))
       }

@@ -8,13 +8,18 @@ public struct FileLightboxStage: View {
   }
 
   public var body: some View {
-    pages
-      .opacity(lightbox.isMarkingUp ? 0 : 1)
-      .allowsHitTesting(!lightbox.isMarkingUp)
-      .accessibilityHidden(lightbox.isMarkingUp)
-      .overlay {
-        if let markup = lightbox.markup { ImageMarkupEditor(markup: markup) }
+    ImageMarkupEditor(markup: lightbox.markup) { pages }
+      .confirmationDialog("Choose a page to mark up", isPresented: choosingPage, titleVisibility: .visible) {
+        ForEach(lightbox.markupChoices, id: \.title) { choice in
+          Button(choice.title) { lightbox.startMarkup(choice) }
+        }
       }
+  }
+
+  private var choosingPage: Binding<Bool> {
+    Binding(
+      get: { !lightbox.markupChoices.isEmpty },
+      set: { if !$0 { lightbox.markupChoices = [] } })
   }
 
   @ViewBuilder private var pages: some View {
@@ -26,12 +31,20 @@ public struct FileLightboxStage: View {
             if lightbox.canPage { FileModelPagingButtons(lightbox: lightbox) }
           }
       } else {
-        TabView(selection: selection) {
-          ForEach(lightbox.files) { file in
-            FileLightboxPage(lightbox: lightbox, file: file).tag(file.id)
+        let position = CGFloat(lightbox.index) / CGFloat(max(1, lightbox.files.count - 1))
+        ScrollView(.horizontal) {
+          LazyHStack(spacing: 0) {
+            ForEach(lightbox.files) { file in
+              FileLightboxPage(lightbox: lightbox, file: file)
+                .containerRelativeFrame([.horizontal, .vertical])
+            }
           }
+          .scrollTargetLayout()
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(.paging)
+        .defaultScrollAnchor(UnitPoint(x: position, y: 0.5), for: .initialOffset)
+        .scrollPosition(id: selection, anchor: .center)
       }
     #else
       if let file = lightbox.current {
@@ -40,9 +53,9 @@ public struct FileLightboxStage: View {
     #endif
   }
 
-  private var selection: Binding<String> {
+  private var selection: Binding<String?> {
     Binding(
-      get: { lightbox.current?.id ?? "" },
+      get: { lightbox.current?.id },
       set: { id in
         guard let file = lightbox.files.first(where: { $0.id == id }) else { return }
         lightbox.show(file)
@@ -100,14 +113,10 @@ private struct FileLightboxPage: View {
     } else {
       VStack(spacing: 0) {
         FileDocumentBanners(model: page)
-        FileViewerContent(model: page, poster: lightbox.opener?.poster(file), onImageLoaded: onImageLoaded)
+        FileViewerContent(model: page, poster: lightbox.opener?.poster(file))
+          .environment(\.fileMarkupSource, lightbox.markupSource(for: file))
       }
     }
-  }
-
-  private var onImageLoaded: ((Data) -> Void)? {
-    guard lightbox.current == file, lightbox.opener?.addMarkupToChat != nil else { return nil }
-    return { data in lightbox.loadedImage(data, for: file) }
   }
 
   private func load(_ page: FilePaneModel) async {

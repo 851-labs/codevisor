@@ -169,7 +169,7 @@ struct FileOpenerTests {
 
     let lightbox = fixture.lightbox
     fixture.opener.forTranscript(controller, isReadOnly: true).open(first)
-    lightbox.loadedImage(data, for: first)
+    #expect(lightbox.markupSource(for: first) == nil)
     lightbox.startMarkup()
     #expect(!lightbox.isMarkingUp)
 
@@ -188,7 +188,9 @@ struct FileOpenerTests {
 
     lightbox.cancelMarkup()
     lightbox.showNext()
-    lightbox.loadedImage(data, for: first)
+    lightbox.markupSource(for: first)?.register(UUID()) {
+      [FileMarkupSource.Choice { await FileMarkupSnapshot.decode(data) }]
+    }
     #expect(lightbox.current == next)
     #expect(!lightbox.canMarkUp)
     let secondDraft = try await beginMarkup(lightbox, file: next, data: data)
@@ -197,8 +199,13 @@ struct FileOpenerTests {
   }
 
   private func beginMarkup(_ lightbox: FileLightbox, file: ViewableFile, data: Data) async throws -> ImageMarkup {
-    lightbox.loadedImage(data, for: file)
+    let source = try #require(lightbox.markupSource(for: file))
+    source.register(UUID()) { [FileMarkupSource.Choice { await FileMarkupSnapshot.decode(data) }] }
     lightbox.startMarkup()
+    return try await loadedDraft(lightbox)
+  }
+
+  private func loadedDraft(_ lightbox: FileLightbox) async throws -> ImageMarkup {
     let draft = try #require(lightbox.markup)
     await awaitObserved {
       if case .loading = draft.phase { return false }
@@ -207,10 +214,73 @@ struct FileOpenerTests {
     return draft
   }
 
-  private func transparentImage() throws -> Data {
+  @Test("Markup uses the selected PDF page and names the copy with its one-based page number")
+  func marksUpCurrentPage() async throws {
+    let fixture = OpenerFixture()
+    let files = ComposerAttachmentFileStore.temporary()
+    defer { try? FileManager.default.removeItem(at: files.root) }
+    let controller = SessionController(
+      project: Project.fromFolder(files.root), configCache: ConfigOptionCache(store: InMemoryStore()),
+      attachmentFiles: files)
+    let url = files.root.appendingPathComponent("proposal.pdf")
+    try FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
+    try writePDF(to: url)
+    let pdf = ViewableFile(deviceFile: url, name: "proposal.pdf", mimeType: "application/pdf")
+    let lightbox = fixture.lightbox
+    fixture.opener.forComposer(controller).open(pdf)
+    let source = try #require(lightbox.markupSource(for: pdf))
+    let old = UUID()
+    source.register(old) { FilePDFViewer.choices(url: url, indices: [0]) }
+    source.register(UUID()) { FilePDFViewer.choices(url: url, indices: [0, 1]) }
+    source.remove(old)
+
+    lightbox.startMarkup()
+    #expect(!lightbox.isMarkingUp)
+    #expect(lightbox.markupChoices.map(\.title) == ["Page 1", "Page 2"])
+    lightbox.startMarkup(try #require(lightbox.markupChoices.last))
+    let draft = try await loadedDraft(lightbox)
+    guard case let .editing(page) = draft.phase else {
+      Issue.record("Missing PDF page")
+      return
+    }
+    #expect(page.width == page.height * 2)
+    draft.append(ImageMarkupStroke(tool: .pen, ink: .red, width: 4, start: CGPoint(x: 4, y: 4)))
+    await lightbox.addMarkupToChat()
+
+    #expect(controller.composerAttachments.map(\.name) == ["proposal page 2 annotated.png"])
+    await awaitObserved { controller.composerAttachments.last?.state != .loading }
+  }
+
+  private func writePDF(to url: URL) throws {
+    var bounds = CGRect(x: 0, y: 0, width: 60, height: 60)
+    let pdf = try #require(CGContext(url as CFURL, mediaBox: &bounds, nil))
+    for width in [60, 120] {
+      bounds.size.width = CGFloat(width)
+      pdf.beginPage(mediaBox: &bounds)
+      pdf.fill(bounds)
+      pdf.endPage()
+    }
+    pdf.closePDF()
+  }
+
+  @Test("Moving a model uses the latest view and keeps the marks aligned when the viewport resizes")
+  func marksUpLatestModelView() async throws {
+    let view = Mutex(try transparentImage(scale: 2))
+    let draft = ImageMarkup(choice: .init(adjustment: .model) { await FileMarkupSnapshot.decode(view.withLock { $0 }) })
+    await draft.load()
+    var line = ImageMarkupStroke(tool: .pen, ink: .red, width: 8, start: CGPoint(x: 4, y: 8))
+    line.extend(to: CGPoint(x: 36, y: 8))
+    draft.append(line)
+    draft.isMoving = true
+    try view.withLock { $0 = try transparentImage() }
+    let data = try #require(await draft.export())
+    try checkMarkedPixels(data)
+  }
+
+  private func transparentImage(scale: Int = 1) throws -> Data {
     let context = try #require(
       CGContext(
-        data: nil, width: 32, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
+        data: nil, width: 32 * scale, height: 24 * scale, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     let image = try #require(context.makeImage())
     return try #require(AttachmentPreviewCodec.pngData(for: AttachmentPreviewCodec.osImage(image)))

@@ -25,7 +25,7 @@ enum ImageMarkupRenderer {
   }
 
   @concurrent
-  static func png(image: CGImage, strokes: [ImageMarkupStroke]) async -> Data? {
+  static func png(image: CGImage, strokes: [ImageMarkupStroke], canvas: CGSize?) async -> Data? {
     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
       let context = CGContext(
         data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -35,6 +35,9 @@ enum ImageMarkupRenderer {
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     context.translateBy(x: 0, y: CGFloat(image.height))
     context.scaleBy(x: 1, y: -1)
+    if let canvas {
+      context.scaleBy(x: CGFloat(image.width) / canvas.width, y: CGFloat(image.height) / canvas.height)
+    }
     for stroke in strokes { stroke.draw(in: context) }
 
     let data = NSMutableData()

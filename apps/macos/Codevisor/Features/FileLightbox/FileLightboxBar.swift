@@ -13,11 +13,14 @@ struct FileLightboxBar: View {
         FileLightboxTitle(name: page?.title ?? file.name)
         Spacer(minLength: 12)
         if lightbox.isMarkingUp {
-          Button("Cancel", action: lightbox.cancelMarkup)
-            .buttonStyle(.borderless)
-            .padding(.horizontal, 10)
-          FileLightboxAddMarkupButton(lightbox: lightbox)
-            .padding(.trailing, 6)
+          HStack(spacing: 10) {
+            Button("Cancel", role: .cancel, action: lightbox.cancelMarkup)
+              .buttonStyle(.bordered)
+            FileLightboxAddMarkupButton(lightbox: lightbox)
+          }
+          .buttonBorderShape(.capsule)
+          .controlSize(.large)
+          .padding(.trailing, 6)
         } else {
           FileLightboxActions(lightbox: lightbox, file: file, page: page)
           FileLightboxBarButton(title: "Close", systemImage: "xmark", action: lightbox.dismiss)

@@ -3,14 +3,14 @@ import SwiftUI
 struct FileViewerContent: View {
   let model: FilePaneModel
   var poster: OSImage?
-  var onImageLoaded: ((Data) -> Void)?
+  @Environment(\.fileMarkupSource) private var markupSource
   @Environment(\.openFileDocument) private var openFile
 
   private var document: FileDocumentModel { model.document }
 
   var body: some View {
     if model.mediaKind == .image {
-      FileImageViewer(path: model.path, client: model.client, poster: poster, onImageLoaded: onImageLoaded)
+      FileImageViewer(path: model.path, client: model.client, poster: poster)
         .id(model.path)
     } else if model.mediaKind == .video {
       FileVideoPlayer(path: model.path, client: model.client)
@@ -23,8 +23,8 @@ struct FileViewerContent: View {
           .id(snapshot.version)
       } else if snapshot.content == nil, document.isHTML, snapshot.size <= FileMediaPreview.byteLimit {
         FileHTMLContent(model: model, openFile: openLocalFile)
-      } else if snapshot.content == nil {
-        FileMediaPreview(path: model.path, client: model.client, size: snapshot.size)
+      } else if snapshot.content == nil || showsPDF {
+        FileMediaPreview(path: model.path, client: model.client, size: snapshot.size, showsPDF: showsPDF)
           .id(snapshot.version)
       } else {
         FileTextContent(model: model, openFile: openLocalFile)
@@ -35,6 +35,10 @@ struct FileViewerContent: View {
       ContentUnavailableView(
         "File unavailable", systemImage: "doc.questionmark", description: Text("Check the connection and try again."))
     }
+  }
+
+  private var showsPDF: Bool {
+    markupSource != nil && (document.name as NSString).pathExtension.lowercased() == "pdf"
   }
 
   private func openLocalFile(_ target: String) -> Bool {
