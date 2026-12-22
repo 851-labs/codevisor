@@ -24,10 +24,12 @@ struct IOSAgentsAccessory: View {
         ComposerAccessoryLabel(Text(summary.title).monospacedDigit()) {
           glyph(summary)
         }
+        .padding(.horizontal, 20)
+        .frame(height: ComposerAccessoryRow.height)
+        .contentShape(Capsule())
       }
-      .buttonStyle(.glass)
-      .buttonBorderShape(.capsule)
-      .controlSize(.large)
+      .buttonStyle(.plain)
+      .glassEffect(.regular.interactive(), in: .capsule)
       .glassEffectID("agents", in: glassNamespace)
       .accessibilityLabel(accessibilityLabel(summary))
       .accessibilityHint("Shows the agents this chat started")
