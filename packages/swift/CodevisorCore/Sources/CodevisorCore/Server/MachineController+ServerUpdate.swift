@@ -1,3 +1,4 @@
+import CodevisorClient
 import Foundation
 
 extension MachineController {
@@ -31,7 +32,7 @@ extension MachineController {
       connection.updatePhase != .updating, !isSandbox(id) || isRunningSandbox(id)
     else { return }
 
-    let update = try? await client(for: id).updateInfo(refresh: force, channel: serverUpdateChannel)
+    let update = try? await serverUpdate(for: id, client: client(for: id)).info(force, serverUpdateChannel)
     guard connection.updatePhase != .updating else { return }
     if update != nil || isSandbox(id) { connection.updateInfo = update }
   }
@@ -45,7 +46,7 @@ extension MachineController {
     let run = ServerUpdateRun(
       connection: connection,
       client: client,
-      apply: .afterHarnesses(harnessIds, client: client),
+      apply: serverUpdate(for: machineId, client: client, harnessIds: harnessIds),
       channel: serverUpdateChannel,
       machine: updateMachine(for: machineId, client: client),
       scheduler: updateScheduler,
@@ -53,6 +54,21 @@ extension MachineController {
       pollAttempts: updatePollAttempts
     )
     await run.perform()
+  }
+
+  func serverUpdate(
+    for id: String, client: any CodevisorServerClienting, harnessIds: [String] = []
+  ) -> ServerUpdateApply {
+    if let machine = cloudMachine(forMachineId: id),
+      machine.ephemeral?.ownerDeviceId == CloudSandboxClient.ownerDeviceId,
+      let cloud = cloudProvider?.sandboxClient,
+      let record = sandboxMachineProfiles.record(
+        forDevice: machine.deviceId, ownedBy: CloudSandboxClient.ownerDeviceId),
+      record.usesRunner
+    {
+      return .runner(cloud, id: record.id, deviceId: machine.deviceId)
+    }
+    return .afterHarnesses(harnessIds, client: client)
   }
 
   private func updateMachine(

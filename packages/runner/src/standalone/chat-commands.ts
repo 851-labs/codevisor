@@ -12,6 +12,7 @@ import {
 import { Effect } from "effect"
 
 import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
+import { chatHandoff } from "./chat-handoff.js"
 
 export interface ChatCommandsOptions {
   readonly account?: ((binding: ChatBinding) => Promise<HarnessAccountContext>) | undefined
@@ -24,6 +25,7 @@ export interface ChatCommandsOptions {
 
 export interface ChatCommands {
   readonly run: (chatId: string, command: RunnerChatCommand) => Promise<void>
+  readonly pauseForUpdate: () => Promise<void>
   readonly settleLostTurns: () => Promise<void>
   readonly idle: () => Promise<void>
 }
@@ -45,6 +47,7 @@ export const makeChatCommands = ({
   sink,
   log
 }: ChatCommandsOptions): ChatCommands => {
+  const handoff = chatHandoff(bindings, runtime, sink)
   const turns = new Set<Promise<void>>()
   const chatTails = new Map<string, Promise<void>>()
 
@@ -54,7 +57,11 @@ export const makeChatCommands = ({
     return binding
   }
 
-  const loaded = async (chatId: string, binding = bound(chatId)): Promise<string> => {
+  const loaded = async (
+    chatId: string,
+    binding = bound(chatId),
+    resume = false
+  ): Promise<string> => {
     const options =
       binding.configSelections === undefined
         ? undefined
@@ -64,7 +71,7 @@ export const makeChatCommands = ({
         runtime.createAgentSession(
           binding.harnessId,
           binding.cwd,
-          sink(chatId),
+          handoff.sink(chatId),
           await account?.(binding),
           undefined,
           options
@@ -80,10 +87,10 @@ export const makeChatCommands = ({
         binding.harnessId,
         binding.agentSessionId,
         binding.cwd,
-        sink(chatId),
+        handoff.sink(chatId),
         await account?.(binding),
         undefined,
-        options
+        resume ? { ...options, resumeInterruptedTurn: { stoppedTasks: [], notice: "" } } : options
       )
     )
     return metadata.sessionId
@@ -103,10 +110,7 @@ export const makeChatCommands = ({
       )
       .finally(() => {
         const binding = bindings.get(chatId)
-        if (binding?.promptId === promptId) {
-          const { promptId: _finished, ...rest } = binding
-          bindings.set(chatId, rest)
-        }
+        if (binding?.promptId === promptId && !handoff.paused(chatId)) handoff.finish(chatId)
         turns.delete(turn)
       })
     turns.add(turn)
@@ -181,6 +185,22 @@ export const makeChatCommands = ({
     }
   }
 
+  const recoverTurn = async (chatId: string, binding: ChatBinding) => {
+    if (
+      await handoff.resume(chatId, async (id) => {
+        await loaded(id, bound(id), true)
+      })
+    )
+      return
+    log(`Chat ${chatId}'s turn was cut off when the runner stopped`)
+    await sink(chatId)({
+      kind: "session.updated",
+      subjectId: binding.agentSessionId ?? chatId,
+      payload: { stopReason: "end_turn", stopKind: "interrupted" }
+    })
+    handoff.finish(chatId)
+  }
+
   return {
     run: (chatId, command) => {
       const key = `${chatId}:${command.type}:${runnerChatCommandId(command)}`
@@ -193,17 +213,20 @@ export const makeChatCommands = ({
       chatTails.set(chatId, settled)
       return tail
     },
+    pauseForUpdate: async () => {
+      await Promise.all(chatTails.values())
+      try {
+        await handoff.pause()
+      } catch (cause) {
+        for (const [id, binding] of bindings.all()) {
+          if (binding.resumeForUpdate) await recoverTurn(id, binding)
+        }
+        throw cause
+      }
+    },
     settleLostTurns: async () => {
       for (const [chatId, binding] of bindings.all()) {
-        if (binding.promptId === undefined) continue
-        log(`Chat ${chatId}'s turn was cut off when the runner stopped`)
-        await sink(chatId)({
-          kind: "session.updated",
-          subjectId: binding.agentSessionId ?? chatId,
-          payload: { stopReason: "end_turn", stopKind: "interrupted" }
-        })
-        const { promptId: _lost, ...rest } = binding
-        bindings.set(chatId, rest)
+        if (binding.promptId !== undefined) await recoverTurn(chatId, binding)
       }
     },
     idle: async () => {

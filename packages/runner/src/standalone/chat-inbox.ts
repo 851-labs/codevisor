@@ -50,7 +50,7 @@ export const runnerKeys = (
 export interface ChatInboxOptions {
   readonly secretKey: string
   readonly open: ReturnType<typeof runnerKeys>["open"]
-  readonly commands: ChatCommands
+  readonly commands: Pick<ChatCommands, "run">
   readonly ack: (itemId: string) => void
   readonly log: (line: string) => void
 }
@@ -64,16 +64,41 @@ const runCommand = async (options: ChatInboxOptions, frame: HubInboxItem): Promi
   await options.commands.run(envelope.chatId, await options.open(envelope))
 }
 
-export const chatInbox =
-  (options: ChatInboxOptions) =>
-  (frame: HubInboxItem): void => {
-    void runCommand(options, frame).then(
-      () => options.ack(frame.itemId),
-      (cause: unknown) => {
-        options.log(
-          `A chat command couldn't run: ${cause instanceof Error ? cause.message : String(cause)}`
-        )
-        options.ack(frame.itemId)
-      }
-    )
+export const chatInbox = (options: ChatInboxOptions) => {
+  const pending = new Set<Promise<void>>()
+  let deferred: HubInboxItem[] | undefined
+
+  const receive = (frame: HubInboxItem): void => {
+    if (deferred) {
+      deferred.push(frame)
+      return
+    }
+    const task = runCommand(options, frame)
+      .then(
+        () => options.ack(frame.itemId),
+        (cause: unknown) => {
+          options.log(
+            `A chat command couldn't run: ${cause instanceof Error ? cause.message : String(cause)}`
+          )
+          options.ack(frame.itemId)
+        }
+      )
+      .finally(() => pending.delete(task))
+    pending.add(task)
   }
+
+  return Object.assign(receive, {
+    drain: async (pause: () => Promise<void>) => {
+      deferred = []
+      try {
+        await Promise.all(pending)
+        await pause()
+      } catch (cause) {
+        const queued = deferred
+        deferred = undefined
+        queued.forEach(receive)
+        throw cause
+      }
+    }
+  })
+}

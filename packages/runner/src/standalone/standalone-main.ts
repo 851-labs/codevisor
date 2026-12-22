@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs"
 
 import { managedWork } from "./managed-work.js"
 import { provisionRunner } from "./provision-runner.js"
+import { activateRunner, listenForUpdate } from "./runner-update.js"
+import { readStandaloneConfig } from "./standalone-config.js"
 import { startStandaloneRunner } from "./standalone-runner.js"
 
 const dataDirFlag = process.argv.indexOf("--data-dir")
@@ -18,7 +20,26 @@ if (process.argv.includes("--provision")) {
   await provisionRunner(dataDir, readFileSync(0, "utf8"))
   process.exit(0)
 }
-const runner = await startStandaloneRunner({ dataDir })
+const update = process.argv.indexOf("--activate-update")
+if (update !== -1) {
+  const [stage, deviceId, idle, version] = process.argv.slice(update + 1)
+  if (!stage || !deviceId || !version) throw new Error("Missing staged update")
+  const installed = await activateRunner(dataDir, stage, deviceId, idle === "idle", version)
+  process.exit(installed ? 0 : 75)
+}
+const runner = await startStandaloneRunner({
+  dataDir,
+  waitForConnection: process.connected,
+  onState: (state) => {
+    if (state === "connected" && process.connected) process.send?.("connected")
+  }
+})
+if (readStandaloneConfig(dataDir).project) {
+  await listenForUpdate(dataDir, async () => {
+    await runner.pauseForUpdate()
+    await runner.stop()
+  })
+}
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     void runner.stop().then(() => process.exit(0))

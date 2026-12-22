@@ -24,6 +24,7 @@ import {
 import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
+import { applyRunnerUpdate } from "./runner-update.js"
 import { sandboxReach } from "./sandbox-reach.js"
 import {
   checkpointSandbox,
@@ -38,6 +39,11 @@ import { lostSandbox, tendSandbox } from "./tend.js"
 export const CLOUD_CREATOR = "codevisor-cloud"
 
 export interface SandboxManager {
+  readonly updateRunner: (
+    id: string,
+    deviceId: string,
+    channel: "stable" | "alpha"
+  ) => ReturnType<typeof applyRunnerUpdate>
   readonly checkpoint: (deviceId: string) => Promise<void>
   readonly create: (request: CreateSandboxRequest) => Promise<Sandbox>
   readonly start: (id: string) => Promise<Sandbox>
@@ -216,6 +222,8 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
 
   return {
     create,
+    updateRunner: (id, deviceId, channel) =>
+      applyRunnerUpdate(deps, id, deviceId, channel, exclusively),
     checkpoint: async (deviceId) => {
       const sandbox = (await deps.records.list()).find(
         (item) =>

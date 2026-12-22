@@ -209,6 +209,53 @@ struct SandboxMachineProfilesTests {
     #expect(controller.sandboxProfile(forMachineId: studioA.id)?.name == "Studio VM")
   }
 
+  @Test("Checking and updating a lightweight sandbox through Cloud targets the same device")
+  func cloudRunnerUpdates() async throws {
+    let controller = MachineController(
+      store: InMemoryStore(), projectList: ProjectListModel.fixture(), clientFactory: { [ownerFake] _ in ownerFake })
+    let provider = signIn(controller, machines: [studioA])
+    provider.cloudMachines[0].ephemeral = CloudEphemeralOrigin(
+      provider: "daytona", ownerDeviceId: CloudSandboxClient.ownerDeviceId)
+    let installed = "0.1.5-alpha.1"
+    let latest = "0.1.5-alpha.2"
+    provider.sandboxClient = CloudSandboxClient { method, path, body in
+      switch path {
+      case "/api/sandbox-profiles":
+        return (Data(#"{"profiles":[]}"#.utf8), 200)
+      case "/api/sandboxes":
+        return (
+          Data(
+            #"[{"id":"one","provider":"daytona","name":"One","state":"ready","deviceId":"studio-a","runner":{"projectId":"p"}}]"#
+              .utf8), 200
+        )
+      case "/api/sandboxes/one/update", "/api/sandboxes/one/update/apply":
+        #expect(method == "POST")
+        let request = try JSONDecoder().decode([String: String].self, from: body ?? Data())
+        #expect(request == ["deviceId": "studio-a", "channel": "alpha"])
+        if path.hasSuffix("/apply") {
+          return (Data(#"{"accepted":true,"targetVersion":"\#(latest)","draining":true}"#.utf8), 200)
+        }
+        let status =
+          #"{"currentVersion":"\#(installed)","latestVersion":"\#(latest)","updateAvailable":true,"channel":"alpha","migrationState":"ready"}"#
+        return (Data(status.utf8), 200)
+      default:
+        return (Data(), 404)
+      }
+    }
+    controller.serverUpdateChannel = .alpha
+    await controller.loadSandboxMachineProfiles()
+    await controller.refreshStatus(for: studioA.id)
+    await controller.refreshServerUpdates(force: true)
+    let center = UpdateCenter(machines: controller, appUpdate: AppUpdateModel(currentVersion: "1"))
+    let group = try #require(center.sandboxGroups.first)
+    #expect(group.updateAvailable)
+    #expect(group.machineIds == [studioA.id])
+    let update = controller.serverUpdate(for: studioA.id, client: ownerFake)
+    let applied = try await update.start(.alpha)
+    #expect(applied.accepted && applied.draining == true)
+    #expect(applied.targetVersion == latest)
+  }
+
   private func markingSandbox(_ machine: CloudMachine) -> CloudMachine {
     guard machine.deviceId != "owner" else { return machine }
     var marked = machine

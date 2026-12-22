@@ -49,9 +49,7 @@ const inbox = async (run: ChatCommands["run"] = async () => undefined) => {
       run: async (chatId, command) => {
         ran.push([chatId, command])
         await run(chatId, command)
-      },
-      settleLostTurns: async () => undefined,
-      idle: async () => undefined
+      }
     },
     ack: (itemId) => acked.push(itemId),
     log: (line) => logged.push(line)
@@ -118,4 +116,17 @@ describe("chat command inbox", () => {
     await vi.waitFor(() => expect(acked).toEqual(["item-5"]))
     expect(ran).toEqual([])
   })
+})
+
+it("leaves new commands unacknowledged during a drain and delivers them if the update aborts", async () => {
+  const gate = Promise.withResolvers<void>()
+  const { receive, ran, acked } = await inbox()
+  const draining = receive.drain(() => gate.promise)
+  receive(await commandItem("later", "chat", { type: "cancel", commandId: "cancel" }))
+  expect(acked).toEqual([])
+  gate.reject(new Error("busy"))
+  await expect(draining).rejects.toThrow("busy")
+  await receive.drain(async () => undefined)
+  expect(acked).toEqual(["later"])
+  expect(ran).toEqual([["chat", { type: "cancel", commandId: "cancel" }]])
 })

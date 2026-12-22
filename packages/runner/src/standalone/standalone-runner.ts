@@ -32,12 +32,14 @@ import {
 
 export interface StandaloneOptions {
   readonly dataDir: string
+  readonly waitForConnection?: boolean
   readonly providerFactories?: ReadonlyArray<ProviderFactory>
   readonly log?: (line: string) => void
   readonly onState?: (state: MachineConnectionState) => void
 }
 
 export interface StandaloneRunner {
+  readonly pauseForUpdate: () => Promise<void>
   readonly uploaded: () => Promise<void>
   readonly stop: () => Promise<void>
 }
@@ -73,7 +75,6 @@ export const startStandaloneRunner = async (
     sink: delivery.sinkFor,
     log
   })
-  await commands.settleLostTurns()
   const sessions = sessionRoutes(cloud, managed)
   const uploads = uploadChatEvents({
     journal,
@@ -107,6 +108,15 @@ export const startStandaloneRunner = async (
     env: process.env,
     log
   })
+  const inbox = chatInbox({
+    secretKey: config.secretKey,
+    open: keys.open,
+    commands,
+    ack: (itemId) => connection?.ackInboxItems([itemId]),
+    log
+  })
+  const connected = Promise.withResolvers<void>()
+  const recovered = connected.promise.then(() => commands.settleLostTurns())
   connection = new CloudMachineConnection({
     credentials: {
       serverUrl: config.serverUrl,
@@ -129,21 +139,21 @@ export const startStandaloneRunner = async (
           onPeerDevices: tunnel.onPeerDevices
         }
       : {}),
-    onInboxItem: chatInbox({
-      secretKey: config.secretKey,
-      open: keys.open,
-      commands,
-      ack: (itemId) => connection?.ackInboxItems([itemId]),
-      log
-    }),
+    onInboxItem: (item) => {
+      void recovered.then(() => inbox(item))
+    },
     onStateChange: (state) => {
       log(`Cloud connection: ${state}`)
       options.onState?.(state)
+      if (state === "connected") connected.resolve()
     }
   })
   connection.start()
+  if (!options.waitForConnection) connected.resolve()
+  await recovered
 
   return {
+    pauseForUpdate: () => inbox.drain(commands.pauseForUpdate),
     uploaded: uploads.uploaded,
     stop: async () => {
       connection.stop()

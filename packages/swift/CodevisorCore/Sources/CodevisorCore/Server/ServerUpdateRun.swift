@@ -162,7 +162,7 @@ final class ServerUpdateRun {
   }
 
   private func followApplyReport(_ wait: inout ServerUpdateWait) async -> Step {
-    let update = try? await client.updateInfo(refresh: false, channel: channel)
+    let update = try? await apply.info(false, channel)
     guard let report = update?.lastApply, wait.isFresh(report) else { return .proceed }
 
     switch report.resolvedState {
@@ -281,7 +281,7 @@ final class ServerUpdateRun {
   }
 
   private func requestedChannelIsCurrent() async -> Bool {
-    guard let refreshed = try? await client.updateInfo(refresh: true, channel: channel) else { return false }
+    guard let refreshed = try? await apply.info(true, channel) else { return false }
 
     return !refreshed.updateAvailable
   }
@@ -310,7 +310,7 @@ final class ServerUpdateRun {
   private func finishUnconverged() async {
     await resumePausedChats()
     machine.markReady()
-    let refreshed = try? await client.updateInfo(refresh: true, channel: channel)
+    let refreshed = try? await apply.info(true, channel)
     if let refreshed { connection.updateInfo = refreshed }
     await machine.refreshStatus()
     machine.resumeEventStream()
@@ -325,7 +325,7 @@ final class ServerUpdateRun {
   }
 
   private func resumePausedChats() async {
-    try? await client.cancelRestartDrain()
+    await apply.cancelDrain()
   }
 
   private func serverAnswers() async -> Bool {

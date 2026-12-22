@@ -21,6 +21,7 @@ import { SandboxFailure } from "./errors.js"
 import { withJoinedDevices, withKeptPackages } from "./joined-devices.js"
 import { managerContext } from "./manager-context.js"
 import { CLOUD_CREATOR } from "./manager.js"
+import { runnerUpdateInfo } from "./runner-update.js"
 import { sandboxServices } from "./services.js"
 import {
   openSandboxRequest,
@@ -105,6 +106,31 @@ sandboxRoutes.post("/api/sandboxes", bodyLimit({ maxSize: 256_000 }), (c) =>
     await requireConsent(services, caller.userId)
     const request = await withProjectSource(context, await sandboxBody(c, CreateSandboxRequest))
     return c.json(await context.manager.create(request), 201)
+  })
+)
+
+const RunnerUpdate = Schema.Struct({
+  deviceId: Schema.NonEmptyString,
+  channel: Schema.Literals(["stable", "alpha"])
+})
+
+sandboxRoutes.post("/api/sandboxes/:id/update", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    if (!isPerson(caller)) throw new SandboxFailure(403, "Sign in to manage runner updates")
+    const { deviceId, channel } = await sandboxBody(c, RunnerUpdate)
+    return c.json(await runnerUpdateInfo(context.deps, c.req.param("id"), deviceId, channel))
+  })
+)
+
+sandboxRoutes.post("/api/sandboxes/:id/update/apply", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { caller, services, context } = await openSandboxRequest(c)
+    await requireConsent(services, caller.userId)
+    if (!isPerson(caller)) throw new SandboxFailure(403, "Sign in to manage runner updates")
+    const { deviceId, channel } = await sandboxBody(c, RunnerUpdate)
+    return c.json(await context.manager.updateRunner(c.req.param("id"), deviceId, channel))
   })
 )
 
