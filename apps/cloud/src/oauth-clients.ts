@@ -48,13 +48,25 @@ interface ConfiguredClient extends ManagedClient {
 }
 
 interface ClientSource {
-  readonly idVar: "MCP_GITHUB_CLIENT_ID" | "MCP_SLACK_CLIENT_ID"
-  readonly secretVar: "MCP_GITHUB_CLIENT_SECRET" | "MCP_SLACK_CLIENT_SECRET"
+  readonly idVar: "GITHUB_PLUGIN_CLIENT_ID" | "MCP_GITHUB_CLIENT_ID" | "MCP_SLACK_CLIENT_ID"
+  readonly secretVar:
+    | "GITHUB_PLUGIN_CLIENT_SECRET"
+    | "MCP_GITHUB_CLIENT_SECRET"
+    | "MCP_SLACK_CLIENT_SECRET"
   readonly tokenUrl: string
   readonly needsSecret: boolean
 }
 
 const clientSources: ReadonlyMap<string, ClientSource> = new Map([
+  [
+    "github-plugin",
+    {
+      idVar: "GITHUB_PLUGIN_CLIENT_ID",
+      secretVar: "GITHUB_PLUGIN_CLIENT_SECRET",
+      tokenUrl: "https://github.com/login/oauth/access_token",
+      needsSecret: true
+    }
+  ],
   [
     "github",
     {
@@ -111,6 +123,7 @@ const exchange = async (
   if (client.clientSecret) form.set("client_secret", client.clientSecret)
   const response = await (env.OAUTH_CLIENT_FETCH ?? fetch)(client.tokenUrl, {
     method: "POST",
+    redirect: "error",
     headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
     body: form.toString()
   })

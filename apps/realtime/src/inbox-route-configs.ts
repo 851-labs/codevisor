@@ -18,6 +18,13 @@ export const SENTRY_WEBHOOKS_OFF =
 
 const routes: ReadonlyMap<string, (env: RealtimeBindings) => InboxRouteConfig> = new Map([
   [
+    "github",
+    (env: RealtimeBindings) => ({
+      config: env.GITHUB_PLUGIN_WEBHOOK_SECRET ? {} : undefined,
+      unavailable: "GitHub webhooks are disabled"
+    })
+  ],
+  [
     "linear",
     (env: RealtimeBindings) => ({
       config: env.LINEAR_WEBHOOK_SECRET ? {} : undefined,

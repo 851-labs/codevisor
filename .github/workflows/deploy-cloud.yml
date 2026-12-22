@@ -204,6 +204,7 @@ jobs:
           PRODUCTION_FORWARD_SECRET: ${{ (inputs.target || 'production') == 'production' && secrets.CLOUD_FORWARD_SECRET || '' }}
           REHEARSAL_FORWARD_SECRET: ${{ inputs.target == 'rehearsal' && secrets.REHEARSAL_FORWARD_SECRET || '' }}
           RELAY_AUTHORIZE_TOKEN: ${{ (inputs.target || 'production') == 'production' && secrets.RELAY_AUTHORIZE_TOKEN || '' }}
+          GITHUB_PLUGIN_WEBHOOK_SECRET: ${{ (inputs.target || 'production') == 'production' && secrets.CODEVISOR_GITHUB_WEBHOOK_SECRET || '' }}
           LINEAR_WEBHOOK_SECRET: ${{ (inputs.target || 'production') == 'production' && secrets.LINEAR_WEBHOOK_SECRET || '' }}
           SENTRY_WEBHOOK_SECRET: ${{ (inputs.target || 'production') == 'production' && secrets.SENTRY_WEBHOOK_SECRET || '' }}
           WRANGLER_BUILD_CONDITIONS: "@codevisor/source,workerd,worker,browser"

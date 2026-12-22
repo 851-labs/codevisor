@@ -47,7 +47,7 @@ import { systemAppIcons } from "./infra/tool-icon-apps.js"
 import { makeToolIconStore } from "./infra/tool-icons.js"
 import { makeUsageLimitsCache, makeUsageLimitsFileStore } from "./infra/usage-limits-cache.js"
 import { pluginIconSources } from "./plugins/plugin-icon-sources.js"
-import { makePluginPlatform } from "./plugins/plugin-platform.js"
+import { makePluginPlatform, managedOAuthClients } from "./plugins/plugin-platform.js"
 import { bootRunner } from "./runner-boot.js"
 import { startSandboxes } from "./sandbox-boot.js"
 import {
@@ -321,7 +321,8 @@ export const runServe = (
       initializeOptionalServerFeature("Plugin skill", () => pluginAuthoringSkill())
     ].filter((skill) => skill !== undefined)
     const pluginCatalog = bootPluginCatalog(db, cloudControl)
-    const credentialVault = mcpCredentialVault(dataDir, undefined, Date.now, {}, fromCloud)
+    const managed = managedOAuthClients({ cloud: cloudControl })
+    const credentialVault = mcpCredentialVault(dataDir, undefined, Date.now, {}, fromCloud, managed)
     const pluginPlatform = makePluginPlatform({
       db,
       serverId,

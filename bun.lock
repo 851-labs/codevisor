@@ -745,6 +745,19 @@
         "vitest": "4.1.6",
       },
     },
+    "plugins/github": {
+      "name": "@codevisor/plugin-github",
+      "dependencies": {
+        "@codevisor/plugin-kit": "workspace:*",
+        "@modelcontextprotocol/client": "2.4.0",
+        "@modelcontextprotocol/server": "2.4.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@codevisor/vitest-config": "workspace:*",
+        "vitest": "4.1.6",
+      },
+    },
     "plugins/gmail-imap": {
       "name": "@codevisor/plugin-gmail-imap",
       "dependencies": {
@@ -1095,6 +1108,8 @@
     "@codevisor/net": ["@codevisor/net@workspace:packages/net"],
 
     "@codevisor/plugin-1password": ["@codevisor/plugin-1password@workspace:plugins/1password"],
+
+    "@codevisor/plugin-github": ["@codevisor/plugin-github@workspace:plugins/github"],
 
     "@codevisor/plugin-gmail-imap": ["@codevisor/plugin-gmail-imap@workspace:plugins/gmail-imap"],
 

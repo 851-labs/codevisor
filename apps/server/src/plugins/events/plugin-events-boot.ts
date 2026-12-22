@@ -79,6 +79,16 @@ const platformIngress = (
     connections,
     inboxes: cloudInboxApi(request),
     pluginKey: pluginKeyOf,
+    deviceId: platform.deviceId,
+    githubRoute: async (inboxId, serverId, accountId, repos) => {
+      const token = (await platform.accounts.context(serverId, accountId))?.accessToken
+      if (!token) return undefined
+      await request("PUT", `/api/machine/inboxes/${encodeURIComponent(inboxId)}/routes/github`, {
+        token,
+        repos
+      })
+      return {}
+    },
     routeKeys: async (serverId, accountId) =>
       accountRouteKeys(await platform.accounts.context(serverId, accountId))
   })

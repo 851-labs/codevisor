@@ -8,6 +8,7 @@ import {
   type PluginAccountSpec,
   type PluginOAuthSpec
 } from "@codevisor/api"
+import { managedTokenFetch, type ManagedOAuthClients } from "@codevisor/mcp"
 
 import { HttpFailure } from "../../server-context.js"
 import { type InstalledOAuthClients, noInstalledOAuthClients } from "./installed-oauth-clients.js"
@@ -48,6 +49,7 @@ export interface PluginOAuthFlowsDeps {
   readonly check?: AccountChecker | undefined
   readonly redirects: OAuthRedirects
   readonly pendingStorage?: PendingOAuthStorage | undefined
+  readonly managedClients?: ManagedOAuthClients | undefined
   readonly installedClients?: InstalledOAuthClients | undefined
   readonly now: () => number
   readonly fetch?: typeof fetch
@@ -79,7 +81,8 @@ export const makePluginOAuthFlows = (deps: PluginOAuthFlowsDeps) => {
   }
 
   const finish = async (flow: PendingOAuthFlow, spec: PluginOAuthSpec, code: string) => {
-    const tokens = await exchangePluginCode(spec, flow, code, deps.fetch)
+    const fetchToken = tokenFetcher(spec, deps)
+    const tokens = await exchangePluginCode(spec, flow, code, fetchToken)
     const accountId = flow.accountId ?? randomUUID()
     const found = await fetchAccountIdentity(spec, tokens.access_token, deps.fetch)
     const checked = await checkSignIn(flow, accountId, tokens.access_token)
@@ -97,7 +100,13 @@ export const makePluginOAuthFlows = (deps: PluginOAuthFlowsDeps) => {
       input: OAuthStartInput
     ): Promise<PluginAccountOAuthStart> => {
       const oauth = requireOAuth(spec, server)
-      const client = await oauthClient(server, oauth, input.split, installedClients)
+      const client = await oauthClient(
+        server,
+        oauth,
+        input.split,
+        installedClients,
+        deps.managedClients
+      )
       const flowId = newFlowId()
       const nonce = newNonce()
       const redirect = await planRedirect(
@@ -223,14 +232,31 @@ const requireOAuth = (spec: PluginAccountSpec, server: McpServer): PluginOAuthSp
   throw new HttpFailure(400, `${server.name} doesn't sign in with OAuth`)
 }
 
+const tokenFetcher = (spec: PluginOAuthSpec, deps: PluginOAuthFlowsDeps): typeof fetch => {
+  const base = deps.fetch ?? fetch
+  if (spec.client !== "managed") return base
+  const clients = requireManaged(deps.managedClients)
+  const exchange = managedTokenFetch({ client: spec.provider, clients }, base)
+  return (url, init) => exchange(url instanceof Request ? url.url : url, init)
+}
+
+const requireManaged = (clients?: ManagedOAuthClients): ManagedOAuthClients => {
+  if (clients === undefined)
+    throw new HttpFailure(400, "Codevisor's shared client isn't available yet")
+  return clients
+}
+
 const oauthClient = async (
   server: McpServer,
   oauth: PluginOAuthSpec,
   split: SplitFieldValues,
-  installedClients: InstalledOAuthClients
+  installedClients: InstalledOAuthClients,
+  managed?: ManagedOAuthClients
 ): Promise<OAuthClient> => {
-  if (oauth.client === "managed")
-    throw new HttpFailure(400, "Codevisor's shared client isn't available yet")
+  if (oauth.client === "managed") {
+    const { clientId } = await requireManaged(managed).client(oauth.provider)
+    return { clientId }
+  }
   if (oauth.client === "installed") return installedClient(server, oauth, installedClients)
 
   return userClient(split)

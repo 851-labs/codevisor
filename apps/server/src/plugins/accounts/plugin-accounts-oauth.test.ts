@@ -423,3 +423,46 @@ describe("plugin account OAuth", () => {
     await expect(starting).rejects.toEqual(failure(404, "Account not found: missing"))
   })
 })
+
+it("uses the managed client for both code exchange and refresh without storing its secret", async () => {
+  const grants: string[] = []
+  const { accounts, signIn, server, clock, vault, storedCredential } = await oauthFixture(
+    (fake) => ({
+      label: "Managed",
+      fields: [],
+      oauth: fake.spec({ client: "managed", scopes: [] })
+    }),
+    { expiresIn: 3600 },
+    {
+      catalogId: "example.mail",
+      managedClients: {
+        client: async () => ({ clientId: "hosted", cloudCallback: false }),
+        exchange: async (provider, url, form) => {
+          const params = new URLSearchParams(form)
+          grants.push([provider, params.get("client_id"), params.get("grant_type")].join("/"))
+          if (
+            params.get("grant_type") === "refresh_token" &&
+            params.get("refresh_token") === "refresh-1"
+          )
+            return {
+              access_token: "access-2",
+              token_type: "Bearer",
+              refresh_token: "refresh-2",
+              expires_in: 3600
+            }
+          params.set("client_secret", "server-secret")
+          const response = await fetch(url, { method: "POST", body: params })
+          return response.json()
+        }
+      }
+    }
+  )
+  const { grant } = await signIn({ values: {} })
+  await accounts.completeOAuth(grant.state, grant.code)
+  const [account] = await accounts.list(server.id)
+  const ref = await storedCredential(account!.id)
+  expect(JSON.stringify((await vault.token(ref)).credential)).not.toContain("server-secret")
+  clock.advance(3600001)
+  expect((await vault.token(ref)).accessToken).toBe("access-2")
+  expect(grants).toEqual(["example/hosted/authorization_code", "example/hosted/refresh_token"])
+})

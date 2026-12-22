@@ -45,6 +45,13 @@ export interface PluginEventIngressDeps {
   readonly connections: PluginEventConnections
   readonly inboxes: CloudInboxApi
   readonly pluginKey: (server: McpServer) => string
+  readonly deviceId?: () => string | undefined
+  readonly githubRoute?: (
+    inboxId: string,
+    serverId: string,
+    accountId: string,
+    repos: string[]
+  ) => Promise<RouteConfig | undefined>
   readonly routeKeys: (serverId: string, accountId: string) => Promise<ReadonlyArray<string>>
 }
 
@@ -53,6 +60,24 @@ export const ingressMetaKey = "dev.codevisor/ingress"
 export const makePluginEventIngress = (deps: PluginEventIngressDeps): PluginEventIngress => {
   const routes = new Map<string, IngressRoute>()
   const subscribed = new Set<string>()
+  let activeSources: ReadonlyArray<EventSource> = []
+  const githubRoutes = new Map<string, { key: string; pending: Promise<RouteConfig | undefined> }>()
+  const bindGitHub = (inboxId: string, serverId: string, accountId: string) => {
+    const repos = watchedRepos(activeSources, serverId, accountId)
+    const register = deps.githubRoute
+    if (!repos.length || !register) return undefined
+    const key = JSON.stringify(repos)
+    const existing = githubRoutes.get(inboxId)
+    if (existing?.key === key) return existing.pending
+    const pending = Promise.resolve(existing?.pending)
+      .then(() => register(inboxId, serverId, accountId, repos))
+      .catch(() => undefined)
+    githubRoutes.set(inboxId, { key, pending })
+    void pending.finally(() => {
+      if (githubRoutes.get(inboxId)?.pending === pending) githubRoutes.delete(inboxId)
+    })
+    return pending
+  }
 
   const routeConfig = async (
     server: McpServer,
@@ -61,6 +86,11 @@ export const makePluginEventIngress = (deps: PluginEventIngressDeps): PluginEven
     inboxId: string
   ): Promise<RouteConfig | undefined> => {
     if (ingress.route === undefined) return undefined
+
+    if (ingress.route === "github") {
+      if (server.catalogId !== "dev.codevisor/github") return undefined
+      return bindGitHub(inboxId, server.id, accountId)
+    }
 
     const keys = await deps.routeKeys(server.id, accountId)
     if (keys.length === 0) return undefined
@@ -99,6 +129,7 @@ export const makePluginEventIngress = (deps: PluginEventIngressDeps): PluginEven
 
   return {
     refresh: async (sources) => {
+      activeSources = sources
       const wanted = await wantedInboxes(sources)
       for (const inboxId of wanted) {
         if (subscribed.has(inboxId)) continue
@@ -118,7 +149,7 @@ export const makePluginEventIngress = (deps: PluginEventIngressDeps): PluginEven
     },
     meta: async (serverId, accountId) => {
       const server = await serverNamed(serverId)
-      if (server === undefined) return {}
+      if (server === undefined || server.catalogId === "dev.codevisor/github") return {}
       return {
         [ingressMetaKey]: { ingress: (await provision(server, accountId)).map(ingressEntry) }
       }
@@ -190,7 +221,26 @@ const inboxTarget = (
   server: McpServer,
   accountId: string,
   ingress: PluginIngress
-): InboxTarget => ({ plugin: deps.pluginKey(server), accountId, ingress: ingress.name })
+): InboxTarget => ({
+  plugin: deps.pluginKey(server),
+  accountId,
+  ingress:
+    ingress.route === "github" ? `${ingress.name}.${deps.deviceId?.() ?? "local"}` : ingress.name
+})
+
+const watchedRepos = (
+  sources: ReadonlyArray<EventSource>,
+  serverId: string,
+  accountId: string
+): string[] => {
+  const repos = new Set<string>()
+  for (const source of sources) {
+    if (source.serverId !== serverId || source.accountId !== accountId) continue
+    const repo = source.arguments.repo
+    if (typeof repo === "string") repos.add(repo.toLowerCase())
+  }
+  return [...repos].toSorted()
+}
 
 const hashedRouteKey = (key: string): string =>
   createHash("sha256").update(key.trim().toLowerCase(), "utf8").digest("hex")

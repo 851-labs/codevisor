@@ -221,6 +221,7 @@ const opsContext = (environment: Environment, targetName: string) => {
     secrets: present(environment, [
       "FORWARD_SECRET",
       "RELAY_AUTHORIZE_TOKEN",
+      "GITHUB_PLUGIN_WEBHOOK_SECRET",
       "LINEAR_WEBHOOK_SECRET",
       "SENTRY_WEBHOOK_SECRET"
     ])

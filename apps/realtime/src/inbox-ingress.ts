@@ -44,6 +44,7 @@ const droppedHeaders = new Set([
   "trailer",
   "transfer-encoding",
   "upgrade",
+  "x-codevisor-verified-github",
   "cookie"
 ])
 

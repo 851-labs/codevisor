@@ -10,7 +10,7 @@ import type {
   PluginEventSubscriptionRecord
 } from "@codevisor/db"
 
-import { run } from "../../server-context.js"
+import { HttpFailure, run } from "../../server-context.js"
 import {
   builtinEventSources,
   type BuiltinEventSource,
@@ -197,7 +197,23 @@ const withAccount = async (
   const type = await types.find(request.plugin, request.event)
   if (type === undefined || builtinsOwn(deps, type.plugin)) return request
   const accountId = await deps.resolveAccount(type.plugin, request.accountId)
-  return accountId === undefined ? request : { ...request, accountId }
+  const resolved = accountId === undefined ? request : { ...request, accountId }
+  const schema = type.inputSchema
+  if (!schema || typeof schema !== "object" || !("x-codevisor-prepare" in schema)) return resolved
+  const connection = await deps.connections.connection(type.plugin)
+  const prepared = await connection
+    .request(
+      "codevisor/events/prepare",
+      { name: type.name, arguments: request.arguments ?? {} },
+      accountId ? { accountId } : {}
+    )
+    .catch((cause: unknown) => {
+      throw new HttpFailure(
+        400,
+        cause instanceof Error ? cause.message : "Could not prepare event subscription"
+      )
+    })
+  return { ...resolved, arguments: prepared }
 }
 
 const builtinMarker = (
