@@ -17,7 +17,7 @@ const environment = async () => {
   Object.assign(world.provider, { supportsLinuxImage: () => true })
   const feed = vi.fn(async (url: string) => {
     if (url === "https://updates.codevisor.dev/server/alpha.json")
-      return Response.json({ version: alpha, runnerArchiveBaseURL: base(alpha) })
+      return Response.json({ version: alpha, runnerArchiveBaseURL: base(alpha), runnerProtocol: 1 })
     if (url === "https://updates.codevisor.dev/server/stable.json")
       return Response.json({ version: stable })
     throw new Error("Unexpected manifest URL")
@@ -79,10 +79,9 @@ it("uses the app's default Codex account, then honors explicit changes only for 
     }
   ])
   expect(await start()).toBe("shared-another")
-  await expect(
-    runnerCredential(deps.environment, first!, "test-credential-id")
-  ).resolves.toMatchObject({
-    accountId: first
+  await expect(runnerCredential(deps.environment, first!, "test-credential-id")).resolves.toEqual({
+    id: "test-credential-id",
+    key: "a".repeat(43)
   })
   await expect(
     runnerCredential(deps.environment, first!, "second-credential-id")
@@ -120,7 +119,8 @@ it("only gives the joining runner its setup and keeps its identity across machin
   ).rejects.toMatchObject({ status: 403 })
   await expect(
     runnerCredential(deps.environment, "shared-test", "test-credential-id")
-  ).resolves.toMatchObject({ accountId: "shared-test" })
+  ).resolves.toEqual({ id: "test-credential-id", key: "a".repeat(43) })
+  expect(setups[0]).not.toHaveProperty("credential")
   expect(setups).toEqual([
     expect.objectContaining({
       gitToken: "test-git-token",
@@ -210,6 +210,20 @@ it("requires a confirmed archive before destroying a runner and restores its cha
   expect(await store.secret(deps.userId, "runner-key", id)).toBeUndefined()
 })
 
+it("uses the server for older runner archives that cannot connect to the native app", async () => {
+  const { world, manager, deps, request, signIn, feed } = await environment()
+  await signIn()
+  feed.mockResolvedValueOnce(Response.json({ version: alpha, runnerArchiveBaseURL: base(alpha) }))
+  const { id } = await manager.create(request)
+  await world.settled()
+  const record = await deps.records.existing(id)
+  expect(record.runner).toBeUndefined()
+  expect(record.state).toBe("ready")
+  expect(world.provider.machines.get(record.providerMachineId!)?.spec.linuxServerVersion).toBe(
+    alpha
+  )
+})
+
 it("keeps stable starts on the full server until promotion and skips unsupported projects and accounts", async () => {
   const { world, manager, deps, request, signIn, feed } = await environment()
   const first = await manager.create(request)
@@ -232,7 +246,7 @@ it("keeps stable starts on the full server until promotion and skips unsupported
   expect(world.provider.machines.get(old.providerMachineId!)?.spec.linuxServerVersion).toBe(stable)
   const promoted = "0.1.121"
   feed.mockResolvedValueOnce(
-    Response.json({ version: promoted, runnerArchiveBaseURL: base(promoted) })
+    Response.json({ version: promoted, runnerArchiveBaseURL: base(promoted), runnerProtocol: 1 })
   )
   const next = await manager.create({ ...request, releaseChannel: "stable" })
   await world.settled()

@@ -70,6 +70,7 @@ test("the core runs outside the server tree with native dependencies and no medi
   const link = join(work, "current")
   symlinkSync(root, link, "dir")
   await stageRunner(link, core, media)
+  assert.equal(readFileSync(join(core, "RUNNER_PROTOCOL"), "utf8").trim(), "1")
   rmSync(root, { recursive: true })
   const output = execFileSync(join(core, "bin/codevisor-runner"), { encoding: "utf8" })
   assert.equal(output.trim(), "nested resource")

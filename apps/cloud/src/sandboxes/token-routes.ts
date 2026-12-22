@@ -13,7 +13,7 @@ import { isStanding } from "./records.js"
 import { runnerCredential, setupForRunner } from "./runner-setup.js"
 import { sandboxServices } from "./services.js"
 import { requireConsent, sandboxBody, settledSandboxRequest } from "./settings-routes.js"
-import { credentialReferenceFor, sandboxToken } from "./tokens.js"
+import { credentialReferenceFor, sandboxToken, type CredentialReference } from "./tokens.js"
 
 export const sandboxTokenRoutes = new Hono<{ Bindings: CloudEnv }>()
 
@@ -55,12 +55,17 @@ sandboxTokenRoutes.post(
           isStanding(sandbox)
       )
       if (!assigned) throw new SandboxFailure(403, "Only your sandboxes get sign-ins this way")
+      let reference: CredentialReference
       if (assigned.runner)
-        await runnerCredential(deps.environment, assigned.runner.accountId, credentialId)
+        reference = await runnerCredential(
+          deps.environment,
+          assigned.runner.accountId,
+          credentialId
+        )
+      else reference = await credentialReferenceFor(deps.environment, credentialId)
       const crypto = services.runtime.signIns
       if (crypto === undefined) throw new SandboxFailure(503, "Sign-ins aren't available here")
       const { rejected } = await sandboxBody(c, TokenRequest)
-      const reference = await credentialReferenceFor(deps.environment, credentialId)
       const realtime = accountRealtime(c.env, machine.userId)
       const coordinate = async (
         command: CredentialCommand

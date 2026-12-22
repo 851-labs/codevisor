@@ -12,6 +12,8 @@ const linuxArtifacts = (manifest: unknown, version: string) => {
   const includesRunner =
     typeof manifest === "object" &&
     manifest !== null &&
+    "runnerProtocol" in manifest &&
+    manifest.runnerProtocol === 1 &&
     "runnerArchiveBaseURL" in manifest &&
     manifest.runnerArchiveBaseURL === base
   return { linuxServerVersion: version, ...(includesRunner ? { runnerArchiveBase: base } : {}) }

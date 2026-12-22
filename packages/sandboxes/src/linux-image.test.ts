@@ -44,7 +44,7 @@ it.each([
     const version = "0.1.121-alpha.3139"
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(Response.json({ version, runnerArchiveBaseURL }))
+      vi.fn().mockResolvedValue(Response.json({ version, runnerArchiveBaseURL, runnerProtocol: 1 }))
     )
     await expect(resolveSandboxRelease({ releaseChannel: "alpha" }, true)).resolves.toEqual({
       linuxServerVersion: version,

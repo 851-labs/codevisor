@@ -2,6 +2,7 @@ import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import type { AgentRuntimeService, HarnessAccountContext } from "@codevisor/agent-runtime"
+import type { HealthResponse, ServerInfo } from "@codevisor/api"
 import { HttpFailure, stringField } from "@codevisor/machine-routes"
 import { Effect, Schema } from "effect"
 
@@ -24,7 +25,7 @@ export const managedProject = (
   runtime: AgentRuntimeService,
   cloud: UploadClientOptions,
   dataDir: string,
-  deviceId: string
+  { deviceId, name: deviceName }: { deviceId: string; name: string }
 ) => {
   const token = async (rejected?: string) => {
     const url =
@@ -104,9 +105,20 @@ export const managedProject = (
           ]
         }
       ]
-    if (url.pathname === "/v1/health") {
-      const version = await readFile(join(dataDir, "../runner/VERSION"), "utf8")
-      return { ok: true, version: version.trim(), database: "cloud" }
+    if (url.pathname === "/v1/info" || url.pathname === "/v1/health") {
+      const version = (await readFile(join(dataDir, "../runner/VERSION"), "utf8")).trim()
+      if (url.pathname === "/v1/health")
+        return { ok: true, version, database: "ready" } satisfies HealthResponse
+      return {
+        id: deviceId,
+        cloudDeviceId: deviceId,
+        name: deviceName,
+        kind: "remote",
+        version,
+        platform: process.platform,
+        bindHost: "127.0.0.1",
+        features: ["canonical-chat-v1", "session-event-stream-v1", "transcript-pagination-v1"]
+      } satisfies ServerInfo & { cloudDeviceId: string }
     }
     if (url.pathname !== "/v1/harnesses" && url.pathname !== "/v1/capabilities") return undefined
     const requested = url.searchParams.get("harnessId")
