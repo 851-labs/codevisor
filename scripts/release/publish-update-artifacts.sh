@@ -41,7 +41,6 @@ archives=()
 for target in "${server_targets[@]}"; do
   archives+=("$artifact_dir/codevisor-server-$target.tar.gz")
 done
-runner_base=""
 if [[ "${LINUX_RUNNER:-false}" == true ]]; then
   for arch in x64 arm64; do
     for part in "" -net -node -media; do
@@ -59,11 +58,12 @@ for archive in "${archives[@]}"; do
   fi
 done
 
+runner_protocol=null
 if [[ "${LINUX_RUNNER:-false}" == true ]]; then
-  runner_base="$origin/$prefix"
+  runner_protocol=1
   for arch in x64 arm64; do
     if ! protocol="$(tar -xOzf "$artifact_dir/codevisor-runner-linux-$arch.tar.gz" ./RUNNER_PROTOCOL 2>/dev/null)" || [[ "$protocol" != 1 ]]; then
-      runner_base=""
+      runner_protocol=null
       break
     fi
   done
@@ -129,7 +129,8 @@ jq -n \
   --argjson buildNumber "$build_number" \
   --arg releasePageURL "https://github.com/$repository/releases/tag/$tag" \
   --arg origin "$origin/$prefix" \
-  --arg runnerBase "$runner_base" \
+  --argjson runner "${LINUX_RUNNER:-false}" \
+  --argjson runnerProtocol "$runner_protocol" \
   '{
     version: $version,
     buildNumber: $buildNumber,
@@ -141,7 +142,8 @@ jq -n \
         checksumURL: ($origin + "/codevisor-server-" + . + ".tar.gz.sha256")
       }
     }) | from_entries)
-  } + (if $runnerBase == "" then {} else {runnerArchiveBaseURL: $runnerBase, runnerProtocol: 1} end)' --args "${server_targets[@]}" > "$manifest"
+  } + (if $runner then {runnerArchiveBaseURL: $origin} else {} end)
+    + (if $runnerProtocol then {runnerProtocol: $runnerProtocol} else {} end)' --args "${server_targets[@]}" > "$manifest"
 aws s3 cp "$manifest" "s3://$bucket/server/$channel.json" \
   --endpoint-url "$R2_S3_API_ENDPOINT" \
   --content-type application/json \
