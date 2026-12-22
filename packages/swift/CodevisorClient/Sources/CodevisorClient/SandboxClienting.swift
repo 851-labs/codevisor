@@ -13,6 +13,7 @@ public protocol SandboxClienting: Sendable {
   func deleteSandboxProfile(id: String) async throws
   func sandboxAvailability() async throws -> [ServerSandboxAvailability]
   func sandboxes() async throws -> [ServerSandbox]
+  func sandbox(id: String) async throws -> ServerSandbox
   func destroySandbox(id: String) async throws
   func wakeSandbox(id: String) async throws -> ServerSandbox
   func createSandbox(_ request: ServerSandboxRequest) async throws -> ServerSandbox

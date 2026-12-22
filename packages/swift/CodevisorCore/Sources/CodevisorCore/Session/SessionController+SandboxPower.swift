@@ -43,7 +43,17 @@ extension SessionController {
       try await Task.sleep(for: .seconds(180))
       self?.sandboxWakeFailure = Self.sandboxWakeFailure
     }
-    defer { timeout.cancel() }
+    let refresh = Task { [weak self] in
+      while self?.sandboxPower == .waking {
+        try await Task.sleep(for: .seconds(2))
+        guard let self else { return }
+        await machines?.refreshSandboxWake(forMachineId: project.serverId)
+      }
+    }
+    defer {
+      timeout.cancel()
+      refresh.cancel()
+    }
     await reconnectOnceAwake()
   }
 

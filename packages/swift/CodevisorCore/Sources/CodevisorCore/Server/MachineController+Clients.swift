@@ -95,6 +95,19 @@ extension MachineController {
     }
   }
 
+  func refreshSandboxWake(forMachineId id: String) async {
+    guard let pending = sandboxPower(forMachineId: id), pending.power == .waking,
+      let cloud = cloudMachine(forMachineId: id), let origin = cloud.ephemeral,
+      let owner = sandboxOwnerClient(of: origin),
+      let sandbox = try? await owner.sandbox(id: pending.sandboxId),
+      !Task.isCancelled, sandboxPower(forMachineId: id) == pending,
+      sandbox.id == pending.sandboxId, sandbox.deviceId == cloud.deviceId, sandbox.resolvedState == .ready,
+      sandbox.power == nil || sandbox.power == SandboxPower.paused.rawValue
+    else { return }
+    sandboxMachineProfiles.setPower(
+      sandbox.power.flatMap(SandboxPower.init), device: cloud.deviceId, ownedBy: origin.ownerDeviceId)
+  }
+
   private func requestSandboxWake(forMachineId id: String) async throws {
     guard let paused = sandboxPower(forMachineId: id), paused.power == .paused else { return }
     guard let cloud = cloudMachine(forMachineId: id), let origin = cloud.ephemeral,

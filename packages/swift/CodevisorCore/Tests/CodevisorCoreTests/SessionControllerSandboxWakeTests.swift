@@ -59,8 +59,8 @@ struct SessionControllerSandboxWakeTests {
     #expect(fixture.chat.promptedTexts == ["try again"])
   }
 
-  @Test("A woken sandbox that is back online holds the message until its owner says the wake finished")
-  func sendWaitsForTheOwnerToFinishTheWake() async throws {
+  @Test("Sending waits for owner confirmation even if the wake notification is missed", arguments: [true, false])
+  func sendWaitsForTheOwnerToFinishTheWake(notified: Bool) async throws {
     let fixture = try WakeFixture()
     defer { fixture.tearDown() }
     await fixture.machines.loadSandboxMachineProfiles()
@@ -76,11 +76,13 @@ struct SessionControllerSandboxWakeTests {
 
     #expect(fixture.controller.sandboxPower == .waking)
     #expect(fixture.controller.sendReadiness == .settingUp)
+    #expect(fixture.chat.promptedTexts.isEmpty)
 
     fixture.finishWake()
-    await fixture.machines.loadSandboxMachineProfiles()
-    await fixture.chat.promptRequests.wait()
+    if notified { await fixture.machines.loadSandboxMachineProfiles() }
+    await fixture.chat.promptRequests.cancellableWait()
     await awaitObserved { !fixture.controller.hasUnsentMessages }
+    #expect(fixture.owner.wokenIds == ["sbx"])
     #expect(fixture.chat.promptedTexts == ["wake up"])
   }
 
