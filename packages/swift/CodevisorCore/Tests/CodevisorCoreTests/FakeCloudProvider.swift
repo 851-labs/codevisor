@@ -1,3 +1,4 @@
+import CodevisorCloud
 import Foundation
 import Observation
 import Testing
@@ -57,6 +58,7 @@ final class FakeCloudProvider: CloudMachineProviding {
   var isCloudSignedIn = true
   var cloudMachines: [CloudMachine] = []
   var isCloudRosterVerified = true
+  var appDeviceIdentity: CloudAppDeviceIdentity?
   var sandboxClient: CloudSandboxClient?
   var loopbackURLsByDeviceId: [String: URL] = [:]
   var loopbackRevisionsByDeviceId: [String: UInt64] = [:]

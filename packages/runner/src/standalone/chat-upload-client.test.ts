@@ -1,6 +1,8 @@
 import { CHAT_KEY_HEADER } from "@codevisor/api"
+import { chatAddress, chatCipher, toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import { describe, expect, it } from "vitest"
 
+import { chatRecoveryClient } from "./chat-recovery.js"
 import { chatUploadClient, UploadRefused } from "./chat-upload-client.js"
 import { discoverEndpoints } from "./standalone-config.js"
 
@@ -13,6 +15,33 @@ const answering = (status: number, body: unknown) => {
   return { requests, fetchImpl }
 }
 
+it("accepts recovery data only for the requested chat and prompt", async () => {
+  const cipher = await chatCipher(new Uint8Array(32).fill(1))
+  const recovery = {
+    start: { type: "start", commandId: "assignment", harnessId: "codex", cwd: "/work" },
+    recap: "previous turn"
+  }
+  const sealed = await cipher.seal(chatAddress("a", "recovery", "p"), JSON.stringify(recovery))
+  const { requests, fetchImpl } = answering(200, { sealed })
+  const options = {
+    api: () => "https://api.example",
+    apiKey: "machine",
+    keyFor: () => toBase64Url(new Uint8Array(32).fill(1)),
+    fetch: fetchImpl
+  }
+  const recover = chatRecoveryClient(options)
+  await expect(recover("a", "p")).resolves.toEqual(recovery)
+  expect(requests[0]?.url).toBe("https://api.example/api/machine/chats/a/recovery/p")
+  expect(requests[0]?.init?.headers).toMatchObject({
+    "x-api-key": "machine",
+    [CHAT_KEY_HEADER]: options.keyFor()
+  })
+  await expect(recover("b", "p")).rejects.toThrow()
+  await expect(recover("a", "old")).rejects.toThrow()
+  const stale = chatRecoveryClient({ ...options, fetch: answering(409, {}).fetchImpl })
+  await expect(stale("a", "p")).resolves.toBeUndefined()
+})
+
 const batch = { journal: "j", after: 0, events: [{ seq: 1, kind: "session.output", payload: {} }] }
 
 describe("chat upload client", () => {
@@ -21,7 +50,7 @@ describe("chat upload client", () => {
     const post = chatUploadClient({
       api: () => "https://api.example",
       apiKey: "machine-key",
-      chatKey: "chat-key",
+      keyFor: () => "chat-key",
       fetch: fetchImpl
     })
 
@@ -34,7 +63,7 @@ describe("chat upload client", () => {
   })
 
   it("reads a resend request, and refuses anything else", async () => {
-    const options = { api: () => "https://api.example", apiKey: "k", chatKey: "c" }
+    const options = { api: () => "https://api.example", apiKey: "k", keyFor: () => "c" }
     const resend = chatUploadClient({
       ...options,
       fetch: answering(409, { resendAfter: 4 }).fetchImpl

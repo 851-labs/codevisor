@@ -1,15 +1,12 @@
 import { AgentRuntimeError } from "@codevisor/agent-runtime"
 import type { TranscriptItem } from "@codevisor/api"
+import { CONVERSATION_RECAP_MAX_CHARS, conversationRecap } from "@codevisor/chat-store"
 
 import { run, type CodevisorServerServices } from "../server-context.js"
 
-export const CONVERSATION_RECAP_MAX_CHARS = 24_000
+export { CONVERSATION_RECAP_MAX_CHARS }
 
 const RECAP_PAGE_SIZE = 50
-
-const RECAP_INTRO =
-  "The agent couldn't resume this chat's earlier session, so this is a new session. " +
-  "Here is the conversation so far, for context:"
 
 const pendingRecaps = new WeakMap<CodevisorServerServices, Map<string, string>>()
 
@@ -28,18 +25,8 @@ export const rememberConversationRecap = async (
   services: CodevisorServerServices,
   sessionId: string
 ): Promise<void> => {
-  const lines = recentLines(earlierItems(await recentItems(services, sessionId)).map(recapLine))
-  if (lines.length === 0) return
-  recapsFor(services).set(
-    sessionId,
-    [
-      "<codevisor-earlier-conversation>",
-      RECAP_INTRO,
-      "",
-      ...lines,
-      "</codevisor-earlier-conversation>"
-    ].join("\n")
-  )
+  const recap = conversationRecap(earlierItems(await recentItems(services, sessionId)))
+  if (recap !== "") recapsFor(services).set(sessionId, recap)
 }
 
 export const withConversationRecap = (
@@ -75,18 +62,4 @@ const earlierItems = (
 ): ReadonlyArray<TranscriptItem> => {
   const spoken = conversation.filter((item) => item.text.trim() !== "")
   return spoken.at(-1)?.role === "user" ? spoken.slice(0, -1) : spoken
-}
-
-const recapLine = (item: TranscriptItem): string =>
-  `${item.role === "user" ? "User" : "Assistant"}: ${item.text.trim()}\n`
-
-const recentLines = (lines: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const kept: Array<string> = []
-  let size = 0
-  for (const line of lines.toReversed()) {
-    if (size + line.length > CONVERSATION_RECAP_MAX_CHARS) break
-    kept.unshift(line)
-    size += line.length
-  }
-  return kept
 }

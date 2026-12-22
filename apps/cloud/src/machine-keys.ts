@@ -30,6 +30,12 @@ export const metadataDeviceId = (raw: string | null): string | undefined => {
   return typeof value.deviceId === "string" ? value.deviceId : undefined
 }
 
+export const metadataPublicKey = (raw: string | null): string | undefined => {
+  const value = decodedMetadata(raw)
+  if (typeof value !== "object" || value === null || !("publicKey" in value)) return undefined
+  return typeof value.publicKey === "string" ? value.publicKey : undefined
+}
+
 interface StoredKey {
   readonly referenceId: string
   readonly metadata: string | null

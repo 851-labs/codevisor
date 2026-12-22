@@ -37,6 +37,8 @@ export interface FakeSandboxWorld {
   readonly settled: () => Promise<void>
   workspaces: Array<{ readonly id: string; readonly isArchived: boolean }>
   archiveStores: boolean
+  joiningDevice: string
+  agents: Array<{ readonly updatedAt: string; readonly state: string }>
   saved: { readonly chats: number; readonly work: boolean }
   harnessAuth: Array<string>
 }
@@ -73,7 +75,12 @@ export const fakeSandboxWorld = async (
   const removed: Array<string> = []
   const redeemed = new Map<string, string>()
   let invitedSandboxId: string | undefined
-  const world: Pick<FakeSandboxWorld, "archiveStores" | "saved" | "harnessAuth" | "workspaces"> = {
+  const world: Pick<
+    FakeSandboxWorld,
+    "archiveStores" | "saved" | "harnessAuth" | "workspaces" | "joiningDevice" | "agents"
+  > = {
+    joiningDevice: "sandbox-device",
+    agents: [],
     workspaces: [],
     archiveStores: true,
     saved: { chats: 2, work: true },
@@ -85,9 +92,9 @@ export const fakeSandboxWorld = async (
       request.script.includes("auth login --invite") ||
       request.script.includes("/v1/cloud/connect")
     ) {
-      if (invitedSandboxId !== undefined) redeemed.set(invitedSandboxId, "sandbox-device")
+      if (invitedSandboxId !== undefined) redeemed.set(invitedSandboxId, world.joiningDevice)
       presences.push({
-        deviceId: "sandbox-device",
+        deviceId: world.joiningDevice,
         name: request.script.match(/--name '([^']+)'/)?.[1] ?? "?",
         publicKey: "sandbox-public-key",
         online: true,
@@ -147,7 +154,7 @@ export const fakeSandboxWorld = async (
       return ok(JSON.stringify({ workspaceId: "ws-1", chats: true, work: true }))
     if (path !== "/v1/gateway/invoke") return ok("{}")
     const toolPath = field(body, "path")
-    if (toolPath === "codevisor.agents.list") return tool({ items: [] })
+    if (toolPath === "codevisor.agents.list") return tool({ items: world.agents })
     if (toolPath === "codevisor.shell.activity") return tool({ running: 0 })
     return tool({})
   }

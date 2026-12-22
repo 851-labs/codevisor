@@ -26,17 +26,19 @@ import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
 import { sandboxReach } from "./sandbox-reach.js"
 import {
+  checkpointSandbox,
   cleanFailedProvision,
   destroySandbox,
   recipientsFor,
   releaseUnplaced,
   resumeDestroy
 } from "./teardown.js"
-import { tendSandbox } from "./tend.js"
+import { lostSandbox, tendSandbox } from "./tend.js"
 
 export const CLOUD_CREATOR = "codevisor-cloud"
 
 export interface SandboxManager {
+  readonly checkpoint: (deviceId: string) => Promise<void>
   readonly create: (request: CreateSandboxRequest) => Promise<Sandbox>
   readonly start: (id: string) => Promise<Sandbox>
   readonly stop: (id: string) => Promise<Sandbox>
@@ -113,8 +115,15 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     return sandbox
   }
 
-  const create = async (asked: CreateSandboxRequest, failed?: Sandbox): Promise<Sandbox> => {
-    const request = await withArchivedOrigin(deps, asked)
+  const create = async (asked: CreateSandboxRequest, failed?: StoredSandbox): Promise<Sandbox> => {
+    const replacing = failed?.replacingDevice
+    let request = asked
+    let previousDeviceIds = failed?.previousDeviceIds
+    if (!replacing && asked.restoreFrom) {
+      const saved = await deps.records.existing(asked.restoreFrom)
+      request = await withArchivedOrigin(deps, asked, saved)
+      previousDeviceIds = saved.previousDeviceIds
+    }
     const profile = await deps.catalog.profile(request.profileId)
     if (profile === undefined)
       throw new SandboxFailure(404, `No sandbox profile ${request.profileId}`)
@@ -155,8 +164,13 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         : { workspaceId: request.workspaceId.toLowerCase() }),
       ...(request.defersWorkspace === true ? { defersWorkspace: true } : {}),
       ...(request.harnessId === undefined ? {} : { harnessId: request.harnessId }),
-      ...(request.agent === undefined ? {} : { agent: request.agent }),
-      ...(request.restoresWorkspace === true ? { restoresWorkspace: true } : {}),
+      ...(request.agent === undefined || replacing ? {} : { agent: request.agent }),
+      ...(replacing ? { replacingDevice: replacing } : {}),
+      ...(previousDeviceIds ? { previousDeviceIds } : {}),
+      ...(replacing && failed?.agentId ? { agentId: failed.agentId } : {}),
+      ...((replacing && request.restoreFrom === id) || request.restoresWorkspace === true
+        ? { restoresWorkspace: true }
+        : {}),
       ...(request.hasSavedWork === true ? { hasSavedWork: true } : {}),
       ...(request.hasSavedChats === true ? { hasSavedChats: true } : {}),
       ...(request.restoreFrom === undefined ? {} : { restoreFrom: request.restoreFrom })
@@ -177,11 +191,18 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
             await releaseUnplaced(deps, failed)
             await record.replace(sandbox)
           } catch (cause) {
+            const current = await deps.records.existing(id)
+            if (current.setupOwner === queued.setupOwner && current.cancelled) {
+              const { setupOwner: _owner, ...cancelled } = current
+              await record.replace({ ...cancelled, state: "failed" })
+              await cleanFailedProvision(deps, await deps.records.existing(id))
+              return
+            }
             await record.replace({ ...failed, error: messageOf(cause) })
             throw cause
           }
         }
-        return provision(deps, sandbox)
+        await provision(deps, sandbox)
       },
       queued
     )
@@ -190,9 +211,42 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
 
   return {
     create,
+    checkpoint: async (deviceId) => {
+      const sandbox = (await deps.records.list()).find(
+        (item) =>
+          item.createdOn === CLOUD_CREATOR &&
+          item.deviceId === deviceId &&
+          item.state === "ready" &&
+          !item.power &&
+          item.workspaceId &&
+          item.providerMachineId
+      )
+      if (!sandbox || busy.has(key(sandbox.id))) return
+      busy.set(key(sandbox.id), "checking")
+      try {
+        const { provider } = await connectFor(deps, sandbox)
+        await checkpointSandbox(deps, sandbox, sandboxReach(provider, sandbox))
+      } finally {
+        await finish(sandbox.id)
+      }
+    },
     start: async (id) => {
-      const sandbox = await standing(id)
+      let sandbox = await standing(id)
       if (sandbox.power === undefined) return sandbox
+      if (
+        sandbox.checkpointAt !== undefined &&
+        !sandbox.pausedSnapshot &&
+        sandbox.providerMachineId
+      ) {
+        const { provider } = await connectFor(deps, sandbox)
+        if ((await provider.status(sandbox.providerMachineId)).state === "gone") {
+          const lost = await lostSandbox(deps, sandbox)
+          if (lost?.replacingDevice && lost.restoreFrom === id) sandbox = lost
+        }
+      }
+      if (sandbox.replacingDevice && sandbox.restoreFrom === id && sandbox.profileId) {
+        return create({ ...sandbox, profileId: sandbox.profileId }, sandbox)
+      }
       await exclusively(id, () => startSandbox(deps, sandbox))
       return { ...sandbox, power: "waking" }
     },
@@ -363,10 +417,9 @@ const syncedChannel = async (deps: ManagerDeps): Promise<"stable" | "alpha"> => 
 
 const withArchivedOrigin = async (
   deps: ManagerDeps,
-  request: CreateSandboxRequest
+  request: CreateSandboxRequest,
+  archived: StoredSandbox
 ): Promise<CreateSandboxRequest> => {
-  if (request.restoreFrom === undefined) return request
-  const archived = await deps.records.existing(request.restoreFrom)
   if (archived.state !== "archived" || archived.workspaceId === undefined) {
     throw new SandboxFailure(409, `${archived.name} isn't archived with a workspace to restore`)
   }

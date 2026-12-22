@@ -24,7 +24,9 @@ import type { CloudEnv } from "../env.js"
 import type { AuthenticatedMachine } from "../machine-auth.js"
 import { requireMachine, type MachineEnv } from "../machine-auth.js"
 import { accountRealtime } from "../realtime.js"
+import { SandboxFailure } from "../sandboxes/errors.js"
 import { dispatchNextPrompt, type PromptCommand, type TurnState } from "./chat-prompts.js"
+import { recoverChat } from "./chat-recovery.js"
 import { renderTouchedItems } from "./chat-render.js"
 import { cloudChatStore } from "./cloud-chat-store.js"
 import { postgresChatRows, type PostgresChatRows } from "./postgres-chat-rows.js"
@@ -94,12 +96,17 @@ export const afterCommit = async (
   chat: Pick<ChatRecordRow, "chatId" | "userId" | "deviceId">,
   cipher: ChatCipher,
   revision: number,
-  command: PromptCommand | undefined
+  command: PromptCommand | undefined,
+  sealedKey?: string
 ): Promise<void> => {
   const account = accountRealtime(env, chat.userId, request)
   if (command !== undefined) {
     const sealed = await cipher.seal(chatAddress(chat.chatId, "command"), JSON.stringify(command))
-    await account.queueChatCommand(chat.deviceId, { chatId: chat.chatId, sealed })
+    await account.queueChatCommand(chat.deviceId, {
+      chatId: chat.chatId,
+      sealed,
+      ...(sealedKey ? { sealedKey } : {})
+    })
   }
   await account.chatChanged(chat.chatId, revision).catch(() => undefined)
 }
@@ -107,6 +114,24 @@ export const afterCommit = async (
 export const chatRoutes = new Hono<MachineEnv>()
 
 chatRoutes.use("/api/machine/chats/*", requireMachine)
+
+chatRoutes.get("/api/machine/chats/:chatId/recovery/:promptId", async (c) => {
+  c.header("Cache-Control", "no-store")
+  const key = decodedKey(c.req.header(CHAT_KEY_HEADER))
+  if (key === undefined) return c.json({ error: "this chat's key is missing" }, 400)
+  const { chatId, promptId } = c.req.param()
+  try {
+    const cipher = await chatCipher(key)
+    const sealed = await c.env.DB.transaction((tx) =>
+      recoverChat(tx, c.var.machine, cipher, chatId, promptId)
+    )
+    return c.json({ sealed })
+  } catch (cause) {
+    if (cause instanceof SandboxFailure) return c.json({ error: cause.message }, cause.status)
+    if (cause instanceof ChatKeyRejected) return c.json({ error: cause.message }, 403)
+    throw cause
+  }
+})
 
 chatRoutes.post(
   "/api/machine/chats/:chatId/events",

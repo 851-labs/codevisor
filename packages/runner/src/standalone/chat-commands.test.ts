@@ -2,13 +2,17 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import type { AgentRuntimeService, RuntimeEvent } from "@codevisor/agent-runtime"
+import {
+  AgentRuntimeError,
+  type AgentRuntimeService,
+  type RuntimeEvent
+} from "@codevisor/agent-runtime"
 import { Effect } from "effect"
 import { describe, expect, it, onTestFinished } from "vitest"
 
 import { idleRuntime } from "../test-support.js"
 import { openChatBindings } from "./chat-bindings.js"
-import { makeChatCommands } from "./chat-commands.js"
+import { makeChatCommands, type ChatCommandsOptions } from "./chat-commands.js"
 
 const dataDir = () => {
   const directory = mkdtempSync(join(tmpdir(), "runner-chats-"))
@@ -71,12 +75,17 @@ const recordingRuntime = () => {
   return { runtime, calls, finishTurn: () => turns.shift()?.() }
 }
 
-const commandsFor = (directory: string, runtime: AgentRuntimeService) => {
+const commandsFor = (
+  directory: string,
+  runtime: AgentRuntimeService,
+  recover: ChatCommandsOptions["recover"] = async () => undefined
+) => {
   const events: Array<readonly [string, RuntimeEvent]> = []
   const bindings = openChatBindings(directory)
   const commands = makeChatCommands({
     runtime,
     bindings,
+    recover,
     sink: (chatId) => (event) => {
       events.push([chatId, event])
     },
@@ -88,6 +97,89 @@ const commandsFor = (directory: string, runtime: AgentRuntimeService) => {
 const start = { type: "start", commandId: "s1", harnessId: "claude", cwd: "/work" } as const
 
 describe("chat commands", () => {
+  it("recovers a chat on an empty disk once and continues in its new session", async () => {
+    const directory = dataDir()
+    const agent = recordingRuntime()
+    const requests: Array<string> = []
+    const { commands } = commandsFor(directory, agent.runtime, async (chatId, promptId) => {
+      requests.push(chatId + "/" + promptId)
+      return { start, recap: "Earlier conversation" }
+    })
+    const prompt = { type: "prompt", assignmentId: "s1", promptId: "p1", text: "continue" } as const
+    await commands.run("chat", prompt)
+    agent.finishTurn()
+    await commands.idle()
+    await commands.run("chat", prompt)
+    await commands.run("chat", { ...prompt, promptId: "p2", text: "more" })
+    agent.finishTurn()
+    await commands.idle()
+    expect(requests).toEqual(["chat/p1"])
+    expect(agent.calls).toEqual([
+      "create claude /work",
+      "prompt agent-1 Earlier conversation\n\ncontinue",
+      "prompt agent-1 more"
+    ])
+    expect(openChatBindings(directory).get("chat")).toMatchObject({
+      agentSessionId: "agent-1",
+      assignmentId: "s1"
+    })
+  })
+
+  it("declines stale deliveries and replaces a stale disk binding after a transfer back", async () => {
+    const agent = recordingRuntime()
+    const { commands } = commandsFor(dataDir(), agent.runtime, async (_, id) =>
+      id === "old" ? undefined : { start: { ...start, commandId: "new", cwd: "/moved" }, recap: "" }
+    )
+    const prompt = {
+      type: "prompt",
+      promptId: "old",
+      assignmentId: "new",
+      text: "continue"
+    } as const
+    await commands.run("chat", prompt)
+    await commands.run("chat", start)
+    await commands.run("chat", { ...prompt, promptId: "current" })
+    agent.finishTurn()
+    await commands.idle()
+    expect(agent.calls).toEqual([
+      "create claude /work",
+      "create claude /moved",
+      "prompt agent-1 continue"
+    ])
+  })
+
+  it("uses a recap for a lost conversation but surfaces other load failures without starting over", async () => {
+    for (const conversationMissing of [true, false]) {
+      const directory = dataDir()
+      await commandsFor(directory, recordingRuntime().runtime).commands.run("chat", start)
+      const agent = recordingRuntime()
+      const runtime = {
+        ...agent.runtime,
+        loadAgentSession: () =>
+          Effect.fail(
+            new AgentRuntimeError({
+              operation: "loadSession",
+              message: "unavailable",
+              conversationMissing
+            })
+          )
+      }
+      const { commands, events } = commandsFor(directory, runtime, async () => ({
+        start,
+        recap: "recap"
+      }))
+      await commands.run("chat", { type: "prompt", promptId: "more", text: "next" })
+      agent.finishTurn()
+      await commands.idle()
+      if (conversationMissing)
+        expect(agent.calls).toEqual(["create claude /work", "prompt agent-1 recap\n\nnext"])
+      else {
+        expect(agent.calls).toEqual([])
+        expect(events[0]?.[1].kind).toBe("session.error")
+      }
+    }
+  })
+
   it("starts a chat's session, runs its prompts once, and remembers the turn until it ends", async () => {
     const directory = dataDir()
     const { runtime, calls, finishTurn } = recordingRuntime()

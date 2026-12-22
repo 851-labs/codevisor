@@ -166,7 +166,16 @@ const openThread = (
   }
   if (source.resumeThreadId === undefined) return client.request("thread/start", { cwd, config })
 
-  return client.request("thread/resume", { cwd, threadId: source.resumeThreadId, config })
+  return client
+    .request("thread/resume", { cwd, threadId: source.resumeThreadId, config })
+    .catch((cause: unknown) => {
+      if (
+        cause instanceof Error &&
+        /thread not found|no rollout found for thread/i.test(cause.message)
+      )
+        throw Object.assign(cause, { conversationMissing: true })
+      throw cause
+    })
 }
 
 const threadIdFrom = (response: unknown): string | undefined =>

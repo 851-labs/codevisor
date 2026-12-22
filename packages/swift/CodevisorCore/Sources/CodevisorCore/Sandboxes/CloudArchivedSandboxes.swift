@@ -16,6 +16,7 @@ public final class CloudArchivedSandboxes {
   @ObservationIgnored private var names: [String: String] = [:]
   @ObservationIgnored private var restoring: Set<String> = []
   @ObservationIgnored private var isRefreshing = false
+  @ObservationIgnored private var onlineGuests: Set<String> = []
   @ObservationIgnored private var sharedWith: [String: Set<String>] = [:]
   private let migration: SandboxArchiveMigration?
 
@@ -39,6 +40,17 @@ public final class CloudArchivedSandboxes {
     errorMessage = nil
   }
 
+  func machinesChanged() async {
+    guard let cloud = provider(), cloud.isCloudRosterVerified else { return }
+    let guests = Set(
+      cloud.cloudMachines.filter {
+        $0.online && $0.ephemeral?.ownerDeviceId == "codevisor-cloud"
+      }.map(\.deviceId))
+    let joined = guests.subtracting(onlineGuests)
+    onlineGuests = guests
+    if !joined.isEmpty { await refresh() }
+  }
+
   public func refresh() async {
     guard !isRefreshing, let cloud = provider(), let client = cloud.sandboxClient else { return }
     isRefreshing = true
@@ -48,6 +60,15 @@ public final class CloudArchivedSandboxes {
         CloudSandboxDevice(deviceId: identity.deviceId, publicKey: identity.publicKey, name: ThisDevice.name))
     }
     guard let all = try? await client.sandboxes() else { return }
+    if let identity = cloud.appDeviceIdentity {
+      for sandbox in all
+      where sandbox.createdOn == "codevisor-cloud"
+        && [.bootstrapping, .syncing, .cloning].contains(sandbox.resolvedState)
+        && sandbox.keptInCloud == true && sandbox.restoresWorkspace == true
+      {
+        await shareCheckpoint(sandbox, cloud: cloud, identity: identity, client: client)
+      }
+    }
     let waiting = all.filter { $0.resolvedState == .archived && $0.keptInCloud == true }
     keep(waiting)
     await migration?.run(all, client: client)
@@ -81,6 +102,21 @@ public final class CloudArchivedSandboxes {
       restoring.remove(sandbox.id)
       publishKept()
     }
+  }
+
+  private func shareCheckpoint(
+    _ sandbox: ServerSandbox, cloud: any CloudMachineProviding, identity: CloudAppDeviceIdentity,
+    client: CloudSandboxClient
+  ) async {
+    guard let deviceId = sandbox.deviceId, sharedWith[sandbox.id]?.contains(deviceId) != true else { return }
+    if !cloud.cloudMachines.contains(where: { $0.deviceId == deviceId }) {
+      await cloud.refreshCloudMachines()
+    }
+    guard cloud.isCloudRosterVerified, let machine = cloud.cloudMachines.first(where: { $0.deviceId == deviceId }),
+      machine.ephemeral?.ownerDeviceId == "codevisor-cloud", machine.ephemeral?.provider == sandbox.vendor
+    else { return }
+    let device = SealedPackage.Device(deviceId: deviceId, publicKey: machine.publicKey)
+    await catchUp(on: sandbox, devices: [device], identity: identity, client: client)
   }
 
   private func keep(_ waiting: [ServerSandbox]) {
@@ -121,7 +157,7 @@ public final class CloudArchivedSandboxes {
     on sandbox: ServerSandbox, devices: [SealedPackage.Device], identity: CloudAppDeviceIdentity,
     client: CloudSandboxClient
   ) async {
-    let readingName = names[sandbox.id] == nil
+    let readingName = sandbox.resolvedState == .archived && names[sandbox.id] == nil
     let deviceIds = Set(devices.map(\.deviceId))
     let sharing = sharedWith[sandbox.id] != deviceIds
     guard readingName || sharing, let raw = try? await client.sandboxArchive(id: sandbox.id),

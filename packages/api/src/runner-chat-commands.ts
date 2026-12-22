@@ -14,9 +14,16 @@ export const RunnerChatStartCommand = Schema.Struct({
 export const RunnerChatPromptCommand = Schema.Struct({
   type: Schema.Literal("prompt"),
   promptId: Schema.String,
+  assignmentId: Schema.optionalKey(Schema.String),
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(AttachmentRef))
 })
+
+export const RunnerChatRecovery = Schema.Struct({
+  start: RunnerChatStartCommand,
+  recap: Schema.String
+})
+export type RunnerChatRecovery = typeof RunnerChatRecovery.Type
 
 export const RunnerChatSteerCommand = Schema.Struct({
   type: Schema.Literal("steer"),
@@ -71,6 +78,7 @@ export const runnerChatCommandId = (command: RunnerChatCommand): string => {
 }
 
 export const SealedChatCommand = Schema.Struct({
+  sealedKey: Schema.optional(Schema.String),
   chatId: Schema.String,
   sealed: Schema.String
 })

@@ -94,9 +94,11 @@ export const dispatchNextPrompt = (
         })
       )
     )
+    const start = yield* rows.runnerStart
     const command: PromptCommand = {
       type: "prompt",
       promptId: next.promptId,
+      ...(start === undefined ? {} : { assignmentId: start.commandId }),
       text: stored.text,
       ...(attachments.length === 0 ? {} : { attachments })
     }

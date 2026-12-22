@@ -196,6 +196,13 @@ describe("http helpers", () => {
         throw new Error("bad image")
       })
     ).rejects.toMatchObject({ status: 422 })
+    const missing = Object.assign(new Error("Cannot find package 'sharp'"), {
+      code: "ERR_MODULE_NOT_FOUND"
+    })
+    await expect(servedMediaPreview(async () => Promise.reject(missing))).rejects.toMatchObject({
+      status: 422,
+      code: "preview_unavailable"
+    })
     const fault = Object.assign(new Error("disk"), { code: "EIO" })
     await expect(servedMediaPreview(async () => Promise.reject(fault))).rejects.toBe(fault)
   })

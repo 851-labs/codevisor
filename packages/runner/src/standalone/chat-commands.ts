@@ -1,5 +1,13 @@
-import type { AgentRuntimeService, RuntimeEventSink } from "@codevisor/agent-runtime"
-import { runnerChatCommandId, type RunnerChatCommand } from "@codevisor/api"
+import {
+  AgentRuntimeError,
+  type AgentRuntimeService,
+  type RuntimeEventSink
+} from "@codevisor/agent-runtime"
+import {
+  runnerChatCommandId,
+  type RunnerChatCommand,
+  type RunnerChatRecovery
+} from "@codevisor/api"
 import { Effect } from "effect"
 
 import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
@@ -7,6 +15,7 @@ import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
 export interface ChatCommandsOptions {
   readonly runtime: AgentRuntimeService
   readonly bindings: ChatBindings
+  readonly recover: (chatId: string, promptId: string) => Promise<RunnerChatRecovery | undefined>
   readonly sink: (chatId: string) => RuntimeEventSink
   readonly log: (line: string) => void
 }
@@ -17,9 +26,19 @@ export interface ChatCommands {
   readonly idle: () => Promise<void>
 }
 
+const bindingFor = (start: RunnerChatRecovery["start"]): ChatBinding => ({
+  assignmentId: start.commandId,
+  harnessId: start.harnessId,
+  cwd: start.cwd,
+  ...(start.configSelections === undefined ? {} : { configSelections: start.configSelections })
+})
+
+type Prompt = Extract<RunnerChatCommand, { type: "prompt" }>
+
 export const makeChatCommands = ({
   runtime,
   bindings,
+  recover,
   sink,
   log
 }: ChatCommandsOptions): ChatCommands => {
@@ -32,8 +51,7 @@ export const makeChatCommands = ({
     return binding
   }
 
-  const loaded = async (chatId: string): Promise<string> => {
-    const binding = bound(chatId)
+  const loaded = async (chatId: string, binding = bound(chatId)): Promise<string> => {
     const options =
       binding.configSelections === undefined
         ? undefined
@@ -49,7 +67,7 @@ export const makeChatCommands = ({
           options
         )
       )
-      bindings.set(chatId, { ...bound(chatId), agentSessionId })
+      bindings.set(chatId, { ...binding, agentSessionId })
       return agentSessionId
     }
     if (runtime.loadedAgentSessionIds().includes(binding.agentSessionId))
@@ -91,24 +109,50 @@ export const makeChatCommands = ({
     turns.add(turn)
   }
 
+  const openForPrompt = async (chatId: string, prompt: Prompt) => {
+    const binding = bindings.get(chatId)
+    if (
+      binding &&
+      (prompt.assignmentId === undefined || prompt.assignmentId === binding.assignmentId)
+    ) {
+      try {
+        return { agentSessionId: await loaded(chatId), text: prompt.text }
+      } catch (cause) {
+        if (!(cause instanceof AgentRuntimeError && cause.conversationMissing === true)) throw cause
+      }
+    }
+    const recovery = await recover(chatId, prompt.promptId)
+    if (!recovery) return undefined
+    const { start, recap } = recovery
+    if (prompt.assignmentId !== undefined && start.commandId !== prompt.assignmentId)
+      return undefined
+    const agentSessionId = await loaded(chatId, bindingFor(start))
+    log(`Chat ${chatId} opened a new agent session from its Cloud history`)
+    const text = recap === "" ? prompt.text : `${recap}\n\n${prompt.text}`
+    return { agentSessionId, text }
+  }
+
   const apply = async (chatId: string, command: RunnerChatCommand): Promise<void> => {
     if (command.type === "start") {
       if (bindings.get(chatId) !== undefined) return
-      bindings.set(chatId, {
-        harnessId: command.harnessId,
-        cwd: command.cwd,
-        ...(command.configSelections === undefined
-          ? {}
-          : { configSelections: command.configSelections })
+      await loaded(chatId, bindingFor(command))
+      return
+    }
+    if (command.type === "prompt") {
+      const opened = await openForPrompt(chatId, command).catch(async (cause: unknown) => {
+        log(`Opening chat ${chatId} failed: ${messageOf(cause)}`)
+        await sink(chatId)({
+          kind: "session.error",
+          subjectId: chatId,
+          payload: { message: "Couldn't open the agent session. Check the sandbox and try again." }
+        })
+        return undefined
       })
-      await loaded(chatId)
+      if (opened) runTurn(chatId, opened.agentSessionId, command.promptId, opened.text)
       return
     }
     const agentSessionId = await loaded(chatId)
     switch (command.type) {
-      case "prompt":
-        runTurn(chatId, agentSessionId, command.promptId, command.text)
-        return
       case "steer":
         await Effect.runPromise(
           runtime.steer?.(agentSessionId, { text: command.text }, command.steerId) ??

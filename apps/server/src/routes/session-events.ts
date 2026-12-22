@@ -10,11 +10,13 @@ import {
   type ChatEventContext,
   type ChatPlatform
 } from "@codevisor/chat-core"
+import { endsTurn } from "@codevisor/chat-store"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { Effect } from "effect"
 
 import { usageLimitsKey } from "../infra/usage-limits-cache.js"
 import { run, type CodevisorServerServices, type EventFanout } from "../server-context.js"
+import { asRecord } from "../unknown-values.js"
 import { parksQuestionForUpdate, withUpdatePauseStop } from "../update-pauses.js"
 import { captureAssistantTexts, prepareTextRewrites } from "./assistant-artifacts.js"
 import { ExecutionAnnotator } from "./execution-annotator.js"
@@ -83,6 +85,7 @@ const machinePlatform = ({ services, fanout, serverId }: SessionEventContext): C
   turnEnded: (sessionId, event, payload) =>
     withUpdatePauseStop(services, sessionId, event, payload),
   eventSaved: (sessionId, event) => {
+    if (endsTurn(event.kind, asRecord(event.payload))) services.sandboxes?.checkpoint?.()
     const failure = turnFailureOf(event)
     if (failure !== undefined) void reportTurnFailure(services.db, sessionId, failure)
   },

@@ -19,6 +19,7 @@ import {
 } from "./chat-prompts.js"
 import { renderTouchedItems } from "./chat-render.js"
 import { afterCommit, decodedKey, saveTurnState } from "./chat-routes.js"
+import { followSandbox } from "./follow-sandbox.js"
 import { postgresChatRows } from "./postgres-chat-rows.js"
 
 const isAttachmentRefs = Schema.is(Schema.Array(AttachmentRef))
@@ -35,6 +36,7 @@ type PromptResult =
       readonly chat: typeof schema.cloudChat.$inferSelect
       readonly revision: number
       readonly command: PromptCommand | undefined
+      readonly sealedKey?: string | undefined
     }
   | { readonly status: "missing" }
 
@@ -90,11 +92,27 @@ chatPromptRoutes.post(
           .where(eq(schema.cloudChat.chatId, chatId))
           .for("update")
         if (chat === undefined || chat.userId !== caller.userId) return { status: "missing" }
-        const sent = await Effect.runPromise(sendChatPrompt(tx, cipher, chat, promptId, prompt))
-        return { status: "accepted", chat, ...sent }
+        const moved = await followSandbox(tx, chat, cipher, key)
+        const assigned = moved?.chat ?? chat
+        const sent = await Effect.runPromise(sendChatPrompt(tx, cipher, assigned, promptId, prompt))
+        return {
+          status: "accepted",
+          chat: assigned,
+          revision: sent.revision,
+          command: moved?.command ?? sent.command,
+          sealedKey: moved?.sealedKey
+        }
       })
       if (result.status === "missing") return c.json({ error: "No such chat" }, 404)
-      await afterCommit(c.env, c.req.raw, result.chat, cipher, result.revision, result.command)
+      await afterCommit(
+        c.env,
+        c.req.raw,
+        result.chat,
+        cipher,
+        result.revision,
+        result.command,
+        result.sealedKey
+      )
       return c.json(
         { promptId, delivered: result.command?.promptId === promptId ? "sent" : "queued" },
         202

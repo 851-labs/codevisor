@@ -4,8 +4,9 @@ import { pauseAfterMs, type SandboxProvider } from "@codevisor/sandboxes/core"
 import { messageOf } from "./errors.js"
 import { connectFor, type ManagerDeps } from "./manager-deps.js"
 import { startSandbox, stopSandbox } from "./power.js"
+import type { StoredSandbox } from "./records.js"
 import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
-import { destroySandbox } from "./teardown.js"
+import { checkpointSandbox, destroySandbox } from "./teardown.js"
 import { linkedWorkspaceArchived } from "./workspace-archive.js"
 
 const MINUTE = 60 * 1000
@@ -15,7 +16,37 @@ const REFRESH_BELOW_MS = 20 * MINUTE
 const BACKSTOP_SLACK_MS = 5 * MINUTE
 const RUNNING_TURN_STATES: ReadonlySet<unknown> = new Set(["working", "waitingForUser"])
 
-export const tendSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+export const lostSandbox = async (
+  deps: ManagerDeps,
+  sandbox: StoredSandbox
+): Promise<StoredSandbox | undefined> => {
+  if (sandbox.pausedSnapshot) return { ...sandbox, power: "paused" }
+  const { deviceId } = sandbox
+  if (
+    deviceId &&
+    (await deps.account.presences()).some(
+      (machine) => machine.deviceId === deviceId && machine.online
+    )
+  )
+    return undefined
+  const { providerMachineId: _gone, restoreFrom: _old, power: _paused, ...lost } = sandbox
+  if (
+    sandbox.checkpointAt !== undefined &&
+    sandbox.workspaceId &&
+    deviceId &&
+    (await deps.services.store.archiveInfo(deps.userId, sandbox.id))
+  ) {
+    return { ...lost, power: "paused", restoreFrom: sandbox.id, replacingDevice: deviceId }
+  }
+  return {
+    ...lost,
+    ...(deviceId ? { replacingDevice: deviceId } : {}),
+    state: "failed",
+    error: "The provider no longer has this sandbox"
+  }
+}
+
+export const tendSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
   if (sandbox.state !== "ready") return
   if (sandbox.power !== undefined) return
   const providerMachineId = sandbox.providerMachineId
@@ -23,11 +54,8 @@ export const tendSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<
   const { provider, options } = await connectFor(deps, sandbox)
   const status = await provider.status(providerMachineId)
   if (status.state === "gone") {
-    await deps.records.put({
-      ...sandbox,
-      state: "failed",
-      error: "The provider no longer has this sandbox"
-    })
+    const lost = await lostSandbox(deps, sandbox)
+    if (lost) await deps.records.put(lost)
     return
   }
   if (status.state === "stopped") {
@@ -45,18 +73,26 @@ export const tendSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<
   }
   const now = deps.services.runtime.clock.now()
   const busy = await provider.pausing?.busy?.(providerMachineId)
+  const activity = await activityOf(reach, now)
   const lastActive = Math.max(
     busy ? now : 0,
-    await activityOf(reach, now),
+    activity.lastActive,
     timeOf(sandbox.lastActiveAt),
     timeOf(sandbox.workspaceOpenedAt),
     timeOf(sandbox.createdAt)
   )
-  const noted =
+  let noted =
     lastActive > timeOf(sandbox.lastActiveAt)
       ? { ...sandbox, lastActiveAt: new Date(lastActive).toISOString() }
       : sandbox
   if (noted !== sandbox) await deps.records.put(noted)
+  if (activity.lastChat > (noted.checkpointAt ?? 0)) {
+    try {
+      noted = await checkpointSandbox(deps, noted, reach)
+    } catch (cause) {
+      await deps.log(sandbox.id, [`Saving a recovery copy failed: ${messageOf(cause)}`])
+    }
+  }
   const limit = pauseAfterMs(options)
   if (limit !== undefined && now - lastActive >= limit) {
     await stopSandbox(deps, noted)
@@ -98,22 +134,27 @@ const cycle = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
   }
 }
 
-const activityOf = async (reach: SandboxReach, now: number): Promise<number> => {
+const activityOf = async (reach: SandboxReach, now: number) => {
   const listed = await reach.invoke("codevisor.agents.list", {}).catch(() => undefined)
   const items = field(listed, "items")
   const agents = Array.isArray(items) ? items : []
-  if (agents.some((agent: unknown) => RUNNING_TURN_STATES.has(field(agent, "state")))) return now
+  if (agents.some((agent: unknown) => RUNNING_TURN_STATES.has(field(agent, "state"))))
+    return { lastActive: now, lastChat: 0 }
   const commands = await reach.invoke("codevisor.shell.activity", {}).catch(() => undefined)
   const running = field(commands, "running")
-  if (typeof running === "number" && running > 0) return now
+  if (typeof running === "number" && running > 0) return { lastActive: now, lastChat: 0 }
   const commandsAt = field(commands, "lastActiveAt")
-  return Math.max(
-    timeOf(typeof commandsAt === "string" ? commandsAt : undefined),
+  const lastChat = Math.max(
+    0,
     ...agents.map((agent: unknown) => {
       const updatedAt = field(agent, "updatedAt")
       return timeOf(typeof updatedAt === "string" ? updatedAt : undefined)
     })
   )
+  return {
+    lastChat,
+    lastActive: Math.max(lastChat, timeOf(typeof commandsAt === "string" ? commandsAt : undefined))
+  }
 }
 
 const timeOf = (iso: string | undefined): number => {

@@ -4,7 +4,13 @@ import { join } from "node:path"
 
 import type { Sandbox } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
-import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
+import {
+  openForDevice,
+  parseSealedPackage,
+  parseRecipient,
+  sealForDevices,
+  type SealedRecipient
+} from "@codevisor/cloud-crypto/sealed-package"
 import { describe, expect, it, onTestFinished } from "vitest"
 
 import { importSandboxArchives } from "./sandbox-archive-import.js"
@@ -79,6 +85,59 @@ const machine = async (packaged: string, projects = ["project-1"]) => {
 }
 
 describe("turning a destroyed sandbox's sealed package into an archived workspace", () => {
+  it("hands a checkpoint only to the new cloud sandbox without importing or deleting it", async () => {
+    const target = generateDeviceKeyPair()
+    const packaged = sealed({ format: 1, sandboxId: archived.id, workspaceId: "ws", chatFiles: [] })
+    const mac = await machine(packaged)
+    const sandbox = {
+      ...archived,
+      state: "cloning",
+      restoreFrom: archived.id,
+      restoresWorkspace: true,
+      deviceId: "replacement",
+      keptInCloud: true,
+      createdOn: "codevisor-cloud"
+    }
+    const recipient = {
+      deviceId: "replacement",
+      publicKey: target.publicKey,
+      online: true,
+      name: "Box",
+      lastSeenAt: "",
+      ephemeral: { provider: "daytona", ownerDeviceId: "unrelated" }
+    }
+    const sent: SealedRecipient[] = []
+    const deps = {
+      ...mac.deps,
+      machines: [recipient],
+      cloud: {
+        ...mac.deps.cloud,
+        request: async (method: string, path: string, body?: unknown) => {
+          if (path === "/api/sandboxes") return [sandbox]
+          if (method === "GET" && path === "/api/sandbox-archives/sandbox-1")
+            return { sealed: packaged }
+          if (method === "POST" && path === "/api/sandbox-archives/sandbox-1/recipients") {
+            const items: unknown = Reflect.get(Object(body), "recipients")
+            if (Array.isArray(items)) sent.push(...items.map(parseRecipient))
+            return {}
+          }
+          return mac.deps.cloud.request(method, path)
+        }
+      }
+    }
+    await importSandboxArchives(deps)
+    expect(sent).toEqual([])
+    recipient.ephemeral.ownerDeviceId = "codevisor-cloud"
+    expect(await importSandboxArchives(deps)).toBe(0)
+    expect(sent.map((item) => item.deviceId)).toEqual(["replacement"])
+    const original = parseSealedPackage(packaged)
+    const opened = openForDevice(target.secretKey, recipient.deviceId, original.sender, {
+      ...original,
+      recipients: sent
+    })
+    expect(JSON.parse(new TextDecoder().decode(opened))).toMatchObject({ sandboxId: archived.id })
+    expect(mac.calls).toEqual([])
+  })
   it("opens the package on a machine it was sealed for, keeps the work and chats as a workspace archived when the sandbox was, then lets the cloud forget it", async () => {
     const packaged = sealed({
       format: 1,

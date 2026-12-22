@@ -82,6 +82,18 @@ const deps = (stored: Array<{ path: string; text: string }>, chatsFail = false) 
 })
 
 describe("a sandbox's archive", () => {
+  it("doesn't overwrite the previous checkpoint with an empty export", async () => {
+    const stored: Array<{ path: string; text: string }> = []
+    const empty = {
+      ...deps(stored),
+      local: { ...local(), invoke: async () => ({ format: 1, chats: [], panes: [] }) }
+    }
+    await expect(storeSandboxArchive(empty, { ...request, checkpoint: true })).rejects.toThrow(
+      "No chats"
+    )
+    expect(stored).toEqual([])
+  })
+
   it("seals its chats and work for the user's machines and hands them to Codevisor Cloud", async () => {
     const stored: Array<{ path: string; text: string }> = []
 

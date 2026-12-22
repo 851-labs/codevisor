@@ -10,7 +10,7 @@ import {
   stopSandbox
 } from "./power.js"
 import type { StoredSandbox } from "./records.js"
-import { field, sandboxReach } from "./sandbox-reach.js"
+import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
 import { linkedWorkspaceArchived, workspaceIsArchived } from "./workspace-archive.js"
 
 export const SANDBOX_ARCHIVE_PATH = "/v1/sandbox-archive"
@@ -27,11 +27,20 @@ interface SavedSandbox {
 
 export const destroySandbox = async (
   deps: ManagerDeps,
-  sandbox: Sandbox,
+  sandbox: StoredSandbox,
   reason: "explicit" | "workspace" = "explicit"
 ): Promise<void> => {
   if (sandbox.state === "archived") {
     await forgetArchived(deps, sandbox)
+    return
+  }
+  if (sandbox.replacingDevice && sandbox.restoreFrom === sandbox.id) {
+    await releaseUnplaced(deps, sandbox)
+    const { deviceId: _released, ...lost } = sandbox
+    await finishDestroy(deps, lost, {
+      hasSavedChats: true,
+      hasSavedWork: sandbox.hasSavedWork === true
+    })
     return
   }
   if (sandbox.deviceId === undefined || sandbox.state === "failed") {
@@ -96,27 +105,58 @@ const saveFirst = async (
   }
   const providerMachineId = running.providerMachineId
   if (providerMachineId === undefined) throw new Error("the provider no longer has it")
+  const { provider } = await connectFor(deps, running)
+  return savePackage(deps, running, sandboxReach(provider, running), false)
+}
+
+const savePackage = async (
+  deps: ManagerDeps,
+  running: Sandbox,
+  reach: SandboxReach,
+  checkpoint: boolean
+): Promise<SavedSandbox> => {
   const recipients = await recipientsFor(deps, running)
   if (recipients.length === 0) throw new Error("none of your devices can receive them")
-  const { provider } = await connectFor(deps, running)
-  const previous = await deps.services.store.archive(deps.userId, running.id)
-  const answer = await sandboxReach(provider, running).request("POST", SANDBOX_ARCHIVE_PATH, {
+  const previous = await deps.services.store.archiveInfo(deps.userId, running.id)
+  const answer = await reach.request("POST", SANDBOX_ARCHIVE_PATH, {
     sandboxId: running.id,
     name: running.name,
     provider: running.provider,
+    ...(checkpoint ? { checkpoint: true } : {}),
     ...(running.workspaceId === undefined ? {} : { workspaceId: running.workspaceId }),
-    ...(running.remoteProjectId === undefined ? {} : { remoteProjectId: running.remoteProjectId }),
+    ...(running.remoteProjectId === undefined || (checkpoint && !running.repoUrl)
+      ? {}
+      : { remoteProjectId: running.remoteProjectId }),
     recipients
   })
-  const stored = await deps.services.store.archive(deps.userId, running.id)
-  const unchanged = previous?.createdAt === stored?.createdAt && previous?.sealed === stored?.sealed
-  if (stored === undefined || unchanged) {
+  const stored = await deps.services.store.archiveInfo(deps.userId, running.id)
+  if (stored === undefined || previous?.createdAt === stored.createdAt) {
     throw new Error("the sandbox's new package never reached Codevisor Cloud")
   }
-  await deps.log(running.id, [
-    `Saved chats and work, sealed to your machines (${stored.bytes} bytes)`
-  ])
+  if (!checkpoint)
+    await deps.log(running.id, [
+      `Saved chats and work, sealed to your machines (${stored.bytes} bytes)`
+    ])
   return { sandbox: running, answer }
+}
+
+export const checkpointSandbox = async (
+  deps: ManagerDeps,
+  sandbox: StoredSandbox,
+  reach: SandboxReach
+): Promise<StoredSandbox> => {
+  if (!sandbox.workspaceId || !sandbox.deviceId) return sandbox
+  const checkpointAt = deps.services.runtime.clock.now()
+  const { answer } = await savePackage(deps, sandbox, reach, true)
+  if (!field(answer, "chats")) return sandbox
+  const saved = {
+    ...sandbox,
+    checkpointAt,
+    hasSavedChats: true,
+    hasSavedWork: field(answer, "work") === true
+  }
+  await deps.records.put(saved)
+  return saved
 }
 
 const destroySaved = async (
@@ -138,7 +178,7 @@ const destroySaved = async (
 
 const finishDestroy = async (
   deps: ManagerDeps,
-  running: Sandbox,
+  running: StoredSandbox,
   {
     hasSavedChats,
     hasSavedWork
@@ -158,13 +198,18 @@ const finishDestroy = async (
     error: _error,
     destroyingSince: _since,
     destroyingForArchive: _reason,
+    checkpointAt: _saved,
+    replacingDevice,
+    restoreFrom: _origin,
     ...rest
   } = running
+  const source = replacingDevice ?? running.deviceId
   if (running.workspaceId === undefined || (!hasSavedChats && !hasSavedWork)) {
     await deps.services.store.removeArchive(deps.userId, running.id)
   }
   await deps.records.put({
     ...rest,
+    ...(source ? { previousDeviceIds: [...(running.previousDeviceIds ?? []), source] } : {}),
     state: "archived",
     archiveMigration: { state: "complete" },
     archivedAt: isoNow(deps),
@@ -271,7 +316,13 @@ export const cleanFailedProvision = async (
   try {
     await releaseUnplaced(deps, failed)
     if (failed.cancelled) {
-      await deps.records.remove(failed.id)
+      if (failed.replacingDevice && failed.restoreFrom === failed.id) {
+        const { deviceId: _released, provisionId: _attempt, cancelled: _cancel, ...lost } = failed
+        await finishDestroy(deps, lost, {
+          hasSavedChats: true,
+          hasSavedWork: failed.hasSavedWork === true
+        })
+      } else await deps.records.remove(failed.id)
       return
     }
     const {

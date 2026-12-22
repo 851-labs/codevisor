@@ -57,6 +57,10 @@ export interface SandboxStore {
   readonly removeProfile: (userId: string, id: string) => Promise<void>
   readonly putArchive: (userId: string, sandboxId: string, sealed: string) => Promise<void>
   readonly archive: (userId: string, sandboxId: string) => Promise<StoredArchive | undefined>
+  readonly archiveInfo: (
+    userId: string,
+    sandboxId: string
+  ) => Promise<Omit<StoredArchive, "sealed"> | undefined>
   readonly removeArchive: (userId: string, sandboxId: string) => Promise<void>
   readonly claimArchive: (
     userId: string,
@@ -210,6 +214,9 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
     putRecord: async (userId, id, record) => {
       const row = { record: JSON.stringify(record), updatedAt: now() }
       const cancelled = sql`${sandboxRecord.record}::jsonb @> '{"cancelled":true}'::jsonb`
+      const keepingCheckpoint = sql`(${sandboxRecord.record}::jsonb->>'state' = 'failed'
+        and ${sandboxRecord.record}::jsonb->>'restoreFrom' = ${sandboxRecord.id}
+        and excluded.record::jsonb->>'state' = 'archived')`
       const [saved] = await db
         .insert(sandboxRecord)
         .values({ userId, id, ...row })
@@ -217,9 +224,9 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
           target: [sandboxRecord.userId, sandboxRecord.id],
           set: {
             updatedAt: row.updatedAt,
-            record: sql`case when ${cancelled} then jsonb_set(excluded.record::jsonb, '{cancelled}', 'true')::text else excluded.record end`
+            record: sql`case when ${cancelled} and excluded.record::jsonb->>'state' = 'failed' then jsonb_set(excluded.record::jsonb, '{cancelled}', 'true')::text else excluded.record end`
           },
-          setWhere: sql`not (${cancelled}) or excluded.record::jsonb->>'state' = 'failed'`
+          setWhere: sql`not (${cancelled}) or excluded.record::jsonb->>'state' = 'failed' or ${keepingCheckpoint}`
         })
         .returning({ id: sandboxRecord.id })
       if (!saved) throw new Error("Sandbox setup was cancelled")
@@ -262,8 +269,20 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
         .values({ userId, sandboxId, ...row })
         .onConflictDoUpdate({
           target: [sandboxArchive.userId, sandboxArchive.sandboxId],
-          set: row
+          set: {
+            ...row,
+            createdAt: sql`greatest(${sandboxArchive.createdAt} + 1, ${row.createdAt})`,
+            claimedBy: null,
+            claimedAt: null
+          }
         })
+    },
+    archiveInfo: async (userId, sandboxId) => {
+      const [row] = await db
+        .select({ bytes: sandboxArchive.bytes, createdAt: sandboxArchive.createdAt })
+        .from(sandboxArchive)
+        .where(and(eq(sandboxArchive.userId, userId), eq(sandboxArchive.sandboxId, sandboxId)))
+      return row
     },
     archive: async (userId, sandboxId) => {
       const [row] = await db

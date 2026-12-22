@@ -4,9 +4,6 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { extname, join } from "node:path"
 import { Worker } from "node:worker_threads"
 
-import ffmpeg from "ffmpeg-static"
-import sharp from "sharp"
-
 import { errorCode } from "./file-error.js"
 import { trimMediaPreviewCache } from "./media-preview-cache.js"
 
@@ -32,12 +29,23 @@ const release = (): void => {
   else next()
 }
 
-const videoFrame = (path: string, output: string): Promise<void> =>
-  new Promise((resolve, reject) => {
-    if (typeof ffmpeg !== "string") {
-      reject(new Error("Video preview encoder is unavailable"))
-      return
-    }
+const lazyModule = <T>(load: () => Promise<T>) => {
+  let pending: Promise<T> | undefined
+  return () => (pending ??= load())
+}
+
+const loadVideoEncoder = lazyModule(() => import("ffmpeg-static"))
+const loadImageEncoder = lazyModule(() => import("sharp"))
+
+const videoEncoder = async (): Promise<string> => {
+  const { default: ffmpeg } = await loadVideoEncoder()
+  if (typeof ffmpeg !== "string") throw new Error("Video preview encoder is unavailable")
+  return ffmpeg
+}
+
+const videoFrame = async (path: string, output: string): Promise<void> => {
+  const ffmpeg = await videoEncoder()
+  return new Promise((resolve, reject) => {
     const child = spawn(
       ffmpeg,
       [
@@ -88,15 +96,13 @@ const videoFrame = (path: string, output: string): Promise<void> =>
       else reject(new Error(`Unable to create video preview: ${detail}`))
     })
   })
+}
 
 const durationPattern = /Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)/
 
-const probeDuration = (path: string): Promise<number | undefined> =>
-  new Promise((resolve, reject) => {
-    if (typeof ffmpeg !== "string") {
-      reject(new Error("Video probe is unavailable"))
-      return
-    }
+const probeDuration = async (path: string): Promise<number | undefined> => {
+  const ffmpeg = await videoEncoder()
+  return new Promise((resolve, reject) => {
     const child = spawn(
       ffmpeg,
       ["-nostdin", "-hide_banner", "-protocol_whitelist", "file,pipe", "-i", path],
@@ -126,6 +132,7 @@ const probeDuration = (path: string): Promise<number | undefined> =>
       )
     })
   })
+}
 
 export const videoDurationMs = async (path: string): Promise<number | undefined> => {
   await acquire()
@@ -182,12 +189,14 @@ export const mediaPreview = async (
   }
 }
 
-const imageFrame = (path: string): Promise<Buffer> =>
-  sharp(path, { limitInputPixels: 100_000_000, sequentialRead: true, pages: 1 })
+const imageFrame = async (path: string): Promise<Buffer> => {
+  const { default: sharp } = await loadImageEncoder()
+  return sharp(path, { limitInputPixels: 100_000_000, sequentialRead: true, pages: 1 })
     .rotate()
     .resize(480, 480, { fit: "inside", withoutEnlargement: true })
     .png()
     .toBuffer()
+}
 
 const pdfFrame = (path: string, output: string): Promise<void> =>
   new Promise((resolve, reject) => {
