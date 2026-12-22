@@ -36,7 +36,7 @@ A **bot** is a Codevisor chat with its own folder and read-only checkouts of one
 - A bot runs on one machine. Create it there with that machine's `projectIds`: `bots.create({ …, machine: "studio" })`, after `projects.list({ machine: "studio" })`.
 - `harnessId` is an id from `harnesses.list()` and can't change later.
 - `configSelections` sets the bot chat's options, such as `{ model }`. `server.capabilities({ harnessId })` lists each option's `id` and values. Leave it out for the harness defaults. `bots.get` and `bots.list` return the bot's current `configSelections`.
-- `bots.fork` makes a new bot with the old bot's projects, mascot, notes and conversation. On the same machine, the fork also gets independent copies of event subscriptions and reminders, so both bots receive future events. The old bot's agents move to the fork unless you pass `moveAgents: false`.
+- `bots.fork` makes a new bot with the old bot's mascot, notes and conversation. It creates fresh project checkouts and copies the bot's own files and folders, including reports and scripts. It skips symbolic links. On the same machine, the fork also gets independent copies of event subscriptions and reminders, so both bots receive future events. The old bot's agents move to the fork unless you pass `moveAgents: false`.
 
 ## Viewing and editing a mascot
 

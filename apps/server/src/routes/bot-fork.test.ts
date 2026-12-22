@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto"
-import { appendFileSync, readFileSync } from "node:fs"
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs"
 import { join } from "node:path"
 
 import { BotConversationPage, decode, SessionSummary, type Bot } from "@codevisor/api"
@@ -69,6 +78,45 @@ const queueDrained = async (running: Running, bot: Bot) =>
   (await run(running.services.db.listProcessingPromptQueue(bot.sessionId))).length === 0
 
 describe("forking a bot", () => {
+  it("copies the bot's own files independently and gives projects fresh checkouts", async () => {
+    const { running, source } = await startBot()
+    const reports = join(source.rootPath, "reports")
+    mkdirSync(join(reports, "empty"), { recursive: true })
+    writeFileSync(join(reports, "summary.md"), "Original")
+    writeFileSync(join(reports, "AGENTS.md"), "Report instructions")
+    writeFileSync(join(source.rootPath, ".generate"), "#!/bin/sh\n", { mode: 0o700 })
+    writeFileSync(join(source.projects[0]!.path, "untracked"), "Checkout only")
+    symlinkSync(source.projects[0]!.path, join(reports, "link"))
+
+    const forked = await fork(running, source, false)
+    const copied = join(forked.rootPath, "reports")
+
+    expect(readdirSync(copied).toSorted()).toEqual(["AGENTS.md", "empty", "summary.md"])
+    expect(readFileSync(join(copied, "AGENTS.md"), "utf8")).toBe("Report instructions")
+    expect(readFileSync(join(copied, "summary.md"), "utf8")).toBe("Original")
+    expect(statSync(join(forked.rootPath, ".generate")).mode & 0o777).toBe(0o700)
+    expect(existsSync(join(forked.projects[0]!.path, "untracked"))).toBe(false)
+    writeFileSync(join(copied, "summary.md"), "Edited")
+    expect(readFileSync(join(reports, "summary.md"), "utf8")).toBe("Original")
+  })
+
+  it("keeps a reports folder when a project named reports was added later", async () => {
+    const running = await setUp()
+    await running.addProject("reports-project", "reports")
+    const source = decodeBot((await createBot(running, { projectIds: [] })).body)
+    mkdirSync(join(source.rootPath, "reports"))
+    writeFileSync(join(source.rootPath, "reports", "daily.csv"), "total\n5")
+    const added = await post(running, `/v1/bots/${source.id}/projects`, {
+      projectId: "reports-project"
+    })
+    expect(added.status).toBe(200)
+
+    const forked = await fork(running, source, false)
+
+    expect(readFileSync(join(forked.rootPath, "reports", "daily.csv"), "utf8")).toBe("total\n5")
+    expect(forked.projects[0]?.folderName).toBe("reports-2")
+  })
+
   it("makes a new bot on the same projects with the source's notes and conversation", async () => {
     const { running, source } = await startBot()
     const about = "Coordinates releases."

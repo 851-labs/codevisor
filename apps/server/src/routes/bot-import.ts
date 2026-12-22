@@ -4,7 +4,9 @@ import { CloneError } from "@codevisor/worktrees"
 import { HttpFailure, run } from "../server-context.js"
 import { buildBot, existingBot } from "./bot-create.js"
 import { queueHandoff } from "./bot-handoff-queue.js"
+import type { BotHome } from "./bot-home-files.js"
 import { receiveImportFile, missingImportFiles } from "./bot-import-files.js"
+import { receiveBotHome, withImportedHome } from "./bot-import-home.js"
 import { writeBotNotes } from "./bot-instructions.js"
 import { removeBot } from "./bot-remove.js"
 import type { FleetCall } from "./fleet-calls.js"
@@ -22,18 +24,28 @@ export const receiveBotImport = async (
     return { fileIds: await missingImportFiles(route.services, action.fileIds) }
   }
   if (action.action === "file") return receiveImportFile(route.services, action)
-  if (action.action === "create") return importBot(route, action.bot)
+  if (action.action === "home") return receiveBotHome(call.origin.machineId, action)
+  if (action.action === "create") {
+    return withImportedHome(call.origin.machineId, action.homeToken, (source) =>
+      importBot(route, action.bot, source)
+    )
+  }
 
   await queueHandoff(route.services, await importedBotSession(route, action.botId), action.text)
   return { queued: true }
 }
 
-const importBot = async (route: RouteContext, spec: BotImportSpec): Promise<Bot> => {
+const importBot = async (
+  route: RouteContext,
+  spec: BotImportSpec,
+  filesFrom: BotHome | undefined
+): Promise<Bot> => {
   const existing = await existingBot(route.services, spec.id)
   if (existing !== undefined) return existing
 
   const projectIds = await localProjectIds(route, spec)
   const bot = await buildBot(route.services, route.config, route.fanout, route.routeState, {
+    filesFrom,
     id: spec.id,
     name: spec.name,
     about: spec.about,

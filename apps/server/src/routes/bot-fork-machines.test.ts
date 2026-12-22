@@ -1,4 +1,12 @@
-import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs"
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs"
 import { join } from "node:path"
 
 import {
@@ -6,6 +14,7 @@ import {
   BotConversationPage,
   decode,
   FileMetadata,
+  FLEET_BOT_IMPORT_PATH,
   Project,
   SessionSummary,
   type AttachmentRef,
@@ -15,8 +24,17 @@ import { Schema } from "effect"
 import { describe, expect, it } from "vitest"
 
 import { jsonRequest, run } from "../test-support.js"
+import { IMPORT_CHUNK_BYTES } from "./bot-fork-remote-files.js"
 import { decodeBot } from "./bot-test-support.js"
-import { laptop, post, startFleet, studio, type FleetMachine } from "./fleet-test-support.js"
+import {
+  invokeAs,
+  laptop,
+  post,
+  resultOf,
+  startFleet,
+  studio,
+  type FleetMachine
+} from "./fleet-test-support.js"
 import { git, tempDir, useBaseFolder } from "./project-setup-test-support.js"
 
 const publishedRepo = async (): Promise<string> => {
@@ -98,6 +116,7 @@ describe("forking a bot onto another machine", () => {
     await useBaseFolder(remote.server)
     await checkedOutProject(home, await publishedRepo())
     const source = await botOn(home, ["widget"])
+    writeFileSync(join(source.projects[0]!.path, "untracked"), "Checkout only")
     const about = "Coordinates releases."
     await run(home.services.db.updateBot(source.id, { about }))
     appendFileSync(join(source.rootPath, "AGENTS.md"), "\nPrefer squash merges.\n")
@@ -135,6 +154,7 @@ describe("forking a bot onto another machine", () => {
     expect((await listBots(home)).map((bot) => bot.id)).not.toContain(forked.id)
     expect((await listProjects(remote)).map((project) => project.name)).toContain("widget")
     expect(forked.projects).toHaveLength(1)
+    expect(existsSync(join(forked.projects[0]!.path, "untracked"))).toBe(false)
     expect(readFileSync(join(forked.rootPath, "AGENTS.md"), "utf8")).toContain(
       "Prefer squash merges."
     )
@@ -152,17 +172,62 @@ describe("forking a bot onto another machine", () => {
     )
   })
 
-  it("returns the same fork when the request is sent again", async () => {
+  it("transfers large reports, empty files and executable scripts without a project", async () => {
+    const { home } = await startFleet()
+    const source = await botOn(home, [])
+    const report = Buffer.alloc(IMPORT_CHUNK_BYTES + 1, 0xff)
+    report[IMPORT_CHUNK_BYTES] = 0
+    mkdirSync(join(source.rootPath, "reports"))
+    writeFileSync(join(source.rootPath, "reports", "data.zip"), report)
+    writeFileSync(join(source.rootPath, "reports", ".keep"), "")
+    writeFileSync(join(source.rootPath, "run.sh"), "#!/bin/sh\n", { mode: 0o755 })
+
+    const response = await forkTo(home, source, { toMachine: laptop.id })
+    expect(response.status).toBe(201)
+    const { rootPath } = decodeBot(response.body)
+
+    expect(readFileSync(join(rootPath, "reports", "data.zip")).equals(report)).toBe(true)
+    expect(statSync(join(rootPath, "reports", ".keep")).size).toBe(0)
+    expect(statSync(join(rootPath, "run.sh")).mode & 0o100).toBe(0o100)
+  })
+
+  it("rejects unsafe paths and discards a broken transfer before creating a bot", async () => {
+    const { remote } = await startFleet()
+    const send = (path: string, offset: number, token?: unknown) =>
+      invokeAs(studio, remote, {
+        path: FLEET_BOT_IMPORT_PATH,
+        origin: { machineId: studio.id, machineName: studio.name },
+        args: {
+          action: "home",
+          token,
+          entries: [{ kind: "file", path, offset, data: "YQ==" }]
+        }
+      })
+
+    expect((await send("../", 0)).status).toBe(422)
+    expect((await send("AGENTS.md", 0)).status).toBe(422)
+    const started = await send("report", 0)
+    expect(started.status).toBe(200)
+    const token = resultOf(started.body)
+    expect((await send("report", 2, token)).status).toBe(422)
+    expect((await send("report", 1, token)).status).toBe(409)
+    expect(await listBots(remote)).toEqual([])
+  })
+
+  it("returns the same fork without overwriting its files when the request is sent again", async () => {
     const { home, remote } = await startFleet()
     await useBaseFolder(remote.server)
     await checkedOutProject(home, await publishedRepo())
     const source = await botOn(home, ["widget"])
     const id = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+    writeFileSync(join(source.rootPath, "handoff.md"), "Original")
 
     const first = decodeBot((await forkTo(home, source, { id, toMachine: laptop.name })).body)
+    writeFileSync(join(first.rootPath, "handoff.md"), "Edited")
     const again = decodeBot((await forkTo(home, source, { id, toMachine: laptop.name })).body)
 
     expect(again.id).toBe(first.id)
+    expect(readFileSync(join(again.rootPath, "handoff.md"), "utf8")).toBe("Edited")
     expect((await listBots(remote)).filter((bot) => bot.id === id)).toHaveLength(1)
   })
 

@@ -35,8 +35,8 @@ const introduction = (handoff: BotHandoff): string =>
   [
     `You're a fork of the bot ${handoff.sourceName}, which ran on ${handoff.sourceHarness}.`,
     `You now run on ${handoff.targetHarness}.`,
-    "Your AGENTS.md, including your Notes, and your messages with the user carried over,",
-    "so `messages.list` shows them. Pick up where the conversation left off without",
+    "Your files outside project checkouts and your AGENTS.md notes carried over.",
+    "Use `messages.list` to see your conversation with the user. Pick up where it left off without",
     "announcing the switch, and handle what follows this event."
   ].join(" ")
 
