@@ -1,0 +1,228 @@
+import {
+  CHAT_KEY_HEADER,
+  MarkSessionReadRequest,
+  OpenSessionRequest,
+  PromptRequest,
+  SetQuestionAnswerRequest,
+  type OpenSessionResponse,
+  type PromptAcceptedResponse,
+  type RunnerChatCommand
+} from "@codevisor/api"
+import { chatAddress, chatCipher, ChatKeyRejected } from "@codevisor/cloud-crypto/chat-cipher"
+import type { CloudQueries } from "@codevisor/cloud-db"
+import { cloudChat, cloudChatItem, cloudChatPrompt } from "@codevisor/cloud-db/schema"
+import { and, eq } from "drizzle-orm"
+import { Effect, Schema } from "effect"
+import { Hono, type Context } from "hono"
+import { bodyLimit } from "hono/body-limit"
+import { z } from "zod"
+
+import { requireMachine, type MachineEnv } from "../machine-auth.js"
+import { answerFailure, SandboxFailure } from "../sandboxes/errors.js"
+import { sendCommand } from "./chat-command-routes.js"
+import { sendChatPrompt } from "./chat-prompt-routes.js"
+import { afterCommit, decodedKey } from "./chat-routes.js"
+import {
+  openMachineSession,
+  loadSession,
+  sessionEvents,
+  sessionSummary,
+  sessionTranscript,
+  type SessionAccess
+} from "./machine-session.js"
+
+type SessionContext = Context<MachineEnv>
+const sessionPath = "/api/machine/sessions/:chatId"
+export const machineSessionRoutes = new Hono<MachineEnv>()
+machineSessionRoutes.use(
+  "/api/machine/sessions/*",
+  requireMachine,
+  bodyLimit({ maxSize: 2_000_000 })
+)
+
+const respond = async (
+  c: SessionContext,
+  work: (access: SessionAccess, key: Uint8Array) => Promise<unknown>
+) => {
+  c.header("Cache-Control", "no-store")
+  const chatId = c.req.param("chatId") ?? ""
+  const key = decodedKey(c.req.header(CHAT_KEY_HEADER))
+  if (!key || !z.uuid().safeParse(chatId).success)
+    return c.json({ error: "Invalid chat ID or key" }, 400)
+  try {
+    const cipher = await chatCipher(key)
+    const result = await work({ ...c.var.machine, chatId, cipher }, key)
+    const sealed = await cipher.seal(
+      chatAddress(chatId, "session", c.req.path),
+      JSON.stringify(result)
+    )
+    return c.json({ sealed })
+  } catch (cause) {
+    if (cause instanceof ChatKeyRejected) return c.json({ error: cause.message }, 403)
+    return answerFailure(c, cause)
+  }
+}
+
+const bodyOf = async <S extends Schema.ConstraintDecoder<unknown>>(
+  c: SessionContext,
+  schema: S
+): Promise<S["Type"]> => {
+  const parsed = Schema.decodeUnknownOption(schema)(await c.req.json().catch(() => undefined))
+  if (parsed._tag === "None") throw new SandboxFailure(400, "Invalid session request")
+  return parsed.value
+}
+
+machineSessionRoutes.post(`${sessionPath}/open`, (c) =>
+  respond(c, async (access, key) => {
+    const request = await bodyOf(c, OpenSessionRequest)
+    const result = await c.env.DB.transaction(async (tx) => {
+      const { loaded, moved } = await openMachineSession(tx, access, request, key)
+      if (loaded.session.projectId !== request.session.projectId) {
+        throw new SandboxFailure(409, "That chat belongs to another project")
+      }
+      const response: OpenSessionResponse = {
+        session: sessionSummary(loaded),
+        transcript: await sessionTranscript(
+          tx,
+          loaded,
+          undefined,
+          request.transcriptLimit?.toString()
+        ),
+        runtime: null
+      }
+      return { response, moved }
+    })
+    const { moved, response } = result
+    if (moved)
+      await afterCommit(
+        c.env,
+        c.req.raw,
+        access,
+        access.cipher,
+        moved.revision,
+        moved.command,
+        moved.sealedKey
+      )
+    return response
+  })
+)
+
+machineSessionRoutes.get(`${sessionPath}/transcript`, (c) =>
+  respond(c, (access) =>
+    c.env.DB.transaction(async (tx) =>
+      sessionTranscript(
+        tx,
+        await loadSession(tx, access, "share"),
+        c.req.query("before"),
+        c.req.query("limit")
+      )
+    )
+  )
+)
+
+machineSessionRoutes.get(`${sessionPath}/events`, (c) =>
+  respond(c, (access) =>
+    c.env.DB.transaction(async (tx) =>
+      sessionEvents(tx, await loadSession(tx, access, "share"), Number(c.req.query("since") ?? 0))
+    )
+  )
+)
+
+machineSessionRoutes.post(`${sessionPath}/read`, (c) =>
+  respond(c, async (access) => {
+    const { throughSequence } = await bodyOf(c, MarkSessionReadRequest)
+    if (!Number.isSafeInteger(throughSequence) || throughSequence < 0)
+      throw new SandboxFailure(400, "Invalid read cursor")
+    return c.env.DB.transaction(async (tx) => {
+      const loaded = await loadSession(tx, access, "update")
+      const summary = sessionSummary(loaded)
+      const lastSeenRevision = Math.max(
+        loaded.chat.lastSeenRevision,
+        Math.min(throughSequence, summary.latestAttentionSequence ?? 0)
+      )
+      await tx
+        .update(cloudChat)
+        .set({ lastSeenRevision })
+        .where(eq(cloudChat.chatId, access.chatId))
+      return sessionSummary({ ...loaded, chat: { ...loaded.chat, lastSeenRevision } })
+    })
+  })
+)
+
+const previousDelivery = async (
+  tx: CloudQueries,
+  chatId: string,
+  promptId: string
+): Promise<"queued" | "sent" | undefined> => {
+  const prompt = cloudChatPrompt
+  const [pending] = await tx
+    .select({ state: prompt.state })
+    .from(prompt)
+    .where(and(eq(prompt.chatId, chatId), eq(prompt.promptId, promptId)))
+  if (pending) return pending.state === "pending" ? "queued" : "sent"
+  const item = cloudChatItem
+  const [sent] = await tx
+    .select({ id: item.itemId })
+    .from(item)
+    .where(and(eq(item.chatId, chatId), eq(item.role, "user"), eq(item.messageId, promptId)))
+    .limit(1)
+  return sent ? "sent" : undefined
+}
+
+machineSessionRoutes.post(`${sessionPath}/prompt`, (c) =>
+  respond(c, async (access): Promise<PromptAcceptedResponse> => {
+    const body = await bodyOf(c, PromptRequest)
+    const promptId = body.messageId ?? body.clientActionId ?? crypto.randomUUID()
+    if (!promptId || promptId.length > 200 || !body.text.trim() || body.text.length > 1_000_000) {
+      throw new SandboxFailure(400, "Invalid prompt")
+    }
+    if (body.attachments?.length)
+      throw new SandboxFailure(422, "The runner can't send attachments yet")
+    const { chatId, cipher } = access
+    const result = await c.env.DB.transaction(async (tx) => {
+      const { chat } = await loadSession(tx, access, "update")
+      const previous = await previousDelivery(tx, chatId, promptId)
+      if (previous) return { delivered: previous }
+      const sent = await Effect.runPromise(
+        sendChatPrompt(tx, cipher, chat, promptId, { text: body.text })
+      )
+      const delivered: "sent" | "queued" = sent.command?.promptId === promptId ? "sent" : "queued"
+      return { delivered, sent }
+    })
+    if (result.sent)
+      await afterCommit(c.env, c.req.raw, access, cipher, result.sent.revision, result.sent.command)
+    return {
+      accepted: true,
+      sessionId: chatId,
+      delivered: result.delivered,
+      ...(result.delivered === "queued" ? { queueItemId: promptId } : {}),
+      ...(body.delivery === "steer" ? { steerDeclined: true } : {})
+    }
+  })
+)
+
+const control = (c: SessionContext, command: RunnerChatCommand) =>
+  respond(c, async (access, key) => {
+    const { chat } = await c.env.DB.transaction((tx) => loadSession(tx, access, "share"))
+    await sendCommand(c.env, c.req.raw, chat, key, command)
+    return { queued: true }
+  })
+
+machineSessionRoutes.post(`${sessionPath}/cancel`, (c) =>
+  control(c, { type: "cancel", commandId: crypto.randomUUID() })
+)
+
+machineSessionRoutes.post(`${sessionPath}/questions/:id/answer`, async (c) => {
+  const answer = Schema.decodeUnknownOption(SetQuestionAnswerRequest)(
+    await c.req.json().catch(() => undefined)
+  )
+  if (answer._tag === "None") return c.json({ error: "Invalid answer" }, 400)
+  const { clientActionId, outcome, answers } = answer.value
+  return control(c, {
+    type: "answer",
+    commandId: clientActionId ?? crypto.randomUUID(),
+    questionId: c.req.param("id"),
+    outcome,
+    ...(answers ? { answers } : {})
+  })
+})

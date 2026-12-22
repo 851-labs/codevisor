@@ -14,6 +14,10 @@
     "./node-socket": {
       "types": "./dist/node-socket.d.ts",
       "import": "./dist/node-socket.js"
+    },
+    "./node-tunnel": {
+      "types": "./dist/node-tunnel.d.ts",
+      "import": "./dist/node-tunnel.js"
     }
   },
   "scripts": {

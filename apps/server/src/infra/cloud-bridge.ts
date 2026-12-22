@@ -1,6 +1,5 @@
 import { readFile, rm, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
-import { deflateRawSync, inflateRawSync } from "node:zlib"
 
 import { GATEWAY_CHANNEL_TYPE, type CloudMachinePresence } from "@codevisor/api"
 import {
@@ -31,6 +30,15 @@ import {
   wsChannelHandler
 } from "@codevisor/cloud-client/node-proxy"
 import { nodeSocketFactory } from "@codevisor/cloud-client/node-socket"
+import {
+  compressPayload,
+  decompressPayload,
+  loadPeerKeyPins,
+  peerPinsPath,
+  prepareMachineTunnel,
+  tunnelKeyPath,
+  tunnelPinsPath
+} from "@codevisor/cloud-client/node-tunnel"
 
 import type { CloudServerControl } from "../server-context-types.js"
 import { field, stringField } from "../unknown-values.js"
@@ -38,9 +46,7 @@ import { removeMachineFromCloudAccount } from "./cloud-account-removal.js"
 import { endpointAwareFetch, watchCloudEndpoints } from "./cloud-endpoints.js"
 import { inboxFrameHandler, machineApiRequest, type CloudInbox } from "./cloud-inbox.js"
 import { cloudOriginAllowed, refusalOf, requireAllowedCloudOrigin } from "./cloud-origin-policy.js"
-import { loadPeerKeyPins, peerPinsPath } from "./cloud-peer-pins.js"
 import { gatewayLoopbackHandler } from "./cloud-proxy-handlers.js"
-import { prepareMachineTunnel, tunnelKeyPath, tunnelPinsPath } from "./cloud-tunnel.js"
 import type { TicketBook } from "./fleet-tickets.js"
 
 export interface CloudBridgeOptions {
@@ -147,16 +153,6 @@ const devProvision = async (
 }
 
 const RELAY_COALESCE_MS = 5
-
-const COMPRESS_MIN_BYTES = 512
-
-const compressPayload = (bytes: Uint8Array): Uint8Array | undefined => {
-  if (bytes.byteLength < COMPRESS_MIN_BYTES) return undefined
-  const deflated = deflateRawSync(bytes)
-  return deflated.byteLength < bytes.byteLength ? new Uint8Array(deflated) : undefined
-}
-
-const decompressPayload = (bytes: Uint8Array): Uint8Array => new Uint8Array(inflateRawSync(bytes))
 
 const validateOrReprovision = async (
   options: CloudBridgeOptions,

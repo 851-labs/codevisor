@@ -1,0 +1,155 @@
+import { CHAT_KEY_HEADER, EventEnvelope } from "@codevisor/api"
+import { chatAddress, chatCipher, fromBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
+import {
+  HttpFailure,
+  readJson,
+  stringField,
+  writeJson,
+  type MachineSessionRoutes
+} from "@codevisor/machine-routes"
+import { Schema } from "effect"
+
+import { chatUploadClient, type UploadClientOptions } from "./chat-upload-client.js"
+import type { PostChatBatch } from "./chat-uploads.js"
+
+const eventPage = Schema.decodeUnknownSync(
+  Schema.Struct({
+    revision: Schema.Number,
+    events: Schema.Array(EventEnvelope)
+  })
+)
+
+const sessionRequest =
+  (options: UploadClientOptions) =>
+  async (id: string, action: string, query: string, body?: unknown): Promise<unknown> => {
+    const path = `/api/machine/sessions/${id}/${action}`
+    const key = options.keyFor(id)
+    const response = await (options.fetch ?? fetch)(options.api() + path + query, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        "x-api-key": options.apiKey,
+        [CHAT_KEY_HEADER]: key,
+        "content-type": "application/json"
+      },
+      redirect: "error",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 30_000)
+    })
+    const result: unknown = await response.json().catch(() => undefined)
+    if (!response.ok)
+      throw new HttpFailure(
+        response.status,
+        stringField(result, "error") ?? "Cloud couldn't open this session"
+      )
+    const sealed = stringField(result, "sealed")
+    if (!sealed) throw new HttpFailure(502, "Missing session response from Cloud")
+    const cipher = await chatCipher(fromBase64Url(key))
+    return JSON.parse(await cipher.open(chatAddress(id, "session", path), sealed))
+  }
+
+type SessionSocket = Parameters<MachineSessionRoutes["events"]>[2]
+type Watchers = Map<string, Set<() => void>>
+
+const attachEvents = (
+  watchers: Watchers,
+  request: ReturnType<typeof sessionRequest>,
+  id: string,
+  since: number,
+  socket: SessionSocket
+) => {
+  let cursor = since
+  let reading = false
+  let pending = false
+  const send = (frame: unknown) => {
+    if (socket.bufferedAmount > 4 * 1024 * 1024) {
+      socket.close(1013, "Reconnect to catch up")
+      return
+    }
+    socket.send(JSON.stringify(frame))
+  }
+  const marker = (kind: string) =>
+    send({
+      id: cursor,
+      serverId: "",
+      kind,
+      subjectId: id,
+      createdAt: new Date().toISOString(),
+      payload: {}
+    })
+  const snapshot = () => {
+    marker("snapshot_required")
+    socket.close()
+  }
+  const replay = async () => {
+    reading = true
+    while (pending && socket.readyState === socket.OPEN) {
+      pending = false
+      const page = eventPage(await request(id, "events", "?since=" + String(cursor)))
+      if (socket.readyState !== socket.OPEN) return
+      if (cursor === Number.MAX_SAFE_INTEGER) cursor = page.revision
+      if (cursor > page.revision || (cursor < page.revision && !page.events.length))
+        return snapshot()
+      for (const event of page.events) {
+        if (event.id !== cursor + 1 || event.subjectId !== id) return snapshot()
+        send(event)
+        if (socket.readyState !== socket.OPEN) return
+        cursor = event.id
+      }
+      if (cursor < page.revision) pending = true
+    }
+    if (socket.readyState === socket.OPEN) marker("keepalive")
+    reading = false
+  }
+  const wake = () => {
+    pending = true
+    if (!reading) void replay().catch(() => socket.close(1011, "Couldn't read chat events"))
+  }
+  const listeners = watchers.get(id) ?? new Set<() => void>()
+  listeners.add(wake)
+  watchers.set(id, listeners)
+  const timer = setInterval(wake, 30_000)
+  socket.once("close", () => {
+    clearInterval(timer)
+    listeners.delete(wake)
+    if (!listeners.size) watchers.delete(id)
+  })
+  wake()
+}
+
+interface SessionRoutes extends MachineSessionRoutes {
+  readonly post: PostChatBatch
+}
+
+const postRoute =
+  /^\/v1\/sessions\/([a-f0-9-]+)\/(open|prompt|cancel|read|questions\/[^/]+\/answer)$/i
+const getRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/(transcript)$/i
+
+export const sessionRoutes = (options: UploadClientOptions): SessionRoutes => {
+  const request = sessionRequest(options)
+  const post = chatUploadClient(options)
+  const watchers: Watchers = new Map()
+  const changed = (id: string) => {
+    for (const wake of watchers.get(id) ?? []) wake()
+  }
+  return {
+    async post(id, batch) {
+      const result = await post(id, batch)
+      if (result.kind === "committed") changed(id)
+      return result
+    },
+    async request(req, response, url) {
+      const route = req.method === "POST" ? postRoute : getRoute
+      const match = route.exec(url.pathname)
+      if (!match || (req.method !== "POST" && req.method !== "GET")) return false
+      const [, id, action] = match
+      let body: unknown
+      if (req.method === "POST") body = await readJson(req)
+      const result = await request(id!, action!, url.search, body)
+      if (action === "prompt") changed(id!)
+      response.setHeader("Cache-Control", "no-store")
+      writeJson(response, action === "prompt" ? 202 : 200, result)
+      return true
+    },
+    events: (id, since, socket) => attachEvents(watchers, request, id, since, socket)
+  }
+}

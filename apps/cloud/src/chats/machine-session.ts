@@ -1,0 +1,231 @@
+import { TranscriptPage, type OpenSessionRequest, type SessionSummary } from "@codevisor/api"
+import { chatAddress, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
+import type { CloudQueries } from "@codevisor/cloud-db"
+import { cloudChat, cloudChatEvent } from "@codevisor/cloud-db/schema"
+import { and, asc, eq, gt } from "drizzle-orm"
+import { Schema } from "effect"
+
+import type { AuthenticatedMachine } from "../machine-auth.js"
+import { SandboxFailure } from "../sandboxes/errors.js"
+import { attentionSummary } from "./chat-attention.js"
+import { chatPage } from "./chat-read-routes.js"
+import { followSandbox } from "./follow-sandbox.js"
+import { decodeChatValues, initialChatValues } from "./postgres-chat-rows.js"
+
+export interface SessionAccess extends AuthenticatedMachine {
+  readonly chatId: string
+  readonly cipher: ChatCipher
+}
+
+const createIfMissing = async (
+  tx: CloudQueries,
+  access: SessionAccess,
+  request: OpenSessionRequest
+) => {
+  const { chatId, userId, deviceId, cipher } = access
+  const { session, project } = request
+  if (session.id !== chatId || (project?.id !== undefined && project.id !== session.projectId)) {
+    throw new SandboxFailure(400, "The session and project IDs must match")
+  }
+  if (!project) return undefined
+  if (!project.folderPath || !session.projectId) throw new SandboxFailure(400, "Choose a project")
+  const now = Date.now()
+  const settings = initialChatValues({
+    type: "start",
+    commandId: crypto.randomUUID(),
+    harnessId: session.harnessId,
+    cwd: project.folderPath,
+    ...(session.configSelections ? { configSelections: session.configSelections } : {})
+  })
+  const summary: SessionSummary = {
+    id: chatId,
+    serverId: deviceId,
+    projectId: session.projectId,
+    harnessId: session.harnessId,
+    title: session.title ?? "New Chat",
+    origin: session.origin ?? "codevisor",
+    workspaceId: session.workspaceId,
+    worktreeName: session.worktreeName,
+    createdAt: session.createdAt ?? new Date(now).toISOString()
+  }
+  const sealedValues = await cipher.seal(
+    chatAddress(chatId, "values"),
+    JSON.stringify({ ...settings, session: summary })
+  )
+  const [inserted] = await tx
+    .insert(cloudChat)
+    .values({
+      chatId,
+      userId,
+      deviceId,
+      harnessId: session.harnessId,
+      updatedAt: now,
+      sealedValues
+    })
+    .onConflictDoNothing()
+    .returning()
+  return inserted
+}
+
+export const openMachineSession = async (
+  tx: CloudQueries,
+  access: SessionAccess,
+  request: OpenSessionRequest,
+  key: Uint8Array
+) => {
+  const { chatId, userId, deviceId, cipher } = access
+  const inserted = await createIfMissing(tx, access, request)
+  if (inserted) return { loaded: await decodeSession(access, inserted) }
+  const [existing] = await tx
+    .select()
+    .from(cloudChat)
+    .where(and(eq(cloudChat.chatId, chatId), eq(cloudChat.userId, userId)))
+    .for("update")
+  if (!existing || existing.deviceId === deviceId)
+    return { loaded: await decodeSession(access, existing) }
+  const moved = await followSandbox(tx, existing, cipher, key, deviceId)
+  if (!moved) throw new SandboxFailure(404, "No such chat on this machine")
+  return { loaded: await loadSession(tx, access, "share"), moved }
+}
+
+export const loadSession = async (
+  tx: CloudQueries,
+  access: SessionAccess,
+  lock: "share" | "update"
+) => {
+  const { chatId, userId, deviceId } = access
+  const [chat] = await tx
+    .select()
+    .from(cloudChat)
+    .where(
+      and(
+        eq(cloudChat.chatId, chatId),
+        eq(cloudChat.userId, userId),
+        eq(cloudChat.deviceId, deviceId)
+      )
+    )
+    .for(lock)
+  return decodeSession(access, chat)
+}
+
+const decodeSession = async (
+  { chatId, cipher }: SessionAccess,
+  chat: typeof cloudChat.$inferSelect | undefined
+) => {
+  if (!chat?.sealedValues) throw new SandboxFailure(404, "No such chat on this machine")
+  const values = decodeChatValues(
+    await cipher.open(chatAddress(chatId, "values"), chat.sealedValues)
+  )
+  const { session, runnerStart } = values
+  if (!session || !runnerStart) throw new SandboxFailure(409, "This chat has no saved project")
+  return { chat, values, session, runnerStart, cipher }
+}
+
+type LoadedSession = Awaited<ReturnType<typeof loadSession>>
+
+export const sessionSummary = ({
+  chat,
+  values,
+  session,
+  runnerStart
+}: LoadedSession): SessionSummary => {
+  const attention = attentionSummary(chat.attention, chat.lastSeenRevision)
+  const pending = Boolean(values.values.pendingQuestion) || attention.pendingPlanApproval
+  const sidebarState = () => {
+    if (pending) return "waitingForUser"
+    if (chat.livePromptId || attention.working) return "inProgress"
+    if (attention.errored) return "errored"
+    if (attention.unread) return "unread"
+    return "idle"
+  }
+  return {
+    ...session,
+    serverId: chat.deviceId,
+    cwd: runnerStart.cwd,
+    configSelections: runnerStart.configSelections,
+    updatedAt: new Date(chat.updatedAt).toISOString(),
+    latestAttentionSequence: attention.revision,
+    lastSeenAttentionSequence: attention.lastSeenRevision,
+    unreadCount: attention.unread,
+    hasUnreadError: attention.errored && attention.unread > 0,
+    actionRequired: pending,
+    pendingPlanApproval: attention.pendingPlanApproval,
+    lastTurnFailure: attention.lastTurnFailure,
+    sidebarState: sidebarState()
+  }
+}
+
+const transcriptPage = Schema.decodeUnknownSync(TranscriptPage)
+const parsed = (value: string | null | undefined): unknown =>
+  value ? JSON.parse(value) : undefined
+
+export const sessionTranscript = async (
+  tx: CloudQueries,
+  { chat, values, cipher }: LoadedSession,
+  before?: string,
+  limit?: string
+) => {
+  const page = await chatPage(tx, chat, before, limit)
+  const open = async (kind: string, key: string, sealed: string) =>
+    parsed(await cipher.open(chatAddress(chat.chatId, kind, key), sealed))
+  const items = await Promise.all(
+    page.items.map((row) => open("rendered", row.itemId, row.rendered!))
+  )
+  const stateUpdates = await Promise.all(
+    page.stateUpdates.map((row) => open("state", row.stateKey, row.sealed))
+  )
+  const usage = Object.fromEntries(
+    Object.entries(values.usage).filter(([, value]) => value !== null)
+  )
+  return transcriptPage({
+    items,
+    stateUpdates,
+    setupActivities: [],
+    eventCursor: page.revision,
+    hasNewer: before !== undefined,
+    hasMore: page.nextBefore !== undefined,
+    nextBefore: page.nextBefore?.toString(),
+    pendingPlanApproval: page.attention.pendingPlanApproval,
+    pendingQuestion: parsed(values.values.pendingQuestion),
+    sessionPlan: parsed(values.values.sessionPlan),
+    backgroundTasks: parsed(values.values.backgroundTasks),
+    goal: parsed(values.values.goalState),
+    usage: Object.keys(usage).length > 0 ? usage : undefined
+  })
+}
+
+const storedEvent = Schema.decodeUnknownSync(
+  Schema.Struct({ payload: Schema.String, serverId: Schema.String })
+)
+
+export const sessionEvents = async (
+  tx: CloudQueries,
+  { chat, cipher }: LoadedSession,
+  since: number
+) => {
+  if (!Number.isSafeInteger(since) || since < 0)
+    throw new SandboxFailure(400, "Invalid event cursor")
+  const { chatId, revision } = chat
+  const rows = await tx
+    .select()
+    .from(cloudChatEvent)
+    .where(and(eq(cloudChatEvent.chatId, chatId), gt(cloudChatEvent.revision, since)))
+    .orderBy(asc(cloudChatEvent.revision))
+    .limit(64)
+  const events = await Promise.all(
+    rows.map(async (row) => {
+      const raw = await cipher.open(chatAddress(chatId, "event", row.revision), row.sealed)
+      const { payload, serverId } = storedEvent(JSON.parse(raw))
+      return {
+        id: row.revision,
+        subjectRevision: row.revision,
+        subjectId: chatId,
+        serverId,
+        kind: row.kind,
+        createdAt: row.createdAt,
+        payload: parsed(payload)
+      }
+    })
+  )
+  return { revision, events }
+}

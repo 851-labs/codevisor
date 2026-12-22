@@ -1,6 +1,6 @@
 # Standalone Linux runner
 
-The Linux builds produce an internal `codevisor-runner-linux-<arch>` artifact for x64 and arm64. The sandbox installer and native apps still use the full server.
+The Linux builds produce an internal `codevisor-runner-linux-<arch>` artifact for x64 and arm64. Managed sandbox installation still uses the full server.
 
 Extract the core archive into a clean directory. Use a single build and architecture for all archives. Check each archive against its adjacent SHA-256 file before extracting.
 
@@ -8,9 +8,18 @@ Extract the core archive into a clean directory. Use a single build and architec
 | -------------------------------------------- | ---------------------------------------------------------------------------- |
 | `codevisor-runner-linux-<arch>.tar.gz`       | Always. Includes the chat runner, file and Git routes, and terminal support. |
 | `codevisor-runner-node-linux-<arch>.tar.gz`  | Unless the image already has Node 24 on PATH.                                |
+| `codevisor-runner-net-linux-<arch>.tar.gz`   | For connections from macOS and iOS over the native tunnel.                   |
 | `codevisor-runner-media-linux-<arch>.tar.gz` | For image, video and PDF previews.                                           |
 
 Use a glibc Linux image. Install the chosen agent CLI separately. Start `bin/codevisor-runner --data-dir "$data"` with the CLI on PATH and a private, writable data directory. Provision `runner.json` there at launch using [StandaloneConfig](src/standalone/standalone-config.ts). Keep credentials and chat keys out of the image.
+
+## Native chat
+
+With the network archive installed, the Swift client can open a session, send text, stream and replay events, page through history, mark messages read, cancel and answer questions. Open a new session with a project whose folder is already on the sandbox. The first prompt launches the agent. Cloud stores the session metadata and transcript encrypted with the chat key.
+
+This path is experimental. Managed project setup, harness sign-in, attachments and the full app navigation flow still need the server. A steering request queues the message if a turn is active.
+
+To reopen a native chat on a replacement, provision the same chat key and checkout path with fresh machine credentials. Cloud verifies the managed replacement and retirement of the previous machine on open. A new chat key cannot read the old transcript.
 
 ## Recovering a chat
 

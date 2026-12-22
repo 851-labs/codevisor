@@ -5,6 +5,12 @@ import type { ProviderFactory } from "@codevisor/agent-runtime"
 import { CloudMachineConnection, type MachineConnectionState } from "@codevisor/cloud-client"
 import { machineChannelHandlers } from "@codevisor/cloud-client/node-proxy"
 import { nodeSocketFactory } from "@codevisor/cloud-client/node-socket"
+import {
+  compressPayload,
+  decompressPayload,
+  loadPeerKeyPins,
+  prepareMachineTunnel
+} from "@codevisor/cloud-client/node-tunnel"
 import { serveMachineRoutes } from "@codevisor/machine-routes"
 
 import { openEventJournal } from "../event-journal.js"
@@ -15,9 +21,13 @@ import { openChatBindings } from "./chat-bindings.js"
 import { makeChatCommands } from "./chat-commands.js"
 import { chatInbox, runnerKeys } from "./chat-inbox.js"
 import { chatRecoveryClient } from "./chat-recovery.js"
-import { chatUploadClient } from "./chat-upload-client.js"
 import { uploadChatEvents } from "./chat-uploads.js"
-import { discoverEndpoints, readStandaloneConfig } from "./standalone-config.js"
+import { sessionRoutes } from "./session-routes.js"
+import {
+  discoverEndpoints,
+  readStandaloneConfig,
+  STANDALONE_CONFIG_FILE
+} from "./standalone-config.js"
 
 export interface StandaloneOptions {
   readonly dataDir: string
@@ -58,19 +68,39 @@ export const startStandaloneRunner = async (
     log
   })
   await commands.settleLostTurns()
+  const sessions = sessionRoutes(cloud)
   const uploads = uploadChatEvents({
     journal,
-    post: chatUploadClient(cloud),
+    post: sessions.post,
     log
   })
-  const routes = await serveMachineRoutes({
-    files: services.files,
-    checkouts: services.checkouts,
-    terminal: services.terminals,
-    sessionCwd: async (sessionId) => bindings.cwdOf(sessionId),
-    ownedBranch: async () => undefined
-  })
+  const routes = await serveMachineRoutes(
+    {
+      files: services.files,
+      checkouts: services.checkouts,
+      terminal: services.terminals,
+      sessionCwd: async (sessionId) => bindings.cwdOf(sessionId),
+      ownedBranch: async () => undefined
+    },
+    sessions
+  )
   let connection: CloudMachineConnection | undefined = undefined
+  const credentialsPath = join(options.dataDir, STANDALONE_CONFIG_FILE)
+  const peerKeyPins = await loadPeerKeyPins({ credentialsPath, log })
+  const channelHandlers = machineChannelHandlers(routes.baseUrl, log)
+  const tunnel = await prepareMachineTunnel({
+    credentialsPath,
+    deviceId: config.deviceId,
+    secretKey: config.secretKey,
+    channelHandlers,
+    peerKeyPins,
+    compressPayload,
+    decompressPayload,
+    sendAddr: (addr) => connection?.sendTunnelAddr(addr),
+    defaultPathPolicy: "auto",
+    env: process.env,
+    log
+  })
   connection = new CloudMachineConnection({
     credentials: {
       serverUrl: config.serverUrl,
@@ -82,7 +112,17 @@ export const startStandaloneRunner = async (
     realtimeUrl: () => endpoints.realtime,
     device: { name: config.name === "" ? hostname() : config.name, os: process.platform },
     socketFactory: nodeSocketFactory,
-    channelHandlers: machineChannelHandlers(routes.baseUrl, log),
+    channelHandlers,
+    peerKeyPins,
+    compressPayload,
+    decompressPayload,
+    ...(tunnel
+      ? {
+          tunnelEndpointId: tunnel.endpointId,
+          onTunnelConfig: tunnel.onTunnelConfig,
+          onPeerDevices: tunnel.onPeerDevices
+        }
+      : {}),
     onInboxItem: chatInbox({
       secretKey: config.secretKey,
       open: keys.open,
@@ -101,6 +141,7 @@ export const startStandaloneRunner = async (
     uploaded: uploads.uploaded,
     stop: async () => {
       connection.stop()
+      await tunnel?.stop()
       services.saveTerminals()
       services.terminals.hangUp()
       await routes.close()

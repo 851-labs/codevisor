@@ -1,5 +1,9 @@
 import {
   CHAT_KEY_HEADER,
+  EventEnvelope,
+  OpenSessionResponse,
+  PromptAcceptedResponse,
+  TranscriptPage,
   RunnerChatCommand,
   RunnerChatRecovery,
   SealedChatCommand
@@ -282,5 +286,184 @@ describe("commands for a chat a runner runs", () => {
 
     await connectInboxMachine(identity)
     expect((await post(token, "/api/chats", start)).status).toBe(201)
+  })
+})
+
+const sessionClient = (machine: MachineSetup, id = crypto.randomUUID().toUpperCase()) => {
+  const projectId = crypto.randomUUID()
+  const path = `/api/machine/sessions/${id}/`
+  const request = (route: string, body?: unknown, key = chatKey) =>
+    SELF.fetch(BASE + path + route, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        "x-api-key": machine.apiKey,
+        [CHAT_KEY_HEADER]: key,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify(body)
+    })
+  const call = async (route: string, body?: unknown): Promise<unknown> => {
+    const response = await request(route, body)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    const { sealed } = Schema.decodeUnknownSync(Schema.Struct({ sealed: Schema.String }))(
+      await response.json()
+    )
+    const cipher = await chatCipher(rawKey)
+    return JSON.parse(
+      await cipher.open(chatAddress(id, "session", path + route.split("?")[0]), sealed)
+    )
+  }
+  const session = {
+    id,
+    projectId,
+    harnessId: "codex",
+    title: "Private chat",
+    origin: "codevisor",
+    workspaceId: crypto.randomUUID(),
+    deferAgentSession: true
+  }
+  const project = { id: projectId, folderPath: "/work", name: "Example" }
+  return { id, request, call, session, project }
+}
+
+describe("native chat on a standalone runner", () => {
+  it("reconnects only the verified replacement and runs the queued message once", async () => {
+    const token = await devLogin()
+    const source = await connectMachine(token, "lost")
+    const target = await connectMachine(token, "replacement")
+    const other = await connectMachine(token, "unrelated")
+    const { id, call, project, session } = sessionClient(source)
+    const replacement = sessionClient(target, id)
+    await call("open", { session, project })
+    await call("prompt", { text: "never repeat" })
+    await call("prompt", { text: "next" })
+    const [chat] = await testDb().select().from(cloudChat).where(eq(cloudChat.chatId, id))
+    const sandboxId = crypto.randomUUID()
+    const record = {
+      id: sandboxId,
+      createdOn: "codevisor-cloud",
+      state: "ready",
+      deviceId: target.deviceId,
+      previousDeviceIds: [source.deviceId]
+    }
+    await testDb()
+      .insert(sandboxRecord)
+      .values({
+        userId: chat!.userId,
+        id: sandboxId,
+        record: JSON.stringify(record),
+        updatedAt: Date.now()
+      })
+    expect((await replacement.request("open", { session })).status).toBe(409)
+    expect(
+      (
+        await SELF.fetch(BASE + "/api/machine/self", {
+          method: "DELETE",
+          headers: { "x-api-key": source.apiKey }
+        })
+      ).status
+    ).toBe(200)
+    expect((await sessionClient(other, id).request("open", { session })).status).toBe(404)
+    expect(
+      (await replacement.request("open", { session }, toBase64Url(new Uint8Array(32)))).status
+    ).toBe(403)
+    const reopened = Schema.decodeUnknownSync(OpenSessionResponse)(
+      await replacement.call("open", { session })
+    )
+    expect(reopened.session.serverId).toBe(target.deviceId)
+    expect(
+      reopened.transcript.items.filter((row) => row.role === "user").map((row) => row.text)
+    ).toEqual(["never repeat", "next"])
+    expect((await nextCommand(target)).command).toMatchObject({ type: "prompt", text: "next" })
+    await replacement.call("open", { session })
+    await replacement.call("cancel", {})
+    expect((await nextCommand(target)).command.type).toBe("cancel")
+  })
+  it("opens on demand, retries a send, replays committed events, and reopens from Cloud", async () => {
+    const machine = await connectMachine(await devLogin(), "native")
+    const { id, call, session, project } = sessionClient(machine)
+    const open = Schema.decodeUnknownSync(OpenSessionResponse)
+    const initial = open(await call("open", { session, project }))
+    expect(initial.session).toMatchObject({
+      id,
+      workspaceId: session.workspaceId,
+      cwd: "/work",
+      serverId: machine.deviceId
+    })
+    expect(initial.transcript).toMatchObject({ items: [], eventCursor: 0 })
+    const messageId = crypto.randomUUID()
+    const prompt = { text: "Save this", messageId, clientActionId: crypto.randomUUID() }
+    const accepted = Schema.decodeUnknownSync(PromptAcceptedResponse)(await call("prompt", prompt))
+    expect(accepted).toEqual({ sessionId: id, accepted: true, delivered: "sent" })
+    expect((await nextCommand(machine)).command).toMatchObject({
+      type: "prompt",
+      promptId: messageId
+    })
+    expect((await recovery(machine, id, messageId)).status).toBe(200)
+    expect(await call("prompt", prompt)).toEqual(accepted)
+    expect((await finishTurn(machine, id)).status).toBe(200)
+    expect(await call("prompt", prompt)).toEqual(accepted)
+    const reopened = open(
+      await call("open", { session: { ...session, title: "New Chat" }, transcriptLimit: 1 })
+    )
+    expect(reopened.session.title).toBe("Private chat")
+    expect(reopened.transcript.items).toMatchObject([{ role: "assistant", text: "Saved the code" }])
+    expect(reopened.transcript.hasMore).toBe(true)
+    const older = Schema.decodeUnknownSync(TranscriptPage)(
+      await call(`transcript?before=${reopened.transcript.nextBefore}`)
+    )
+    expect(older.items).toMatchObject([{ role: "user", text: "Save this", messageId }])
+    expect(older.hasMore).toBe(false)
+    const replay = Schema.decodeUnknownSync(
+      Schema.Struct({ revision: Schema.Number, events: Schema.Array(EventEnvelope) })
+    )
+    const { revision, events } = replay(await call("events?since=0"))
+    expect(revision).toBe(reopened.transcript.eventCursor)
+    expect(events.map((e) => e.id)).toEqual(
+      Array.from({ length: revision }, (_, index) => index + 1)
+    )
+    expect(events.some((e) => e.kind === "session.output" && e.subjectId === id)).toBe(true)
+    expect(replay(await call("events?since=1")).events).toEqual(events.slice(1))
+    expect(replay(await call("events?since=" + String(revision))).events).toEqual([])
+    expect(await call("read", { throughSequence: revision })).toMatchObject({ unreadCount: 0 })
+    const next = { clientActionId: crypto.randomUUID(), text: "next" }
+    expect(await call("prompt", next)).toMatchObject({ delivered: "sent" })
+    const queued = { clientActionId: crypto.randomUUID(), text: "queued", delivery: "steer" }
+    const expected = {
+      queueItemId: queued.clientActionId,
+      delivered: "queued",
+      steerDeclined: true
+    }
+    expect(await call("prompt", queued)).toMatchObject(expected)
+    expect(await call("prompt", queued)).toMatchObject(expected)
+    expect((await nextCommand(machine)).command).toMatchObject({
+      type: "prompt",
+      promptId: next.clientActionId
+    })
+    await call("cancel", {})
+    expect((await nextCommand(machine)).command.type).toBe("cancel")
+  })
+  it("keeps chats bound to their device and key and rejects inconsistent requests", async () => {
+    const token = await devLogin()
+    const first = await connectMachine(token, "owner")
+    const other = await connectMachine(token, "other")
+    const { id, request, session, project } = sessionClient(first)
+    expect((await request("open", { session })).status).toBe(404)
+    expect((await request("open", { session, project: { ...project, id: "other" } })).status).toBe(
+      400
+    )
+    expect((await request("open", { session, project })).status).toBe(200)
+    const wrong = sessionClient(other, id)
+    expect((await wrong.request("open", { session, project })).status).toBe(404)
+    expect((await wrong.request("transcript")).status).toBe(404)
+    expect((await wrong.request("prompt", { text: "not mine" })).status).toBe(404)
+    expect((await request("transcript", undefined, toBase64Url(new Uint8Array(32)))).status).toBe(
+      403
+    )
+    expect((await request("events?since=-1")).status).toBe(400)
+    expect((await request("prompt", { text: "  " })).status).toBe(400)
+    expect((await request("read", { throughSequence: -1 })).status).toBe(400)
+    expect((await request("open", { session: { ...session, projectId: "new" } })).status).toBe(409)
   })
 })
