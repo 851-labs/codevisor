@@ -1,0 +1,58 @@
+---
+title: Sandboxes
+description: Start a chat on a fresh machine using a saved provider and profile.
+icon: Box
+---
+
+Use a sandbox to test a clean install, try a different operating system, or run a task
+without using your everyday development environment. If all you need is a separate Git
+branch and directory, use a [worktree](/docs/projects#choose-a-run-location).
+
+## Choose a provider
+
+A **provider** is the service or host that creates a sandbox. A **profile** saves the
+choices for a new instance, such as its image and resources.
+
+| Where the sandbox runs              | Options                                                  |
+| ----------------------------------- | -------------------------------------------------------- |
+| On a compatible Mac you keep online | Apple Containers for Linux or Tart for a macOS VM        |
+| With a cloud provider               | Daytona, E2B, InstaBox, Modal, Runpod, or Vercel Sandbox |
+
+For cloud sandboxes, Codevisor Cloud keeps the provider keys, sign-ins, and configuration
+it needs to prepare the environment when your other devices are offline. Review the consent
+prompt before enabling this. Use accounts and credentials appropriate for the project.
+Your provider's usage limits and charges apply.
+
+## Create a profile
+
+1. Open **Settings → Sandboxes → Add Provider**. Choose a vendor and supply the
+   requested credentials or select a compatible host Mac.
+2. Choose **Add Profile…** for that provider. Give it a name you can recognize in
+   the machine picker, such as “Linux test build”.
+3. Select the options your provider offers and save the profile. For a custom image, open
+   **Advanced** and follow the [Linux preinstallation guide](/docs/installation#custom-linux-sandbox-images).
+
+Daytona and InstaBox also offer Windows. A custom Windows snapshot needs a signed-in
+desktop where the provider can run PowerShell and create a scheduled task. Codevisor
+enables desktop control there. Keep personal accounts and files out of the image.
+
+## Run a task
+
+In **New Chat**, select the profile from the machine picker. Choose a repository and
+a harness, then send a prompt. Codevisor prepares the environment, checks access to the
+repository, and starts the agent. Try a task that benefits from a fresh checkout.
+
+> Follow the README from a clean checkout. Run the smallest test suite and tell me which
+> setup steps were missing. Leave the repository unchanged.
+
+If startup stops at the clone step, check the Git account's access to the repository.
+For **Manage Sandboxes…**, check the profile's availability, provider capacity, and host.
+
+## Return to a sandbox
+
+Open the existing chat to reconnect to its sandbox. An idle cloud sandbox may need to wake.
+Choosing the profile in another new chat creates a separate environment.
+
+Commit and push changes you need to keep. When Codevisor archives a cloud sandbox, it
+saves the chats and Git work before destroying the instance. Don't rely on an archive to
+preserve running programs, installed dependencies, or files outside the checkout.

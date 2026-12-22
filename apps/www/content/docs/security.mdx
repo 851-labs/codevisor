@@ -1,46 +1,63 @@
 ---
 title: Network security
-description: Deploy the server without exposing its credentials or transport.
+description: Limit direct access to the server and understand what extensions can reach.
 icon: ShieldCheck
 ---
 
-Codevisor apps reach a machine through your Codevisor account: traffic between the app and the
-machine is end-to-end encrypted, and the machine only makes outbound connections to Codevisor Cloud.
-Signing a machine out with `codevisor auth logout` removes it from your account and revokes its
-credential.
+## Connect from a Codevisor app
 
-The server's own HTTP API speaks plain HTTP and WebSocket and does not terminate TLS. If scripts or
-custom clients call it from another host, put it behind a TLS-terminating reverse proxy or a private
-overlay network.
+[Connect the machine](/docs/quickstart) to your account. Apps can use an encrypted
+connection through Codevisor Cloud or a direct network path when available. You can
+leave the server's HTTP port closed to the public internet.
 
 ## Recommended baseline
 
-- Run with `--auth token` whenever the bind address is not loopback.
-- Restrict the server's port (`49361` by default, or the pinned `--port`) with a host firewall or
-  private network policy.
-- Terminate HTTPS and WSS before traffic crosses an untrusted network.
-- Keep the SQLite database and installation directory readable only by the service user.
-- Store bearer tokens in an operating-system credential manager.
-- Rotate the stable connection token with `codevisor token --rotate` if it is exposed. Separately
-  issued tokens have no individual revocation endpoint.
-- Remove machines you no longer use from your account with `codevisor auth logout` on the machine,
-  or from the machine list in the Codevisor app.
+The direct API serves HTTP and WebSocket traffic without terminating TLS. A bearer
+token authenticates requests but leaves the transport unencrypted.
+
+- Check the [bind address](/docs/configuration#choose-how-to-start-the-server).
+  The Linux service and detached background process listen on all IPv4 interfaces.
+- Keep `--auth token` enabled for network access. Restrict inbound traffic to trusted
+  clients and use an encrypted private network or an HTTPS and WSS proxy.
+- Run the server as an account with the permissions your agents need. Review
+  [root installation behavior](/docs/installation#installing-with-sudo) on Linux.
+- Protect the data directory, logs, backups, and runtime. Local processes can make
+  trusted requests and access files readable by the server user.
+- [Rotate the connection token](/docs/authentication#connection-token) if exposed.
+  Separately issued tokens remain valid. Restrict network access immediately if you
+  suspect another token is compromised.
+
+## Reverse proxies
+
+<Callout type="warning" title="Preserve the distinction between local and forwarded traffic">
+  A proxy that connects to loopback without forwarding headers can make remote requests appear
+  local. In token mode, those requests would be trusted.
+</Callout>
+
+Set `--auth token` explicitly when proxying to `127.0.0.1`. Have the proxy set a
+forwarding header such as `X-Forwarded-For` on every request, including WebSocket
+upgrades. The server also recognizes `Forwarded`, `Via`, `X-Real-IP`, and other
+`X-Forwarded-*` headers. Preserve `Authorization` and support streaming responses.
+
+Test through the proxy from a remote client. Without a token, `GET /v1/health`
+should succeed and `GET /v1/info` should return `401`. Then check that
+[an authenticated request](/docs/authentication#http-requests) succeeds.
 
 ## Extension trust
 
-A local plugin runs its command on every Mac that uses it, and that command can run arbitrary local
-code. Skills, including those a plugin ships, can direct an agent to execute tools and change files.
-Review the source, command, and requested tools before adding any of them to a sensitive machine.
+A local [plugin](/docs/plugins) runs its command as the server user on each machine
+where it runs. A [skill](/docs/skills) can direct the agent to run tools or change files.
+Review commands, instructions, and permissions before enabling them.
 
-MCP credentials are encrypted with a key stored in the server data directory, but a process running
-as the service user can still access Codevisor's files. Filesystem permissions remain the primary
-local boundary.
+Account credentials and settings can sync across machines. Protect the
+[MCP secret key](/docs/mcp#add-a-managed-server) along with the database. Plugin
+accounts use the credential vault. For a service using OAuth, Codevisor handles
+refreshes and supplies the current access token to the plugin.
 
-Plugin accounts keep their tokens and secrets in the shared credential vault. A plugin receives only
-the current access token and field values for the request it handles, never a refresh token.
+For [cloud sandboxes](/docs/sandboxes#choose-a-provider), review the separate consent
+for storing provider keys and sign-ins. Review [plugin data handling](/privacy#plugins)
+before connecting sensitive accounts.
 
-Plugin panes and inline apps load through short-lived view URLs that sandbox the plugin's UI in an
-iframe. Never give a plugin webview the machine bearer token.
-
-The hosted API reference intentionally does not execute requests. This prevents server addresses and
-bearer tokens from being sent to `www.codevisor.dev`.
+Plugin panes and inline apps use short-lived view URLs. Keep machine bearer tokens
+out of webviews. The hosted [API reference](/docs/api-reference) disables request
+execution so you can inspect the contract without entering credentials.

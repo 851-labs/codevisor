@@ -1,54 +1,67 @@
 ---
-title: Configuration
-description: Configure server identity, networking, authentication, and storage.
+title: Server configuration
+description: Choose a listening address, port, and storage location for a standalone server.
 icon: Settings
 ---
 
-Codevisor Server currently uses command-line flags rather than a configuration file.
+## Choose how to start the server
+
+| Launch method                          | Bind address | Port                                | Authentication                            |
+| -------------------------------------- | ------------ | ----------------------------------- | ----------------------------------------- |
+| `codevisor-server serve` with no flags | `127.0.0.1`  | Automatic                           | Token on Windows, none on macOS and Linux |
+| `codevisor start` without a service    | `0.0.0.0`    | Automatic unless pinned             | Token                                     |
+| Linux installer’s systemd user service | `0.0.0.0`    | Pinned to `49361` unless overridden | Token                                     |
+
+The Mac app manages its bundled server. For a standalone server, `codevisor start`
+uses an installed service when present. To supervise the process yourself, use
+`codevisor-server serve` in the foreground. Run one server per data directory.
 
 ```bash
-codevisor-server serve \
-  --host 0.0.0.0 \
-  --port 49361 \
-  --auth token \
-  --serverId build-box \
-  --name "Build box" \
-  --kind remote
+codevisor-server serve --host 127.0.0.1 --port 49361 --auth token --name "Build box"
 ```
 
-| Flag               | Description                        | Default                                           |
-| ------------------ | ---------------------------------- | ------------------------------------------------- |
-| `--host`           | Bind address                       | `127.0.0.1`                                       |
-| `--port`           | HTTP, SSE, and WebSocket port      | Automatic (see below)                             |
-| `--preferred-port` | First port to try without `--port` | `49361`                                           |
-| `--auth`           | `none` or `token`                  | `none` for `127.0.0.1`; otherwise `token`         |
-| `--serverId`       | Protocol-facing server ID          | `local`                                           |
-| `--name`           | Human-readable machine name        | `Local Codevisor` on loopback; hostname otherwise |
-| `--kind`           | `local` or `remote`                | `local` for `127.0.0.1`; otherwise `remote`       |
-| `--db`             | SQLite database path               | `~/.codevisor/data/codevisor-server.sqlite`       |
-| `--upgrade-status` | Data-migration status file         | `data-upgrade.json` beside the database           |
+## Foreground options
 
-### Listening port
+| Flag               | Effect                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------------- |
+| `--host`           | Address to bind. Use `127.0.0.1` for local access.                                       |
+| `--port`           | Pin the HTTP, SSE, and WebSocket listener to a port.                                     |
+| `--preferred-port` | Start the automatic search at this port after trying the last used port.                 |
+| `--auth`           | `token` or `none`. The default is `token` on Windows or any host other than `127.0.0.1`. |
+| `--direct-path`    | Enable or disable the direct LAN path with `enabled` (default) or `disabled`.            |
+| `--serverId`       | Protocol identifier. Defaults to `local`.                                                |
+| `--name`           | Display name. Defaults to `Local Codevisor` on `127.0.0.1` and the hostname otherwise.   |
+| `--kind`           | `local` on `127.0.0.1` and `remote` otherwise, unless overridden.                        |
+| `--db`             | Explicit SQLite path. Overrides the default database location.                           |
+| `--startup-status` | Startup checkpoint file. Defaults to `server-startup.json` beside the database.          |
+| `--upgrade-status` | Migration progress file. Defaults to `data-upgrade.json` beside the database.            |
 
-Without `--port` or `CODEVISOR_PORT`, the server defaults to `49361` and falls back to a free port
-in the range `49361`–`49399` when another app holds it. It first tries the port it used last time,
-so the port stays stable across restarts. Only if the whole range is taken does it let the
-operating system pick a port. The server records the port it chose in `server-port.json` in its
-data directory, and the `codevisor` CLI and the Codevisor app read it from there.
+## Listening port
 
-`--port` or `CODEVISOR_PORT` pins the port exactly: the server fails to start rather than move.
-The Linux installer and systemd units pin the port this way, so remote clients keep a fixed
-address.
+Without `--port` or `CODEVISOR_PORT`, the server tries its previous port, then
+`49361` through `49399`, then asks the operating system for a free port. It records
+the choice in `server-port.json` beside the database. Run `codevisor status` to find it.
 
-`CODEVISOR_DATA_DIR` changes the default data directory. An explicit `--db` wins. The canonical
-layout is:
+A pinned nonzero port must be free or startup fails. Set `CODEVISOR_PORT` when
+installing the Linux service to change its pinned port. Changing your interactive
+shell's environment later won't rewrite the service.
 
-| Path                  | Contents                                 |
-| --------------------- | ---------------------------------------- |
-| `~/.codevisor/data`   | SQLite, attachments, keys, sidecar state |
-| `~/.codevisor/server` | Standalone installed runtime             |
-| `~/.codevisor/logs`   | Logs for non-systemd background runs     |
-| `~/.codevisor/repos`  | Codevisor-managed Git clones             |
+## Storage locations
 
-The CLI also accepts app-lifecycle flags such as `--boot-id`, `--app-owned`, and `--owner-pid`.
-They coordinate a bundled desktop server and are not normal deployment settings.
+Paths are relative to the home directory of the account running the server.
+
+| Default path                     | Contents                                                               |
+| -------------------------------- | ---------------------------------------------------------------------- |
+| `~/.codevisor/data`              | `codevisor-server.sqlite`, attachments, keys, skills, and server state |
+| `~/.codevisor/server`            | Standalone runtime                                                     |
+| `~/.codevisor/logs`              | Background process logs                                                |
+| `~/codevisor/repos`              | Cloned repositories                                                    |
+| `~/codevisor/worktrees.noindex`  | New Git worktrees                                                      |
+| `~/codevisor/workspaces.noindex` | New chats without a project                                            |
+| `~/codevisor/bots.noindex`       | New bot folders                                                        |
+
+`CODEVISOR_DATA_DIR` changes the default data directory. `CODEVISOR_WORKTREES_ROOT`
+changes the `~/codevisor` root. `CODEVISOR_REPOS_ROOT` sets the default clone folder
+separately. You can also choose a clone location per machine in **Settings → Projects**.
+
+Keep data outside the runtime folder so a reinstall can replace the runtime safely.

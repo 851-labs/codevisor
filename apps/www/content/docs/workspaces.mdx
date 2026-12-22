@@ -1,0 +1,62 @@
+---
+title: Workspaces and review
+description: Keep chats, files, terminals, and diffs together for one task.
+icon: PanelsTopLeft
+---
+
+A **workspace** is the group of tabs you open together from the sidebar. An agent can edit a
+file in one tab while you run tests or inspect its diff in another.
+
+## Open a tab
+
+Press **⌘T** on Mac and type the name of the tab you want.
+
+| Tab           | Use it to                                                                     |
+| ------------- | ----------------------------------------------------------------------------- |
+| **Terminal**  | Run the project's test command or start a development server.                 |
+| **File**      | Browse files, inspect a document, or edit and save text with **⌘S**.          |
+| **Changes**   | Review changes in the workspace's Git checkout.                               |
+| **Side Chat** | Ask another agent about the same work. Both chats can edit the same checkout. |
+| **Browser**   | Open a page alongside your code.                                              |
+| **Desktop**   | View a [machine's desktop](/docs/machines#open-a-desktop) where available.    |
+| **Simulator** | Work with a simulator on a supported Mac.                                     |
+
+Installed [plugins](/docs/plugins#inline-ui-and-panes) can add more tab types. If you need
+independent edits, start a [new worktree](/docs/projects) in a new chat.
+
+## Review a change
+
+Open **Changes** and choose the comparison that answers your question.
+
+| Comparison      | What you see                                                              |
+| --------------- | ------------------------------------------------------------------------- |
+| **Last Turn**   | Everything that changed since the latest agent turn began.                |
+| **Uncommitted** | Staged and unstaged changes together.                                     |
+| **Staged**      | What would go into the next commit.                                       |
+| **Unstaged**    | Edits you haven't staged.                                                 |
+| **Branch**      | Changes since the branch split from its base, including uncommitted work. |
+
+Start with **Last Turn** to check a fix. Switch to **Branch** before opening a pull request
+so you also see changes from earlier turns and commits.
+
+## Arrange your workspace
+
+These are the Mac defaults. Open **Settings → Shortcuts** to see your current bindings.
+
+| Action                                        | Shortcut          |
+| --------------------------------------------- | ----------------- |
+| Split right or down                           | **⌘D** or **⇧⌘D** |
+| Reopen the last closed pane in this workspace | **⇧⌘T**           |
+| Show or hide the sidebar                      | **⌘B**            |
+| Show or hide the inspector                    | **⌥⌘B**           |
+| Jump to a workspace or run a command          | **⌘K**            |
+
+## Archive and restore
+
+From the workspace's sidebar menu, choose **Archive** (**⇧⌘A**). Codevisor saves a Git
+snapshot for a managed worktree before cleaning it up. To bring the workspace back,
+expand **Archived** in the sidebar and choose **Restore**.
+
+Commit and push work you need to keep. An archive is for returning to a task, and
+**Settings → General → Archived Chats** controls when Codevisor deletes archived chats
+and attachments across your machines.

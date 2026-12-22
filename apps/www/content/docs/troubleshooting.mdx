@@ -1,31 +1,71 @@
 ---
 title: Troubleshooting
-description: Diagnose app, connection, server, and extension problems.
+description: Find the failing machine, check its server and accounts, and recover your workspace.
 icon: CircleQuestionMark
 ---
 
-Start by identifying which machine owns the failing resource. Agent processes, projects, MCP
-servers, skills, plugins, and terminals run on the Codevisor Server machine even when you are using
-them from another device.
+Start with the machine that runs the chat. If you're looking at a Linux workspace
+from your iPhone, run the checks on Linux.
 
-<Cards>
-  <Card
-    title="Server operations"
-    description="Check service status, logs, health, updates, and harness discovery."
-    href="/docs/operations"
-  />
-  <Card
-    title="Authentication"
-    description="Review pairing, bearer tokens, and trusted localhost requests."
-    href="/docs/authentication"
-  />
-  <Card
-    title="Network security"
-    description="Check private networking, firewalls, TLS termination, and credential handling."
-    href="/docs/security"
-  />
-</Cards>
+## The Mac app won't start
 
-When reporting a problem, include the Codevisor app and server versions, the affected machine, and
-the relevant server logs. Do not include pairing tokens, API keys, prompts, source code, or other
-credentials.
+Install Apple's developer tools if Codevisor reports missing Git. If macOS asks for
+permission to run the background service, allow it and retry startup from the app.
+The Mac app manages its own server. Starting a second copy against the same data
+directory can block startup.
+
+## My machine is offline
+
+1. Check that the computer is awake and online. On a standalone installation, run
+   `codevisor status`. If stopped, run `codevisor start`.
+2. Run `codevisor auth status`. A registered device with a disconnected relay already
+   has an account. Check connectivity and [logs](/docs/operations#service-status).
+   If the machine has no account, run `codevisor auth login`.
+3. Run `codevisor machines list` and compare it with **Settings → Machines**.
+   Confirm both devices use the same account. An expired approval code needs a
+   [new sign-in](/docs/quickstart#connect-the-machine-to-your-account).
+4. If Linux goes offline after logout, check [service persistence](/docs/installation#user-service-persistence).
+   If a Windows server goes offline after reboot, run `codevisor start` after signing in.
+
+## The command isn't found
+
+On Mac, open the app once to install its links. On Mac or Linux, check that
+[`~/.local/bin` is on PATH](/docs/installation#macos-and-linux) for the **server user**.
+On Windows, open a new PowerShell window after installing.
+
+## No harness or model is available
+
+Open **Settings → Harnesses** and check the [harness account](/docs/harnesses) on
+the machine selected for the chat. Enable the harness and complete any provider
+sign-in. If you installed a CLI yourself, check that the server user can run it.
+For API clients, `POST /v1/harnesses/rescan` refreshes discovery.
+
+## My project or changes are missing
+
+Check the machine, project, and [run location](/docs/projects#choose-a-run-location).
+A new worktree starts from the base branch. Open **Terminal** in the original
+workspace and run `git status --short --branch`. If **Last Turn** is empty,
+try **Uncommitted** or **Branch** in [Changes](/docs/workspaces#review-a-change).
+Look under **Archived** for a workspace you put away.
+
+## A plugin or automation stopped working
+
+In **Settings → Plugins**, check the plugin's account and availability on the
+machine running the chat. Sign in again if authorization expired. A custom command
+must exist on that machine. For [automations](/docs/automation#check-or-stop-an-automation),
+check the inspector and confirm that the chat is active and the plugin is enabled.
+
+## The server answers locally but my script fails
+
+- **Connection refused** — Check the [port and bind address](/docs/configuration).
+  Test [health locally](/docs/operations#health-and-identity) before checking the network.
+- **401** — Health and discovery allow anonymous access. For other routes, check the
+  [bearer token](/docs/authentication) and proxy forwarding headers.
+- **Events stop after reconnecting** — Check for [`snapshot_required`](/docs/realtime#recover-after-a-disconnect)
+  and load a fresh snapshot when requested.
+
+## Get help
+
+[Contact support](/support) with the app and server versions, operating system,
+steps to reproduce, and the exact error. Include only relevant, redacted log lines.
+Remove tokens, approval codes, account details, prompts, private paths, and source code.

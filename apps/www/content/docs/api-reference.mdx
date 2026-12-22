@@ -1,71 +1,44 @@
 ---
 title: API reference
-description: Reference for the documented Codevisor Server HTTP, SSE, and WebSocket contract.
+description: Find a Codevisor Server operation by task and inspect its request and response schemas.
 icon: BookOpen
 ---
 
-The reference pages are generated from the same OpenAPI document served by
-`GET /v1/openapi.json`. Request examples are safe to copy, but this hosted site never executes them.
+The reference is generated from Codevisor's experimental OpenAPI definition. Examples
+on these pages don't send requests. For a first working example, [start an agent](/docs/api-concepts#start-an-agent).
 
-<Cards>
-  <Card
-    title="Server"
-    description="Health, identity, capabilities, and the OpenAPI document."
-    href="/docs/api-reference/server/get-health"
-  />
-  <Card
-    title="Authentication"
-    description="Issue pairing credentials from a trusted local connection."
-    href="/docs/api-reference/authentication/post-auth-pairing-token"
-  />
-  <Card
-    title="Projects"
-    description="Manage project locations and Git worktrees."
-    href="/docs/api-reference/projects/get-projects"
-  />
-  <Card
-    title="Workspaces"
-    description="Create workspaces and arrange their panes."
-    href="/docs/api-reference/workspaces/get-workspaces"
-  />
-  <Card
-    title="Harnesses"
-    description="Discover agents and manage their accounts."
-    href="/docs/api-reference/harnesses/get-harnesses"
-  />
-  <Card
-    title="Plugins"
-    description="Browse the plugin catalog and manage accounts and event subscriptions."
-    href="/docs/api-reference/plugins/get-plugins-catalog"
-  />
-  <Card
-    title="MCP servers"
-    description="Manage upstream tools, authorization, native imports, and scopes."
-    href="/docs/api-reference/mcp-servers/get-mcps"
-  />
-  <Card
-    title="Skills"
-    description="Create, import, synchronize, and install agent skills."
-    href="/docs/api-reference/skills/get-skills"
-  />
-  <Card
-    title="Sessions"
-    description="Create sessions, send prompts, and inspect transcripts."
-    href="/docs/api-reference/sessions/get-sessions"
-  />
-  <Card
-    title="Files"
-    description="Upload files for use by connected clients and sessions."
-    href="/docs/api-reference/files/post-files"
-  />
-  <Card
-    title="Events"
-    description="Consume global updates with SSE or WebSocket."
-    href="/docs/api-reference/events/get-events"
-  />
-  <Card
-    title="Terminals"
-    description="Create terminals and attach bidirectional sockets."
-    href="/docs/api-reference/terminals/post-terminals"
-  />
-</Cards>
+## Agents and workspaces
+
+| Task                 | Operations                                                                                                                                                                                           |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Find a harness       | [Harnesses](/docs/api-reference/harnesses/get-harnesses)                                                                                                                                             |
+| Run a task           | [Start an agent](/docs/api-reference/server/post-agents) · [List agents](/docs/api-reference/server/get-agents) · [Bots](/docs/api-reference/server/get-bots)                                        |
+| Choose a checkout    | [Projects](/docs/api-reference/projects/get-projects) · [Worktrees](/docs/api-reference/projects/get-projects-by-id-worktrees)                                                                       |
+| Manage conversations | [Sessions](/docs/api-reference/sessions/get-sessions) · [Prompt](/docs/api-reference/sessions/post-sessions-by-id-prompt) · [Transcript](/docs/api-reference/sessions/get-sessions-by-id-transcript) |
+| Arrange panes        | [Workspaces](/docs/api-reference/workspaces/get-workspaces) · [Workspace snapshot](/docs/api-reference/workspaces/get-workspace-snapshot) · [Clients](/docs/api-reference/server/get-clients)        |
+| Transfer files       | [Upload](/docs/api-reference/files/post-files)                                                                                                                                                       |
+| Open a shell         | [Create a terminal](/docs/api-reference/terminals/post-terminals) · [Terminal protocol](/docs/terminals)                                                                                             |
+| Stream updates       | [Global cursor](/docs/api-reference/events/get-events-cursor) · [SSE](/docs/api-reference/events/get-events) · [Replay guide](/docs/realtime)                                                        |
+
+## Machines and extensions
+
+| Task                 | Operations                                                                                                                                                                                                      |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Check a server       | [Health](/docs/api-reference/server/get-health) · [Info](/docs/api-reference/server/get-info) · [Capabilities](/docs/api-reference/server/get-capabilities) · [Updates](/docs/api-reference/updates/get-update) |
+| Authenticate scripts | [Connection token](/docs/api-reference/authentication/get-auth-connection-token) · [Additional token](/docs/api-reference/authentication/post-auth-pairing-token)                                               |
+| Find a machine       | [Machines](/docs/api-reference/server/get-machines) · [Stats](/docs/api-reference/server/get-machine-stats) · [Linux desktop](/docs/api-reference/server/get-desktop)                                           |
+| Run remotely         | [Profiles](/docs/api-reference/server/get-sandbox-profiles) · [Sandboxes](/docs/api-reference/server/get-sandboxes)                                                                                             |
+| Add tools            | [Plugin catalog](/docs/api-reference/plugins/get-plugins-catalog) · [Managed MCP servers](/docs/api-reference/mcp-servers/get-mcps) · [Native MCP servers](/docs/api-reference/server/get-native-mcps)          |
+| Share instructions   | [Skills](/docs/api-reference/skills/get-skills) · [Configuration sync](/docs/api-reference/server/get-sync-by-namespace)                                                                                        |
+
+## Match your server release
+
+Download [the definition](/docs/api-reference/server/get-openapi) from the computer
+you are targeting. Use the port from `codevisor status`.
+
+```bash
+curl -fsS http://127.0.0.1:49361/v1/openapi.json -o codevisor-openapi.json
+```
+
+For a text index of the guides and operations, open [llms.txt](/docs/llms.txt).
+Append `.md` to a page URL to read its Markdown version.

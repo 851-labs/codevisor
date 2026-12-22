@@ -1,90 +1,166 @@
 ---
 title: Installation
-description: Install Codevisor Server and its command-line tools on macOS, Linux, or Windows.
+description: Install the native apps or set up Codevisor Server on a computer you want to work on.
 icon: Download
 ---
 
-## Windows
+| Device                                 | What to install                                       |
+| -------------------------------------- | ----------------------------------------------------- |
+| [Apple silicon Mac](#macos)            | Mac app with a built-in server and command-line tools |
+| [iPhone or iPad](#iphone-and-ipad)     | TestFlight app to control your machines               |
+| [Linux](#linux) or [Windows](#windows) | Standalone server and command-line tools              |
+| [Intel Mac](#standalone-server-on-mac) | Standalone server                                     |
 
-Open 64-bit PowerShell as the Windows user who will run Codevisor. On x64 Windows, run
+## macOS
 
-```powershell
-Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression
+On an Apple silicon Mac running macOS 26 or later, [download Codevisor](/download/macos).
+Open the disk image, drag **Codevisor** to **Applications**, and launch it. Allow the
+background service if macOS asks. You can also install with Homebrew.
+
+```bash
+brew install --cask 851-labs/tap/codevisor
 ```
 
-This installs Codevisor Server and its CLI for the current user. Connect from a Codevisor app
-on another device. For a native Windows installation, use PowerShell or Git Bash. Running the
-Linux installer inside WSL installs the Linux server in that distribution.
+The app includes the server. Open it to [start your first chat](/docs#start-your-first-chat).
+For the command-line tools, see [macOS and Linux](#macos-and-linux).
 
-The installer checks the Windows archive's SHA-256 hash, installs portable Node, Bun, and Git
-under `$HOME\.codevisor\server`, and adds the Codevisor commands to your user PATH. It needs
-internet access, Windows PowerShell, `curl.exe`, and `tar.exe`. If the stable release has no Windows
-archive, the installer stops before changing your installation.
+## iPhone and iPad
 
-In an interactive terminal, setup starts the server and prompts you to sign in. Run
-`codevisor setup` if you skipped this step. Check the server with `codevisor status` and
-run `codevisor start` after signing back into Windows. Use `codevisor update` to update a running
-server. Data stays in `$HOME\.codevisor\data` unless you set `CODEVISOR_DATA_DIR`.
+On iOS or iPadOS 26 or later, [join the Codevisor beta in TestFlight](https://testflight.apple.com/join/qwsWkyxD).
+Sign in to the same Codevisor account as the Mac or server running your agents.
+See [Machines and mobile](/docs/machines) to continue an existing chat.
 
-To skip sign-in, set `$env:CODEVISOR_NO_SETUP = '1'` before installation. To choose a specific
-Windows release or a different installation folder, set `CODEVISOR_VERSION` or
-`CODEVISOR_INSTALL_DIR` in that PowerShell session.
+## Linux
 
-Screen sharing and Computer Use give connected clients control of your signed-in desktop.
-To allow this, open PowerShell on the unlocked desktop, set
-`$env:CODEVISOR_WINDOWS_DESKTOP = '1'`, then run `codevisor restart`. Leave the variable unset
-for a server without desktop access.
-
-## macOS and Linux
+Run the installer as the user whose files and tools the agents should use. It supports
+x86-64 and arm64. Read [Installing with sudo](#installing-with-sudo) before using a root shell.
 
 ```bash
 curl -fsSL https://www.codevisor.dev/install.sh | sh
 ```
 
-Each run resolves the latest stable version from the same release feed used by the server updater.
-If the feed cannot be fetched or does not contain a valid stable version, installation stops with
-an error. The installer does not fall back to an older release.
+The installer downloads the runtime and configures a systemd user service when available.
+The service listens on all IPv4 interfaces with token authentication. Restrict access to the
+[server port](/docs/security) even if you only connect from the apps.
 
-To install a specific release, set `CODEVISOR_VERSION` on the shell running the installer:
+Follow the sign-in prompts or run `codevisor setup` in an interactive terminal. See
+[Connect a machine](/docs/quickstart) to check the result.
 
-```bash
-curl -fsSL https://www.codevisor.dev/install.sh | CODEVISOR_VERSION=0.1.99 sh
+## Windows
+
+Run the installer in 64-bit PowerShell on x64 Windows as the user who will run Codevisor.
+
+```powershell
+Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression
 ```
 
-On Linux, the installer downloads the matching `linux-x64` or `linux-arm64` archive, verifies its
-SHA-256 checksum when `sha256sum` is available, and links `codevisor`, `codevisor-server`, and
-`codevisor-terminal-proxy` into a bin directory.
+The installer needs internet access, Windows PowerShell, `curl.exe`, and `tar.exe`. It
+checks the archive's SHA-256 hash, installs the server with portable Node, Bun, and Git
+under `$HOME\.codevisor\server`, and adds the commands to your user PATH. If the stable
+release has no Windows archive, installation stops before replacing your installation.
 
-On an Apple silicon Mac, the installer copies the Codevisor app into `/Applications` and links the same CLI
-commands from the bundled server runtime into `~/.local/bin` (override with `CODEVISOR_BIN_DIR`).
-The Homebrew cask links them into Homebrew's bin directory, and the app also repairs the
-`~/.local/bin` links on launch — so a plain DMG drag-install gets the CLI the first time the app
-opens. If `~/.local/bin` is not on your `PATH`, add it in your shell profile:
+- Follow setup or run `codevisor setup` later. Run `codevisor start` after signing back in
+  to Windows. [Desktop access](/docs/machines#windows) is optional.
+- For custom installs, set `CODEVISOR_VERSION`, `CODEVISOR_INSTALL_DIR`, or
+  `$env:CODEVISOR_NO_SETUP = '1'` in that PowerShell session. Data defaults to
+  `$HOME\.codevisor\data` unless you set `CODEVISOR_DATA_DIR`.
+- From Git Bash, the shell installer launches PowerShell. Open a new PowerShell window
+  afterward. Installing inside WSL sets up a Linux server inside that distribution.
+
+## macOS and Linux
+
+The same shell command installs the Mac app on Apple silicon or the standalone server
+on Linux. It selects the latest stable release unless you specify a version.
+
+```bash
+curl -fsSL https://www.codevisor.dev/install.sh | sh
+```
+
+The installer links `codevisor`, `codevisor-server`, and `codevisor-terminal-proxy` in
+`~/.local/bin` by default. The Mac app also repairs these links on launch. If your shell
+can't find the commands, add this line to its profile and open a new terminal.
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-The Codevisor app is not available for Intel Macs. On an Intel Mac, the installer explains this and
-asks whether to install the standalone `darwin-x64` server instead. When you confirm, it installs
-and links the server the same way as on Linux, then runs `codevisor setup` to sign it into your
-Codevisor account. macOS has no systemd, so the server runs as a background process that you start
-with `codevisor start`, including after a reboot. It appears in the Codevisor app on your other
-machines once signed in. Set `CODEVISOR_INSTALL_SERVER=1`
-to skip the confirmation, for example when no terminal is attached. Homebrew users can instead run
-`brew install 851-labs/tap/codevisor-server`.
+### Standalone server on Mac
 
-| Variable                     | Purpose                                           | Default                                           |
-| ---------------------------- | ------------------------------------------------- | ------------------------------------------------- |
-| `CODEVISOR_VERSION`          | Install a specific release                        | Latest stable                                     |
-| `CODEVISOR_USER`             | Account the server runs as (same as `--user`)     | See [Installing with sudo](#installing-with-sudo) |
-| `CODEVISOR_INSTALL_DIR`      | Runtime installation directory                    | `~/.codevisor/server`                             |
-| `CODEVISOR_BIN_DIR`          | Command symlink directory                         | `~/.local/bin`                                    |
-| `CODEVISOR_PORT`             | Listening port, pinned                            | `49361`                                           |
-| `CODEVISOR_DATA_DIR`         | Server database and data dir                      | `~/.codevisor/data`                               |
-| `CODEVISOR_NO_SERVICE=1`     | Skip systemd setup                                | systemd enabled when available                    |
-| `CODEVISOR_NO_SETUP=1`       | Skip signing in during installation               | setup runs when a terminal is available           |
-| `CODEVISOR_INSTALL_SERVER=1` | Install the server on an Intel Mac without asking | asks for confirmation                             |
+On Intel Macs, the installer asks to install the standalone server. To skip confirmation
+or install just the server on Apple silicon, run the following command.
+
+```bash
+curl -fsSL https://www.codevisor.dev/install.sh | CODEVISOR_INSTALL_SERVER=1 sh
+```
+
+The Homebrew formula is `brew install 851-labs/tap/codevisor-server`. Run `codevisor setup`
+to connect the Mac and `codevisor start` after a reboot. Use one server per data directory.
+
+### Installer options
+
+Set these variables on the shell that runs the script. For example, to install a
+standalone Linux server without interactive setup, use the following command.
+
+```bash
+curl -fsSL https://www.codevisor.dev/install.sh | CODEVISOR_NO_SETUP=1 sh
+```
+
+| Variable                     | Effect                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| `CODEVISOR_VERSION`          | Select a published release instead of the latest stable version.           |
+| `CODEVISOR_USER`             | Choose the account for a root install, like `--user`.                      |
+| `CODEVISOR_INSTALL_DIR`      | Set the standalone runtime directory. The installer replaces its contents. |
+| `CODEVISOR_BIN_DIR`          | Choose where to link commands.                                             |
+| `CODEVISOR_PORT`             | Choose the server port. The systemd unit pins `49361` by default.          |
+| `CODEVISOR_DATA_DIR`         | Override `~/.codevisor/data`. Keep this separate from the runtime.         |
+| `CODEVISOR_NO_SERVICE=1`     | Skip Linux systemd setup.                                                  |
+| `CODEVISOR_NO_SETUP=1`       | Skip interactive onboarding.                                               |
+| `CODEVISOR_INSTALL_SERVER=1` | Install the standalone server on Mac.                                      |
+
+## Git
+
+Codevisor checks for Git before connecting a machine. On Mac, install Apple's developer
+tools if prompted. On Linux, follow the command printed by `codevisor setup` if Git
+is missing. The Windows installer includes Git.
+
+## Installing with sudo
+
+The Linux installer uses a regular account for the server. With `sudo` it defaults
+to the user who invoked `sudo`. From a root shell it uses a `codevisor` account,
+creating one if needed.
+
+<Callout type="warning" title="Check the service account">
+  When the installer creates the `codevisor` account and sudo is available with `/etc/sudoers.d`, it
+  grants passwordless sudo. Agents running as this account can administer the machine. To use an
+  existing account, pass `--user`.
+</Callout>
+
+```bash
+curl -fsSL https://www.codevisor.dev/install.sh | sudo sh -s -- --user alice
+```
+
+Manage the server as the selected account, for example `su - codevisor -c 'codevisor status'`.
+When replacing an older root system service, the installer removes that service and
+`/opt/codevisor`. The old data stays in root's `~/.codevisor`. Sign in again as the new user.
+
+## Without systemd
+
+```bash
+curl -fsSL https://www.codevisor.dev/install.sh | CODEVISOR_NO_SERVICE=1 sh
+codevisor setup
+```
+
+Without a service, `codevisor start` runs a detached process. For another supervisor,
+use the [foreground command](/docs/configuration) with a persistent home directory.
+
+## User service persistence
+
+To keep a Linux user service running after logout, enable lingering for the service
+account. A root install attempts to enable it automatically. As the service user, run
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
 
 ## Custom Linux sandbox images
 
@@ -114,62 +190,5 @@ installation of the requested version and installs a fresh copy if needed.
 
 The step installs the latest stable release when it runs. Docker may reuse a cached layer.
 To pin a release and refresh the layer when the version changes, add `ARG CODEVISOR_VERSION`
-directly above the step and pass `--build-arg CODEVISOR_VERSION=0.1.120` to `docker build`
-with your chosen version.
-
-## Git
-
-Codevisor needs Git on every machine it runs on. `codevisor setup` and `codevisor auth login` stop
-before connecting a machine that has no Git and print the command that installs it. On a Mac, the
-Codevisor app asks to install Apple's developer tools, which include Git, before it starts.
-
-## Installing with sudo
-
-The server never runs as root on Linux: agents such as Claude Code refuse to run with root
-privileges. When the installer runs as root, it picks an account and installs everything into that
-account's home, as if the account had run the installer itself:
-
-| Installer runs      | Server runs as                                             |
-| ------------------- | ---------------------------------------------------------- |
-| As a regular user   | That user                                                  |
-| Through `sudo`      | The account that ran `sudo`                                |
-| In a root shell     | A `codevisor` account it creates, with passwordless `sudo` |
-| With `--user alice` | `alice`                                                    |
-
-```bash
-curl -fsSL https://www.codevisor.dev/install.sh | sudo sh -s -- --user alice
-```
-
-It enables lingering for that account so the systemd user service keeps running without a login.
-Manage the server as that account, for example `su - codevisor -c 'codevisor status'`.
-
-Rerunning the installer as root on a machine that ran an older root installation removes the
-`codevisor-server` system service and `/opt/codevisor`. The old data stays in root's
-`~/.codevisor`; sign the machine in again with the new account.
-
-## Without systemd
-
-```bash
-curl -fsSL https://www.codevisor.dev/install.sh | CODEVISOR_NO_SERVICE=1 sh
-codevisor start
-```
-
-`codevisor start` runs a detached background process when no systemd unit exists. Use
-`codevisor stop`, `codevisor restart`, `codevisor status`, and `codevisor logs --follow` to manage it.
-Run `codevisor setup` after the first start to sign the machine into your Codevisor account.
-
-To use another supervisor, run the foreground command and give the service user a persistent home
-directory:
-
-```bash
-codevisor-server serve --host 0.0.0.0 --port 49361 --auth token
-```
-
-## User service persistence
-
-A systemd user service normally stops after its user logs out. Enable lingering if this machine
-should remain available:
-
-```bash
-sudo loginctl enable-linger "$USER"
-```
+directly above the step and pass `--build-arg CODEVISOR_VERSION="$VERSION"` to `docker build`
+with `VERSION` set to your chosen release.

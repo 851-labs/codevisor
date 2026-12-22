@@ -1,46 +1,61 @@
 ---
-title: Operations and troubleshooting
-description: Monitor, update, restart, and troubleshoot the server.
+title: Server operations
+description: Check a server, read its logs, and understand what an update restarts.
 icon: Wrench
 ---
 
 ## Service status
 
-```bash
-codevisor status
-codevisor logs --follow
-```
+Run the commands on the affected machine as the account that owns the server.
+For the bundled Mac server, use the app to manage startup and **Settings → Updates**
+to review updates.
 
-These commands select the systemd user unit, system unit, or background-process log as appropriate.
-Use `codevisor status --json` for machine-readable server identity and harness readiness.
+| Command                              | Use it to                                                         |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| `codevisor status`                   | Check the process, port, machine identity, and harness readiness. |
+| `codevisor status --json`            | Read the same status from a script.                               |
+| `codevisor auth status`              | Check the computer's connection to your Codevisor account.        |
+| `codevisor machines list`            | Compare the machines on that account.                             |
+| `codevisor logs --follow`            | Watch the journal or log file while reproducing a problem.        |
+| `codevisor start`, `stop`, `restart` | Manage the standalone service or background process.              |
+| `codevisor desktop status`           | Inspect a Linux desktop and screen sharing.                       |
 
 ## Health and identity
 
-`GET /v1/health` reports the release, database state, process identity, and migration progress when
-present. `GET /v1/info` reports the server and machine IDs, kind, platform, architecture, hostname,
-bind address, and feature markers.
+Use the port from `codevisor status`. On macOS or Linux, run
+
+```bash
+curl -fsS http://127.0.0.1:49361/v1/health
+```
+
+In PowerShell, run
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:49361/v1/health
+```
+
+A ready server reports `ok: true` and `database: "ready"`. Health also includes
+version and startup identity. Check `GET /v1/info` for the machine ID, platform,
+and feature information. A successful health check alone doesn't establish that
+your app can reach the machine or a harness is signed in.
 
 ## Updates
 
-Standalone release builds check the stable release manifest. `GET /v1/update` reports update state;
-`POST /v1/update/apply` downloads the matching runtime and restarts right away. Running chats are
-paused for the restart and continue on their own once the server is back, unless you send them
-something first. Terminals and dev servers that agents started do not survive the restart.
+Run `codevisor update` on a standalone release to check for and apply a stable
+update. Use `codevisor update --alpha` to include alpha releases. API clients can
+inspect `GET /v1/update` and request installation with `POST /v1/update/apply`.
 
-`codevisor update` always performs a fresh Stable check before applying an update. To include Alpha
-releases, run:
-
-```bash
-codevisor update --alpha
-```
+- **Chats** pause during an update. Codevisor continues paused work after restart
+  unless you message the chat first.
+- **Open terminals** return with their earlier output and a new shell. A program
+  that supports [program resume](/docs/terminals#server-restarts-and-program-resume-osc-7577)
+  can start again automatically. Check other processes, including development
+  servers, and restart them if needed.
+- **Clients** should reconnect, resume their [event streams](/docs/realtime), and
+  check the server's version again.
 
 ## Common checks
 
-1. Confirm the process is listening on the expected address and port.
-2. Call `/v1/health` locally before diagnosing remote authentication.
-3. Verify the remote request includes `Authorization: Bearer …`.
-4. Check firewall, reverse-proxy, and TLS configuration independently.
-5. Confirm the service user's `PATH` contains the coding-agent CLIs you expect the server to use.
-6. Use `POST /v1/harnesses/rescan` after installing a CLI without restarting the server.
-7. Inspect a plugin's `connectionState` and `detail` in `GET /v1/mcps`. OAuth plugins may need
-   authorization rather than a restart; turn a local plugin off and on to restart its process.
+If startup fails, check the log for a port conflict or data directory error. For a
+Linux service that disappears after logout, check [user service persistence](/docs/installation#user-service-persistence).
+For account, harness, and plugin issues, use [troubleshooting](/docs/troubleshooting).

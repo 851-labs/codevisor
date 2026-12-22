@@ -1,41 +1,48 @@
 ---
 title: Terminal protocol
-description: Implement the bidirectional Codevisor terminal protocol.
+description: Attach a client to a terminal, exchange input and output, and reconnect after a restart.
 icon: SquareTerminal
 ---
 
-Create a terminal with `POST /v1/terminals`:
+To open a shell in the app, use [New Tab → Terminal](/docs/workspaces#open-a-tab).
+The rest of this guide is for clients implementing the WebSocket protocol.
 
-```json
+## Create and attach
+
+Send a [terminal creation request](/docs/api-reference/terminals/post-terminals)
+with a stable session key, a working directory on the server, and the initial grid size.
+
+```http
+POST /v1/terminals
+Content-Type: application/json
+
 {
   "sessionId": "session-id",
   "cwd": "/srv/project",
   "cols": 120,
-  "rows": 36,
-  "shell": "/bin/zsh",
-  "args": ["-l"]
+  "rows": 36
 }
 ```
 
-`shell` and `args` are optional. Set `attachOnly: true` to attach to a terminal the server already
-runs (a plugin's output, a sign-in flow) without spawning a shell; creation fails until that
-terminal has registered. The response
-contains `terminalId`, `websocketPath`, and `nextOutputSeq`.
+`shell` and `args` are optional. Use `attachOnly: true` for an existing terminal such
+as a sign-in flow. It must already be registered. An archived workspace must be
+restored before starting a terminal there.
 
-Shells the server starts load Ghostty's shell integration (zsh, bash 4 and later, fish, elvish,
-and nushell), so they set the title to the running command and mark their prompts.
+The response contains `terminalId`, `websocketPath`, and `nextOutputSeq`. Open the
+returned path with `protocol=2` and `lastOutputSeq=0` for a fresh renderer. For a
+reconnection, supply the last output sequence you **applied**. The server replays
+subsequent output before sending live frames.
 
-Connect to `/v1/terminals/{id}/socket?lastOutputSeq=N`. The server replays output after the supplied
-sequence before sending live frames. The server keeps about 2 MiB of recent output per terminal. When
-the supplied sequence is older than that, it sends one `output` frame with `reset: true` instead: a
-reconstruction of the terminal's current screen and scrollback, starting with a full reset.
+Shells started by the server load Ghostty shell integration for zsh, bash 4 and
+later, fish, elvish, and nushell. They can set titles and mark prompts.
 
 ## Client frames
 
-Every client frame carries a stable `clientId` and a monotonic `clientSeq`.
+Give each attachment a stable `clientId`. Increase `clientSeq` for every input or
+control frame. These examples are separate JSON messages.
 
 ```json
-{ "type": "input", "clientId": "client-1", "clientSeq": 1, "data": "ls\n" }
+{ "type": "focus", "clientId": "client-1", "clientSeq": 1 }
 ```
 
 ```json
@@ -43,136 +50,114 @@ Every client frame carries a stable `clientId` and a monotonic `clientSeq`.
 ```
 
 ```json
-{ "type": "close", "clientId": "client-1", "clientSeq": 3 }
+{ "type": "input", "clientId": "client-1", "clientSeq": 3, "data": "ls\n" }
 ```
 
-With protocol 2, three more frames:
+| Frame    | When to send it                                                                                         |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| `focus`  | The user opens, taps, or focuses this terminal.                                                         |
+| `resize` | The grid becomes visible or changes size.                                                               |
+| `input`  | The user types, or the renderer answers a terminal query.                                               |
+| `hide`   | The terminal goes off screen.                                                                           |
+| `clear`  | Clear scrollback for every viewer. At a shell prompt this also clears the screen and requests a redraw. |
+| `close`  | End the terminal. Use `hide` when switching tabs.                                                       |
 
-```json
-{ "type": "focus", "clientId": "client-1", "clientSeq": 4 }
-```
+### Size and focus
 
-```json
-{ "type": "hide", "clientId": "client-1", "clientSeq": 5 }
-```
+The most recently active visible client controls the pseudoterminal (PTY) size.
+Before anyone interacts, the first visible client sets it. When that client hides
+or disconnects, the most recently active remaining viewer takes over.
 
-```json
-{ "type": "clear", "clientId": "client-1", "clientSeq": 6 }
-```
-
-When several clients show one terminal, the client being used sets the PTY's size, so programs lay
-out for the screen someone is using. A client is being used when it types (`input`) or sends
-`focus`: send `focus` when the terminal is opened, tapped, or clicked into. A terminal's own replies
-to a program's queries are input but not use: send them with `"claim": false`, and only from the client
-whose size the PTY has, so the program gets one answer. Until any client does,
-the first to show the terminal sets the size. Every client receives
-`{ "type": "size", "seq": 0, "cols": 200, "rows": 50 }` on attach and whenever the size changes. A
-client whose own grid is smaller than that should show the PTY's grid, cropped or scaled, rather than
-reflow it. Send `resize` whenever the terminal is shown or changes size, and `hide` when it goes off
-screen. If the client that set the size hides or disconnects, the most recently active client still
-showing the terminal takes over.
-
-The server acknowledges each client frame with `{ "type": "ack", "seq": 0, "clientSeq": 6 }`. Keep
-frames until they are acknowledged and send them again, unchanged, after reconnecting: a connection
-can drop with frames still in flight, and the `clientSeq` duplicate check ignores any that did
-arrive.
-
-`clear` clears the terminal for every client. When the shell is in the foreground, the server
-clears the screen and scrollback and sends the shell Ctrl-L so it redraws its prompt. When a program
-is running, only the scrollback is cleared.
+A `size` frame reports the actual grid on attach and after changes. A smaller
+viewer should crop or scale that grid. Only the controlling renderer should answer
+a program's queries. Use `"claim": false` on those input frames to avoid taking focus.
+Never answer queries in replayed or reset output.
 
 ## Server frames
 
-Server frames are `output`, `exit`, or `error` objects. Their `seq` field is the replay cursor.
-Persist the highest processed sequence and supply it as `lastOutputSeq` after reconnecting.
-Treat replayed and `reset` output as history: it can contain terminal queries that were already
-answered, so a renderer must not answer them again.
+| Frame    | How to handle it                                                                           |
+| -------- | ------------------------------------------------------------------------------------------ |
+| `output` | Apply `data` and record `seq`. If `reset` is true, replace the old display and scrollback. |
+| `exit`   | Show the exit status when supplied.                                                        |
+| `error`  | Surface the message.                                                                       |
+| `size`   | Update the PTY grid from `cols` and `rows`.                                                |
+| `ack`    | In protocol 2, retire the matching `clientSeq`.                                            |
 
-Keep one stable `clientId` per client attachment and increase `clientSeq` for every frame. This lets
-the server reject duplicate input after a client retries or reconnects.
+Keep unacknowledged frames and resend them unchanged after a protocol 2 reconnect.
+The server checks the client sequence for duplicates. Control frames with `seq: 0`
+must not reset the output replay cursor.
 
-Deleting `/v1/terminals/session/{sessionId}` closes the live terminal associated with a session so a
-later create request can start a fresh shell. It returns `200 { "closed": true }`; when no live
-terminal exists, it returns `404 { "closed": false }`.
+To close by session key, send `DELETE /v1/terminals/session/{sessionId}`.
+The response is `200 { "closed": true }` or `404 { "closed": false }` when no live
+terminal exists. A later create request can start a fresh shell.
 
 ## Protocol 2 and flow control
 
-Add `protocol=2` to the socket URL to receive output as binary frames. The server first sends a
-`{ "type": "ready", "seq": 0, "protocol": 2 }` text frame; servers without protocol 2 ignore the
-parameter and keep sending JSON text. Each binary frame is a kind byte (`1` output, `2` reset
-output), the sequence number as a big-endian 64-bit integer, and the UTF-8 output. Other frames stay
-JSON text.
+With `protocol=2`, wait for the JSON text frame
+`{ "type": "ready", "seq": 0, "protocol": 2 }`. Servers that ignore the parameter
+continue sending JSON. After `ready`, output is binary and control frames stay JSON.
 
-After `ready`, clients can send `{ "type": "ping", "t": 123, "srtt": 80 }`. The server answers
-`{ "type": "pong", "seq": 0, "t": 123 }`. `srtt` is the client's smoothed round trip in
-milliseconds; on slow links the server batches output for a few milliseconds to send fewer, larger
-frames.
+| Bytes    | Contents                                     |
+| -------- | -------------------------------------------- |
+| 0        | Kind, `1` for output or `2` for reset output |
+| 1–8      | Unsigned 64-bit sequence number, big-endian  |
+| 9 onward | UTF-8 terminal output                        |
 
-A client that cannot keep up is never allowed to stall the terminal. When its socket falls about
-1 MiB behind, the server stops sending it output, and once it drains, catches it up from the last
-frame it received: with the missed output when that is still retained, otherwise with a `reset`
-reconstruction.
+A ping can report the smoothed round trip in milliseconds. For example, send
+`{ "type": "ping", "t": 123, "srtt": 80 }` and expect
+`{ "type": "pong", "seq": 0, "t": 123 }`. This lets the server batch output on slow links.
+
+When a socket falls about 1 MiB behind, the server pauses delivery to that viewer.
+Once the socket drains, the server replays missed frames if it still has them.
+The server retains about 2 MiB of output per terminal. For an older sequence,
+it sends a reset that reconstructs the current screen and scrollback.
 
 ## Pane titles
 
-When a program sets the terminal title (OSC 0 or 2), the server records it as `liveTitle` on every
-workspace pane whose `resourceKind` is `terminal` and whose `resourceId` is the terminal's
-`sessionId`. The title arrives in the usual `navigation.changed` pane updates. It is recorded once
-it has held for half a second, so animated titles do not flood clients, and is removed when the
-program clears it or the terminal exits. Show it in place of the pane's `title` unless the user
-named the tab.
+A terminal's title (OSC 0 or 2) becomes `liveTitle` on panes whose `resourceKind`
+is `terminal` and whose `resourceId` matches the terminal's `sessionId`. Look for
+`navigation.changed` events. A title must hold for half a second. It clears when
+the program clears it or the terminal exits. User-defined tab names take priority.
 
-A single leading activity glyph followed by a space is dropped from the title: a braille spinner
-frame, or one of `·✢✳✶✻✽◐◓◑◒`, so Claude Code's `✳ Claude Code` is recorded as `Claude Code`.
-What the glyph meant is recorded as `terminalActivity`:
-
-- `working`: the title starts with a braille spinner frame or a half circle (`◐◓◑◒`), or contains
-  a braille spinner frame as a separate word, as Codex does.
-- `idle`: the title starts with `✳`, Claude Code at its prompt.
-- Absent for any other title, such as a plain shell's.
-
-A spinner animating the title changes neither the title nor the activity, so a working agent is
-recorded once when it starts and once when it stops. Neither survives a server restart.
+The server strips a leading activity glyph and space, including braille spinners
+and `·✢✳✶✻✽◐◓◑◒`. For example, `✳ Claude Code` becomes `Claude Code`.
+A braille spinner or leading half circle signals `working`. A leading `✳` signals
+`idle`. An ordinary title has no inferred `terminalActivity`.
 
 ## Program status (OSC 7501)
 
-Programs that speak the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
-(OSC 7501) report their own status, and it takes precedence over anything read from the title.
-The server answers the protocol's support query (`ESC ] 7501 ; ? ST`) for every running terminal,
-so programs that check for support before reporting work too.
+[Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
+records override title inference. The server answers the support query (`ESC ] 7501 ; ? ST`).
+With multiple records the priority is `error`, `blocked`, `working`, `done`, then `idle`.
+A new shell prompt (OSC 133 `A`) drops working, blocked, and idle records. Done and
+error records stay until replaced, cleared, or reset.
 
-`terminalActivity` is then the most urgent of the terminal's records: `error`, `blocked`,
-`working`, `done`, then `idle`. The server applies the specification's lifetime rules. A new shell
-prompt (OSC 133 `A`) drops `working`, `blocked`, and `idle` records, but `done` and `error` stay
-until the program replaces or clears them or the terminal is reset. Once no records are left,
-activity comes from the title again.
-
-For example, from a shell in a terminal pane, this shows the pane as waiting on you until you press
-Return; the prompt that follows drops the record:
+Run this in a terminal to mark it as waiting for input until the next prompt.
 
 ```sh
-printf '\e]7501;state=blocked:kind=question\e\\'; read -r
+printf '\e]7501;state=blocked:kind=question\e\\'
+read -r
 ```
 
 ## Server restarts and program resume (OSC 7577)
 
-When the server restarts, for an update or any other reason, every terminal that was open comes
-back under the same `terminalId`: its earlier output, then a new shell in the folder its shell last
-reported (OSC 7), or where it started when that folder is gone. Clients reconnect as usual. A pane
-the user closed or a shell that exited stays gone.
+Open terminals return under the same `terminalId` with earlier output and a new
+shell. The shell starts in the last folder reported via OSC 7 if it still exists,
+otherwise in the original directory. Closed panes and exited shells stay closed.
 
-Programs that speak the [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume)
-(OSC 7577) come back running too. zsh and bash 4 and later receive an `OSC7577_TOKEN`; a program
-reports its resume command signed with that token, and after a restart the new shell runs it once
-its startup files have loaded, as if it were typed, so quitting the program leaves the user at a
-prompt. The server applies the specification's checks: the signature, a 60-second time window,
-and that the reporting process runs in that terminal. A record ends when the program clears it or
-exits, and a resumed program has to report again to be resumed after the next restart. Servers
-running as root give out no token.
+Programs that implement the [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume)
+can restart in the new shell. The server gives zsh and bash 4 or later an
+`OSC7577_TOKEN` unless running as root. A program can sign a resume command with
+this token. The server checks the signature, a 60-second window, and whether the
+process runs in that terminal.
+
+The new shell runs a saved command after loading its startup files. A record ends
+when the program clears it or exits. A resumed program must register again to
+come back after another restart.
 
 ## Reading the screen
 
-`GET /v1/terminals/{id}/screen?format=text` returns the terminal's current screen and scrollback as
-plain text, from the server's own copy of the terminal state: `{ "format": "text", "screen": "..." }`.
-Use `format=vt` for escape sequences that reproduce the screen, including colors and the cursor, in a
-terminal emulator. Unknown terminals return `404`.
+The full server also implements `GET /v1/terminals/{id}/screen?format=text`.
+It returns `{ "format": "text", "screen": "..." }` with the screen and scrollback.
+Use `format=vt` for control sequences that reproduce colors and the cursor.
+Unknown terminals return `404`. This helper is outside the generated API reference.

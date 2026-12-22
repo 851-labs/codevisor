@@ -1,0 +1,40 @@
+---
+title: Harnesses and accounts
+description: Choose the agent program, account, and model for a chat.
+icon: Cpu
+---
+
+A **harness** is a program such as Claude Code, Codex, Pi, or OpenCode. It runs on the
+machine you select for the chat and determines which models, tools, and controls you can use.
+Codevisor also supports agents that speak the Agent Client Protocol (ACP).
+
+## Set up a harness
+
+1. Open **Settings → Harnesses**. Look for the program you want to use. If it isn't listed,
+   choose **Add Harness** and select it from the catalog.
+2. Turn it on and check its status on the machine where you plan to work. Keep that machine
+   online while Codevisor prepares the harness.
+3. If the harness needs credentials, choose **Sign In** or open **Accounts**. Follow the
+   provider's sign-in steps. For a harness with multiple providers, such as Pi or OpenCode,
+   choose the provider that serves your model.
+4. Open **New Chat** and select the harness. Check the account and model before sending a prompt.
+
+Your Codevisor account connects your [machines](/docs/machines). Your harness or provider
+account supplies access to the model. A Git host may ask you to sign in separately when
+you clone a private repository.
+
+## Use more than one account
+
+When a harness supports multiple accounts, open **Accounts** to add another sign-in. For
+harnesses with shared accounts, Codevisor can use the same sign-in across machines. A
+machine-specific sign-in belongs to that machine. Check the target machine's status if
+a model works locally but is missing remotely.
+
+## Handle a usage limit
+
+When the provider reports usage, open the workspace inspector with **⌥⌘B** to check the
+account and its reset window. If a chat pauses at a limit, read the notice in the chat.
+It tells you whether Codevisor will resume automatically. Choose **Switch Account** when
+offered to continue with another account, or cancel the automatic resume if the task can wait.
+
+For installation or sign-in problems, see [troubleshooting](/docs/troubleshooting#no-harness-or-model-is-available).

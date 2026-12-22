@@ -1,12 +1,39 @@
 ---
 title: Slack
-description: Let agents search, read, and post in Slack as you, and wake up when someone mentions you, DMs you, or replies in your threads.
+description: Connect a Slack workspace to read conversations, share files, and follow mentions.
 icon: MessagesSquare
 ---
 
-The Slack plugin connects your Slack account to Codevisor, so your agents can work in your
-workspace: find and read conversations, post or reply when you approve it, react to messages, and
-share files. An agent can also wait for something to happen in Slack and act on it.
+## Connect your workspace
+
+You create a Slack app in your own workspace. Slack sends events through Codevisor
+Cloud, so sign in to Codevisor when prompted. On iPhone, sign in on the computer
+running the plugin. Setup continues automatically.
+
+1. In Codevisor, open **Settings → Plugins**, choose **Browse Plugins…**, and install **Slack**.
+   The **Connect Slack** setup opens.
+2. Choose **Create Slack App**. Slack opens with the app's settings filled in. Pick your workspace,
+   choose **Next**, then **Create and Install**, and **Allow** the install.
+3. When Slack says **Codevisor is ready!**, choose **Go to App Settings**. Under **App Credentials**,
+   choose **Show** next to **Signing Secret**, copy it, and paste it into Codevisor.
+4. Open **OAuth & Permissions** in the sidebar, copy the **User OAuth Token** (it starts with
+   `xoxp-`), and paste it into Codevisor.
+5. Choose **Connect**. Codevisor checks the token with Slack and names the account after your
+   workspace.
+
+If your workspace only allows approved apps, Slack sends the install to an admin first. Finish
+setup after they approve it. You can connect more than one workspace. Agents choose one per tool call.
+
+The app requests permission to read the channels, private
+channels, DMs, and group DMs you're in (`channels:history`, `groups:history`, `im:history`,
+`mpim:history` and their `:read` scopes), open DMs (`im:write`), post (`chat:write`),
+read and add reactions (`reactions:read`, `reactions:write`), read and share files
+(`files:read`, `files:write`), search (`search:read`), and look people up (`users:read`,
+`users:read.email`). It also subscribes to message and reaction events in your conversations.
+
+## Try it in a chat
+
+> Summarize the last ten messages in #engineering. Link to the original messages and leave the summary here.
 
 ## What agents can do
 
@@ -24,8 +51,8 @@ share files. An agent can also wait for something to happen in Slack and act on 
 | `upload_file`                      | Share a file from your computer, only after you approve it                     |
 
 Everything an agent posts appears under your name. Before it posts, schedules, or shares a file, an
-agent shows you the exact text and where it goes and waits for your approval; the tools refuse to
-post without it.
+agent shows you the exact text and where it goes and asks for approval. The tools require the agent to
+confirm the action before posting.
 
 ## Events
 
@@ -43,35 +70,6 @@ Agents can subscribe to these events, usually with a filter, and wake up when th
 Message events carry the text, the channel's name and type, the author, and a link to the message,
 so filters such as `channel.name == "incidents" && !bot` work. Your own messages never trigger
 events.
-
-## Connect your workspace
-
-Codevisor reaches Slack through a small app that you create in your own workspace, so no one else's
-app gets access to your messages. Slack sends events to Codevisor through Codevisor Cloud, so the
-setup asks you to sign in to Codevisor Cloud if you haven't. On iPhone, sign in on the computer the
-plugin runs on; the setup carries on by itself once it's signed in. Codevisor walks you through it
-when you install the plugin:
-
-1. In Codevisor, open **Settings › Plugins**, choose **Browse Plugins…**, and install **Slack**.
-   The **Connect Slack** setup opens.
-2. Choose **Create Slack App**. Slack opens with the app's settings filled in. Pick your workspace,
-   choose **Next**, then **Create and Install**, and **Allow** the install.
-3. When Slack says **Codevisor is ready!**, choose **Go to App Settings**. Under **App Credentials**,
-   choose **Show** next to **Signing Secret**, copy it, and paste it into Codevisor.
-4. Open **OAuth & Permissions** in the sidebar, copy the **User OAuth Token** (it starts with
-   `xoxp-`), and paste it into Codevisor.
-5. Choose **Connect**. Codevisor checks the token with Slack and names the account after your
-   workspace.
-
-If your workspace only allows approved apps, Slack sends the install to an admin first; finish
-setup after they approve it. You can connect more than one workspace; agents choose one per tool call.
-
-The app asks Slack for these permissions, all on your behalf: reading the channels, private
-channels, DMs, and group DMs you're in (`channels:history`, `groups:history`, `im:history`,
-`mpim:history` and their `:read` scopes), opening DMs (`im:write`), posting (`chat:write`),
-reading and adding reactions (`reactions:read`, `reactions:write`), reading and sharing files
-(`files:read`, `files:write`), searching (`search:read`), and looking people up (`users:read`,
-`users:read.email`). It also subscribes to message and reaction events in your conversations.
 
 ## Where your messages go
 

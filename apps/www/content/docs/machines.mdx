@@ -1,0 +1,81 @@
+---
+title: Machines and mobile
+description: Pick up a chat on iPhone or iPad, run work remotely, and open a desktop.
+icon: MonitorSmartphone
+---
+
+A **machine** runs the agent, keeps its checkout, and serves its chats. A **client** is the
+app you use to interact with it. Your Mac can do both. Your iPhone or iPad connects to a
+computer running Codevisor.
+
+## Continue on iPhone or iPad
+
+1. On the Mac running your chat, open **Settings → Account** and sign in. For a
+   standalone server, [connect the machine](/docs/quickstart) instead.
+2. Install the [iPhone and iPad beta](/docs/installation#iphone-and-ipad). Sign in with
+   the same Codevisor account. Review **Where your data goes** before continuing.
+3. Open the existing chat from the sidebar. You can read the conversation, answer a
+   question, or send a follow-up. The work still runs on the original computer.
+
+Keep that computer awake and its server running. You can skip local network access during
+setup and still connect through your account. On Mac, **Settings → Machines → Connect
+over LAN** enables direct connections on the local network when available.
+
+## Run a new task on another machine
+
+Check **Settings → Machines** for the computer you want. In **New Chat**, select the
+machine, then the project. Codevisor only shows the machine picker when you have a
+choice of machines or sandbox profiles.
+
+If the project isn't on that machine yet, Codevisor can clone a repository there.
+Review any Git sign-in or setup prompts. A fresh clone won't contain edits you left
+uncommitted on another computer. To see those edits, open the original workspace.
+
+Skills, plugin settings, and supported sign-ins can sync across machines. A local plugin
+command, a compiler, or a test dependency still needs to run on the machine you chose.
+
+## Open a desktop
+
+In a Mac workspace, press **⌘T** and choose **Desktop** when the machine offers it.
+Desktop access lets you view and control a graphical session. You can run chats and
+terminals without enabling it.
+
+### Linux
+
+For a headless machine, choose **Set Up a Desktop** in the Desktop tab or inspector.
+You can also run these commands as the server user.
+
+```bash
+codevisor desktop setup
+codevisor desktop status
+```
+
+Setup creates a virtual Xfce desktop and may ask for administrator help to install
+packages. Start a **new** terminal or agent after setup so GUI programs can use the
+new display. Programs with an existing display setting keep it.
+
+To share a supported physical login session instead, run `codevisor desktop setup --screen`.
+This shares the server user's **Screen** independently of the virtual **Desktop**.
+
+- `codevisor desktop remove --screen` stops sharing the physical screen and leaves its apps running.
+- `codevisor desktop remove` stops the managed virtual desktop and closes the apps in it.
+  Save your work first.
+
+### Windows
+
+On the unlocked desktop, open PowerShell as the user running the server and opt in for
+that session. Connected clients can see and control that user's desktop.
+
+```powershell
+$env:CODEVISOR_WINDOWS_DESKTOP = '1'
+codevisor restart
+```
+
+To turn access off, restart the server from a shell without that variable. A Windows
+service running in session zero has no interactive desktop.
+
+## Disconnect a computer
+
+Choose **Disconnect Machine** from its actions in **Settings → Machines**, or run
+`codevisor auth logout` there. To move it to another account, sign in again on that
+machine. For an unexpected offline status, start with [connection checks](/docs/troubleshooting#my-machine-is-offline).

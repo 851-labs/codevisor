@@ -1,0 +1,44 @@
+---
+title: Linear
+description: Find issues, update project work, and follow comments or mentions in a Linear workspace.
+icon: ListChecks
+---
+
+## Connect a workspace
+
+1. Open **Settings → Plugins → Browse Plugins…** and install **Linear**.
+2. Sign in with Linear, choose the workspace, and review the requested read and write access.
+3. Ask the agent to find a known issue by its identifier. If you have multiple accounts,
+   specify the workspace as well.
+
+## Start from an issue
+
+Open a chat in the [project](/docs/projects) that owns the code. Give the agent an issue
+identifier or link and tell it whether you want a report or a change in Linear.
+
+> Read ENG-123 and its comments. Find the relevant code and draft a reproduction plan
+> here. Leave the issue and its status alone.
+
+The agent can read attachments, update issues and comments, and create documents.
+For a written proposal, ask for a Linear document linked to the issue. An uploaded
+file appears as an attachment in the issue's resources.
+
+## Follow changes
+
+Ask an agent or [bot](/docs/bots) to subscribe to an event in a specific team or project.
+For example, ask it to summarize new issues assigned to you on the web team.
+
+| Event             | What triggers it                                                   |
+| ----------------- | ------------------------------------------------------------------ |
+| `issue.created`   | Someone creates an issue in a team you can see.                    |
+| `issue.updated`   | An issue changes, including its status, priority, or assignee.     |
+| `comment.created` | Someone comments on an issue.                                      |
+| `mention.created` | Someone else mentions you in a comment or a new issue description. |
+
+Check the subscription in [Automations](/docs/automation#check-or-stop-an-automation).
+Issue and comment text an agent reads can reach its model provider.
+
+## Disconnect
+
+Sign out of the workspace in Linear's plugin settings. To stop just one follow-up,
+remove its automation in the chat inspector.

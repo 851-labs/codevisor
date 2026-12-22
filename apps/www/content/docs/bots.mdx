@@ -1,0 +1,38 @@
+---
+title: Bots
+description: Keep one conversation for a recurring responsibility and delegate individual tasks to agents.
+icon: Bot
+---
+
+Use a bot for work that spans several tasks or repositories. For example, a release bot
+can follow the app and server projects, ask agents to check each one, and bring the
+results back to one conversation.
+
+## Create a bot on Mac
+
+1. Switch to **Bots** and choose **New Bot**, or use **File → New Bot…**.
+2. Name the bot and choose its machine. Pick a signed-in [harness and model](/docs/harnesses).
+3. Use **Add Project** to give it the Git repositories it needs. You can edit the list later.
+4. Choose **Create** and give it a specific assignment.
+
+> Compare the app and server changes since the last release. Ask a separate agent to
+> review each repository for compatibility issues. Bring me a list of issues with file
+> references before anyone edits code.
+
+The bot has its own folder and uses project checkouts for reference. It delegates code
+changes to agents. Tell it when two tasks need [separate worktrees](/docs/projects) or
+when a reviewer needs to see another agent's uncommitted work.
+
+## Reuse or fork a bot
+
+Open the bot's sidebar menu and choose **Edit** to change its name, appearance,
+projects, or model. For another harness, choose **Fork…**. The new bot starts with
+the original conversation, notes, and projects. Review **Transfer All Agents** to decide
+which bot should manage existing tasks.
+
+On the same machine, a fork can inherit independent copies of reminders and event
+subscriptions. Check [Automations](/docs/automation#check-or-stop-an-automation) on both
+bots to avoid duplicate work.
+
+Choose **Archive** to put a bot away. Look under **Archived** to bring it back.
+Use **Delete…** only if you no longer need the bot.

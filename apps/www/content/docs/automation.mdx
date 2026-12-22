@@ -1,0 +1,63 @@
+---
+title: Automation
+description: Schedule a follow-up, react to an event, or let an agent test a browser or desktop app.
+icon: Clock
+---
+
+## Run on a schedule
+
+Ask inside the chat that should do the work. Include a time zone, the action to take, and
+where the result belongs. The built-in Clock supports a delay, a specific time, or a
+recurring schedule.
+
+> Every weekday at 9 AM America/New_York, summarize yesterday's commits in this project.
+> Leave the summary in this chat.
+
+The chat wakes for each run. A busy chat finishes its current turn first. If the machine
+was asleep when a Clock run was due, the chat catches up when the machine returns.
+Several missed runs of a recurring schedule produce one catch-up run.
+
+## React to an event
+
+First [connect a plugin](/docs/plugins) that publishes the event. Specify the account
+and what counts as a match. Ask for a one-time alert if you only want the next occurrence.
+
+> The next time a Sentry issue regresses in the web project, find the failing code and
+> summarize the likely cause here. Leave the issue open.
+
+[Gmail](/docs/plugins/gmail), [Slack](/docs/plugins/slack), and [Sentry](/docs/plugins/sentry)
+each document their events and the data they send.
+
+## Check or stop an automation
+
+On Mac, open the chat's inspector with **⌥⌘B** and expand **Automations**. Select
+an entry to inspect it or choose **Remove Automation**. You can also ask the agent
+in that chat to list or cancel its subscriptions.
+
+- An archived chat receives no events.
+- Turning off a plugin pauses its subscriptions. Turning it back on resumes them.
+- Uninstalling a plugin removes its subscriptions. Recreate them after reinstalling.
+
+## Test a website
+
+Tell the agent which browser to use. For example, ask it to open your development
+server, submit an empty form, and capture the validation message.
+
+| Ask for                    | Where the page opens                                                                      |
+| -------------------------- | ----------------------------------------------------------------------------------------- |
+| A managed browser          | A separate browser on the agent's machine, useful for testing without personal sign-ins.  |
+| The Codevisor browser pane | The Mac app showing the chat, where you can watch or take over.                           |
+| Your Chrome                | The Chrome profile connected through the Codevisor extension on the computer you specify. |
+
+If the site needs your existing sign-in, follow the Chrome connection prompt on the
+computer with that profile. A browser on another machine has its own tabs and sign-ins.
+
+## Test a desktop app
+
+Computer Use lets an agent see windows and interact with controls. On Mac, follow
+**Allow Computer Use** or check **Settings → General → Permissions**. Accessibility
+allows interaction with controls. Screen Recording allows window capture. Restart
+Codevisor if prompted.
+
+Choose a machine and window explicitly when more than one is available. For Linux
+or Windows desktop setup, see [Open a desktop](/docs/machines#open-a-desktop).

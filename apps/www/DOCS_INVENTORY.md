@@ -1,82 +1,54 @@
-# Codevisor documentation inventory
+# Codevisor documentation map
 
-Last audited: 2026-10-27
+The public guides live in [content/docs](content/docs). Edit the MDX source and
+its [navigation](content/docs/meta.json) together. Keep app workflows, server
+administration, and client implementation details in their respective guides.
+Use the app's labels for user actions and the protocol's names in HTTP examples.
 
-This source-of-truth map compares the rendered content in `content/docs` with
-the product and server implementation. It stays outside `content/docs` so
-planning notes are not published.
+## Where to check a change
 
-## Product coverage
+Paths in this table are relative to the repository root.
 
-| Surface                                                       | Current public coverage                   | Implementation evidence                                         |
-| ------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------- |
-| Product model, installation, and first run                    | Get-started, install, and quickstart      | `apps/www/public/install.sh`, server CLI                        |
-| Server configuration, auth, security, realtime, and terminals | Verified guides and generated API         | `apps/server/src`, `packages/api/src`                           |
-| Projects, worktrees, workspaces, sessions, files, and events  | Concepts and generated API                | Server route modules and API schemas                            |
-| Harnesses and accounts                                        | Generated API                             | `packages/harness-manager`, harness routes                      |
-| MCP servers                                                   | Managed/native guide and generated API    | `packages/mcp`, MCP routes                                      |
-| Skills                                                        | Store, `skills` tool, and API             | `packages/skills`, skills routes                                |
-| Plugins                                                       | Model, accounts, and events guide and API | `packages/plugins` catalog, plugin routes, `/plugins` directory |
-| Browser and computer automation                               | MCP relationship and security boundary    | `packages/automation`, browser-use routes                       |
+| Guides                                                         | Check against                                                                                                                                                                                                                          |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Get started, installation, connect a machine                   | `apps/www/public/install.sh`, `apps/www/public/install.ps1`, `apps/www/src/components/header-kit.tsx`, `apps/server/src/cli`, the native app deployment targets                                                                        |
+| Harnesses, accounts, and chats                                 | `apps/macos/Codevisor/Features/Settings`, `apps/macos/Codevisor/Features/Composer`, `packages/swift/CodevisorCore/Sources/CodevisorCore/Session`, `packages/harness-manager`                                                           |
+| Projects, worktrees, workspaces, and review                    | `apps/macos/Codevisor/Features/Session/NewChat`, `apps/macos/Codevisor/Features/Panes`, `apps/macos/Codevisor/Features/Shortcuts/ShortcutCatalog.swift`, `packages/swift/CodevisorUI/Sources/CodevisorUI/Review`, `packages/worktrees` |
+| Machines, mobile, and desktops                                 | `apps/ios/Codevisor/Features/Onboarding`, `apps/ios/Codevisor/Features/Home`, `apps/server/README.md`, `apps/server/WINDOWS.md`                                                                                                        |
+| Sandboxes                                                      | `packages/sandboxes/src`, `apps/cloud/README.md`, `apps/cloud/src/sandboxes`, `apps/macos/Codevisor/Features/Settings/Sandboxes`                                                                                                       |
+| Bots and automation                                            | `apps/macos/Codevisor/Features/BotList`, `apps/server/src/routes/bot-*.ts`, `packages/automation/resources/automation-skills`                                                                                                          |
+| Plugins, skills, MCP                                           | `plugins/*/server.json`, the corresponding plugin implementation, `packages/plugins`, `packages/mcp`, `packages/skills`, `apps/server/src/routes/mcp-machine.ts`                                                                       |
+| Server configuration, authentication, security, and operations | `apps/server/src/serve-boot.ts`, `apps/server/src/server-http.ts`, `apps/server/src/cli/support.ts`, `packages/db/src/paths.ts`, `packages/db/src/auth-service.ts`                                                                     |
+| API concepts, events, terminals                                | `packages/api/src`, `apps/server/src/routes/sync-event-socket.ts`, `packages/machine-routes/src`, `packages/terminal/src`                                                                                                              |
 
-The documentation is intentionally organized around Codevisor Server and its extension contracts.
-It does not maintain separate macOS or iOS product manuals.
+Check release visibility before documenting new features. For example,
+`plugins/sentry-integration/server.json` describes a feature-flagged alternative
+to the default Sentry plugin. The Gmail guide is linked from the site footer
+for OAuth verification. Keep the current app-password setup distinct from the
+planned Google sign-in disclosures.
 
-## HTTP surface classification
+## How the reference is published
 
-The server exposes more routes than the generated OpenAPI document. Until a
-formal stability policy exists, documentation uses these classifications:
+- `packages/api/src/openapi-endpoints.ts` lists operations. `openapi-schemas.ts`
+  and `openapi-query-parameters.ts` supply the schemas and parameters.
+  `openapi.ts` builds the experimental contract, tags, and operation IDs.
+- `apps/www/src/lib/openapi.ts` loads that contract. `src/lib/source.ts` groups
+  the generated pages under `api-reference` by tag. The navigation names
+  `api-reference.mdx` explicitly to distinguish the guide from that directory.
+  Preserve published paths if tags or operation IDs change.
+- A route implemented in `apps/server/src/routes` or `packages/machine-routes`
+  can exist outside OpenAPI. Examples include the terminal screen helper and
+  single-skill read and edit routes. Label such helpers explicitly. OAuth
+  callbacks, plugin view pages, and extension sockets support app flows.
+- `src/lib/llm-text.ts` publishes the same page tree at `/docs/llms.txt` and the
+  individual pages at `/docs.md` and `/docs/<slug>.md`. The hosted API playground
+  stays disabled.
 
-### Documented client API — public, experimental
+## Verify a docs change
 
-`packages/api/src/openapi.ts` is the allowlist for the generated reference. It
-currently covers these route families:
-
-- Server discovery, health, info, capabilities, updates, and shutdown
-- API connection tokens and additional bearer tokens
-- Projects, Git branches, worktrees, and filesystem listing
-- Workspaces and panes
-- Harness discovery, accounts, provider authentication, and agent-session discovery
-- Plugin catalog and installation, accounts, search and setup requests, and event subscriptions
-- Managed MCP servers, native MCP discovery/import/editing, and project/session scopes
-- Skills creation, import, synchronization, promotion, installation, and removal
-- Sessions, transcripts, prompts, queues, goals, approvals, events, and usage data
-- File upload/download, global events, and terminals
-
-These routes are suitable for third-party clients, but the docs must continue
-to label the API experimental until versioning and compatibility guarantees are
-defined.
-
-### First-party client API — classification pending
-
-These implemented routes are used by Codevisor or its automation tooling but
-are absent from OpenAPI. A future contract review must either promote each
-family with schemas and docs or explicitly mark it internal:
-
-- `/v1/cloud*`
-- `/v1/browser-use*` except transport-only routes listed below
-- Harness installation, update, and bundled-app routes
-- `/v1/fs/file`
-
-### Internal transport — not a third-party client contract
-
-- `/v1/mcps/oauth/callback` and `/v1/mcps/oauth/complete`
-- `/v1/browser-use/extension/socket` and extension asset/install helper routes
-- Plugin pane tokens and the view pages that host plugin panes and inline apps
-
-These exist to complete browser, OAuth, and plugin UI flows. They should be
-explained where developers need the architecture, but not presented as general
-client endpoints.
-
-## Audit sources
-
-- Published structure: `apps/www/content/docs`
-- Generated reference allowlist: `packages/api/src/openapi.ts`
-- Actual route dispatch: `apps/server/src/server.ts` and `apps/server/src/routes`
-- Automation-facing API map: `packages/automation/src/codevisor-api-tools.ts`
-- macOS product surface: `apps/macos/Codevisor/Features`
-- iOS product surface: `apps/ios/Codevisor/Features`
-- Plugin authoring source: `packages/plugins/resources/skills/create-codevisor-plugin/SKILL.md`
-
-Update this inventory whenever a user-visible feature or server route family is
-added, removed, or changes classification.
+Run `bun run --cwd apps/www typecheck` and `bun run dev:web` from the repo root.
+Use the URL the dev runner prints. Check the affected path from `/docs` in a
+browser, search by task, and follow cross-links and section links. Verify each
+new guide appears in `/docs/llms.txt` and has a Markdown response. Check the
+generated operation links from `/docs/api-reference` when the contract changes.
+Existing redirects live in `apps/www/src/routes/docs/$.tsx`.
