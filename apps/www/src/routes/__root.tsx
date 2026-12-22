@@ -1,4 +1,5 @@
-import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router"
+import { HeadContent, Link, Outlet, Scripts, createRootRoute } from "@tanstack/react-router"
+import type { Framework } from "fumadocs-core/framework"
 import { RootProvider } from "fumadocs-ui/provider/tanstack"
 /// <reference types="vite/client" />
 
@@ -38,6 +39,11 @@ export const Route = createRootRoute({
   component: RootComponent
 })
 
+const DocsLink: NonNullable<Framework["Link"]> = ({ href, prefetch = true, ...props }) => {
+  const [path, hash] = href?.split("#", 2) ?? []
+  return <Link {...props} to={path || "."} hash={hash} preload={prefetch ? "intent" : false} />
+}
+
 function RootComponent() {
   return (
     <html lang="en" suppressHydrationWarning>
@@ -45,7 +51,7 @@ function RootComponent() {
         <HeadContent />
       </head>
       <body>
-        <RootProvider>
+        <RootProvider components={{ Link: DocsLink }}>
           <Analytics />
           <Outlet />
         </RootProvider>

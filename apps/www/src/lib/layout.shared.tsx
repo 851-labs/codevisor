@@ -5,7 +5,7 @@ export function baseOptions(): BaseLayoutProps {
     nav: {
       title: (
         <span className="flex items-center gap-2 font-semibold">
-          <img src="/codevisor-icon.png" alt="" className="size-4 rounded" />
+          <img src="/codevisor-icon.png" alt="" className="size-8 rounded" />
           Codevisor Docs
         </span>
       )

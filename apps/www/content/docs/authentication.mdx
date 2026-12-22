@@ -1,79 +1,78 @@
 ---
 title: Authentication
-description: How machines join your account and how scripts authenticate API requests.
+description: Connect apps through your account and authenticate direct API requests with bearer tokens.
 icon: KeyRound
 ---
 
 ## Codevisor apps
 
-Codevisor apps never need a machine token. `codevisor setup` (or `codevisor auth login`) signs the
-machine into your Codevisor account with a device code that you approve in a browser or by scanning
-the printed QR code with the Codevisor iOS app. The machine then appears in every Codevisor app
-signed in to that account, and apps reach it end-to-end encrypted through Codevisor Cloud.
+Sign in to the same Codevisor account on each device. On a standalone machine,
+`codevisor setup` starts the server and prompts you to approve a one-time code.
+The apps don't need you to copy an API token. See [Connect a machine](/docs/quickstart).
 
-`codevisor auth logout` disconnects the machine and removes it from your account, revoking its
-credential. If Codevisor Cloud cannot be reached at that moment, the machine still forgets its
-local credential and the command tells you to remove it from the machine list in the Codevisor app.
+- `codevisor auth login` starts a sign-in on a running server.
+- `codevisor auth status` reports the device registration and live connection.
+- `codevisor auth logout` forgets the machine's credential and attempts to revoke it.
+  If Cloud is unreachable, also disconnect the computer in **Settings → Machines**.
 
-The rest of this page covers the bearer tokens that scripts, automation, and custom clients use to
-call the HTTP API directly.
+Signing out of Codevisor and rotating the direct API token are separate operations.
 
 ## Authentication modes
 
-`--auth none` accepts every request and is appropriate only for a loopback-only development server.
-`--auth token` requires a valid bearer token for remote requests while continuing to trust requests
-from `127.0.0.1`, `::1`, or an IPv4-mapped loopback address.
+With `--auth token`, remote callers send a bearer token. `GET /v1/health` and
+`GET /v1/discovery` are public. Direct requests from `127.0.0.1`, `::1`, and
+`::ffff:127.0.0.1` are trusted if they carry no forwarding headers.
 
-`GET /v1/health` and `GET /v1/discovery` are tokenless in both modes. The discovery response is
-deliberately minimal so a caller can identify a server without learning projects, sessions,
-extensions, or credentials.
+`--auth none` turns off this check for everyone who can reach the listener.
+Use it only for a loopback-only development server. For a reverse proxy, see
+[network security](/docs/security#reverse-proxies).
 
 ## Connection token
 
-Each machine has one stable connection token for API callers. Local operators can print or rotate
-it:
+On the server machine, use `codevisor token` to retrieve its stable token.
+To replace it after exposure, run
 
 ```bash
-codevisor token
 codevisor token --rotate
 ```
 
-The equivalent endpoints are `GET /v1/auth/connection-token` and
-`POST /v1/auth/connection-token/rotate`. Rotation invalidates the previous connection token, so
-every script using it needs the new one.
+Update every script using the old connection token. The equivalent API calls are
+`GET /v1/auth/connection-token` and `POST /v1/auth/connection-token/rotate`.
+
+<Callout type="warning" title="Tokens grant administrative access">
+  A bearer token can control agents and terminals, read files, and issue other tokens. Keep tokens
+  out of URLs, chat messages, logs, and screenshots.
+</Callout>
 
 ## Additional tokens
 
-Create a separate bearer credential with:
+`POST /v1/auth/pairing-token` issues another bearer token. For example, from a
+trusted local shell on the server, using its actual port, run
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:49361/v1/auth/pairing-token
 ```
 
 ```json
-{
-  "token": "hm_…",
-  "createdAt": "2026-07-10T12:00:00.000Z"
-}
+{ "token": "hm_…", "createdAt": "2026-07-10T12:00:00.000Z" }
 ```
 
-Remote callers must already be authenticated to issue another token. The server persists only the
-token hash and cannot reveal it later. There is currently no endpoint to revoke one individually
-issued token; use a distinct server or replace its data store when that separation is required.
+Store it when issued. The server retains only its hash. This token has the same
+access as the connection token. There is no individual revocation endpoint, and
+rotating the connection token leaves additional tokens valid.
 
 ## HTTP requests
 
+For a remote request, supply `CODEVISOR_URL` with your HTTPS endpoint and
+`CODEVISOR_TOKEN` from your secret store. The example variables belong to this shell script.
+
 ```bash
-curl http://SERVER_ADDRESS:49361/v1/projects \
-  -H "Authorization: Bearer hm_…"
+curl -fsS "$CODEVISOR_URL/v1/projects" \
+  -H "Authorization: Bearer $CODEVISOR_TOKEN"
 ```
 
 ## WebSocket requests
 
-Send the same `Authorization` header during the WebSocket upgrade. A rejected upgrade returns
-`401 Unauthorized` and closes the connection.
-
-<Callout type="info">
-  Tokens grant control of agents, projects, terminals, and extensions on the machine. Do not put
-  them in URLs, browser storage, logs, screenshots, or the hosted documentation site.
-</Callout>
+Use WSS for remote sockets and send the same `Authorization` header on the upgrade.
+A rejected upgrade returns `401 Unauthorized`. If your client cannot set an upgrade
+header, use a trusted backend that can. Keep the token out of the socket URL.

@@ -1,40 +1,33 @@
 ---
-title: Overview
-description: Add tools, instructions, agents, and workspace interfaces to Codevisor.
+title: Choose an extension
+description: Add tools through plugins, teach agents a workflow with skills, or connect another MCP client.
 icon: Puzzle
 ---
 
-Codevisor has two extension systems: plugins and skills. Both run on the machine that hosts
-Codevisor Server.
+Start with what you want the agent to do.
 
-<Cards>
-  <Card
-    title="Plugins"
-    description="Add MCP servers with tools, skills, inline UI, events, and workspace panes."
-    href="/docs/plugins"
-  />
-  <Card
-    title="MCP servers"
-    description="Manage installed plugins and harness-native MCP servers through the API."
-    href="/docs/mcp"
-  />
-  <Card
-    title="Skills"
-    description="Share reusable instruction sets across compatible coding agents."
-    href="/docs/skills"
-  />
-</Cards>
+| Task                                             | Where to start                                                                            |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Read issues, search messages, or draft a reply   | [Install a plugin](/docs/plugins) from **Settings → Plugins**.                            |
+| Connect a tool you already run                   | [Add an MCP server](/docs/mcp#add-a-managed-server) by URL or command.                    |
+| Reuse a review checklist across harnesses        | [Create a skill](/docs/skills) in **Settings → Skills**.                                  |
+| Follow up on a schedule or when an issue changes | Set up an [automation](/docs/automation) in a chat.                                       |
+| Control Codevisor from another agent             | [Connect an external MCP client](/docs/mcp#connect-an-mcp-client-from-outside-codevisor). |
+| Run another coding agent                         | [Add a harness](/docs/harnesses) in **Settings → Harnesses**.                             |
 
-| Use this | When you need to add                                    | Runtime                                        |
-| -------- | ------------------------------------------------------- | ---------------------------------------------- |
-| Plugin   | Agent tools, events, inline UI, workspace panes, or all | MCP server over stdio or Streamable HTTP       |
-| Skill    | Reusable agent instructions                             | Files installed into harness skill directories |
+## How the pieces fit together
 
-Every MCP server you add is a plugin, and a plugin can ship its own skills. The server owns plugin
-processes, configuration, and connections; connected clients manage them through the HTTP API.
-Installed plugins, their accounts, and your skills sync to every Mac signed in to your account.
+A plugin is a Model Context Protocol (MCP) server. It supplies tools and can also
+provide instructions, events, or an interface. A skill is a folder of instructions
+that the agent can read through Codevisor's gateway.
 
-<Callout type="warning" title="Trust boundary">
-  Local plugins and skills can execute code or influence an agent on the server machine. Inspect
-  their source and commands before installing them.
-</Callout>
+For example, install [Linear](/docs/plugins/linear) to read an issue, then write a skill
+that tells the agent how your team reproduces bugs and reports test results. You can
+reuse the skill with another harness.
+
+## Before you install
+
+Check the publisher, local command, and permissions. A local plugin runs code as the
+server user. A skill can direct an agent to run commands or send data to a tool.
+Review [what syncs to your machines](/docs/security#extension-trust) before connecting
+an account with sensitive data.

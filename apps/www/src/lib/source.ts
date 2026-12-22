@@ -10,7 +10,7 @@ export const source = dynamicLoader(
     openapi: openapi.dynamicSource({
       baseDir: "api-reference",
       groupBy: "tag",
-      meta: { folderStyle: "separator" }
+      meta: { folderStyle: "folder" }
     })
   },
   {

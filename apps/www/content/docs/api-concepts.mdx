@@ -1,56 +1,106 @@
 ---
 title: API concepts
-description: Understand server resources, errors, pagination, idempotency, and compatibility.
+description: Start an agent, follow its session, and handle retries and errors.
 icon: Braces
 ---
 
 ## Base URL and encoding
 
-All documented endpoints are under `/v1`. JSON request bodies use `application/json`.
-`POST /v1/files?name=…` accepts the raw file bytes—not multipart form data—and uses `Content-Type`
-as the file MIME type. `GET` and `HEAD /v1/files/{id}` support byte ranges.
+Run `codevisor status` on the server machine to find its port. The examples below
+use a direct local connection. For another host, configure [authentication](/docs/authentication)
+and [encrypted transport](/docs/security) first.
 
-Successful deletion often returns `204 No Content`, but some delete operations return a refreshed
-collection or an outcome object. Follow each endpoint's documented response.
-
-## Errors
-
-Errors use an HTTP status and a JSON object:
-
-```json
-{ "error": "Project not found" }
+```bash
+BASE=http://127.0.0.1:49361/v1
+curl -fsS "$BASE/info"
+curl -fsS "$BASE/harnesses"
 ```
 
-Malformed JSON and schema validation failures return `400`. Authentication failures return `401`;
-missing resources return `404`; conflicts return `409`. A well-formed request that cannot be applied
-to the selected project, Git repository, attachment, or native configuration may return `422`.
-Feature managers can also include a stable `code` beside `error`.
+Use `application/json` for JSON requests. `POST /v1/files?name=…` takes raw bytes
+with the file's MIME type in `Content-Type`. Both `GET` and `HEAD` on
+`/v1/files/{id}` support byte ranges.
+
+## Start an agent
+
+[`POST /v1/agents`](/docs/api-reference/server/post-agents) creates a session and
+sends its first prompt. This example starts a real turn in a new scratch folder and
+can consume model usage. Substitute a signed-in harness ID from the previous response.
+
+```bash
+curl -fsS "$BASE/agents" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "title": "Check the environment",
+    "harness": "codex",
+    "checkout": "none",
+    "prompt": "Report the working directory. Leave the files unchanged."
+  }'
+```
+
+Save the returned `agentId`. A successful start means the prompt was submitted.
+Read `GET /v1/agents/{agentId}` to check its status and
+`GET /v1/sessions/{agentId}/transcript` for the conversation. To follow live output,
+use the transcript's `eventCursor` with the [session socket](/docs/realtime#persisted-session-history).
 
 ## Resource model
 
-A project points to a folder on a server. A worktree is a server-created Git worktree for that
-project. A session selects a project, harness, optional account, and optional worktree. Prompts are
-queued and session output arrives through persisted events.
+| Resource  | How a client uses it                                                             |
+| --------- | -------------------------------------------------------------------------------- |
+| Project   | Select a folder on the server from `GET /v1/projects`.                           |
+| Worktree  | Give a project task its own working directory and branch.                        |
+| Workspace | Group panes for a task. Preserve unfamiliar pane types when editing a layout.    |
+| Session   | Track one conversation, including its harness, account, prompts, and transcript. |
 
-Workspaces hold ordered panes. A pane can represent a chat, terminal, plugin, or new-tab surface.
-Clients should preserve unknown pane providers so newer servers do not lose layout state.
+For a project task, pass `project` and choose `checkout: "worktree"` for a new worktree
+or `checkout: "project"` for the existing directory. Omit `project` for `checkout: "none"`.
 
-## Cursors and replay
-
-Transcript pagination uses `before` and `limit`. Event streams use a monotonic `since` cursor. Save
-the last processed cursor only after applying an event, then pass it when reconnecting. Global and
-session streams use different cursor domains; do not move a cursor between them.
+For finer control, [create a session](/docs/api-reference/sessions/post-sessions) with
+`projectId` and `harnessId`, then [send a prompt](/docs/api-reference/sessions/post-sessions-by-id-prompt).
+The response can indicate whether the message was sent, steered into the current turn, or queued.
 
 ## Idempotent actions
 
-Prompt and control payloads that accept `clientActionId` persist the result for that action. Reusing
-the same identifier for a retry returns the stored result instead of performing the action twice.
+Generate one `clientActionId` per logical action on routes that support it. Retry an
+uncertain delivery with the same identifier and request body. Use a new identifier
+for the next user action.
+
+```http
+POST /v1/sessions/{id}/prompt
+Content-Type: application/json
+
+{
+  "text": "List the tests you would run next.",
+  "delivery": "queue",
+  "clientActionId": "review-42-follow-up-1"
+}
+```
+
+`POST /v1/agents` has no such key. Check for an existing agent before retrying a start
+that timed out.
+
+## Cursors and replay
+
+Treat transcript pagination cursors as opaque strings. Global event IDs, session
+revisions, and [terminal sequences](/docs/terminals) belong to separate streams.
+Save a cursor only after applying its data. Handle
+[`snapshot_required`](/docs/realtime#recover-after-a-disconnect) before reconnecting.
+
+## Errors
+
+Errors carry an HTTP status and a JSON body such as `{ "error": "Project not found" }`.
+Some include a machine-readable `code`. Check the status before parsing JSON.
+A successful deletion may return `204 No Content` or an updated resource.
+
+| Status | Check                                                                        |
+| ------ | ---------------------------------------------------------------------------- |
+| `400`  | JSON syntax, required fields, and cursor format                              |
+| `401`  | Bearer token and proxy headers                                               |
+| `404`  | Resource ID and the machine that owns it                                     |
+| `409`  | Current state, such as an archived workspace                                 |
+| `422`  | Whether the requested combination of project, checkout, and harness is valid |
 
 ## Compatibility
 
-The API is currently experimental. `/v1` identifies the current protocol family, but does not yet
-promise that every shape remains unchanged between Codevisor releases.
-
-Use `GET /v1/openapi.json` as the public route allowlist for your pinned release. Ignore unknown JSON
-fields and event kinds, and gate optional behavior with `GET /v1/capabilities` or the relevant
-feature state instead of assuming every server can provide it.
+The API is experimental. Pin the server release, read `GET /v1/openapi.json`,
+and check `GET /v1/capabilities` for optional features. Tolerate new response
+fields and event kinds.

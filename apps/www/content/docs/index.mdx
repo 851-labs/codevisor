@@ -1,42 +1,60 @@
 ---
 title: Get started
-description: Install Codevisor and connect your machines to your account.
+description: Start a coding agent on your Mac, give it a project, and review its work.
 icon: Rocket
 ---
 
-Codevisor Server runs coding agents and owns machine-local project state. Codevisor clients connect
-to one or more servers. The macOS app includes a local server. Linux and Windows run it directly.
+Codevisor runs coding agents like Claude Code, Codex, and Pi on your computers. You can work
+locally, run several tasks in separate Git worktrees, or pick up the same chat on your phone.
 
 <Cards>
   <Card
     title="Install Codevisor"
-    description="Install the macOS app or a standalone server on Linux or Windows."
+    description="Get the Mac app or the iPhone and iPad beta."
     href="/docs/installation"
   />
   <Card
     title="Connect a machine"
-    description="Install the server and sign the machine into your Codevisor account."
+    description="Run agents on another Mac, Linux, or Windows."
     href="/docs/quickstart"
-  />
-  <Card
-    title="Extend Codevisor"
-    description="Add plugins, skills, or ACP-compatible agents."
-    href="/docs/extensions"
-  />
-  <Card
-    title="Codevisor Server"
-    description="Read the server guides and generated API reference."
-    href="/docs/server"
   />
 </Cards>
 
-## How the pieces fit together
+## Start your first chat
 
-- A **machine** runs Codevisor Server and the coding-agent CLIs installed on that machine.
-- A **client** connects to one or more machines and presents their projects, sessions, and panes.
-  Every machine signed in to your Codevisor account appears in every client signed in to it, and
-  your machines share synced configuration such as skills, plugins, and settings.
-- **Extensions** such as plugins and skills are managed by that server.
+The [Mac app](/download/macos) includes Codevisor Server. If you have a repository and a
+signed-in coding agent on your Mac, you can start there.
 
-If you are integrating your own client, continue with [Codevisor Server](/docs/server) and the
-[API reference](/docs/api-reference).
+1. Open Codevisor and choose **Get Started**. Codevisor looks for installed agents and recent projects.
+2. Press **⌘N** for **New Chat**. Select a project, or use **File → New Project…** to add
+   a folder or clone a repository.
+3. For a Git project, choose **New worktree** to work on a separate branch. Choose
+   **Project directory** if you want the agent to see your current edits.
+4. Pick a [harness and model](/docs/harnesses). A harness is the program that runs the
+   agent. If yours needs setup, open **Settings → Harnesses**.
+5. Send a question you can check against the repository. Try this one.
+
+> Find the command this project uses to run a single test. Show me where it's defined
+> and give me an example using a real test file. Leave the files unchanged.
+
+If you don't have a repository handy, choose **No project** and ask the agent to write
+and run a small example in its empty folder.
+
+## Check the result
+
+Press **⌘T** in the workspace and choose **Terminal** to try the command. To see a diff,
+ask the agent to add a test, then open **⌘T → Changes** and select **Last Turn**.
+
+<img
+  src="/screenshots/mac-conversation-desktop.webp"
+  alt="A Codevisor workspace on Mac with chats in the sidebar, the conversation in the middle, and machine and account usage in the inspector"
+/>
+
+## Where to go next
+
+- [Run two tasks in parallel](/docs/projects#work-on-two-tasks-at-once) without mixing their edits.
+- [Continue on iPhone or iPad](/docs/machines) while your computer runs the agent.
+- [Connect tools and share instructions](/docs/extensions) across your agents.
+- [Build a client](/docs/server) with the experimental [API reference](/docs/api-reference).
+
+If you get stuck, [troubleshooting](/docs/troubleshooting) covers setup, sign-in, and connection problems.

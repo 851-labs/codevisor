@@ -1,15 +1,55 @@
 ---
 title: Events and replay
-description: Synchronize clients with global and session-scoped server events.
+description: Load an initial snapshot, stream updates, and recover when a cursor expires.
 icon: Radio
 ---
 
-Every event is an envelope with a server ID, kind, subject, timestamp, cursor information, and an
-event-specific payload.
+Choose the stream that matches the state on screen. A global cursor cannot resume
+a session stream, even if the two numbers happen to match.
+
+| State                          | Initial cursor                    | Stream                                    |
+| ------------------------------ | --------------------------------- | ----------------------------------------- |
+| Global navigation and metadata | `GET /v1/events/cursor`           | `/v1/events` (SSE) or `/v1/events/socket` |
+| One chat                       | `eventCursor` from its transcript | `/v1/sessions/{id}/events/socket`         |
+| Terminal output                | Last processed output sequence    | [Terminal socket](/docs/terminals)        |
+
+## Close the snapshot race
+
+1. Read `GET /v1/events/cursor` and save `cursor`.
+2. Fetch the project, workspace, or navigation snapshot.
+3. Open `/v1/events/socket?since=CURSOR` or `/v1/events?since=CURSOR`.
+4. Apply replayed changes before live updates. A change may already be reflected
+   in the snapshot, so make updates safe to apply twice.
+
+Reading the cursor first captures changes that happen while the snapshot is loading.
+
+## Persisted session history
+
+Fetch `GET /v1/sessions/{id}/transcript`. The first page contains the newest items.
+Connect to `/v1/sessions/{id}/events/socket?since=CURSOR` with **that page's**
+`eventCursor`. Keep the live cursor separate as you load older pages.
+
+- Pass `nextBefore` back as `before`, URL-encoded, to fetch the previous page.
+  Use `limit` to set the page size.
+- Read tool calls, diffs, and plans with `GET /v1/sessions/{id}/transcript/{itemId}/details`.
+  Use the corresponding `/body` route for item body content.
+- The retired `GET /v1/sessions/{id}/events` history route returns `410 Gone`.
+
+## Server-Sent Events
+
+`GET /v1/events?since=CURSOR` returns `text/event-stream`. Each block has an `id`,
+a named `event` matching the kind, and JSON `data`. Register listeners for named
+events, including the control events below. Supply `since` explicitly on reconnect.
+
+## WebSockets
+
+Each message contains one JSON envelope. For example, a global event might contain
+the following fields.
 
 ```json
 {
   "id": 42,
+  "previousEventId": 41,
   "globalEventId": 42,
   "subjectRevision": 7,
   "serverId": "build-box",
@@ -20,48 +60,20 @@ event-specific payload.
 }
 ```
 
-`id` is the cursor for the stream that delivered the envelope. `globalEventId` identifies the event
-in the global shell log when it belongs there. `subjectRevision` is monotonic within one subject and
-drives session-scoped replay. Optional cursor fields are absent when they do not apply.
+For data events, `id` is the cursor for the current stream. The global stream uses
+the global event ID. A session stream uses the subject revision. `previousEventId`
+identifies the cursor preceding this event. Optional fields may be absent.
 
-## Close the snapshot race
+To listen only for future events, pass `since=9007199254740991`
+(`Number.MAX_SAFE_INTEGER`). This skips replay, so avoid it when catching up a snapshot.
 
-To load a snapshot without missing an event created during the request:
+## Recover after a disconnect
 
-1. Read `GET /v1/events/cursor` and save its `cursor`.
-2. Fetch the project, workspace, or session snapshot needed by the screen.
-3. Connect to `/v1/events/socket?since=CURSOR` or `/v1/events?since=CURSOR`.
-4. Apply the replayed events, then continue with live events.
-
-Capturing the cursor first guarantees that changes concurrent with the snapshot are replayed.
-
-## Persisted session history
-
-`GET /v1/sessions/{id}/transcript` returns a session's stored transcript one page at a time,
-starting from the newest items. Pass the page's `nextBefore` cursor as `before` to load older items. Read the tool calls, diffs,
-plans, and other non-text events behind one item with
-`GET /v1/sessions/{id}/transcript/{itemId}/details`.
-
-Each page includes an `eventCursor`. Pass it as `since` to the session socket to continue with live
-events. `GET /v1/sessions/{id}/events` is no longer a history API; it returns `410 Gone`.
-
-## Server-Sent Events
-
-`GET /v1/events?since=CURSOR` returns `text/event-stream`, replays persisted global events after the
-cursor, and stays open for new events.
-
-## WebSockets
-
-- `/v1/events/socket?since=CURSOR` streams global shell events.
-- `/v1/sessions/{id}/events/socket?since=CURSOR` streams one session and uses its subject revision as
-  the cursor.
-
-Each WebSocket message is one JSON-encoded event envelope. Reconnect with the last processed cursor.
-Passing `Number.MAX_SAFE_INTEGER` as `since` requests live events without replay.
-
-The session socket sends a `kind: "keepalive"` envelope about every 25 seconds. Its `id` equals the
-current session cursor; do not advance the saved cursor or render it as session activity. On session
-sockets, the envelope `id` has already been rewritten to the subject-revision cursor.
-
-Event handling should be idempotent. Replayed metadata events may replace cached resources, while
-append-only output should be deduplicated by its event cursor.
+- **Data event** — Apply it once and persist its `id`. Deduplicate append-only output.
+- **`keepalive`** — Ignore it for rendering and cursor persistence. The server sends
+  these on connection and periodically, normally about every 25 seconds.
+- **`snapshot_required`** — Discard the stale cursor and reload the relevant snapshot
+  and its cursor. The server closes the stream when replay cannot catch up. Reopening
+  with the same old cursor can repeat the failure.
+- **Ordinary disconnect** — Reconnect with `since` set to the last successfully
+  processed data event on that stream.

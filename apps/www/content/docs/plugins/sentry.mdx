@@ -1,18 +1,26 @@
 ---
 title: Sentry
-description: Let agents find, read, and fix Sentry issues with their stack traces, and wake up when a new issue, a regression, an escalation, or an assignment comes in.
+description: Read stack traces, investigate issues, and watch for regressions in Sentry.
 icon: Bug
 ---
 
-The Sentry plugin connects your Sentry account to Codevisor, so your agents can work on production
-errors: search issues, read an event's stack trace and breadcrumbs, fix the code in your workspace,
-and resolve, assign, or comment on the issue. An agent can also wait for something to happen in
-Sentry and start on it.
+## Connect your account
+
+1. In Codevisor, open **Settings → Plugins**, choose **Browse Plugins…**, and install **Sentry**.
+2. Choose **Sign in with Sentry** and approve the access Codevisor asks for. One sign-in covers every
+   Sentry organization you belong to.
+
+The plugin asks for permission to read your organizations, projects, and teams (`org:read`,
+`project:read`, `team:read`), read and update issues and events (`event:read`, `event:write`),
+and create projects and their DSNs (`project:write`).
+
+## Try it in a chat
+
+> Find the most recent unresolved issue in the web project. Explain the stack trace and link the issue. Leave its status alone.
 
 ## What agents can do
 
-The tools are Sentry's own [MCP tools](https://docs.sentry.io/product/sentry-mcp/), run with your
-Sentry account. They cover:
+The plugin runs [Sentry's MCP tools](https://docs.sentry.io/product/sentry-mcp/) with your account.
 
 | Area                    | Tools                                                                                                                                                                               |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -26,8 +34,8 @@ Sentry account. They cover:
 | Docs                    | `search_docs`, `get_doc`                                                                                                                                                            |
 
 The plugin leaves out Sentry's admin tools that change or delete alert rules, monitors, teams, and
-project settings. The plugin's skill teaches agents the usual loop: find the issue, read its stack
-trace, fix it in the repository, then resolve it in the next release with a note that links the fix.
+project settings. Its skill guides agents through reading a stack trace, fixing the code,
+and marking an issue for resolution in the next release with a link to the fix.
 
 ## Events
 
@@ -41,23 +49,12 @@ Agents can subscribe to these events, usually with a filter, and wake up when th
 | `issue.escalating` | An issue gets many more events than usual        |
 | `issue.assigned`   | An issue is assigned to you or one of your teams |
 
-While an agent is subscribed, your computer checks Sentry for these about every 30 seconds, so each
-event arrives within about a minute. It checks every Sentry organization you belong to, and you don't
-need to set anything up in Sentry.
+While an agent is subscribed, your computer checks your Sentry organizations about
+every 30 seconds. Keep that computer online to receive updates.
 
 Every event carries the organization and the issue's short ID, title, culprit, level, project,
 counts, assignee, and link, so filters such as `issue.project.slug == "web" && issue.level == "fatal"`
 work.
-
-## Connect your account
-
-1. In Codevisor, open **Settings › Plugins**, choose **Browse Plugins…**, and install **Sentry**.
-2. Choose **Sign in with Sentry** and approve the access Codevisor asks for. One sign-in covers every
-   Sentry organization you belong to.
-
-The sign-in asks Sentry for: reading your organizations, projects, and teams (`org:read`,
-`project:read`, `team:read`), reading and updating issues and events (`event:read`, `event:write`),
-and creating projects and their DSNs (`project:write`).
 
 ## Where your data goes
 
@@ -74,5 +71,5 @@ The plugin runs on your own computer and talks to Sentry directly with your acco
 ## Disconnect
 
 Sign out of the account in Sentry's plugin settings, or uninstall the plugin. Codevisor deletes the
-token. To revoke Codevisor's access in Sentry too, remove it under **User Settings › Authorized
+token. To revoke Codevisor's access in Sentry too, remove it under **User Settings → Authorized
 Applications**.

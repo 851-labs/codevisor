@@ -1,0 +1,56 @@
+---
+title: Projects and worktrees
+description: Open a folder, clone a repository, and choose where an agent edits files.
+icon: FolderGit2
+---
+
+A **project** points to a folder on a machine. A **worktree** gives a Git project another
+working directory and branch. Two chats can use the same project without editing the same files.
+
+## Add a project on Mac
+
+1. Choose **File → New Project…** or open **Settings → Projects → Add Project**.
+2. Check **Machine** if you have more than one. This is where the files will live.
+3. Pick a recent folder, use **Choose Folder…**, or select **Clone Repository…** and enter
+   the Git URL. For a private repository, complete any Git sign-in prompts.
+4. Select the project in **New Chat**. If you added it on another computer, choose that
+   [machine](/docs/machines) to use its copy.
+
+## Choose a run location
+
+<img
+  src="/bento/worktree-picker-light.webp"
+  width="345"
+  alt="The run location menu for the emojis project on This Mac, with New worktree selected"
+/>
+
+| Choose                | Use it when                                            | What the agent sees                                     |
+| --------------------- | ------------------------------------------------------ | ------------------------------------------------------- |
+| **Project directory** | You want help with work already in progress.           | The current checkout, including your uncommitted edits. |
+| **New worktree**      | You want a clean starting point for a separate change. | A new branch based on the project's base branch.        |
+| **No project**        | You want to experiment without choosing a repository.  | A separate scratch folder on the selected machine.      |
+
+**No project** is in the project picker. The run location menu applies to Git projects.
+A worktree separates files, but agents on the same machine still share resources such as
+ports. Choose a [sandbox](/docs/sandboxes) if you need a separate environment.
+
+## Work on two tasks at once
+
+Start one chat in **New worktree** and ask it to fix a bug. Press **⌘N**, select the same
+project, and choose **New worktree** again for a second task. Open **Terminal** in each
+workspace and run `git status --short --branch` to confirm the branches differ.
+
+To have a second agent review the _first_ change, open a **Side Chat** in the first
+[workspace](/docs/workspaces) instead. Both chats can see the same files.
+
+## Change the base branch
+
+In **Settings → Projects**, select the project and choose **Base branch**. New worktrees
+start from the latest commit on that branch. Existing worktrees keep their history. If
+the list looks stale, choose **Reload Branches** while a machine with the project is online.
+
+## Remove a project
+
+In the project settings, **Delete Project** removes the project from Codevisor and leaves
+its files on disk. **Delete Project and Files** also deletes files. To put away one task
+and return to it later, [archive the workspace](/docs/workspaces#archive-and-restore) instead.

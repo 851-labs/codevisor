@@ -1,6 +1,6 @@
 ---
 title: Skills
-description: Reusable instruction sets every Codevisor agent can read, in any harness.
+description: Create a reusable checklist, import a skill, and use it across harnesses.
 icon: BookOpen
 ---
 
@@ -9,9 +9,24 @@ skills in its own store and serves them to agents through the tool gateway's `sk
 `execute`. Every harness reads them the same way, and Codevisor never writes into a harness's own
 skills folder.
 
+## Create your first skill
+
+1. Open **Settings → Skills → Add Skill → Add Manually…** on Mac.
+2. Enter `release-check` as the name. Describe when the agent should use it, then write
+   the steps or paste [a complete skill file](#skill-format). Choose **Create**.
+3. Open a project chat and ask, “Use release-check to review this branch. Report any
+   missing checks and leave the files unchanged.”
+4. Review the result. In **Settings → Skills**, choose **Edit…** to refine the instructions.
+
+## Import from a URL
+
+Choose **Add from URL…**, enter a repository URL, and select **Find Skills**.
+Review the source, select the skills to import, and confirm the import. Check any
+scripts or linked instructions before asking an agent to use them.
+
 ## How agents read skills
 
-Each agent session gets two Codevisor tools:
+Codevisor exposes two tools through its gateway.
 
 - `execute` runs sandboxed TypeScript against the browser, desktop apps, integrations, and
   Codevisor itself.
@@ -24,7 +39,7 @@ feature is enabled, followed by your own skills. Built-in names are reserved.
 
 ## Skill format
 
-A minimal `SKILL.md` uses YAML frontmatter followed by instructions:
+A minimal `SKILL.md` starts with a name and description in YAML frontmatter.
 
 ```md
 ---
@@ -32,7 +47,9 @@ name: release-check
 description: Verify a release candidate before publishing it.
 ---
 
-Check tests, package versions, generated artifacts, and the changelog.
+1. Compare the branch with its base and list the affected packages.
+2. Check each package's version and changelog against the changes.
+3. Report missing tests or generated files with paths. Don't publish anything.
 ```
 
 The enclosing directory becomes the stable API identifier. A skill may include scripts,
@@ -40,14 +57,14 @@ references, templates, and other files beside `SKILL.md`.
 
 ## Read the catalog
 
-`GET /v1/skills` returns a `SkillsList`: the store's `dir` on the server machine and its `skills`,
-each with `name`, `directoryName`, `description`, and `path`. `GET /v1/skills/{directoryName}`
-returns the `SKILL.md` content, and `PUT` replaces it (the frontmatter must keep a name and
-description).
+`GET /v1/skills` returns the store's `dir` on the server and a `skills` array.
+Each entry includes `name`, `directoryName`, and `path`, plus a description when available.
+The app also uses `GET /v1/skills/{directoryName}` to read `SKILL.md` and `PUT` to
+replace it. The frontmatter must keep a name and description.
 
 ## Add skills
 
-Create a skill from fields or pasted content:
+Use the API to create a skill from fields or pasted content.
 
 ```http
 POST /v1/skills
@@ -59,11 +76,11 @@ Content-Type: application/json
 }
 ```
 
-If `content` already begins with valid frontmatter, Codevisor writes it verbatim and uses its `name`
-to derive the directory.
+If `content` starts with valid frontmatter, Codevisor writes it verbatim and uses
+its `name` to derive the directory.
 
-To import from GitHub, GitLab, a git URL, or a site publishing the standard well-known skills
-endpoints:
+Remote imports work with GitHub, GitLab, Git URLs, and sites that publish the
+standard well-known skills endpoints. Discovery lets you check for duplicates first.
 
 1. `POST /v1/skills/discover-remote` with `{ "source": "owner/repo" }`.
 2. Present the candidates and their `alreadyExists` values.
@@ -80,10 +97,10 @@ imported on one machine appears on the others. Removing a skill removes it every
 
 ## Upgrading from harness-folder skills
 
-Earlier versions kept skills in `~/.agents/skills` and linked them into each harness. On upgrade,
-Codevisor removes the skills it installed there itself (and only those: anything without its
-marker is left alone), and copies your own skills from `~/.agents/skills` into the store once.
-Your original folders are untouched, so harnesses that read them natively still can.
+When upgrading from the older folder layout, Codevisor removes only the skills it
+marked as its own installs. It copies your skills from `~/.agents/skills` into the store
+once. Your original folders remain available to harnesses that read them directly.
 
 Skill files live on the machine that runs the agents. Remote clients should use these APIs instead
-of assuming filesystem access. See the [API reference](/docs/api-reference) for every schema.
+of assuming filesystem access. The [generated skills reference](/docs/api-reference/skills/get-skills)
+omits the app's single-skill read and edit routes.

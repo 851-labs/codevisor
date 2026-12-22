@@ -1,0 +1,42 @@
+---
+title: Chats and follow-ups
+description: Give an agent context, steer a running task, or queue the next one.
+icon: MessagesSquare
+---
+
+Use **New Chat** (**⌘N** on Mac) for an independent task. Choose a [project and run
+location](/docs/projects) and a [harness](/docs/harnesses) before sending your first message.
+
+## Give the agent a way to check its work
+
+Describe the behavior you want, include a way to reproduce it, and say how to verify the result.
+Use the paperclip to attach a screenshot or a file. For example, with a screenshot of a search panel,
+you could ask the following.
+
+> Clearing the search leaves the old results on screen. Reproduce it with two queries,
+> fix it, and add a regression test. Tell me which test you ran.
+
+The agent can read files and run commands on the selected machine. Text and attachments you
+share can reach the model provider. Keep credentials out of prompts and screenshots.
+
+## Follow up while the agent works
+
+| On Mac      | What happens                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------- |
+| **Return**  | Send a message. A harness that supports steering can take a correction during the current turn. |
+| **⌘Return** | Queue a separate message for after the current turn.                                            |
+| **⇧Return** | Insert a line break without sending.                                                            |
+
+For example, send “Keep the existing keyboard shortcut” as a correction. Queue “Now check
+the same behavior on mobile” if it can wait. Select a queued message to edit it, or use
+**Send Now** when available to deliver it sooner.
+
+If the agent asks a question, choose an option or write a reply. **Stop** interrupts the
+running turn. Check [Changes](/docs/workspaces#review-a-change) for edits the agent already made.
+
+## Keep track of a longer task
+
+- **Find in Chat** (**⌘F** with the chat focused) locates a message in the conversation.
+- **Settings → Notifications** lets you choose how to hear about finished chats and requests for input.
+- Open the same chat on [another device](/docs/machines) to answer a question or check the result.
+- For recurring work, ask the agent to [run on a schedule](/docs/automation).

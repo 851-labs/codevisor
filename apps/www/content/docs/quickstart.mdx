@@ -1,98 +1,99 @@
 ---
-title: Quickstart
-description: Install the server, connect it to your account, and verify the connection.
-icon: Rocket
+title: Connect a machine
+description: Add a computer to your Codevisor account and verify that you can run a chat there.
+icon: Network
 ---
 
-## Install on Windows
+If you only want to work on the Mac in front of you, [start a local chat](/docs).
+To use another computer, connect it once. Codevisor apps signed in to the same
+account will then list it under **Settings → Machines**.
 
-Open 64-bit PowerShell on x64 Windows and run
+## Install on Mac
 
-```powershell
-Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression
-```
-
-This installs the server and CLI for your account. Open a new PowerShell window if you installed
-from Git Bash. See [Windows installation](/docs/installation#windows) for requirements and how
-to enable desktop access.
+On an Apple silicon Mac, [install the app](/docs/installation#macos), open **Settings →
+Account**, and sign in. Skip to [Verify the connection](#verify-the-connection).
+For an Intel Mac, use the [standalone installer](/docs/installation#standalone-server-on-mac).
 
 ## Install on Linux
 
-The installer supports Linux on x86-64 and arm64. It downloads a self-contained runtime and starts
-it with systemd when available.
+From a shell on the target machine, run as the user who should own the server.
 
 ```bash
 curl -fsSL https://www.codevisor.dev/install.sh | sh
 ```
 
-The installer pins port `49361` (set `CODEVISOR_PORT` to change it). A server started without a
-pinned port defaults to `49361` and falls back to a free port in the range `49361`–`49399`;
-`codevisor status` shows the port in use. The runtime and data live in `~/.codevisor` of the account
-the server runs as. Run as root, the installer picks a regular account instead; see
-[Installing with sudo](/docs/installation#installing-with-sudo). Older root installations keep
-`/opt/codevisor` and `/root/.codevisor/data`, and migrate their data from
-`/var/lib/codevisor/data` on the first startup after updating. Explicit custom data directories stay
-in place.
+If you're using sudo or a root shell, [check the service account](/docs/installation#installing-with-sudo)
+before installing. Run subsequent commands as that account.
+
+## Install on Windows
+
+In 64-bit PowerShell on the target x64 Windows computer, run
+
+```powershell
+Invoke-RestMethod https://www.codevisor.dev/install.ps1 | Invoke-Expression
+```
+
+See [Windows installation](/docs/installation#windows) for prerequisites.
 
 ## Connect the machine to your account
 
-In an interactive terminal, the installer runs setup after installation. Rerun it at any time:
+The standalone installer runs setup in an interactive terminal. If you skipped it,
+open a terminal on that computer and run
 
 ```bash
 codevisor setup
 ```
 
-Setup starts the server and signs the machine into your Codevisor account. It prints an approval
-link, a one-time code, and a QR code. Open the link in a browser signed in to Codevisor and confirm
-the code, or scan the QR code with the Codevisor iOS app to approve from your phone. Once approved,
-the machine appears in every Codevisor app signed in to the same account, and it shares your
-synced configuration (skills, MCP servers, and settings) with your other machines.
+1. Open the printed approval link in a browser or scan the QR code with your phone.
+2. Check the Codevisor account and compare the one-time code with the one in the terminal.
+   Approve only a sign-in you started.
+3. Wait for the connection confirmation. On Linux you may be offered a
+   [desktop](/docs/machines#linux). You can add it later.
 
-`codevisor auth login` runs the same sign-in on its own. Check the connection with
-`codevisor auth status`. `codevisor auth logout` disconnects the machine and removes it from your
-account.
+If the code expires, run `codevisor auth login` to start a new sign-in.
+
+## Verify the connection
+
+On the computer running the server, check the process, account connection, and machine list.
+
+```bash
+codevisor status
+codevisor auth status
+codevisor machines list
+```
+
+Look for a `connected` relay and the expected machine name. In the app, open **New Chat**,
+choose that machine, and select **No project** and an available [harness](/docs/harnesses).
+Ask the agent to report its hostname and working directory. Check that the hostname
+matches the computer you added.
+
+## Add a Linux host over SSH
+
+If you already have a connected machine with noninteractive SSH access to a Linux host,
+you can install and sign in the host in one step. Run this on the connected machine,
+replacing the destination and display name.
+
+```bash
+codevisor machines add dev@build-box --name "Build box"
+codevisor machines list
+```
+
+The destination needs `sh` and `curl`. Use `--ssh-port` for a custom SSH port and
+`--desktop` to also set up a Linux desktop.
 
 ## Check health locally
 
-In PowerShell, run
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:49361/v1/health
-```
-
-On Linux, run
-
-```bash
-curl http://127.0.0.1:49361/v1/health
-```
-
-Health reports whether the database is ready. `GET /v1/discovery` is also tokenless and returns a
-minimal machine manifest.
+If the computer is missing from the app, use the port shown by `codevisor status`
+in the [local health check](/docs/operations#health-and-identity).
+A healthy server still needs an account connection to appear on your other devices.
 
 ## Call the API from a script
 
-Codevisor apps reach the machine through your account, so they need no token. For your own scripts
-and automation, read the machine's stable connection token locally:
-
-```bash
-TOKEN=$(codevisor token)
-```
-
-Treat the returned `hm_…` value as a password. Remote requests send it as a bearer token:
-
-```bash
-curl http://SERVER_ADDRESS:49361/v1/info \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-To create a separate credential instead, call `POST /v1/auth/pairing-token` from localhost. The
-server stores only its hash and does not expose that token again.
+For a local script, run `curl -fsS http://127.0.0.1:49361/v1/info` on the machine,
+substituting its actual port. Check the machine ID and platform. For remote scripts,
+configure [authentication](/docs/authentication#connection-token) first.
 
 ## Inspect the contract
 
-```bash
-curl http://SERVER_ADDRESS:49361/v1/openapi.json \
-  -H "Authorization: Bearer $TOKEN" > codevisor-openapi.json
-```
-
-Use [API concepts](/docs/api-concepts) before implementing replaying event or terminal sockets.
+Use `GET /v1/openapi.json` for the running release's [OpenAPI document](/docs/api-reference).
+For an example that submits a task and reads its result, see [Start an agent](/docs/api-concepts#start-an-agent).

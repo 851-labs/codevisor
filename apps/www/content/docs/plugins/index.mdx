@@ -1,12 +1,65 @@
 ---
 title: Plugins
-description: Connect MCP servers that add tools, skills, inline UI, events, and panes to Codevisor.
+description: Connect a service, choose an account, and give agents access to its tools and events.
 icon: PanelsTopLeft
 ---
 
-A Codevisor plugin is an MCP server. Codevisor connects to it over stdio or Streamable HTTP, exposes
-its tools to agent sessions through the Codevisor gateway, and reads the extensions the server
-declares in `capabilities.extensions`:
+## Install and manage
+
+Open **Settings → Plugins** and use the add menu. Choose **Browse Plugins…** for the
+[catalog](/plugins) or **Add MCP…** for a custom HTTP URL or local command.
+Open the installed plugin to complete setup.
+
+| Plugin                               | Connect with          | Try asking                                    |
+| ------------------------------------ | --------------------- | --------------------------------------------- |
+| [1Password](/docs/plugins/1password) | Service account token | Which vaults can this account see?            |
+| [Gmail](/docs/plugins/gmail)         | Google app password   | Draft a reply to the latest support thread.   |
+| [Linear](/docs/plugins/linear)       | Linear sign-in        | Find my open issues for this cycle.           |
+| [Sentry](/docs/plugins/sentry)       | Sentry sign-in        | Show me the stack trace for this regression.  |
+| [Slack](/docs/plugins/slack)         | Slack app credentials | Summarize this thread and link the decisions. |
+
+Codevisor syncs plugin settings across your machines. Each machine makes its own
+connection. A local command must be available on every machine where you use it.
+If a tool is missing, check the plugin on the machine running the chat.
+Turning a local plugin off and on restarts it and refreshes its tools.
+
+## Accounts
+
+Follow the plugin's sign-in flow or enter the requested fields in Settings.
+A plugin can have several accounts. Name the workspace or account in your prompt
+so the agent chooses the right one for each call.
+
+Codevisor manages OAuth refreshes and supplies the current access token and field
+values when the plugin needs them. Review what the service allows before approving
+access. Data an agent reads can become part of its conversation with the AI provider.
+
+## Events
+
+An event can wake the chat that subscribed to it. For example, ask the agent to
+[watch for a regression](/docs/automation#react-to-an-event) and check the subscription
+under **Automations** in the chat inspector.
+
+Agents discover events with `events.topics`, test filters with `events.preview`,
+and subscribe with `events.subscribe`. A filter is a [CEL](https://cel.dev) expression
+over the event payload. For a Sentry issue the filter might be
+
+```text
+issue.project.slug == "web" && issue.level == "fatal"
+```
+
+Delivery varies by plugin. Slack sends webhooks through a Codevisor Cloud inbox,
+Gmail watches the inbox through IMAP, and Sentry checks for changes while an agent
+is subscribed. See each plugin's guide for details.
+
+## Inline UI and panes
+
+A tool with an MCP Apps `ui://` resource can show a result in the chat.
+A plugin can also offer a pane you open as a [workspace tab](/docs/workspaces).
+
+## Plugin capabilities
+
+Codevisor connects over stdio or Streamable HTTP. Standard MCP tools work on their
+own. Plugins can advertise additional features in `capabilities.extensions`.
 
 | Feature                 | Mechanism                                                                    |
 | ----------------------- | ---------------------------------------------------------------------------- |
@@ -17,65 +70,9 @@ declares in `capabilities.extensions`:
 | Workspace panes         | `dev.codevisor/panes`                                                        |
 | Inbound webhooks        | `dev.codevisor/webhooks`                                                     |
 
-Any MCP server works as a plugin; the extensions are optional. Each Mac connects to its plugins
-itself, and a local plugin runs on that Mac, so its tools act on that machine.
-
-## Install and manage
-
-Plugins live on one **Plugins** page in Settings, on macOS and iOS.
-
-- **Browse Plugins…** installs from the Codevisor catalog: plugins by Codevisor and a curated list
-  of popular MCP servers. Plugins that run locally ship with Codevisor itself; hosted ones connect to
-  the publisher's MCP URL.
-- **Add MCP…** takes a Streamable HTTP URL such as `https://mcp.example.com/mcp`, or a command
-  such as `node /absolute/path/server.js` that Codevisor starts on the machine.
-
-Installed plugins sync to every Mac signed in to your Codevisor account. Turn a plugin off and on to
-restart a local server; Codevisor rereads its tools, skills, and events when it reconnects.
-
-## Accounts
-
-A plugin that talks to another service signs in once, and the account works on every Mac:
-
-- **OAuth.** Hosted MCP servers use standard MCP OAuth. Plugins that wrap a service declare a
-  provider and scopes, and Codevisor runs the sign-in. Codevisor's own [Sentry](/docs/plugins/sentry)
-  plugin signs in with Codevisor's Sentry client. Google plugins require your own OAuth client:
-  create one in the Google Cloud console and enter its client ID and secret when you add the account.
-- **Fields.** Plugins can ask for values such as a URL or an API key, and can walk you through
-  getting them with a setup guide, as [Slack](/docs/plugins/slack) does.
-
-Tokens and secret fields are stored in the shared credential vault and synced to every Mac. Codevisor
-refreshes OAuth tokens itself; a plugin receives only the current access token and field values, on
-each request it handles. A plugin can have several accounts, and agents choose one per tool call.
-
-## Events
-
-Plugins that declare events let agents wait for something to happen instead of polling. An agent
-lists the available events with `events.topics` and subscribes with `events.subscribe`, optionally
-with a [CEL](https://cel.dev) filter over the event payload:
-
-```text
-labels.severity == "critical" && labels.env in ["prod", "staging"]
-```
-
-Codevisor type-checks the filter against the event's payload schema and reads it back in plain
-English. Each match wakes an idle agent, or waits for the end of its current turn. Subscriptions
-survive restarts, and each Mac runs an event source only while one of its agents is subscribed.
-
-Webhook events reach a Mac through a cloud inbox. Codevisor gives each plugin account a webhook URL
-to enter in the provider. The inbox seals every request separately for each device with a subscriber
-and holds it until that device takes it, so a sleeping Mac catches up when it wakes. The plugin
-verifies and normalizes the request on the Mac; nothing runs in the cloud.
-
-## Inline UI and panes
-
-A tool that declares an MCP Apps `ui://` resource renders that UI inline in the chat transcript with
-its result. A plugin can also declare panes in `dev.codevisor/panes`; each opens as a workspace tab
-that renders the plugin's `ui://` page through the same Apps bridge.
-
 ## Build a plugin
 
-Ask an agent in Codevisor to build one. The built-in `create-codevisor-plugin` skill covers the
+Ask an agent in Codevisor to use the built-in `create-codevisor-plugin` skill. It covers the
 server template, every extension, accounts, and testing with the MCP Inspector, and ends by adding
 the server through **Add MCP…**.
 

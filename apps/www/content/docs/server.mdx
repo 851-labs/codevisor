@@ -1,64 +1,52 @@
 ---
-title: Overview
-description: Run coding agents on another machine or build a client on the Codevisor Server API.
+title: Server overview
+description: Find the running server, make a local request, and choose an integration.
 icon: Server
 ---
 
-Codevisor Server owns projects, worktrees, workspaces, coding-agent sessions, extensions, files,
-event logs, and terminals on one machine. Codevisor's native clients use the same HTTP, SSE, and
-WebSocket API documented here.
+Codevisor Server runs agents, manages checkouts, and serves chats, files, and terminals
+on one computer. The Mac app includes a server. Linux, Windows, and Macs without the
+app can run the [standalone server](/docs/installation).
 
-<Callout type="warning" title="Experimental API">
-  The `/v1` API is public for experimentation, but its compatibility policy is not finalized. Pin
-  the server release you test against and read release notes before upgrading.
-</Callout>
+To open a computer's chats in Codevisor, [connect the machine](/docs/quickstart).
+To integrate another tool, choose the interface that fits the task.
 
-## Start here
-
-<Cards>
-  <Card
-    title="Quickstart"
-    description="Install a Linux or Windows server, pair it, and make your first request."
-    href="/docs/quickstart"
-  />
-  <Card
-    title="Authentication"
-    description="Understand localhost trust and remote bearer tokens."
-    href="/docs/authentication"
-  />
-  <Card
-    title="API concepts"
-    description="Learn resources, errors, cursors, and idempotent actions."
-    href="/docs/api-concepts"
-  />
-  <Card
-    title="API reference"
-    description="Browse the documented HTTP and streaming contract."
-    href="/docs/api-reference"
-  />
-</Cards>
+| I want to                              | Use                                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Manage the server from a shell         | [CLI and service commands](/docs/operations)                                                      |
+| Give another agent access to Codevisor | [`codevisor mcp`](/docs/mcp#connect-an-mcp-client-from-outside-codevisor)                         |
+| Add tools to Codevisor                 | [Plugins](/docs/plugins)                                                                          |
+| Build a script or client               | [HTTP API](/docs/api-concepts), [events](/docs/realtime), and [terminal sockets](/docs/terminals) |
 
 ## Default endpoint
 
-A standalone server listens on `127.0.0.1:49361` unless configured otherwise. If another app holds
-that port, it falls back to a free port in the range `49361`–`49399` and remembers it for the next
-start; `codevisor status` shows the port in use. The Linux installer pins `0.0.0.0:49361`, enables
-token authentication, and can install a systemd service.
+Run `codevisor status` on the machine. Replace `49361` below if it reports another
+port. These requests read the server's health and identity without changing anything.
 
 ```bash
-curl http://127.0.0.1:49361/v1/health
+curl -fsS http://127.0.0.1:49361/v1/health
+curl -fsS http://127.0.0.1:49361/v1/info
 ```
 
-`GET /v1/health` and `GET /v1/discovery` are intentionally tokenless. Every other documented route
-requires a bearer token when called remotely.
+Look for `"database": "ready"` in the health response, then confirm the machine identity
+in the second response. Direct localhost requests are trusted. The health and discovery
+routes also allow remote requests without a token.
+
+`codevisor-server serve` defaults to loopback. The Linux systemd service and detached
+`codevisor start` listen on all IPv4 interfaces with token authentication. Review
+[configuration](/docs/configuration) and [network access](/docs/security) before making
+the API available to another computer.
 
 ## Public and internal routes
 
-`GET /v1/openapi.json` is the allowlist for the documented client API. It includes server,
-authentication, projects, workspaces, harnesses, plugins, MCP, skills, sessions, files, events, and
-terminals.
+<Callout type="warning" title="Experimental API">
+  Pin the release you test against. Request and response shapes can change within `/v1`.
+</Callout>
 
-Some first-party transports are intentionally absent: plugin view pages, MCP OAuth callbacks,
-the MCP gateway, browser-extension sockets and assets, Codevisor Relay routes, and browser automation
-helpers. A third-party client should not depend on those routes unless a guide explicitly describes
-the integration.
+Use `GET /v1/openapi.json` on the target machine to see the documented operations for
+that build. The [hosted reference](/docs/api-reference) comes from the site's build
+and may differ from an older installation.
+
+The apps also use internal routes, including browser extension sockets, plugin view
+pages, and OAuth callbacks. Use the documented operations for your client and let
+the browser or app complete those flows.
