@@ -11,6 +11,7 @@ import { Schema } from "effect"
 
 import { chatUploadClient, type UploadClientOptions } from "./chat-upload-client.js"
 import type { PostChatBatch } from "./chat-uploads.js"
+import type { ProjectRoutes } from "./managed-project.js"
 
 const eventPage = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -124,7 +125,10 @@ const postRoute =
   /^\/v1\/sessions\/([a-f0-9-]+)\/(open|prompt|cancel|read|questions\/[^/]+\/answer)$/i
 const getRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/(transcript)$/i
 
-export const sessionRoutes = (options: UploadClientOptions): SessionRoutes => {
+export const sessionRoutes = (
+  options: UploadClientOptions,
+  managed?: ProjectRoutes
+): SessionRoutes => {
   const request = sessionRequest(options)
   const post = chatUploadClient(options)
   const watchers: Watchers = new Map()
@@ -138,12 +142,21 @@ export const sessionRoutes = (options: UploadClientOptions): SessionRoutes => {
       return result
     },
     async request(req, response, url) {
+      if (managed && req.method === "GET") {
+        const result = await managed.discover(url)
+        if (result !== undefined) {
+          response.setHeader("Cache-Control", "no-store")
+          writeJson(response, 200, result)
+          return true
+        }
+      }
       const route = req.method === "POST" ? postRoute : getRoute
       const match = route.exec(url.pathname)
       if (!match || (req.method !== "POST" && req.method !== "GET")) return false
       const [, id, action] = match
       let body: unknown
       if (req.method === "POST") body = await readJson(req)
+      if (action === "open") managed?.validateOpen(body)
       const result = await request(id!, action!, url.search, body)
       if (action === "prompt") changed(id!)
       response.setHeader("Cache-Control", "no-store")

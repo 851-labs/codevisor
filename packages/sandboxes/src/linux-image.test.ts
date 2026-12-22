@@ -34,17 +34,27 @@ it("falls back to a regular install when the public stable manifest is unavailab
   await expect(resolveSandboxRelease({}, true)).resolves.toEqual({})
 })
 
-it("pins Alpha images to the same version and archive as the installer", async () => {
-  const version = "0.1.121-alpha.3139"
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ version })))
-  await expect(resolveSandboxRelease({ releaseChannel: "alpha" }, true)).resolves.toEqual({
-    linuxServerVersion: version,
-    installEnvironment: {
-      CODEVISOR_VERSION: version,
-      CODEVISOR_SERVER_ARCHIVE_BASE: "https://updates.codevisor.dev/updates/v" + version
-    }
-  })
-})
+it.each([
+  undefined,
+  "https://example.org/updates/v0.1.121-alpha.3139",
+  "https://updates.codevisor.dev/updates/v0.1.120"
+])(
+  "keeps the alpha server when the runner URL is absent or mismatched (%s)",
+  async (runnerArchiveBaseURL) => {
+    const version = "0.1.121-alpha.3139"
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ version, runnerArchiveBaseURL }))
+    )
+    await expect(resolveSandboxRelease({ releaseChannel: "alpha" }, true)).resolves.toEqual({
+      linuxServerVersion: version,
+      installEnvironment: {
+        CODEVISOR_VERSION: version,
+        CODEVISOR_SERVER_ARCHIVE_BASE: "https://updates.codevisor.dev/updates/v" + version
+      }
+    })
+  }
+)
 
 it.runIf(process.getuid?.() !== 0 && process.platform !== "win32")(
   "only skips installation for a complete runtime of the requested version",

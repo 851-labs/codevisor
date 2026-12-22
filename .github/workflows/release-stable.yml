@@ -45,6 +45,7 @@ jobs:
       build: ${{ steps.alpha.outputs.build }}
       ghostty_stamp: ${{ steps.alpha.outputs.ghostty_stamp }}
       windows_server: ${{ steps.alpha.outputs.windows_server }}
+      linux_runner: ${{ steps.alpha.outputs.linux_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -105,6 +106,7 @@ jobs:
       BUILD_NUMBER: ${{ needs.metadata.outputs.build }}
       GHOSTTY_STAMP: ${{ needs.metadata.outputs.ghostty_stamp }}
       WINDOWS_SERVER: ${{ needs.metadata.outputs.windows_server }}
+      LINUX_RUNNER: ${{ needs.metadata.outputs.linux_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -169,7 +171,8 @@ jobs:
             --jq 'select(.isPrerelease == false and (.body | length > 0))' >/dev/null
           curl --fail --silent --show-error https://updates.codevisor.dev/server/stable.json \
             | jq -e --arg version "$VERSION" --argjson build "$BUILD_NUMBER" \
-              '.version == $version and .buildNumber == $build' >/dev/null
+              --arg tag "$TAG" --argjson runner "$LINUX_RUNNER" \
+              '.version == $version and .buildNumber == $build and (.runnerArchiveBaseURL == (if $runner then "https://updates.codevisor.dev/updates/" + $tag else null end))' >/dev/null
           curl --fail --silent --show-error \
             "https://updates.codevisor.dev/dev-artifacts/ghostty/$GHOSTTY_STAMP/GhosttyKit.xcframework.tar.gz.sha256" \
             >/dev/null

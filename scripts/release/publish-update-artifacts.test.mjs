@@ -1,0 +1,101 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { createHash, generateKeyPairSync } from "node:crypto"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import test from "node:test"
+
+import { releaseAssetNames } from "./alpha-release.mjs"
+
+const publishFixture = (t) => {
+  const root = mkdtempSync(join(tmpdir(), "codevisor-publish-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const path = (...parts) => join(root, ...parts)
+  const uploaded = (...parts) => path("uploaded", ...parts)
+  const sources = releaseAssetNames({
+    ghostty_stamp: "abc",
+    windows_server: true,
+    linux_runner: true
+  }).filter((name) => name.endsWith(".tar.gz"))
+  for (const name of sources) {
+    writeFileSync(path(name), name)
+    writeFileSync(path(name + ".sha256"), createHash("sha256").update(name).digest("hex") + "\n")
+  }
+  writeFileSync(path("Codevisor-macOS-arm64.zip"), "test build")
+  writeFileSync(path("notes.md"), "Test notes")
+  writeFileSync(
+    path("aws"),
+    `#!/bin/sh
+set -eu
+dest="$FAKE_STORAGE/\${4#s3://test/}"
+mkdir -p "$(dirname "$dest")"
+cp "$3" "$dest"
+`,
+    { mode: 0o755 }
+  )
+  writeFileSync(path("curl"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519")
+  const publish = (channel, version, runner) =>
+    execFileSync(
+      "bash",
+      [
+        "scripts/release/publish-update-artifacts.sh",
+        channel,
+        version.split("-")[0],
+        "v" + version,
+        "42",
+        root,
+        path("notes.md")
+      ],
+      {
+        cwd: resolve(import.meta.dirname, "../.."),
+        stdio: "pipe",
+        env: {
+          PATH: root + ":" + process.env.PATH,
+          FAKE_STORAGE: uploaded(),
+          R2_BUCKET: "test",
+          R2_S3_API_ENDPOINT: "https://example.test",
+          AWS_ACCESS_KEY_ID: "test",
+          AWS_SECRET_ACCESS_KEY: "test",
+          LINUX_RUNNER: String(runner),
+          CODEVISOR_SPARKLE_PUBLIC_KEY: publicKey
+            .export({ type: "spki", format: "der" })
+            .subarray(-32)
+            .toString("base64"),
+          SPARKLE_PRIVATE_KEY: privateKey
+            .export({ type: "pkcs8", format: "der" })
+            .subarray(-32)
+            .toString("base64")
+        }
+      }
+    )
+  const feed = (channel) => JSON.parse(readFileSync(uploaded("server", channel + ".json"), "utf8"))
+  return { publish, feed, uploaded, path, sources }
+}
+
+test("only the published channel gets the runner and promotion keeps its bytes", (t) => {
+  const { publish, feed, uploaded, sources } = publishFixture(t)
+  publish("stable", "1.2.2", false)
+  publish("alpha", "1.2.3-alpha.42", true)
+  assert.equal(feed("stable").runnerArchiveBaseURL, undefined)
+  assert.equal(
+    feed("alpha").runnerArchiveBaseURL,
+    "https://updates.codevisor.dev/updates/v1.2.3-alpha.42"
+  )
+  publish("stable", "1.2.3", true)
+  assert.equal(feed("stable").runnerArchiveBaseURL, "https://updates.codevisor.dev/updates/v1.2.3")
+  for (const name of sources.filter((file) => file.startsWith("codevisor-runner"))) {
+    for (const suffix of ["", ".sha256"]) {
+      const artifact = (tag) => readFileSync(uploaded("updates", tag, name + suffix))
+      assert.deepEqual(artifact("v1.2.3-alpha.42"), artifact("v1.2.3"))
+    }
+  }
+})
+
+test("a bad runner checksum blocks publication before any upload", (t) => {
+  const { path, publish, uploaded } = publishFixture(t)
+  writeFileSync(path("codevisor-runner-net-linux-x64.tar.gz"), "changed")
+  assert.throws(() => publish("alpha", "1.2.3-alpha.42", true), /Checksum validation failed/)
+  assert.equal(existsSync(uploaded()), false)
+})

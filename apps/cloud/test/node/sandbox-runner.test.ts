@@ -1,0 +1,215 @@
+import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
+import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
+import { afterEach, expect, it, vi } from "vitest"
+
+import { runnerCredential, setupForRunner } from "../../src/sandboxes/runner-setup.ts"
+import { fakeSandboxWorld } from "./sandbox-test-support.ts"
+
+afterEach(() => vi.unstubAllGlobals())
+
+const alpha = "0.1.121-alpha.3140"
+const stable = "0.1.120"
+const base = (version: string) => "https://updates.codevisor.dev/updates/v" + version
+
+const environment = async () => {
+  const world = await fakeSandboxWorld()
+  const { manager, deps } = world
+  Object.assign(world.provider, { supportsLinuxImage: () => true })
+  const feed = vi.fn(async (url: string) => {
+    if (url === "https://updates.codevisor.dev/server/alpha.json")
+      return Response.json({ version: alpha, runnerArchiveBaseURL: base(alpha) })
+    if (url === "https://updates.codevisor.dev/server/stable.json")
+      return Response.json({ version: stable })
+    throw new Error("Unexpected manifest URL")
+  })
+  vi.stubGlobal("fetch", feed)
+  const account = await deps.catalog.createAccount({
+    provider: "daytona",
+    values: { apiKey: "dtn_secret" }
+  })
+  const profile = await deps.catalog.createProfile({
+    name: "Linux",
+    provider: "daytona",
+    accountId: account.id,
+    values: { size: "small" }
+  })
+  const request = {
+    releaseChannel: "alpha" as const,
+    profileId: profile.id,
+    projectId: "project-1",
+    defersWorkspace: true,
+    harnessId: "codex",
+    repoUrl: "https://github.com/octocat/Hello-World.git"
+  }
+  const signIn = async () => {
+    await deps.environment.replaceGitSignIns([{ host: "github.com", token: "test-git-token" }])
+    await deps.environment.merge("harness-shared-accounts", [
+      {
+        key: "shared-test",
+        value: {
+          harnessId: "codex",
+          id: "shared-test",
+          credential: { id: "test-credential-id", key: "a".repeat(43) }
+        },
+        timestamp: { wallMs: 1, counter: 0, deviceId: "mac" }
+      }
+    ])
+  }
+  return { world, manager, deps, request, signIn, feed }
+}
+
+it("only gives the joining runner its setup and keeps its identity across machine loss", async () => {
+  const { world, manager, deps, request, signIn, feed } = await environment()
+  await signIn()
+  const setups: Array<Awaited<ReturnType<typeof setupForRunner>>> = []
+  const exec = world.provider.exec
+  const requests = vi.spyOn(world.provider, "exec").mockImplementation(async (id, command) => {
+    const result = await exec(id, command)
+    if (command.script.includes("--provision")) {
+      const current = (await deps.records.list())[0]!
+      await expect(setupForRunner(deps, current.id, "mac-1")).rejects.toMatchObject({ status: 403 })
+      setups.push(await setupForRunner(deps, current.id, world.joiningDevice))
+    }
+    return result
+  })
+  const { id } = await manager.create(request)
+  await world.settled()
+  const ready = await deps.records.existing(id)
+  expect(ready.error).toBeUndefined()
+  expect(ready.state).toBe("ready")
+  expect(ready.runner?.projectId).toBe(ready.remoteProjectId)
+  expect(ready.runner?.archiveBase).toBe(base(alpha))
+  expect(
+    world.provider.machines.get(ready.providerMachineId!)?.spec.linuxServerVersion
+  ).toBeUndefined()
+  await expect(
+    runnerCredential(deps.environment, "shared-test", "wrong-credential")
+  ).rejects.toMatchObject({ status: 403 })
+  await expect(
+    runnerCredential(deps.environment, "shared-test", "test-credential-id")
+  ).resolves.toMatchObject({ accountId: "shared-test" })
+  expect(setups).toEqual([
+    expect.objectContaining({
+      gitToken: "test-git-token",
+      credentialId: "test-credential-id",
+      projectId: ready.remoteProjectId,
+      chatKey: expect.stringMatching(/^[\w-]{43}$/)
+    })
+  ])
+  const commands = JSON.stringify(requests.mock.calls)
+  expect(commands).not.toContain("test-git-token")
+  expect(commands).not.toContain("test-credential-id")
+  expect(commands).not.toContain(setups[0]!.chatKey)
+  expect(requests.mock.calls[1]![1].script).not.toContain("invite-token")
+  expect(world.calls).toEqual([])
+  await expect(setupForRunner(deps, id, ready.deviceId!)).rejects.toMatchObject({ status: 403 })
+  await expect(manager.chooseHarness(id, "claude-code")).rejects.toThrow("Codex")
+  await manager.tend()
+  expect(world.calls).toEqual([])
+  world.presences.splice(1)
+  await world.provider.destroy(ready.providerMachineId!)
+  world.joiningDevice = "new-device"
+  await manager.start(id)
+  await world.settled()
+  const next = await deps.records.existing(id)
+  expect(next.error).toBeUndefined()
+  expect(next).toMatchObject({
+    state: "ready",
+    runner: ready.runner,
+    deviceId: "new-device",
+    previousDeviceIds: [ready.deviceId]
+  })
+  expect(setups).toHaveLength(2)
+  expect(feed).toHaveBeenCalledTimes(1)
+  expect(
+    requests.mock.calls.filter(([, command]) => command.script.includes(base(alpha)))
+  ).toHaveLength(2)
+  expect(setups[1]!.chatKey).toBe(setups[0]!.chatKey)
+  await deps.records.remove(id)
+  expect(await deps.services.store.secret(deps.userId, "runner-key", id)).toBeUndefined()
+})
+
+it("requires a confirmed archive before destroying a runner and restores its chat key and project", async () => {
+  const { world, manager, deps, request, signIn } = await environment()
+  await signIn()
+  const { id } = await manager.create(request)
+  await world.settled()
+  const ready = await manager.claimWorkspace(id, "workspace")
+  const store = deps.services.store
+  const key = await store.secret(deps.userId, "runner-key", id)
+  await manager.destroy(id)
+  await world.settled()
+  expect(world.provider.machines.has(ready.providerMachineId!)).toBe(true)
+  expect((await deps.records.existing(id)).error).toContain("never reached")
+  const exec = world.provider.exec
+  let restored = false
+  vi.spyOn(world.provider, "exec").mockImplementation(async (machine, command) => {
+    if (command.script.includes("--saved-work")) {
+      if (command.stdin?.includes("archivedId")) restored = true
+      else {
+        const archive = sealForDevices(
+          generateDeviceKeyPair().secretKey,
+          [{ deviceId: "replacement", publicKey: generateDeviceKeyPair().publicKey }],
+          new Uint8Array([1])
+        )
+        await store.putArchive(deps.userId, id, JSON.stringify(archive))
+      }
+    }
+    return exec(machine, command)
+  })
+  await manager.destroy(id)
+  await world.settled()
+  expect((await deps.records.existing(id)).state).toBe("archived")
+  world.joiningDevice = "replacement"
+  const fresh = await manager.create({
+    projectId: request.projectId,
+    profileId: request.profileId,
+    restoreFrom: id
+  })
+  await world.settled()
+  expect(await deps.records.existing(fresh.id)).toMatchObject({
+    state: "ready",
+    remoteProjectId: ready.remoteProjectId,
+    previousDeviceIds: [ready.deviceId]
+  })
+  expect(restored).toBe(true)
+  expect(await store.secret(deps.userId, "runner-key", fresh.id)).toBe(key)
+  expect(await store.secret(deps.userId, "runner-key", id)).toBeUndefined()
+})
+
+it("keeps stable starts on the full server until promotion and skips unsupported projects and accounts", async () => {
+  const { world, manager, deps, request, signIn, feed } = await environment()
+  const first = await manager.create(request)
+  await world.settled()
+  await signIn()
+  const second = await manager.create({ ...request, releaseChannel: "stable" })
+  await world.settled()
+  const third = await manager.create({
+    ...request,
+    repoUrl: "https://gitlab.com/octocat/Hello-World"
+  })
+  await world.settled()
+  for (const { id } of [first, second, third]) {
+    const record = await deps.records.existing(id)
+    expect(record.runner).toBeUndefined()
+    expect(record.state).toBe("ready")
+    expect(await deps.services.store.secret(deps.userId, "runner-key", id)).toBeUndefined()
+  }
+  const old = await deps.records.existing(second.id)
+  expect(world.provider.machines.get(old.providerMachineId!)?.spec.linuxServerVersion).toBe(stable)
+  const promoted = "0.1.121"
+  feed.mockResolvedValueOnce(
+    Response.json({ version: promoted, runnerArchiveBaseURL: base(promoted) })
+  )
+  const next = await manager.create({ ...request, releaseChannel: "stable" })
+  await world.settled()
+  expect(feed).toHaveBeenLastCalledWith(
+    "https://updates.codevisor.dev/server/stable.json",
+    expect.anything()
+  )
+  expect(await deps.records.existing(next.id)).toMatchObject({
+    state: "ready",
+    runner: { archiveBase: base(promoted) }
+  })
+  expect((await deps.records.existing(second.id)).runner).toBeUndefined()
+})

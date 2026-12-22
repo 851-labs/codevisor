@@ -23,6 +23,7 @@ import { restoreFromPackage } from "./package-restore.js"
 import { prepareWorkspace } from "./prepare-workspace.js"
 import type { StoredSandbox } from "./records.js"
 import { recoverMachine } from "./recover-machine.js"
+import { installRunner, selectRunner } from "./runner-setup.js"
 import { sandboxReach } from "./sandbox-reach.js"
 import { SETUP_HEARTBEAT_MS } from "./setup-lease.js"
 import { stepper } from "./setup-steps.js"
@@ -81,16 +82,24 @@ const runSteps = async (
     ? "development"
     : (sandbox.releaseChannel ?? "stable")
   if (windows) await say(`Checking the Windows server release (${channel})`)
-  else await say(`Using the ${channel} server release`)
   const useLinuxImage = provider.supportsLinuxImage?.(options) === true
   const release = await resolveSandboxRelease(
     {
       ...deps.bootstrap,
+      preinstalled: !!sandbox.runner,
       platform: windows ? "win32" : undefined,
       releaseChannel: sandbox.releaseChannel
     },
     useLinuxImage
   )
+  const runner = await selectRunner(
+    deps,
+    record,
+    options.platform ?? provider.definition.platform,
+    release.runnerArchiveBase
+  )
+  if (runner) await say("Using the standalone Linux runner")
+  else if (!windows) await say(`Using the ${channel} server release`)
   let created: CreatedMachine
   if (recovering) {
     created = await recoverMachine(deps, provider, sandbox, options.platform)
@@ -99,7 +108,7 @@ const runSteps = async (
     created = await provider.create(
       {
         name: sandbox.name,
-        linuxServerVersion: release.linuxServerVersion,
+        linuxServerVersion: runner ? undefined : release.linuxServerVersion,
         tags: { owner: SANDBOX_OWNER_TAG, machine: sandbox.provisionId ?? sandbox.id }
       },
       options
@@ -167,6 +176,7 @@ const resumeJoin = async (
   const steps = stepper(deps, record)
   const signIn = sandbox.steps?.find((step) => step.stage === "signIn")
   const install = sandbox.steps?.find((step) => step.stage === "install")
+  if (sandbox.runner && !signIn) return installAndJoin(deps, record, provider, false, say, {})
   if (!signIn && !install) {
     const release = await resolveSandboxRelease({
       ...deps.bootstrap,
@@ -202,7 +212,10 @@ const finishSetup = async (
   const steps = stepper(deps, record)
   const sandbox = record.current()
   const reach = sandboxReach(provider, sandbox)
-  await prepareWorkspace({ deps, record, provider, reach, steps, say })
+  if (sandbox.runner) {
+    await steps.end("sync")
+    await record.update({ remoteProjectId: sandbox.runner.projectId })
+  } else await prepareWorkspace({ deps, record, provider, reach, steps, say })
   const placed = record.current()
   const remoteProjectId = placed.remoteProjectId
   if (!remoteProjectId) throw new Error("The sandbox didn't report its project ID.")
@@ -264,7 +277,7 @@ const finishSetup = async (
     state: "ready",
     lastActiveAt: isoNow(deps)
   })
-  if (sandbox.platform === "linux") {
+  if (sandbox.platform === "linux" && !sandbox.runner) {
     deps.services.runtime.detach(
       pushPreferences(reach, deps.environment).catch((cause: unknown) =>
         say(`Copying sandbox preferences failed: ${messageOf(cause)}`)
@@ -284,6 +297,12 @@ const installAndJoin = async (
 ): Promise<{ readonly deviceId: string; readonly machineId: string }> => {
   const sandbox = record.current()
   const steps = stepper(deps, record)
+  if (sandbox.runner) {
+    await installRunner(deps, record, provider, say)
+    const joined = await waitForJoined(deps, sandbox)
+    await steps.end("signIn")
+    return joined
+  }
   if (!preinstalled) await steps.begin("install")
   const providerMachineId = sandbox.providerMachineId
   if (providerMachineId === undefined) throw new Error("The provider didn't return a sandbox")

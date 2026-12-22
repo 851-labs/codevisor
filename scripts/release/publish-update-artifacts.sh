@@ -37,13 +37,25 @@ server_targets=(linux-arm64 linux-x64 darwin-arm64 darwin-x64)
 if [[ "${WINDOWS_SERVER:-true}" != false ]]; then
   server_targets+=(windows-x64)
 fi
+archives=()
 for target in "${server_targets[@]}"; do
-  archive="$artifact_dir/codevisor-server-$target.tar.gz"
-  [[ -f "$archive" && -f "$archive.sha256" ]] || { echo "Missing server artifact for $target" >&2; exit 1; }
+  archives+=("$artifact_dir/codevisor-server-$target.tar.gz")
+done
+runner_base=""
+if [[ "${LINUX_RUNNER:-false}" == true ]]; then
+  runner_base="$origin/$prefix"
+  for arch in x64 arm64; do
+    for part in "" -net -node -media; do
+      archives+=("$artifact_dir/codevisor-runner$part-linux-$arch.tar.gz")
+    done
+  done
+fi
+for archive in "${archives[@]}"; do
+  [[ -f "$archive" && -f "$archive.sha256" ]] || { echo "Missing archive or checksum for $archive" >&2; exit 1; }
   expected_checksum="$(awk '{print $1}' "$archive.sha256")"
   actual_checksum="$(sha256sum "$archive" | awk '{print $1}')"
   if [[ "$actual_checksum" != "$expected_checksum" ]]; then
-    echo "Server checksum validation failed for $target" >&2
+    echo "Checksum validation failed for $archive" >&2
     exit 1
   fi
 done
@@ -54,7 +66,8 @@ aws s3 cp "$release_notes" "s3://$bucket/$prefix/$notes_name" \
   --content-type text/markdown \
   --cache-control "public, max-age=31536000, immutable"
 
-for arch in arm64; do
+mac_arches=(arm64)
+for arch in "${mac_arches[@]}"; do
   archive="$artifact_dir/Codevisor-macOS-$arch.zip"
   [[ -f "$archive" ]] || { echo "Missing $archive" >&2; exit 1; }
   signature="$(node scripts/release/sign-sparkle-update.mjs "$archive" "$sparkle_public_key")"
@@ -90,8 +103,7 @@ for arch in arm64; do
     --cache-control "public, max-age=60"
 done
 
-for target in "${server_targets[@]}"; do
-  archive="$artifact_dir/codevisor-server-$target.tar.gz"
+for archive in "${archives[@]}"; do
   checksum="$archive.sha256"
   for file in "$archive" "$checksum"; do
     content_type=application/gzip
@@ -108,6 +120,7 @@ jq -n \
   --argjson buildNumber "$build_number" \
   --arg releasePageURL "https://github.com/$repository/releases/tag/$tag" \
   --arg origin "$origin/$prefix" \
+  --arg runnerBase "$runner_base" \
   '{
     version: $version,
     buildNumber: $buildNumber,
@@ -119,7 +132,7 @@ jq -n \
         checksumURL: ($origin + "/codevisor-server-" + . + ".tar.gz.sha256")
       }
     }) | from_entries)
-  }' --args "${server_targets[@]}" > "$manifest"
+  } + (if $runnerBase == "" then {} else {runnerArchiveBaseURL: $runnerBase} end)' --args "${server_targets[@]}" > "$manifest"
 aws s3 cp "$manifest" "s3://$bucket/server/$channel.json" \
   --endpoint-url "$R2_S3_API_ENDPOINT" \
   --content-type application/json \

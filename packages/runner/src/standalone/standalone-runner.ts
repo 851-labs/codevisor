@@ -22,6 +22,7 @@ import { makeChatCommands } from "./chat-commands.js"
 import { chatInbox, runnerKeys } from "./chat-inbox.js"
 import { chatRecoveryClient } from "./chat-recovery.js"
 import { uploadChatEvents } from "./chat-uploads.js"
+import { managedProject } from "./managed-project.js"
 import { sessionRoutes } from "./session-routes.js"
 import {
   discoverEndpoints,
@@ -60,7 +61,11 @@ export const startStandaloneRunner = async (
   const bindings = openChatBindings(options.dataDir)
   const keys = runnerKeys(config, bindings)
   const cloud = { api: () => endpoints.api, apiKey: config.apiKey, keyFor: keys.keyFor }
+  const managed = config.project
+    ? managedProject(config.project, services.runtime, cloud, options.dataDir, config.deviceId)
+    : undefined
   const commands = makeChatCommands({
+    account: managed?.account,
     runtime: services.runtime,
     bindings,
     recover: chatRecoveryClient(cloud),
@@ -68,7 +73,7 @@ export const startStandaloneRunner = async (
     log
   })
   await commands.settleLostTurns()
-  const sessions = sessionRoutes(cloud)
+  const sessions = sessionRoutes(cloud, managed)
   const uploads = uploadChatEvents({
     journal,
     post: sessions.post,

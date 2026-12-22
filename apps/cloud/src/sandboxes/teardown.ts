@@ -34,7 +34,7 @@ export const destroySandbox = async (
     await forgetArchived(deps, sandbox)
     return
   }
-  if (sandbox.replacingDevice && sandbox.restoreFrom === sandbox.id) {
+  if (sandbox.replacingDevice && (sandbox.runner || sandbox.restoreFrom === sandbox.id)) {
     await releaseUnplaced(deps, sandbox)
     const { deviceId: _released, ...lost } = sandbox
     await finishDestroy(deps, lost, {
@@ -118,7 +118,7 @@ const savePackage = async (
   const recipients = await recipientsFor(deps, running)
   if (recipients.length === 0) throw new Error("none of your devices can receive them")
   const previous = await deps.services.store.archiveInfo(deps.userId, running.id)
-  const answer = await reach.request("POST", SANDBOX_ARCHIVE_PATH, {
+  const request = {
     sandboxId: running.id,
     name: running.name,
     provider: running.provider,
@@ -128,7 +128,15 @@ const savePackage = async (
       ? {}
       : { remoteProjectId: running.remoteProjectId }),
     recipients
-  })
+  }
+  let answer: unknown
+  if (reach.savedWork && running.deviceId) {
+    const activity = await deps.services.store.runnerActivity(deps.userId, running.deviceId)
+    if (activity.live)
+      throw new Error("Wait for the running chat to finish before saving the project")
+    await reach.savedWork(request)
+    answer = { chats: activity.lastChat > 0 || running.hasSavedChats ? 1 : 0, work: true }
+  } else answer = await reach.request("POST", SANDBOX_ARCHIVE_PATH, request)
   const stored = await deps.services.store.archiveInfo(deps.userId, running.id)
   if (stored === undefined || previous?.createdAt === stored.createdAt) {
     throw new Error("the sandbox's new package never reached Codevisor Cloud")
@@ -148,11 +156,11 @@ export const checkpointSandbox = async (
   if (!sandbox.workspaceId || !sandbox.deviceId) return sandbox
   const checkpointAt = deps.services.runtime.clock.now()
   const { answer } = await savePackage(deps, sandbox, reach, true)
-  if (!field(answer, "chats")) return sandbox
+  if (!field(answer, "chats") && !sandbox.runner) return sandbox
   const saved = {
     ...sandbox,
     checkpointAt,
-    hasSavedChats: true,
+    hasSavedChats: !!field(answer, "chats"),
     hasSavedWork: field(answer, "work") === true
   }
   await deps.records.put(saved)
@@ -316,7 +324,7 @@ export const cleanFailedProvision = async (
   try {
     await releaseUnplaced(deps, failed)
     if (failed.cancelled) {
-      if (failed.replacingDevice && failed.restoreFrom === failed.id) {
+      if (failed.replacingDevice && (failed.runner || failed.restoreFrom === failed.id)) {
         const { deviceId: _released, provisionId: _attempt, cancelled: _cancel, ...lost } = failed
         await finishDestroy(deps, lost, {
           hasSavedChats: true,

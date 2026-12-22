@@ -1,6 +1,7 @@
 import { parseSealedPackage, type SealedRecipient } from "@codevisor/cloud-crypto/sealed-package"
 import type { CloudDatabase } from "@codevisor/cloud-db"
 import {
+  cloudChat,
   sandboxArchive,
   sandboxConsent,
   sandboxDevice,
@@ -15,6 +16,7 @@ import type { SecretBox } from "./secret-box.js"
 import { setupLeases } from "./setup-lease.js"
 
 export type SecretKind =
+  | "runner-key"
   | "provider-account"
   | "environment"
   | "skill-blob"
@@ -33,6 +35,10 @@ export interface StoredArchive {
 }
 
 export interface SandboxStore {
+  readonly runnerActivity: (
+    userId: string,
+    deviceId: string
+  ) => Promise<{ lastActive: number; lastChat: number; live: boolean }>
   readonly setups: ReturnType<typeof setupLeases>
   readonly consent: (userId: string) => Promise<StoredConsent | undefined>
   readonly agree: (userId: string, statementVersion: number) => Promise<void>
@@ -104,6 +110,19 @@ const parsed = (text: string | undefined): unknown =>
 export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now): SandboxStore => {
   return {
     setups: setupLeases(db, now),
+    runnerActivity: async (userId, deviceId) => {
+      const [row] = await db
+        .select({
+          live: sql<boolean>`bool_or(${cloudChat.turnLive} or ${cloudChat.livePromptId} is not null)`,
+          last: sql<number>`max(${cloudChat.updatedAt})`.mapWith(Number)
+        })
+        .from(cloudChat)
+        .where(and(eq(cloudChat.userId, userId), eq(cloudChat.deviceId, deviceId)))
+      const last = row?.last ?? 0
+      return row?.live
+        ? { lastActive: now(), lastChat: 0, live: true }
+        : { lastActive: last, lastChat: last, live: false }
+    },
     consent: async (userId) => {
       const [row] = await db
         .select({
@@ -137,13 +156,15 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
         new TextEncoder().encode(JSON.stringify(value))
       )
       const row = { keyVersion: sealed.keyVersion, sealed: sealed.sealed, updatedAt: now() }
-      await db
-        .insert(sandboxSecret)
-        .values({ userId, kind, name, ...row })
-        .onConflictDoUpdate({
-          target: [sandboxSecret.userId, sandboxSecret.kind, sandboxSecret.name],
-          set: row
-        })
+      const insert = db.insert(sandboxSecret).values({ userId, kind, name, ...row })
+      if (kind === "runner-key") {
+        await insert.onConflictDoNothing()
+        return
+      }
+      await insert.onConflictDoUpdate({
+        target: [sandboxSecret.userId, sandboxSecret.kind, sandboxSecret.name],
+        set: row
+      })
     },
     secret: async (userId, kind, name) => {
       const [row] = await db
@@ -215,7 +236,7 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
       const row = { record: JSON.stringify(record), updatedAt: now() }
       const cancelled = sql`${sandboxRecord.record}::jsonb @> '{"cancelled":true}'::jsonb`
       const keepingCheckpoint = sql`(${sandboxRecord.record}::jsonb->>'state' = 'failed'
-        and ${sandboxRecord.record}::jsonb->>'restoreFrom' = ${sandboxRecord.id}
+        and (${sandboxRecord.record}::jsonb->>'restoreFrom' = ${sandboxRecord.id} or (${sandboxRecord.record}::jsonb ? 'runner' and ${sandboxRecord.record}::jsonb ? 'replacingDevice'))
         and excluded.record::jsonb->>'state' = 'archived')`
       const [saved] = await db
         .insert(sandboxRecord)
@@ -232,9 +253,20 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
       if (!saved) throw new Error("Sandbox setup was cancelled")
     },
     removeRecord: async (userId, id) => {
-      await db
-        .delete(sandboxRecord)
-        .where(and(eq(sandboxRecord.userId, userId), eq(sandboxRecord.id, id)))
+      await db.transaction(async (tx) => {
+        await tx
+          .delete(sandboxRecord)
+          .where(and(eq(sandboxRecord.userId, userId), eq(sandboxRecord.id, id)))
+        await tx
+          .delete(sandboxSecret)
+          .where(
+            and(
+              eq(sandboxSecret.userId, userId),
+              eq(sandboxSecret.kind, "runner-key"),
+              eq(sandboxSecret.name, id)
+            )
+          )
+      })
     },
     profiles: async (userId) => {
       const rows = await db

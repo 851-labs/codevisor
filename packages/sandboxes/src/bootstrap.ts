@@ -7,7 +7,7 @@ import {
   type MachinePlatform,
   type OutputStream
 } from "./provider.js"
-import { alphaRelease, stableImageVersion } from "./sandbox-release.js"
+import { alphaRelease, stableImageRelease } from "./sandbox-release.js"
 import { windowsArchive, windowsInstall, type WindowsArchive } from "./windows-archive.js"
 import { joinWindowsServer, startWindowsServer } from "./windows-bootstrap.js"
 
@@ -71,6 +71,7 @@ export const bootstrapMachine = async (
 }
 
 export interface SandboxRelease {
+  readonly runnerArchiveBase?: string
   readonly linuxServerVersion?: string | undefined
   readonly archive?: WindowsArchive
   readonly installEnvironment?: Readonly<Record<string, string>>
@@ -90,15 +91,14 @@ export const resolveSandboxRelease = async (
   if (env?.CODEVISOR_SERVER_ARCHIVE_BASE || env?.CODEVISOR_VERSION) return {}
   const publicImage = useLinuxImage && !request.installUrl && !env
   if (request.releaseChannel === "alpha") {
-    const installEnvironment = { ...env, ...(await alphaRelease()) }
-    if (publicImage)
-      return { installEnvironment, linuxServerVersion: installEnvironment.CODEVISOR_VERSION }
-    return { installEnvironment }
+    const release = await alphaRelease()
+    if (publicImage) return release
+    return { installEnvironment: { ...env, ...release.installEnvironment } }
   }
   if (!publicImage) return {}
-  const version = await stableImageVersion()
-  if (!version) return {}
-  return { linuxServerVersion: version, installEnvironment: { CODEVISOR_VERSION: version } }
+  const release = await stableImageRelease()
+  if (!release) return {}
+  return { ...release, installEnvironment: { CODEVISOR_VERSION: release.linuxServerVersion } }
 }
 
 export const installWindowsMachine = async (
