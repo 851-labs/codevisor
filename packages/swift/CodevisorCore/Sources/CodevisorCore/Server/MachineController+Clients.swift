@@ -66,7 +66,8 @@ extension MachineController {
     if let cloud = cloudProvider?.sandboxClient {
       owners.append(SandboxOwner(deviceId: CloudSandboxClient.ownerDeviceId, client: cloud))
     }
-    await sandboxMachineProfiles.load(from: owners)
+    let sandboxes = await sandboxMachineProfiles.load(from: owners)
+    SandboxSessionRelocation.reconcileDrafts(for: sandboxes, projectList: projectList)
     navigationStore?.setRestoring(sandboxMachineProfiles.restoringWorkspaces)
     for id in pendingSandboxArchives {
       do {

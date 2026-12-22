@@ -89,11 +89,11 @@ extension SessionController {
       remoteProjectId, on: CodevisorMachine.cloudIdPrefix + deviceId, machines: machines, target: target)
     tracker.succeed(.connect)
     let agent = currentComposerSelectionIntent()
-    relocateSession(to: remote)
     sandboxTarget = nil
     tracker.begin(.agent)
     handOff(to: remote, serverClient: client)
-    try await restoreAgent(agent, target: target, tracker: tracker)
+    let harnessId = try await restoreAgent(agent, target: target, tracker: tracker)
+    relocateSession(to: remote, harnessId: harnessId)
     tracker.succeed(.agent)
   }
 
@@ -101,7 +101,7 @@ extension SessionController {
     _ chosen: ComposerSelectionIntent?,
     target: SandboxTarget,
     tracker: SandboxSetupTracker
-  ) async throws {
+  ) async throws -> String {
     let agent: ComposerSelectionIntent
     if let chosen { agent = chosen } else { agent = try await firstReadyAgent(target: target) }
     let startup = SandboxStartup(target: target, tracker: tracker)
@@ -111,6 +111,7 @@ extension SessionController {
     let values = carriedConfigValues(agent)
     pendingConfiguration.replaceValues(values, for: agent.harnessId)
     firstSendSelections.merge(values) { _, carried in carried }
+    return agent.harnessId
   }
 
   private func firstReadyAgent(target: SandboxTarget) async throws -> ComposerSelectionIntent {
@@ -184,19 +185,5 @@ extension SessionController {
       throw SandboxSetupError(message: "The chat's folder isn't on the sandbox")
     }
     return try match.project(serverId: machineId)
-  }
-
-  private func relocateSession(to remote: Project) {
-    guard let previous = serverSession else { return }
-    var relocated = previous
-    relocated.serverId = remote.serverId
-    relocated.projectId = remote.id
-    relocated.harnessId = ""
-    if let chatDrafts, let draft = chatDrafts[previous] {
-      chatDrafts[relocated] = draft
-      chatDrafts[previous] = nil
-    }
-    serverSession = relocated
-    onSandboxReady?(previous, relocated, remote)
   }
 }

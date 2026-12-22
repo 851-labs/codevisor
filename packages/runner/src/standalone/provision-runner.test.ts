@@ -136,7 +136,7 @@ it("provisions a private project and gets Codex tokens on demand", async () => {
   const path = join(dataDir, "runner.json")
   expect(statSync(path).mode & 0o777).toBe(0o600)
   expect(readFileSync(path, "utf8")).not.toMatch(/temporary-token|single-use-invitation/)
-  const project = config.project!
+  const project = { ...config.project!, repoUrl: "https://github.com/Acme/Hello-World.git" }
   expect(statSync(project.folderPath).isDirectory()).toBe(true)
   const requested: Array<RequestInit["body"]> = []
   const managed = managedProject(
@@ -162,7 +162,11 @@ it("provisions a private project and gets Codex tokens on demand", async () => {
   )
   const projects = await managed.discover(new URL(host + "/v1/projects"))
   expect(projects).toMatchObject([
-    { id: "project", locations: [{ folderPath: project.folderPath }] }
+    {
+      id: "project",
+      repoKey: "github.com/acme/hello-world",
+      locations: [{ folderPath: project.folderPath }]
+    }
   ])
   const account = await managed.account({ cwd: project.folderPath, harnessId: "codex" })
   expect(await account.oauth?.token()).toEqual({ accessToken: "short-1", accountId: "org" })

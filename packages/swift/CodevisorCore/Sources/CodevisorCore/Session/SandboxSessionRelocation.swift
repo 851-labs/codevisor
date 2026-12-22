@@ -9,10 +9,51 @@ public enum SandboxSessionRelocation {
     projectList: ProjectListModel,
     workspaces: any WorkspaceRepository
   ) {
-    projectList.registerServerProject(project)
+    let source = projectList.projects.first { $0.id == previous.projectId && $0.serverId == previous.serverId }
+    let remote = identified(project, from: source)
+    projectList.enqueue(.expectProject(remote), serverId: remote.serverId)
     projectList.navigationStore?.withdrawExpectedSession(previous.id, machineId: previous.serverId)
     projectList.enqueue(.expectSession(relocated), serverId: relocated.serverId)
-    relocateWorkspace(of: previous.id, to: project, in: workspaces)
+    relocateWorkspace(of: relocated, to: remote, in: workspaces)
+  }
+
+  private static func identified(_ project: Project, from source: Project?) -> Project {
+    guard project.repoKey == nil, !project.isScratch, let url = project.repoUrl, !url.isEmpty,
+      let source, !source.isScratch, source.repoUrl == url
+    else { return project }
+    var copy = project
+    copy.repoKey = source.repoKey
+    return copy
+  }
+
+  static func reconcileDrafts(for sandboxes: [ServerSandbox], projectList: ProjectListModel) {
+    guard let store = projectList.navigationStore else { return }
+    for sandbox in sandboxes where sandbox.resolvedState == .ready {
+      guard let deviceId = sandbox.deviceId, let id = sandbox.workspaceId.flatMap(UUID.init(uuidString:)),
+        let workspace = store.projection.workspacesById[id], workspace.isDraft,
+        workspace.serverId == CodevisorMachine.cloudIdPrefix + deviceId,
+        workspace.projectId == sandbox.remoteProjectId.flatMap(UUID.init(uuidString:)),
+        workspace.chatSessionIds.count == 1, let chatId = workspace.chatSessionIds.first,
+        var chat = projectList.session(chatId, serverId: workspace.serverId), chat.projectId == workspace.projectId,
+        let project = projectList.projects.first(where: { $0.id == chat.projectId && $0.serverId == chat.serverId })
+      else { continue }
+
+      if project.repoKey == nil {
+        let sourceId = sandbox.projectId.flatMap(UUID.init(uuidString:))
+        let source = projectList.projects.first { $0.id == sourceId }
+        let remote = identified(project, from: source)
+        if remote.repoKey != nil { projectList.enqueue(.expectProject(remote), serverId: chat.serverId) }
+      }
+      guard chat.harnessId.isEmpty, let harnessId = sandbox.harnessId, !harnessId.isEmpty else { continue }
+      chat.harnessId = harnessId
+      projectList.enqueue(.expectSession(chat), serverId: chat.serverId)
+      if workspace.name == project.name, !chat.title.isEmpty, var draft = store.layouts.draft(id: id),
+        let layout = store.layouts.layout(for: id)
+      {
+        draft.name = chat.title
+        store.addDraft(draft, layout: layout)
+      }
+    }
   }
 
   public static func relocatedWorkspace(_ workspace: Workspace, to project: Project) -> Workspace {
@@ -34,14 +75,34 @@ public enum SandboxSessionRelocation {
   }
 
   private static func relocateWorkspace(
-    of sessionId: UUID,
+    of session: ChatSession,
     to project: Project,
     in workspaces: any WorkspaceRepository
   ) {
-    guard let workspaceId = workspaces.workspaceId(forSession: sessionId),
+    guard let workspaceId = workspaces.workspaceId(forSession: session.id),
       let workspace = workspaces.workspace(id: workspaceId)
     else { return }
+    var moved = relocatedWorkspace(workspace, to: project)
+    if !workspace.hasCustomName, workspace.chatSessionIds == [session.id], !session.title.isEmpty {
+      moved.name = session.title
+    }
     workspaces.delete(id: workspaceId)
-    workspaces.save(relocatedWorkspace(workspace, to: project))
+    workspaces.save(moved)
+  }
+}
+
+extension SessionController {
+  func relocateSession(to remote: Project, harnessId: String) {
+    guard let previous = serverSession else { return }
+    var relocated = previous
+    relocated.serverId = remote.serverId
+    relocated.projectId = remote.id
+    relocated.harnessId = harnessId
+    if let chatDrafts, let draft = chatDrafts[previous] {
+      chatDrafts[relocated] = draft
+      chatDrafts[previous] = nil
+    }
+    serverSession = relocated
+    onSandboxReady?(previous, relocated, remote)
   }
 }
