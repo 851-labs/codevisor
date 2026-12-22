@@ -3,7 +3,21 @@ import { join } from "node:path"
 
 import { Schema } from "effect"
 
+const ManagedProject = Schema.Struct({
+  sandboxId: Schema.NonEmptyString,
+  id: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  createdAt: Schema.NonEmptyString,
+  folderPath: Schema.NonEmptyString,
+  repoUrl: Schema.optionalKey(Schema.NonEmptyString),
+  accountId: Schema.NonEmptyString,
+  credentialId: Schema.NonEmptyString
+})
+
+export type ManagedProject = typeof ManagedProject.Type
+
 export const StandaloneConfig = Schema.Struct({
+  project: Schema.optionalKey(ManagedProject),
   name: Schema.String,
   serverUrl: Schema.String,
   deviceId: Schema.String,

@@ -34,6 +34,7 @@ jobs:
       source_sha: ${{ steps.alpha.outputs.source_sha }}
       run_id: ${{ steps.alpha.outputs.run_id }}
       windows_server: ${{ steps.alpha.outputs.windows_server }}
+      linux_runner: ${{ steps.alpha.outputs.linux_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -91,6 +92,7 @@ jobs:
       SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
       RUN_ID: ${{ needs.resolve.outputs.run_id }}
       WINDOWS_SERVER: ${{ needs.resolve.outputs.windows_server }}
+      LINUX_RUNNER: ${{ needs.resolve.outputs.linux_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -104,6 +106,11 @@ jobs:
           done
           if [[ "$WINDOWS_SERVER" == true ]]; then
             gh run download "$RUN_ID" --name codevisor-server-windows-x64 --dir dist/release
+          fi
+          if [[ "$LINUX_RUNNER" == true ]]; then
+            for arch in x64 arm64; do
+              gh run download "$RUN_ID" --name "codevisor-runner-linux-$arch" --dir dist/release
+            done
           fi
           rm dist/release/Codevisor-macOS-arm64.zip* dist/release/Codevisor-arm64.dmg*
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -139,7 +146,8 @@ jobs:
           git fetch --tags --force origin
           node scripts/release/alpha-release.mjs verify "$TAG"
           curl --fail --silent --show-error https://updates.codevisor.dev/server/alpha.json \
-            | jq -e --argjson build "$BUILD" '.buildNumber == $build' >/dev/null
+            | jq -e --argjson build "$BUILD" --arg tag "$TAG" --argjson runner "$LINUX_RUNNER" \
+              '.buildNumber == $build and (.runnerArchiveBaseURL == (if $runner then "https://updates.codevisor.dev/updates/" + $tag else null end))' >/dev/null
           curl --fail --silent --show-error https://updates.codevisor.dev/appcast-arm64.xml \
             --output "$RUNNER_TEMP/appcast-arm64.xml"
           node scripts/release/verify-appcast.mjs "$RUNNER_TEMP/appcast-arm64.xml" "$BUILD" alpha

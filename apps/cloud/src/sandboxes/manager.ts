@@ -119,10 +119,14 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     const replacing = failed?.replacingDevice
     let request = asked
     let previousDeviceIds = failed?.previousDeviceIds
+    let runner = failed?.runner
     if (!replacing && asked.restoreFrom) {
       const saved = await deps.records.existing(asked.restoreFrom)
       request = await withArchivedOrigin(deps, asked, saved)
       previousDeviceIds = saved.previousDeviceIds
+      runner = saved.runner
+      if (runner && (request.profileId !== saved.profileId || request.agent))
+        throw new SandboxFailure(409, "Restore this project on its original sandbox profile")
     }
     const profile = await deps.catalog.profile(request.profileId)
     if (profile === undefined)
@@ -166,6 +170,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       ...(request.harnessId === undefined ? {} : { harnessId: request.harnessId }),
       ...(request.agent === undefined || replacing ? {} : { agent: request.agent }),
       ...(replacing ? { replacingDevice: replacing } : {}),
+      ...(runner ? { runner } : {}),
       ...(previousDeviceIds ? { previousDeviceIds } : {}),
       ...(replacing && failed?.agentId ? { agentId: failed.agentId } : {}),
       ...((replacing && request.restoreFrom === id) || request.restoresWorkspace === true
@@ -232,19 +237,25 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     },
     start: async (id) => {
       let sandbox = await standing(id)
-      if (sandbox.power === undefined) return sandbox
+      if (sandbox.power === undefined && (!sandbox.runner || sandbox.state !== "ready"))
+        return sandbox
       if (
-        sandbox.checkpointAt !== undefined &&
+        (sandbox.runner || sandbox.checkpointAt !== undefined) &&
         !sandbox.pausedSnapshot &&
         sandbox.providerMachineId
       ) {
         const { provider } = await connectFor(deps, sandbox)
         if ((await provider.status(sandbox.providerMachineId)).state === "gone") {
           const lost = await lostSandbox(deps, sandbox)
-          if (lost?.replacingDevice && lost.restoreFrom === id) sandbox = lost
+          if (lost?.replacingDevice && (lost.runner || lost.restoreFrom === id)) sandbox = lost
         }
       }
-      if (sandbox.replacingDevice && sandbox.restoreFrom === id && sandbox.profileId) {
+      if (sandbox.power === undefined) return sandbox
+      if (
+        sandbox.replacingDevice &&
+        (sandbox.runner || sandbox.restoreFrom === id) &&
+        sandbox.profileId
+      ) {
         return create({ ...sandbox, profileId: sandbox.profileId }, sandbox)
       }
       await exclusively(id, () => startSandbox(deps, sandbox))
@@ -308,7 +319,11 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       }
     },
     chooseHarness: async (id, harnessId) => {
-      await standing(id)
+      const current = await standing(id)
+      if (current.runner) {
+        if (harnessId !== "codex") throw new SandboxFailure(409, "This runner only supports Codex")
+        return current
+      }
       await deps.services.store.setups.chooseHarness(deps.userId, id, harnessId)
       const sandbox = await standing(id)
       if (canPrepareHarness(sandbox, harnessId)) {

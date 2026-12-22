@@ -40,6 +40,10 @@ const askToRestore = async (
   request: { readonly archivedId: string; readonly [field: string]: unknown }
 ): Promise<unknown> => {
   try {
+    if (reach.savedWork) {
+      await reach.savedWork(request)
+      return { work: true }
+    }
     return await reach.request("POST", SANDBOX_RESTORE_PATH, request)
   } catch (cause) {
     await deps.services.store.releaseArchive(deps.userId, request.archivedId, deviceId)

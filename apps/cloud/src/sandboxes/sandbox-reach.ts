@@ -1,19 +1,39 @@
-import type { Sandbox } from "@codevisor/api"
-import { sandboxRemote, type SandboxRemote, type SandboxProvider } from "@codevisor/sandboxes/core"
+import {
+  runnerWorkRequest,
+  sandboxRemote,
+  type SandboxRemote,
+  type SandboxProvider
+} from "@codevisor/sandboxes/core"
+
+import type { StoredSandbox } from "./records.js"
 
 export const CLOUD_ORIGIN = { machineId: "codevisor-cloud", machineName: "Codevisor Cloud" }
 
 export interface SandboxReach extends SandboxRemote {
+  readonly savedWork?: (request: unknown) => Promise<void>
   readonly invoke: (tool: string, args: unknown) => Promise<unknown>
 }
 
 export const sandboxReach = (
   provider: SandboxProvider,
-  machine: Pick<Sandbox, "providerMachineId" | "platform">
+  machine: Pick<StoredSandbox, "providerMachineId" | "platform" | "runner">
 ): SandboxReach => {
   const remote = sandboxRemote(provider, machine)
   return {
     ...remote,
+    ...(machine.runner
+      ? {
+          savedWork: async (request: unknown) => {
+            if (!machine.providerMachineId) throw new Error("The sandbox isn't running")
+            const result = await provider.exec(
+              machine.providerMachineId,
+              runnerWorkRequest(request)
+            )
+            if (result.exitCode !== 0)
+              throw new Error("The runner couldn't transfer the project's saved work")
+          }
+        }
+      : {}),
     invoke: async (tool, args) => {
       const answer = await remote.request("POST", "/v1/gateway/invoke", {
         path: tool,

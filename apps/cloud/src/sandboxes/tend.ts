@@ -31,13 +31,15 @@ export const lostSandbox = async (
     return undefined
   const { providerMachineId: _gone, restoreFrom: _old, power: _paused, ...lost } = sandbox
   if (
-    sandbox.checkpointAt !== undefined &&
+    (sandbox.runner || sandbox.checkpointAt !== undefined) &&
     sandbox.workspaceId &&
     deviceId &&
     (await deps.services.store.archiveInfo(deps.userId, sandbox.id))
   ) {
     return { ...lost, power: "paused", restoreFrom: sandbox.id, replacingDevice: deviceId }
   }
+  if (sandbox.runner && deviceId && !sandbox.hasSavedWork)
+    return { ...lost, power: "paused", replacingDevice: deviceId }
   return {
     ...lost,
     ...(deviceId ? { replacingDevice: deviceId } : {}),
@@ -63,17 +65,21 @@ export const tendSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): Pr
     return
   }
   const reach = sandboxReach(provider, sandbox)
-  const archived = await linkedWorkspaceArchived(reach, sandbox).catch(async (cause: unknown) => {
-    await deps.log(sandbox.id, [`Checking the workspace failed: ${messageOf(cause)}`])
-    return false
-  })
+  const archived =
+    !sandbox.runner &&
+    (await linkedWorkspaceArchived(reach, sandbox).catch(async (cause: unknown) => {
+      await deps.log(sandbox.id, [`Checking the workspace failed: ${messageOf(cause)}`])
+      return false
+    }))
   if (archived) {
     await destroySandbox(deps, sandbox, "workspace")
     return
   }
   const now = deps.services.runtime.clock.now()
   const busy = await provider.pausing?.busy?.(providerMachineId)
-  const activity = await activityOf(reach, now)
+  const activity = await (sandbox.runner && sandbox.deviceId
+    ? deps.services.store.runnerActivity(deps.userId, sandbox.deviceId)
+    : activityOf(reach, now))
   const lastActive = Math.max(
     busy ? now : 0,
     activity.lastActive,

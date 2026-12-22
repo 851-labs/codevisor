@@ -90,6 +90,7 @@ export const fakeSandboxWorld = async (
   const serve = async (request: ExecRequest): Promise<ExecResult> => {
     if (
       request.script.includes("auth login --invite") ||
+      request.script.includes("--provision") ||
       request.script.includes("/v1/cloud/connect")
     ) {
       if (invitedSandboxId !== undefined) redeemed.set(invitedSandboxId, world.joiningDevice)

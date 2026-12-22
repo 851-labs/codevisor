@@ -10,11 +10,22 @@ import { SandboxFailure } from "./errors.js"
 import { managerContext } from "./manager-context.js"
 import { CLOUD_CREATOR } from "./manager.js"
 import { isStanding } from "./records.js"
+import { runnerCredential, setupForRunner } from "./runner-setup.js"
 import { sandboxServices } from "./services.js"
 import { requireConsent, sandboxBody, settledSandboxRequest } from "./settings-routes.js"
 import { credentialReferenceFor, sandboxToken } from "./tokens.js"
 
 export const sandboxTokenRoutes = new Hono<{ Bindings: CloudEnv }>()
+
+sandboxTokenRoutes.post("/api/machine/sandboxes/:id/runner-setup", (c) =>
+  settledSandboxRequest(c, async () => {
+    const machine = await machineCallerOf(c.env, c.req.raw.headers)
+    const services = sandboxServices(c.env)
+    await requireConsent(services, machine.userId)
+    const { deps } = managerContext(c.env, services, machine.userId)
+    return c.json(await setupForRunner(deps, c.req.param("id"), machine.deviceId))
+  })
+)
 
 const CREDENTIAL_ID = /^[a-zA-Z0-9_-]{16,100}$/
 const TokenRequest = Schema.Struct({ rejected: Schema.optional(Schema.String) })
@@ -37,13 +48,15 @@ sandboxTokenRoutes.post(
       const services = sandboxServices(c.env)
       await requireConsent(services, machine.userId)
       const { deps } = managerContext(c.env, services, machine.userId)
-      const isSandbox = (await deps.records.list()).some(
+      const assigned = (await deps.records.list()).find(
         (sandbox) =>
           sandbox.deviceId === machine.deviceId &&
           sandbox.createdOn === CLOUD_CREATOR &&
           isStanding(sandbox)
       )
-      if (!isSandbox) throw new SandboxFailure(403, "Only your sandboxes get sign-ins this way")
+      if (!assigned) throw new SandboxFailure(403, "Only your sandboxes get sign-ins this way")
+      if (assigned.runner)
+        await runnerCredential(deps.environment, assigned.runner.accountId, credentialId)
       const crypto = services.runtime.signIns
       if (crypto === undefined) throw new SandboxFailure(503, "Sign-ins aren't available here")
       const { rejected } = await sandboxBody(c, TokenRequest)

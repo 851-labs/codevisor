@@ -3,6 +3,18 @@ import { Schema } from "effect"
 import { QuestionAnswerEntry } from "./session-updates.js"
 import { AttachmentRef } from "./sessions.js"
 
+export const ManagedRunnerSetup = Schema.Struct({
+  chatKey: Schema.NonEmptyString,
+  projectId: Schema.NonEmptyString,
+  projectName: Schema.NonEmptyString,
+  createdAt: Schema.NonEmptyString,
+  repoUrl: Schema.optionalKey(Schema.NonEmptyString),
+  gitToken: Schema.optionalKey(Schema.NonEmptyString),
+  accountId: Schema.NonEmptyString,
+  credentialId: Schema.NonEmptyString
+})
+export type ManagedRunnerSetup = typeof ManagedRunnerSetup.Type
+
 export const RunnerChatStartCommand = Schema.Struct({
   type: Schema.Literal("start"),
   commandId: Schema.String,

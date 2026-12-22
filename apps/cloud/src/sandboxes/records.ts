@@ -6,6 +6,13 @@ import type { SandboxStore } from "./store.js"
 
 const StoredSandbox = Schema.Struct({
   ...Sandbox.fields,
+  runner: Schema.optional(
+    Schema.Struct({
+      projectId: Schema.String,
+      accountId: Schema.String,
+      archiveBase: Schema.NonEmptyString
+    })
+  ),
   checkpointAt: Schema.optional(Schema.Number),
   replacingDevice: Schema.optional(Schema.String),
   previousDeviceIds: Schema.optional(Schema.Array(Schema.String)),

@@ -3,6 +3,7 @@ import {
   resolveSandboxRelease,
   sandboxLifecycle,
   startServerRequest,
+  startRunnerRequest,
   type SandboxProvider
 } from "@codevisor/sandboxes/core"
 
@@ -14,6 +15,7 @@ import {
   SANDBOX_OWNER_TAG,
   type ManagerDeps
 } from "./manager-deps.js"
+import type { StoredSandbox } from "./records.js"
 
 const ONLINE_TIMEOUT_MS = 3 * 60 * 1000
 const ONLINE_POLL_MS = 2000
@@ -123,8 +125,16 @@ const startServer = async (
   deps: ManagerDeps,
   provider: SandboxProvider,
   providerMachineId: string,
-  sandbox: Sandbox
+  sandbox: StoredSandbox
 ): Promise<void> => {
+  if (sandbox.runner) {
+    const result = await provider.exec(
+      providerMachineId,
+      startRunnerRequest(deps.bootstrap.serverEnvironment)
+    )
+    if (result.exitCode !== 0) throw new Error("The sandbox runner didn't start")
+    return
+  }
   let install = deps.bootstrap
   if (provider.ephemeralInstallDir) {
     const release = await resolveSandboxRelease({

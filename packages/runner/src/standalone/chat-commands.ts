@@ -1,6 +1,7 @@
 import {
   AgentRuntimeError,
   type AgentRuntimeService,
+  type HarnessAccountContext,
   type RuntimeEventSink
 } from "@codevisor/agent-runtime"
 import {
@@ -13,6 +14,7 @@ import { Effect } from "effect"
 import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
 
 export interface ChatCommandsOptions {
+  readonly account?: ((binding: ChatBinding) => Promise<HarnessAccountContext>) | undefined
   readonly runtime: AgentRuntimeService
   readonly bindings: ChatBindings
   readonly recover: (chatId: string, promptId: string) => Promise<RunnerChatRecovery | undefined>
@@ -36,6 +38,7 @@ const bindingFor = (start: RunnerChatRecovery["start"]): ChatBinding => ({
 type Prompt = Extract<RunnerChatCommand, { type: "prompt" }>
 
 export const makeChatCommands = ({
+  account,
   runtime,
   bindings,
   recover,
@@ -62,7 +65,7 @@ export const makeChatCommands = ({
           binding.harnessId,
           binding.cwd,
           sink(chatId),
-          undefined,
+          await account?.(binding),
           undefined,
           options
         )
@@ -78,7 +81,7 @@ export const makeChatCommands = ({
         binding.agentSessionId,
         binding.cwd,
         sink(chatId),
-        undefined,
+        await account?.(binding),
         undefined,
         options
       )

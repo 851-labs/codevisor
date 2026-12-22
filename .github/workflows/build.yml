@@ -264,7 +264,7 @@ jobs:
             --arg build_number "$BUILD" \
             --arg run_id "$GITHUB_RUN_ID" \
             --arg ghostty_stamp "$GHOSTTY_STAMP" \
-            '{channel: "alpha", version: $version, source_sha: $source_sha, build_number: $build_number, run_id: $run_id, ghostty_stamp: $ghostty_stamp, windows_server: true}' \
+            '{channel: "alpha", version: $version, source_sha: $source_sha, build_number: $build_number, run_id: $run_id, ghostty_stamp: $ghostty_stamp, windows_server: true, linux_runner: true}' \
             > release-provenance.json
           cat release-provenance.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
