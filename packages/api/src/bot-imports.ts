@@ -33,6 +33,18 @@ export const BotImportSpec = Schema.Struct({
 })
 export type BotImportSpec = typeof BotImportSpec.Type
 
+export const BotHomeEntry = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("directory"), path: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("file"),
+    path: Schema.String,
+    offset: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+    data: Schema.String,
+    mode: Schema.optional(Schema.Number.check(Schema.isInt()))
+  })
+])
+export type BotHomeEntry = typeof BotHomeEntry.Type
+
 export const BotImportAction = Schema.Union([
   Schema.Struct({ action: Schema.Literal("missing_files"), fileIds: Schema.Array(Schema.String) }),
   Schema.Struct({
@@ -41,7 +53,16 @@ export const BotImportAction = Schema.Union([
     offset: Schema.Number,
     data: Schema.String
   }),
-  Schema.Struct({ action: Schema.Literal("create"), bot: BotImportSpec }),
+  Schema.Struct({
+    action: Schema.Literal("home"),
+    token: Schema.optional(Schema.String),
+    entries: Schema.Array(BotHomeEntry)
+  }),
+  Schema.Struct({
+    action: Schema.Literal("create"),
+    bot: BotImportSpec,
+    homeToken: Schema.optional(Schema.String)
+  }),
   Schema.Struct({ action: Schema.Literal("handoff"), botId: Schema.String, text: Schema.String })
 ])
 export type BotImportAction = typeof BotImportAction.Type

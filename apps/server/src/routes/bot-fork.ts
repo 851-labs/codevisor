@@ -55,7 +55,10 @@ const forkHere = async (
   payload: ForkBotRequest
 ): Promise<Bot> => {
   const { services, config, fanout, routeState } = fork
-  const forked = await buildBot(services, config, fanout, routeState, spec)
+  const forked = await buildBot(services, config, fanout, routeState, {
+    ...spec,
+    filesFrom: source
+  })
   try {
     await copyBotNotes(services, source, forked)
     await copyConversation(services, fanout, source, forked)

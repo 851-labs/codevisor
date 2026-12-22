@@ -26,6 +26,7 @@ import {
   type RouteState
 } from "../server-context.js"
 import { greetNewBot } from "./bot-greeting.js"
+import { copyBotHome, type BotHome } from "./bot-home-files.js"
 import { writeInstructions, type BotRepository } from "./bot-instructions.js"
 import { newBotMascot } from "./bot-mascots.js"
 import { isBotProject, isScratchProject } from "./project-probe.js"
@@ -181,6 +182,7 @@ const rollBack = async (
 }
 
 export interface BotSpec {
+  readonly filesFrom?: BotHome | undefined
   readonly id: string
   readonly name: string
   readonly about?: string | undefined
@@ -241,7 +243,7 @@ export const buildBot = async (
   const slug = await allocateBotFolder(services, name)
   const created: CreatedBotResources = { slug, checkouts: [] }
   try {
-    const folders = new Set<string>()
+    const folders = await copyBotHome(spec.filesFrom, botPath(slug))
     for (const source of sources) {
       created.checkouts.push(await checkOut(services, slug, source, folders))
     }

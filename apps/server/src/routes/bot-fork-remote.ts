@@ -17,6 +17,7 @@ import { getProjectOrFail, HttpFailure, run } from "../server-context.js"
 import { forkHandoffText } from "./bot-fork-handoff.js"
 import { forkableBot, forkSpec, movedAgents, type BotFork } from "./bot-fork-parts.js"
 import { sendImportFiles } from "./bot-fork-remote-files.js"
+import { sendBotHome } from "./bot-fork-remote-home.js"
 import { botNotes } from "./bot-instructions.js"
 
 export interface ForkTarget {
@@ -51,7 +52,8 @@ export const forkBotToMachine = async (fork: BotFork, remote: RemoteFork): Promi
   const messages = await allMessages(fork, source)
   const spec = await importSpec(fork, { source, remote, messages })
   await sendImportFiles(fork.services, send, messages)
-  const forked = decode(Bot)(await send({ action: "create", bot: spec }))
+  const homeToken = await sendBotHome(source, send)
+  const forked = decode(Bot)(await send({ action: "create", bot: spec, homeToken }))
 
   const agents = await movedAgents(fork, remote.payload, {
     fromAgentId: source.sessionId,
