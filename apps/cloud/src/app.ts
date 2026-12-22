@@ -9,6 +9,7 @@ import { chatCommandRoutes } from "./chats/chat-command-routes.js"
 import { chatPromptRoutes } from "./chats/chat-prompt-routes.js"
 import { chatReadRoutes } from "./chats/chat-read-routes.js"
 import { chatRoutes } from "./chats/chat-routes.js"
+import { machineSessionRoutes } from "./chats/machine-session-routes.js"
 import { connectedAgentRoutes } from "./connected-agent-routes.js"
 import { credentialRoutes } from "./credential-routes.js"
 import { EDGE_TRUSTED_HEADER, EDGE_VIA_HEADER } from "./edge-trust.js"
@@ -70,6 +71,7 @@ app.route("/", sandboxAgentRoutes)
 app.route("/", sandboxArchiveRoutes)
 app.route("/", sandboxTokenRoutes)
 app.route("/", chatRoutes)
+app.route("/", machineSessionRoutes)
 app.route("/", chatReadRoutes)
 app.route("/", chatPromptRoutes)
 app.route("/", chatCommandRoutes)

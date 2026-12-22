@@ -1,3 +1,4 @@
+import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql } from "drizzle-orm"
 import { Hono } from "hono"
@@ -164,47 +165,58 @@ chatReadRoutes.get("/api/chats/:chatId/items", async (c) => {
   try {
     const chatId = c.req.param("chatId")
     const chat = await ownedChat(c.env, c.req.raw.headers, chatId)
-    const rawBefore = c.req.query("before")
-    const before = rawBefore === undefined ? undefined : Number(rawBefore)
-    if (before !== undefined && !Number.isSafeInteger(before)) {
-      return c.json({ error: "before must be a position" }, 400)
-    }
-    const limit = pageLimit(c.req.query("limit"))
-    const item = schema.cloudChatItem
-    const rows = await c.env.DB.select({
+    return c.json(await chatPage(c.env.DB, chat, c.req.query("before"), c.req.query("limit")))
+  } catch (cause) {
+    if (cause instanceof SandboxFailure) return c.json({ error: cause.message }, cause.status)
+    throw cause
+  }
+})
+
+export const chatPage = async (
+  db: CloudQueries,
+  chat: typeof schema.cloudChat.$inferSelect,
+  rawBefore: string | undefined,
+  rawLimit: string | undefined
+) => {
+  const { chatId } = chat
+  const before = rawBefore === undefined ? undefined : Number(rawBefore)
+  if (before !== undefined && !Number.isSafeInteger(before)) {
+    throw new SandboxFailure(400, "before must be a position")
+  }
+  const limit = pageLimit(rawLimit)
+  const item = schema.cloudChatItem
+  const rows = await db
+    .select({
       itemId: item.itemId,
       position: item.position,
       revision: item.revision,
       updatedAt: item.updatedAt,
       rendered: item.rendered
     })
-      .from(item)
-      .where(
-        and(
-          eq(item.chatId, chatId),
-          eq(item.renderable, true),
-          isNotNull(item.rendered),
-          ...(before === undefined ? [] : [lt(item.position, before)])
-        )
+    .from(item)
+    .where(
+      and(
+        eq(item.chatId, chatId),
+        eq(item.renderable, true),
+        isNotNull(item.rendered),
+        ...(before === undefined ? [] : [lt(item.position, before)])
       )
-      .orderBy(desc(item.position))
-      .limit(limit + 1)
-    const page = rows.slice(0, limit).toReversed()
-    const state = schema.cloudChatSessionState
-    const updates = await c.env.DB.select({ stateKey: state.stateKey, sealed: state.sealed })
-      .from(state)
-      .where(and(eq(state.chatId, chatId), inArray(state.stateKey, pageStateKeys)))
-    return c.json({
-      chatId,
-      revision: chat.revision,
-      attention: attentionSummary(chat.attention, chat.lastSeenRevision),
-      items: page,
-      ...(rows.length > limit ? { nextBefore: page[0]!.position } : {}),
-      values: chat.sealedValues,
-      stateUpdates: updates
-    })
-  } catch (cause) {
-    if (cause instanceof SandboxFailure) return c.json({ error: cause.message }, cause.status)
-    throw cause
+    )
+    .orderBy(desc(item.position))
+    .limit(limit + 1)
+  const page = rows.slice(0, limit).toReversed()
+  const state = schema.cloudChatSessionState
+  const updates = await db
+    .select({ stateKey: state.stateKey, sealed: state.sealed })
+    .from(state)
+    .where(and(eq(state.chatId, chatId), inArray(state.stateKey, pageStateKeys)))
+  return {
+    chatId,
+    revision: chat.revision,
+    attention: attentionSummary(chat.attention, chat.lastSeenRevision),
+    items: page,
+    ...(rows.length > limit ? { nextBefore: page[0]!.position } : {}),
+    values: chat.sealedValues,
+    stateUpdates: updates
   }
-})
+}

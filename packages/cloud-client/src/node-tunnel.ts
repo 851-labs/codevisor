@@ -1,20 +1,36 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { deflateRawSync, inflateRawSync } from "node:zlib"
 
-import type { CloudRelayInfo, CloudTunnelInfo, CloudVouchedDevice } from "@codevisor/api"
 import {
-  admitTunnelHello,
-  type ChannelHandler,
-  DirectChannelHost,
-  MachineTunnel,
-  makePeerKeyPinStore,
-  parsePeerKeyPins,
-  type PeerKeyPinStore,
-  serializePeerKeyPins
-} from "@codevisor/cloud-client"
+  isRecord,
+  type CloudRelayInfo,
+  type CloudTunnelInfo,
+  type CloudVouchedDevice
+} from "@codevisor/api"
 import { loadNet, type NetModule, type PathPolicy } from "@codevisor/net"
 
-import { stringField } from "../unknown-values.js"
+import { DirectChannelHost } from "./direct-channel-host.js"
+import type { ChannelHandler } from "./incoming-channel.js"
+import {
+  makePeerKeyPinStore,
+  parsePeerKeyPins,
+  serializePeerKeyPins,
+  type PeerKeyPinStore
+} from "./peer-pins.js"
+import { admitTunnelHello, MachineTunnel } from "./tunnel-host.js"
+export { loadPeerKeyPins, peerPinsPath } from "./node-peer-pins.js"
+
+const COMPRESS_MIN_BYTES = 512
+
+export const compressPayload = (bytes: Uint8Array): Uint8Array | undefined => {
+  if (bytes.byteLength < COMPRESS_MIN_BYTES) return undefined
+  const deflated = deflateRawSync(bytes)
+  return deflated.byteLength < bytes.byteLength ? new Uint8Array(deflated) : undefined
+}
+
+export const decompressPayload = (bytes: Uint8Array): Uint8Array =>
+  new Uint8Array(inflateRawSync(bytes))
 
 export interface MachineTunnelBridge {
   readonly endpointId: string
@@ -46,8 +62,9 @@ export const tunnelPinsPath = (credentialsPath: string): string =>
 
 const loadOrCreateSecretKey = async (net: NetModule, path: string): Promise<string> => {
   try {
-    const stored = stringField(JSON.parse(await readFile(path, "utf8")), "secretKeyHex")
-    if (stored !== undefined && /^[0-9a-f]{64}$/.test(stored)) return stored
+    const file: unknown = JSON.parse(await readFile(path, "utf8"))
+    const stored = isRecord(file) ? file.secretKeyHex : undefined
+    if (typeof stored === "string" && /^[0-9a-f]{64}$/.test(stored)) return stored
   } catch {}
   const secretKeyHex = net.generateSecretKeyHex()
   await writeFile(path, JSON.stringify({ secretKeyHex }, null, 2), { mode: 0o600 })

@@ -1,13 +1,22 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 
-import { WebSocketServer } from "ws"
+import { WebSocketServer, type WebSocket } from "ws"
 
 import { routeFs } from "./fs-routes.js"
 import { failureMessage, HttpFailure, writeJson } from "./http.js"
 import type { MachineRouteServices } from "./services.js"
 import { routeTerminals } from "./terminal-routes.js"
 import { attachTerminalSocket } from "./terminal-socket.js"
+
+export interface MachineSessionRoutes {
+  readonly request: (
+    request: IncomingMessage,
+    response: ServerResponse,
+    url: URL
+  ) => Promise<boolean>
+  readonly events: (sessionId: string, since: number, socket: WebSocket) => void
+}
 
 export interface ServedMachineRoutes {
   readonly baseUrl: string
@@ -36,6 +45,7 @@ const terminalSocketId = (pathname: string): string | undefined => {
 
 const answer = async (
   services: MachineRouteServices,
+  sessions: MachineSessionRoutes | undefined,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<void> => {
@@ -43,6 +53,7 @@ const answer = async (
   try {
     if (await routeFs(services, request, response, url)) return
     if (await routeTerminals(services.terminal, request, response, url)) return
+    if (await sessions?.request(request, response, url)) return
     writeJson(response, 404, { error: `Not found: ${url.pathname}` })
   } catch (cause) {
     if (response.headersSent) {
@@ -61,21 +72,27 @@ const answer = async (
 }
 
 export const serveMachineRoutes = async (
-  services: MachineRouteServices
+  services: MachineRouteServices,
+  sessions?: MachineSessionRoutes
 ): Promise<ServedMachineRoutes> => {
   const sockets = new WebSocketServer({ noServer: true })
   const server = createServer((request, response) => {
-    void answer(services, request, response)
+    void answer(services, sessions, request, response)
   })
   server.on("upgrade", (request, socket, head) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1")
     const terminalId = terminalSocketId(url.pathname)
-    if (terminalId === undefined || request.method !== "GET") {
+    const sessionId = /^\/v1\/sessions\/([a-f0-9-]+)\/events\/socket$/i.exec(url.pathname)?.[1]
+    if (request.method !== "GET" || (terminalId === undefined && (!sessions || !sessionId))) {
       socket.destroy()
       return
     }
     sockets.handleUpgrade(request, socket, head, (webSocket) => {
       webSocket.on("error", () => undefined)
+      if (terminalId === undefined) {
+        sessions?.events(sessionId!, numberParam(url, "since"), webSocket)
+        return
+      }
       void attachTerminalSocket(
         services.terminal,
         terminalId,

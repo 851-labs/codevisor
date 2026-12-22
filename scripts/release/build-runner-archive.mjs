@@ -140,6 +140,12 @@ const buildRunner = async (root, output) => {
     mkdirSync(output, { recursive: true })
     archive(core, output, "codevisor-runner-" + target)
     archive(root, output, "codevisor-runner-node-" + target, "bin/node")
+    archive(
+      root,
+      output,
+      "codevisor-runner-net-" + target,
+      "packages/net/native/" + target + "/codevisor_net.node"
+    )
     archive(extras, output, "codevisor-runner-media-" + target)
   } finally {
     rmSync(work, { recursive: true, force: true })

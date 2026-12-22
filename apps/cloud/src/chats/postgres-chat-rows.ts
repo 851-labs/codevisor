@@ -1,4 +1,4 @@
-import { RunnerChatStartCommand } from "@codevisor/api"
+import { RunnerChatStartCommand, SessionSummary } from "@codevisor/api"
 import type {
   ChatEntryRow,
   ChatItemRow,
@@ -71,6 +71,7 @@ const io = <A>(work: () => Promise<A>) => Effect.promise(work)
 const nullableNumber = Schema.NullOr(Schema.Number)
 
 const StoredValues = Schema.Struct({
+  session: Schema.optionalKey(SessionSummary),
   runnerStart: Schema.optionalKey(RunnerChatStartCommand),
   values: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   usage: Schema.Struct({

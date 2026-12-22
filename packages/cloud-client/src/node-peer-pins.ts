@@ -6,7 +6,7 @@ import {
   parsePeerKeyPins,
   serializePeerKeyPins,
   type PeerKeyPinStore
-} from "@codevisor/cloud-client"
+} from "./peer-pins.js"
 
 export const peerPinsPath = (credentialsPath: string): string =>
   join(dirname(credentialsPath), "cloud-peers.json")

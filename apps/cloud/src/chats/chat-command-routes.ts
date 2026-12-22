@@ -49,7 +49,7 @@ const deviceCaller = async (env: CloudEnv, headers: Headers) => {
   return caller
 }
 
-const sendCommand = async (
+export const sendCommand = async (
   env: CloudEnv,
   request: Request,
   chat: { readonly chatId: string; readonly userId: string; readonly deviceId: string },

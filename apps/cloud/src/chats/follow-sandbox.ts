@@ -14,7 +14,8 @@ export const followSandbox = async (
   tx: CloudQueries,
   chat: typeof cloudChat.$inferSelect,
   cipher: ChatCipher,
-  key: Uint8Array
+  key: Uint8Array,
+  expectedDeviceId?: string
 ) => {
   const { chatId, userId, deviceId: fromDeviceId } = chat
   const record = sql`${sandboxRecord.record}::jsonb`
@@ -35,6 +36,7 @@ export const followSandbox = async (
   if (!targets.length) return undefined
   const ready = targets.filter((row) => row.state === "ready")
   const deviceId = ready[0]?.deviceId
+  if (expectedDeviceId !== undefined && deviceId !== expectedDeviceId) return undefined
   if (ready.length !== 1 || !deviceId || deviceId === fromDeviceId)
     throw new SandboxFailure(409, "This sandbox is still recovering")
   const credentials = await tx
