@@ -54,6 +54,7 @@ export const startStandaloneRunner = async (
 ): Promise<StandaloneRunner> => {
   const log = options.log ?? ((line: string) => console.log(`[runner] ${line}`))
   const config = readStandaloneConfig(options.dataDir)
+  const device = { deviceId: config.deviceId, name: config.name || hostname() }
   const endpoints = await discoverEndpoints(config.serverUrl)
   const journal = openEventJournal(join(options.dataDir, "runner-events"))
   const delivery = makeEventDelivery(journal)
@@ -62,7 +63,7 @@ export const startStandaloneRunner = async (
   const keys = runnerKeys(config, bindings)
   const cloud = { api: () => endpoints.api, apiKey: config.apiKey, keyFor: keys.keyFor }
   const managed = config.project
-    ? managedProject(config.project, services.runtime, cloud, options.dataDir, config.deviceId)
+    ? managedProject(config.project, services.runtime, cloud, options.dataDir, device)
     : undefined
   const commands = makeChatCommands({
     account: managed?.account,
@@ -115,7 +116,7 @@ export const startStandaloneRunner = async (
       apiKey: config.apiKey
     },
     realtimeUrl: () => endpoints.realtime,
-    device: { name: config.name === "" ? hostname() : config.name, os: process.platform },
+    device: { name: device.name, os: process.platform },
     socketFactory: nodeSocketFactory,
     channelHandlers,
     peerKeyPins,

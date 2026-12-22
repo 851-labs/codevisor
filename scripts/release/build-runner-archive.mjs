@@ -87,6 +87,7 @@ export const stageRunner = async (runtime, core, extras) => {
   await bundle(root, core)
   mkdirSync(join(core, "bin"))
   writeFileSync(join(core, "bin/codevisor-runner"), launcher, { mode: 0o755 })
+  writeFileSync(join(core, "RUNNER_PROTOCOL"), "1\n")
   writeFileSync(join(core, "package.json"), JSON.stringify({ type: "module" }))
   for (const file of ["BUILD.json", "VERSION", "TARGET", "packages/terminal/resources"]) {
     cpSync(join(root, file), join(core, file), { recursive: true })

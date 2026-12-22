@@ -4,7 +4,7 @@ The Linux builds produce `codevisor-runner-linux-<arch>` artifacts for x64 and a
 
 ## Managed provisioning
 
-The alpha release publishes the runner archives and checksums alongside the server. Stable promotion publishes the same bytes at the stable version's URL. Cloud checks the requested channel's server manifest for a matching `runnerArchiveBaseURL`. Releases without it use the full server. Each runner sandbox keeps its original download URL for recovery.
+The alpha release publishes the runner archives and checksums alongside the server. Stable promotion publishes the same bytes at the stable version's URL. Cloud requires a matching `runnerArchiveBaseURL` and `runnerProtocol: 1` in the requested channel's server manifest. Both Linux core archives must declare protocol 1, which includes the native client's info and health checks. Older releases use the full server. Each runner sandbox keeps its original download URL for recovery.
 
 Cloud selects the runner for a new Daytona Linux sandbox requested from the native composer with Codex selected, a synced Codex sign-in, and a GitHub HTTPS repository or scratch project. Other starts keep their existing setup. No app setting is needed.
 

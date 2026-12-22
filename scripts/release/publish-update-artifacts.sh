@@ -43,7 +43,6 @@ for target in "${server_targets[@]}"; do
 done
 runner_base=""
 if [[ "${LINUX_RUNNER:-false}" == true ]]; then
-  runner_base="$origin/$prefix"
   for arch in x64 arm64; do
     for part in "" -net -node -media; do
       archives+=("$artifact_dir/codevisor-runner$part-linux-$arch.tar.gz")
@@ -59,6 +58,16 @@ for archive in "${archives[@]}"; do
     exit 1
   fi
 done
+
+if [[ "${LINUX_RUNNER:-false}" == true ]]; then
+  runner_base="$origin/$prefix"
+  for arch in x64 arm64; do
+    if ! protocol="$(tar -xOzf "$artifact_dir/codevisor-runner-linux-$arch.tar.gz" ./RUNNER_PROTOCOL 2>/dev/null)" || [[ "$protocol" != 1 ]]; then
+      runner_base=""
+      break
+    fi
+  done
+fi
 
 notes_name="release-notes-$tag.md"
 aws s3 cp "$release_notes" "s3://$bucket/$prefix/$notes_name" \
@@ -132,7 +141,7 @@ jq -n \
         checksumURL: ($origin + "/codevisor-server-" + . + ".tar.gz.sha256")
       }
     }) | from_entries)
-  } + (if $runnerBase == "" then {} else {runnerArchiveBaseURL: $runnerBase} end)' --args "${server_targets[@]}" > "$manifest"
+  } + (if $runnerBase == "" then {} else {runnerArchiveBaseURL: $runnerBase, runnerProtocol: 1} end)' --args "${server_targets[@]}" > "$manifest"
 aws s3 cp "$manifest" "s3://$bucket/server/$channel.json" \
   --endpoint-url "$R2_S3_API_ENDPOINT" \
   --content-type application/json \

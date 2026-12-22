@@ -1,9 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { HealthResponse, ServerInfo } from "@codevisor/api"
 import { toBase64Url } from "@codevisor/cloud-crypto"
 import { parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
+import { Schema } from "effect"
 import { expect, it, onTestFinished } from "vitest"
 
 import { idleRuntime } from "../test-support.js"
@@ -93,6 +95,39 @@ it(
   }
 )
 
+it("answers native connection and migration probes before opening the project", async () => {
+  const home = directory()
+  const dataDir = join(home, "runner-data")
+  mkdirSync(join(home, "runner"))
+  const version = "0.1.121-alpha.42"
+  writeFileSync(join(home, "runner", "VERSION"), version + "\n")
+  await provisionRunner(dataDir, enroll, cloud(setup), home)
+  const config = readStandaloneConfig(dataDir)
+  const managed = managedProject(
+    config.project!,
+    idleRuntime(),
+    { api: () => host, apiKey: config.apiKey, keyFor: () => config.chatKey },
+    dataDir,
+    config
+  )
+  const info = await managed.discover(new URL(host + "/v1/info"))
+  expect(Schema.decodeUnknownSync(ServerInfo)(info)).toMatchObject({
+    id: config.deviceId,
+    name: "Sandbox",
+    kind: "remote",
+    version,
+    platform: process.platform,
+    bindHost: "127.0.0.1"
+  })
+  expect(info).toMatchObject({ cloudDeviceId: config.deviceId })
+  const health = await managed.discover(new URL(host + "/v1/health"))
+  expect(Schema.decodeUnknownSync(HealthResponse)(health)).toEqual({
+    ok: true,
+    version,
+    database: "ready"
+  })
+})
+
 it("provisions a private project and gets Codex tokens on demand", async () => {
   const home = directory()
   const dataDir = join(home, "data")
@@ -123,7 +158,7 @@ it("provisions a private project and gets Codex tokens on demand", async () => {
       }
     },
     dataDir,
-    config.deviceId
+    config
   )
   const projects = await managed.discover(new URL(host + "/v1/projects"))
   expect(projects).toMatchObject([

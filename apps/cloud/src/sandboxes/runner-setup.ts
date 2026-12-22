@@ -16,7 +16,7 @@ const codexAccount = async (environment: MachineEnvironment, pinned?: string) =>
   const entries = await environment.entries(SHARED_ACCOUNTS_NAMESPACE)
   const account = selectedSharedAccount(entries, "codex", pinned)
   if (!account?.credential || !("key" in account.credential)) return undefined
-  return { accountId: account.id, credentialId: account.credential.id }
+  return { accountId: account.id, credential: account.credential }
 }
 
 const githubRepo = /^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/?$/i
@@ -27,9 +27,9 @@ export const runnerCredential = async (
   credentialId: string
 ) => {
   const account = await codexAccount(environment, accountId)
-  if (!account || account.credentialId !== credentialId)
+  if (!account || account.credential.id !== credentialId)
     throw new SandboxFailure(403, "That sign-in isn't assigned to this runner")
-  return account
+  return account.credential
 }
 
 export const selectRunner = async (
@@ -96,7 +96,8 @@ export const setupForRunner = async (
       (signIn) => signIn.host.toLowerCase() === "github.com"
     )?.token
   return {
-    ...account,
+    accountId: account.accountId,
+    credentialId: account.credential.id,
     chatKey,
     projectId: sandbox.runner.projectId,
     projectName: sandbox.projectName || sandbox.name,

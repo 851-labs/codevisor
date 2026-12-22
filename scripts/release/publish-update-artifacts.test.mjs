@@ -8,7 +8,7 @@ import test from "node:test"
 
 import { releaseAssetNames } from "./alpha-release.mjs"
 
-const publishFixture = (t) => {
+const publishFixture = (t, { legacyArm = false } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "codevisor-publish-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = (...parts) => join(root, ...parts)
@@ -18,9 +18,23 @@ const publishFixture = (t) => {
     windows_server: true,
     linux_runner: true
   }).filter((name) => name.endsWith(".tar.gz"))
+  writeFileSync(path("RUNNER_PROTOCOL"), "1\n")
+  writeFileSync(path("VERSION"), "1.2.3\n")
   for (const name of sources) {
-    writeFileSync(path(name), name)
-    writeFileSync(path(name + ".sha256"), createHash("sha256").update(name).digest("hex") + "\n")
+    if (name.startsWith("codevisor-runner-linux-")) {
+      const legacy = legacyArm && name.includes("arm64")
+      execFileSync("tar", [
+        "-czf",
+        path(name),
+        "-C",
+        root,
+        legacy ? "./VERSION" : "./RUNNER_PROTOCOL"
+      ])
+    } else writeFileSync(path(name), name)
+    const sum = createHash("sha256")
+      .update(readFileSync(path(name)))
+      .digest("hex")
+    writeFileSync(path(name + ".sha256"), sum + "\n")
   }
   writeFileSync(path("Codevisor-macOS-arm64.zip"), "test build")
   writeFileSync(path("notes.md"), "Test notes")
@@ -79,11 +93,13 @@ test("only the published channel gets the runner and promotion keeps its bytes",
   publish("stable", "1.2.2", false)
   publish("alpha", "1.2.3-alpha.42", true)
   assert.equal(feed("stable").runnerArchiveBaseURL, undefined)
+  assert.equal(feed("alpha").runnerProtocol, 1)
   assert.equal(
     feed("alpha").runnerArchiveBaseURL,
     "https://updates.codevisor.dev/updates/v1.2.3-alpha.42"
   )
   publish("stable", "1.2.3", true)
+  assert.equal(feed("stable").runnerProtocol, 1)
   assert.equal(feed("stable").runnerArchiveBaseURL, "https://updates.codevisor.dev/updates/v1.2.3")
   for (const name of sources.filter((file) => file.startsWith("codevisor-runner"))) {
     for (const suffix of ["", ".sha256"]) {
@@ -91,6 +107,13 @@ test("only the published channel gets the runner and promotion keeps its bytes",
       assert.deepEqual(artifact("v1.2.3-alpha.42"), artifact("v1.2.3"))
     }
   }
+})
+
+test("promoting an older runner keeps clients on the server if either architecture lacks native startup", (t) => {
+  const { publish, feed } = publishFixture(t, { legacyArm: true })
+  publish("stable", "1.2.3", true)
+  assert.equal(feed("stable").runnerProtocol, undefined)
+  assert.equal(feed("stable").runnerArchiveBaseURL, undefined)
 })
 
 test("a bad runner checksum blocks publication before any upload", (t) => {
