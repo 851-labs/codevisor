@@ -61,9 +61,9 @@ public final class SandboxMachineProfiles {
     recordsByOwner[ownerDeviceId]?[deviceId]
   }
 
-  func setPower(_ power: SandboxPower, device deviceId: String, ownedBy ownerDeviceId: String) {
+  func setPower(_ power: SandboxPower?, device deviceId: String, ownedBy ownerDeviceId: String) {
     guard let current = self.power(forDevice: deviceId, ownedBy: ownerDeviceId) else { return }
-    powersByOwner[ownerDeviceId]?[deviceId] = SandboxMachinePower(sandboxId: current.sandboxId, power: power)
+    powersByOwner[ownerDeviceId]?[deviceId] = power.map { SandboxMachinePower(sandboxId: current.sandboxId, power: $0) }
   }
 
   func load(from owners: [SandboxOwner]) async {

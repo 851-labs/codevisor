@@ -54,6 +54,13 @@ public extension SandboxClienting {
     []
   }
 
+  func sandbox(id: String) async throws -> ServerSandbox {
+    guard let sandbox = try await sandboxes().first(where: { $0.id == id }) else {
+      throw CodevisorServerClientError.invalidResponse
+    }
+    return sandbox
+  }
+
   func destroySandbox(id: String) async throws {}
 
   func wakeSandbox(id: String) async throws -> ServerSandbox {

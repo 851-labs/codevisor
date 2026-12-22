@@ -137,6 +137,22 @@ struct SandboxMachineProfilesTests {
     #expect(controller.sandboxPower(forMachineId: studioB.id)?.power == .waking)
   }
 
+  @Test("A failed wake check keeps waiting and a confirmed pause restores the retry state")
+  func refreshWake() async throws {
+    let controller = makeController()
+    await controller.loadSandboxMachineProfiles()
+    try await controller.wakeSandbox(forMachineId: studioB.id)
+
+    ownerFake.failing = true
+    await controller.refreshSandboxWake(forMachineId: studioB.id)
+    #expect(controller.sandboxPower(forMachineId: studioB.id)?.power == .waking)
+
+    ownerFake.failing = false
+    await controller.refreshSandboxWake(forMachineId: studioB.id)
+    #expect(controller.sandboxPower(forMachineId: studioB.id)?.power == .paused)
+    #expect(ownerFake.wokenIds == ["b"])
+  }
+
   @Test("A sandbox coming back from the archive names the workspace it restores until it is archived again")
   func restoringWorkspaces() {
     let workspaceId = UUID()
