@@ -264,7 +264,9 @@ func serverProject(from project: Project) -> ServerProject {
         createdAt: serverDateString(from: project.createdAt),
         isGitRepository: location.isGitRepository
       )
-    }
+    },
+    repoUrl: project.repoUrl,
+    repoKey: project.repoKey
   )
 }
 

@@ -7,8 +7,11 @@ import Testing
 @Suite("Moving a first-send chat onto its sandbox")
 struct SandboxSessionRelocationTests {
   private let navigation = NavigationFixture()
-  private let owner = Project(id: UUID(), serverId: "local", name: "hello-world")
-  private let remote = Project(id: UUID(), serverId: "cloud:vm", name: "hello-world")
+  private let owner = Project(
+    id: UUID(), serverId: "local", name: "hello-world", repoUrl: "https://github.com/acme/hello-world",
+    repoKey: "github.com/acme/hello-world")
+  private let remote = Project(
+    id: UUID(), serverId: "cloud:vm", name: "hello-world", repoUrl: "https://github.com/acme/hello-world")
 
   @Test("A sandbox draft uses the server's first choice of handle before it connects")
   func provisionalHandle() throws {
@@ -39,17 +42,59 @@ struct SandboxSessionRelocationTests {
         sessionId: relocated.id, serverId: remote.serverId, preservingSelectedPane: true) == .keep)
   }
 
-  @Test("A route opened on the old machine keeps showing the chat the moment it moves")
-  func routeFollowsTheMovedWorkspace() async {
+  @Test("The first send stays in its repository with the resolved agent and title before any navigation snapshot")
+  func routeFollowsTheMovedWorkspace() async throws {
     await navigation.install(projects: [owner])
     let previous = navigation.projectList.newSession(in: owner, title: "Hi", syncToServer: false)
     let draft = draftWorkspace(for: previous)
 
-    SandboxSessionRelocation.relocate(
-      previous, to: moved(previous), project: remote,
-      projectList: navigation.projectList, workspaces: navigation.workspaces)
+    let controller = SessionController(
+      project: owner, configCache: ConfigOptionCache(store: InMemoryStore()), serverClient: nil)
+    controller.serverSession = previous
+    controller.onSandboxReady = { previous, relocated, project in
+      SandboxSessionRelocation.relocate(
+        previous, to: relocated, project: project, projectList: navigation.projectList,
+        workspaces: navigation.workspaces)
+    }
+    controller.relocateSession(to: remote, harnessId: "codex")
+    navigation.projectList.setAgentSessionId("thread", for: previous.id, serverId: remote.serverId)
 
+    let item = try #require(navigation.store.workspaceEntries.sidebar.first { $0.id == draft.id })
+    #expect(navigation.projectList.fleetActiveProjectGroups.count == 1)
+    #expect(navigation.workspaces.workspace(id: draft.id)?.name == previous.title)
+    #expect(navigation.projectList.mainChat(of: item)?.id == previous.id)
+    #expect(navigation.projectList.mainChat(of: item)?.harnessId == "codex")
+    #expect(navigation.projectList.mainChat(of: item)?.agentSessionId == "thread")
+    #expect(
+      navigation.store.pendingIntents.filter { $0.machineId == remote.serverId }.allSatisfy {
+        $0.intent.isSentElsewhere
+      })
     #expect(navigation.workspaceSync.routeDisposition(workspaceId: draft.id, anchorSessionId: previous.id) == .keep)
+  }
+
+  @Test("An older sandbox draft recovers only from its own machine and keeps the original chat")
+  func recoverExistingDraft() async throws {
+    await navigation.install(projects: [owner])
+    let previous = navigation.projectList.newSession(in: owner, title: "Hi", syncToServer: false)
+    let draft = draftWorkspace(for: previous)
+    let chat = moved(previous)
+    navigation.projectList.registerServerProject(remote)
+    navigation.projectList.withdrawExpectedSession(previous)
+    navigation.projectList.enqueue(.upsertSession(chat, workspaceId: nil), serverId: remote.serverId)
+    navigation.workspaces.delete(id: draft.id)
+    navigation.workspaces.save(SandboxSessionRelocation.relocatedWorkspace(draft, to: remote))
+    var sandbox = ServerSandbox(
+      id: "box", vendor: "daytona", name: "Sandbox", state: "ready", deviceId: "other",
+      remoteProjectId: remote.id.uuidString, workspaceId: draft.id.uuidString, projectId: owner.id.uuidString)
+    sandbox.harnessId = "codex"
+    SandboxSessionRelocation.reconcileDrafts(for: [sandbox], projectList: navigation.projectList)
+    #expect(navigation.projectList.session(chat.id, serverId: chat.serverId)?.harnessId == "")
+    sandbox.deviceId = "vm"
+    SandboxSessionRelocation.reconcileDrafts(for: [sandbox], projectList: navigation.projectList)
+    #expect(navigation.projectList.session(chat.id, serverId: chat.serverId)?.harnessId == "codex")
+    #expect(navigation.projectList.fleetActiveProjectGroups.count == 1)
+    #expect(navigation.workspaces.workspace(id: draft.id)?.name == chat.title)
+    #expect(navigation.workspaces.workspace(id: draft.id)?.handle == draft.handle)
   }
 
   private func draftWorkspace(for session: ChatSession) -> Workspace {

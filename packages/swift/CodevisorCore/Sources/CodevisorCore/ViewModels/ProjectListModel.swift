@@ -95,7 +95,9 @@ public final class ProjectListModel {
   public func setAgentSessionId(_ agentSessionId: String, for sessionId: UUID, serverId: String) {
     guard var pending = pendingSession(sessionId, serverId: serverId) else { return }
     pending.session.agentSessionId = agentSessionId
-    enqueue(.upsertSession(pending.session, workspaceId: nil), serverId: serverId)
+    enqueue(
+      pending.isExpected ? .expectSession(pending.session) : .upsertSession(pending.session, workspaceId: nil),
+      serverId: serverId)
   }
 
   @discardableResult

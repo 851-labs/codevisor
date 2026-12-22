@@ -66,15 +66,19 @@ public final class SandboxMachineProfiles {
     powersByOwner[ownerDeviceId]?[deviceId] = power.map { SandboxMachinePower(sandboxId: current.sandboxId, power: $0) }
   }
 
-  func load(from owners: [SandboxOwner]) async {
+  @discardableResult
+  func load(from owners: [SandboxOwner]) async -> [ServerSandbox] {
     await withTaskGroup(of: (String, OwnerSandboxes?).self) { group in
+      var sandboxes: [ServerSandbox] = []
       for owner in owners {
         group.addTask { (owner.deviceId, await Self.sandboxes(on: owner.client)) }
       }
       for await (ownerDeviceId, loaded) in group {
         guard let loaded else { continue }
         store(loaded, for: ownerDeviceId)
+        sandboxes.append(contentsOf: loaded.sandboxes)
       }
+      return sandboxes
     }
   }
 
@@ -90,6 +94,7 @@ public final class SandboxMachineProfiles {
     async let profiles = try? client.sandboxProfiles()
     guard let sandboxes = await sandboxes, let profiles = await profiles else { return nil }
     return OwnerSandboxes(
+      sandboxes: sandboxes,
       profiles: matching(sandboxes, to: profiles), powers: SandboxMachinePower.byDevice(sandboxes),
       records: await records(sandboxes, on: client), restoring: RestoringWorkspace.byWorkspace(sandboxes))
   }
@@ -127,6 +132,7 @@ public final class SandboxMachineProfiles {
 }
 
 private struct OwnerSandboxes: Sendable {
+  let sandboxes: [ServerSandbox]
   let profiles: [String: SandboxMachineProfile]
   let powers: [String: SandboxMachinePower]
   let records: [String: SandboxMachineProfiles.Record]

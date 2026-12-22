@@ -22,6 +22,7 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
   public var accountId: String?
   public var deviceId: String?
   public var remoteProjectId: String?
+  public var harnessId: String?
   public var workspaceId: String?
   public var plan: [String]?
   public var steps: [ServerSandboxSetupStep]?
@@ -46,6 +47,7 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
     case id, name, state, profileId, profileName, accountId, deviceId, remoteProjectId, workspaceId, plan, steps
     case cloneProgress, power, error, restoresWorkspace, projectId, workspaceName, keptInCloud, destroyWaitsForDevice
     case createdOn, archiveMigration, createdAt, archivedAt
+    case harnessId
     case vendor = "provider"
   }
 

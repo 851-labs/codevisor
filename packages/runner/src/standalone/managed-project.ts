@@ -2,7 +2,7 @@ import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import type { AgentRuntimeService, HarnessAccountContext } from "@codevisor/agent-runtime"
-import type { HealthResponse, ServerInfo } from "@codevisor/api"
+import { type HealthResponse, repoIdentityKey, type ServerInfo } from "@codevisor/api"
 import { HttpFailure, stringField } from "@codevisor/machine-routes"
 import { Effect, Schema } from "effect"
 
@@ -93,6 +93,7 @@ export const managedProject = (
           createdAt,
           origin: "codevisor",
           repoUrl,
+          repoKey: repoUrl ? repoIdentityKey(repoUrl) : undefined,
           locations: [
             {
               id,
