@@ -20,7 +20,7 @@ final class TranscriptBotImageRowHost: TranscriptMountedRowHost {
 
   override var isFlipped: Bool { true }
   override var isPresentationReady: Bool { true }
-  override var needsRunwayPreparation: Bool { false }
+  override var needsLayoutPreparation: Bool { false }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)

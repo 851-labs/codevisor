@@ -58,14 +58,14 @@ extension VirtualizedTranscriptScrollView {
       retireMountedHosts(excluding: virtualWindowHandoff.retainedKeys)
     }
     promoteTargetWindowAndRetireIfReady()
-    let needsRunwayPreparation =
+    let needsLayoutPreparation =
       canPrepareRunwayRows
       && virtualWindowHandoff.targetKeys.contains { key in
-        mountedHosts[key]?.needsRunwayPreparation == true
+        mountedHosts[key]?.needsLayoutPreparation == true
       }
     if usesFrameBudget,
       virtualWindowHandoff.targetKeys.contains(where: { mountedHosts[$0] == nil })
-        || needsRunwayPreparation
+        || needsLayoutPreparation
     {
       requestMountedRowsUpdate()
     }
@@ -137,7 +137,7 @@ extension VirtualizedTranscriptScrollView {
           remainingMountsThisFrame -= 1
         }
       }
-      guard let host = mountedHosts[key], host.needsRunwayPreparation else { continue }
+      guard let host = mountedHosts[key], host.needsLayoutPreparation else { continue }
       guard canPrepareRunwayRows else { continue }
       guard !usesFrameBudget || remainingRunwayPreparationsThisFrame > 0 else {
         continue

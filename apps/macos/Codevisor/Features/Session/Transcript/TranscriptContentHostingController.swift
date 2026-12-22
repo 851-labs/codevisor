@@ -7,11 +7,13 @@ final class TranscriptContentHostingController: NSHostingController<AnyView> {
   var onLayoutCompleted: (() -> Void)?
   private let layoutObserver = TranscriptContentLayoutObserver()
   private var lastReportedHeight: CGFloat = 0
+  private var pendingLayoutSize: CGSize?
 
   override init(rootView: AnyView) {
     super.init(rootView: AnyView(EmptyView()))
     layoutObserver.onLayout = { [weak self] size in
-      self?.reportLayout(size)
+      self?.pendingLayoutSize = size
+      self?.reportPendingLayout()
     }
     installRootView(rootView)
   }
@@ -23,15 +25,18 @@ final class TranscriptContentHostingController: NSHostingController<AnyView> {
 
   override func viewDidLayout() {
     super.viewDidLayout()
+    reportPendingLayout()
     onLayoutCompleted?()
   }
 
   func installRootView(_ content: AnyView) {
+    pendingLayoutSize = nil
     rootView = layoutObserver.install(content)
   }
 
-  private func reportLayout(_ size: CGSize) {
-    guard abs(size.width - view.bounds.width) <= 0.5 else { return }
+  private func reportPendingLayout() {
+    guard let size = pendingLayoutSize, abs(size.width - view.bounds.width) <= 0.5 else { return }
+    pendingLayoutSize = nil
     let height = max(1, size.height.rounded(.up))
     guard abs(lastReportedHeight - height) > 0.5 else { return }
     lastReportedHeight = height
@@ -40,6 +45,7 @@ final class TranscriptContentHostingController: NSHostingController<AnyView> {
 
   func invalidateContentSize(forceReport: Bool = false) {
     if forceReport { lastReportedHeight = 0 }
+    pendingLayoutSize = nil
     layoutObserver.invalidate()
     view.invalidateIntrinsicContentSize()
     view.needsLayout = true
@@ -48,6 +54,7 @@ final class TranscriptContentHostingController: NSHostingController<AnyView> {
 
   func resetReportedHeight() {
     lastReportedHeight = 0
+    pendingLayoutSize = nil
     layoutObserver.invalidate()
   }
 

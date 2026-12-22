@@ -109,6 +109,37 @@ struct TranscriptInitialMountBudgetTests {
     #expect(view.mountedHosts.count <= 2 + view.maximumMountsPerFrame)
   }
 
+  @Test("Restoring a viewport finishes layout for preloaded rows after the frame budget runs out")
+  func restoresPreloadedRowsAfterBudgetExhaustion() throws {
+    let view = surface()
+    defer { view.prepareForDismantle() }
+    view.measurements.removeAll(keepingCapacity: true)
+    view.isLoadingInitialHistory = true
+    view.remainingMountsThisFrame = view.rows.count
+    view.rebuildDocumentGeometry()
+    view.commitPendingMeasurements()
+    let first = try #require(view.rows.first)
+    let host = try #require(view.mountedHosts[first.layoutKey])
+    try #require(!host.isPresentationReady)
+
+    view.remainingMountsThisFrame = 0
+    view.followsLatest = false
+    view.setViewportTop(0)
+    view.isLoadingInitialHistory = false
+    view.updateMountedRows()
+    view.updateInitialPresentationReadiness()
+    try #require(view.measurements[first.layoutKey] == nil)
+    try #require(view.transcriptDocumentView.alphaValue == 0)
+
+    let link = try #require(view.presentationDisplayLink)
+    for _ in view.rows.indices where view.displayFrameRequested {
+      view.presentationDisplayLinkDidFire(link)
+    }
+
+    #expect(view.measurements[first.layoutKey] == first.estimatedHeight)
+    #expect(view.transcriptDocumentView.alphaValue == 1)
+  }
+
   @Test("Cold mounting yields when the work clock reaches the frame budget")
   func coldWindowHonorsTimeBudget() {
     let view = surface()

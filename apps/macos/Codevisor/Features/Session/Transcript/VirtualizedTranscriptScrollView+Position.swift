@@ -327,8 +327,7 @@ extension VirtualizedTranscriptScrollView {
     else { return }
 
     let requiredKeys = virtualLayout.keys(in: visibleRowRange)
-    let mountedKeys = Set(mountedHosts.keys)
-    guard requiredKeys.isSubset(of: mountedKeys) else {
+    if requiredKeys.contains(where: needsInitialMount) {
       requestMountedRowsUpdate()
       return
     }
