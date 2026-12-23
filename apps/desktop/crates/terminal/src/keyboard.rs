@@ -1,7 +1,101 @@
-use alacritty_terminal::{grid::Scroll, term::TermMode};
-use gpui::{Context, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Window};
+mod encode;
 
-use crate::{TerminalPane, engine::Command, screen::Local};
+use alacritty_terminal::{grid::Scroll, term::TermMode};
+use gpui::{
+    App, Context, Global, KeyBinding, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+    ModifiersChangedEvent, NoAction, Window, actions,
+};
+use gpui_component::input;
+
+use crate::{
+    TerminalPane,
+    engine::Command,
+    screen::{Local, Prompt},
+    selection::Adjustment,
+};
+use encode::{encode, modifier_bits};
+
+actions!(terminal, [Clear, PasteSelection]);
+
+#[derive(gpui::Action, Clone, Copy, PartialEq, Eq)]
+#[action(namespace = terminal, no_json)]
+pub(super) enum Zoom {
+    In,
+    Out,
+    Reset,
+}
+
+impl TerminalPane {
+    pub(super) fn zoom(&mut self, action: &Zoom, _: &mut Window, cx: &mut Context<Self>) {
+        self.font_size = match action {
+            Zoom::In => self.font_size + 1.,
+            Zoom::Out => self.font_size - 1.,
+            Zoom::Reset => crate::paint::FONT_SIZE,
+        }
+        .clamp(1., 255.);
+        self.pointer = Default::default();
+        cx.notify();
+    }
+}
+
+struct TerminalBindings;
+impl Global for TerminalBindings {}
+
+pub(super) fn register(cx: &mut App) {
+    if !cx.has_global::<TerminalBindings>() {
+        cx.bind_keys(bindings(cfg!(target_os = "macos")));
+        cx.set_global(TerminalBindings);
+    }
+}
+
+fn bindings(mac: bool) -> Vec<KeyBinding> {
+    let context = Some("Terminal");
+    let mut keys = vec![
+        KeyBinding::new("tab", NoAction, context),
+        KeyBinding::new("shift-tab", NoAction, context),
+        KeyBinding::new(if mac { "cmd-k" } else { "ctrl-shift-k" }, Clear, context),
+        KeyBinding::new(
+            if mac { "cmd-c" } else { "ctrl-shift-c" },
+            input::Copy,
+            context,
+        ),
+        KeyBinding::new(
+            if mac { "cmd-v" } else { "ctrl-shift-v" },
+            input::Paste,
+            context,
+        ),
+        KeyBinding::new(
+            if mac { "cmd-shift-v" } else { "shift-insert" },
+            PasteSelection,
+            context,
+        ),
+        KeyBinding::new(
+            if mac { "cmd-a" } else { "ctrl-shift-a" },
+            input::SelectAll,
+            context,
+        ),
+    ];
+    for (apple, other, action) in [
+        ("cmd-=", "ctrl-=", Zoom::In),
+        ("cmd-+", "ctrl-+", Zoom::In),
+        ("cmd-shift-=", "ctrl-shift-=", Zoom::In),
+        ("cmd--", "ctrl--", Zoom::Out),
+        ("cmd-0", "ctrl-0", Zoom::Reset),
+    ] {
+        keys.push(KeyBinding::new(
+            if mac { apple } else { other },
+            action,
+            context,
+        ));
+    }
+    if !mac {
+        keys.extend([
+            KeyBinding::new("ctrl-c", NoAction, context),
+            KeyBinding::new("ctrl-insert", input::Copy, context),
+        ]);
+    }
+    keys
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
@@ -10,273 +104,225 @@ enum Phase {
     Release,
 }
 
+#[derive(Default)]
+pub(super) struct Keyboard {
+    pressed: Vec<Keystroke>,
+    modifiers: u8,
+    reported: u8,
+}
+
+impl Keyboard {
+    fn modifiers(&mut self, mods: Modifiers, caps: bool, mode: TermMode) -> Option<String> {
+        use std::fmt::Write;
+        let bits = modifier_bits(mods, caps);
+        let changed = self.modifiers ^ bits;
+        self.modifiers = bits;
+        if !mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC) {
+            self.reported = 0;
+            return None;
+        }
+        let mut data = String::new();
+        // GPUI supplies aggregate modifier state, so use Kitty's left-hand codes.
+        for (mask, key) in [(1, 57441), (4, 57442), (2, 57443), (8, 57444), (64, 57358)] {
+            if changed & mask == 0 {
+                continue;
+            }
+            if bits & mask != 0 {
+                self.reported |= mask;
+                let _ = write!(data, "\x1b[{key};{}u", bits + 1);
+            } else if self.reported & mask != 0 {
+                self.reported &= !mask;
+                if mode.contains(TermMode::REPORT_EVENT_TYPES) {
+                    let _ = write!(data, "\x1b[{key};{}:3u", bits + 1);
+                }
+            }
+        }
+        (!data.is_empty()).then_some(data)
+    }
+
+    pub(super) fn release_all(&mut self, mode: TermMode) -> Option<String> {
+        let caps = self.modifiers & 64 != 0;
+        let mut data = String::new();
+        for key in self.pressed.drain(..) {
+            if let Some(release) = encode(&key, mode, Phase::Release, caps) {
+                data.push_str(&release);
+            }
+        }
+        if let Some(modifiers) = self.modifiers(Modifiers::none(), caps, mode) {
+            data.push_str(&modifiers);
+        }
+        (!data.is_empty()).then_some(data)
+    }
+
+    fn press(&mut self, key: &Keystroke, mode: TermMode, phase: Phase) -> Option<String> {
+        let text = encode(key, mode, phase, self.modifiers & 64 != 0);
+        if mode.contains(TermMode::REPORT_EVENT_TYPES)
+            && (text.is_some() || key.key_char.is_some())
+            && !self.pressed.iter().any(|pressed| pressed.key == key.key)
+        {
+            self.pressed.push(key.clone());
+        }
+        text
+    }
+
+    fn release(&mut self, key: &Keystroke, mode: TermMode) -> Option<String> {
+        let index = self
+            .pressed
+            .iter()
+            .position(|pressed| pressed.key == key.key)?;
+        self.pressed.swap_remove(index);
+        encode(key, mode, Phase::Release, self.modifiers & 64 != 0)
+    }
+}
+
 impl TerminalPane {
+    pub(super) fn modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Modifier changes can also reveal a link or bypass mouse capture.
+        cx.notify();
+        if !self.focused(window) || !self.ime.text.is_empty() {
+            return;
+        }
+        if let Some(data) = self
+            .keyboard
+            .modifiers(event.modifiers, event.capslock.on, self.mode())
+        {
+            self.command(Command::KeyReport(data));
+        }
+    }
+
+    pub(super) fn release_keys(&mut self) {
+        if let Some(data) = self.keyboard.release_all(self.mode()) {
+            self.command(Command::KeyReport(data));
+        }
+    }
+
+    pub(super) fn sync_modifiers(&mut self, window: &Window) {
+        self.keyboard.modifiers = modifier_bits(window.modifiers(), window.capslock().on);
+    }
+
     pub(super) fn key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = &event.keystroke;
-        if !self.ime.text.is_empty() || event.prefer_character_input {
+        if !self.focused(window) || !self.ime.text.is_empty() || event.prefer_character_input {
             return;
         }
-        let phase = if event.is_held {
-            Phase::Repeat
-        } else {
-            Phase::Press
-        };
-        let m = key.modifiers;
-        let shortcut = if cfg!(target_os = "macos") {
-            m.platform && !m.control && !m.alt && !m.shift
-        } else {
-            m.control && m.shift && !m.alt && !m.platform
-        };
-        let name = key.key.as_str();
-        match name {
-            "c" if shortcut => self.command(Command::Local(Local::Copy)),
-            "v" if shortcut => self.paste_clipboard(window, cx),
-            "a" if shortcut => self.command(Command::Local(Local::SelectAll)),
-            "k" if shortcut => self.clear(),
-            "insert" if m.shift => self.paste_clipboard(window, cx),
-            "insert" if m.control => self.command(Command::Local(Local::Copy)),
-            "pageup" if m.shift => self.command(Command::Local(Local::Scroll(Scroll::PageUp))),
-            "pagedown" if m.shift => self.command(Command::Local(Local::Scroll(Scroll::PageDown))),
-            "home" if m.shift => self.command(Command::Local(Local::Scroll(Scroll::Top))),
-            "end" if m.shift => self.command(Command::Local(Local::Scroll(Scroll::Bottom))),
-            "up" if shortcut => self.command(Command::Local(Local::Scroll(Scroll::Top))),
-            "down" if shortcut => self.command(Command::Local(Local::Scroll(Scroll::Bottom))),
-            "left" if shortcut => self.input("\x01"),
-            "right" if shortcut => self.input("\x05"),
-            "backspace" if shortcut => self.input("\x15"),
-            _ if m.platform => return,
-            _ => {
-                let Some(text) = encode(key, self.mode(), phase) else {
-                    return;
-                };
-                self.input(text);
+        let key = &event.keystroke;
+        let selected = self.screen.as_ref().is_some_and(|s| s.selection.is_some());
+        if let Some(command) = shortcut(key, cfg!(target_os = "macos"), selected) {
+            match command {
+                Command::Input(data) => self.input(data),
+                Command::Local(Local::Adjust(adjustment)) => {
+                    self.select(Local::Adjust(adjustment));
+                }
+                _ => self.command(command),
             }
+        } else {
+            if key.modifiers.platform {
+                return;
+            }
+            let phase = if event.is_held {
+                Phase::Repeat
+            } else {
+                Phase::Press
+            };
+            let Some(text) = self.keyboard.press(key, self.mode(), phase) else {
+                return;
+            };
+            self.input(text);
         }
         cx.stop_propagation();
     }
 
-    pub(super) fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.ime.text.is_empty() || event.keystroke.modifiers.platform {
-            return;
-        }
-        if let Some(text) = encode(&event.keystroke, self.mode(), Phase::Release) {
+    pub(super) fn key_up(
+        &mut self,
+        event: &KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(text) = self.keyboard.release(&event.keystroke, self.mode())
+            && self.focused(window)
+            && self.ime.text.is_empty()
+        {
             self.input(text);
             cx.stop_propagation();
         }
     }
 }
 
-fn encode(key: &Keystroke, mode: TermMode, phase: Phase) -> Option<String> {
+fn shortcut(key: &Keystroke, mac: bool, selected: bool) -> Option<Command> {
     let m = key.modifiers;
     let name = key.key.as_str();
-    let kitty = mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
-    let all = mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC);
-    let events = mode.contains(TermMode::REPORT_EVENT_TYPES);
-    if phase == Phase::Release && !events {
-        return None;
-    }
-    let modifier = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.control);
-    let suffix = match (phase, events) {
-        (Phase::Repeat, true) => ":2",
-        (Phase::Release, true) => ":3",
-        _ => "",
-    };
-    let parameter = format!("{modifier}{suffix}");
-    let modified = modifier != 1 || !suffix.is_empty();
-    if let Some(code) = function_key(name) {
-        if let Some(number) = code.strip_suffix('~') {
-            return Some(if modified {
-                format!("\x1b[{number};{parameter}~")
-            } else {
-                format!("\x1b[{code}")
-            });
-        }
-        if modified {
-            if !kitty && cfg!(target_os = "macos") && modifier == 3 {
-                match name {
-                    "left" => return Some("\x1bb".into()),
-                    "right" => return Some("\x1bf".into()),
-                    _ => {}
-                }
-            }
-            return Some(format!("\x1b[1;{parameter}{code}"));
-        }
-        let ss3 = if name.starts_with('f') {
-            !kitty
-        } else {
-            mode.contains(TermMode::APP_CURSOR)
+    if selected && m == Modifiers::shift() {
+        let adjustment = match name {
+            "left" => Adjustment::Left,
+            "right" => Adjustment::Right,
+            "up" => Adjustment::Up,
+            "down" => Adjustment::Down,
+            "pageup" if mac => Adjustment::PageUp,
+            "pagedown" if mac => Adjustment::PageDown,
+            "home" if mac => Adjustment::Home,
+            "end" if mac => Adjustment::End,
+            _ => return scroll_shortcut(key, mac),
         };
-        let prefix = if ss3 { 'O' } else { '[' };
-        return Some(format!("\x1b{prefix}{code}"));
+        return Some(Command::Local(Local::Adjust(adjustment)));
     }
-
-    let special = match name {
-        "escape" => Some(27),
-        "enter" | "return" => Some(13),
-        "tab" => Some(9),
-        "backspace" => Some(127),
-        _ => None,
-    };
-    let disambiguate = mode.contains(TermMode::DISAMBIGUATE_ESC_CODES);
-    let encode_csi = all
-        || (disambiguate
-            && (name == "escape" || m.control || m.alt || (m.shift && special.is_some())));
-    if encode_csi {
-        let mut code = special.or_else(|| key_code(name))?.to_string();
-        let typed = key
-            .key_char
-            .as_deref()
-            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control));
-        if mode.contains(TermMode::REPORT_ALTERNATE_KEYS)
-            && m.shift
-            && let Some(c) = typed.and_then(|s| s.chars().next())
-        {
-            code.push_str(&format!(":{}", c as u32));
-        }
-        let associated = mode.contains(TermMode::REPORT_ASSOCIATED_TEXT)
-            && phase != Phase::Release
-            && !m.control;
-        if associated && let Some(text) = typed {
-            let points = text
-                .chars()
-                .map(|c| (c as u32).to_string())
-                .collect::<Vec<_>>()
-                .join(":");
-            return Some(format!("\x1b[{code};{parameter};{points}u"));
-        }
-        return Some(if modified {
-            format!("\x1b[{code};{parameter}u")
-        } else {
-            format!("\x1b[{code}u")
-        });
-    }
-    if phase == Phase::Release {
-        return None;
-    }
-    if m.shift && name == "tab" {
-        return Some("\x1b[Z".into());
-    }
-    let text = if m.control && name == "backspace" {
-        "\x08".into()
-    } else if let Some(code) = special {
-        char::from_u32(code)?.to_string()
-    } else if m.control {
-        control(name, m)?.to_string()
-    } else if m.alt && !cfg!(target_os = "macos") {
-        key.key_char.clone().unwrap_or_else(|| name.to_owned())
+    let prompt = if mac {
+        m == Modifiers::command() || m == Modifiers::command_shift()
     } else {
-        // Printable keys pass through the platform text input handler (including IME).
-        return None;
+        m == Modifiers::control_shift()
     };
-    Some(if m.alt { format!("\x1b{text}") } else { text })
-}
-
-fn key_code(name: &str) -> Option<u32> {
-    if name == "space" {
-        return Some(32);
+    if prompt {
+        match name {
+            "up" => return Some(Command::Local(Local::Prompt(Prompt::Previous))),
+            "down" => return Some(Command::Local(Local::Prompt(Prompt::Next))),
+            _ => {}
+        }
     }
-    let mut chars = name.chars();
-    let code = chars.next()? as u32;
-    chars.next().is_none().then_some(code)
+    if mac && m == Modifiers::alt() {
+        return match name {
+            "left" => Some(Command::Input("\x1bb".into())),
+            "right" => Some(Command::Input("\x1bf".into())),
+            _ => None,
+        };
+    }
+    if mac && m == Modifiers::command() {
+        match name {
+            "left" => return Some(Command::Input("\x01".into())),
+            "right" => return Some(Command::Input("\x05".into())),
+            "backspace" => return Some(Command::Input("\x15".into())),
+            "j" if selected => return Some(Command::Local(Local::ScrollToSelection)),
+            _ => {}
+        }
+    }
+    scroll_shortcut(key, mac)
 }
 
-fn control(name: &str, modifiers: Modifiers) -> Option<char> {
-    let c = char::from_u32(key_code(name)?)?.to_ascii_lowercase();
-    Some(match c {
-        'a'..='z' => (c as u8 & 0x1f) as char,
-        '@' | ' ' | '2' | '`' => '\0',
-        '[' | '3' => '\x1b',
-        '\\' | '4' => '\x1c',
-        ']' | '5' => '\x1d',
-        '^' | '6' => '\x1e',
-        '/' if modifiers.shift => '\x7f',
-        '_' | '-' | '/' | '7' => '\x1f',
-        '8' | '?' => '\x7f',
+fn scroll_shortcut(key: &Keystroke, mac: bool) -> Option<Command> {
+    let scroll = if mac {
+        Modifiers::command()
+    } else {
+        Modifiers::shift()
+    };
+    if key.modifiers != scroll {
+        return None;
+    }
+    let direction = match key.key.as_str() {
+        "pageup" => Scroll::PageUp,
+        "pagedown" => Scroll::PageDown,
+        "home" => Scroll::Top,
+        "end" => Scroll::Bottom,
         _ => return None,
-    })
-}
-
-fn function_key(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "up" => "A",
-        "down" => "B",
-        "right" => "C",
-        "left" => "D",
-        "home" => "H",
-        "end" => "F",
-        "insert" => "2~",
-        "delete" => "3~",
-        "pageup" => "5~",
-        "pagedown" => "6~",
-        "f1" => "P",
-        "f2" => "Q",
-        "f3" => "R",
-        "f4" => "S",
-        "f5" => "15~",
-        "f6" => "17~",
-        "f7" => "18~",
-        "f8" => "19~",
-        "f9" => "20~",
-        "f10" => "21~",
-        "f11" => "23~",
-        "f12" => "24~",
-        "f13" => "25~",
-        "f14" => "26~",
-        "f15" => "28~",
-        "f16" => "29~",
-        "f17" => "31~",
-        "f18" => "32~",
-        "f19" => "33~",
-        "f20" => "34~",
-        _ => return None,
-    })
+    };
+    Some(Command::Local(Local::Scroll(direction)))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shell_keys_distinguish_text_control_application_and_navigation_modes() {
-        for (key, mode, sequence) in [
-            ("a", TermMode::NONE, None),
-            ("ctrl-c", TermMode::NONE, Some("\x03")),
-            ("ctrl-space", TermMode::NONE, Some("\0")),
-            ("ctrl-[", TermMode::NONE, Some("\x1b")),
-            ("ctrl-/", TermMode::NONE, Some("\x1f")),
-            ("enter", TermMode::NONE, Some("\r")),
-            ("shift-tab", TermMode::NONE, Some("\x1b[Z")),
-            ("backspace", TermMode::NONE, Some("\x7f")),
-            ("up", TermMode::NONE, Some("\x1b[A")),
-            ("up", TermMode::APP_CURSOR, Some("\x1bOA")),
-            ("ctrl-right", TermMode::APP_CURSOR, Some("\x1b[1;5C")),
-            ("ctrl-delete", TermMode::NONE, Some("\x1b[3;5~")),
-            ("f1", TermMode::NONE, Some("\x1bOP")),
-            ("shift-f12", TermMode::NONE, Some("\x1b[24;2~")),
-        ] {
-            let stroke = Keystroke::parse(key).unwrap();
-            assert_eq!(
-                encode(&stroke, mode, Phase::Press).as_deref(),
-                sequence,
-                "{key}"
-            );
-            assert_eq!(encode(&stroke, mode, Phase::Release), None);
-        }
-    }
-
-    #[test]
-    fn kitty_disambiguates_control_keys_and_reports_repeat_and_release() {
-        let mode = TermMode::DISAMBIGUATE_ESC_CODES | TermMode::REPORT_EVENT_TYPES;
-        let key = Keystroke::parse("ctrl-i").unwrap();
-        assert_eq!(encode(&key, mode, Phase::Press).unwrap(), "\x1b[105;5u");
-        assert_eq!(encode(&key, mode, Phase::Repeat).unwrap(), "\x1b[105;5:2u");
-        assert_eq!(encode(&key, mode, Phase::Release).unwrap(), "\x1b[105;5:3u");
-        let tab = Keystroke::parse("tab").unwrap();
-        assert_eq!(encode(&tab, mode, Phase::Press).unwrap(), "\t");
-    }
-}
+mod tests;

@@ -1,94 +1,31 @@
-use serde::{Deserialize, Serialize};
+use crate::{action::Action, config::Pick};
+use desktop_transcript::question::{Answer, EXIT_PLAN, IMPLEMENT, REFINE, Spec};
+pub(crate) use desktop_transcript::question::{Answers, Request, option_title};
 use std::collections::{BTreeMap, BTreeSet};
 
-const EXIT_PLAN: &str = "exit_plan_mode";
-const IMPLEMENT: &str = "Implement plan";
-const REFINE: &str = "Keep planning";
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Request {
-    pub question_id: String,
-    #[serde(default)]
-    pub message: String,
-    pub questions: Vec<Spec>,
-    #[serde(skip)]
-    pub approval: bool,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase")]
-pub(crate) struct Spec {
-    pub id: String,
-    pub question: String,
-    pub options: Vec<OptionRow>,
-    pub multi_select: bool,
-    pub allows_other: bool,
-    pub is_secret: bool,
-    pub back_option_label: Option<String>,
-    pub presentation: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub(crate) struct OptionRow {
-    pub label: String,
-    #[serde(default)]
-    pub description: String,
-}
-
-impl Request {
-    pub fn plan() -> Self {
-        Self {
-            question_id: "codex-plan-approval".into(),
-            message: String::new(),
-            questions: vec![Spec {
-                id: EXIT_PLAN.into(),
-                question: "Ready to implement this plan?".into(),
-                options: vec![
-                    OptionRow {
-                        label: IMPLEMENT.into(),
-                        description: "Start building".into(),
-                    },
-                    OptionRow {
-                        label: REFINE.into(),
-                        description: "Keep refining in plan mode".into(),
-                    },
-                ],
-                ..Default::default()
-            }],
-            approval: true,
+pub(crate) fn response(
+    request: &Request,
+    answers: Option<Answers>,
+    plan: Option<(bool, Pick)>,
+) -> Action {
+    let exit = if answers.as_ref().is_some_and(implement) {
+        plan.and_then(|(on, pick)| on.then_some(pick))
+    } else {
+        None
+    };
+    if request.approval {
+        Action::Plan {
+            exit,
+            follow_up: answers.as_ref().and_then(plan_prompt),
         }
-    }
-
-    pub fn in_turn(&self) -> bool {
-        self.questions.iter().all(|s| s.id != EXIT_PLAN)
-    }
-}
-
-impl Spec {
-    pub fn count(&self) -> usize {
-        self.options.len() + usize::from(self.allows_other)
-    }
-    pub fn label(&self, index: usize) -> &str {
-        let Some(row) = self.options.get(index) else {
-            return "Other";
-        };
-        match (self.id.as_str(), row.label.as_str()) {
-            (EXIT_PLAN, IMPLEMENT) => "Implement Plan",
-            (EXIT_PLAN, REFINE) => "Request Changes",
-            (_, label) => label,
+    } else {
+        Action::Answer {
+            id: request.question_id.clone(),
+            answers,
+            exit,
         }
     }
 }
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub(crate) struct Answer {
-    answers: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    note: Option<String>,
-}
-
-pub(crate) type Answers = BTreeMap<String, Answer>;
 
 #[derive(Default)]
 struct Response {
@@ -131,6 +68,7 @@ pub(crate) struct Draft {
     pub request: Request,
     pub page: usize,
     pub highlight: usize,
+    pub info: Option<usize>,
     responses: Vec<Response>,
 }
 
@@ -146,8 +84,32 @@ impl Draft {
             responses,
             page: 0,
             highlight: 0,
+            info: None,
         }
     }
+    pub fn sync(current: &mut Option<Self>, request: Option<Request>) -> bool {
+        match (current.as_mut(), request) {
+            (None, None) => false,
+            (Some(draft), Some(next))
+                if draft.request.question_id == next.question_id
+                    && next.questions.starts_with(&draft.request.questions)
+                    && draft.request.setup() == next.setup()
+                    && draft.request.inline() == next.inline()
+                    && draft.request.approval == next.approval =>
+            {
+                draft
+                    .responses
+                    .resize_with(next.questions.len(), Response::default);
+                draft.request = next;
+                false
+            }
+            (_, next) => {
+                *current = next.map(Self::new);
+                true
+            }
+        }
+    }
+
     pub fn current(&self) -> &Spec {
         &self.request.questions[self.page]
     }
@@ -178,12 +140,14 @@ impl Draft {
         if self.page != page {
             self.page = page;
             self.highlight = 0;
+            self.info = None;
         }
     }
     pub fn choose(&mut self, index: usize, toggle: bool) -> bool {
         if index >= self.current().count() {
             return false;
         }
+        self.info = None;
         self.highlight = index;
         let spec = &self.request.questions[self.page];
         let response = &mut self.responses[self.page];
@@ -196,22 +160,54 @@ impl Draft {
         } else {
             response.selected.insert(index);
         }
-        if !response.other(spec) && !response.feedback(spec) {
+        if spec.allows_other && !response.other(spec) {
             response.text.clear();
         }
         !spec.multi_select && !remove && !response.other(spec) && !self.last()
     }
+    pub fn should_advance(&self, picked_page: usize, focused: bool) -> bool {
+        focused && self.page == picked_page && !self.last()
+    }
+
+    pub fn accepts_text(&self) -> bool {
+        self.other() || self.feedback()
+    }
+
+    pub fn type_answer(&mut self, text: &str) -> bool {
+        let spec = self.current();
+        if !self.accepts_text() {
+            if !spec.allows_other || (!spec.is_secret && !spec.options.is_empty()) {
+                return false;
+            }
+            self.choose(spec.options.len(), false);
+        }
+        self.responses[self.page].text.push_str(text);
+        true
+    }
+
+    pub fn submittable(&self) -> bool {
+        let mut any = false;
+        for (spec, response) in self.request.questions.iter().zip(&self.responses) {
+            let typed = !response.text.trim().is_empty();
+            if response.other(spec) && !typed {
+                return false;
+            }
+            any |= typed || !response.selected.is_empty();
+        }
+        any
+    }
+
     pub fn answers(&self) -> Option<Answers> {
+        if !self.submittable() {
+            return None;
+        }
         let mut answers = BTreeMap::new();
         for (spec, response) in self.request.questions.iter().zip(&self.responses) {
-            if response.other(spec) && response.text.trim().is_empty() {
-                return None;
-            }
             if let Some(answer) = response.answer(spec) {
                 answers.insert(spec.id.clone(), answer);
             }
         }
-        (!answers.is_empty()).then_some(answers)
+        Some(answers)
     }
     pub fn back_answer(&self) -> Option<Answers> {
         let spec = self.current();

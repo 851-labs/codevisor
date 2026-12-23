@@ -1,0 +1,4 @@
+# The WebRTC archive for MSVC uses /MT. Rust and its native libraries must
+# share that runtime, including when voice is enabled for an incremental build.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

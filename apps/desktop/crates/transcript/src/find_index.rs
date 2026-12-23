@@ -121,7 +121,7 @@ impl Results {
 
 fn findable(row: &Row) -> bool {
     match &row.kind {
-        Kind::Plan | Kind::User => true,
+        Kind::Plan | Kind::User | Kind::Fragment(..) => true,
         Kind::Block(key) => row
             .turn
             .response()
@@ -154,31 +154,66 @@ fn push_folded(result: &mut String, c: char) {
     }
 }
 
-fn plain_text(text: &str) -> String {
+pub(crate) fn plain_text(text: &str) -> String {
     let Ok(root) = to_mdast(text, &ParseOptions::gfm()) else {
         return text.into();
     };
     let mut result = String::new();
-    append(&root, &mut result);
+    append(&root, 0, &mut result);
     result
 }
 
-fn append(node: &Node, result: &mut String) {
-    if let Some(children) = node.children() {
-        for child in children {
-            append(child, result);
-        }
-    } else if !matches!(node, Node::Html(_)) {
-        result.push_str(&node.to_string());
-    }
+// Mirror SettledMarkdownView's text surfaces, including the cell boundaries
+// and list markers a user gets when copying an offscreen selection.
+fn append(node: &Node, depth: usize, result: &mut String) {
     match node {
-        Node::TableCell(_) => result.push(' '),
-        Node::Paragraph(_)
-        | Node::Heading(_)
-        | Node::Code(_)
-        | Node::TableRow(_)
-        | Node::Break(_) => result.push('\n'),
-        _ => {}
+        Node::Image(image) => result.push_str(&image.alt),
+        Node::ImageReference(image) => result.push_str(&image.alt),
+        Node::Break(_) => result.push('\n'),
+        Node::Definition(_) | Node::Html(_) | Node::ThematicBreak(_) => {}
+        Node::List(list) => {
+            for (i, child) in list.children.iter().enumerate() {
+                let Node::ListItem(item) = child else {
+                    continue;
+                };
+                if i > 0 {
+                    result.push_str("\n\n");
+                }
+                if let Some(checked) = item.checked {
+                    result.push(if checked { '☑' } else { '☐' });
+                } else if let Some(start) = list.start {
+                    result.push_str(&format!("{}.", start as usize + i));
+                } else {
+                    result.push(['•', '◦', '▪'][depth.min(2)]);
+                }
+                result.push('\t');
+                append(child, depth + 1, result);
+            }
+        }
+        _ => {
+            let Some(children) = node.children() else {
+                result.push_str(&node.to_string());
+                return;
+            };
+            let separator = match node {
+                Node::TableRow(_) => "\t",
+                Node::Table(_) => "\n",
+                Node::Root(_) | Node::Blockquote(_) | Node::ListItem(_) => "\n\n",
+                _ => "",
+            };
+            let start = result.len();
+            for (i, child) in children.iter().enumerate() {
+                let before = result.len();
+                if before > start || i > 0 && matches!(node, Node::TableRow(_)) {
+                    result.push_str(separator);
+                }
+                let body = result.len();
+                append(child, depth, result);
+                if result.len() == body && !matches!(node, Node::TableRow(_)) {
+                    result.truncate(before);
+                }
+            }
+        }
     }
 }
 

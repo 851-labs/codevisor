@@ -65,6 +65,34 @@ fn short_response_has_a_duration_even_without_details() {
 }
 
 #[test]
+fn a_live_turn_keeps_its_earlier_local_start_but_new_viewers_use_the_server_clock() {
+    let mut live = History::default();
+    let start = "2026-12-23T18:37:54.257Z".parse().unwrap();
+    let now = "2026-12-23T18:38:09Z".parse().unwrap();
+    live.snapshot_at(page(vec![assistant("a", 1)], 1, None), start);
+    let settled = || {
+        page(
+            vec![
+                json!({"id":"a","sequence":1,"role":"assistant","text":"Done","isGenerating":false,"hasDetails":false,
+            "startedAt":"2026-12-23T18:37:57.517Z","endedAt":"2026-12-23T18:38:08.933Z","revision":3}),
+                json!({"id":"b","sequence":2,"role":"user","text":"Next","isGenerating":false,"hasDetails":false,"revision":1}),
+            ],
+            3,
+            None,
+        )
+    };
+    live.snapshot_at(settled(), now);
+    live.snapshot_at(settled(), now);
+    assert_eq!(worked(&live.turns[0], false, now), "Worked for 14s");
+    let mut reopened = History::default();
+    reopened.snapshot_at(settled(), now);
+    assert_eq!(worked(&reopened.turns[0], false, now), "Worked for 11s");
+    let rows = project(&reopened, &Disclosure::default());
+    assert_eq!(rows.last().unwrap().kind, Kind::User);
+    assert_eq!(rows.last().unwrap().gap, 34.);
+}
+
+#[test]
 fn unicode_append_then_final_replacement_is_not_concatenated() {
     let mut t = turn();
     t.live(2, &patch("a", 2, "🦐", 0, 2)).unwrap();
@@ -267,4 +295,106 @@ fn consecutive_tool_calls_have_a_single_disclosure_and_keep_their_output() {
     let rows = project(&h, &disclosure);
     assert_eq!(rows[2].tool().unwrap().kind, "read");
     assert!(!rows[3].tool().unwrap().parts.is_empty());
+}
+
+#[test]
+fn assistant_files_follow_their_markdown_positions_and_unused_files_appear_once() {
+    let mut item = assistant("a", 1);
+    item["isGenerating"] = false.into();
+    item["text"] = "Before 🦐\n\n![shot](https://attachments.codevisor.invalid/a)\n\nAfter\n\n[report](https://attachments.codevisor.invalid/b?name=report.pdf)".into();
+    item["attachments"] = json!([
+        {"fileId":"a","kind":"image","mimeType":"image/png","sizeBytes":15,"name":"x.png"},
+        {"fileId":"b","kind":"file","mimeType":"application/pdf","sizeBytes":20,"name":"report.pdf"},
+        {"fileId":"c","kind":"file","mimeType":"text/plain","sizeBytes":5,"name":"notes.txt"},
+        {"fileId":"c","kind":"file","mimeType":"text/plain","sizeBytes":5,"name":"notes.txt"}
+    ]);
+    let mut history = History::default();
+    history.snapshot(page(vec![item], 0, None));
+    let rows = project(&history, &Disclosure::default());
+    let gaps = rows
+        .iter()
+        .filter(|row| row.text().is_some())
+        .map(|row| row.gap)
+        .collect::<Vec<_>>();
+    assert_eq!(gaps, [12., 10., 8., 10.]);
+    assert_eq!(
+        rows.iter().filter_map(Row::text).collect::<Vec<_>>(),
+        [
+            "Before 🦐",
+            "x.png",
+            "After\n\n[report](https://attachments.codevisor.invalid/b?name=report.pdf)",
+            "notes.txt"
+        ]
+    );
+}
+
+#[test]
+fn generated_images_without_kind_survive_the_final_message_patch() {
+    let mut t = turn();
+    t.live(1,&json!({"sessionUpdate":"tool_call_update","kind":"image_generation","toolCallId":"gen",
+        "status":"completed","rawOutput":{"attachment":{"fileId":"art","name":"art.png","sizeBytes":15,"mimeType":"image/png"}}})).unwrap();
+    let mut reply = patch("m", 2, "Done", 0, 4);
+    reply["attachments"] = json!([]);
+    t.live(2, &reply).unwrap();
+    assert_eq!(t.item.attachments[0].file_id, "art");
+}
+
+#[test]
+fn child_image_generation_stays_inside_the_tool_disclosure() {
+    let mut t = turn();
+    t.live(1, &json!({"sessionUpdate":"tool_call_update","kind":"image_generation","toolCallId":"gen",
+        "parentToolCallId":"agent","status":"completed","rawOutput":{"attachment":{"fileId":"art","name":"art.png","mimeType":"image/png"}}})).unwrap();
+    assert!(t.item.attachments.is_empty());
+    let Content::Tool(tool) = &t.blocks.values().next().unwrap().content else {
+        panic!("expected tool")
+    };
+    assert!(matches!(tool.parts.as_slice(), [Part::Attachment(image)] if image.file_id == "art"));
+}
+
+#[test]
+fn shell_argv_and_typed_content_replace_wrapper_and_raw_output() {
+    let tool = Tool::new(
+        &json!({"kind":"execute","rawInput":{"command":["/bin/zsh","-lc","echo ok"]},
+        "rawOutput":{"stdout":"raw wrapper"},"content":[{"type":"content","content":{"type":"text","text":"ok"}}]}),
+    );
+    let outputs = tool
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Code(code) => Some(code.text.as_ref()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outputs, ["$ echo ok", "ok"]);
+}
+
+#[test]
+fn persisted_tool_images_use_the_saved_file_instead_of_empty_base64() {
+    let file = json!({"fileId":"tool-image-a","name":"shot.png","mimeType":"image/png","sizeBytes":12,"kind":"image"});
+    let tool = Tool::new(&json!({"kind":"other","toolImages":[file,file],
+        "content":[{"type":"content","content":{"type":"image","data":"","mimeType":"image/png","attachment":file}},
+                   {"type":"content","content":{"type":"text","text":"Page loaded"}}]}));
+    assert!(
+        matches!(tool.parts.as_slice(),[Part::Attachment(image),Part::Code(output)]
+        if image.file_id=="tool-image-a" && output.text=="Page loaded")
+    );
+}
+
+#[test]
+fn integration_workflows_present_unique_files_and_clean_results() {
+    let tool = Tool::new(
+        &json!({"title":"mcp__codevisor__execute","kind":"other","status":"completed",
+        "rawInput":{"description":"Inspect the page","code":"async () => 42"},
+        "rawOutput":{"content":[{"text":r#"{"result":{"value":"ready","artifacts":[{"fileId":"f1"}]},"logs":[]}"#}]},
+        "_meta":{"codevisorExecution":{"state":"completed","calls":[{"files":[
+            {"fileId":"f1","name":"shot.png","mimeType":"image/png"},
+            {"fileId":"f1","name":"shot.png"},
+            {"fileId":"f2","name":"clip.mp4","mimeType":"video/mp4"},
+            {"name":"invalid"}]}]}}}),
+    );
+    assert_eq!(tool.title, "Inspect the page");
+    assert!(
+        matches!(tool.parts.as_slice(),[Part::Attachment(a),Part::Attachment(b),Part::Code(output)]
+        if a.name=="shot.png" && b.name=="clip.mp4" && output.text=="ready")
+    );
 }

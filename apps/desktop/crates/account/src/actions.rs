@@ -14,6 +14,8 @@ impl AccountPane {
         self.error = Some(error);
     }
     pub(super) fn sign_out(&mut self, manual: bool, cx: &mut Context<Self>) {
+        #[cfg(feature = "relay")]
+        self.close_remotes(cx);
         let Some(session) = self.session.take() else {
             return;
         };
@@ -24,15 +26,15 @@ impl AccountPane {
         }
         cx.emit(AccountEvent::SignedOut);
         if manual
-            && let (Some(local), Some(id), Some(cloud)) =
-                (self.local.clone(), session.local_id, self.cloud.clone())
+            && let Some(machine) = session.local_machine.filter(|machine| machine.managed)
+            && let (Some(local), Some(cloud)) = (self.local.clone(), self.cloud.clone())
         {
             self.committing = true;
             self.run(
                 cx,
                 async move {
                     local
-                        .deregister(&cloud, &session.token, &id)
+                        .deregister(&cloud, &session.token, &machine.id)
                         .await
                         .map_err(|_| {
                             Problem::Message(

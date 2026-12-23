@@ -2,6 +2,7 @@ use crate::{
     ChatPane,
     action::{Prompt, SessionApi},
     attachments::Chip,
+    retention::SessionKey,
     session::Detail,
 };
 use desktop_ui::run;
@@ -21,7 +22,7 @@ pub(crate) enum Status {
 }
 
 #[derive(Default)]
-struct Pending(HashMap<(String, String), Entity<Outbox>>);
+struct Pending(HashMap<SessionKey, Entity<Outbox>>);
 impl Global for Pending {}
 
 pub(crate) struct Outbox {
@@ -36,15 +37,11 @@ struct Finished {
 impl EventEmitter<Finished> for Outbox {}
 
 impl Outbox {
-    fn key(api: &SessionApi) -> (String, String) {
-        (api.client.base_url().to_owned(), api.path.clone())
-    }
-
     pub fn attach(api: &SessionApi, window: &Window, cx: &mut Context<ChatPane>) -> Entity<Self> {
         let existing = cx
             .default_global::<Pending>()
             .0
-            .get(&Self::key(api))
+            .get(&SessionKey::new(api))
             .cloned();
         let outbox = existing.unwrap_or_else(|| {
             cx.new(|_| Self {
@@ -70,7 +67,7 @@ impl Outbox {
             let entity = cx.entity();
             cx.default_global::<Pending>()
                 .0
-                .insert(Self::key(&self.api), entity);
+                .insert(SessionKey::new(&self.api), entity);
         }
         for chip in &files {
             if chip.read(cx).attachment().is_none() {
@@ -119,11 +116,13 @@ impl Outbox {
     fn drain(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         let Some(entry) = self.entries.front_mut() else {
-            let key = Self::key(&self.api);
+            let key = SessionKey::new(&self.api);
             let id = cx.entity_id();
-            let active = &mut cx.default_global::<Pending>().0;
-            if active.get(&key).is_some_and(|e| e.entity_id() == id) {
-                active.remove(&key);
+            if let std::collections::hash_map::Entry::Occupied(entry) =
+                cx.default_global::<Pending>().0.entry(key)
+                && entry.get().entity_id() == id
+            {
+                entry.remove();
             }
             return;
         };

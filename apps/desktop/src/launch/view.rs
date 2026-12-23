@@ -1,10 +1,17 @@
-use super::{LaunchEvent, Launcher};
-use crate::controls::{pill, tool};
+use super::{LaunchEvent, Launcher, Menu};
+use crate::{
+    controls::{pill, tool},
+    overlay::Overlay,
+};
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
     Context, Div, ExternalPaths, FontWeight, Render, Role, Window, div, prelude::*, px, relative,
 };
-use gpui_component::{ActiveTheme, Sizable, input::Textarea, spinner::Spinner};
+use gpui_component::{
+    ActiveTheme, FocusTrapElement, Sizable,
+    input::{IndentInline, OutdentInline, Textarea},
+    spinner::Spinner,
+};
 use gpui_kit_assets::IconName;
 
 impl Render for Launcher {
@@ -27,9 +34,12 @@ impl Render for Launcher {
                 d.child(self.notice(error, cx))
             })
             .child(self.composer(cx))
-            .when(self.existing.is_none(), |d| d.child(self.project_bar(cx)));
+            .when(self.draft.target.pane().is_none(), |d| {
+                d.child(self.project_bar(cx))
+            });
         column()
             .id("new-chat")
+            .track_focus(&self.focus)
             .relative()
             .size_full()
             .items_center()
@@ -48,21 +58,44 @@ impl Render for Launcher {
                     .child(form)
                     .child(div().flex_grow(3.)),
             )
-            .when_some(self.overlay.as_ref(), |d, modal| {
-                d.child(modal.render(cx, cx.listener(|this, _, w, cx| this.dismiss(w, cx))))
+            .map(|d| match &self.menu {
+                Some(Menu::Modal(modal)) => {
+                    d.child(modal.render(cx, cx.listener(|this, _, w, cx| this.dismiss(w, cx))))
+                }
+                Some(Menu::Add(focus, picker)) => {
+                    let modal = Overlay::new(picker.clone(), 480., 450.);
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .focus_trap("add-project", focus)
+                            .role(Role::Dialog)
+                            .aria_label("Add Project")
+                            .child(modal.render(cx, |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            })),
+                    )
+                }
+                _ => d,
             })
     }
 }
 
 impl Launcher {
     fn notice(&self, error: String, cx: &mut Context<Self>) -> Div {
+        let retry = if self.draft.target.pending() {
+            "Retry loading project"
+        } else {
+            "Refresh models"
+        };
         row()
             .gap_2()
             .px_2()
             .text_color(cx.theme().danger)
             .child(div().flex_1().min_w_0().child(error))
             .child(
-                tool("retry", "Refresh models", IconName::RefreshCw, cx)
+                tool("retry", retry, IconName::RefreshCw, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
             )
             .child(
@@ -93,8 +126,28 @@ impl Launcher {
             .shadow_sm()
             .p(px(11.))
             .gap(px(10.))
-            .when(!self.files.is_empty(), |d| d.child(self.attachments(cx)))
-            .child(div().mx(px(-4.)).py(px(6.)).max_h(px(240.)).child(field))
+            .when(!self.draft.files.is_empty(), |d| {
+                d.child(self.attachments(cx))
+            })
+            .child(
+                div()
+                    .mx(px(-4.))
+                    .py(px(6.))
+                    .max_h(px(240.))
+                    .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                        if !this.editor.read(cx).is_composing() {
+                            window.focus_next(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &OutdentInline, window, cx| {
+                        if !this.editor.read(cx).is_composing() {
+                            window.focus_prev(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(field),
+            )
             .child(self.toolbar(cx))
     }
 
@@ -102,35 +155,42 @@ impl Launcher {
         row()
             .gap_1()
             .flex_wrap()
-            .children(self.files.iter().enumerate().map(|(index, path)| {
-                let file = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                row()
-                    .rounded_lg()
-                    .px_2()
-                    .gap_1()
-                    .bg(cx.theme().muted)
-                    .child(icon(IconName::File, 14.))
-                    .child(div().max_w(px(156.)).truncate().child(file))
-                    .child(
-                        tool(("remove", index), "Remove attachment", IconName::X, cx).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                if this.sending.is_none() && index < this.files.len() {
-                                    this.files.remove(index);
-                                    cx.notify();
-                                }
-                            }),
-                        ),
-                    )
-            }))
+            .children(
+                self.draft
+                    .files
+                    .iter()
+                    .enumerate()
+                    .map(|(index, attachment)| {
+                        let file = attachment.name.clone();
+                        row()
+                            .rounded_lg()
+                            .px_2()
+                            .gap_1()
+                            .bg(cx.theme().muted)
+                            .child(icon(IconName::File, 14.))
+                            .child(div().max_w(px(156.)).truncate().child(file))
+                            .child(
+                                tool(("remove", index), "Remove attachment", IconName::X, cx)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.sending.is_none() && index < this.draft.files.len()
+                                        {
+                                            this.draft
+                                                .files
+                                                .remove(index)
+                                                .discard(&this.draft.store.attachments);
+                                            this.save_draft(cx);
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                    }),
+            )
     }
 
     fn toolbar(&self, cx: &Context<Self>) -> Div {
-        let has_content = !self.editor.read(cx).value().trim().is_empty() || !self.files.is_empty();
-        let interactive = has_content && self.sending.is_none();
+        let has_content =
+            !self.editor.read(cx).value().trim().is_empty() || !self.draft.files.is_empty();
+        let interactive = has_content && self.can_submit();
         let primary = cx.theme().primary;
         let label = self
             .model
@@ -175,9 +235,14 @@ impl Launcher {
                         ),
                 )
             })
-            .when(self.loading.is_some(), |d| d.child(Spinner::new().xsmall()))
+            .when(
+                self.loading.is_some() || self.draft.target.pending() && self.resolving.is_some(),
+                |d| d.child(Spinner::new().xsmall()),
+            )
             .child(div().flex_1())
-            .when(self.sending.is_some(), |d| d.child(Spinner::new().small()))
+            .when(self.sending.is_some() || self.staging.is_some(), |d| {
+                d.child(Spinner::new().small())
+            })
             .child(
                 row()
                     .id("send")
@@ -207,7 +272,8 @@ impl Launcher {
             .options(&model.harness)
             .take(2)
             .map(|setting| {
-                self.parameters
+                self.draft
+                    .parameters
                     .get(&setting.id)
                     .and_then(|value| setting.options.iter().find(|choice| &choice.value == value))
                     .map_or_else(|| setting.title().to_owned(), |choice| choice.name.clone())
@@ -217,40 +283,15 @@ impl Launcher {
     }
 
     fn project_bar(&self, cx: &Context<Self>) -> Div {
-        let label = self
-            .project
-            .as_ref()
-            .map_or("No project", |p| &p.name)
-            .to_owned();
-        row()
-            .gap_2()
-            .child(
-                pill("project", "Project", cx)
-                    .on_click(cx.listener(|this, _, w, cx| this.projects(w, cx)))
-                    .child(icon(IconName::Folder, 14.).text_color(cx.theme().muted_foreground))
-                    .child(label),
-            )
-            .when_some(self.project.as_ref(), |d, project| {
+        row().min_w_0().gap_2().child(self.run_controls(cx)).when(
+            self.models_ready() && self.catalog.harnesses.iter().all(|h| !h.harness.enabled),
+            |d| {
                 d.child(
-                    pill("location", "Run location", cx)
-                        .on_click(cx.listener(|this, _, w, cx| this.projects(w, cx)))
-                        .child(icon(IconName::GitBranch, 14.))
-                        .child(if project.new_worktree {
-                            "New worktree"
-                        } else {
-                            "Project directory"
-                        }),
+                    pill("manage", "Manage harnesses", cx)
+                        .child("Manage Harnesses…")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(LaunchEvent::Settings))),
                 )
-            })
-            .when(
-                self.loading.is_none() && self.catalog.harnesses.iter().all(|h| !h.harness.enabled),
-                |d| {
-                    d.child(
-                        pill("manage", "Manage harnesses", cx)
-                            .child("Manage Harnesses…")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(LaunchEvent::Settings))),
-                    )
-                },
-            )
+            },
+        )
     }
 }

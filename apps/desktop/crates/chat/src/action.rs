@@ -88,6 +88,7 @@ pub(crate) enum Action {
 pub(crate) enum Effect {
     Refresh,
     Saved,
+    Removed(String),
     Open(String),
     Goal(Option<Goal>),
     Answered(Option<String>),
@@ -112,7 +113,10 @@ impl SessionApi {
     }
 
     pub async fn send(&self, prompt: &Prompt) -> Result<Receipt> {
-        let receipt: Receipt = self.client.post(&self.route("prompt"), prompt).await?;
+        let receipt: Receipt = self
+            .client
+            .post_prompt(&self.route("prompt"), prompt)
+            .await?;
         ensure!(receipt.accepted, "The server didn’t accept this message.");
         Ok(receipt)
     }
@@ -192,6 +196,7 @@ impl SessionApi {
             }
             Action::Remove(id) => {
                 client.delete::<Value>(&self.queue(&id)).await?;
+                return Ok(Effect::Removed(id));
             }
             Action::SendNow(id) => {
                 client

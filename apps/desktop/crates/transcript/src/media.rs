@@ -1,141 +1,55 @@
-use crate::{TranscriptEvent, TranscriptPane, api::Attachment};
-use anyhow::{Result, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
-use desktop_core::{Client, checked, segment};
-use desktop_ui::{column, icon, muted, row};
-use gpui::{
-    App, Asset, Context, Div, Image, ImageCacheError, ImageFormat, ImageSource, RenderImage,
-    StyledImage, div, img, prelude::*, px,
+pub(crate) use crate::attachment::{File, Visual};
+use crate::{
+    TranscriptEvent, TranscriptPane,
+    api::Attachment,
+    pictures::{Source, Thumbnails, inline_image},
+    viewer::Viewer,
 };
-use gpui_component::{ActiveTheme, IconName};
+
+use desktop_ui::{column, icon, row};
+use gpui::{ClipboardItem, Context, Div, Entity, Window, div, img, prelude::*, px};
+use gpui_component::{
+    ActiveTheme, IconName, Sizable,
+    menu::{ContextMenuExt, PopupMenuItem},
+    spinner::Spinner,
+};
 use percent_encoding::percent_decode_str;
-use std::{
-    hash::{Hash, Hasher},
-    sync::Arc,
-};
 use url::Url;
 
-const ATTACHMENTS: &str = "https://attachments.codevisor.invalid/";
-const IMAGE_LIMIT: usize = 32 * 1024 * 1024;
+pub(crate) const ATTACHMENTS: &str = "https://attachments.codevisor.invalid/";
 
-#[derive(Default)]
 pub(crate) struct Media {
-    preview: Option<Attachment>,
+    pub thumbnails: Entity<Thumbnails>,
+    pub viewer: Option<Viewer>,
     pub error: Option<String>,
 }
 
 impl Media {
-    pub fn dismiss(&mut self) -> bool {
-        self.preview.take().is_some()
-    }
-}
-
-#[derive(Clone)]
-struct Picture {
-    client: Client,
-    source: Arc<str>,
-    preview: bool,
-}
-
-impl Hash for Picture {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.client.base_url().hash(state);
-        self.source.hash(state);
-        self.preview.hash(state);
-    }
-}
-
-impl Asset for Picture {
-    type Source = Self;
-    type Output = Result<Arc<RenderImage>, ImageCacheError>;
-
-    fn load(picture: Self, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        let svg = cx.svg_renderer();
-        let task = desktop_core::spawn(async move { picture.load_image().await });
-        async move {
-            let image = task.await.map_err(anyhow::Error::from)??;
-            Ok(image.to_image_data(svg)?)
+    pub fn new(client: desktop_core::Client, cx: &mut Context<TranscriptPane>) -> Self {
+        Self {
+            thumbnails: Thumbnails::new(client, cx),
+            viewer: None,
+            error: None,
         }
     }
 }
 
-impl Picture {
-    async fn load_image(&self) -> Result<Image> {
-        if let Some(data) = self.source.strip_prefix("data:") {
-            let (mime, b64) = data
-                .split_once(";base64,")
-                .ok_or_else(|| anyhow::anyhow!("Unsupported image"))?;
-            ensure!(b64.len() <= IMAGE_LIMIT, "Image too large");
-            return decode(mime, STANDARD.decode(b64)?);
-        }
-        let id =
-            attachment_id(&self.source).ok_or_else(|| anyhow::anyhow!("Invalid attachment"))?;
-        let path = format!(
-            "/v1/files/{}{}",
-            segment(&id),
-            if self.preview { "?preview=1" } else { "" }
-        );
-        let mut response = checked(
-            self.client
-                .request(reqwest::Method::GET, &path)?
-                .send()
-                .await?,
-        )
-        .await?;
-        let mime = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_owned();
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            ensure!(bytes.len() + chunk.len() <= IMAGE_LIMIT, "Image too large");
-            bytes.extend_from_slice(&chunk);
-        }
-        decode(&mime, bytes)
-    }
+pub(crate) fn attachment_name(target: &str) -> Option<String> {
+    Url::parse(target)
+        .ok()?
+        .query_pairs()
+        .find(|(key, value)| key == "name" && !value.is_empty())
+        .map(|(_, value)| value.into_owned())
 }
 
-fn decode(mime: &str, bytes: Vec<u8>) -> Result<Image> {
-    let format = if bytes.starts_with(b"\x89PNG") {
-        ImageFormat::Png
-    } else if bytes.starts_with(b"\xff\xd8") {
-        ImageFormat::Jpeg
-    } else if bytes.starts_with(b"GIF8") {
-        ImageFormat::Gif
-    } else if bytes.starts_with(b"RIFF") {
-        ImageFormat::Webp
-    } else {
-        ImageFormat::from_mime_type(mime.split(';').next().unwrap_or_default())
-            .ok_or_else(|| anyhow::anyhow!("Unknown image type"))?
-    };
-    Ok(Image::from_bytes(format, bytes))
-}
-
-fn attachment_id(target: &str) -> Option<String> {
+pub(crate) fn attachment_id(target: &str) -> Option<String> {
     let raw = target.strip_prefix(ATTACHMENTS)?.split(['?', '#']).next()?;
     let id = percent_decode_str(raw).decode_utf8().ok()?;
-    if matches!(id.as_ref(), "" | "." | "..") || id.contains(['/', '\\']) {
-        return None;
-    }
-    Some(id.into_owned())
+    valid_id(&id).then(|| id.into_owned())
 }
 
-pub(crate) fn source(client: &Client, target: &str, preview: bool) -> ImageSource {
-    if !target.starts_with(ATTACHMENTS)
-        && (target.starts_with("https://") || target.starts_with("http://"))
-    {
-        return ImageSource::from(target.to_owned());
-    }
-    let picture = Picture {
-        client: client.clone(),
-        source: Arc::from(target),
-        preview,
-    };
-    ImageSource::Custom(Arc::new(move |window, cx| {
-        window.use_asset::<Picture>(&picture, cx)
-    }))
+pub(crate) fn valid_id(id: &str) -> bool {
+    !matches!(id, "" | "." | "..") && !id.contains(['/', '\\']) && !id.chars().any(char::is_control)
 }
 
 pub(crate) enum Link {
@@ -180,51 +94,65 @@ pub(crate) fn link(target: &str) -> Option<Link> {
 }
 
 impl TranscriptPane {
-    pub(crate) fn open_link(&mut self, target: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_link(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
         match link(target) {
             Some(Link::File(path)) => cx.emit(TranscriptEvent::OpenFile(path)),
             Some(Link::External(url)) => cx.open_url(&url),
             Some(Link::Attachment(id)) => {
-                if let Some(file) = self
+                let file = self
                     .history
                     .turns
                     .iter()
+                    .rev()
                     .flat_map(|t| &t.item.attachments)
-                    .find(|a| a.file_id == id)
-                {
-                    self.open_attachment(file.clone(), cx);
-                } else {
-                    let name = Url::parse(target)
-                        .ok()
-                        .and_then(|url| {
-                            url.query_pairs()
-                                .find(|(key, _)| key == "name")
-                                .map(|(_, v)| v.into_owned())
-                        })
-                        .unwrap_or_else(|| "attachment".into());
-                    self.save_file(id, name, cx);
-                }
+                    .find(|file| file.file_id == id)
+                    .map(File::attachment)
+                    .unwrap_or_else(|| {
+                        File::named(
+                            id,
+                            attachment_name(target).unwrap_or_else(|| "attachment".into()),
+                        )
+                    });
+                self.open_attachment(file, window, cx);
             }
             None => {}
         }
     }
 
-    fn open_attachment(&mut self, file: Attachment, cx: &mut Context<Self>) {
-        if is_image(&file) {
-            self.media.preview = Some(file);
-            cx.notify();
+    fn open_attachment(&mut self, file: File, window: &mut Window, cx: &mut Context<Self>) {
+        if file.previewable() {
+            self.show_viewer(file, window, cx);
         } else {
-            self.save_file(file.file_id, file.name, cx);
+            self.save_file(file, cx);
         }
     }
 
-    fn save_file(&mut self, id: String, name: String, cx: &mut Context<Self>) {
+    pub(crate) fn copy_image(&self, source: Source, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        let name = name
+        desktop_ui::run(
+            cx,
+            async move { source.image(&client, false).await },
+            |pane, result, cx| match result {
+                Ok(image) => cx.write_to_clipboard(ClipboardItem::new_image(&image)),
+                Err(error) => pane.media.error = Some(error.to_string()),
+            },
+        )
+        .detach();
+    }
+
+    pub(crate) fn save_file(&self, file: File, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let name = file
+            .name
             .rsplit(['/', '\\'])
             .next()
-            .filter(|s| !matches!(*s, "" | "." | ".."))
+            .filter(|s| valid_id(s))
             .unwrap_or("attachment");
+        let original = self
+            .media
+            .viewer
+            .as_ref()
+            .and_then(|viewer| viewer.original(&file.source));
         let picker = cx.prompt_for_new_path(std::path::Path::new(""), Some(name));
         desktop_ui::run(
             cx,
@@ -232,14 +160,18 @@ impl TranscriptPane {
                 let Some(path) = picker.await?? else {
                     return Ok(());
                 };
-                let path_url = format!("/v1/files/{}", segment(&id));
-                let mut response = checked(
-                    client
-                        .request(reqwest::Method::GET, &path_url)?
-                        .send()
-                        .await?,
-                )
-                .await?;
+                if let Some(original) = original {
+                    tokio::fs::write(path, &original.bytes).await?;
+                    return Ok(());
+                }
+                let id = match file.source {
+                    Source::File(id) => id,
+                    Source::Inline(uri) => {
+                        tokio::fs::write(path, inline_image(&uri)?.bytes).await?;
+                        return Ok(());
+                    }
+                };
+                let mut response = Source::response(&client, &id, false).await?;
                 let mut file = tokio::fs::File::create(&path).await?;
                 use tokio::io::AsyncWriteExt;
                 while let Some(chunk) = response.chunk().await? {
@@ -255,6 +187,7 @@ impl TranscriptPane {
 
     pub(crate) fn attachments(
         &self,
+        row_id: &str,
         files: &[Attachment],
         user: bool,
         cx: &mut Context<Self>,
@@ -264,99 +197,168 @@ impl TranscriptPane {
             .max_w_full()
             .gap(px(6.))
             .when(user, |d| d.items_end());
-        for file in files {
-            let label = file.name.clone();
-            let content = if is_image(file) {
-                let target = format!("{ATTACHMENTS}{}", segment(&file.file_id));
-                img(source(&self.client, &target, true))
-                    .max_w_full()
-                    .w(px(if user { 180. } else { 340. }))
-                    .h(px(if user { 120. } else { 228. }))
-                    .rounded(px(10.))
-                    .with_fallback(move || div().child(label.clone()).into_any_element())
-                    .into_any_element()
-            } else {
-                row()
-                    .gap(px(7.))
-                    .p(px(9.))
-                    .rounded(px(10.))
-                    .bg(cx.theme().muted)
-                    .child(icon(IconName::File, 16.))
-                    .child(div().truncate().child(label))
-                    .child(
-                        muted(format!("{} KB", file.size_bytes.div_ceil(1024)), cx)
-                            .text_size(px(11.)),
-                    )
-                    .into_any_element()
-            };
-            let file = file.clone();
-            stack = stack.child(
-                div()
-                    .id(file.file_id.clone())
-                    .max_w_full()
-                    .cursor_pointer()
-                    .child(content)
-                    .on_click(
-                        cx.listener(move |pane, _, _, cx| pane.open_attachment(file.clone(), cx)),
-                    ),
-            );
+        for (index, file) in files.iter().enumerate() {
+            stack = stack.child(self.attachment(row_id, File::attachment(file), index, user, cx));
         }
         stack
     }
 
-    pub(crate) fn preview(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let file = self.media.preview.clone()?;
-        let target = format!("{ATTACHMENTS}{}", segment(&file.file_id));
-        Some(
-            column()
-                .id("attachment-preview")
-                .absolute()
-                .inset_0()
-                .bg(cx.theme().background.opacity(0.97))
+    pub(crate) fn attachment(
+        &self,
+        row_id: &str,
+        file: File,
+        index: usize,
+        user: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let radius = px(if user { 16. } else { 8. });
+        let tooltip = file.name.clone();
+        let mut tile = div()
+            .id(("attachment", index))
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            })
+            .relative()
+            .max_w_full()
+            .min_w_0()
+            .rounded(radius)
+            .overflow_hidden()
+            .cursor_pointer();
+        if let Some(visual) = file.visual {
+            let result = self
+                .media
+                .thumbnails
+                .update(cx, |cache, cx| cache.get(file.source.clone(), row_id, cx));
+            let (width, height) = preview_size(
+                visual,
+                result.as_ref().and_then(|r| r.as_ref().ok()).map(|image| {
+                    let size = image.size(0);
+                    size.width.0 as f32 / size.height.0 as f32
+                }),
+            );
+            tile = tile
+                .w(px(width))
+                .aspect_ratio(width / height)
+                .flex()
                 .items_center()
-                .p(px(16.))
-                .gap(px(10.))
-                .occlude()
-                .on_click(cx.listener(|pane, _, _, cx| {
-                    pane.media.preview = None;
-                    cx.notify();
-                }))
-                .child(
-                    img(source(&self.client, &target, false))
-                        .w_full()
-                        .flex_1()
-                        .min_h_0()
-                        .with_fallback(|| {
-                            div().child("Image preview unavailable").into_any_element()
-                        }),
-                )
+                .justify_center()
+                .when(visual != Visual::Image, |d| {
+                    d.bg(cx.theme().muted)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                });
+            tile = match result {
+                Some(Ok(data)) => tile.child(img(data).id("image").size_full().rounded(radius)),
+                Some(Err(_)) => tile.child(div().truncate().child(file.name.clone())),
+                None => tile.child(Spinner::new().small()),
+            };
+            if visual != Visual::Image {
+                let label = if visual == Visual::Pdf { "PDF" } else { "▶" };
+                tile = tile.child(
+                    div()
+                        .absolute()
+                        .bottom(px(6.))
+                        .left(px(6.))
+                        .rounded(px(4.))
+                        .px(px(5.))
+                        .bg(cx.theme().background.opacity(0.9))
+                        .child(label),
+                );
+            }
+        } else {
+            tile = tile
+                .bg(cx.theme().muted)
+                .px(px(if user { 12. } else { 10. }))
+                .py(px(7.))
+                .when(!user, |d| {
+                    d.h(px(56.)).border_1().border_color(cx.theme().border)
+                })
+                .flex()
+                .items_center()
                 .child(
                     row()
-                        .gap(px(10.))
-                        .child(file.name.clone())
-                        .child(
-                            div()
-                                .id("save-file")
-                                .text_color(cx.theme().link)
-                                .cursor_pointer()
-                                .child("Save As…")
-                                .on_click(cx.listener(move |pane, _, _, cx| {
-                                    cx.stop_propagation();
-                                    pane.save_file(file.file_id.clone(), file.name.clone(), cx)
-                                })),
-                        )
-                        .child(icon(IconName::Close, 15.)),
-                ),
+                        .min_w_0()
+                        .max_w(px(if user { 236. } else { 180. }))
+                        .gap(px(6.))
+                        .child(icon(IconName::File, 16.))
+                        .child(div().min_w_0().truncate().child(file.name.clone())),
+                );
+        }
+        let weak = cx.weak_entity();
+        let open = file.clone();
+        tile.on_click(
+            cx.listener(move |pane, _, window, cx| pane.open_attachment(open.clone(), window, cx)),
         )
+        .context_menu(move |mut menu, _, _| {
+            if file.visual == Some(Visual::Image) {
+                let weak = weak.clone();
+                let source = file.source.clone();
+                menu = menu.item(PopupMenuItem::new("Copy Image").on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |pane, cx| pane.copy_image(source.clone(), cx));
+                }));
+            }
+            let weak = weak.clone();
+            let file = file.clone();
+            menu.item(PopupMenuItem::new("Save As…").on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |pane, cx| pane.save_file(file.clone(), cx));
+            }))
+        })
     }
 }
 
-fn is_image(file: &Attachment) -> bool {
-    file.kind == "image" || file.mime_type.starts_with("image/")
+pub(crate) fn pending(name: &str, cx: &gpui::App) -> gpui::AnyElement {
+    row()
+        .max_w_full()
+        .w(px(320.))
+        .aspect_ratio(16. / 9.)
+        .gap(px(6.))
+        .rounded(px(8.))
+        .bg(cx.theme().muted)
+        .justify_center()
+        .child(Spinner::new().small())
+        .child(div().min_w_0().truncate().child(name.to_owned()))
+        .into_any_element()
 }
+
+fn preview_size(visual: Visual, ratio: Option<f32>) -> (f32, f32) {
+    let fallback = if visual == Visual::Pdf {
+        8.5 / 11.
+    } else {
+        16. / 9.
+    };
+    let ratio = ratio
+        .filter(|r| r.is_finite() && *r > 0.)
+        .unwrap_or(fallback);
+    ((280. * ratio).min(320.), (320. / ratio).min(280.))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attachment::visual;
+    #[test]
+    fn visual_files_use_bounded_swift_geometry_and_named_links_keep_their_type() {
+        let target = "https://attachments.codevisor.invalid/shot?name=screen%20recording.MP4";
+        let file = File::named(
+            attachment_id(target).unwrap(),
+            attachment_name(target).unwrap(),
+        );
+        assert_eq!(file.name, "screen recording.MP4");
+        assert_eq!(file.visual, Some(Visual::Video));
+        assert_eq!(preview_size(Visual::Image, None), (320., 180.));
+        assert_eq!(preview_size(Visual::Image, Some(0.5)), (140., 280.));
+        assert_eq!(preview_size(Visual::Image, Some(2.)), (320., 160.));
+        assert_eq!(
+            preview_size(Visual::Pdf, Some(f32::NAN)),
+            (280. * (8.5 / 11.), 280.)
+        );
+        assert_eq!(
+            visual("paper.PDF", "application/octet-stream"),
+            Some(Visual::Pdf)
+        );
+        assert_eq!(visual("notes.txt", "text/plain"), None);
+    }
+
     #[test]
     fn routing_keeps_local_files_attachments_and_web_links_distinct() {
         assert!(

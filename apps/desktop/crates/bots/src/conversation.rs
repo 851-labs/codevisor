@@ -84,11 +84,7 @@ pub(crate) enum Motion {
     Sleeping,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Attention {
-    pub unread: bool,
-    pub sequence: u64,
-}
+pub(crate) use desktop_core::navigation::Attention;
 
 #[derive(Default, Clone, Copy)]
 struct Agents {
@@ -121,6 +117,7 @@ struct Session {
     created_by_agent_id: Option<String>,
     sidebar_state: String,
     action_required: bool,
+    pending_plan_approval: bool,
     has_unread_error: bool,
     unread_count: u64,
     latest_attention_sequence: u64,
@@ -258,30 +255,11 @@ impl Conversation {
     }
 }
 
-impl Attention {
-    pub async fn toggle(self, session_id: &str, client: &Client) -> Result<()> {
-        let path = format!("/v1/sessions/{}", segment(session_id));
-        if self.unread {
-            client
-                .post::<Session>(
-                    &format!("{path}/read"),
-                    &json!({"throughSequence": self.sequence}),
-                )
-                .await?;
-        } else {
-            client
-                .post::<Session>(&format!("{path}/unread"), &json!({}))
-                .await?;
-        }
-        Ok(())
-    }
-}
-
 impl Session {
     fn activity(&self) -> Activity {
         if self.has_unread_error {
             Activity::Failed
-        } else if self.action_required || self.sidebar_state == "waitingForUser" {
+        } else if self.action_required || self.pending_plan_approval {
             Activity::NeedsInput
         } else if self.sidebar_state == "inProgress" {
             Activity::Working

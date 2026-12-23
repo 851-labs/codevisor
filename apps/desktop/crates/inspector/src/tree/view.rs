@@ -3,7 +3,7 @@ use crate::widgets::*;
 use desktop_ui::{column, icon, muted, row};
 use gpui_component::{
     ActiveTheme, Sizable,
-    input::Input,
+    input::{Copy, Escape, Input, MoveDown, Search, SelectAll},
     menu::{ContextMenuExt, PopupMenuItem},
     tooltip::Tooltip,
 };
@@ -14,6 +14,7 @@ enum Action {
     Open,
     Diff,
     Insert,
+    CopyFiles,
     Copy,
     Relative,
     Rename,
@@ -38,6 +39,7 @@ impl Action {
         }
         items.extend([
             (Self::Insert, "Insert Path in Chat"),
+            (Self::CopyFiles, "Copy"),
             (Self::Copy, "Copy Path"),
             (Self::Relative, "Copy Relative Path"),
             (Self::Download, "Download…"),
@@ -55,14 +57,37 @@ impl Tree {
             return;
         };
         match action {
-            Action::Open => self.activate(ix, cx),
+            Action::Open => self.activate(ix, Open::Keep, cx),
             Action::Diff => cx.emit(InspectorEvent::OpenDiff(path)),
             Action::Insert => cx.emit(InspectorEvent::Insert(paths::relative(
                 &self.model.root,
                 &path,
             ))),
-            Action::Copy => copy(path, cx),
-            Action::Relative => copy(paths::relative(&self.model.root, &path), cx),
+            Action::CopyFiles => {
+                if !self.model.selection.contains(&path) {
+                    self.model.select(ix, false, false);
+                }
+                self.copy_selection(cx);
+            }
+            Action::Copy | Action::Relative => {
+                let paths = if self.model.selection.contains(&path) {
+                    self.model.selected_paths()
+                } else {
+                    vec![path.as_str()]
+                };
+                if matches!(action, Action::Relative) {
+                    copy(
+                        paths
+                            .iter()
+                            .map(|p| paths::relative(&self.model.root, p))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                        cx,
+                    )
+                } else {
+                    copy(paths.join("\n"), cx)
+                }
+            }
             Action::Rename => self.begin(Edit::Rename(path), win, cx),
             Action::Download => self.download(entry, cx),
             Action::Delete => self.delete(self.model.targets(&path), win, cx),
@@ -72,11 +97,21 @@ impl Tree {
         }
     }
 
-    fn row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
+    fn row(&self, index: usize, focused: bool, cx: &Context<Self>) -> AnyElement {
         let item = &self.model.rows[index];
         let entry = item.entry.clone();
         let open = self.model.open.contains(&entry.path);
         let active = self.model.selection.contains(&entry.path);
+        let renaming = matches!(&self.form, Some(Edit::Rename(path)) if path == &entry.path);
+        let multiple = active && self.model.selection.len() > 1;
+        let selected = |ix: usize| {
+            self.model
+                .rows
+                .get(ix)
+                .is_some_and(|r| self.model.selection.contains(&r.entry.path))
+        };
+        let joins_above = active && index > 0 && selected(index - 1);
+        let joins_below = active && selected(index + 1);
         let weak = cx.weak_entity();
         let path = entry.path.clone();
         let target = entry.directory().to_owned();
@@ -96,7 +131,9 @@ impl Tree {
         } else {
             file_icon(&entry, open)
         };
-        let color = if entry.is_directory {
+        let color = if active && focused {
+            cx.theme().primary_foreground
+        } else if entry.is_directory {
             cx.theme().link
         } else {
             cx.theme().muted_foreground
@@ -104,16 +141,33 @@ impl Tree {
         row()
             .id(("entry", index))
             .w_full()
-            .h(px(22.))
-            .mb(px(1.))
+            .h(px(23.))
             .min_w_0()
             .gap(px(5.))
-            .rounded(px(5.))
+            .when(!joins_above, |s| s.rounded_t(px(6.)))
+            .when(!joins_below, |s| s.rounded_b(px(6.)))
             .pl(px(4. + 14. * item.depth as f32))
             .pr(px(6.))
             .text_size(px(12.))
             .cursor_pointer()
-            .when(active, |s| s.bg(cx.theme().primary.opacity(0.17)))
+            .when(active && focused, |s| {
+                s.bg(cx.theme().primary)
+                    .text_color(cx.theme().primary_foreground)
+            })
+            .when(active && !focused, |s| {
+                s.bg(cx.theme().foreground.opacity(0.12))
+            })
+            .when(joins_below, |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left(px(8.))
+                        .right(px(8.))
+                        .h(px(1.))
+                        .bg(color.opacity(0.18)),
+                )
+            })
             .when(!active, |s| {
                 s.hover(|s| s.bg(cx.theme().foreground.opacity(0.05)))
             })
@@ -121,29 +175,46 @@ impl Tree {
                 div()
                     .w(px(10.))
                     .flex_shrink_0()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(color)
                     .when(entry.is_directory, |s| s.child(icon(arrow, 10.))),
             )
             .child(
                 div()
                     .flex_shrink_0()
                     .text_color(color)
-                    .child(icon(glyph, 14.)),
+                    .child(icon(glyph, 15.)),
             )
-            .child(label(title))
+            .when_else(
+                renaming,
+                |s| {
+                    s.child(
+                        div()
+                            .id("rename")
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(cx.theme().foreground)
+                            .on_click(|_, _, cx| cx.stop_propagation())
+                            .child(Input::new(&self.field).xsmall().text_size(px(12.))),
+                    )
+                },
+                |s| s.child(label(title)),
+            )
             .when(entry.is_symbolic_link, |s| s.child(icon(I::Link, 10.)))
             .tooltip(move |win, cx| Tooltip::new(tooltip.clone()).build(win, cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                cx.stop_propagation();
                 this.focus.focus(window, cx);
                 let modifiers = event.modifiers();
                 let toggle = modifiers.secondary(cx);
                 let Some(ix) = this.model.index(&path) else {
                     return;
                 };
-                if toggle || modifiers.shift {
-                    this.model.select(ix, modifiers.shift, toggle);
-                } else {
-                    this.activate(ix, cx);
+                this.model.select(ix, modifiers.shift, toggle);
+                if !toggle && !modifiers.shift {
+                    this.activate(ix, Open::click(event.click_count()), cx);
                 }
                 cx.notify();
             }))
@@ -159,9 +230,14 @@ impl Tree {
                     if matches!(action, Action::Insert | Action::Download | Action::Delete) {
                         menu = menu.separator();
                     }
-                    menu = menu.item(PopupMenuItem::new(title).on_click(move |_, win, cx| {
-                        let _ = weak.update(cx, |this, cx| this.perform(action, &entry, win, cx));
-                    }));
+                    menu = menu.item(
+                        PopupMenuItem::new(title)
+                            .disabled(multiple && matches!(action, Action::Rename))
+                            .on_click(move |_, win, cx| {
+                                let _ = weak
+                                    .update(cx, |this, cx| this.perform(action, &entry, win, cx));
+                            }),
+                    );
                 }
                 menu
             })
@@ -220,62 +296,111 @@ impl Tree {
                 };
             return hint(title, text, I::Folder, cx).into_any_element();
         }
-        uniform_list(
+        let rows = uniform_list(
             "tree",
             self.model.rows.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range.map(|index| this.row(index, cx)).collect::<Vec<_>>()
+            cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                let focused = window.is_window_active()
+                    && (this.focus.is_focused(window)
+                        || matches!(this.form, Some(Edit::Rename(_))));
+                range
+                    .map(|index| this.row(index, focused, cx))
+                    .collect::<Vec<_>>()
             }),
         )
         .track_scroll(&self.scroll)
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .px(px(6.))
-        .into_any_element()
+        .size_full()
+        .px(px(10.));
+        div()
+            .id("tree-rows")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(rows)
+            .on_click(cx.listener(|this, _: &ClickEvent, win, cx| {
+                this.focus.focus(win, cx);
+                this.model.clear_selection();
+                cx.notify();
+            }))
+            .into_any_element()
     }
 }
 
 impl Render for Tree {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(picker) = &self.picker {
+            return self.picker_view(picker, cx);
+        }
         column()
             .id("file-tree")
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key))
+            .key_context(crate::keyboard::TREE)
+            .capture_action(cx.listener(|this, _: &Escape, win, cx| {
+                if !this.search.read(cx).is_composing() && !this.field.read(cx).is_composing() {
+                    this.cancel(win, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Search, win, cx| {
+                this.focus_search(win, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &Copy, win, cx| {
+                if this.focus.is_focused(win) {
+                    this.copy_selection(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &SelectAll, win, cx| {
+                if this.focus.is_focused(win) {
+                    this.model.select_all();
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, win, cx| {
+                if !win.modifiers().modified() {
+                    this.enter_results(win, cx);
+                }
+            }))
+            .capture_key_down(cx.listener(Self::key))
             .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
                 this.upload(this.model.root.clone(), files.paths().to_vec(), cx)
             }))
             .when(!self.model.root.is_empty(), |s| s.child(self.bar(cx)))
-            .when_some(self.form.as_ref(), |s, edit| {
-                s.child(
-                    row()
-                        .w_full()
-                        .px(px(8.))
-                        .pb(px(6.))
-                        .gap(px(4.))
-                        .text_size(px(11.))
-                        .child(edit.title())
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.field).small().disabled(self.busy)),
-                        )
-                        .child(
-                            tool("accept", I::Check, "Confirm", cx)
-                                .on_click(cx.listener(|this, _, win, cx| this.commit(win, cx))),
-                        )
-                        .child(tool("cancel", I::X, "Cancel", cx).on_click(cx.listener(
-                            |this, _, win, cx| {
-                                this.form = None;
-                                this.focus.focus(win, cx);
-                                cx.notify();
-                            },
-                        ))),
-                )
-            })
+            .when_some(
+                self.form
+                    .as_ref()
+                    .filter(|edit| !matches!(edit, Edit::Rename(_))),
+                |s, edit| {
+                    s.child(
+                        row()
+                            .w_full()
+                            .px(px(8.))
+                            .pb(px(6.))
+                            .gap(px(4.))
+                            .text_size(px(11.))
+                            .child(edit.title())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.field).small().disabled(self.busy)),
+                            )
+                            .child(tool("accept", I::Check, "Confirm", cx).on_click(
+                                cx.listener(|this, _, win, cx| this.commit(true, win, cx)),
+                            ))
+                            .child(tool("cancel", I::X, "Cancel", cx).on_click(cx.listener(
+                                |this, _, win, cx| {
+                                    this.form = None;
+                                    this.focus.focus(win, cx);
+                                    cx.notify();
+                                },
+                            ))),
+                    )
+                },
+            )
             .child(self.contents(cx))
             .when(self.busy, |s| s.child(muted("Working…", cx).p(px(8.))))
             .when_some(self.message.clone(), |s, msg| {
@@ -292,10 +417,11 @@ impl Render for Tree {
                         ))),
                 )
             })
+            .into_any_element()
     }
 }
 
-fn file_icon(entry: &Entry, open: bool) -> I {
+pub(super) fn file_icon(entry: &Entry, open: bool) -> I {
     if entry.is_directory {
         return if open { I::FolderOpen } else { I::Folder };
     }

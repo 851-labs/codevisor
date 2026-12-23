@@ -319,6 +319,7 @@ impl Render for Browser {
             .min_h_0()
             .min_w_0()
             .track_focus(&self.focus)
+            .capture_action(cx.listener(Self::on_escape))
             .on_key_down(cx.listener(Self::on_key));
         if self.mode == Mode::Create {
             return container.child(self.new_folder(cx));

@@ -12,7 +12,7 @@ use std::{path::PathBuf, sync::Arc};
 use crate::{
     ChatPane, controls,
     session::Attachment,
-    submission::{Busy, Edit},
+    submission::Busy,
     upload::{MAX_FILES, upload_file, upload_image},
 };
 
@@ -22,7 +22,7 @@ enum Source {
     Image(Arc<Image>),
 }
 
-enum Transfer {
+pub(crate) enum Transfer {
     Uploading,
     Ready(Attachment),
     Failed(String),
@@ -31,7 +31,7 @@ enum Transfer {
 pub(crate) struct Chip {
     name: String,
     source: Option<Source>,
-    state: Transfer,
+    pub state: Transfer,
     preview: Option<Arc<Image>>,
     task: Option<Task<()>>,
 }
@@ -102,8 +102,8 @@ impl Chip {
 
 impl ChatPane {
     pub(crate) fn observe_file(chip: &Entity<Chip>, cx: &mut Context<Self>) {
-        cx.observe(chip, |_, _, cx| {
-            cx.notify();
+        cx.observe(chip, |this, _, cx| {
+            this.attachments_changed(cx);
         })
         .detach();
     }
@@ -154,7 +154,7 @@ impl ChatPane {
                                     "Choose an image or use Files to attach other items.".into(),
                                 );
                             } else {
-                                this.add(Source::Path(path), cx);
+                                this.add(Source::Path(path), window, cx);
                             }
                         }
                         this.focus_editor(window, cx);
@@ -174,20 +174,25 @@ impl ChatPane {
         cx: &mut Context<Self>,
     ) {
         for path in paths {
-            self.add(Source::Path(path.clone()), cx);
+            self.add(Source::Path(path.clone()), window, cx);
         }
         self.focus_editor(window, cx);
     }
-    pub(crate) fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn paste(
+        &mut self,
+        item: &ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut consumed = false;
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::Image(image) => {
-                    self.add(Source::Image(Arc::new(image.clone())), cx)
+                    self.add(Source::Image(Arc::new(image.clone())), window, cx)
                 }
                 ClipboardEntry::ExternalPaths(paths) => {
                     for path in paths.paths() {
-                        self.add(Source::Path(path.clone()), cx);
+                        self.add(Source::Path(path.clone()), window, cx);
                     }
                 }
                 _ => continue,
@@ -196,8 +201,8 @@ impl ChatPane {
         }
         consumed
     }
-    fn add(&mut self, source: Source, cx: &mut Context<Self>) {
-        if self.busy == Some(Busy::Save) || matches!(self.edit, Edit::ReviseGoal(_)) {
+    fn add(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving() || self.draft.revising() {
             return;
         }
         if self.files.len() >= MAX_FILES {
@@ -224,7 +229,13 @@ impl ChatPane {
             chip.start(self.api.client.clone(), cx);
             chip
         });
-        Self::observe_file(&chip, cx);
+        cx.observe_in(&chip, window, |this, _, window, cx| {
+            this.attachments_changed(cx);
+            if this.busy == Some(Busy::Uploading) {
+                this.save_queue_edit(window, cx);
+            }
+        })
+        .detach();
         self.files.push(chip);
         cx.notify();
     }
@@ -352,9 +363,9 @@ impl ChatPane {
                     .bg(cx.theme().background.opacity(0.92))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        if this.busy != Some(Busy::Save) {
+                        if !this.saving() {
                             this.files.retain(|f| f.entity_id() != id);
-                            cx.notify();
+                            this.attachments_changed(cx);
                         }
                     })),
             )

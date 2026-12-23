@@ -8,7 +8,6 @@ use crate::{
     action::Action,
     controls::{self, tool},
     session::{Goal, Plan},
-    submission::Edit,
 };
 
 impl ChatPane {
@@ -23,7 +22,7 @@ impl ChatPane {
                 panels.push(self.todos(plan, cx).into_any_element());
             }
             if let Some(goal) = &detail.goal
-                && !matches!(self.edit, Edit::ReviseGoal(_))
+                && !self.draft.revising()
             {
                 panels.push(self.goal_banner(goal, cx).into_any_element());
             }

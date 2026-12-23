@@ -5,7 +5,12 @@ use gpui_component::{ActiveTheme, Sizable, input::Input, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
 impl BrowserPane {
-    pub(super) fn toolbar(&self, controls: &Controls, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn toolbar(
+        &self,
+        controls: &Controls,
+        titlebar: Option<crate::Titlebar>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let (label, glyph, command) = if self.page.loading {
             ("Stop", IconName::X, Command::Stop)
         } else {
@@ -15,14 +20,15 @@ impl BrowserPane {
         let background = cx.theme().background;
         let capsule = |element: Div| {
             element
-                .h(px(32.))
+                .h(px(if titlebar.is_some() { 34. } else { 32. }))
                 .rounded_full()
                 .border_1()
                 .border_color(border)
                 .bg(background)
-                .shadow_sm()
+                .when(titlebar.is_none(), |d| d.shadow_sm())
         };
         let navigation = capsule(row())
+            .when(titlebar.is_some(), |d| d.h(px(38.)).px(px(3.)))
             .flex_none()
             .child(Self::tool(
                 "Back",
@@ -31,6 +37,9 @@ impl BrowserPane {
                 self.page.back,
                 cx,
             ))
+            .when(titlebar.is_some(), |d| {
+                d.child(div().h(px(21.)).w(px(1.)).bg(border))
+            })
             .child(Self::tool(
                 "Forward",
                 IconName::ChevronRight,
@@ -41,16 +50,14 @@ impl BrowserPane {
         let location = capsule(row())
             .flex_1()
             .min_w_0()
-            .max_w(px(720.))
-            .pl(px(14.))
+            .max_w(px(if titlebar.is_some() { 600. } else { 720. }))
+            .pl(px(if controls.editing { 14. } else { 33. }))
             .when(controls.editing, |d| d.border_color(cx.theme().ring))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(Self::input(&controls.address)),
-            )
+            .child(div().flex_1().min_w_0().overflow_hidden().child(
+                Self::input(&controls.address).when(!controls.editing, |field| {
+                    field.text_align(gpui::TextAlign::Center)
+                }),
+            ))
             .when(self.page.zoom != 100, |d| {
                 let icon = if self.page.zoom < 100 {
                     IconName::ZoomOut
@@ -64,21 +71,41 @@ impl BrowserPane {
         row()
             .flex_none()
             .w_full()
-            .h(px(44.))
-            .px(px(10.))
             .gap(px(8.))
-            .border_b_1()
-            .border_color(cx.theme().border)
+            .map(|d| match titlebar {
+                Some(insets) => d
+                    .h(px(52.))
+                    .pl(px(7. + insets.leading))
+                    .pr(px(insets.trailing.max(84. + insets.leading)))
+                    .window_control_area(gpui::WindowControlArea::Drag),
+                None => d
+                    .h(px(44.))
+                    .px(px(10.))
+                    .border_b_1()
+                    .border_color(cx.theme().border),
+            })
             .bg(cx.theme().background)
             .child(navigation)
-            .child(row().flex_1().min_w_0().justify_center().child(location))
-            .child(Self::tool(
-                "Find on page",
-                IconName::Search,
-                Command::Find,
-                true,
-                cx,
-            ))
+            .child(
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .justify_center()
+                    .gap(px(8.))
+                    .child(location)
+                    .when(!controls.downloads.read(cx).is_empty(), |d| {
+                        d.child(self.downloads_button(controls, cx))
+                    }),
+            )
+            .when(titlebar.is_none(), |d| {
+                d.child(Self::tool(
+                    "Find on page",
+                    IconName::Search,
+                    Command::Find,
+                    true,
+                    cx,
+                ))
+            })
     }
 
     pub(super) fn find_bar(&self, c: &Controls, cx: &mut Context<Self>) -> impl IntoElement {
@@ -182,6 +209,7 @@ impl BrowserPane {
         let first_search = c.suggestions.items.iter().position(|s| s.search);
         let mut list = column()
             .id("browser-results")
+            .track_scroll(&c.results_scroll)
             .occlude()
             .w_full()
             .max_w(px(720.))
@@ -230,6 +258,7 @@ impl BrowserPane {
                 row()
                     .id(("browser-completion", index))
                     .role(Role::Button)
+                    .aria_selected(selected)
                     .cursor_pointer()
                     .w_full()
                     .flex_none()
@@ -276,7 +305,7 @@ impl BrowserPane {
         Self::button(label, command, enabled, cx).child(icon(glyph, 15.))
     }
 
-    fn button(
+    pub(crate) fn button(
         label: &'static str,
         command: Command,
         enabled: bool,

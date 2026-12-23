@@ -1,6 +1,6 @@
 use super::controls::{MenuItem, popup};
 use super::*;
-use crate::machine::{Invite, Machine, date, is_local};
+use crate::machine::{Invite, Machine, date};
 use chrono::{Local, Utc};
 use std::rc::Rc;
 
@@ -128,12 +128,12 @@ impl View<'_, '_> {
                 None
             }
         });
-        let subtitle = if machine.is_current {
+        let subtitle = if machine.is_current && !api.server.is_relayed() {
             api.server.base_url()
         } else {
             "Codevisor Cloud"
         };
-        let status = machine.status(is_local(api.server.base_url()), Utc::now());
+        let status = machine.status(!api.server.is_remote(), Utc::now());
         let theme = self.cx.theme();
         let id = machine.id.clone();
         let items = Rc::new(self.actions_for(machine));
@@ -179,8 +179,7 @@ impl View<'_, '_> {
             },
         ));
         if let Some(lan) = &self.pane.lan {
-            if lan.denied && cfg!(target_os = "macos") && is_local(self.pane.api.server.base_url())
-            {
+            if lan.denied && cfg!(target_os = "macos") && !self.pane.api.server.is_remote() {
                 line = line.child(self.button("network-settings","Open System Settings",|_,cx| {
                     cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork");
                 }));
@@ -206,7 +205,7 @@ impl View<'_, '_> {
         let Some(machine) = data.machine(id) else {
             return self.note("This machine is no longer on your account.");
         };
-        let local = is_local(self.pane.api.server.base_url());
+        let local = !self.pane.api.server.is_remote();
         let mut info = vec![self.line("Status", machine.status(local, Utc::now()))];
         if let Some(os) = machine.os.as_deref() {
             info.push(
@@ -234,7 +233,9 @@ impl View<'_, '_> {
         if machine.is_current
             && let Some(server) = &data.info
         {
-            info.push(self.line("Server URL", self.pane.api.server.base_url().to_owned()));
+            if !self.pane.api.server.is_relayed() {
+                info.push(self.line("Server URL", self.pane.api.server.base_url().to_owned()));
+            }
             info.push(self.line("Version", server.version.clone()));
             if let Some(arch) = &server.arch {
                 info.push(self.line("Architecture", arch.clone()));

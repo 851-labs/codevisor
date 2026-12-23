@@ -18,7 +18,7 @@ Build from the full checkout. Terminal fonts and harness marks are compiled from
 
 ## Develop
 
-The Node wrapper sets the working directory so Cargo uses the local manifest, lockfile and toolchain. The default development profile enables incremental compilation with debug symbols off. Use package-specific tests to avoid relinking unrelated panes.
+The Node wrapper sets the working directory so Cargo uses the local manifest, lockfile and toolchain. The default development profile enables incremental compilation with debug symbols off. Use package-specific tests to avoid relinking unrelated panes. After building, use `node apps/desktop/dev.mjs run --no-build` to relaunch the last debug binary with its compiled features. Omit that option after editing the source.
 
 ```sh
 node apps/desktop/dev.mjs build --locked
@@ -48,9 +48,9 @@ This is a development client. Feature and visual parity with Swift have not been
 The default build includes the workspace sidebar, split panes, chat, transcript, project and worktree creation, files and Git inspector, terminal, embedded browser, Bots, account and machine views, settings, and notifications. Use the command palette in the sidebar to see available actions. The browser needs WebKitGTK 4.1 version 2.42 or newer on Linux and an X11 window for embedding.
 
 - To exercise account sign-in in a debug build, set `CODEVISOR_DESKTOP_CLOUD` to your development Cloud URL. The launcher registers a worktree-specific callback scheme on macOS. Windows and Linux callback registration is incomplete.
-- Direct server connections work independently of account sign-in. The relay library is separate. The account UI cannot yet establish a trusted relay connection.
-- For voice calls, screen sharing and the simulator, use `node apps/desktop/dev.mjs run --features screen,voice`. This pulls in the WebRTC and media stacks and requires compatible server features. These are experimental paths.
-- Layouts persist per machine. Unsent text can be lost on restart. Native menus, keyboard shortcuts, accessibility, browser downloads, plug-in behavior, media previews and system integrations need further comparison with Swift.
+- Direct server connections work independently of account sign-in. Enable `--features relay` to connect to a Cloud machine using its pinned identity. Use the worktree Cloud for testing.
+- For voice calls, screen sharing and the simulator, use `node apps/desktop/dev.mjs run --features relay,screen,voice`. This pulls in the WebRTC and media stacks and requires compatible server features. These are experimental paths.
+- Layouts and draft text persist in the Rust profile. Workspace sections and workspace ordering sync over the server. Pins, row details, and grouping are local to this profile. Native menus, keyboard shortcuts, accessibility, browser downloads, plug-in behavior, media previews and system integrations need further comparison with Swift.
 - This client has its own local settings. It has no auto-updater or production startup integration. The Swift clients remain the reference for interaction and appearance.
 
 For a local regression run with the default app features, use the commands below. The last command reads from the running worktree server.

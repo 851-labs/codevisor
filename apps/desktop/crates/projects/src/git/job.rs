@@ -159,10 +159,8 @@ async fn clone_to_completion(
     }
 }
 
-const LIVE_EVENTS: &str = "/v1/events/socket?since=9007199254740991&sync=1";
-
 async fn logs(client: &Client, id: &str, updates: &Updates) -> Result<()> {
-    let mut socket = client.socket(LIVE_EVENTS).await?;
+    let mut socket = client.socket(crate::LIVE_EVENTS).await?;
     while let Some(frame) = socket.next().await {
         let frame = frame?;
         if frame.is_close() {

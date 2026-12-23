@@ -1,4 +1,5 @@
 mod cookies;
+mod download;
 mod handlers;
 
 use super::{Action, Config, Event, Events, Failure, Frame, Snapshot};
@@ -9,7 +10,6 @@ use ::windows::{
 use anyhow::{Context, Result};
 use gpui::{AnyElement, App, Window, canvas, prelude::*};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use sha2::{Digest, Sha256};
 use std::{
     cell::{Cell, OnceCell},
     path::PathBuf,
@@ -71,12 +71,7 @@ impl WebView {
                 .join("WebView2");
         if let Config::Browser(proxy) = config {
             let origin = proxy.base.origin().ascii_serialization();
-            folder.push(
-                Sha256::digest(origin.as_bytes())
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>(),
-            );
+            folder.push(&proxy.profile);
             unsafe {
                 options.set_additional_browser_arguments(format!(
                     "--proxy-server={origin} --proxy-bypass-list=<-loopback>"

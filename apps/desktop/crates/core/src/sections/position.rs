@@ -5,7 +5,7 @@ use uuid::Uuid;
 // See packages/api/src/workspace-position.ts.
 const MAX_EPOCH: i64 = 0xffff_ffff_ffff;
 
-pub(crate) fn valid(position: &str) -> bool {
+pub fn valid(position: &str) -> bool {
     (13..=1024).contains(&position.len())
         && !position.ends_with('0')
         && position
@@ -13,7 +13,7 @@ pub(crate) fn valid(position: &str) -> bool {
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub(crate) fn initial(created_at: &str, id: &str) -> String {
+pub fn initial(created_at: &str, id: &str) -> String {
     let epoch = DateTime::parse_from_rfc3339(created_at)
         .map(|date| date.timestamp_millis())
         .unwrap_or_default()
@@ -21,7 +21,7 @@ pub(crate) fn initial(created_at: &str, id: &str) -> String {
     format!("{:012x}{}", MAX_EPOCH - epoch, suffix(id))
 }
 
-pub(crate) fn between(lower: Option<&str>, upper: Option<&str>, id: &str) -> Option<String> {
+pub fn between(lower: Option<&str>, upper: Option<&str>, id: &str) -> Option<String> {
     if !lower.is_none_or(valid)
         || !upper.is_none_or(valid)
         || lower.zip(upper).is_some_and(|(a, b)| a >= b)

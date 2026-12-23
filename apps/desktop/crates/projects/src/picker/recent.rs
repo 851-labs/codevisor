@@ -1,0 +1,230 @@
+use std::collections::HashMap;
+
+use gpui::Global;
+
+use crate::{
+    catalog::{Catalog, Recent},
+    paths,
+};
+
+pub(super) const COLUMNS: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Retry {
+    Projects,
+    Folders,
+}
+
+#[derive(Default)]
+pub(super) struct Cache(HashMap<String, Vec<Recent>>);
+
+impl Global for Cache {}
+
+#[derive(Default)]
+pub(super) struct Folders {
+    pub items: Vec<Recent>,
+    selected_path: Option<String>,
+}
+
+impl Cache {
+    pub fn record(&mut self, machine: &str, folders: &[Recent]) {
+        self.0.insert(machine.to_owned(), folders.to_vec());
+    }
+
+    pub fn folders(&self, machine: &str) -> Option<Vec<Recent>> {
+        self.0.get(machine).cloned()
+    }
+}
+
+impl Folders {
+    pub fn retry<'a>(
+        &self,
+        projects_error: Option<&'a str>,
+        folders_error: Option<&'a str>,
+    ) -> Option<(Retry, &'a str)> {
+        if let Some(message) = projects_error {
+            return Some((Retry::Projects, message));
+        }
+        if self.items.is_empty() {
+            return folders_error.map(|message| (Retry::Folders, message));
+        }
+        None
+    }
+
+    pub fn replace(&mut self, mut items: Vec<Recent>, catalog: Option<&Catalog>) {
+        catalog
+            .unwrap_or(&Catalog::default())
+            .suggestions(&mut items);
+        self.selected_path = self.selected_path.as_deref().and_then(|selected| {
+            items
+                .iter()
+                .find(|item| paths::same_folder(&item.path, selected))
+                .map(|item| item.path.clone())
+        });
+        self.items = items;
+    }
+
+    pub fn filter(&mut self, catalog: &Catalog) {
+        let items = std::mem::take(&mut self.items);
+        self.replace(items, Some(catalog));
+    }
+
+    pub fn select(&mut self, path: Option<&str>) {
+        self.selected_path = path.and_then(|path| {
+            self.items
+                .iter()
+                .find(|item| item.path == path)
+                .map(|item| item.path.clone())
+        });
+    }
+
+    pub fn selected(&self) -> Option<&str> {
+        self.selected_path.as_deref()
+    }
+
+    pub fn navigate(&mut self, key: &str) -> Option<usize> {
+        let last = self.items.len().checked_sub(1)?;
+        let current = self
+            .items
+            .iter()
+            .position(|item| Some(item.path.as_str()) == self.selected());
+        let index = match (key, current) {
+            ("home", _) => 0,
+            ("end", _) => last,
+            ("up" | "down" | "left" | "right", None) => 0,
+            ("up", Some(i)) => i.saturating_sub(COLUMNS),
+            ("down", Some(i)) => (i + COLUMNS).min(last),
+            ("left", Some(i)) => i.saturating_sub(1),
+            ("right", Some(i)) => (i + 1).min(last),
+            _ => return None,
+        };
+        self.selected_path = Some(self.items[index].path.clone());
+        Some(index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn folders(paths: &[&str]) -> Vec<Recent> {
+        paths
+            .iter()
+            .map(|path| Recent {
+                path: (*path).into(),
+                name: String::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn registration_errors_block_cached_tiles_but_refresh_errors_keep_them_available() {
+        let mut grid = Folders::default();
+        assert_eq!(
+            grid.retry(None, Some("No folders")),
+            Some((Retry::Folders, "No folders"))
+        );
+        grid.replace(folders(&["/docs"]), None);
+        assert_eq!(grid.retry(None, Some("Offline")), None);
+        assert_eq!(
+            grid.retry(Some("No projects"), Some("Offline")),
+            Some((Retry::Projects, "No projects"))
+        );
+        assert_eq!(
+            grid.retry(Some("No projects"), None),
+            Some((Retry::Projects, "No projects"))
+        );
+        assert_eq!(grid.retry(None, None), None);
+    }
+
+    #[test]
+    fn cached_tiles_exclude_invalid_paths_while_waiting_for_the_registration_list() {
+        let mut grid = Folders::default();
+        grid.replace(
+            folders(&["relative", "", r"D:\Code\Docs", "d:/code/docs/", "/web"]),
+            None,
+        );
+        assert_eq!(grid.items.len(), 2);
+        assert_eq!(grid.items[0].name, "Docs");
+        grid.select(Some(r"D:\Code\Docs"));
+        let mut catalog = Catalog::default();
+        catalog.adopt(
+            &serde_json::from_value(json!({
+                "id":"p","name":"Docs","createdAt":"2026-04-01",
+                "locations":[{"folderPath":"D:/CODE/Docs"}]
+            }))
+            .unwrap(),
+        );
+        grid.filter(&catalog);
+        assert_eq!(grid.selected(), None);
+        assert_eq!(grid.items.len(), 1);
+        assert_eq!(grid.items[0].path, "/web");
+    }
+
+    #[test]
+    fn a_refresh_follows_the_selected_path_and_never_submits_the_replacement_tile() {
+        let mut grid = Folders::default();
+        grid.replace(folders(&["/one", "/two", r"C:\src\App"]), None);
+        grid.select(Some(r"C:\src\App"));
+        grid.replace(
+            folders(&["c:/SRC/app/", "/unrelated"]),
+            Some(&Catalog::default()),
+        );
+        assert_eq!(grid.selected(), Some("c:/SRC/app/"));
+        assert_eq!(grid.items[0].name, "app");
+        let mut catalog = Catalog::default();
+        catalog.adopt(
+            &serde_json::from_value(json!({
+                "id":"p", "name":"App", "createdAt":"2026-01-01",
+                "locations":[{"folderPath": r"C:\src\App"}]
+            }))
+            .unwrap(),
+        );
+        grid.filter(&catalog);
+        assert_eq!(grid.items[0].path, "/unrelated");
+        assert_eq!(grid.selected(), None);
+        grid.select(Some("c:/SRC/app/"));
+        assert_eq!(grid.selected(), None);
+    }
+
+    #[test]
+    fn keyboard_moves_by_tile_and_row_with_a_partial_last_row() {
+        let mut grid = Folders::default();
+        assert_eq!(grid.navigate("down"), None);
+        grid.replace(folders(&["/a", "/b", "/c", "/d", "/e", "/f"]), None);
+        for (key, path) in [
+            ("right", "/a"),
+            ("right", "/b"),
+            ("down", "/f"),
+            ("down", "/f"),
+            ("left", "/e"),
+            ("up", "/a"),
+            ("left", "/a"),
+            ("end", "/f"),
+            ("home", "/a"),
+        ] {
+            grid.navigate(key);
+            assert_eq!(grid.selected(), Some(path), "{key}");
+        }
+        grid.select(None);
+        assert_eq!(grid.selected(), None);
+    }
+
+    #[test]
+    fn recommendations_are_cached_per_machine_and_refiltered_on_reopen() {
+        let mut cache = Cache::default();
+        cache.record("work", &folders(&["/one", "/one/", "/two"]));
+        cache.record("home", &folders(&[r"D:\a"]));
+        let mut grid = Folders::default();
+        grid.replace(cache.folders("work").unwrap(), Some(&Catalog::default()));
+        assert_eq!(
+            grid.items
+                .iter()
+                .map(|item| item.path.as_str())
+                .collect::<Vec<_>>(),
+            ["/one", "/two"]
+        );
+        assert!(cache.folders("unknown").is_none());
+    }
+}

@@ -1,10 +1,10 @@
 use super::{Editor, Operation, Target};
-use crate::sheet;
-use desktop_ui::{column, muted, row};
-use gpui::{
-    Context, Div, FontWeight, IntoElement, Render, Window, div, img, linear_color_stop,
-    linear_gradient, prelude::*, px, rgb,
+use crate::{
+    avatar::{avatar, symbol},
+    sheet,
 };
+use desktop_ui::{column, muted, row};
+use gpui::{Context, Div, FontWeight, IntoElement, Render, Role, Window, div, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -14,9 +14,11 @@ use gpui_component::{
 };
 
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut content = sheet::body()
-            .child(self.header(cx))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut content = column()
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(20.))
             .child(self.identity(cx));
         if let Some(bot) = self.target.edited() {
             content = content.child(self.project_section(bot, cx));
@@ -40,6 +42,7 @@ impl Render for Editor {
                                     .small()
                                     .ghost()
                                     .label("Retry")
+                                    .disabled(self.operation.is_some())
                                     .on_click(cx.listener(|editor, _, _, cx| editor.load(cx))),
                             )
                         },
@@ -48,17 +51,28 @@ impl Render for Editor {
         }
 
         let saving = matches!(self.operation, Some(Operation::Saving));
-        content.child(sheet::buttons(
-            self.target.confirm_title(),
-            self.can_save(cx),
-            saving,
-            cx,
-        ))
+        let room = (f32::from(window.viewport_size().height) - 320.).max(160.);
+        sheet::body()
+            .child(self.header(window, cx))
+            .child(
+                column()
+                    .id("bot-form")
+                    .w_full()
+                    .max_h(px(room))
+                    .overflow_y_scroll()
+                    .child(content),
+            )
+            .child(sheet::buttons(
+                self.target.confirm_title(),
+                self.can_save(cx),
+                saving,
+                cx,
+            ))
     }
 }
 
 impl Editor {
-    fn header(&self, cx: &mut Context<Self>) -> Div {
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let value = self.name.read(cx).value();
         let title = match &self.target {
             Target::Fork(_) => "Fork Bot",
@@ -68,7 +82,7 @@ impl Editor {
         let mut header = column()
             .items_center()
             .gap(px(10.))
-            .child(self.avatar(cx))
+            .child(self.avatar(window, cx))
             .child(sheet::title(title.to_owned()).max_w_full().truncate());
         if let Some(bot) = self.target.edited() {
             let count = bot.projects.len()
@@ -80,50 +94,36 @@ impl Editor {
             header = header.child(
                 muted(format!("{} · {count} {unit}", self.machine_name()), cx)
                     .text_size(px(12.))
+                    .max_w_full()
+                    .truncate()
                     .mt(px(-6.)),
             );
         }
         header
     }
 
-    fn avatar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn avatar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = self
             .mascot
             .as_ref()
             .and_then(|mascot| self.art.portrait(mascot, cx));
-        let fill = linear_gradient(
-            180.,
-            linear_color_stop(rgb(0xf7f7f7), 0.),
-            linear_color_stop(rgb(0xe0e0e0), 1.),
-        );
-        let mut avatar = div()
-            .id("bot-avatar")
-            .group("bot-avatar")
-            .relative()
-            .size(px(72.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0()
-            .bg(fill)
-            .rounded_full()
-            .overflow_hidden()
-            .cursor_pointer()
-            .tab_index(0)
-            .tooltip(|window, cx| Tooltip::new("Edit Mascot").build(window, cx))
-            .on_click(cx.listener(|editor, _, window, cx| editor.customize(window, cx)));
-        if let Some(look) = look {
-            avatar = avatar.child(
-                img(look)
-                    .absolute()
-                    .top(px(-2.88))
-                    .left(px(-11.52))
-                    .size(px(95.04)),
-            );
-        } else if self.setup.is_some() {
-            avatar = avatar.child(Spinner::new().small());
+        if self.setup.is_some() {
+            return row()
+                .size(px(72.))
+                .justify_center()
+                .child(Spinner::new().small())
+                .into_any_element();
         }
-        avatar.child(
+        let fallback = self
+            .target
+            .edited()
+            .and_then(|bot| bot.symbol_name.as_deref());
+        let face = avatar(symbol(fallback), look, 72.);
+        if self.operation.is_some() || self.mascot.is_none() {
+            return face.into_any_element();
+        }
+        let focused = self.avatar_focus.is_focused(window);
+        let face = face.child(
             row()
                 .absolute()
                 .bottom_0()
@@ -134,10 +134,27 @@ impl Editor {
                 .text_color(gpui::white())
                 .text_size(px(14.4))
                 .font_weight(FontWeight::SEMIBOLD)
-                .opacity(0.)
+                .opacity(if focused { 1. } else { 0. })
                 .group_hover("bot-avatar", |style| style.opacity(1.))
                 .child("edit"),
-        )
+        );
+        div()
+            .id("bot-avatar")
+            .group("bot-avatar")
+            .role(Role::Button)
+            .aria_label("Edit Mascot")
+            .track_focus(&self.avatar_focus)
+            .tab_index(0)
+            .rounded_full()
+            .m(px(-3.))
+            .border(px(3.))
+            .border_color(gpui::transparent_black())
+            .focus_visible(|s| s.border_color(cx.theme().primary))
+            .cursor_pointer()
+            .tooltip(|window, cx| Tooltip::new("Edit Mascot").build(window, cx))
+            .on_click(cx.listener(|editor, _, window, cx| editor.customize(window, cx)))
+            .child(face)
+            .into_any_element()
     }
 
     fn transfer_agents(&self, source: &str, cx: &Context<Self>) -> Div {

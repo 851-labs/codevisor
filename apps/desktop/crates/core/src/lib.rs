@@ -1,8 +1,9 @@
 mod client;
 mod endpoint;
 pub mod navigation;
+pub mod sections;
 
-pub use client::{Client, ServerError, Socket, checked};
+pub use client::{Client, ConnectionId, ServerError, Socket, checked};
 pub use endpoint::segment;
 
 use tokio::task::JoinHandle;

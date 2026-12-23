@@ -10,6 +10,13 @@ pub struct PageError {
 }
 
 impl PageError {
+    pub fn missing_profile() -> Self {
+        Self {
+            title: "Browser profile unavailable",
+            detail: "Reconnect to identify the browser profile for this machine.".into(),
+        }
+    }
+
     pub fn plugin(failure: plugin::Failure) -> Self {
         Self {
             title: "Couldn't load this plugin pane",

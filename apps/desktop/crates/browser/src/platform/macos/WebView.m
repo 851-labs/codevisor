@@ -5,8 +5,8 @@
 // Network.framework proxy configurations are per website data store. Never
 // change the default WebKit store or the system's proxy settings.
 static WKWebsiteDataStore *CVBBrowserStore(NSDictionary *proxy) API_AVAILABLE(macos(14.0)) {
-    NSString *origin = proxy[@"origin"];
-    NSString *name = [@"codevisor-desktop:browser:" stringByAppendingString:origin];
+    NSString *key = proxy[@"profile"];
+    NSString *name = [@"codevisor-desktop:browser:" stringByAppendingString:key];
     NSData *bytes = [name dataUsingEncoding:NSUTF8StringEncoding];
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, digest);
@@ -83,6 +83,15 @@ static NSArray<NSString *> *CVBObserved(void) {
     BOOL newTab = !action.targetFrame || (action.navigationType == WKNavigationTypeLinkActivated &&
         ((action.modifierFlags & NSEventModifierFlagCommand) || action.buttonNumber == 2));
     unsigned frame = newTab ? 2 : (action.targetFrame.mainFrame ? 0 : 1);
+    if (@available(macOS 11.3, *)) {
+        if (_context && !_plugin && action.shouldPerformDownload) {
+            if ([action.request.URL.scheme.lowercaseString isEqualToString:@"blob"]) {
+                reply(WKNavigationActionPolicyDownload);
+                return;
+            }
+            frame = 0;
+        }
+    }
     if (!_context || !cvb_allow(_context, action.request.URL.absoluteString.UTF8String, frame)) {
         reply(WKNavigationActionPolicyCancel);
         return;
@@ -113,7 +122,14 @@ static NSArray<NSString *> *CVBObserved(void) {
             }
         }
     }
-    if (!response.canShowMIMEType) {
+    BOOL attachment = NO;
+    if ([response.response isKindOfClass:NSHTTPURLResponse.class]) {
+        NSString *value = [(NSHTTPURLResponse *)response.response valueForHTTPHeaderField:@"Content-Disposition"];
+        NSString *type = [[value componentsSeparatedByString:@";"].firstObject
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        attachment = [type.lowercaseString isEqualToString:@"attachment"];
+    }
+    if (!response.canShowMIMEType || attachment) {
         if (@available(macOS 11.3, *)) {
             if (!_plugin) {
                 reply(WKNavigationResponsePolicyDownload);
@@ -176,18 +192,6 @@ static NSArray<NSString *> *CVBObserved(void) {
 - (void)webView:(WKWebView *)web navigationResponse:(WKNavigationResponse *)response
         didBecomeDownload:(WKDownload *)download API_AVAILABLE(macos(11.3)) {
     download.delegate = self;
-}
-
-- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response
-        suggestedFilename:(NSString *)name completionHandler:(void (^)(NSURL *))reply API_AVAILABLE(macos(11.3)) {
-    _loading = NO;
-    [self publish];
-    if (_plugin || !_web.window) { reply(nil); return; }
-    NSSavePanel *panel = [NSSavePanel savePanel];
-    panel.nameFieldStringValue = name.lastPathComponent;
-    [panel beginSheetModalForWindow:_web.window completionHandler:^(NSModalResponse result) {
-        reply(result == NSModalResponseOK ? panel.URL : nil);
-    }];
 }
 
 - (void)webView:(WKWebView *)web runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters

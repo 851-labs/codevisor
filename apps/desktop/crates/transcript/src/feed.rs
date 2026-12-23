@@ -56,7 +56,7 @@ struct Session {
 
 impl Session {
     fn install(&mut self, page: Page) {
-        self.cursor = page.event_cursor;
+        self.cursor = self.cursor.max(page.event_cursor);
         self.history.snapshot(page);
         self.snapshot = false;
         self.changed = true;
@@ -98,6 +98,7 @@ impl Session {
                 self.snapshot = true;
             }
         } else {
+            self.changed |= self.history.apply_interaction(event.id, p);
             self.refresh = true;
             self.snapshot = matches!(
                 event.kind.as_str(),
@@ -193,6 +194,12 @@ impl Session {
 
     async fn publish(&mut self, tx: &Sender<Update>) -> Result<()> {
         if std::mem::take(&mut self.changed) {
+            // Parse attachment positions and long block boundaries off the UI thread.
+            for turn in &self.history.turns {
+                if turn.item.role == "assistant" {
+                    turn.segments();
+                }
+            }
             tx.send(Update::History(self.history.clone())).await?;
         }
         if std::mem::take(&mut self.refresh) {
@@ -284,6 +291,7 @@ pub(crate) async fn run(api: Api, rx: Receiver<Request>, tx: Sender<Update>) -> 
                     if offline {
                         tx.send(Update::Connection(None)).await?;
                         offline=false;
+                        session.refresh=true;
                     }
                     failures=0;
                     if event.payload["sessionUpdate"]=="agent_message_patch"
@@ -291,8 +299,15 @@ pub(crate) async fn run(api: Api, rx: Receiver<Request>, tx: Sender<Update>) -> 
                         session.refresh=true;
                         break
                     }
-                    if session.apply(event).is_err() || session.snapshot {
+                    if session.apply(event).is_err() {
                         session.refresh=true;
+                        break
+                    }
+                    if session.snapshot {
+                        session.refresh=true;
+                        if session.changed {
+                            session.publish(&tx).await?;
+                        }
                         break
                     }
                     connection=receive(socket);
@@ -421,5 +436,53 @@ mod tests {
         .unwrap();
         assert!(!s.changed);
         assert!(s.history.before.is_none());
+    }
+}
+
+#[cfg(test)]
+mod question_events {
+    use super::*;
+    use crate::{
+        rows::{Disclosure, Line, timeline},
+        tests::{assistant, page},
+    };
+    use serde_json::json;
+
+    #[test]
+    fn an_answer_arrives_before_the_next_history_page_and_survives_a_tail_only_refresh() {
+        let mut s = Session::default();
+        s.install(page(
+            vec![assistant("turn", 1), assistant("newer", 2)],
+            8,
+            None,
+        ));
+        let mut question = json!({
+            "chatItemId":"turn","sessionUpdate":"question","questionId":"request",
+            "questions":[{"id":"branch","question":"Target?","options":[],"allowsOther":true}]
+        });
+        let event = |id, payload| Event {
+            id,
+            previous_event_id: None,
+            kind: "session.output".into(),
+            payload,
+        };
+        s.apply(event(9, question.clone())).unwrap();
+        let rows = timeline(&s.history, &Disclosure::default());
+        assert_eq!(rows.first().unwrap().id(), "question:request");
+        assert!(!s.history.turns[0].item.is_generating);
+        question["sessionUpdate"] = "question_resolved".into();
+        question["outcome"] = "answered".into();
+        question["answers"] = json!({"branch":{"answers":["main"]}});
+        s.apply(event(10, question)).unwrap();
+        s.install(page(vec![assistant("newer", 2)], 10, Some("before")));
+        let rows = timeline(&s.history, &Disclosure::default());
+        let Line::Interaction(row) = &rows[0] else {
+            panic!("expected the answer at the original position")
+        };
+        assert!(
+            matches!(&row.content, crate::interaction::Content::Summary(answer)
+            if answer.title == "Answered 1 question" && answer.lines[0].answer == "main")
+        );
+        assert!(s.history.questions.current().is_none());
     }
 }

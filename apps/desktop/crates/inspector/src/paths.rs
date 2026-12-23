@@ -13,20 +13,61 @@ pub fn fs(resource: &str, path: &str) -> String {
     format!("/v1/fs/{resource}?path={}", segment(path))
 }
 
-fn windows(path: &str) -> bool {
+pub(crate) fn windows(path: &str) -> bool {
     path.starts_with(r"\\")
         || matches!(path.as_bytes(), [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic())
+}
+
+pub(crate) fn same_windows_path(left: &str, right: &str) -> bool {
+    let normalized = |byte: u8| match byte {
+        b'\\' => b'/',
+        byte => byte.to_ascii_lowercase(),
+    };
+    left.len() == right.len()
+        && left
+            .bytes()
+            .map(normalized)
+            .eq(right.bytes().map(normalized))
+}
+
+pub(crate) fn renamed(path: &str, from: &str, to: &str) -> Option<String> {
+    if from.is_empty() || to.is_empty() || from == to {
+        return None;
+    }
+    let (prefix, suffix) = path.split_at_checked(from.len())?;
+    let windows = windows(from);
+    if prefix != from && !(windows && same_windows_path(prefix, from)) {
+        return None;
+    }
+    if suffix.is_empty() {
+        return Some(to.to_owned());
+    }
+    let child = if windows {
+        suffix.strip_prefix(['/', '\\'])?
+    } else {
+        suffix.strip_prefix('/')?
+    };
+    Some(join(to, child))
 }
 
 pub fn absolute(cwd: &str, path: &str) -> String {
     if cwd.is_empty() || path.starts_with('/') || windows(path) || path.starts_with("~/") {
         return path.to_owned();
     }
+    join(cwd, path)
+}
+
+fn join(cwd: &str, path: &str) -> String {
     if windows(cwd) {
+        let separator = if cwd.as_bytes().get(2) == Some(&b'/') {
+            "/"
+        } else {
+            "\\"
+        };
         return format!(
-            "{}\\{}",
+            "{}{separator}{}",
             cwd.trim_end_matches(['/', '\\']),
-            path.replace('/', "\\")
+            path.replace(['/', '\\'], separator)
         );
     }
     format!("{}/{}", cwd.trim_end_matches('/'), path)
@@ -91,6 +132,7 @@ mod tests {
     fn server_paths_are_independent_of_client_os() {
         for (root, path, expected) in [
             ("/", "src/test.rs", "/src/test.rs"),
+            ("C:/work", "src/a", "C:/work/src/a"),
             ("/app/", "tools/a\\b", "/app/tools/a\\b"),
             (r"C:\", "src/a", r"C:\src\a"),
             (r"\\server\share", "README", r"\\server\share\README"),
@@ -103,6 +145,28 @@ mod tests {
         assert_eq!(relative("/repo", "/repo2/a"), "/repo2/a");
         assert_eq!(absolute("/repo", "/other/a"), "/other/a");
         assert_eq!(absolute("/repo", "~/a"), "~/a");
+    }
+
+    #[test]
+    fn follow_rename_matches_the_file_or_a_descendant_on_the_server_os() {
+        let file = |path| renamed(path, "/repo/docs", "/repo/notes");
+        assert_eq!(file("/repo/docs").as_deref(), Some("/repo/notes"));
+        assert_eq!(
+            file("/repo/docs/🦊.md").as_deref(),
+            Some("/repo/notes/🦊.md")
+        );
+        assert!(file("/repo/docs_old/a").is_none());
+        assert!(file(r"/repo/docs\a").is_none());
+        assert!(file("/repo/Docs").is_none());
+        assert!(file("/repo/🐌").is_none());
+        assert_eq!(
+            renamed("c:/project/a.md", r"C:\Project", r"C:\Work").as_deref(),
+            Some(r"C:\Work\a.md")
+        );
+        assert_eq!(
+            renamed(r"C:\old\dir\a.md", "C:/old", "C:/new").as_deref(),
+            Some("C:/new/dir/a.md")
+        );
     }
 
     #[test]

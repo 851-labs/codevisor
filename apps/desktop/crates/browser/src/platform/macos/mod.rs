@@ -1,9 +1,11 @@
+mod download;
 use super::{Action, Config, Event, Events, Failure, Frame, Snapshot};
 use crate::{
     commands,
     cookies::{Change, Cookie},
 };
 use anyhow::{Context as _, Result};
+pub(crate) use download::finished;
 use futures::channel::oneshot;
 use gpui::{AnyElement, App, Focusable, IntoElement, NativeView, Window};
 use gpui_component::ActiveTheme;
@@ -38,7 +40,7 @@ impl WebView {
             Config::Browser(proxy) => {
                 let endpoint = &proxy.base;
                 let config = json!({
-                    "origin": endpoint.origin().ascii_serialization(),
+                    "profile": proxy.profile,
                     "host": endpoint.host_str().context("Missing machine host")?.trim_matches(['[', ']']),
                     "port": endpoint.port_or_known_default().context("Missing machine port")?.to_string(),
                     "tls": endpoint.scheme() == "https",
@@ -215,6 +217,10 @@ unsafe extern "C" fn cvb_state(
 
 #[unsafe(no_mangle)]
 extern "C" fn cvb_error(events: &Events, code: i32) {
+    #[cfg(debug_assertions)]
+    if std::env::var("CODEVISOR_DESKTOP_PROXY_TRACE").as_deref() == Ok("1") {
+        eprintln!("WebKit navigation failure {code}");
+    }
     let failure = match code {
         -2 => Failure::Terminated,
         -1001 => Failure::Timeout,

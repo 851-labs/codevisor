@@ -5,8 +5,8 @@ use crate::{
     ChatPane,
     action::{Action, Delivery},
     config::{Pick, Setting},
-    slash::{Command, Token},
-    submission::Edit,
+    navigation::Cursor,
+    slash::{Availability, Command, Token},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub(crate) enum Kind {
     Slash,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Selection {
     Slash(Command),
     Pick(Pick),
@@ -35,7 +35,7 @@ pub(crate) struct Entry {
 pub(crate) struct Menu {
     pub kind: Option<Kind>,
     pub rows: Vec<Entry>,
-    pub highlight: usize,
+    pub cursor: Cursor,
     pub scroll: UniformListScrollHandle,
     pub search: Entity<InputState>,
     token: Option<Token>,
@@ -49,7 +49,7 @@ impl Menu {
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    this.menu.highlight = 0;
+                    this.menu.cursor.reset();
                     this.update_matches(cx);
                     this.menu
                         .scroll
@@ -65,7 +65,7 @@ impl Menu {
         Self {
             kind: None,
             rows: Vec::new(),
-            highlight: 0,
+            cursor: Cursor::default(),
             scroll: UniformListScrollHandle::new(),
             search,
             token: None,
@@ -79,7 +79,7 @@ impl Menu {
     }
     pub fn close(&mut self) {
         self.kind = None;
-        self.highlight = 0;
+        self.cursor.reset();
         self.rows.clear();
     }
 
@@ -129,7 +129,7 @@ impl ChatPane {
             return;
         }
         self.menu.kind = Some(kind);
-        self.menu.highlight = 0;
+        self.menu.cursor.reset();
         self.menu.scroll = UniformListScrollHandle::new();
         if matches!(kind, Kind::Models | Kind::Parameters) {
             self.menu.search.update(cx, |input, cx| {
@@ -162,7 +162,7 @@ impl ChatPane {
         let token = if self.is_bot || editor.is_composing() {
             None
         } else {
-            Token::parse(editor.text(), editor.selected_range())
+            Token::parse(editor.text(), editor.selected_range(), editor.tokens())
         };
         if self.menu.token == token {
             return;
@@ -172,18 +172,26 @@ impl ChatPane {
         }
         self.menu.token = token;
         self.menu.kind = self.menu.token.as_ref().map(|_| Kind::Slash);
-        self.menu.highlight = 0;
+        self.menu.cursor.reset();
         self.menu.scroll = UniformListScrollHandle::new();
         self.update_matches(cx);
     }
 
     pub(crate) fn loading_commands(&self) -> bool {
         self.menu.kind == Some(Kind::Slash)
-            && self.menu.rows.is_empty()
-            && (self.capabilities.is_some() || self.skills_task.is_some() || self.detail.is_none())
+            && (self.capabilities.is_some()
+                || self.detail.is_none()
+                || (self.menu.rows.is_empty() && self.skills_task.is_some()))
     }
 
     pub(crate) fn update_matches(&mut self, cx: &mut Context<Self>) {
+        let highlighted = self
+            .menu
+            .cursor
+            .index
+            .and_then(|index| self.menu.rows.get(index))
+            .filter(|row| matches!(row.action, Selection::Pick(_)))
+            .map(|row| row.action.clone());
         self.menu.rows.clear();
         let Some(kind) = self.menu.kind else {
             cx.notify();
@@ -203,15 +211,17 @@ impl ChatPane {
             }
             Kind::Slash => {
                 if let Some(token) = &self.menu.token {
-                    let started = self.detail.as_ref().is_some_and(|d| d.has_agent());
+                    let availability = Availability {
+                        has_agent: self.detail.as_ref().is_some_and(|d| d.has_agent()),
+                        sent_first: !self.outbox.read(cx).entries.is_empty()
+                            || self.detail.as_ref().is_some_and(|d| d.has_prompt()),
+                        running: self.running(),
+                        editing_queue: self.draft.queue_id().is_some(),
+                    };
                     let previous = self.effort.get(&self.effort_key()).map(String::as_str);
-                    let matches = self.commands.matches(
-                        token,
-                        &self.configuration,
-                        previous,
-                        started,
-                        self.running(),
-                    );
+                    let matches =
+                        self.commands
+                            .matches(token, &self.configuration, previous, availability);
                     self.menu.rows = matches
                         .into_iter()
                         .map(|item| Entry {
@@ -225,7 +235,7 @@ impl ChatPane {
                 }
             }
             Kind::Models => {
-                let query = self.menu.search.read(cx).value().to_lowercase();
+                let query = self.menu.search.read(cx).value().trim().to_lowercase();
                 let active = self.harness().to_string();
                 let current = self
                     .catalog
@@ -261,7 +271,7 @@ impl ChatPane {
                 }
             }
             Kind::Parameters => {
-                let query = self.menu.search.read(cx).value().to_lowercase();
+                let query = self.menu.search.read(cx).value().trim().to_lowercase();
                 for option in self.configuration.parameters() {
                     self.menu.setting(option, &option.name, None, &query);
                 }
@@ -288,17 +298,27 @@ impl ChatPane {
                 }
             }
         }
-        self.menu.highlight = self
-            .menu
-            .highlight
-            .min(self.menu.rows.len().saturating_sub(1));
+        if let Some(highlighted) = highlighted {
+            self.menu.cursor.index = self
+                .menu
+                .rows
+                .iter()
+                .position(|row| row.action == highlighted);
+        }
+        let searching = matches!(kind, Kind::Models | Kind::Parameters)
+            && !self.menu.search.read(cx).value().trim().is_empty();
+        self.menu
+            .cursor
+            .reconcile(kind, self.menu.rows.len(), searching);
         cx.notify();
     }
 
     pub(crate) fn accept_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let index = self.menu.highlight;
-        if self.menu.rows.get(index).is_none() {
+        let Some(index) = self.menu.cursor.index else {
             return false;
+        };
+        if self.loading_commands() {
+            return true;
         }
         self.choose(index, window, cx);
         true
@@ -306,6 +326,9 @@ impl ChatPane {
 
     pub(crate) fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() {
+            return;
+        }
+        if self.loading_commands() {
             return;
         }
         let Some(row) = self.menu.rows.get(index) else {
@@ -327,7 +350,9 @@ impl ChatPane {
                     return;
                 };
                 let editor = self.editor.read(cx);
-                if Token::parse(editor.text(), editor.selected_range()).as_ref() != Some(&token) {
+                if Token::parse(editor.text(), editor.selected_range(), editor.tokens()).as_ref()
+                    != Some(&token)
+                {
                     return;
                 }
                 let replacement = if command == Command::Insert {
@@ -339,13 +364,14 @@ impl ChatPane {
                     editor.set_selected_range(token.range, cx);
                     editor.replace(replacement, window, cx);
                 });
+                self.editor_changed(cx);
                 match command {
                     Command::Insert => {}
                     Command::Goal => {
-                        if self.edit.goal() {
+                        if self.draft.goal() {
                             self.cancel_edit(window, cx);
-                        } else if self.edit.queue_id().is_none() {
-                            self.edit = Edit::Goal;
+                        } else if self.draft.queue_id().is_none() {
+                            self.arm_goal(cx);
                             if let Some((true, pick)) = self.configuration.plan() {
                                 self.execute(Action::Pick(pick), window, cx);
                             }
@@ -363,7 +389,7 @@ impl ChatPane {
     }
 
     pub(crate) fn pick(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
-        if self.edit.goal()
+        if self.draft.goal()
             && self
                 .configuration
                 .plan()

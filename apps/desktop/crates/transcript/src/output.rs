@@ -2,6 +2,7 @@ use crate::{TranscriptPane, markdown};
 use desktop_ui::{column, icon, muted, row};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use gpui_component::{ActiveTheme, IconName};
+use std::{ops::Range, sync::OnceLock};
 
 const PAGE_BYTES: usize = 16 * 1024;
 const PAGE_LINES: usize = 180;
@@ -12,27 +13,52 @@ const PAGE_LINES: usize = 180;
 pub(crate) struct Output {
     pub label: String,
     pub text: SharedString,
-    pages: Vec<SharedString>,
+    language: String,
+    pages: Vec<Page>,
+}
+
+#[derive(Debug)]
+struct Page {
+    range: Range<usize>,
+    markdown: OnceLock<SharedString>,
 }
 
 impl Output {
     pub fn new(label: &str, text: String, language: &str) -> Self {
+        let mut offset = 0;
         let pages = chunks(&text)
             .map(|chunk| {
+                let start = offset;
+                offset += chunk.len();
+                Page {
+                    range: start..offset,
+                    markdown: OnceLock::new(),
+                }
+            })
+            .collect();
+        Self {
+            label: label.into(),
+            text: text.into(),
+            language: language.into(),
+            pages,
+        }
+    }
+
+    fn page(&self, index: usize) -> SharedString {
+        let page = &self.pages[index];
+        page.markdown
+            .get_or_init(|| {
+                let chunk = &self.text[page.range.clone()];
                 let ticks = chunk
                     .split(|c| c != '`')
                     .map(str::len)
                     .max()
                     .unwrap_or_default();
                 let fence = "`".repeat((ticks + 1).max(3));
-                SharedString::from(format!("{fence}{language}\n{chunk}\n{fence}"))
+                let newline = if chunk.ends_with('\n') { "" } else { "\n" };
+                format!("{fence}{}\n{chunk}{newline}{fence}", self.language).into()
             })
-            .collect();
-        Self {
-            label: label.to_owned(),
-            text: text.into(),
-            pages,
-        }
+            .clone()
     }
 }
 
@@ -113,7 +139,7 @@ impl TranscriptPane {
             .gap(px(4.))
             .text_size(px(12.))
             .child(header)
-            .child(markdown::code(output.pages[current].clone(), id))
+            .child(markdown::code(output.page(current), id))
             .into_any_element()
     }
 }
@@ -121,6 +147,37 @@ impl TranscriptPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_requested_pages_are_fenced_without_inserting_a_blank_line() {
+        let source = format!(
+            "{}🦐```",
+            "a
+"
+            .repeat(PAGE_LINES)
+        );
+        let output = Output::new("Output", source.clone(), "rs");
+        assert_eq!(output.pages.len(), 2);
+        assert!(
+            output
+                .pages
+                .iter()
+                .all(|page| page.markdown.get().is_none())
+        );
+        assert_eq!(
+            output.page(1),
+            "````rs
+🦐```
+````"
+        );
+        assert!(output.pages[0].markdown.get().is_none());
+        assert!(output.page(0).ends_with(
+            "a
+a
+```"
+        ));
+        assert_eq!(output.text.as_ref(), source);
+    }
+
     #[test]
     fn long_lines_and_unicode_round_trip_across_page_boundaries() {
         let source = format!(
@@ -138,6 +195,6 @@ mod tests {
         );
         assert_eq!(pages.concat(), source);
         let rendered = Output::new("Output", "echo ```".into(), "bash");
-        assert!(rendered.pages[0].starts_with("````bash"));
+        assert!(rendered.page(0).starts_with("````bash"));
     }
 }

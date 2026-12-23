@@ -21,7 +21,7 @@ async fn worktree_machine_and_navigation_agree() -> Result<()> {
         let snapshot = async {
             while let Some(update) = feed.updates.recv().await {
                 match update {
-                    Update::Snapshot(info, nav) => return Ok((info, nav)),
+                    Update::Snapshot(info, nav) => return Ok((info, *nav)),
                     Update::Offline(e) => anyhow::bail!("Development server: {e}"),
                     _ => {}
                 }

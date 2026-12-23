@@ -4,7 +4,7 @@ use crate::{
     panels::goal_usage,
     question::{Draft, Request, implement, plan_prompt},
     session::{Detail, History},
-    slash::{Command, Commands, Token},
+    slash::{Availability, Command, Commands, Token},
 };
 use gpui_component::input::Rope;
 use serde_json::{Value, json};
@@ -208,16 +208,16 @@ fn slash_commands_match_only_whole_tokens_at_the_caret() {
         "price$thing",
     ] {
         assert_eq!(
-            Token::parse(&Rope::from(text), text.len()..text.len()),
+            Token::parse(&Rope::from(text), text.len()..text.len(), &[]),
             None
         );
     }
     let text = "🐠 \n/PL next";
     let end = text.find(" next").unwrap();
-    let token = Token::parse(&Rope::from(text), end..end).unwrap();
+    let token = Token::parse(&Rope::from(text), end..end, &[]).unwrap();
     assert_eq!(&text[token.range], "/PL");
-    assert_eq!(Token::parse(&Rope::from(text), end - 1..end), None);
-    assert_eq!(Token::parse(&Rope::from(text), 1..1), None);
+    assert_eq!(Token::parse(&Rope::from(text), end - 1..end, &[]), None);
+    assert_eq!(Token::parse(&Rope::from(text), 1..1, &[]), None);
 }
 
 #[test]
@@ -238,11 +238,14 @@ fn slash_and_dollar_rank_skills_without_overriding_native_invocations() {
     };
     let rows = |input: &str, running| {
         commands.matches(
-            &Token::parse(&Rope::from(input), input.len()..input.len()).unwrap(),
+            &Token::parse(&Rope::from(input), input.len()..input.len(), &[]).unwrap(),
             &config,
             None,
-            true,
-            running,
+            Availability {
+                has_agent: true,
+                running,
+                ..Default::default()
+            },
         )
     };
     let matched = rows("$REVIEW", false);
@@ -255,6 +258,25 @@ fn slash_and_dollar_rank_skills_without_overriding_native_invocations() {
     assert!(rows("/fo", true).is_empty());
     assert_eq!(rows("/go", false)[0].command, Command::Goal);
     assert!(rows("$go", false).is_empty());
+
+    let before_session = commands.matches(
+        &Token::parse(&Rope::from("/"), 1..1, &[]).unwrap(),
+        &config,
+        None,
+        Availability {
+            sent_first: true,
+            editing_queue: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        before_session
+            .iter()
+            .filter(|row| row.command != Command::Insert)
+            .map(|row| row.title.as_str())
+            .collect::<Vec<_>>(),
+        ["/compact"]
+    );
 }
 
 #[test]
@@ -359,4 +381,63 @@ fn recall_accepts_fully_inline_resources_measured_in_utf16_bytes() {
     let mut history = History::default();
     history.update(&chat);
     assert_eq!(history.step("", true), Some("a🚀"));
+}
+
+#[test]
+fn optional_question_fields_do_not_block_answering_an_approval() {
+    let session = detail(
+        json!({"eventCursor":1,"session":{"agentSessionId":null,"pendingPlanApproval":true},"pendingPlanApproval":null,"promptQueue":[],
+        "pendingQuestion":{"questionId":"permission","message":null,"questions":[{
+            "id":"approval","isApproval":true,"question":"Allow this command to run?",
+            "multiSelect":null,"isSecret":null,"allowsOther":false,
+            "options":[{"label":"Allow","description":null},{"label":"Allow for session"},{"label":"Deny"}]
+        }]}}),
+    );
+    let mut question = Draft::new(session.approvals().unwrap());
+    assert!(!question.request.approval);
+    question.choose(1, false);
+    assert_eq!(
+        serde_json::to_value(question.answers()).unwrap(),
+        json!({"approval":{"answers":["Allow for session"]}})
+    );
+}
+
+#[test]
+fn optional_queue_metadata_does_not_hide_editable_messages() {
+    let chat = detail(json!({"eventCursor":1,"session":{},"promptQueue":[
+        {"id":"a","text":"one","origin":null,"attachments":null,"steered":null,"attribution":{"plugin":"  Tools  "}},
+        {"id":"b","text":"two"}
+    ]}));
+    assert_eq!(chat.queue().next().unwrap().sender(), Some("Tools"));
+    assert_eq!(chat.reorder("a", "b").unwrap(), ["b", "a"]);
+}
+
+#[test]
+fn nullable_skill_metadata_keeps_the_native_invocation() {
+    let native = serde_json::from_value(json!({
+        "invocationPrefix":"$","commands":null,
+        "skills":[{"name":"review","invocation":"$native","source":null,"description":null}]
+    }))
+    .unwrap();
+    let commands = Commands::merge(Some(&native), &[]);
+    let token = Token::parse(&Rope::from("/rev"), 4..4, &[]).unwrap();
+    let rows = commands.matches(
+        &token,
+        &Configuration::default(),
+        None,
+        Availability::default(),
+    );
+    assert_eq!(rows[0].title, "$native");
+}
+
+#[test]
+fn slash_commands_ignore_text_inside_quote_badges() {
+    let content = crate::quotes::restore(
+        "<codevisor-quote role=\"user\" message=\"a\">try /plan</codevisor-quote> /goal".into(),
+    );
+    let text = Rope::from(content.text().as_ref());
+    let end = content.tokens()[0].range().end;
+    assert_eq!(Token::parse(&text, end..end, content.tokens()), None);
+    let token = Token::parse(&text, text.len()..text.len(), content.tokens()).unwrap();
+    assert_eq!(&content.text()[token.range], "/goal");
 }

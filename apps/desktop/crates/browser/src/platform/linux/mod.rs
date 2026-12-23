@@ -1,5 +1,6 @@
 //! WebKitGTK 4.1 hosted as an X11 child of the GPUI window.
 mod cookies;
+mod download;
 mod policy;
 
 use super::{Action, Config, Event, Events, Failure, Frame, Snapshot};
@@ -26,6 +27,21 @@ unsafe extern "C" {
         display: *mut gdk::ffi::GdkDisplay,
         xid: std::ffi::c_ulong,
     ) -> *mut gdk::ffi::GdkWindow;
+}
+
+// X11 starts keyboard delivery at the child under the pointer when its
+// parent has focus. Stop selecting keys while typing into GPUI controls.
+fn page_input(host: &gtk::Window, enabled: bool) {
+    let Some(child) = host.window() else {
+        return;
+    };
+    let mut flags = child.events();
+    flags.set(
+        gdk::EventMask::KEY_PRESS_MASK | gdk::EventMask::KEY_RELEASE_MASK,
+        enabled,
+    );
+    child.set_events(flags);
+    child.display().flush();
 }
 
 struct Runtime {
@@ -70,15 +86,10 @@ fn context(config: &Config, cx: &mut App) -> Result<WebContext> {
     let context = cx
         .global_mut::<Runtime>()
         .profiles
-        .entry(proxy.base.to_string())
+        .entry(proxy.profile.clone())
         .or_insert_with(WebContext::new_ephemeral)
         .clone();
-    let mut url = proxy.base.clone();
-    url.set_username(&proxy.username)
-        .map_err(|_| anyhow::anyhow!("Invalid proxy user"))?;
-    url.set_password(Some(&proxy.password))
-        .map_err(|_| anyhow::anyhow!("Invalid proxy credential"))?;
-    let mut settings = NetworkProxySettings::new(Some(url.as_str()), &[]);
+    let mut settings = NetworkProxySettings::new(Some(proxy.base.as_str()), &[]);
     context
         .website_data_manager()
         .context("No WebKit storage")?
@@ -92,6 +103,7 @@ pub struct WebView {
     events: Events,
     parent: gdk::Window,
     _pump: Rc<Task<()>>,
+    download_handler: Option<glib::SignalHandlerId>,
 }
 
 struct Visible(Rc<gtk::Window>);
@@ -103,6 +115,11 @@ impl Drop for Visible {
 
 impl Drop for WebView {
     fn drop(&mut self) {
+        if let Some(handler) = self.download_handler.take()
+            && let Some(context) = self.web.web_context()
+        {
+            context.disconnect(handler);
+        }
         self.web.stop_loading();
         self.host.close();
     }
@@ -135,6 +152,7 @@ impl WebView {
         let parent = parent.context("Missing X11 parent")?;
         let host = Rc::new(gtk::Window::new(gtk::WindowType::Popup));
         host.set_decorated(false);
+        host.set_focus_on_map(false);
         let manager = UserContentManager::new();
         let web = webkit2gtk::WebView::builder()
             .web_context(&context)
@@ -178,12 +196,27 @@ impl WebView {
             &[],
             &[],
         ));
+        if let Config::Browser(proxy) = config {
+            policy::proxy_auth(&web, proxy, &events);
+        }
         policy::install(&web, &events);
         host.add(&web);
         host.realize();
         host.window()
             .context("No GTK window")?
             .reparent(&parent, 0, 0);
+        page_input(&host, false);
+        let weak = Rc::downgrade(&host);
+        let sink = events.clone();
+        web.connect_button_press_event(move |_, _| {
+            if let Some(host) = weak.upgrade() {
+                page_input(&host, true);
+                sink.send(Event::PageFocused);
+            }
+            glib::Propagation::Proceed
+        });
+        let download_handler = matches!(config, Config::Browser(_))
+            .then(|| download::install(&context, &web, &events, pump.clone()));
         events.send(Event::Ready);
         Ok(Self {
             web,
@@ -191,6 +224,7 @@ impl WebView {
             events,
             parent,
             _pump: pump,
+            download_handler,
         })
     }
 
@@ -222,10 +256,12 @@ impl WebView {
         .into_any_element()
     }
     pub fn focus_host(&self) {
+        page_input(&self.host, false);
         self.parent.focus(0);
     }
 
     pub fn focus(&self, _: &mut Window, _: &mut App) {
+        page_input(&self.host, true);
         self.web.grab_focus();
         if let Some(window) = self.host.window() {
             window.focus(0);

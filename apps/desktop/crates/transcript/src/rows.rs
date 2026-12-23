@@ -1,5 +1,9 @@
+mod timeline;
+pub(crate) use timeline::{archive, timeline};
+
 use crate::group::{self, Step};
 use crate::{
+    interaction::Interaction,
     model::{Content, History, Key, Turn},
     tool::Tool,
 };
@@ -27,7 +31,9 @@ pub(crate) enum Kind {
     Plan,
     Block(Key),
     Activity,
-    Files,
+    Fragment(Key, std::ops::Range<usize>),
+    File(usize),
+    PendingImage(String),
     Plugins,
     Compaction,
     Error,
@@ -46,11 +52,13 @@ pub(crate) struct Row {
 pub(crate) struct Disclosure {
     pub sections: HashMap<String, bool>,
     pub tools: HashSet<String>,
+    pub questions: HashSet<String>,
 }
 
 #[derive(Clone)]
 pub(crate) enum Line {
     Setup(Arc<crate::setup::Setup>),
+    Interaction(Arc<Interaction>),
     Message(Row),
 }
 
@@ -58,8 +66,17 @@ impl Line {
     pub fn id(&self) -> &str {
         match self {
             Self::Setup(s) => &s.id,
+            Self::Interaction(card) => &card.key,
             Self::Message(r) => &r.id,
         }
+    }
+
+    pub fn focuses_picker(&self) -> bool {
+        matches!(self, Self::Interaction(card) if matches!(card.content, crate::interaction::Content::Question(_)))
+    }
+
+    pub fn same_slot(&self, other: &Self) -> bool {
+        self.id() == other.id() && self.focuses_picker() == other.focuses_picker()
     }
 
     pub fn unchanged(&self, old: &Self) -> bool {
@@ -68,6 +85,7 @@ impl Line {
                 Arc::ptr_eq(&a.turn, &b.turn) && a.kind == b.kind
             }
             (Self::Setup(a), Self::Setup(b)) => Arc::ptr_eq(a, b),
+            (Self::Interaction(a), Self::Interaction(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
         }
     }
@@ -78,45 +96,6 @@ impl Line {
             _ => None,
         }
     }
-}
-
-pub(crate) fn timeline(history: &History, disclosure: &Disclosure) -> Vec<Line> {
-    let mut lines = Vec::new();
-    if history.before.is_none() {
-        lines.extend(
-            history
-                .setups
-                .iter()
-                .filter(|s| s.after_item_id.is_none())
-                .cloned()
-                .map(Line::Setup),
-        );
-    }
-    let mut rows = project(history, disclosure).into_iter().peekable();
-    while let Some(row) = rows.next() {
-        let turn = row.turn.clone();
-        let end = rows
-            .peek()
-            .is_none_or(|next| !Arc::ptr_eq(&next.turn, &turn));
-        lines.push(Line::Message(row));
-        if end {
-            let item = &turn.item;
-            let id = if item.role == "user" {
-                item.message_id.as_ref().unwrap_or(&item.id)
-            } else {
-                &item.id
-            };
-            lines.extend(
-                history
-                    .setups
-                    .iter()
-                    .filter(|s| s.after_item_id.as_ref() == Some(id))
-                    .cloned()
-                    .map(Line::Setup),
-            );
-        }
-    }
-    lines
 }
 
 pub(crate) fn project(history: &History, disclosure: &Disclosure) -> Vec<Row> {
@@ -145,7 +124,7 @@ pub(crate) fn project(history: &History, disclosure: &Disclosure) -> Vec<Row> {
         if turn.item.role == "user" {
             builder.push(Kind::User, "user", 0);
         } else {
-            builder.assistant(history.waiting);
+            builder.assistant(history.questions.current().is_some_and(|q| !q.in_turn()));
         }
     }
     rows
@@ -165,7 +144,18 @@ impl Builder<'_> {
             turn: self.turn.clone(),
             kind,
             depth,
-            gap: if self.first { 20. } else { 12. },
+            gap: if !self.first {
+                12.
+            } else if self.turn.item.role == "user"
+                && self
+                    .rows
+                    .last()
+                    .is_some_and(|row| row.turn.item.role == "assistant")
+            {
+                34.
+            } else {
+                20.
+            },
         });
         self.first = false;
     }
@@ -192,7 +182,7 @@ impl Builder<'_> {
             if let Content::Tool(tool) = &block.content {
                 running |= !tool.settled();
                 if tool.kind == "image_generation" {
-                    if !tool.settled() || tool.status == "failed" {
+                    if tool.generated.is_none() {
                         images.push(key);
                     }
                     continue;
@@ -213,18 +203,13 @@ impl Builder<'_> {
             self.push(Kind::Plan, "plan", 0);
         }
         self.section(true, &work[1], false);
-        if !turn.item.plugin_setups.is_empty() || !turn.item.apps.is_empty() {
+        if !turn.item.apps.is_empty() {
             self.push(Kind::Plugins, "plugins", 0);
         }
         for image in images {
             self.block(image, 0);
         }
-        if let Some(key) = response {
-            self.block(key, 0);
-        }
-        if !turn.item.attachments.is_empty() {
-            self.push(Kind::Files, "files", 0);
-        }
+        self.response(response);
         if turn.item.is_generating
             && !waiting
             && (turn.thinking || (response.is_none() && !running))
@@ -239,6 +224,42 @@ impl Builder<'_> {
                 .is_some_and(|s| !s.is_empty())
         {
             self.push(Kind::Error, "error", 0);
+        }
+    }
+
+    fn response(&mut self, response: Option<&Key>) {
+        use crate::segments::Segment;
+        let segments = self.turn.segments();
+        for (ordinal, segment) in segments.iter().enumerate() {
+            match segment {
+                Segment::Pending(name) => self.push(
+                    Kind::PendingImage(name.clone()),
+                    &format!("pending:{ordinal}"),
+                    0,
+                ),
+                Segment::File(index) => {
+                    self.push(Kind::File(*index), &format!("file:{ordinal}:{index}"), 0)
+                }
+                Segment::Markdown(range) => {
+                    let Some(key) = response else { continue };
+                    let id = if ordinal == 0 {
+                        format!("entry:{}", key.1)
+                    } else {
+                        format!("fragment:{}:{ordinal}", key.1)
+                    };
+                    self.push(Kind::Fragment(key.clone(), range.clone()), &id, 0);
+                }
+            }
+            // Swift applies trailing space to the previous segment. The list
+            // measures leading padding on the following row instead.
+            if ordinal > 0
+                && let Some(row) = self.rows.last_mut()
+            {
+                row.gap = match segments[ordinal - 1] {
+                    Segment::Markdown(_) => 10.,
+                    Segment::File(_) | Segment::Pending(_) => 8.,
+                };
+            }
         }
     }
 
@@ -358,6 +379,11 @@ impl Row {
         match &self.kind {
             Kind::User => Some(&item.text),
             Kind::Plan => item.plan_document.as_deref(),
+            Kind::File(index) => Some(&item.attachments[*index].name),
+            Kind::Fragment(key, range) => match &self.turn.blocks[key].content {
+                Content::Text(msg) => msg.text.get(range.clone()),
+                _ => None,
+            },
             Kind::Block(key) => match &self.turn.blocks[key].content {
                 Content::Text(msg) => Some(&msg.text),
                 Content::Tool(tool) => Some(&tool.title),

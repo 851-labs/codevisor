@@ -1,10 +1,52 @@
 use super::*;
-use crate::commands::Command;
+use crate::platform::keys;
 use webkit2gtk::{
     DownloadExt, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, NetworkError,
     PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, PolicyError,
     ResponsePolicyDecision, ResponsePolicyDecisionExt, URIRequestExt, URIResponseExt,
 };
+
+pub(super) fn proxy_auth(
+    web: &webkit2gtk::WebView,
+    proxy: &crate::navigation::Proxy,
+    events: &Events,
+) {
+    use webkit2gtk::{
+        AuthenticationRequestExt, AuthenticationScheme, Credential, CredentialPersistence,
+    };
+
+    let host = proxy.base.host_str().unwrap_or_default().to_owned();
+    let port = proxy.base.port_or_known_default().map(u32::from);
+    let credentials = Credential::new(
+        &proxy.username,
+        &proxy.password,
+        CredentialPersistence::ForSession,
+    );
+    let events = events.clone();
+    web.connect_authenticate(move |_, request| {
+        if !request.is_for_proxy() {
+            return false;
+        }
+        let matching = request
+            .host()
+            .is_some_and(|h| h.eq_ignore_ascii_case(&host))
+            && Some(request.port()) == port
+            && request.scheme() == AuthenticationScheme::HttpBasic;
+        if !matching || request.is_retry() {
+            request.cancel();
+            events.send(Event::Failed(Failure::Unauthorized));
+            return true;
+        }
+        // SAFETY: WebKit borrows both live objects only for this synchronous call.
+        unsafe {
+            webkit2gtk_sys::webkit_authentication_request_authenticate(
+                request.to_glib_none().0,
+                credentials.to_glib_none().0,
+            );
+        }
+        true
+    });
+}
 
 pub(super) fn install(web: &webkit2gtk::WebView, sender: &Events) {
     let plugin = sender.plugin.is_some();
@@ -14,16 +56,15 @@ pub(super) fn install(web: &webkit2gtk::WebView, sender: &Events) {
         if let Some(context) = web.web_context() {
             context.connect_download_started(|_, download| download.cancel());
         }
-    } else {
-        let events = sender.clone();
-        web.connect_key_press_event(move |_, key| {
-            if let Some(command) = shortcut(key) {
-                events.send(Event::Key(command));
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
     }
+    let events = sender.clone();
+    web.connect_key_press_event(move |_, key| {
+        if let Some(command) = shortcut(key, plugin) {
+            events.send(Event::Key(command));
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
     web.connect_permission_request(|_, request| {
         request.deny();
         true
@@ -60,6 +101,19 @@ pub(super) fn install(web: &webkit2gtk::WebView, sender: &Events) {
                 return true;
             }
             let status = http.status_code();
+            let attachment = http
+                .http_headers()
+                .and_then(|headers| headers.one("Content-Disposition"))
+                .is_some_and(|header| {
+                    header
+                        .split(';')
+                        .next()
+                        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment"))
+                });
+            if !plugin && (!response.is_mime_type_supported() || attachment) {
+                decision.download();
+                return true;
+            }
             if plugin && status >= 400 {
                 decision.ignore();
                 events.send(Event::Failed(if status == 401 {
@@ -130,36 +184,26 @@ fn snapshot(view: &webkit2gtk::WebView, events: &Events, loading: bool) {
     });
 }
 
-fn shortcut(key: &gdk::EventKey) -> Option<Command> {
+fn shortcut(key: &gdk::EventKey, plugin: bool) -> Option<keys::Shortcut> {
     let state = key.state();
-    let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
-    let name = key.keyval().name()?.to_ascii_lowercase();
-    if state.contains(gdk::ModifierType::MOD1_MASK) {
-        return match name.as_str() {
-            "left" => Some(Command::Back),
-            "right" => Some(Command::Forward),
-            _ => None,
-        };
-    }
-    if !state.contains(gdk::ModifierType::CONTROL_MASK) {
+    if state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK) {
         return None;
     }
-    match name.as_str() {
-        "l" => Some(Command::Location),
-        "f" => Some(Command::Find),
-        "g" => Some(if shift {
-            Command::Previous
-        } else {
-            Command::Next
-        }),
-        "r" => Some(if shift {
-            Command::HardReload
-        } else {
-            Command::Reload
-        }),
-        "equal" | "plus" => Some(Command::ZoomIn),
-        "minus" => Some(Command::ZoomOut),
-        "0" => Some(Command::ZoomReset),
-        _ => None,
-    }
+    let name = key.keyval().name()?.to_ascii_lowercase();
+    let value = match name.as_str() {
+        "equal" => "=",
+        "plus" => "+",
+        "minus" => "-",
+        "comma" => ",",
+        "bracketleft" | "braceleft" => "[",
+        "bracketright" | "braceright" => "]",
+        other => other,
+    };
+    keys::shortcut(
+        value,
+        state.contains(gdk::ModifierType::CONTROL_MASK),
+        state.contains(gdk::ModifierType::MOD1_MASK),
+        state.contains(gdk::ModifierType::SHIFT_MASK),
+        plugin,
+    )
 }

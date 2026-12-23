@@ -60,7 +60,9 @@ impl ChatPane {
         if self.history.update(&detail) {
             self.recall_task = None;
         }
-        self.sync_question(detail.approvals(), window, cx);
+        self.transcript.update(cx, |pane, cx| {
+            pane.sync_question(detail.event_cursor, detail.approvals(), cx);
+        });
         self.outbox
             .update(cx, |outbox, cx| outbox.reconcile(&detail, cx));
         self.detail = Some(detail);
@@ -94,6 +96,8 @@ impl ChatPane {
             if matches!(result, Ok(true)) {
                 let _ = weak.update_in(cx, |this, window, cx| {
                     this.is_bot = true;
+                    this.transcript
+                        .update(cx, |pane, cx| pane.set_bot_conversation(true, cx));
                     this.editor
                         .update(cx, |input, cx| input.set_placeholder("Message", window, cx));
                     this.sync_slash(cx);

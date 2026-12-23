@@ -1,0 +1,246 @@
+use super::{
+    Desk, Direction,
+    commands::{Command, tab_actions},
+    panes::Content,
+    workspace::Tab,
+};
+use crate::{
+    layout::NewTab,
+    picker::{Item, Pick, Picker},
+};
+use desktop_core::Client;
+use desktop_ui::{column, run};
+use gpui::{App, Context, Entity, EventEmitter, Render, Window, prelude::*, px};
+use gpui_component::ActiveTheme;
+use gpui_kit_assets::IconName;
+use serde::Deserialize;
+use std::collections::HashSet;
+
+#[derive(Deserialize)]
+struct Plugin {
+    id: String,
+    enabled: bool,
+    capabilities: Option<Capabilities>,
+}
+
+#[derive(Deserialize)]
+struct Capabilities {
+    panes: Option<Vec<Offer>>,
+}
+
+#[derive(Deserialize)]
+struct Offer {
+    #[serde(rename = "type")]
+    kind: String,
+    title: String,
+}
+
+#[derive(Clone)]
+enum Choice {
+    BuiltIn(Command),
+    Plugin(Tab),
+}
+
+fn offers(plugins: Vec<Plugin>) -> Vec<(String, Tab)> {
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    for plugin in plugins {
+        if !plugin.enabled || plugin.id.is_empty() {
+            continue;
+        }
+        let Some(panes) = plugin.capabilities.and_then(|caps| caps.panes) else {
+            continue;
+        };
+        for offer in panes {
+            if !offer.kind.is_empty()
+                && !offer.title.trim().is_empty()
+                && seen.insert((plugin.id.clone(), offer.kind.clone()))
+            {
+                items.push((
+                    offer.title.clone(),
+                    Tab::plugin(&plugin.id, &offer.kind, &offer.title),
+                ));
+            }
+        }
+    }
+    items
+}
+
+pub(super) struct Blank {
+    picker: Entity<Picker>,
+    choices: Vec<Choice>,
+}
+
+impl EventEmitter<Choice> for Blank {}
+
+impl Blank {
+    fn new(
+        client: Client,
+        machine: &desktop_core::navigation::Machine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let actions: Vec<_> = tab_actions(machine, client.is_remote()).copied().collect();
+        let items = actions
+            .iter()
+            .map(|(command, title, icon)| {
+                let aliases = match command {
+                    Command::SideChat => "new chat",
+                    Command::Browser => "new browser",
+                    Command::Terminal => "new terminal",
+                    Command::File => "open file",
+                    Command::Changes => "review changes diff",
+                    #[cfg(feature = "screen")]
+                    Command::Screen => "open desktop screen sharing",
+                    _ => "",
+                };
+                Item::new(*title, "").icon(*icon).terms(aliases)
+            })
+            .collect();
+        let picker = cx.new(|cx| Picker::for_tab(items, window, cx));
+        cx.subscribe(&picker, |this, _, pick, cx| {
+            if let Pick::Selected(index) = pick
+                && let Some(choice) = this.choices.get(*index)
+            {
+                cx.emit(choice.clone());
+            }
+        })
+        .detach();
+        run(
+            cx,
+            async move { client.get::<Vec<Plugin>>("/v1/mcps").await },
+            |this, result, cx| {
+                let Ok(plugins) = result else {
+                    return;
+                };
+                let mut items = Vec::new();
+                for (title, tab) in offers(plugins) {
+                    items.push(Item::new(title, "").icon(IconName::Puzzle));
+                    this.choices.push(Choice::Plugin(tab));
+                }
+                this.picker
+                    .update(cx, |picker, cx| picker.extend(items, cx));
+                cx.notify();
+            },
+        )
+        .detach();
+        let choices = actions
+            .iter()
+            .map(|(command, _, _)| Choice::BuiltIn(*command))
+            .collect();
+        Self { picker, choices }
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.picker
+            .update(cx, |picker, cx| picker.focus(window, cx));
+    }
+}
+
+impl Render for Blank {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        column()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .p(px(20.))
+            .child(
+                column()
+                    .w_full()
+                    .max_w(px(220.))
+                    .h(px(42. + self.choices.len().min(9) as f32 * 24.))
+                    .max_h_full()
+                    .rounded(px(18.))
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .shadow_md()
+                    .child(self.picker.clone()),
+            )
+    }
+}
+
+impl Desk {
+    pub(super) fn blank_view(
+        &self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Content {
+        let view = cx.new(|cx| Blank::new(self.client.clone(), &self.machine, window, cx));
+        cx.subscribe_in(
+            &view,
+            window,
+            move |this, _, choice: &Choice, window, cx| {
+                if this
+                    .current()
+                    .is_none_or(|pane| pane.id != id || !NewTab::matches(pane))
+                {
+                    return;
+                }
+                match choice {
+                    Choice::BuiltIn(command) => this.tab(*command, window, cx),
+                    Choice::Plugin(tab) => this.create(tab.clone(), None, window, cx),
+                }
+            },
+        )
+        .detach();
+        Content::Blank(view)
+    }
+
+    pub(super) fn new_tab(
+        &mut self,
+        direction: Option<Direction>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ws) = self.state.selected.clone() else {
+            self.go(None, w, cx);
+            return;
+        };
+        if direction.is_none() && self.current().is_some_and(|p| p.pane_type == "browser") {
+            self.create(Tab::browser(None), None, w, cx);
+            return;
+        }
+        let split = direction.and_then(|d| Some((self.current()?.id.clone(), d)));
+        self.record_history();
+        let Some(layout) = self.state.layouts.get_mut(&ws) else {
+            return;
+        };
+        let tab = NewTab::new(&ws);
+        let split = split
+            .as_ref()
+            .map(|(id, direction)| (id.as_str(), *direction));
+        if let Err(reason) = layout.add_blank(&tab, split, true) {
+            self.notice = Some(reason.into());
+            return;
+        }
+        self.state.new_tabs.push(tab);
+        self.reconcile();
+        self.show(true, w, cx);
+        self.save(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn tab_offers_require_enabled_plugins_and_unique_pane_types() {
+        let plugins = serde_json::from_value(json!([
+            {"id":"off","enabled":false,"capabilities":{"panes":[{"type":"view","title":"Off"}]}},
+            {"id":"empty","enabled":true},
+            {"id":"first","enabled":true,"capabilities":{"panes":[
+                {"type":"view","title":"First"},{"type":"view","title":"Duplicate"}]}},
+            {"id":"second","enabled":true,"capabilities":{"panes":[{"type":"view","title":"Second"}]}}
+        ])).unwrap();
+        let mut tabs = offers(plugins);
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(
+            tabs.remove(0).1.body(),
+            json!({"providerId":"plugin:first","paneType":"view","title":"First"})
+        );
+    }
+}

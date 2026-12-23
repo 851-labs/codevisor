@@ -7,12 +7,15 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 desktop-core.workspace = true
 desktop-ui.workspace = true
 futures-util.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true
 gpui-kit-assets.workspace = true
+icu_normalizer = "2"
+icu_properties = "2"
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

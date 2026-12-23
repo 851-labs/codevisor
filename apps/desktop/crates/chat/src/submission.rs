@@ -1,14 +1,12 @@
-use std::collections::HashMap;
-
 use desktop_ui::run_in;
-use gpui::{App, Context, Entity, Global, Window};
+use gpui::{App, Context, Entity, Window};
 
 use crate::{
     ChatEvent, ChatPane,
     action::{Action, Delivery, Effect, Prompt},
-    attachments::Chip,
+    attachments::{Chip, Transfer},
     config::Pick,
-    session::Queued,
+    session::{Attachment, Detail},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,197 +14,93 @@ pub(crate) enum Busy {
     Answer,
     Stop,
     Save,
+    Uploading,
     Configure,
     Other,
 }
 
-#[derive(Default)]
-pub(crate) struct Draft {
-    text: String,
-    files: Vec<Entity<Chip>>,
+#[derive(Debug, PartialEq, Eq)]
+enum QueueSave {
+    Waiting,
+    Failed,
+    Update(Vec<Attachment>),
+    Requeue,
 }
 
-#[derive(Default)]
-struct Drafts(HashMap<(String, String), Draft>);
-impl Global for Drafts {}
-
-pub(crate) enum Edit {
-    Compose,
-    Goal,
-    ReviseGoal(String),
-    Queue { id: String, stash: Draft },
-}
-
-impl Edit {
-    pub fn goal(&self) -> bool {
-        matches!(self, Self::Goal | Self::ReviseGoal(_))
-    }
-    pub fn queue_id(&self) -> Option<&str> {
-        if let Self::Queue { id, .. } = self {
-            Some(id)
+impl QueueSave {
+    fn prepare<'a>(id: &str, detail: &Detail, files: impl Iterator<Item = &'a Transfer>) -> Self {
+        let mut ready = Vec::new();
+        let mut pending = false;
+        for file in files {
+            match file {
+                Transfer::Failed(_) => return Self::Failed,
+                Transfer::Uploading => pending = true,
+                Transfer::Ready(file) => ready.push(file.clone()),
+            }
+        }
+        if pending {
+            return Self::Waiting;
+        }
+        if detail.queue().any(|q| q.id == id) {
+            Self::Update(ready)
         } else {
-            None
+            Self::Requeue
         }
     }
 }
 
 impl ChatPane {
-    pub(crate) fn restore_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = (
-            self.api.client.base_url().to_owned(),
-            self.session_id.clone(),
-        );
-        if let Some(draft) = cx.default_global::<Drafts>().0.remove(&key) {
-            self.set_editor(draft.text, false, window, cx);
-            self.files = draft.files;
-            for file in &self.files {
-                Self::observe_file(file, cx);
-            }
-        }
-        cx.on_release(move |this, cx| {
-            let draft = match std::mem::replace(&mut this.edit, Edit::Compose) {
-                Edit::Queue { stash, .. } => stash,
-                Edit::ReviseGoal(text) => Draft {
-                    text,
-                    files: std::mem::take(&mut this.files),
-                },
-                _ => this.take_draft(cx),
-            };
-            if !draft.text.is_empty() || !draft.files.is_empty() {
-                cx.default_global::<Drafts>().0.insert(key, draft);
-            }
-        })
-        .detach();
-    }
-    fn take_draft(&mut self, cx: &App) -> Draft {
-        Draft {
-            text: crate::quotes::prompt(self.editor.read(cx)),
-            files: std::mem::take(&mut self.files),
-        }
-    }
-    pub(crate) fn set_editor(
-        &mut self,
-        text: String,
-        start: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.editor.update(cx, |editor, cx| {
-            let content = crate::quotes::restore(text);
-            editor.set_value(content, window, cx);
-            let caret = if start { 0 } else { editor.text().len() };
-            editor.set_selected_range(caret..caret, cx);
-        });
-        self.sync_slash(cx);
-        cx.notify();
-    }
-    pub(crate) fn edit_queued(
-        &mut self,
-        item: &Queued,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy.is_some() {
-            return;
-        }
-        if self.edit.goal() {
-            self.cancel_edit(window, cx);
-        }
-        let stash = match std::mem::replace(&mut self.edit, Edit::Compose) {
-            Edit::Queue { stash, .. } => stash,
-            _ => self.take_draft(cx),
-        };
-        self.edit = Edit::Queue {
-            id: item.id.clone(),
-            stash,
-        };
-        self.files = item
-            .attachments
-            .iter()
-            .map(|a| self.uploaded(a.clone(), cx))
-            .collect();
-        self.set_editor(item.text.clone(), false, window, cx);
-        self.focus_editor(window, cx);
-    }
-
-    pub(crate) fn edit_goal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(objective) = self
-            .detail
-            .as_ref()
-            .and_then(|d| d.goal.as_ref())
-            .map(|g| g.objective.clone())
-        else {
-            return;
-        };
-        if self.busy.is_some() {
-            return;
-        }
-        self.cancel_edit(window, cx);
-        self.edit = Edit::ReviseGoal(crate::quotes::prompt(self.editor.read(cx)));
-        self.set_editor(objective, false, window, cx);
-        self.focus_editor(window, cx);
-    }
-    pub(crate) fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy == Some(Busy::Save) {
-            return;
-        }
-        match std::mem::replace(&mut self.edit, Edit::Compose) {
-            Edit::Queue { stash, .. } => {
-                self.files = stash.files;
-                self.set_editor(stash.text, false, window, cx);
-            }
-            Edit::ReviseGoal(previous) => self.set_editor(previous, false, window, cx),
-            _ => {}
-        }
-        self.focus_editor(window, cx);
-        cx.notify();
-    }
-
     pub(crate) fn has_draft(&self, cx: &App) -> bool {
         self.editor
             .read(cx)
             .text()
             .chars()
             .any(|c| !c.is_whitespace())
-            || (!self.edit.goal() && !self.files.is_empty())
+            || (!self.draft.goal() && !self.files.is_empty())
     }
+    pub(crate) fn saving(&self) -> bool {
+        matches!(self.busy, Some(Busy::Save | Busy::Uploading))
+    }
+
     pub(crate) fn enabled(&self, cx: &App) -> bool {
-        self.busy.is_none()
-            && !self.loading_commands()
+        if self.busy.is_some() || !self.has_draft(cx) {
+            return false;
+        }
+        if self.draft.queue_id().is_some() {
+            return true;
+        }
+        !self.loading_commands()
             && self.detail.as_ref().is_some_and(|d| {
-                d.update_gate.is_none()
-                    && (self.edit.queue_id().is_some() || !self.configuration.requires_selection(d))
+                d.update_gate.is_none() && !self.configuration.requires_selection(d)
             })
-            && self.has_draft(cx)
-            && (self.edit.goal() || self.files.iter().all(|f| f.read(cx).error().is_none()))
-            && (self.edit.queue_id().is_none()
-                || self.files.iter().all(|f| f.read(cx).attachment().is_some()))
+            && (self.draft.goal() || self.files.iter().all(|f| f.read(cx).error().is_none()))
     }
-    pub(crate) fn submit(&mut self, queue: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() || self.editor.read(cx).is_composing() {
+
+    pub(crate) fn save_queue_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(id), Some(detail)) = (self.draft.queue_id(), self.detail.as_ref()) else {
+            return;
+        };
+        if !matches!(self.busy, None | Some(Busy::Uploading))
+            || !self.has_draft(cx)
+            || self.editor.read(cx).is_composing()
+        {
             return;
         }
-        if self.accept_selected(window, cx) || !self.enabled(cx) {
-            return;
-        }
-        let text = crate::quotes::prompt(self.editor.read(cx))
-            .trim()
-            .to_owned();
-        if self.edit.goal() {
-            self.execute(Action::Goal(text), window, cx);
-            return;
-        }
-        if let Some(id) = self.edit.queue_id() {
-            if self
-                .detail
-                .as_ref()
-                .is_some_and(|d| d.queue().any(|q| q.id == id))
-            {
-                let attachments = self
-                    .files
-                    .iter()
-                    .filter_map(|f| f.read(cx).attachment().cloned())
-                    .collect();
+        self.menu.close();
+        let files = self.files.iter().map(|file| &file.read(cx).state);
+        let save = QueueSave::prepare(id, detail, files);
+        self.busy = None;
+        match save {
+            QueueSave::Waiting => self.busy = Some(Busy::Uploading),
+            QueueSave::Failed => {
+                self.error = Some(
+                    "An attachment failed to upload. Retry or remove it, then send again.".into(),
+                )
+            }
+            QueueSave::Update(attachments) => {
+                let text = crate::quotes::prompt(self.editor.read(cx))
+                    .trim()
+                    .to_owned();
                 self.execute(
                     Action::Update {
                         id: id.to_owned(),
@@ -216,18 +110,41 @@ impl ChatPane {
                     window,
                     cx,
                 );
-            } else {
+            }
+            QueueSave::Requeue => {
+                let text = crate::quotes::prompt(self.editor.read(cx))
+                    .trim()
+                    .to_owned();
                 let files = std::mem::take(&mut self.files);
                 self.enqueue(text, files, Delivery::Queue, cx);
                 self.cancel_edit(window, cx);
             }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn submit(&mut self, queue: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() || self.editor.read(cx).is_composing() {
+            return;
+        }
+        if self.loading_commands() || self.accept_selected(window, cx) || !self.enabled(cx) {
+            return;
+        }
+        if self.draft.queue_id().is_some() {
+            self.save_queue_edit(window, cx);
+            return;
+        }
+        let text = crate::quotes::prompt(self.editor.read(cx))
+            .trim()
+            .to_owned();
+        if self.draft.goal() {
+            self.execute(Action::Goal(text), window, cx);
             return;
         }
         let delivery = Delivery::resolve(self.running(), self.configuration.steering, queue);
         let files = std::mem::take(&mut self.files);
-        self.set_editor(String::new(), true, window, cx);
         self.enqueue(text, files, delivery, cx);
-        self.focus_editor(window, cx);
+        self.message_sent(window, cx);
     }
 
     pub(crate) fn enqueue(
@@ -257,10 +174,14 @@ impl ChatPane {
         self.busy = Some(busy);
         self.error = None;
         let api = self.api.clone();
-        let question_id = self
+        let answering = self
             .question
             .as_ref()
-            .map(|q| q.request.question_id.clone());
+            .filter(|_| busy == Busy::Answer)
+            .map(|q| q.request.clone());
+        if answering.is_some() {
+            self.invalidate_question(false, cx);
+        }
         if let Action::Pick(Pick::Config { id, value }) = &action
             && value == "persistent"
             && let Some(setting) = self
@@ -288,18 +209,19 @@ impl ChatPane {
                                     detail.goal = goal;
                                 }
                                 if busy == Busy::Save {
-                                    if matches!(this.edit, Edit::Goal) {
-                                        this.set_editor(String::new(), true, window, cx);
-                                    }
-                                    this.cancel_edit(window, cx);
+                                    this.goal_saved(window, cx);
                                 }
                             }
                             Effect::Saved => this.cancel_edit(window, cx),
+                            Effect::Removed(id) => {
+                                if this.draft.queue_id() == Some(&id) {
+                                    this.cancel_edit(window, cx);
+                                }
+                            }
                             Effect::Answered(prompt) => {
-                                if this.question.as_ref().map(|q| &q.request.question_id)
-                                    == question_id.as_ref()
-                                {
-                                    this.sync_question(None, window, cx);
+                                if let Some(request) = &answering {
+                                    this.transcript
+                                        .update(cx, |pane, cx| pane.complete_question(request, cx));
                                 }
                                 if let Some(text) = prompt {
                                     this.enqueue(text, Vec::new(), Delivery::Steer, cx);
@@ -315,6 +237,9 @@ impl ChatPane {
                     }
                     Err(err) => {
                         this.error = Some(err.to_string());
+                        if answering.is_some() {
+                            this.invalidate_question(false, cx);
+                        }
                         this.refresh(window, cx);
                     }
                 }
@@ -352,5 +277,57 @@ impl ChatPane {
                 .map(|m| m.current_value.clone())
                 .unwrap_or_default(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn queued_save_never_submits_a_partial_upload_or_overwrites_a_consumed_item() {
+        let detail = serde_json::from_value(json!({
+            "eventCursor":1,"session":{},"promptQueue":[
+                {"id":"queued","text":"edit me"},
+                {"id":"steered","text":"working","steered":true}
+            ]
+        }))
+        .unwrap();
+        let file: Attachment = serde_json::from_value(json!({
+            "fileId":"a","name":"a.txt","kind":"file","mimeType":"text/plain","sizeBytes":44
+        }))
+        .unwrap();
+        let ready = Transfer::Ready(file.clone());
+        assert_eq!(
+            QueueSave::prepare(
+                "queued",
+                &detail,
+                [&ready, &Transfer::Uploading].into_iter()
+            ),
+            QueueSave::Waiting
+        );
+        assert_eq!(
+            QueueSave::prepare(
+                "queued",
+                &detail,
+                [
+                    &Transfer::Uploading,
+                    &Transfer::Failed("upload failed".into())
+                ]
+                .into_iter()
+            ),
+            QueueSave::Failed
+        );
+        assert_eq!(
+            QueueSave::prepare("queued", &detail, [&ready].into_iter()),
+            QueueSave::Update(vec![file.clone()])
+        );
+        for id in ["removed", "steered"] {
+            assert_eq!(
+                QueueSave::prepare(id, &detail, [&ready].into_iter()),
+                QueueSave::Requeue
+            );
+        }
     }
 }

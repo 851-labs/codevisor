@@ -1,8 +1,10 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod appearance;
+mod confirm;
 mod controls;
 mod desk;
+mod drafts;
 mod launch;
 mod layout;
 mod overlay;
@@ -18,8 +20,27 @@ use gpui_component::Root;
 use profile::Profile;
 use shell::Shell;
 
-#[tokio::main(worker_threads = 3)]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    with_io(run_app)
+}
+
+// GPUI owns this thread until the last window closes. Running it inside a
+// Tokio task would share one cooperative poll budget across every UI event.
+// Once exhausted, even ready receivers continually wake without progressing.
+fn with_io<F: Future<Output = ()>>(run: impl FnOnce() -> Result<F>) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(3)
+        .enable_all()
+        .build()?;
+    let shutdown = {
+        let _context = runtime.enter();
+        run()?
+    };
+    runtime.block_on(shutdown);
+    Ok(())
+}
+
+fn run_app() -> Result<impl Future<Output = ()>> {
     let (profile, writer) = Profile::load()?;
     let app = gpui_platform::application().with_assets(gpui_kit_assets::AllAssets);
     let (sender, callbacks) = tokio::sync::mpsc::channel(8);
@@ -29,12 +50,12 @@ async fn main() -> Result<()> {
         }
     });
     app.run(move |cx| open(profile, callbacks, cx));
-    writer.finish().await;
-    Ok(())
+    Ok(writer.finish())
 }
 
 fn open(profile: Profile, callbacks: tokio::sync::mpsc::Receiver<String>, cx: &mut App) {
     gpui_component::init(cx);
+    desk::menu::install(cx);
     appearance::set(&profile.preferences.settings.theme, cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
@@ -72,4 +93,26 @@ fn open(profile: Profile, callbacks: tokio::sync::mpsc::Receiver<String>, cx: &m
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Poll, Waker};
+
+    #[test]
+    fn ui_thread_can_receive_events_across_many_tokio_poll_budgets() -> Result<()> {
+        with_io(|| {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let mut cx = Context::from_waker(Waker::noop());
+            for index in 0..4096 {
+                tx.send(index)?;
+                assert_eq!(rx.poll_recv(&mut cx), Poll::Ready(Some(index)));
+            }
+            let worker = desktop_core::spawn(async { 42 });
+            Ok(async move {
+                assert_eq!(worker.await.unwrap(), 42);
+            })
+        })
+    }
 }

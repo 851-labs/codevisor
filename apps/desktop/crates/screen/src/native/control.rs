@@ -55,7 +55,7 @@ pub(super) async fn run(
     let mut sequence = 0u64;
     let mut heartbeat = time::interval(Duration::from_secs(1));
     let mut transfer = None;
-    let mut clip_started = Instant::now();
+
     loop {
         let event = tokio::select! {
             Some(done) = readers.join_next() => {
@@ -70,12 +70,8 @@ pub(super) async fn run(
         };
         let (kind, msg) = match event {
             Event::Tick => {
-                if transfer.is_some() && clip_started.elapsed() > Duration::from_secs(10) {
-                    transfer = None;
-                    updates.send_modify(|s| {
-                        s.clipboard_busy = false;
-                        s.notice = Some("Clipboard transfer timed out.".into());
-                    });
+                if let Some(cancel) = Transfer::expire(&mut transfer, updates) {
+                    send(&channels[&CLIPBOARD], cancel).await?;
                 }
                 if request
                     .is_some_and(|(_, at): (Uuid, Instant)| at.elapsed() >= Duration::from_secs(3))
@@ -117,8 +113,7 @@ pub(super) async fn run(
                         if matches {
                             lease = None;
                             request = None;
-                            transfer = None;
-                            updates.send_modify(|s| s.clipboard_busy = false);
+                            Transfer::cancel(&mut transfer, updates, None);
                             updates.send_modify(|s| {
                                 s.access = Access::Denied(
                                     msg[key]["reason"]
@@ -177,7 +172,9 @@ pub(super) async fn run(
                 }
                 Command::Control(false) => {
                     request = None;
-                    transfer = None;
+                    if let Some(cancel) = Transfer::cancel(&mut transfer, updates, None) {
+                        send(&channels[&CLIPBOARD], cancel).await?;
+                    }
                     updates.send_modify(|s| {
                         s.access = Access::Viewing;
                         s.clipboard_busy = false;
@@ -217,7 +214,7 @@ pub(super) async fn run(
                 Command::Clipboard(action) if lease.is_some() && transfer.is_none() => {
                     let (t, msg) = Transfer::begin(action);
                     transfer = Some(t);
-                    clip_started = Instant::now();
+
                     updates.send_modify(|s| s.clipboard_busy = true);
                     (CLIPBOARD, msg)
                 }

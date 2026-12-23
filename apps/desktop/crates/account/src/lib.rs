@@ -8,7 +8,19 @@ mod forms;
 mod identity;
 mod links;
 mod local;
+mod pin_file;
+pub use pin_file::clear_machine_trust;
+#[cfg(feature = "relay")]
+mod pins;
 mod realtime;
+#[cfg(feature = "relay")]
+mod remote;
+mod roster;
+mod session;
+#[cfg(test)]
+mod test_support;
+#[cfg(feature = "relay")]
+mod trust;
 mod view;
 
 use api::{Agent, Agents, Cloud, Provider, Token, User};
@@ -18,14 +30,36 @@ use error::{Problem, Result};
 use forms::Form;
 use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, Task, Window};
 use identity::Identity;
+pub use identity::Identity as DeviceIdentity;
 use links::{Callback, DeviceLink, Origin};
 use local::Local;
-use std::sync::Arc;
+use std::{pin::Pin, sync::Arc};
 use url::Url;
+
+type LoadIdentity =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = anyhow::Result<Identity>> + Send>> + Send + Sync>;
+
+pub fn canonical_origin(address: &str) -> Option<String> {
+    Some(Origin::parse(address).ok()?.as_str().to_owned())
+}
+
+pub fn persistent_origin(address: &str) -> bool {
+    Origin::parse(address)
+        .is_ok_and(|origin| !origin.is_local() && origin.as_str().starts_with("https://"))
+}
 
 #[derive(Clone)]
 pub enum AccountEvent {
-    SignedIn { origin: String, token: String },
+    SignedIn {
+        origin: String,
+        token: String,
+    },
+    /// Both remote events use the authenticated Cloud deviceId.
+    ConnectRemote {
+        machine_id: String,
+        client: desktop_core::Client,
+    },
+    DisconnectRemote(String),
     SignedOut,
     Close,
 }
@@ -33,6 +67,8 @@ impl std::fmt::Debug for AccountEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::SignedIn { .. } => "SignedIn [redacted]",
+            Self::ConnectRemote { .. } => "ConnectRemote [redacted]",
+            Self::DisconnectRemote(_) => "DisconnectRemote [redacted]",
             Self::SignedOut => "SignedOut",
             Self::Close => "Close",
         })
@@ -49,9 +85,13 @@ pub struct AccountPane {
     origin: Result<Origin>,
     scheme: String,
     cloud: Option<Cloud>,
+    pending_restore: Option<Token>,
     local: Option<Local>,
     identity: Option<Arc<Identity>>,
+    load_identity: Option<LoadIdentity>,
     session: Option<Session>,
+    #[cfg(feature = "relay")]
+    direct_paths: bool,
     page: Page,
     approval: Option<Approval>,
     show_agents: bool,
@@ -64,9 +104,14 @@ pub struct AccountPane {
 struct Session {
     token: Token,
     user: User,
-    local_id: Option<String>,
+    local_machine: Option<local::LocalMachine>,
+    roster: roster::Roster,
+    #[cfg(feature = "relay")]
+    remotes: remote::Remotes,
     _hub: Task<()>,
     hub_error: Option<Problem>,
+    refresh: Option<Task<()>>,
+    refresh_error: Option<Problem>,
 }
 enum Page {
     Home,
@@ -75,6 +120,8 @@ enum Page {
     Accounts(Option<Vec<Provider>>),
     Agents(Option<Agents>),
     Disconnect(Agent),
+    #[cfg(feature = "relay")]
+    Trust(pins::Review),
     Delete,
 }
 struct Browser {
@@ -95,9 +142,13 @@ impl AccountPane {
             }
             .into(),
             cloud: None,
+            pending_restore: None,
             local: None,
             identity: None,
+            load_identity: None,
             session: None,
+            #[cfg(feature = "relay")]
+            direct_paths: false,
             page: Page::Home,
             approval: None,
             show_agents: false,
@@ -129,6 +180,25 @@ impl AccountPane {
         .detach();
         pane.discover(cx);
         pane
+    }
+
+    /// Supply a host-managed identity before the first sign-in or token restore.
+    /// Otherwise this pane generates a device identity for its own lifetime.
+    pub fn set_device_identity(&mut self, identity: DeviceIdentity) -> bool {
+        if self.identity.is_some() || self.committing {
+            return false;
+        }
+        self.identity = Some(Arc::new(identity));
+        true
+    }
+
+    /// Consult the credential store only after the user's token has been verified.
+    pub fn set_device_loader<F, Fut>(&mut self, load: F)
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = anyhow::Result<Identity>> + Send + 'static,
+    {
+        self.load_identity = Some(Arc::new(move || Box::pin(load())));
     }
 
     /// Set the exact registered scheme before starting browser authentication.
@@ -186,18 +256,6 @@ impl AccountPane {
     }
     fn busy(&self) -> bool {
         self.job.is_some() || self.browser.is_some()
-    }
-
-    fn discover(&mut self, cx: &mut Context<Self>) {
-        let origin = self.origin.clone();
-        self.run(
-            cx,
-            async move { Cloud::discover(origin?).await },
-            |p, result, _| match result {
-                Ok(cloud) => p.cloud = Some(cloud),
-                Err(e) => p.error = Some(e),
-            },
-        );
     }
 
     // Dropping the handle cancels both the GPUI callback and its Tokio work.
@@ -305,100 +363,5 @@ impl AccountPane {
                 }
             },
         );
-    }
-
-    fn adopt(&mut self, result: Result<Token>, cx: &mut Context<Self>) {
-        let token = match result {
-            Ok(t) => t,
-            Err(e) => {
-                self.error = Some(e);
-                return;
-            }
-        };
-        self.page = Page::Home;
-        let Some(cloud) = self.cloud.clone() else {
-            return;
-        };
-        let local = self.local.clone();
-        let identity = self.identity.clone();
-        self.committing = true;
-        self.run(
-            cx,
-            async move {
-                let user = cloud.user(&token).await?;
-                let roster = cloud.machines(&token).await?;
-                let identity = match identity {
-                    Some(id) => id,
-                    None => Arc::new(Identity::new()?),
-                };
-                let local_id = if let Some(local) = local {
-                    local.register(&cloud, &token, &roster).await
-                } else {
-                    Ok(None)
-                };
-                Ok((cloud, user, token, identity, local_id))
-            },
-            |pane, result, cx| {
-                let (cloud, user, token, identity, local) = match result {
-                    Err(e) => {
-                        pane.error = Some(e);
-                        return;
-                    }
-                    Ok(v) => v,
-                };
-                pane.identity = Some(identity.clone());
-                if local.is_err() {
-                    pane.error = Some(Problem::Message(
-                        "Signed in, but this machine couldn't connect to Cloud.",
-                    ))
-                }
-                let hub = Self::hub(cloud.clone(), token.clone(), identity, cx);
-                pane.session = Some(Session {
-                    token: token.clone(),
-                    user,
-                    local_id: local.unwrap_or_default(),
-                    _hub: hub,
-                    hub_error: None,
-                });
-                cx.emit(AccountEvent::SignedIn {
-                    origin: cloud.api.as_str().to_owned(),
-                    token: token.value().to_owned(),
-                });
-            },
-        );
-    }
-
-    fn hub(
-        cloud: Cloud,
-        token: Token,
-        identity: Arc<Identity>,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
-        cx.spawn(async move |weak, cx| {
-            let (tx, mut rx) = tokio::sync::watch::channel(Ok(()));
-            let work = desktop_core::background(async move {
-                realtime::maintain(cloud, token, identity, tx).await;
-                Ok(())
-            });
-            let updates = async {
-                while rx.changed().await.is_ok() {
-                    let status = *rx.borrow_and_update();
-                    if weak
-                        .update(cx, |pane, cx| {
-                            if status == Err(Problem::Expired) {
-                                pane.fail(Problem::Expired, cx)
-                            } else if let Some(s) = &mut pane.session {
-                                s.hub_error = status.err()
-                            }
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            };
-            futures_util::future::join(work, updates).await.0.ok();
-        })
     }
 }

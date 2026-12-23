@@ -1,10 +1,13 @@
 //! Authenticated machine tunnels for an already signed-in Codevisor app.
 //! The account owner supplies the hub welcome, live presence and durable pin.
 mod bridge;
+mod byte_stream;
 mod channel;
 mod crypto;
 mod http;
+mod proxy;
 mod socket;
+mod trust;
 mod wire;
 
 pub use bridge::Bridge;
@@ -20,36 +23,67 @@ use url::Url;
 use zeroize::Zeroizing;
 
 /// The tunnel fields of an authenticated protocol-v2 hub welcome.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq)]
 pub struct Config {
+    #[serde(default)]
     tunnel: String,
     #[serde(default)]
     relays: Vec<RelayInfo>,
 }
 
-#[derive(Deserialize)]
+impl Config {
+    pub fn enabled(&self, allow_direct_paths: bool) -> bool {
+        self.tunnel == "on"
+            && (allow_direct_paths || !self.relays.is_empty())
+            && self.relays.iter().all(|relay| relay.url.0.is_some())
+    }
+}
+
+// Normalize once when the hub frame arrives. An invalid advertised URL
+// must never be interpreted as permission to fall back to a direct path.
+#[derive(Clone, Deserialize, Eq, PartialEq)]
+#[serde(from = "String")]
+struct RelayOrigin(Option<String>);
+
+impl From<String> for RelayOrigin {
+    fn from(value: String) -> Self {
+        Self(relay_url(&value).ok())
+    }
+}
+
+#[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct RelayInfo {
-    url: String,
+    url: RelayOrigin,
     quic_port: Option<u16>,
 }
 
 /// Current machine presence, including the address vouched for by the hub.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Machine {
     pub device_id: String,
+    server_id: Option<String>,
     public_key: String,
-    online: bool,
+    pub online: bool,
     tunnel: Option<Address>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Address {
     endpoint_id: String,
-    relay_url: Option<String>,
+    relay_url: Option<RelayOrigin>,
     direct_addrs: Vec<String>,
+}
+
+impl Address {
+    fn permitted(&self, relays: &[RelayInfo], direct: bool) -> bool {
+        match &self.relay_url {
+            Some(url) => url.0.is_some() && relays.iter().any(|r| &r.url == url),
+            None => direct && !self.direct_addrs.is_empty(),
+        }
+    }
 }
 
 pub struct Device {
@@ -60,9 +94,9 @@ pub struct Device {
 }
 
 pub struct Relay {
-    device: Device,
+    device: Arc<Device>,
     endpoint: NetEndpoint,
-    relays: Vec<RelaySpec>,
+    relays: Vec<RelayInfo>,
     direct: bool,
 }
 
@@ -103,13 +137,22 @@ impl Device {
 
     /// Direct paths expose network addresses. Enable only with user consent.
     pub async fn bind(self, config: Config, allow_direct_paths: bool) -> Result<Arc<Relay>> {
+        Arc::new(self).bind_shared(config, allow_direct_paths).await
+    }
+
+    /// Reuse the identity advertised on the authenticated hub across endpoint changes.
+    pub async fn bind_shared(
+        self: &Arc<Self>,
+        config: Config,
+        allow_direct_paths: bool,
+    ) -> Result<Arc<Relay>> {
         ensure!(config.tunnel == "on", "Machine tunnels are disabled");
         let relays = config
             .relays
-            .into_iter()
+            .iter()
             .map(|r| {
                 Ok(RelaySpec {
-                    url: relay_url(&r.url)?,
+                    url: r.url.0.clone().context("Invalid relay origin")?,
                     quic_port: r.quic_port,
                 })
             })
@@ -120,8 +163,8 @@ impl Device {
         );
         let endpoint = NetEndpoint::bind(NetConfig {
             secret_key: *self.seed,
-            relays: relays.clone(),
-            trust_anchors_pem: vec![],
+            relays,
+            trust_anchors_pem: trust::anchors().await?,
             bind_addrs: vec![],
             path_policy: if allow_direct_paths {
                 PathPolicy::Auto
@@ -132,9 +175,9 @@ impl Device {
         })
         .await?;
         Ok(Arc::new(Relay {
-            device: self,
+            device: self.clone(),
             endpoint,
-            relays,
+            relays: config.relays,
             direct: allow_direct_paths,
         }))
     }
@@ -194,12 +237,23 @@ fn relay_url(value: &str) -> Result<String> {
 
 struct Peer {
     id: String,
+    server_id: Option<String>,
     key: [u8; 32],
     addr: NetAddr,
 }
 
 impl Machine {
-    fn verify(self, pin: &str, relays: &[RelaySpec], direct: bool) -> Result<Peer> {
+    pub fn public_key(&self) -> &str {
+        &self.public_key
+    }
+
+    pub fn has_route(&self, config: &Config, allow_direct_paths: bool) -> bool {
+        self.tunnel
+            .as_ref()
+            .is_some_and(|address| address.permitted(&config.relays, allow_direct_paths))
+    }
+
+    fn verify(self, pin: &str, relays: &[RelayInfo], direct: bool) -> Result<Peer> {
         ensure!(
             self.online && !self.device_id.is_empty(),
             "Machine is offline"
@@ -216,25 +270,15 @@ impl Machine {
         let addr = self
             .tunnel
             .context("Machine has no tunnel. Update Codevisor on it.")?;
-        let relay_url = addr.relay_url.as_deref().map(relay_url).transpose()?;
-        if let Some(url) = &relay_url {
-            ensure!(
-                relays.iter().any(|r| &r.url == url),
-                "Unrecognized machine relay"
-            );
-        }
-        let direct_addrs = if direct { addr.direct_addrs } else { vec![] };
-        ensure!(
-            relay_url.is_some() || !direct_addrs.is_empty(),
-            "No permitted machine route"
-        );
+        ensure!(addr.permitted(relays, direct), "No permitted machine route");
         Ok(Peer {
             id: self.device_id,
+            server_id: self.server_id,
             key,
             addr: NetAddr {
                 endpoint_id: addr.endpoint_id,
-                relay_url,
-                direct_addrs,
+                relay_url: addr.relay_url.and_then(|url| url.0),
+                direct_addrs: if direct { addr.direct_addrs } else { vec![] },
             },
         })
     }
@@ -256,7 +300,7 @@ impl Target {
         let session = timeout(Duration::from_secs(15), channel::Session::dial(self))
             .await
             .context("Machine connection timed out")??;
-        timeout(Duration::from_secs(6), http::probe(&session))
+        timeout(Duration::from_secs(6), http::probe(&session, &self.peer))
             .await
             .context("Machine verification timed out")??;
         *slot = Some(session.clone());
@@ -279,8 +323,8 @@ mod tests {
             "deviceId":"id","publicKey":pin,"online":true,
             "tunnel":{"endpointId":"endpoint","relayUrl":"https://relay.invalid./","directAddrs":["127.0.0.1:1"]}
         });
-        let relays = [RelaySpec {
-            url: "https://relay.invalid/".into(),
+        let relays = [RelayInfo {
+            url: RelayOrigin::from("https://relay.invalid/".to_owned()),
             quic_port: None,
         }];
         let target = |entry: &serde_json::Value, pin: &str, direct| {
@@ -296,6 +340,8 @@ mod tests {
             Some("https://relay.invalid/")
         );
         entry["tunnel"]["relayUrl"] = json!("https://unknown.invalid/");
+        assert!(target(&entry, &pin, true).is_err());
+        entry["tunnel"]["relayUrl"] = json!("http://relay.invalid/");
         assert!(target(&entry, &pin, true).is_err());
         entry["tunnel"]["relayUrl"] = json!(null);
         assert!(target(&entry, &pin, false).is_err());

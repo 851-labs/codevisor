@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use alacritty_terminal::term::TermMode;
+use alacritty_terminal::term::{ClipboardType, TermMode};
 use anyhow::Result;
 use async_channel::{Receiver, Sender};
 use desktop_core::ServerError;
@@ -15,6 +15,7 @@ use crate::{
 };
 
 pub(super) struct ClipboardRequest {
+    pub target: ClipboardType,
     connection: u64,
     encode: ClipboardReply,
 }
@@ -22,11 +23,16 @@ pub(super) struct ClipboardRequest {
 pub(super) enum Command {
     Resize(Viewport),
     Focus(bool),
+    Accessibility(bool),
     Visible(bool),
     Input(String),
+    KeyReport(String),
     Mouse(String),
     Clear,
-    Paste { text: String, bracketed: bool },
+    Reset,
+    ReadOnly(bool),
+    Copy(ClipboardType),
+    Paste { text: String, confirmed: bool },
     ClipboardReply(ClipboardRequest, String),
     Local(Local),
     Reconnect,
@@ -36,7 +42,8 @@ pub(super) enum Command {
 pub(super) enum Update {
     Screen(Arc<Snapshot>),
     Event(TerminalEvent),
-    Clipboard(String),
+    Copy(ClipboardType, String),
+    Clipboard(ClipboardType, String),
     ClipboardRead(ClipboardRequest),
     Bell,
     Status(Option<String>),
@@ -50,10 +57,12 @@ pub(super) struct Engine {
     outbox: Outbox,
     created: Option<Created>,
     replay: Replay,
+    history: Vec<u8>,
     heartbeat: Heartbeat,
     connection: u64,
     failures: u32,
     focused: bool,
+    read_only: bool,
     first_input: Option<String>,
     dirty: bool,
     next_paint: Instant,
@@ -70,10 +79,12 @@ impl Engine {
             outbox: Outbox::new(viewport.size),
             created: None,
             replay: Replay::default(),
+            history: Vec::new(),
             heartbeat: Heartbeat::new(),
             connection: 0,
             failures: 0,
             focused: false,
+            read_only: false,
             first_input: None,
             dirty: true,
             next_paint: Instant::now(),
@@ -81,8 +92,21 @@ impl Engine {
     }
 
     pub async fn run(mut self, commands: Receiver<Command>) {
+        // Apply commands queued before layout (notably FirstInput) before polling the socket.
+        for _ in 0..commands.len() {
+            if let Ok(command) = commands.try_recv()
+                && let Err(error) = self.command(command).await
+            {
+                self.failed(error).await;
+            }
+        }
         loop {
             let sync = self.screen.sync_deadline().map(Instant::from_std);
+            let paint = if self.dirty {
+                Some(self.next_paint)
+            } else {
+                self.screen.accessibility_deadline().map(Instant::from_std)
+            };
             let echo = self.screen.echo.deadline(Instant::now());
             let result = tokio::select! {
                 command = commands.recv() => match command {
@@ -109,7 +133,7 @@ impl Engine {
                     self.dirty = true;
                     Ok(())
                 }
-                _ = sleep_until(self.next_paint), if self.dirty && !self.outbox.hidden => {
+                _ = sleep_until(paint.unwrap_or(self.next_paint)), if paint.is_some() && !self.outbox.hidden => {
                     self.paint().await;
                     Ok(())
                 }
@@ -121,8 +145,8 @@ impl Engine {
     }
 
     async fn paint(&mut self) {
-        self.update(Update::Screen(Arc::new(self.screen.snapshot())))
-            .await;
+        let snapshot = self.screen.snapshot();
+        self.update(Update::Screen(Arc::new(snapshot))).await;
         self.dirty = false;
         self.next_paint = Instant::now() + Duration::from_millis(8);
     }
@@ -161,6 +185,14 @@ impl Engine {
     }
 
     async fn send(&mut self, send: Outbound) -> Result<()> {
+        if self.read_only
+            && matches!(
+                send,
+                Outbound::Input(_) | Outbound::Reply(_) | Outbound::Clear
+            )
+        {
+            return Ok(());
+        }
         if let Some(frame) = self.outbox.prepare(send, self.link.connected()) {
             self.link.send(frame).await?;
         }
@@ -170,7 +202,7 @@ impl Engine {
     async fn command(&mut self, command: Command) -> Result<()> {
         match command {
             Command::Resize(viewport) => {
-                self.screen.resize(viewport);
+                let appearance = self.screen.resize(viewport);
                 self.dirty = true;
                 if self.outbox.size != viewport.size {
                     if self.outbox.hidden {
@@ -179,29 +211,44 @@ impl Engine {
                         self.send(Outbound::Resize(viewport.size)).await?;
                     }
                 }
+                if let Some(report) = appearance {
+                    self.send(Outbound::Reply(report)).await?;
+                }
             }
-            Command::Focus(focused) => {
-                if focused {
-                    self.send(Outbound::Focus).await?;
-                }
-                if self.focused != focused && self.screen.mode().contains(TermMode::FOCUS_IN_OUT) {
-                    let sequence = if focused { "\x1b[I" } else { "\x1b[O" };
-                    self.send(Outbound::Reply(sequence.into())).await?;
-                }
-                self.focused = focused;
+            Command::Focus(focused) => self.focus(focused).await?,
+            Command::Accessibility(active) => {
+                self.screen.set_accessible(active);
+                self.dirty = true;
+            }
+            // Modifier and synthetic release reports must not reclaim the PTY
+            // or be replayed as typed text after an offline transition.
+            Command::KeyReport(data) => self.send(Outbound::Reply(data)).await?,
+            Command::ReadOnly(read_only) => {
+                self.read_only = read_only;
+                self.screen.echo.clear();
+                self.dirty = true;
+            }
+            Command::Reset => {
+                self.history = Vec::new();
+                self.screen.reset();
+                self.dirty = true;
             }
             Command::Visible(true) => {
                 self.dirty = true;
                 self.send(Outbound::Resize(self.outbox.size)).await?;
-                if self.focused {
-                    self.send(Outbound::Focus).await?;
+            }
+            Command::Visible(false) => {
+                let blur = self.focus(false).await;
+                let hide = self.send(Outbound::Hide).await;
+                blur.and(hide)?;
+            }
+            Command::Copy(target) => {
+                if let Some(text) = self.screen.selected_text() {
+                    self.update(Update::Copy(target, text)).await;
                 }
             }
-            Command::Visible(false) => self.send(Outbound::Hide).await?,
             Command::Local(action) => {
-                if let Some(text) = self.screen.local(action) {
-                    self.update(Update::Clipboard(text)).await;
-                }
+                self.screen.local(action);
                 self.dirty = true;
             }
             Command::Reconnect => {
@@ -210,14 +257,15 @@ impl Engine {
             }
             Command::FirstInput(data) => self.first_input = Some(data),
             Command::ClipboardReply(request, text) => {
-                if self.focused
-                    && !self.outbox.hidden
+                if self.allows_clipboard()
                     && self.link.connected()
                     && self.connection == request.connection
                 {
                     self.send(Outbound::Reply((request.encode)(&text))).await?;
                 }
             }
+            Command::Clear | Command::Mouse(_) | Command::Input(_) | Command::Paste { .. }
+                if self.read_only || self.outbox.hidden => {}
             Command::Clear => self.send(Outbound::Clear).await?,
             Command::Mouse(data) => self.send(Outbound::Input(data)).await?,
             Command::Input(data) => {
@@ -228,10 +276,33 @@ impl Engine {
                 }
                 self.input(data).await?;
             }
-            Command::Paste { text, bracketed } => {
+            Command::Paste { text, confirmed } => {
+                // The view may still show bracketed paste after an application
+                // has exited or reset the grid. Never downgrade it silently.
+                let bracketed = self.screen.mode().contains(TermMode::BRACKETED_PASTE);
+                if !confirmed && crate::clipboard::needs_confirmation(&text, bracketed) {
+                    return Ok(());
+                }
                 self.screen.echo.clear();
-                self.input(crate::ime::paste_data(&text, bracketed)).await?;
+                self.input(crate::clipboard::paste_data(&text, bracketed))
+                    .await?;
             }
+        }
+        Ok(())
+    }
+
+    async fn focus(&mut self, focused: bool) -> Result<()> {
+        if self.outbox.hidden {
+            return Ok(());
+        }
+        let changed = self.focused != focused;
+        self.focused = focused;
+        if focused {
+            self.send(Outbound::Focus).await?;
+        }
+        if changed && self.screen.mode().contains(TermMode::FOCUS_IN_OUT) {
+            let sequence = if focused { "\x1b[I" } else { "\x1b[O" };
+            self.send(Outbound::Reply(sequence.into())).await?;
         }
         Ok(())
     }
@@ -262,8 +333,8 @@ impl Engine {
         match frame {
             Frame::Ready => {
                 self.heartbeat.ready();
-                if self.outbox.ready() {
-                    self.send(Outbound::Focus).await?;
+                if let Some(visibility) = self.outbox.ready() {
+                    self.send(visibility).await?;
                 }
             }
             Frame::Pong { t } => self.heartbeat.pong(t),
@@ -274,13 +345,24 @@ impl Engine {
                 let Some(replayed) = self.replay.accept(seq, reset) else {
                     return Ok(());
                 };
+                if reset {
+                    self.history = Vec::new();
+                } else if replayed {
+                    return self.buffer_history(&data).await;
+                } else {
+                    self.flush_history().await?;
+                }
                 self.output(&data, replayed, reset).await?;
                 if !replayed && let Some(input) = self.first_input.take() {
                     self.send(Outbound::Input(input)).await?;
                 }
             }
-            Frame::Error { message } => self.update(Update::Status(Some(message))).await,
+            Frame::Error { message } => {
+                self.flush_history().await?;
+                self.update(Update::Status(Some(message))).await;
+            }
             Frame::Exit { seq, exit_code } => {
+                self.flush_history().await?;
                 self.replay.last = self.replay.last.max(seq);
                 self.link = Link::Stopped;
                 let code = exit_code.unwrap_or_default();
@@ -295,6 +377,30 @@ impl Engine {
         Ok(())
     }
 
+    async fn buffer_history(&mut self, bytes: &[u8]) -> Result<()> {
+        const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
+        let complete = self.replay.last >= self.replay.live.saturating_sub(1);
+        if self.history.len() + bytes.len() > MAX_HISTORY_BYTES {
+            self.flush_history().await?;
+        }
+        if bytes.len() > MAX_HISTORY_BYTES || (complete && self.history.is_empty()) {
+            return self.output(bytes, true, false).await;
+        }
+        self.history.extend_from_slice(bytes);
+        if complete {
+            self.flush_history().await?;
+        }
+        Ok(())
+    }
+
+    async fn flush_history(&mut self) -> Result<()> {
+        if self.history.is_empty() {
+            return Ok(());
+        }
+        let history = std::mem::take(&mut self.history);
+        self.output(&history, true, false).await
+    }
+
     async fn output(&mut self, data: &[u8], replayed: bool, reset: bool) -> Result<()> {
         const CHUNK_BYTES: usize = 64 * 1024;
         let (first, rest) = data.split_at(data.len().min(CHUNK_BYTES));
@@ -307,23 +413,28 @@ impl Engine {
         self.effects(effects).await
     }
 
+    fn allows_clipboard(&self) -> bool {
+        self.focused && !self.outbox.hidden && !self.read_only
+    }
+
     async fn effects(&mut self, effects: Vec<Effect>) -> Result<()> {
         let mut latest_title = None;
         for effect in effects {
             match effect {
                 Effect::Reply(data) => self.send(Outbound::Reply(data)).await?,
                 Effect::Title(title) => latest_title = Some(title),
-                Effect::Clipboard(text) if self.focused && !self.outbox.hidden => {
-                    self.update(Update::Clipboard(text)).await
+                Effect::Clipboard(target, text) if self.allows_clipboard() => {
+                    self.update(Update::Clipboard(target, text)).await
                 }
-                Effect::ClipboardRead(format) if self.focused && !self.outbox.hidden => {
+                Effect::ClipboardRead(target, format) if self.allows_clipboard() => {
                     self.update(Update::ClipboardRead(ClipboardRequest {
+                        target,
                         connection: self.connection,
                         encode: format,
                     }))
                     .await;
                 }
-                Effect::Clipboard(_) | Effect::ClipboardRead(_) => {}
+                Effect::Clipboard(..) | Effect::ClipboardRead(..) => {}
                 Effect::Bell => self.update(Update::Bell).await,
             }
         }
@@ -336,72 +447,4 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{colors::Theme, protocol::Size};
-    use desktop_core::Client;
-    use tokio_tungstenite::tungstenite::Message;
-
-    fn setup() -> (Engine, Receiver<Update>) {
-        let viewport = Viewport {
-            size: Size { cols: 10, rows: 3 },
-            cell_width: 7,
-            cell_height: 16,
-            theme: Theme {
-                foreground: Default::default(),
-                background: Default::default(),
-            },
-        };
-        let (updates, events) = async_channel::bounded(8);
-        // Feed decoded frames directly, without polling the network future.
-        let client = Client::new("http://localhost", None).unwrap();
-        let engine = Engine::new(
-            Session::new(client, "terminal".into(), "/".into()),
-            viewport,
-            updates,
-        );
-        (engine, events)
-    }
-
-    #[tokio::test]
-    async fn long_replay_preserves_split_utf8_and_publishes_only_the_final_title() {
-        let (mut engine, events) = setup();
-        let mut data = b"\x1b]2;previous\x07".to_vec();
-        data.resize(65535, 0);
-        data.extend_from_slice("界\x1b]2;current\x07".as_bytes());
-        engine.output(&data, true, true).await.unwrap();
-        assert_eq!(engine.screen.snapshot().cells[0].c, '界');
-        assert!(
-            matches!(events.try_recv(), Ok(Update::Event(TerminalEvent::Title(title))) if title == "current")
-        );
-        assert!(events.is_empty());
-    }
-
-    #[tokio::test]
-    async fn delivers_snapshot_title_and_exit_even_when_exit_shares_the_snapshot_sequence() {
-        let (mut engine, events) = setup();
-        for json in [
-            r#"{"type":"ready","protocol":2,"seq":0}"#,
-            r#"{"type":"output","data":"\u001b]2;build\u0007done","reset":true,"seq":9}"#,
-            r#"{"type":"exit","seq":9,"exitCode":17}"#,
-        ] {
-            let frame = Frame::decode(Message::text(json)).unwrap();
-            engine.receive(Received::Frame(frame)).await.unwrap();
-        }
-        assert!(
-            matches!(events.try_recv(), Ok(Update::Event(TerminalEvent::Title(title))) if title == "build")
-        );
-        let Ok(Update::Screen(screen)) = events.try_recv() else {
-            panic!()
-        };
-        assert_eq!(
-            screen.cells.iter().take(4).map(|c| c.c).collect::<String>(),
-            "done"
-        );
-        assert!(matches!(
-            events.try_recv(),
-            Ok(Update::Event(TerminalEvent::Exited(17)))
-        ));
-        assert!(matches!(engine.link, Link::Stopped));
-    }
-}
+mod tests;

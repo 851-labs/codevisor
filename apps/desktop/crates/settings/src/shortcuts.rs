@@ -1,49 +1,114 @@
 use super::*;
+use gpui::{FontFeatures, Role, SharedString};
+use std::sync::LazyLock;
 
 pub(super) struct ShortcutsPage;
+
+static GROUPS: LazyLock<Vec<Section>> = LazyLock::new(|| catalog(cfg!(target_os = "macos")));
 
 impl Screen for ShortcutsPage {
     fn body(&self, ui: &Ui) -> Div {
         let mut body = ui.stack().child(ui.search());
-        for &(category, items) in GROUPS {
-            let rows: Vec<_> = items
-                .iter()
-                .filter_map(|&(title, keys, context)| {
-                    let keys = display(keys);
-                    if ![category, title, &keys, context]
-                        .iter()
-                        .any(|text| ui.matches(text))
-                    {
-                        return None;
-                    }
-                    Some(
-                        ui.line(title, context).child(
-                            div()
-                                .rounded(px(5.))
-                                .border_1()
-                                .border_color(ui.cx.theme().border)
-                                .bg(ui.cx.theme().muted)
-                                .px(px(6.))
-                                .py(px(2.))
-                                .text_size(px(12.))
-                                .child(keys),
-                        ),
-                    )
-                })
-                .collect();
+        let mut found = false;
+        let query = search_text(&ui.query);
+        for group in GROUPS.iter() {
+            let rows: Vec<_> = group.matching(&query).map(|item| item.row(ui)).collect();
             if !rows.is_empty() {
-                body = body.child(ui.section(category, rows));
+                found = true;
+                body = body.child(ui.section(group.category, rows));
             }
         }
-        body
+        body.when(!found, |body| body.child(ui.empty("No matching shortcuts")))
     }
 }
 
-fn display(keys: &str) -> String {
-    if cfg!(target_os = "macos") {
+struct Section {
+    category: &'static str,
+    items: Vec<Shortcut>,
+}
+
+impl Section {
+    fn matching(&self, query: &str) -> impl Iterator<Item = &Shortcut> {
+        self.items
+            .iter()
+            .filter(move |item| item.search.contains(query))
+    }
+}
+
+struct Shortcut {
+    title: &'static str,
+    context: &'static str,
+    keys: SharedString,
+    description: SharedString,
+    search: String,
+}
+
+impl Shortcut {
+    fn new(category: &str, (title, keys, context): Definition, mac: bool) -> Self {
+        let keys = display(keys, mac);
+        let names = key_names(&keys);
+        let search = search_text(&format!("{category}\n{title}\n{context}\n{keys}\n{names}"));
+        let description = if context.is_empty() {
+            names
+        } else {
+            format!("{names}. {context}")
+        };
+        Self {
+            title,
+            context,
+            keys: keys.into(),
+            description: description.into(),
+            search,
+        }
+    }
+
+    fn row(&self, ui: &Ui) -> Div {
+        static DIGITS: LazyLock<FontFeatures> =
+            LazyLock::new(|| FontFeatures(vec![("tnum".into(), 1)].into()));
+        let ink = ui.cx.theme().foreground;
+        let keycap = div()
+            .flex_none()
+            .rounded(px(5.))
+            .border(px(0.5))
+            .border_color(ink.opacity(0.12))
+            .bg(ink.opacity(0.06))
+            .px(px(6.))
+            .py(px(2.))
+            .text_size(px(12.))
+            .font_features(DIGITS.clone())
+            .child(self.keys.clone());
+        div().child(
+            ui.line(self.title, self.context)
+                .w_full()
+                .id(self.title)
+                .role(Role::Label)
+                .aria_label(self.title)
+                .aria_value(self.description.clone())
+                .child(keycap),
+        )
+    }
+}
+
+fn catalog(mac: bool) -> Vec<Section> {
+    DEFINITIONS
+        .iter()
+        .map(|&(category, rows)| Section {
+            category,
+            items: rows
+                .iter()
+                .map(|&item| Shortcut::new(category, item, mac))
+                .collect(),
+        })
+        .collect()
+}
+
+fn display(keys: &str, mac: bool) -> String {
+    if mac {
         keys.into()
     } else {
-        keys.replace('⌘', "Ctrl+")
+        keys.replace("⇧⌘", "Ctrl+Shift+")
+            .replace("⌥⌘", "Ctrl+Alt+")
+            .replace('⌘', "Ctrl+")
             .replace('⌥', "Alt+")
             .replace('⇧', "Shift+")
             .replace('↩', "Enter")
@@ -51,8 +116,45 @@ fn display(keys: &str) -> String {
     }
 }
 
-type Shortcut = (&'static str, &'static str, &'static str);
-const GROUPS: &[(&str, &[Shortcut])] = &[
+fn key_names(keys: &str) -> String {
+    keys.replace("Ctrl+", "Control-")
+        .replace("Alt+", "Alt-")
+        .replace("Shift+", "Shift-")
+        .replace("Esc", "Escape")
+        .replace('⌘', "Command-")
+        .replace('⌥', "Option-")
+        .replace('⇧', "Shift-")
+        .replace('↩', "Return")
+        .replace('⎋', "Escape")
+        .replace('↑', "Up Arrow")
+        .replace('↓', "Down Arrow")
+        .replace('←', "Left Arrow")
+        .replace('→', "Right Arrow")
+        .replace(" / ", " or ")
+}
+
+fn search_text(text: &str) -> String {
+    let mut normalized = text
+        .trim()
+        .to_lowercase()
+        .replace("cmd", "command")
+        .replace("ctrl", "control");
+    // Only separators following a modifier are interchangeable. + and - are also keys.
+    for modifier in ["command", "control", "option", "alt", "shift"] {
+        if normalized.contains(modifier) {
+            let prefix = format!("{modifier} ");
+            normalized = normalized
+                .replace(&format!("{modifier}+"), &prefix)
+                .replace(&format!("{modifier}-"), &prefix);
+        }
+    }
+    normalized
+        .replace("shift command ", "command shift ")
+        .replace("option command ", "command option ")
+}
+
+type Definition = (&'static str, &'static str, &'static str);
+const DEFINITIONS: &[(&str, &[Definition])] = &[
     (
         "Chats",
         &[
@@ -115,6 +217,7 @@ const GROUPS: &[(&str, &[Shortcut])] = &[
                 "⌘K",
                 "Runs commands and jumps to workspaces",
             ),
+            ("Settings…", "⌘,", ""),
         ],
     ),
     (
@@ -127,11 +230,7 @@ const GROUPS: &[(&str, &[Shortcut])] = &[
     ),
     (
         "Transcript",
-        &[(
-            "Add Selection to Chat",
-            "⌘L",
-            "While the Add to Chat button shows for selected text",
-        )],
+        &[("Find…", "⌘F", "Searches the current chat or browser page")],
     ),
     (
         "Composer",
@@ -161,3 +260,60 @@ const GROUPS: &[(&str, &[Shortcut])] = &[
         ],
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn matches(groups: &[Section], query: &str) -> Vec<&'static str> {
+        let query = search_text(query);
+        groups
+            .iter()
+            .flat_map(|group| group.matching(&query))
+            .map(|item| item.title)
+            .collect()
+    }
+
+    #[test]
+    fn search_keeps_plus_and_minus_keys_distinct_from_separators() {
+        let mac = catalog(true);
+        let pc = catalog(false);
+        for (groups, zoom_in, zoom_out) in [(&mac, "⌘+", "⌘-"), (&pc, "Ctrl++", "Ctrl+-")] {
+            assert_eq!(matches(groups, zoom_in), ["Zoom In"]);
+            assert_eq!(matches(groups, zoom_out), ["Zoom Out"]);
+        }
+    }
+
+    #[test]
+    fn search_finds_context_categories_and_written_out_chords() {
+        let mac = catalog(true);
+        assert_eq!(matches(&mac, "  Cmd-Shift-D "), ["Split Down"]);
+        assert_eq!(matches(&mac, "OPTION RETURN"), ["Insert Line Break"]);
+        assert_eq!(matches(&mac, "selected bot"), ["Archive Workspace"]);
+        assert!(matches(&mac, "Tabs & Splits").contains(&"Select Tab 1–9"));
+        let pc = catalog(false);
+        assert_eq!(matches(&pc, "ctrl-alt-up"), ["Previous Workspace"]);
+        assert!(matches(&pc, "cmd-shift-d").is_empty());
+    }
+
+    #[test]
+    fn desktop_bindings_use_native_modifier_order_and_include_find_and_settings() {
+        let mac = catalog(true);
+        let other_platforms = catalog(false);
+        for (title, apple, other) in [
+            ("Split Down", "⇧⌘D", "Ctrl+Shift+D"),
+            ("Previous Workspace", "⌥⌘↑", "Ctrl+Alt+↑"),
+            ("Settings…", "⌘,", "Ctrl+,"),
+            ("Find…", "⌘F", "Ctrl+F"),
+        ] {
+            for (groups, keys) in [(&mac, apple), (&other_platforms, other)] {
+                let item = groups
+                    .iter()
+                    .flat_map(|g| &g.items)
+                    .find(|item| item.title == title)
+                    .unwrap();
+                assert_eq!(item.keys.as_ref(), keys);
+            }
+        }
+    }
+}

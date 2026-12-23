@@ -23,6 +23,12 @@ pub enum SettingsTab {
 
 use SettingsTab::*;
 
+impl SettingsPane {
+    pub fn current_tab(&self) -> SettingsTab {
+        self.history.current.tab()
+    }
+}
+
 impl SettingsTab {
     fn info(self) -> (&'static str, Glyph, u32) {
         match self {
@@ -337,11 +343,7 @@ impl SettingsPane {
     }
 
     pub(super) fn layout(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let ui = Ui {
-            pane: self,
-            cx,
-            query: self.search.read(cx).value().trim().to_lowercase(),
-        };
+        let ui = Ui::new(self, cx);
         let theme = cx.theme();
         let body = if let Some(confirm) = &self.confirmation {
             ui.confirmation(confirm)

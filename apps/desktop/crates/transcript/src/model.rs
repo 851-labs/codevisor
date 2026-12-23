@@ -1,7 +1,10 @@
 use crate::api::{Details, Item, Page};
+use crate::segments::{self, Projection, Segment};
 use crate::tool::{Tool, string};
 use anyhow::{Result, ensure};
+use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::sync::OnceLock;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub(crate) type Key = (u64, String);
@@ -73,6 +76,7 @@ pub(crate) struct Turn {
     pub earlier: Option<String>,
     pub plan_at: Option<u64>,
     pub thinking: bool,
+    segments: OnceLock<Projection>,
 }
 
 impl Turn {
@@ -108,6 +112,42 @@ impl Turn {
             earlier,
             plan_at: None,
             thinking,
+            segments: OnceLock::new(),
+        }
+    }
+
+    pub fn segments(&self) -> &[Segment] {
+        &self.projection().parts
+    }
+
+    pub fn end_question_section(&mut self) {
+        if self.item.is_generating {
+            self.segments.take();
+            self.item.is_generating = false;
+        }
+        self.thinking = false;
+    }
+
+    pub fn projection(&self) -> &Projection {
+        self.segments.get_or_init(|| {
+            let text = self.response().map_or("", |(_, msg)| msg.text.as_str());
+            segments::project(text, &self.item.attachments, self.item.is_generating)
+        })
+    }
+
+    fn include_generated_images(&mut self) {
+        for block in self.blocks.values() {
+            if block.parent.is_none()
+                && let Content::Tool(tool) = &block.content
+                && let Some(image) = &tool.generated
+                && !self
+                    .item
+                    .attachments
+                    .iter()
+                    .any(|a| a.file_id == image.file_id)
+            {
+                self.item.attachments.push(image.clone());
+            }
         }
     }
 
@@ -157,6 +197,7 @@ impl Turn {
                 return Ok(());
             }
         }
+        self.segments.take();
         let parent = payload["parentToolCallId"].as_str().map(str::to_owned);
         let content = match payload["sessionUpdate"].as_str().unwrap_or_default() {
             "agent_message_patch" => {
@@ -176,27 +217,19 @@ impl Turn {
                         && let Some(files) = payload.get("attachments")
                     {
                         self.item.attachments = serde_json::from_value(files.clone())?;
+                        self.include_generated_images();
                     }
                 }
                 return Ok(());
             }
             "tool_call" | "tool_call_update" => {
                 let tool = Tool::new(payload);
-                if live
-                    && parent.is_none()
-                    && tool.kind == "image_generation"
-                    && let Some(file) = payload["rawOutput"].get("attachment")
-                {
-                    let image: crate::api::Attachment = serde_json::from_value(file.clone())?;
-                    if !self
-                        .item
-                        .attachments
-                        .iter()
-                        .any(|a| a.file_id == image.file_id)
-                    {
-                        self.item.attachments.push(image);
-                    }
-                }
+                Content::Tool(Arc::new(tool))
+            }
+            "question_resolved" => {
+                let Some(tool) = crate::interaction::plan_step(payload) else {
+                    return Ok(());
+                };
                 Content::Tool(Arc::new(tool))
             }
             "context_compaction" => Content::Compaction(string(payload, "status")),
@@ -206,6 +239,7 @@ impl Turn {
             }
             _ => return Ok(()),
         };
+        let generated = matches!(&content, Content::Tool(tool) if tool.generated.is_some());
         self.blocks.insert(
             key,
             Arc::new(Block {
@@ -214,6 +248,9 @@ impl Turn {
                 content,
             }),
         );
+        if generated {
+            self.include_generated_images();
+        }
         Ok(())
     }
 
@@ -253,7 +290,12 @@ impl Turn {
         if let Some(block) = self.blocks.get_mut(key)
             && revision == block.revision
         {
+            let generated = tool.generated.is_some();
             Arc::make_mut(block).content = Content::Tool(tool);
+            if generated {
+                self.segments.take();
+                self.include_generated_images();
+            }
         }
     }
 }
@@ -263,12 +305,24 @@ pub(crate) struct History {
     pub turns: Vec<Arc<Turn>>,
     pub setups: Vec<Arc<crate::setup::Setup>>,
     pub before: Option<String>,
-    pub waiting: bool,
+    pub questions: crate::interaction::Questions,
 }
 
 impl History {
     pub fn snapshot(&mut self, page: Page) {
-        self.waiting = page.pending_question.is_some();
+        self.snapshot_at(page, Utc::now());
+    }
+
+    pub(crate) fn snapshot_at(&mut self, page: Page, observed: DateTime<Utc>) {
+        if !self.questions.accepts(page.event_cursor) {
+            return;
+        }
+        let request = crate::question::Request::active(
+            page.pending_question,
+            page.pending_plan_approval.unwrap_or_default(),
+        );
+        self.questions
+            .update(page.event_cursor, request.map(Arc::new));
         self.setups = page
             .setup_activities
             .into_iter()
@@ -289,18 +343,35 @@ impl History {
         }
         let latest = old.split_off(keep);
         self.turns = old;
-        for item in page.items {
-            if let Some(turn) = latest.iter().find(|t| {
-                t.item.id == item.id
-                    && t.item.revision == item.revision
-                    && !item.is_generating
-                    && !t.item.is_generating
-            }) {
+        for mut item in page.items {
+            let previous = latest.iter().find(|t| t.item.id == item.id);
+            if let Some(turn) = previous
+                && turn.item.revision == item.revision
+                && turn.item.cards().eq(item.cards())
+                && !item.is_generating
+                && !turn.item.is_generating
+            {
                 self.turns.push(turn.clone());
-            } else {
-                self.turns.push(Arc::new(Turn::new(item)));
+                continue;
             }
+            if item.role == "assistant" {
+                let local = previous
+                    .and_then(|turn| turn.item.started_at.as_deref())
+                    .and_then(|date| date.parse::<DateTime<Utc>>().ok());
+                let remote = item
+                    .started_at
+                    .as_deref()
+                    .and_then(|date| date.parse::<DateTime<Utc>>().ok());
+                if let Some(start) = local.filter(|start| remote.is_none_or(|other| *start < other))
+                {
+                    item.started_at = Some(start.to_rfc3339());
+                } else if item.is_generating && remote.is_none() {
+                    item.started_at = Some(observed.to_rfc3339());
+                }
+            }
+            self.turns.push(Arc::new(Turn::new(item)));
         }
+        self.settle_pending();
     }
 
     pub fn prepend(&mut self, page: Page) {
@@ -316,6 +387,7 @@ impl History {
             .filter(|cursor| Some(cursor) != self.before.as_ref() && !older.is_empty());
         older.append(&mut self.turns);
         self.turns = older;
+        self.settle_pending();
     }
 
     pub fn turn_mut(&mut self, id: &str) -> Option<&mut Turn> {

@@ -2,19 +2,31 @@
 //! Composer, question handling and session actions belong to the chat host.
 
 mod api;
+mod attachment;
+mod attachment_group;
+mod drag;
 mod feed;
 mod find_index;
 mod group;
+mod interaction;
 mod markdown;
 mod media;
 mod model;
 mod output;
+mod pictures;
+pub mod question;
+mod question_view;
 mod quote;
+mod read_file;
 mod render;
 mod rows;
 mod search;
+mod segments;
+mod selection;
 mod setup;
 mod tool;
+mod viewer;
+mod workflow;
 
 use api::Api;
 use desktop_core::Client;
@@ -41,8 +53,10 @@ pub struct TranscriptPane {
     disclosure: Disclosure,
     list: ListState,
     focus: gpui::FocusHandle,
+    host: Option<question_view::Host>,
     search: search::Search,
     documents: markdown::Documents,
+    selection: selection::Selection,
     media: media::Media,
     quote: quote::Reveal,
     output_pages: HashMap<String, usize>,
@@ -91,6 +105,7 @@ impl TranscriptPane {
             let weak = weak.clone();
             cx.defer(move |cx| {
                 let _ = weak.update(cx, |pane, cx| {
+                    pane.selection.did_scroll();
                     if near_top && let Some(cursor) = &pane.history.before {
                         pane.load(Request::Older(cursor.clone()), cx);
                     }
@@ -98,16 +113,24 @@ impl TranscriptPane {
                 });
             });
         });
+        cx.on_release(|pane, cx| {
+            if let Some(viewer) = pane.media.viewer.take() {
+                viewer.release(cx);
+            }
+        })
+        .detach();
         Self {
+            media: media::Media::new(client.clone(), cx),
             client,
             history: History::default(),
             rows: Vec::new(),
             disclosure: Disclosure::default(),
             list,
             focus: cx.focus_handle(),
+            host: None,
             search: search::Search::new(window, cx),
             documents: Default::default(),
-            media: Default::default(),
+            selection: Default::default(),
             quote: Default::default(),
             output_pages: HashMap::new(),
             requests,
@@ -128,6 +151,8 @@ impl TranscriptPane {
     }
 
     pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_viewer(window, cx);
+        self.reset_selection(cx);
         self.search.open = true;
         self.search.input.update(cx, |input, cx| {
             input.focus(window, cx);
@@ -143,10 +168,34 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.question_focused(window, cx) {
+            return;
+        }
         let key = &event.keystroke;
-        if key.key == "escape" && self.media.dismiss() {
+        if let Some(viewer) = &self.media.viewer {
+            match key.key.as_str() {
+                "escape" => self.dismiss_viewer(window, cx),
+                _ if viewer.is_document() && key.modifiers.secondary(cx) => return,
+                "space" => self.toggle_size(cx),
+                "left" => self.step_viewer(-1, window, cx),
+                "right" => self.step_viewer(1, window, cx),
+                "c" if key.modifiers.secondary(cx) => self.copy_preview(cx),
+                _ => return,
+            }
             cx.stop_propagation();
-            cx.notify();
+            return;
+        }
+        if key.key == "escape"
+            && (self.selection.extent.is_some()
+                || !self.search.open && gpui_base::TextSelection::has_selection(window, cx))
+        {
+            self.reset_selection(cx);
+            gpui_base::TextSelection::clear(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key.modifiers.secondary(cx) && key.key == "a" {
+            self.select_transcript(&gpui_component::input::SelectAll, window, cx);
             return;
         }
         if key.modifiers.secondary(cx) && key.key == "f" {
@@ -197,7 +246,9 @@ impl TranscriptPane {
                 }
                 self.list.remeasure();
             }
-            Update::History(history) => {
+            Update::History(mut history) => {
+                history.questions.reconcile(&self.history.questions);
+                history.settle_pending();
                 for old in self
                     .history
                     .turns
@@ -253,13 +304,39 @@ impl TranscriptPane {
         }
     }
 
+    // GPUI asks for visible and overscan rows. Do not hydrate hidden tool
+    // bodies, older detail pages or setup logs as a side effect of projection.
+    fn load_visible(&mut self, line: &Line, cx: &mut Context<Self>) {
+        let request = match line {
+            Line::Setup(setup) => setup.request(self),
+            Line::Message(row)
+                if row.kind == Kind::Earlier && row.turn.earlier.as_deref() == Some("latest") =>
+            {
+                Some(Request::Details(row.turn.item.id.clone(), "latest".into()))
+            }
+            Line::Message(row) if self.disclosure.tools.contains(&row.id) => row.tool_request(),
+            _ => None,
+        };
+        if let Some(request) = request
+            && !self.errors.contains_key(&request)
+        {
+            self.load(request, cx);
+        }
+    }
+
     fn project(&mut self, cx: &mut Context<Self>) {
-        let rows = rows::timeline(&self.history, &self.disclosure);
+        let rows = if self.host.is_some() {
+            rows::timeline(&self.history, &self.disclosure)
+        } else {
+            rows::archive(&self.history, &self.disclosure)
+        };
         let (prefix, suffix) = common_ends(&self.rows, &rows);
         if prefix + suffix != rows.len() || self.rows.len() != rows.len() {
-            self.list.splice(
+            self.list.splice_focusable(
                 prefix..self.rows.len() - suffix,
-                rows.len() - prefix - suffix,
+                rows[prefix..rows.len() - suffix]
+                    .iter()
+                    .map(|row| self.question_focus(row)),
             );
         }
         for i in (0..prefix).chain(rows.len() - suffix..rows.len()) {
@@ -275,29 +352,8 @@ impl TranscriptPane {
                 self.list.remeasure_items(i..i + 1);
             }
         }
+        self.selection.remap(&rows);
         self.rows = rows;
-        let loads = self
-            .rows
-            .iter()
-            .filter_map(|line| {
-                let row = match line {
-                    Line::Message(row) => row,
-                    Line::Setup(s) => return s.request(self),
-                };
-                if row.kind == Kind::Earlier && row.turn.earlier.as_deref() == Some("latest") {
-                    return Some(Request::Details(row.turn.item.id.clone(), "latest".into()));
-                }
-                if self.disclosure.tools.contains(&row.id) {
-                    return row.tool_request();
-                }
-                None
-            })
-            .collect::<Vec<_>>();
-        for request in loads {
-            if !self.errors.contains_key(&request) {
-                self.load(request, cx);
-            }
-        }
         if self.search.open {
             self.search_rows(false, cx);
         }
@@ -348,15 +404,17 @@ fn common_ends(old: &[Line], new: &[Line]) -> (usize, usize) {
     let prefix = old
         .iter()
         .zip(new)
-        .take_while(|(a, b)| a.id() == b.id())
+        .take_while(|(a, b)| a.same_slot(b))
         .count();
     let suffix = old[prefix..]
         .iter()
         .rev()
         .zip(new[prefix..].iter().rev())
-        .take_while(|(a, b)| a.id() == b.id())
+        .take_while(|(a, b)| a.same_slot(b))
         .count();
     (prefix, suffix)
 }
+#[cfg(test)]
+mod interaction_tests;
 #[cfg(test)]
 mod tests;

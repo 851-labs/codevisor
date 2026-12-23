@@ -1,7 +1,7 @@
 use super::*;
 impl Review {
     fn scope_picker(&self, cx: &App, weak: WeakEntity<Self>) -> impl IntoElement + use<> {
-        let current = self.scope;
+        let current = self.preferences.mode;
         Button::new("scope")
             .small()
             .ghost()
@@ -25,8 +25,8 @@ impl Review {
 
     fn base_picker(&self, cx: &Context<Self>) -> Stateful<Div> {
         let current = self
-            .base
-            .clone()
+            .requested_base()
+            .map(str::to_owned)
             .or_else(|| self.snapshot.as_ref()?.base.clone())
             .or_else(|| self.refs.default_base.clone());
         button(
@@ -66,8 +66,7 @@ impl Review {
                     .justify_start()
                     .truncate()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.base = Some(name.clone());
-                        this.change_scope(Scope::Branch, cx);
+                        this.change_base(name.clone(), cx);
                     }))
             }))
     }
@@ -121,7 +120,7 @@ impl Review {
                 .prepared
                 .files
                 .iter()
-                .filter(|f| self.viewed.has(f))
+                .filter(|f| self.preferences.viewed.has(f))
                 .count();
             format!("{n} viewed")
         } else {
@@ -153,7 +152,7 @@ impl Review {
             .p(px(6.))
             .flex_shrink_0()
             .child(self.scope_picker(cx, cx.weak_entity()))
-            .when(self.scope == Scope::Branch, |bar| {
+            .when(self.preferences.mode == Scope::Branch, |bar| {
                 bar.child(self.base_picker(cx))
             })
             .child(div().flex_1())
@@ -227,6 +226,14 @@ impl Render for Review {
                     .border_b_1()
                     .border_color(cx.theme().border),
             )
+            .when_some(self.sync_error.clone(), |view, error| {
+                view.child(
+                    row().gap(px(8.)).px(px(8.)).child(label(error)).child(
+                        button("retry-sync", "Retry", true, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.persist(cx))),
+                    ),
+                )
+            })
             .when_some(self.message.clone(), |view, text| {
                 view.child(hint("Changes", text, I::GitCompare, cx))
             })
@@ -242,27 +249,7 @@ impl Render for Review {
                                     .map(|text| muted(text, cx))
                             })
                             .render_header_suffix(move |file, _, cx| {
-                                let path = file.path().clone();
-                                let checked = weak
-                                    .read_with(cx, |this, _| {
-                                        this.prepared
-                                            .find(&path)
-                                            .is_some_and(|f| this.viewed.has(f))
-                                    })
-                                    .unwrap_or_default();
-                                let weak = weak.clone();
-                                button(
-                                    format!("view-{path}"),
-                                    if checked { "✓ Viewed" } else { "Viewed" },
-                                    checked,
-                                    cx,
-                                )
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    let _ = weak.update(cx, |this, cx| {
-                                        this.toggle_viewed(path.clone(), cx)
-                                    });
-                                })
+                                viewed_button(weak.clone(), file.path().clone(), cx)
                             })
                             .syntax_highlight(true)
                             .soft_wrap(self.wrap)
@@ -271,4 +258,31 @@ impl Render for Review {
                 )
             })
     }
+}
+
+fn viewed_button(weak: WeakEntity<Review>, path: SharedString, cx: &App) -> AnyElement {
+    let checked = weak
+        .read_with(cx, |review, _| {
+            let file = review.prepared.find(&path)?;
+            file.can_mark().then(|| review.preferences.viewed.has(file))
+        })
+        .ok()
+        .flatten();
+    let Some(checked) = checked else {
+        return div().into_any_element();
+    };
+    let (glyph, title, color) = if checked {
+        (I::CircleCheck, "Mark as Not Viewed", cx.theme().primary)
+    } else {
+        (I::Circle, "Mark as Viewed", cx.theme().muted_foreground)
+    };
+    tool(format!("view-{path}"), glyph, title, cx)
+        .text_color(color)
+        .role(Role::Button)
+        .aria_label(title)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let _ = weak.update(cx, |this, cx| this.toggle_viewed(path.clone(), cx));
+        })
+        .into_any_element()
 }

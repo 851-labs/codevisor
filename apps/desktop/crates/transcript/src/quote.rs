@@ -119,7 +119,7 @@ fn locate(lines: &[Line], id: &str) -> Option<usize> {
                 .turn
                 .response()
                 .is_some_and(|(response, _)| response == key),
-            Kind::Plan => true,
+            Kind::Plan | Kind::Fragment(..) => true,
             _ => false,
         }
     })

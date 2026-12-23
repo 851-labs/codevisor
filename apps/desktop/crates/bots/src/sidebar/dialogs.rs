@@ -68,6 +68,9 @@ impl BotSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.can_edit_sections() {
+            return;
+        }
         let name = match prompt {
             SectionPrompt::Create { .. } => "",
             SectionPrompt::Rename(id) => {
@@ -85,6 +88,11 @@ impl BotSidebar {
             let sections = &sidebar.roster.sections;
             let changes = match &prompt {
                 SectionPrompt::Create { moving } => {
+                    if let Some(id) = moving
+                        && sidebar.roster.by_id(id).is_none_or(|c| c.bot.is_archived)
+                    {
+                        return;
+                    }
                     sections.create(Uuid::new_v4(), &confirmed.0, moving.as_deref())
                 }
                 SectionPrompt::Rename(id) => sections.rename(*id, &confirmed.0),

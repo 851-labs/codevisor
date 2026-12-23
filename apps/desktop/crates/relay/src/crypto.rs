@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, anyhow};
 use aws_lc_rs::{
     aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey},
     agreement::{self, PrivateKey, UnparsedPublicKey, X25519},
@@ -6,6 +6,8 @@ use aws_lc_rs::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use zeroize::Zeroizing;
+
+pub(crate) const TAG_BYTES: usize = 16;
 
 pub(crate) fn seed(secret: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
     derive(secret, &[], b"codevisor-tunnel-ed25519-v1")
@@ -54,7 +56,6 @@ impl Cipher {
         let plain = self
             .0
             .open_in_place(nonce(2, seq), Aad::from(aad.as_bytes()), &mut data)?;
-        ensure!(!plain.is_empty(), "Missing channel framing");
         let size = plain.len();
         data.truncate(size);
         Ok(data)

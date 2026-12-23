@@ -1,4 +1,5 @@
 mod bridge;
+mod relay;
 
 use crate::location;
 use desktop_core::{Client, ServerError, segment};
@@ -56,6 +57,7 @@ impl From<anyhow::Error> for Failure {
 pub struct Launch {
     pub url: Url,
     secret: String,
+    mount: Option<std::sync::Arc<relay::Mount>>,
 }
 
 #[derive(Deserialize)]
@@ -114,8 +116,15 @@ impl Plugin {
         };
         let issued: Issued = client.post(&self.token_path(), &body).await?;
         let locale = sys_locale::get_locale();
-        self.resolve(client.base_url(), &issued.url, dark, locale.as_deref())
-            .ok_or(Failure::Address)
+        let mut launch = self
+            .resolve(client.base_url(), &issued.url, dark, locale.as_deref())
+            .ok_or(Failure::Address)?;
+        if client.is_relayed() {
+            relay::mount(client.clone(), &mut launch)
+                .await
+                .map_err(|_| Failure::Failed)?;
+        }
+        Ok(launch)
     }
 
     fn resolve(&self, base: &str, path: &str, dark: bool, locale: Option<&str>) -> Option<Launch> {
@@ -163,7 +172,11 @@ impl Plugin {
                 display.append_pair("locale", &locale.replace('_', "-"));
             }
         }
-        Some(Launch { url, secret })
+        Some(Launch {
+            url,
+            secret,
+            mount: None,
+        })
     }
 }
 
@@ -189,6 +202,10 @@ impl Launch {
         let sensitive = |value: &str| {
             location::contains_plugin_path(value)
                 || value.contains(&self.secret)
+                || self
+                    .mount
+                    .as_ref()
+                    .is_some_and(|mount| mount.contains_capability(value))
                 || value.to_ascii_lowercase().contains("token=")
         };
         if sensitive(text) {

@@ -1,72 +1,17 @@
 use crate::paths;
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::{Client, checked};
-use gpui::{App, Context, Image, ImageFormat};
-use reqwest::{Method, header};
+use gpui::{App, AppContext, Context, Global, SharedString, Window};
+use gpui_component::{WindowExt, notification::Notification};
+use reqwest::Method;
 use serde::Deserialize;
 use std::{
+    collections::HashSet,
+    io::ErrorKind,
     path::{Path, PathBuf},
-    sync::Arc,
 };
+use tempfile::TempPath;
 use tokio::io::AsyncWriteExt;
-
-pub fn media(path: &str) -> bool {
-    matches!(
-        paths::extension(path).as_str(),
-        "png"
-            | "jpg"
-            | "jpeg"
-            | "webp"
-            | "gif"
-            | "bmp"
-            | "ico"
-            | "tiff"
-            | "tif"
-            | "svg"
-            | "heic"
-            | "avif"
-            | "mov"
-            | "mp4"
-            | "m4v"
-            | "webm"
-            | "mkv"
-            | "avi"
-            | "pdf"
-    )
-}
-
-pub async fn image(client: &Client, url: &str, limit: usize) -> Result<Arc<Image>> {
-    let mut response = checked(client.request(Method::GET, url)?.send().await?).await?;
-    let format = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|mime| mime.split(';').next())
-        .and_then(ImageFormat::from_mime_type)
-        .context("Image format not supported")?;
-    ensure!(
-        response.content_length().unwrap_or(0) <= limit as u64,
-        "Image too large"
-    );
-    let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        ensure!(data.len() + chunk.len() <= limit, "Image too large");
-        data.extend_from_slice(&chunk);
-    }
-    Ok(Arc::new(Image::from_bytes(format, data)))
-}
-
-pub async fn preview(client: &Client, path: &str) -> Result<Arc<Image>> {
-    let url = paths::fs("file", path);
-    if matches!(
-        paths::extension(path).as_str(),
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico" | "svg" | "tiff" | "tif"
-    ) && let Ok(full) = image(client, &url, 24 * 1024 * 1024).await
-    {
-        return Ok(full);
-    }
-    image(client, &format!("{url}&preview=1"), 4 * 1024 * 1024).await
-}
 
 pub fn download<T: 'static>(
     client: Client,
@@ -93,7 +38,7 @@ pub fn download<T: 'static>(
     .detach();
 }
 
-fn suggested_name(name: &str) -> String {
+pub(crate) fn suggested_name(name: &str) -> String {
     let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default();
     if !paths::valid_leaf(leaf) {
         return "download".into();
@@ -101,9 +46,19 @@ fn suggested_name(name: &str) -> String {
     leaf.replace([':', '*', '?', '"', '<', '>', '|'], "_")
 }
 
-async fn save(client: Client, url: String, path: PathBuf) -> Result<PathBuf> {
-    let mut response = checked(client.request(Method::GET, &url)?.send().await?).await?;
+pub(crate) async fn save(client: Client, url: String, path: PathBuf) -> Result<PathBuf> {
     let parent = path.parent().context("Choose a directory")?.to_owned();
+    let temp_path = stage(client, url, parent).await?;
+    // Only a location approved in the save panel can replace an existing file.
+    tokio::task::spawn_blocking(move || {
+        temp_path.persist(&path)?;
+        Ok(path)
+    })
+    .await?
+}
+
+async fn stage(client: Client, url: String, parent: PathBuf) -> Result<TempPath> {
+    let mut response = checked(client.request(Method::GET, &url)?.send().await?).await?;
     let temporary =
         tokio::task::spawn_blocking(move || tempfile::NamedTempFile::new_in(parent)).await??;
     let (file, temp_path) = temporary.into_parts();
@@ -113,12 +68,74 @@ async fn save(client: Client, url: String, path: PathBuf) -> Result<PathBuf> {
     }
     output.flush().await?;
     drop(output);
-    // Publish only a complete transfer at the location approved in the save panel.
-    tokio::task::spawn_blocking(move || {
-        temp_path.persist(&path)?;
-        Ok(path)
+    Ok(temp_path)
+}
+
+#[derive(Default)]
+struct Downloads(HashSet<SharedString>);
+impl Global for Downloads {}
+
+pub(crate) fn download_original(
+    client: Client,
+    url: String,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let name = SharedString::from(suggested_name(name));
+    if !cx.default_global::<Downloads>().0.insert(name.clone()) {
+        return;
+    }
+    window.push_notification(
+        Notification::info(format!("Downloading {name}…")).id1::<Downloads>(name.clone()),
+        cx,
+    );
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let filename = name.clone();
+        let result = desktop_core::background(async move {
+            let directory =
+                dirs::download_dir().context("No Downloads folder. Use Save As instead.")?;
+            let staged = stage(client, url, directory.clone()).await?;
+            tokio::task::spawn_blocking(move || place(staged, &directory, &filename)).await?
+        })
+        .await;
+        cx.update_global::<Downloads, _>(|downloads, _| downloads.0.remove(&name));
+        let _ = cx.update_window(handle, move |_, window, cx| {
+            let notice = match result {
+                Ok(path) => {
+                    let file = path.file_name().unwrap_or_default().to_string_lossy();
+                    Notification::success(format!("Downloaded {file}"))
+                        .on_click(move |_, _, cx| cx.reveal_path(&path))
+                }
+                Err(error) => Notification::error(error.to_string()).title("Unable to Download"),
+            };
+            window.push_notification(notice.id1::<Downloads>(name), cx);
+        });
     })
-    .await?
+    .detach();
+}
+
+fn place(mut staged: TempPath, directory: &Path, name: &str) -> Result<PathBuf> {
+    let path = Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .context("Missing file name")?;
+    let extension = &name[stem.len()..];
+    for copy in 1..=10_000 {
+        let target = if copy == 1 {
+            directory.join(name)
+        } else {
+            directory.join(format!("{stem} {copy}{extension}"))
+        };
+        match staged.persist_noclobber(&target) {
+            Ok(()) => return Ok(target),
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => staged = error.path,
+            Err(error) => return Err(error.error.into()),
+        }
+    }
+    anyhow::bail!("No free file name. Use Save As instead.")
 }
 
 #[derive(Deserialize)]
@@ -189,7 +206,30 @@ mod tests {
         assert_eq!(suggested_name("../../Users/a:b.md"), "a_b.md");
         assert_eq!(suggested_name(r"C:\a\file.md"), "file.md");
         assert_eq!(suggested_name("../.."), "download");
-        assert!(media("movie.MOV"));
-        assert!(!media("movie.mov.rs"));
+    }
+
+    #[test]
+    fn download_numbers_copies_without_overwriting_or_moving_existing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, next) in [
+            ("photo.jpg", "photo 2.jpg"),
+            ("archive.tar.gz", "archive.tar 2.gz"),
+            (".env", ".env 2"),
+            ("résumé", "résumé 2"),
+        ] {
+            let publish = |bytes: &[u8]| {
+                let staged = tempfile::NamedTempFile::new_in(dir.path())
+                    .unwrap()
+                    .into_temp_path();
+                std::fs::write(&staged, bytes).unwrap();
+                place(staged, dir.path(), name).unwrap()
+            };
+            let original = publish(b"first");
+            let duplicate = publish(b"second");
+            assert_eq!(original, dir.path().join(name));
+            assert_eq!(duplicate, dir.path().join(next));
+            assert_eq!(std::fs::read(original).unwrap(), b"first");
+            assert_eq!(std::fs::read(duplicate).unwrap(), b"second");
+        }
     }
 }

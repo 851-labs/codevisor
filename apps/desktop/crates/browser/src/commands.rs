@@ -1,15 +1,7 @@
 use crate::{
-    BrowserPane, Controls, Phase,
-    error::PageError,
-    find::Find,
-    location,
-    platform::{self, Action},
-    suggestions::{self, History, Suggestions},
+    BrowserPane, Controls, Phase, find::Find, location, platform::Action, suggestions::Suggestions,
 };
-use gpui::{
-    App, Context, Entity, Focusable, Global, KeyBinding, KeyDownEvent, TextAlign, Window,
-    prelude::*,
-};
+use gpui::{App, Context, Entity, Global, KeyBinding, KeyDownEvent, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 use std::time::Duration;
 
@@ -30,6 +22,7 @@ pub enum Command {
     ZoomOut,
     ZoomReset,
     ZoomMenu,
+    Downloads(bool),
 }
 
 struct Bindings;
@@ -81,20 +74,34 @@ pub fn reserve(native: &gpui::NativeView) {
 }
 
 impl BrowserPane {
-    pub(super) fn install_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn install_controls(
+        &mut self,
+        profile: crate::BrowserProfile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let address = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
+            InputState::new(window, cx)
                 .placeholder("Search or enter website name")
-                .default_value(location::display(&self.page.url));
-            input.set_text_align(TextAlign::Center, cx);
-            input
+                .default_value(location::display(&self.page.url))
         });
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find on page"));
         self.subscriptions
             .push(cx.subscribe_in(&address, window, Self::address_event));
         self.subscriptions
             .push(cx.subscribe_in(&find_input, window, Self::find_event));
+        let history = profile.history(cx);
+        self.subscriptions
+            .push(cx.subscribe_in(&history, window, Self::history_event));
+        let downloads = crate::downloads::Downloads::shared(&profile, cx);
+        self.subscriptions
+            .push(cx.observe(&downloads, |_, _, cx| cx.notify()));
         self.controls = Some(Controls {
+            downloads,
+            show_downloads: false,
+            profile,
+            history,
+            results_scroll: gpui::ScrollHandle::new(),
             address,
             editing: false,
             last_input: String::new(),
@@ -124,6 +131,7 @@ impl BrowserPane {
             session.view.focus_host();
         }
         match command {
+            Downloads(show) => controls.show_downloads = show,
             Location => self.edit_address(window, cx),
             Back | Forward => {
                 if (command == Back && !self.page.back)
@@ -223,10 +231,15 @@ impl BrowserPane {
             return;
         };
         let key = event.keystroke.key.as_str();
-        if controls.editing && !controls.address.read(cx).is_composing() {
+        if key == "escape" && controls.show_downloads {
+            controls.show_downloads = false;
+        } else if controls.editing && !controls.address.read(cx).is_composing() {
             match key {
                 "up" | "down" if !controls.suggestions.items.is_empty() => {
-                    controls.suggestions.select(key == "down")
+                    controls.suggestions.select(key == "down");
+                    if let Some(index) = controls.suggestions.selected_row() {
+                        controls.results_scroll.scroll_to_item(index);
+                    }
                 }
                 "escape" => {
                     self.finish_edit(window, cx);
@@ -245,143 +258,6 @@ impl BrowserPane {
             return;
         }
         cx.stop_propagation();
-        cx.notify();
-    }
-
-    fn address_event(
-        &mut self,
-        field: &Entity<InputState>,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            InputEvent::Focus => self.edit_address(window, cx),
-            InputEvent::Blur => self.finish_edit(window, cx),
-            InputEvent::Change => self.suggest(field, window, cx),
-            InputEvent::PressEnter { .. } => {
-                let selected = self
-                    .controls
-                    .as_ref()
-                    .and_then(|c| c.suggestions.items.get(c.suggestions.selected?));
-                let value = selected
-                    .map(|i| i.value.clone())
-                    .unwrap_or_else(|| field.read(cx).value().to_string());
-                self.submit(&value, window, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    fn edit_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = &mut self.controls else { return };
-        let already_editing = c.editing;
-        c.editing = true;
-        c.dismiss_suggestions();
-        c.address.update(cx, |field, cx| {
-            field.set_text_align(TextAlign::Left, cx);
-            if !already_editing {
-                field.set_value(self.page.url.to_string(), window, cx);
-            }
-            if !field.focus_handle(cx).is_focused(window) {
-                field.focus(window, cx);
-            }
-            field.select_all(window, cx);
-        });
-    }
-
-    fn finish_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = &mut self.controls else { return };
-        c.editing = false;
-        c.dismiss_suggestions();
-        self.update_address(window, cx);
-    }
-
-    pub(super) fn update_address(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(c) = &self.controls
-            && !c.editing
-        {
-            let value = location::display(&self.page.url);
-            c.address.update(cx, |field, cx| {
-                field.set_text_align(TextAlign::Center, cx);
-                if field.value().as_str() != value {
-                    field.set_value(value, window, cx);
-                }
-            });
-        }
-    }
-
-    fn suggest(&mut self, field: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = &mut self.controls else { return };
-        c.query = None;
-        if !c.editing || field.read(cx).is_composing() {
-            c.dismiss_suggestions();
-            return;
-        }
-        let value = field.read(cx).value();
-        c.suggestions = cx
-            .default_global::<History>()
-            .suggest(self.client.base_url(), &value);
-        if value.len() > c.last_input.len()
-            && field.read(cx).cursor() == value.len()
-            && let Some(completion) = &c.suggestions.completion
-            && completion.starts_with(value.as_str())
-        {
-            field.update(cx, |field, cx| {
-                field.set_value(completion.clone(), window, cx);
-                field.set_selected_range(value.len()..completion.len(), cx);
-            });
-        }
-        c.last_input = value.to_string();
-        let Some(query) = c.suggestions.remote.clone() else {
-            return;
-        };
-        let Some((proxy, _)) = self.session.as_ref().and_then(|s| s.browser.as_ref()) else {
-            return;
-        };
-        let proxy = proxy.clone();
-        c.query = Some(desktop_ui::run(
-            cx,
-            async move {
-                let values = suggestions::fetch(proxy, &query).await?;
-                Ok((query, values))
-            },
-            |pane, result, _| {
-                if let Ok((query, values)) = result
-                    && let Some(c) = &mut pane.controls
-                {
-                    c.suggestions.extend(&query, values);
-                }
-            },
-        ));
-    }
-
-    pub(super) fn submit(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.plugin.is_some() {
-            return;
-        }
-        self.activation = None;
-        self.diagnosis = None;
-        let Some(target) =
-            location::address_bar(value).filter(|u| !location::contains_plugin_path(u.as_str()))
-        else {
-            self.finish_edit(window, cx);
-            self.show_error(PageError::address(), cx);
-            window.focus(&self.focus, cx);
-            return;
-        };
-        self.page.url = target;
-        self.page.loading = true;
-        self.finish_edit(window, cx);
-        if let Some(session) = &self.session
-            && !matches!(self.phase, Phase::Opening)
-        {
-            self.phase = Phase::Showing;
-            session.view.navigate(&platform::target(&self.page.url));
-        } else {
-            self.start(false, false, window, cx);
-        }
-        self.focus_page(window, cx);
         cx.notify();
     }
 
@@ -410,14 +286,6 @@ impl BrowserPane {
         };
         let (revision, script) = c.find.request(step);
         session.view.find(revision, &script);
-    }
-}
-
-impl Controls {
-    fn dismiss_suggestions(&mut self) {
-        self.query = None;
-        self.suggestions = Suggestions::default();
-        self.last_input.clear();
     }
 }
 

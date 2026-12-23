@@ -1,8 +1,9 @@
 use anyhow::{Result, ensure};
-use url::Url;
+use url::{Host, Url};
 
 pub struct Endpoint {
     origin: String,
+    pub loopback: bool,
 }
 
 impl Endpoint {
@@ -22,6 +23,12 @@ impl Endpoint {
         );
         Ok(Self {
             origin: url.origin().ascii_serialization(),
+            loopback: match url.host() {
+                Some(Host::Domain("localhost")) => true,
+                Some(Host::Ipv4(ip)) => ip.is_loopback(),
+                Some(Host::Ipv6(ip)) => ip.is_loopback(),
+                _ => false,
+            },
         })
     }
 

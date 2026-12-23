@@ -8,6 +8,14 @@ pub struct Machine {
     pub name: String,
     pub platform: String,
     pub version: String,
+    #[serde(default)]
+    pub features: Vec<String>,
+}
+
+impl Machine {
+    pub fn supports(&self, feature: &str) -> bool {
+        self.features.iter().any(|f| f == feature)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -32,6 +40,13 @@ pub struct Project {
     pub is_bot: bool,
     pub locations: Vec<Location>,
     pub default_run_location: Option<String>,
+    pub worktree_base: Option<WorktreeBase>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct WorktreeBase {
+    pub remote: String,
+    pub branch: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -50,6 +65,7 @@ pub struct Session {
     pub workspace_id: Option<String>,
     pub harness_id: String,
     pub harness_account_id: Option<String>,
+    pub agent_session_id: Option<String>,
     #[serde(default)]
     pub sidebar_state: String,
     #[serde(default)]
@@ -59,9 +75,48 @@ pub struct Session {
     pub latest_attention_sequence: Option<u64>,
     #[serde(default)]
     pub unread_count: u64,
+    #[serde(default)]
+    pub has_unread_error: bool,
     pub created_by_agent_id: Option<String>,
+    pub created_by_agent_machine_id: Option<String>,
+    pub forked_from_agent_id: Option<String>,
+    pub forked_from_agent_machine_id: Option<String>,
+    #[serde(default)]
+    pub is_detached: bool,
     pub created_at: String,
     pub updated_at: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attention {
+    pub unread: bool,
+    pub sequence: u64,
+}
+
+impl Session {
+    pub fn attention(&self) -> Option<Attention> {
+        Some(Attention {
+            unread: self.unread_count > 0
+                || self.has_unread_error
+                || self.sidebar_state == "unread",
+            sequence: self.latest_attention_sequence?,
+        })
+    }
+}
+
+impl Attention {
+    pub async fn toggle(self, session_id: &str, client: &crate::Client) -> anyhow::Result<()> {
+        let path = format!("/v1/sessions/{}", crate::segment(session_id));
+        let (action, body) = if self.unread {
+            ("read", serde_json::json!({"throughSequence":self.sequence}))
+        } else {
+            ("unread", serde_json::json!({}))
+        };
+        client
+            .post::<serde_json::Value>(&format!("{path}/{action}"), &body)
+            .await?;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -74,6 +129,7 @@ pub struct Workspace {
     pub handle: String,
     pub root_directory: Option<String>,
     pub is_archived: bool,
+    pub archived_at: Option<String>,
     pub main_session_id: Option<String>,
     pub default_checkout_id: Option<String>,
     pub sidebar_position: Option<String>,
@@ -85,8 +141,17 @@ pub struct Workspace {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Git {
     pub branch: Option<String>,
+    pub pull_request: Option<PullRequest>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub url: String,
+    pub state: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -139,6 +204,26 @@ impl Pane {
 
 impl Navigation {
     pub fn normalize(&mut self) {
+        // Legacy attachment records must never create a fresh shell on restore.
+        self.panes.retain(|p| {
+            p.provider_id != "codevisor"
+                || p.pane_type != "terminal"
+                || !p
+                    .metadata
+                    .as_deref()
+                    .and_then(|data| serde_json::from_str::<serde_json::Value>(data).ok())
+                    .is_some_and(|v| v["attachOnly"] == true)
+        });
+        for ws in &mut self.workspaces {
+            if !ws
+                .sidebar_position
+                .as_deref()
+                .is_some_and(crate::sections::position::valid)
+            {
+                ws.sidebar_position =
+                    Some(crate::sections::position::initial(&ws.created_at, &ws.id));
+            }
+        }
         self.workspaces.sort_by(|a, b| {
             ordered(&a.sidebar_position, &b.sidebar_position)
                 .then_with(|| b.created_at.cmp(&a.created_at))
@@ -177,6 +262,19 @@ impl Navigation {
         self.panes
             .iter()
             .filter(move |pane| pane.workspace_id.eq_ignore_ascii_case(workspace))
+    }
+
+    pub fn pane_title<'a>(&'a self, pane: &'a Pane) -> &'a str {
+        let Some(id) = pane.session_id() else {
+            return pane.display_title();
+        };
+        if let Some(workspace) = self.workspace(&pane.workspace_id)
+            && workspace.main_session_id.as_deref() == Some(id)
+        {
+            return &workspace.name;
+        }
+        self.session(id)
+            .map_or(&pane.title, |session| &session.title)
     }
 
     pub fn pane_for_session(&self, session_id: &str) -> Option<&Pane> {
@@ -229,4 +327,29 @@ impl Navigation {
 
 fn ordered(a: &Option<String>, b: &Option<String>) -> std::cmp::Ordering {
     a.is_none().cmp(&b.is_none()).then(a.cmp(b))
+}
+
+#[cfg(test)]
+mod restoration_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn legacy_attach_only_records_never_start_a_shell() {
+        let mut nav = Navigation::default();
+        for (id, provider, flag) in [
+            ("old", "codevisor", true),
+            ("shell", "codevisor", false),
+            ("custom", "plugin", true),
+        ] {
+            nav.panes.push(serde_json::from_value(json!({
+                "id":id,"workspaceId":"w","paneType":"terminal","providerId":provider,"revision":1,"createdAt":"","title":"Shell",
+                "metadata":json!({"attachOnly":flag}).to_string()
+            })).unwrap());
+        }
+        nav.normalize();
+        assert_eq!(
+            nav.panes.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ["custom", "shell"]
+        );
+    }
 }

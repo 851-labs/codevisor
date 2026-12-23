@@ -13,6 +13,41 @@ impl Drop for Presence {
     }
 }
 
+impl BrowserPane {
+    fn commands(element: gpui::Div, cx: &Context<Self>) -> gpui::Div {
+        element
+            .key_context("BrowserPane")
+            .capture_key_down(cx.listener(Self::key_down))
+            .on_action(cx.listener(|this, command: &Command, window, cx| {
+                this.command(*command, window, cx);
+                cx.stop_propagation();
+            }))
+    }
+
+    /// A desktop host shares one toolbar across all its splits. Keep every
+    /// document mounted except when a dialog covers the native child surface.
+    pub fn present(
+        &mut self,
+        titlebar: Option<crate::Titlebar>,
+        covered: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if !self.hosted_toolbar || self.covered != covered {
+            self.hosted_toolbar = true;
+            self.covered = covered;
+            cx.notify();
+        }
+        let toolbar = self
+            .toolbar(self.controls.as_ref()?, Some(titlebar?), cx)
+            .into_any_element();
+        Some(
+            Self::commands(div().w_full().flex_none(), cx)
+                .child(toolbar)
+                .into_any_element(),
+        )
+    }
+}
+
 impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.use_keyed_state(("browser-presence", cx.entity_id()), cx, |_, _| {
@@ -31,15 +66,18 @@ impl Render for BrowserPane {
             .text_size(px(13.))
             .text_color(cx.theme().foreground)
             .bg(cx.theme().background);
+        if let Some(c) = &mut self.controls {
+            let downloads = c.downloads.read(cx);
+            if downloads.is_empty() {
+                c.show_downloads = false;
+            } else if downloads.take_presentation() {
+                c.show_downloads = true;
+            }
+        }
         if let Some(c) = &self.controls {
-            root = root
-                .key_context("BrowserPane")
-                .capture_key_down(cx.listener(Self::key_down))
-                .on_action(cx.listener(|this, command: &Command, window, cx| {
-                    this.command(*command, window, cx);
-                    cx.stop_propagation();
-                }))
-                .child(self.toolbar(c, cx));
+            root = Self::commands(root, cx).when(!self.hosted_toolbar, |root| {
+                root.child(self.toolbar(c, None, cx))
+            });
         }
         let mut stage = column()
             .relative()
@@ -77,9 +115,10 @@ impl BrowserPane {
                 let spinner = matches!(self.phase, Phase::Opening)
                     || self.plugin.is_some() && self.page.loading;
                 container
-                    .when_some(self.session.as_ref(), |d, session| {
-                        d.child(session.view.element(cx))
-                    })
+                    .when_some(
+                        self.session.as_ref().filter(|_| !self.covered),
+                        |d, session| d.child(session.view.element(cx)),
+                    )
                     .when(spinner, |d| {
                         d.child(
                             row()
@@ -169,13 +208,34 @@ impl BrowserPane {
         let Some(c) = &self.controls else {
             return layer;
         };
+        if c.show_downloads && !c.downloads.read(cx).is_empty() {
+            return layer.child(
+                row()
+                    .w_full()
+                    .pl(px(86.))
+                    .pr(px(51.))
+                    .pt(px(4.))
+                    .justify_center()
+                    .child(
+                        row()
+                            .w_full()
+                            .max_w(px(762.))
+                            .justify_end()
+                            .child(self.downloads_list(c, cx)),
+                    ),
+            );
+        }
         if c.editing && !c.suggestions.items.is_empty() {
             return layer.child(
                 row()
                     .w_full()
                     .justify_center()
                     .pl(px(86.))
-                    .pr(px(51.))
+                    .pr(px(if c.downloads.read(cx).is_empty() {
+                        51.
+                    } else {
+                        93.
+                    }))
                     .pt(px(3.))
                     .child(self.completions(c, cx)),
             );

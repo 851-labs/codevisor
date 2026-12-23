@@ -13,16 +13,32 @@ const ANSI: [u32; 16] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Theme {
+    pub dark: bool,
     pub foreground: Rgb,
     pub background: Rgb,
 }
 
 impl Theme {
+    pub fn report(self) -> String {
+        if self.dark {
+            "\x1b[?997;1n"
+        } else {
+            "\x1b[?997;2n"
+        }
+        .to_owned()
+    }
+
     pub fn current(cx: &App) -> Self {
         let background = cx.theme().background.to_rgb();
+        let dark = cx.theme().is_dark();
         Self {
-            foreground: from_hex(if cx.theme().is_dark() { 0xffffff } else { 0 }),
-            background: from_hex(u32::from(background) >> 8),
+            dark,
+            foreground: from_hex(if dark { 0xffffff } else { 0 }),
+            background: Rgb {
+                r: (background.r * 255.).round() as u8,
+                g: (background.g * 255.).round() as u8,
+                b: (background.b * 255.).round() as u8,
+            },
         }
     }
 

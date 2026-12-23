@@ -1,7 +1,10 @@
-use crate::channel::{Channel, Session};
+use crate::{
+    Peer,
+    channel::{Channel, Session},
+};
 use anyhow::{Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use futures_util::stream;
+use futures_util::{Stream, TryStreamExt, stream};
 use http_body_util::{BodyExt, StreamBody, combinators::UnsyncBoxBody};
 use hyper::{
     Request, Response,
@@ -29,7 +32,7 @@ enum Reply {
     End,
 }
 
-pub async fn probe(session: &Arc<Session>) -> Result<()> {
+pub async fn probe(session: &Arc<Session>, peer: &Peer) -> Result<()> {
     let mut channel = session
         .open(
             "http",
@@ -44,7 +47,38 @@ pub async fn probe(session: &Arc<Session>) -> Result<()> {
         (200..300).contains(&status),
         "Machine rejected verification"
     );
-    while chunk(&mut channel).await?.is_some() {}
+    verify_identity(&peer.id, peer.server_id.as_deref(), chunks(channel)).await
+}
+
+const MAX_INFO_BYTES: usize = 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MachineInfo {
+    id: String,
+    cloud_device_id: String,
+}
+
+async fn verify_identity(
+    device_id: &str,
+    server_id: Option<&str>,
+    chunks: impl Stream<Item = Result<Bytes>>,
+) -> Result<()> {
+    tokio::pin!(chunks);
+    let mut body = Vec::new();
+    while let Some(chunk) = chunks.try_next().await? {
+        ensure!(
+            body.len() + chunk.len() <= MAX_INFO_BYTES,
+            "Oversized machine info"
+        );
+        body.extend_from_slice(&chunk);
+    }
+    let info: MachineInfo = serde_json::from_slice(&body)?;
+    ensure!(info.cloud_device_id == device_id, "Wrong Cloud device");
+    ensure!(
+        !info.id.trim().is_empty() && server_id.is_none_or(|id| info.id == id),
+        "Wrong Codevisor server"
+    );
     Ok(())
 }
 
@@ -81,10 +115,7 @@ pub async fn forward(session: &Arc<Session>, request: Request<Incoming>) -> Resu
             response = response.header(name, HeaderValue::try_from(value)?);
         }
     }
-    let stream = stream::try_unfold(channel, |mut channel| async move {
-        let next = chunk(&mut channel).await?;
-        Ok::<_, anyhow::Error>(next.map(|data| (Frame::data(data), channel)))
-    });
+    let stream = chunks(channel).map_ok(Frame::data);
     Ok(response.body(StreamBody::new(stream).boxed_unsync())?)
 }
 
@@ -92,12 +123,14 @@ async fn end(channel: &Channel) -> Result<()> {
     channel.tx.send(&json!({"kind":"end"})).await
 }
 
-async fn chunk(channel: &mut Channel) -> Result<Option<Bytes>> {
-    match channel.next().await? {
-        Reply::Chunk { data } => Ok(Some(Bytes::from(B64.decode(data)?))),
-        Reply::End => Ok(None),
-        _ => bail!("Unexpected machine response"),
-    }
+fn chunks(channel: Channel) -> impl Stream<Item = Result<Bytes>> {
+    stream::try_unfold(channel, |mut channel| async move {
+        match channel.next().await? {
+            Reply::Chunk { data } => Ok(Some((Bytes::from(B64.decode(data)?), channel))),
+            Reply::End => Ok(None),
+            _ => bail!("Unexpected machine response"),
+        }
+    })
 }
 
 fn permitted(name: &str) -> bool {
@@ -118,4 +151,54 @@ fn permitted(name: &str) -> bool {
             | "proxy-authenticate"
             | "expect"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn probe_matches_the_cloud_registration_and_advertised_server_across_chunks() {
+        let response = |body: &'static str| {
+            let (first, last) = body.as_bytes().split_at(body.len() / 2);
+            stream::iter([Ok(Bytes::from_static(first)), Ok(Bytes::from_static(last))])
+        };
+        let valid = r#"{"id":"server","machineId":"instance","cloudDeviceId":"cloud"}"#;
+        for server in [None, Some("server")] {
+            verify_identity("cloud", server, response(valid))
+                .await
+                .unwrap();
+        }
+        for invalid in [
+            r#"{"id":"server","cloudDeviceId":"other"}"#,
+            r#"{"id":"other","cloudDeviceId":"cloud"}"#,
+            r#"{"id":"cloud","machineId":"cloud"}"#,
+            r#"{"id":"server"}"#,
+            "",
+        ] {
+            assert!(
+                verify_identity("cloud", Some("server"), response(invalid))
+                    .await
+                    .is_err(),
+                "{invalid}"
+            );
+        }
+        assert!(
+            verify_identity(
+                "cloud",
+                None,
+                response(r#"{"id":"","cloudDeviceId":"cloud"}"#)
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_limits_the_complete_info_body() {
+        let mut body = br#"{"id":"server","cloudDeviceId":"cloud"}"#.to_vec();
+        body.resize(MAX_INFO_BYTES, b' ');
+        let frames = stream::iter([Ok(Bytes::from(body)), Ok(Bytes::from_static(b" "))]);
+        assert!(verify_identity("cloud", None, frames).await.is_err());
+    }
 }

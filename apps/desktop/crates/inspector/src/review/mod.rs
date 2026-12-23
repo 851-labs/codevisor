@@ -1,5 +1,8 @@
 mod files;
+mod preferences;
+mod sync;
 mod view;
+use preferences::{Binding, Preferences};
 
 use crate::{
     InspectorEvent,
@@ -25,9 +28,12 @@ pub struct Review {
     client: Client,
     cwd: String,
     target: String,
-    scope: Scope,
+    profile: Option<crate::InspectorProfile>,
+    binding: Option<Binding>,
+    preferences: Preferences,
+    sync_error: Option<String>,
     refs: Arc<Refs>,
-    base: Option<String>,
+    project_base: Option<String>,
     snapshot: Option<Arc<Snapshot>>,
     selected: Option<usize>,
     state: Option<Entity<DiffState>>,
@@ -36,7 +42,6 @@ pub struct Review {
     mode: DiffMode,
     wrap: bool,
     focus: FocusHandle,
-    viewed: Viewed,
     prepared: Arc<Prepared>,
     branch: Entity<InputState>,
     picking: bool,
@@ -49,6 +54,7 @@ impl Review {
         client: Client,
         cwd: String,
         path: String,
+        profile: Option<crate::InspectorProfile>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -62,8 +68,7 @@ impl Review {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 let query = input.read(cx).value();
                 if let Some(name) = this.refs.matches(&query).first() {
-                    this.base = Some(name.to_string());
-                    this.change_scope(Scope::Branch, cx);
+                    this.change_base(name.to_string(), cx);
                 }
             }
             cx.notify();
@@ -73,8 +78,11 @@ impl Review {
             client,
             cwd,
             target: path,
-            scope,
-            base: None,
+            preferences: Preferences::new(scope),
+            profile,
+            binding: None,
+            sync_error: None,
+            project_base: None,
             refs: Arc::default(),
             snapshot: None,
             selected: None,
@@ -84,7 +92,6 @@ impl Review {
             mode: DiffMode::Unified,
             wrap: false,
             focus: cx.focus_handle(),
-            viewed: Viewed::default(),
             prepared: Arc::default(),
             branch,
             picking: false,
@@ -98,6 +105,7 @@ impl Review {
                     weak.update(cx, |this, cx| {
                         if window.is_window_active()
                             && this.focus.is_rendered(window)
+                            && this.active()
                             && this.work.is_none()
                             && this.snapshot.is_some()
                         {
@@ -116,6 +124,9 @@ impl Review {
     }
 
     fn load_refs(&mut self, cx: &mut Context<Self>) {
+        if !self.active() {
+            return;
+        }
         let url = paths::fs("git/refs", &self.cwd);
         let client = self.client.clone();
         run(
@@ -131,10 +142,13 @@ impl Review {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
+        if !self.active() {
+            return;
+        }
         let client = self.client.clone();
-        let query = self.scope.query(
+        let query = self.preferences.mode.query(
             &self.cwd,
-            self.base.as_deref(),
+            self.requested_base(),
             self.snapshot.as_ref().map(|s| s.revision.as_str()),
         );
         self.work = Some(run(
@@ -180,11 +194,12 @@ impl Review {
         if data.files.is_empty() || (!all && index.is_none()) {
             self.work = None;
             self.state = None;
+            self.prepared = Arc::default();
             self.message = Some(
                 if data.truncated {
                     "This file is outside the returned change list."
                 } else if data.files.is_empty() {
-                    self.scope.empty()
+                    self.preferences.mode.empty()
                 } else {
                     "This file is unchanged. Choose another changed file above."
                 }
@@ -217,7 +232,10 @@ impl Review {
 
     fn install(&mut self, prepared: Prepared, cx: &mut Context<Self>) {
         let files = prepared.files.iter().map(|file| file.diff.clone());
-        let (collapse, expand) = self.viewed.reconcile(&self.prepared, &prepared);
+        let (collapse, expand) =
+            self.preferences
+                .viewed
+                .reconcile(&self.preferences.viewed, &self.prepared, &prepared);
         if let Some(state) = &self.state {
             state.update(cx, |state, cx| {
                 state.set_files(files, cx);
@@ -236,8 +254,7 @@ impl Review {
         self.prepared = Arc::new(prepared);
     }
 
-    fn change_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
-        self.scope = scope;
+    fn reload(&mut self, cx: &mut Context<Self>) {
         self.snapshot = None;
         self.selected = None;
         self.state = None;
@@ -251,7 +268,14 @@ impl Review {
         let Some(file) = self.prepared.find(&path) else {
             return;
         };
-        let mark = self.viewed.toggle(file);
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        if !self.active() || !file.can_mark() {
+            return;
+        }
+        let mark = self.preferences.viewed.toggle(file, snapshot);
+        self.persist(cx);
         if let Some(state) = &self.state {
             state.update(cx, |s, cx| s.set_file_collapsed(&path, mark, cx));
         }

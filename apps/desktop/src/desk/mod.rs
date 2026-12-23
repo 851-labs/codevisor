@@ -1,8 +1,11 @@
 use desktop_notifications::{ChatAttentionEvent, ChatAttentionKind, ChatNotificationManager};
+mod archived;
+mod blank;
 mod bots;
 mod commands;
 mod control;
 mod inspect;
+pub(crate) mod menu;
 mod panes;
 mod rename;
 mod settings;
@@ -27,6 +30,7 @@ use std::collections::HashMap;
 use tokio::sync::mpsc;
 
 pub enum DeskEvent {
+    Account,
     OtherServer,
     Reset,
     Connect(String, Option<String>),
@@ -41,11 +45,17 @@ pub struct Desk {
     client: Client,
     profile: Entity<Profile>,
     machine: Machine,
+    files: Option<desktop_inspector::InspectorProfile>,
+    browser: desktop_browser::BrowserProfile,
     nav: Navigation,
     state: ServerState,
+    sections: sidebar::SectionState,
+    manual_unread: Option<(String, u64)>,
     focus: FocusHandle,
     home: Entity<Launcher>,
+    archived_chat: Option<archived::Archive>,
     views: HashMap<String, Content>,
+    live_titles: HashMap<String, String>,
     overlay: Option<Overlay>,
     closed: Vec<Pane>,
     back: Vec<Destination>,
@@ -54,18 +64,22 @@ pub struct Desk {
     notice: Option<String>,
     reload: mpsc::Sender<()>,
     visible: bool,
+    account_visible: bool,
+    pane_menu_open: bool,
+    sidebar_menu: Option<gpui::EntityId>,
+    split_drop: Option<(String, Direction)>,
     control_task: Option<Task<()>>,
     _feed: Task<()>,
     pending_session: Option<String>,
     pending: Option<Open>,
     loading: bool,
-    bots_mode: bool,
     bots: Option<bots::Bots>,
+    bot_options: desktop_bots::BotEditorOptions,
     inspector: Option<inspect::Details>,
-    account: Option<Entity<desktop_account::AccountPane>>,
     cloud: Option<desktop_machines::CloudSession>,
     account_session: Option<desktop_settings::CloudSession>,
     settings_view: Option<Entity<desktop_settings::SettingsPane>>,
+    machines_view: Option<gpui::WeakEntity<desktop_machines::MachinesPane>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +124,17 @@ impl Desk {
             )
             .detach();
         }
+        let dir = &profile.read(cx).dir;
+        let files = desktop_inspector::InspectorProfile::new(dir, &machine.id).ok();
+        let browser = desktop_browser::BrowserProfile::new(dir, &machine.id);
+        cx.on_release(|desk, _| {
+            if let Some(files) = &desk.files
+                && let Err(error) = files.shutdown()
+            {
+                eprintln!("Cannot finish saving editor drafts. {error}");
+            }
+        })
+        .detach();
         let state = profile
             .read(cx)
             .preferences
@@ -143,14 +168,28 @@ impl Desk {
             calls,
             #[cfg(feature = "voice")]
             voice_enabled: false,
-            home: Self::launcher(client.clone(), &state, None, window, cx),
+            home: Self::launcher(
+                client.clone(),
+                &machine.id,
+                &profile,
+                &state,
+                None,
+                window,
+                cx,
+            ),
             client,
             profile,
             machine,
+            files,
+            browser,
             state,
             focus: cx.focus_handle(),
             nav: Navigation::default(),
+            sections: sidebar::SectionState::default(),
+            manual_unread: None,
+            archived_chat: None,
             views: HashMap::new(),
+            live_titles: HashMap::new(),
             overlay: None,
             closed: Vec::new(),
             back: Vec::new(),
@@ -160,15 +199,19 @@ impl Desk {
             reload,
             visible: false,
             control_task: None,
+            account_visible: false,
+            pane_menu_open: false,
+            sidebar_menu: None,
+            split_drop: None,
             _feed: feed,
             pending_session: None,
             pending: None,
             loading: true,
-            bots_mode: false,
             bots: None,
+            bot_options: Default::default(),
             inspector: None,
             settings_view: None,
-            account: None,
+            machines_view: None,
             cloud: None,
             account_session: None,
         }
@@ -176,12 +219,25 @@ impl Desk {
 
     fn launcher(
         client: Client,
+        machine: &str,
+        profile: &Entity<Profile>,
         state: &ServerState,
         existing: Option<Existing>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Launcher> {
-        let launcher = cx.new(|cx| Launcher::new(client, state, existing, window, cx));
+        let drafts = profile.read(cx).drafts.clone();
+        let launcher = cx.new(|cx| {
+            Launcher::new(
+                client,
+                machine.to_owned(),
+                drafts,
+                state,
+                existing,
+                window,
+                cx,
+            )
+        });
         cx.subscribe_in(
             &launcher,
             window,
@@ -192,9 +248,19 @@ impl Desk {
                 }
                 LaunchEvent::Preferred(key) => {
                     this.state.preferred_model = Some(key.clone());
+                    this.apply_bot_options(cx);
                     this.save(cx);
                 }
                 LaunchEvent::Settings => this.settings(window, cx),
+                LaunchEvent::ManageProjects(project) => {
+                    this.settings(window, cx);
+                    if let Some(view) = &this.settings_view {
+                        view.update(cx, |settings, cx| match project {
+                            Some(id) => settings.show_project(id.clone(), cx),
+                            None => settings.show(desktop_settings::SettingsTab::Projects, cx),
+                        });
+                    }
+                }
             },
         )
         .detach();
@@ -231,7 +297,8 @@ impl Desk {
                 }
                 self.offline = None;
                 self.loading = false;
-                self.nav = nav;
+                self.nav = *nav;
+                self.refresh_sections(cx);
                 if let Some(id) = self.pending_session.take() {
                     if let Some(pane) = self.nav.pane_for_session(&id) {
                         self.pending = Some(Open {
@@ -283,6 +350,7 @@ impl Desk {
                 return;
             }
             Update::Settings => {
+                self.refresh_sections(cx);
                 if let Some(view) = &self.settings_view {
                     view.update(cx, |pane, cx| pane.refresh(cx));
                 }
@@ -303,19 +371,42 @@ impl Desk {
     }
 
     fn reconcile(&mut self) {
+        crate::layout::NewTab::project(&mut self.state.new_tabs, &mut self.nav);
         if let Some(id) = self.state.selected.as_ref()
-            && self
-                .nav
-                .workspace(id)
-                .is_none_or(|workspace| workspace.is_archived)
+            && self.nav.workspace(id).is_none()
         {
             self.state.selected = None;
         }
-        self.views
-            .retain(|id, content| self.nav.pane(id).is_some_and(|pane| content.matches(pane)));
+        let archived = self
+            .nav
+            .workspaces
+            .iter()
+            .filter(|ws| ws.is_archived)
+            .map(|ws| ws.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        self.views.retain(|id, content| {
+            self.nav.pane(id).is_some_and(|pane| {
+                !archived.contains(pane.workspace_id.as_str()) && content.matches(pane)
+            })
+        });
+        self.live_titles.retain(|id, _| self.views.contains_key(id));
+        let main_sessions: std::collections::HashSet<_> = self
+            .nav
+            .workspaces
+            .iter()
+            .filter_map(|w| w.main_session_id.as_deref())
+            .collect();
         let mut panes = HashMap::<&str, Vec<&str>>::new();
         for pane in &self.nav.panes {
-            panes.entry(&pane.workspace_id).or_default().push(&pane.id);
+            let tabs = panes.entry(&pane.workspace_id).or_default();
+            if pane
+                .session_id()
+                .is_some_and(|id| main_sessions.contains(id))
+            {
+                tabs.insert(0, &pane.id);
+            } else {
+                tabs.push(&pane.id);
+            }
         }
         self.state
             .layouts
@@ -347,7 +438,7 @@ impl Desk {
         if let Some((anchor, direction)) = split {
             layout.group(&target.pane, &anchor, direction);
         }
-        layout.focus = target.pane;
+        layout.select(&target.pane);
         true
     }
 
@@ -384,6 +475,12 @@ impl Desk {
 
     fn layout(&self) -> Option<&Layout> {
         self.state.layouts.get(self.state.selected.as_ref()?)
+    }
+
+    fn pane_title<'a>(&'a self, pane: &'a Pane) -> &'a str {
+        self.live_titles
+            .get(&pane.id)
+            .map_or_else(|| self.nav.pane_title(pane), String::as_str)
     }
 
     fn current(&self) -> Option<&Pane> {
@@ -430,7 +527,7 @@ impl Desk {
                     .layouts
                     .entry(target.workspace.clone())
                     .or_default()
-                    .focus = target.pane;
+                    .select(&target.pane);
             }
             target.workspace
         });
@@ -455,22 +552,37 @@ impl Desk {
         );
     }
 
+    pub fn set_account_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.account_visible = visible;
+        cx.notify();
+    }
+
+    fn modal_open(&self) -> bool {
+        self.account_visible || self.overlay.is_some()
+    }
+
     pub fn set_visible(&mut self, visible: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.visible = visible;
         if !visible {
             self.control_task = None;
             for content in self.views.values() {
-                if let Content::Terminal(_, v) = content {
-                    v.update(cx, |v, cx| v.set_visible(false, cx));
-                }
+                content.set_visible(false, cx);
             }
             return;
         }
-        self.control_task = Self::control(self.client.clone(), w, cx);
+        self.control_task = self.control(w, cx);
         if !self.loading {
             self.show(true, w, cx);
         }
     }
+    pub fn reset_local(&mut self) {
+        if let Some(files) = self.files.take()
+            && let Err(error) = files.reset_local()
+        {
+            eprintln!("Could not remove local editor drafts. {error}");
+        }
+    }
+
     pub fn machine_id(&self) -> &str {
         &self.machine.id
     }

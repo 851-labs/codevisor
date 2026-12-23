@@ -27,6 +27,8 @@ impl Render for AccountPane {
             Page::EnterCode(form) => v.enter_code(form),
             Page::Accounts(list) => v.accounts(list.as_deref()),
             Page::Agents(list) => v.agents(list.as_ref()),
+            #[cfg(feature = "relay")]
+            Page::Trust(review) => v.trust_key(review),
             Page::Delete => v.confirm(
                 "Delete Cloud Account?".into(),
                 "This permanently deletes your Cloud account and disconnects all your machines. This cannot be undone.",
@@ -320,7 +322,7 @@ impl View<'_, '_> {
                     cx.notify();
                 })
                 .text_color(self.cx.theme().danger);
-            body = body.child(links).child(
+            body = body.child(links).child(self.machines(session)).child(
                 self.card()
                     .child(row().gap(px(16.)).child(description).child(delete)),
             );
@@ -360,4 +362,5 @@ impl Provider {
         }
     }
 }
+mod machines;
 mod pages;

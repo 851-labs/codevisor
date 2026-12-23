@@ -5,7 +5,14 @@ use reqwest::{
     header::{AUTHORIZATION, HeaderValue},
 };
 use serde::{Serialize, de::DeserializeOwned};
-use std::{fmt, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async, tungstenite::client::IntoClientRequest,
 };
@@ -18,15 +25,44 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 #[derive(Clone)]
 pub struct Client(Arc<Connection>);
 
+/// Identifies a single live client, including clones. Reconnecting to an
+/// identical endpoint allocates a fresh identity without retaining its token.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ConnectionId(u64);
+
 struct Connection {
+    id: ConnectionId,
+    window_id: OnceLock<String>,
     endpoint: Endpoint,
+    relayed: bool,
     http: reqwest::Client,
     authorization: Option<HeaderValue>,
 }
 
 impl Client {
     pub fn new(base: &str, token: Option<String>) -> Result<Self> {
+        Self::connect(Endpoint::new(base)?, token, false)
+    }
+
+    /// The ephemeral HTTP bridge is local, but its server is on another machine.
+    pub fn remote(base: &str, token: String) -> Result<Self> {
         let endpoint = Endpoint::new(base)?;
+        anyhow::ensure!(
+            endpoint.origin().starts_with("http://127.0.0.1:") && !token.trim().is_empty(),
+            "Expected an authenticated local relay"
+        );
+        Self::connect(endpoint, Some(token), true)
+    }
+
+    pub fn is_relayed(&self) -> bool {
+        self.0.relayed
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.is_relayed() || !self.0.endpoint.loopback
+    }
+
+    fn connect(endpoint: Endpoint, token: Option<String>, relayed: bool) -> Result<Self> {
         let authorization = token
             .as_deref()
             .map(str::trim)
@@ -37,13 +73,52 @@ impl Client {
             .user_agent(concat!("CodevisorDesktop/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            .build()?;
+            .timeout(REQUEST_TIMEOUT);
+        let http = if endpoint.loopback {
+            http.no_proxy()
+        } else {
+            http
+        }
+        .build()?;
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         Ok(Self(Arc::new(Connection {
+            id: ConnectionId(NEXT_ID.fetch_add(1, Ordering::Relaxed)),
+            window_id: OnceLock::new(),
             endpoint,
+            relayed,
             http,
             authorization,
         })))
+    }
+
+    pub fn connection_id(&self) -> ConnectionId {
+        self.0.id
+    }
+
+    pub fn set_window_id(&self, id: &str) {
+        self.0.window_id.get_or_init(|| id.to_owned());
+    }
+
+    pub async fn post_prompt<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T> {
+        self.post(path, &self.prompt(body)).await
+    }
+
+    fn prompt<'a>(&'a self, body: &'a impl Serialize) -> impl Serialize + 'a {
+        #[derive(Serialize)]
+        struct WithWindow<'a, T> {
+            #[serde(flatten)]
+            body: &'a T,
+            #[serde(rename = "clientId", skip_serializing_if = "Option::is_none")]
+            window: Option<&'a String>,
+        }
+        WithWindow {
+            body,
+            window: self.0.window_id.get(),
+        }
     }
 
     pub fn base_url(&self) -> &str {
@@ -163,4 +238,54 @@ fn server_message(body: &str) -> String {
         .find_map(|key| value.pointer(key)?.as_str())
         .unwrap_or_default()
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loopback_bridge_does_not_inherit_local_server_privileges() {
+        let base = "http://127.0.0.1:4321";
+        let bridge = Client::remote(base, "secret".into()).unwrap();
+        assert!(bridge.is_relayed() && bridge.is_remote());
+        let request = bridge
+            .request(Method::GET, "/v1/info")
+            .unwrap()
+            .build()
+            .unwrap();
+        assert!(request.headers()[AUTHORIZATION].is_sensitive());
+        assert!(bridge.request(Method::GET, "/outside").is_err());
+        assert!(Client::remote(base, "  ".into()).is_err());
+        assert!(Client::remote("http://127.0.0.1.example:1234", "secret".into()).is_err());
+        assert!(Client::remote("https://example.org", "secret".into()).is_err());
+    }
+
+    #[test]
+    fn control_identity_is_shared_only_by_the_originating_connection() {
+        use serde_json::{json, to_value};
+        let fresh = || Client::new("http://localhost:4521", None).unwrap();
+        let client = fresh();
+        let clone = client.clone();
+        let other = fresh();
+        let prompt = json!({"text":"draft"});
+        client.set_window_id("window");
+        assert_eq!(client.connection_id(), clone.connection_id());
+        assert_ne!(client.connection_id(), other.connection_id());
+        assert_eq!(
+            to_value(clone.prompt(&prompt)).unwrap(),
+            json!({"text":"draft","clientId":"window"})
+        );
+        assert_eq!(to_value(other.prompt(&prompt)).unwrap(), prompt);
+    }
+
+    #[test]
+    fn direct_clients_distinguish_loopback_from_other_hosts() {
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            let local = Client::new(&format!("http://{host}:4321"), None).unwrap();
+            assert!(!local.is_remote() && !local.is_relayed());
+        }
+        let remote = Client::new("https://localhost.example", None).unwrap();
+        assert!(remote.is_remote() && !remote.is_relayed());
+    }
 }

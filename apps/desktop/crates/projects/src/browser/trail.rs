@@ -1,6 +1,7 @@
 use gpui::{ScrollHandle, ScrollStrategy, UniformListScrollHandle};
 
 use super::directory::Directory;
+use crate::paths::same_folder;
 
 #[derive(Default)]
 pub(super) struct Trail {
@@ -17,7 +18,12 @@ pub(super) struct Column {
 
 impl Column {
     fn new(listing: Directory, next: Option<&str>) -> Self {
-        let selected = next.and_then(|path| listing.entries.iter().position(|e| e.path == path));
+        let selected = next.and_then(|path| {
+            listing
+                .entries
+                .iter()
+                .position(|e| same_folder(&e.path, path))
+        });
         let scroll = UniformListScrollHandle::new();
         if let Some(index) = selected {
             scroll.scroll_to_item(index, ScrollStrategy::Nearest);
@@ -68,7 +74,10 @@ impl Trail {
 
     pub fn reveal(&mut self, parent: Option<Directory>, child: Directory) {
         if let Some(parent) = parent
-            && parent.entries.iter().any(|entry| entry.path == child.path)
+            && parent
+                .entries
+                .iter()
+                .any(|entry| same_folder(&entry.path, &child.path))
         {
             self.columns.pop();
             self.columns.push(Column::new(parent, Some(&child.path)));
@@ -82,9 +91,18 @@ impl Trail {
     }
 
     pub fn select(&mut self, column: usize, index: usize) -> Option<String> {
-        let col = self.columns.get_mut(column)?;
-        let path = col.listing.entries.get(index)?.path.clone();
+        let child = self.columns.get(column + 1);
+        let col = self.columns.get(column)?;
+        let path = &col.listing.entries.get(index)?.path;
         self.active = column;
+        if col.selected == Some(index)
+            && child.is_some_and(|child| same_folder(&child.listing.path, path))
+        {
+            self.scroll.scroll_to_item(column);
+            return None;
+        }
+        let path = path.clone();
+        let col = self.columns.get_mut(column)?;
         col.selected = Some(index);
         col.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         self.columns.truncate(column + 1);
@@ -93,7 +111,7 @@ impl Trail {
     }
 
     pub fn append(&mut self, requested: &str, listing: Directory) {
-        if self.path() != Some(requested) {
+        if self.path() != Some(requested) || !same_folder(requested, &listing.path) {
             return;
         }
         self.columns.push(Column::new(listing, None));
@@ -154,6 +172,33 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn revisiting_an_open_column_keeps_the_selected_descendant_across_path_styles() {
+        let mut trail = Trail::default();
+        trail.replace(vec![
+            folder("D:/src", &["site"]),
+            folder(r"d:\src\Site", &["docs"]),
+            folder(r"d:\src\site\docs", &[]),
+        ]);
+        assert!(trail.select(0, 0).is_none());
+        assert_eq!(trail.active, 0);
+        assert!(trail.move_selection("right").is_none());
+        assert_eq!(trail.active, 1);
+        assert_eq!(trail.directory().unwrap().path, r"d:\src\site\docs");
+    }
+
+    #[test]
+    fn failed_listings_can_be_retried_without_accepting_an_unrelated_child() {
+        let mut trail = Trail::default();
+        trail.replace(vec![folder("/src", &["a"])]);
+        let path = trail.select(0, 0).unwrap();
+        trail.append(&path, folder("/src/b", &[]));
+        assert!(trail.directory().is_none());
+        assert_eq!(trail.select(0, 0), Some(path.clone()));
+        trail.append(&path, folder(&path, &[]));
+        assert_eq!(trail.directory().unwrap().path, path);
     }
 
     #[test]

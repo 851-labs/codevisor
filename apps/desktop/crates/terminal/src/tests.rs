@@ -2,7 +2,7 @@ use alacritty_terminal::{
     grid::Scroll,
     index::{Column, Line, Point, Side},
     selection::SelectionType,
-    term::{TermMode, cell::Flags, color::Colors},
+    term::{ClipboardType, TermMode, cell::Flags, color::Colors},
     vte::ansi::{Color, CursorShape, Rgb},
 };
 use gpui::{Bounds, point, px, size};
@@ -18,6 +18,7 @@ use crate::{
 
 const SIZE: Size = Size { cols: 10, rows: 3 };
 const THEME: Theme = Theme {
+    dark: true,
     foreground: Rgb {
         r: 255,
         g: 255,
@@ -30,7 +31,7 @@ const THEME: Theme = Theme {
     },
 };
 
-fn viewport() -> Viewport {
+pub(super) fn viewport() -> Viewport {
     Viewport {
         size: SIZE,
         cell_width: 7,
@@ -142,7 +143,7 @@ fn shared_pty_replies_never_claim_size_and_follow_focus_acknowledgements() {
     let reply = |out: &mut Outbox| out.prepare(Outbound::Reply("response".into()), true);
     assert!(reply(&mut out).is_none());
     assert!(out.prepare(Outbound::Focus, false).is_none());
-    assert!(out.ready());
+    assert!(matches!(out.ready(), Some(Outbound::Focus)));
     let focus = out.prepare(Outbound::Focus, true).unwrap();
     out.server_resized(other);
     assert_eq!(json_frame(&reply(&mut out).unwrap())["claim"], false);
@@ -154,6 +155,25 @@ fn shared_pty_replies_never_claim_size_and_follow_focus_acknowledgements() {
     out.prepare(Outbound::Hide, true);
     assert!(reply(&mut out).is_none());
     assert_eq!(json_frame(out.attached().last().unwrap())["type"], "hide");
+}
+
+#[test]
+fn hiding_during_negotiation_releases_the_size_claim_once_v2_is_ready() {
+    let mut out = Outbox::new(SIZE);
+    let initial = out.attached();
+    let resize = json_frame(&initial[0]);
+    out.prepare(Outbound::Focus, true);
+    assert!(out.prepare(Outbound::Hide, true).is_none());
+    let on_ready = out.ready().expect("pending visibility");
+    let hide = json_frame(&out.prepare(on_ready, true).unwrap());
+    assert_eq!(hide["type"], "hide");
+    assert_eq!(hide["clientId"], resize["clientId"]);
+    assert_eq!(hide["clientSeq"], 2);
+    out.acknowledge(2);
+    let reattached = out.attached();
+    assert_eq!(reattached.len(), 1);
+    assert_eq!(json_frame(&reattached[0])["type"], "hide");
+    assert!(out.ready().is_none());
 }
 
 #[test]
@@ -204,7 +224,7 @@ fn replay_restores_title_and_modes_but_never_answers_or_changes_clipboard() {
     assert!(
         effects
             .iter()
-            .any(|e| matches!(e, Effect::Clipboard(s) if s == "a"))
+            .any(|e| matches!(e, Effect::Clipboard(ClipboardType::Clipboard, s) if s == "a"))
     );
     assert!(effects.iter().any(|e| matches!(e, Effect::Bell)));
 }
@@ -219,7 +239,7 @@ fn reset_discards_stale_grid_partial_sequences_history_and_selection() {
     assert!(state.selection.is_none());
     assert!(!state.mode.contains(TermMode::BRACKETED_PASTE));
     screen.local(Local::SelectAll);
-    assert_eq!(screen.local(Local::Copy).unwrap().trim(), "fresh");
+    assert_eq!(screen.selected_text().unwrap().trim(), "fresh");
 }
 
 #[test]
@@ -257,10 +277,10 @@ fn scrollback_selection_uses_display_offset_and_typing_returns_to_live_grid() {
         Side::Left,
     ));
     screen.local(Local::Extend(Point::new(1, Column(2)), Side::Right));
-    assert_eq!(screen.local(Local::Copy).as_deref(), Some("one\ntwo"));
+    assert_eq!(screen.selected_text().as_deref(), Some("one\ntwo"));
     screen.local(Local::Follow);
     assert_eq!(screen.snapshot().offset, 0);
-    assert!(screen.local(Local::Copy).is_none());
+    assert!(screen.selected_text().is_none());
 }
 
 #[test]
@@ -295,6 +315,7 @@ fn geometry_defers_empty_views_and_only_counts_complete_cells() {
         bounds: Bounds::default(),
         width: px(7.),
         height: px(16.),
+        font_size: px(11.7),
     };
     assert!(geometry.viewport(THEME).is_none());
     geometry.bounds = Bounds::new(point(px(18.), px(20.)), size(px(561.), px(383.)));
@@ -341,7 +362,7 @@ fn osc_clipboard_read_is_a_request_and_never_replayed() {
     let query = b"\x1b]52;c;?\x07";
     assert!(screen.write(query, true, false).is_empty());
     let effects = screen.write(query, false, false);
-    let [Effect::ClipboardRead(encode)] = effects.as_slice() else {
+    let [Effect::ClipboardRead(ClipboardType::Clipboard, encode)] = effects.as_slice() else {
         panic!()
     };
     assert_eq!(encode("ok"), "\x1b]52;c;b2s=\x07");
@@ -367,7 +388,7 @@ fn alternate_screen_restores_history_and_modes_and_supports_semantic_selection()
         Point::new(0, Column(3)),
         Side::Left,
     ));
-    assert_eq!(screen.local(Local::Copy).as_deref(), Some("echo"));
+    assert_eq!(screen.selected_text().as_deref(), Some("echo"));
 }
 
 #[test]
@@ -380,5 +401,5 @@ fn block_selection_and_copy_handle_wide_glyphs_in_the_middle_of_a_line() {
         Side::Left,
     ));
     screen.local(Local::Extend(Point::new(1, Column(3)), Side::Right));
-    assert_eq!(screen.local(Local::Copy).as_deref(), Some("界\n23"));
+    assert_eq!(screen.selected_text().as_deref(), Some("界\n23"));
 }

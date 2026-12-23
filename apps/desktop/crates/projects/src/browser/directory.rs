@@ -3,7 +3,7 @@ use desktop_core::{Client, segment};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::catalog::is_windows;
+use crate::paths;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,8 +25,8 @@ impl Directory {
         let url = format!("/v1/fs/list?path={}&showHidden={hidden}", segment(path));
         let folder: Self = client.get(&url).await?;
         ensure!(
-            !folder.path.is_empty(),
-            "The server returned an empty folder path."
+            paths::folder_key(&folder.path).is_some(),
+            "The server returned an invalid folder path."
         );
         Ok(folder)
     }
@@ -38,7 +38,7 @@ impl Directory {
             !matches!(name, "." | ".."),
             "Choose a different folder name."
         );
-        let windows = is_windows(&self.path);
+        let windows = paths::windows(&self.path);
         ensure!(
             !name.contains(['/', '\0']) && (!windows || valid_windows_name(name)),
             "The folder name contains an invalid character."
@@ -49,20 +49,24 @@ impl Directory {
             .any(|entry| entry.name == name || windows && entry.name.eq_ignore_ascii_case(name));
         ensure!(!exists, "A folder named “{name}” already exists here.");
 
-        let separator = if windows && self.path.contains('\\') {
-            '\\'
-        } else {
-            '/'
-        };
-        Ok(format!(
-            "{}{separator}{name}",
-            self.path.trim_end_matches(separator)
-        ))
+        Ok(paths::join(&self.path, name))
     }
 }
 
 fn valid_windows_name(name: &str) -> bool {
-    !name.ends_with('.')
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(
+            stem.as_bytes(),
+            [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
+        );
+    !device
+        && !name.ends_with('.')
         && !name.contains(['<', '>', ':', '"', '\\', '|', '?', '*'])
         && !name.chars().any(char::is_control)
 }
@@ -76,8 +80,8 @@ pub(super) async fn mkdir(client: &Client, path: &str) -> Result<String> {
         .post("/v1/fs/mkdir", &json!({ "path": path }))
         .await?;
     ensure!(
-        !created.path.is_empty(),
-        "The server returned an empty folder path."
+        paths::same_folder(&created.path, path),
+        "The server returned a different folder."
     );
     Ok(created.path)
 }
@@ -92,7 +96,10 @@ pub(super) async fn reload(
     let mut directories: Vec<Directory> = vec![];
     for path in paths {
         if let Some(parent) = directories.last()
-            && !parent.entries.iter().any(|entry| entry.path == path)
+            && !parent
+                .entries
+                .iter()
+                .any(|entry| paths::same_folder(&entry.path, &path))
         {
             break;
         }
@@ -125,6 +132,7 @@ mod tests {
             (r"C:\", r"C:\R&D #1"),
             ("D:/src", "D:/src/R&D #1"),
             (r"\\files\share", r"\\files\share\R&D #1"),
+            (r"C:\src/", r"C:\src\R&D #1"),
         ] {
             let listing = folder(parent);
             assert_eq!(listing.child_path(" R&D #1 ").unwrap(), expected);
@@ -133,7 +141,17 @@ mod tests {
             }
         }
         let windows = folder(r"D:\Projects");
-        for invalid in [r"..\elsewhere", "bad:", "docs", "trailing.", "*", "a<b"] {
+        for invalid in [
+            r"..\elsewhere",
+            "bad:",
+            "docs",
+            "trailing.",
+            "*",
+            "a<b",
+            "CON",
+            "Nul.txt",
+            "COM1",
+        ] {
             assert!(windows.child_path(invalid).is_err(), "{invalid}");
         }
         assert_eq!(folder("/tmp").child_path(r"a\b").unwrap(), r"/tmp/a\b");

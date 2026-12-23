@@ -5,7 +5,7 @@ mod info;
 mod meters;
 mod view;
 
-use crate::{InspectorEvent, gallery::Gallery, tree::Tree};
+use crate::{FileRoute, InspectorEvent, gallery::Gallery, routes::Routes, tree::Tree};
 use data::WorkspaceData;
 use desktop_core::Client;
 use gpui::{prelude::*, *};
@@ -41,6 +41,8 @@ pub struct Inspector {
     loading: HashMap<&'static str, Task<()>>,
     errors: BTreeMap<&'static str, String>,
     tree: Option<Entity<Tree>>,
+    routes: Routes,
+    active_file: Option<String>,
     galleries: HashMap<Tab, Entity<Gallery>>,
     detail: Option<String>,
     output: Option<String>,
@@ -60,6 +62,7 @@ impl Inspector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::keyboard::install(cx);
         let mut inspector = Self {
             client,
             workspace_id,
@@ -74,6 +77,8 @@ impl Inspector {
             loading: HashMap::new(),
             errors: BTreeMap::new(),
             tree: None,
+            routes: Routes::default(),
+            active_file: None,
             galleries: HashMap::new(),
             detail: None,
             output: None,
@@ -106,6 +111,25 @@ impl Inspector {
         self.tab
     }
 
+    /// Install a host listener for replaceable previews and file renames.
+    pub fn on_file_route(
+        mut self,
+        handler: impl Fn(&FileRoute, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.routes = Routes::new(handler);
+        self
+    }
+
+    pub fn set_active_file(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        if self.active_file == path {
+            return;
+        }
+        self.active_file = path;
+        if let (Some(tree), Some(path)) = (&self.tree, &self.active_file) {
+            tree.update(cx, |tree, cx| tree.select_file(path, cx));
+        }
+    }
+
     pub fn select(&mut self, tab: InspectorTab, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.available().iter().position(|t| *t == tab) else {
             return;
@@ -122,6 +146,13 @@ impl Inspector {
             Tab::Files if self.tree.is_none() => {
                 let tree =
                     cx.new(|cx| Tree::new(self.client.clone(), self.cwd.clone(), window, cx));
+                if let Some(path) = &self.active_file {
+                    tree.update(cx, |tree, cx| tree.select_file(path, cx));
+                }
+                cx.subscribe_in(&tree, window, |this, _, route: &FileRoute, win, cx| {
+                    this.routes.dispatch(route, win, cx)
+                })
+                .detach();
                 self.forward(&tree, cx);
                 self.tree = Some(tree);
             }

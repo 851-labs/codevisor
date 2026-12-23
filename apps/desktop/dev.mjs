@@ -5,6 +5,8 @@ import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
+import { developmentCloud, macInfoPlist } from "./dev-config.mjs"
+
 const cwd = fileURLToPath(new URL(".", import.meta.url))
 const repo = resolve(cwd, "../..")
 const [command = "run", ...args] = process.argv.slice(2)
@@ -25,6 +27,7 @@ function launch() {
       server: { type: "string" },
       connect: { type: "boolean" },
       "software-rendering": { type: "boolean" },
+      "no-build": { type: "boolean" },
       profile: { type: "string" },
       release: { type: "boolean" },
       features: { type: "string" }
@@ -32,6 +35,13 @@ function launch() {
   })
   const server = values.server ?? process.env.CODEVISOR_DESKTOP_SERVER ?? ""
   const environment = { ...process.env }
+  const dev = developmentServer()
+  const localCloud = dev && developmentCloud(repo)
+  environment.CODEVISOR_DESKTOP_CLOUD ??= localCloud ?? ""
+  const anchor = join(repo, "tmp/net/ca.pem")
+  if (localCloud && environment.CODEVISOR_DESKTOP_CLOUD === localCloud && existsSync(anchor)) {
+    environment.CODEVISOR_NET_CA_FILE ??= anchor
+  }
   const identity = createHash("sha256").update(repo).digest("hex").slice(0, 12)
   if (values["software-rendering"]) {
     if (process.platform !== "linux") throw new Error("--software-rendering requires Linux")
@@ -41,7 +51,14 @@ function launch() {
   }
   const instance = basename(repo) || "Development"
   const name = "Codevisor Rust (" + instance.replace(/[^\w .-]/g, "_") + ")"
-  const product = build(values.release, values.features)
+  if (values["no-build"] && values.features) {
+    throw new Error("Build your selected features first, then relaunch with --no-build alone.")
+  }
+  const product = values["no-build"]
+    ? binaryPath(values.release)
+    : build(values.release, values.features)
+  if (!existsSync(product))
+    throw new Error("No matching desktop binary found. Run without --no-build first.")
   let executable = product
   if (process.platform === "darwin") {
     const scheme =
@@ -58,6 +75,7 @@ function launch() {
     : join(repo, "tmp/desktop", identity)
   environment.CODEVISOR_DESKTOP_WORKTREE = instance
   if (values.connect) {
+    environment.CODEVISOR_DESKTOP_PICK_SERVER = "1"
     delete environment.CODEVISOR_DESKTOP_SERVER
     delete environment.CODEVISOR_DESKTOP_TOKEN
   } else if (server) {
@@ -67,7 +85,6 @@ function launch() {
     }
   } else {
     delete environment.CODEVISOR_DESKTOP_TOKEN
-    const dev = developmentServer()
     if (dev) environment.CODEVISOR_DESKTOP_SERVER = dev
   }
   console.log("Rust desktop executable", executable)
@@ -80,6 +97,10 @@ function build(release, features) {
   if (features) options.push("--features", features)
   if (release) options.push("--release")
   run("cargo", options)
+  return binaryPath(release)
+}
+
+function binaryPath(release) {
   const target = resolve(cwd, process.env.CARGO_TARGET_DIR ?? "target")
   const binary = process.platform === "win32" ? "codevisor-desktop.exe" : "codevisor-desktop"
   return join(target, release ? "release" : "debug", binary)
@@ -103,30 +124,7 @@ function macApp(binary, name, identifier, scheme = "codevisor-dev-d45f39c0ae") {
   const app = join(cwd, ".artifacts", name + ".app", "Contents")
   const executable = join(app, "MacOS", name)
   mkdirSync(join(app, "MacOS"), { recursive: true })
-  const plist = {
-    CFBundleDisplayName: name,
-    CFBundleName: name,
-    CFBundleExecutable: name,
-    CFBundleIdentifier: identifier,
-    CFBundlePackageType: "APPL",
-    CFBundleShortVersionString: "0.1.0",
-    CFBundleVersion: "1",
-    NSMicrophoneUsageDescription: "Record your voice when you choose dictation or join a call."
-  }
-  const xml = Object.entries(plist)
-    .map(([key, value]) => "<key>" + key + "</key><string>" + value + "</string>")
-    .join("\n")
-  const urls =
-    "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>" +
-    scheme +
-    "</string></array></dict></array>"
-  writeFileSync(
-    join(app, "Info.plist"),
-    '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n' +
-      xml +
-      urls +
-      "\n<key>NSHighResolutionCapable</key><true/>\n</dict></plist>\n"
-  )
+  writeFileSync(join(app, "Info.plist"), macInfoPlist(name, identifier, scheme))
   copyFileSync(binary, executable)
   return executable
 }

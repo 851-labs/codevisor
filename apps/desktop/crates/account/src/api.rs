@@ -1,6 +1,7 @@
 use crate::{
     error::{Problem, Result},
     links::{Origin, valid_token},
+    roster::Roster,
 };
 use reqwest::{Client, RequestBuilder, header::HeaderValue};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -43,10 +44,11 @@ pub(crate) struct Cloud {
 pub(crate) struct Token(Arc<Zeroizing<String>>);
 impl Token {
     pub fn new(value: String) -> Result<Self> {
+        let value = Zeroizing::new(value);
         if !valid_token(&value) {
             return Err(Problem::MissingToken);
         }
-        Ok(Self(Arc::new(Zeroizing::new(value))))
+        Ok(Self(Arc::new(value)))
     }
     pub fn value(&self) -> &str {
         &self.0
@@ -80,13 +82,8 @@ struct SessionBody {
     user: User,
 }
 #[derive(Deserialize)]
-struct Roster {
-    machines: Vec<Machine>,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Machine {
-    device_id: String,
+struct MachineList {
+    machines: Roster,
 }
 
 impl Cloud {
@@ -160,19 +157,12 @@ impl Cloud {
     }
 
     pub async fn user(&self, token: &Token) -> Result<User> {
-        let session: Option<SessionBody> = send(self.get("/api/auth/get-session", token))
-            .await?
-            .decode()?;
-        let user = session.ok_or(Problem::Expired)?.user;
-        if user.id.trim().is_empty() {
-            return Err(Problem::Response);
-        }
-        Ok(user)
+        send(self.get("/api/auth/get-session", token)).await?.user()
     }
 
-    pub async fn machines(&self, token: &Token) -> Result<Vec<String>> {
-        let roster: Roster = send(self.get("/api/machines", token)).await?.decode()?;
-        Ok(roster.machines.into_iter().map(|m| m.device_id).collect())
+    pub async fn machines(&self, token: &Token) -> Result<Roster> {
+        let roster: MachineList = send(self.get("/api/machines", token)).await?.decode()?;
+        Ok(roster.machines)
     }
 
     pub async fn linked(&self, token: &Token) -> Result<Vec<Provider>> {
@@ -225,6 +215,17 @@ impl Reply {
     pub fn decode<T: DeserializeOwned>(&self) -> Result<T> {
         serde_json::from_slice(&self.body).map_err(|_| Problem::Response)
     }
+    fn user(&self) -> Result<User> {
+        if self.body.trim_ascii().is_empty() {
+            return Err(Problem::Expired);
+        }
+        let session: Option<SessionBody> = self.decode()?;
+        let user = session.ok_or(Problem::Expired)?.user;
+        if user.id.trim().is_empty() {
+            return Err(Problem::Response);
+        }
+        Ok(user)
+    }
     fn body_token(&self) -> Result<Token> {
         #[derive(Deserialize)]
         struct Body {
@@ -258,6 +259,14 @@ pub(crate) async fn send(request: RequestBuilder) -> Result<Reply> {
     read(response).await
 }
 async fn read(mut response: reqwest::Response) -> Result<Reply> {
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED
+        && matches!(
+            response.url().path(),
+            "/api/auth/get-session" | "/api/machines" | "/api/realtime/tickets"
+        )
+    {
+        return Err(Problem::Expired);
+    }
     let mut body = Zeroizing::new(Vec::new());
     while let Some(chunk) = response.chunk().await.map_err(|_| Problem::Network)? {
         if body.len() + chunk.len() > 16 * 1024 * 1024 {
@@ -281,6 +290,33 @@ async fn read(mut response: reqwest::Response) -> Result<Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn session_validation_distinguishes_expired_tokens_from_unavailable_cloud() {
+        use reqwest::ResponseBuilderExt;
+        for (status, body, expected) in [
+            (200, r#"{"user":{"id":"verified"}}"#, Ok("verified")),
+            (200, " null ", Err(Problem::Expired)),
+            (200, "  ", Err(Problem::Expired)),
+            (401, r#"{"code":"SESSION_EXPIRED"}"#, Err(Problem::Expired)),
+            (401, "", Err(Problem::Expired)),
+            (503, "unavailable", Err(Problem::Http(503))),
+            (200, r#"{"user":{"id":" "}}"#, Err(Problem::Response)),
+            (200, "{", Err(Problem::Response)),
+        ] {
+            let response = http::Response::builder()
+                .url("https://api.example/api/auth/get-session".parse().unwrap())
+                .status(status)
+                .body(body)
+                .unwrap();
+            let user = read(response.into()).await.and_then(|reply| reply.user());
+            assert_eq!(
+                user.as_ref().map(|u| u.id.as_str()).map_err(|e| *e),
+                expected
+            );
+        }
+    }
+
     #[tokio::test]
     async fn split_discovery_routes_authorization_to_api_and_realtime_to_socket() {
         let origin = Origin::parse("http://localhost:47676").unwrap();

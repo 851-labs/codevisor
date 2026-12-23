@@ -53,10 +53,14 @@ impl Target {
         mascot: &Mascot,
         model: Option<&Capability>,
         move_agents: bool,
-        destination: Option<&str>,
+        fork_machine: Option<&str>,
     ) -> Result<Request> {
         let name = name.trim();
         ensure!(!name.is_empty(), "A bot needs a name");
+        ensure!(
+            fork_machine.is_none() || matches!(self, Self::Fork(_)),
+            "Only a fork can forward a bot to another machine."
+        );
         if let Self::Edit(bot) = self {
             return Ok(Request::Patch(
                 bot.path(),
@@ -71,7 +75,7 @@ impl Target {
         });
         if let Self::Fork(bot) = self {
             body["moveAgents"] = json!(move_agents);
-            if let Some(machine) = destination {
+            if let Some(machine) = fork_machine {
                 body["toMachine"] = json!(machine);
             }
             return Ok(Request::Post(format!("{}/fork", bot.path()), body));

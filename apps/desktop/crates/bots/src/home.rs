@@ -1,5 +1,5 @@
 use crate::{
-    BotEvent,
+    BotEditorOptions, BotEvent,
     conversation::Bot,
     editor::{Editor, Target},
     sheet,
@@ -20,6 +20,7 @@ use std::sync::Arc;
 /// The detail pane shown in Bots mode when the shell has no selected session.
 pub struct BotsHome {
     client: Client,
+    editor_options: BotEditorOptions,
     has_bots: Option<bool>,
     error: Option<String>,
     load: Option<Task<()>>,
@@ -32,6 +33,7 @@ impl BotsHome {
     pub fn new(client: Client, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut home = Self {
             client,
+            editor_options: BotEditorOptions::default(),
             has_bots: None,
             error: None,
             load: None,
@@ -56,8 +58,19 @@ impl BotsHome {
         ));
     }
 
+    /// Applies to subsequently opened sheets.
+    pub fn set_editor_options(&mut self, options: BotEditorOptions) {
+        self.editor_options = options;
+    }
+
     pub fn new_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = Editor::open(self.client.clone(), Target::Create, window, cx);
+        let editor = Editor::open(
+            self.client.clone(),
+            self.editor_options.clone(),
+            Target::Create,
+            window,
+            cx,
+        );
         cx.subscribe(&editor, |home, _, event: &BotEvent, cx| {
             if matches!(event, BotEvent::Changed) {
                 home.refresh(cx);

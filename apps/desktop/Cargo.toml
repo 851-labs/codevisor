@@ -39,10 +39,12 @@ license.workspace = true
 
 [features]
 default = []
+relay = ["desktop-account/relay"]
 screen = ["dep:desktop-screen"]
 voice = ["dep:desktop-voice"]
 
 [dependencies]
+desktop-credentials = { path = "crates/credentials" }
 desktop-voice = { path = "crates/voice", optional = true }
 desktop-control = { path = "crates/control" }
 desktop-account = { path = "crates/account" }
@@ -54,6 +56,7 @@ desktop-inspector = { path = "crates/inspector" }
 desktop-machines = { path = "crates/machines" }
 desktop-settings = { path = "crates/settings" }
 desktop-chat = { path = "crates/chat" }
+desktop-transcript = { path = "crates/transcript" }
 desktop-terminal = { path = "crates/terminal" }
 desktop-projects = { path = "crates/projects" }
 unicode-segmentation = "1"

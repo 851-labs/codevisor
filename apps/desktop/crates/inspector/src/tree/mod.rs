@@ -1,14 +1,16 @@
 mod edit;
 mod keys;
 mod model;
+mod picker;
 mod view;
 
-use crate::{InspectorEvent, paths};
+use crate::{FileRoute, InspectorEvent, paths};
 use desktop_core::{Client, segment};
 use desktop_ui::run;
 use edit::Edit;
 use gpui::{prelude::*, *};
 use gpui_component::input::{InputEvent, InputState};
+use keys::{Open, TypeSelect};
 use model::{Entry, Listing, Model};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
@@ -26,11 +28,12 @@ pub(super) struct Tree {
     query_task: Option<Task<()>>,
     busy: bool,
     message: Option<String>,
-    typed: String,
-    clear_typed: Option<Task<()>>,
+    typed: TypeSelect,
+    picker: Option<picker::Picker>,
 }
 
 impl EventEmitter<InspectorEvent> for Tree {}
+impl EventEmitter<FileRoute> for Tree {}
 
 impl Tree {
     pub fn new(client: Client, root: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -41,19 +44,29 @@ impl Tree {
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.search(cx),
+                InputEvent::PressEnter { secondary, .. } if this.picker.is_some() => {
+                    this.confirm(*secondary, window, cx)
+                }
                 InputEvent::PressEnter { .. } if !this.model.rows.is_empty() => {
                     this.focus.focus(window, cx);
-                    this.activate(0, cx);
+                    this.model.select(0, false, false);
+                    this.activate(0, Open::Keep, cx);
                 }
                 _ => {}
             },
         )
         .detach();
-        cx.subscribe_in(&field, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.commit(window, cx);
-            }
-        })
+        cx.subscribe_in(
+            &field,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.commit(true, window, cx),
+                InputEvent::Blur if matches!(this.form, Some(Edit::Rename(_))) => {
+                    this.commit(false, window, cx)
+                }
+                _ => {}
+            },
+        )
         .detach();
         let mut tree = Self {
             client,
@@ -68,11 +81,24 @@ impl Tree {
             query_task: None,
             busy: false,
             message: None,
-            typed: String::new(),
-            clear_typed: None,
+            typed: TypeSelect::default(),
+            picker: None,
         };
+        cx.on_focus(&tree.focus, window, |_, _, cx| cx.notify())
+            .detach();
+        cx.on_blur(&tree.focus, window, |_, _, cx| cx.notify())
+            .detach();
         tree.refresh(cx);
         tree
+    }
+
+    pub fn select_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.model.select_path(path);
+        cx.notify();
+    }
+
+    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -115,6 +141,9 @@ impl Tree {
                         this.message = Some(err.to_string());
                     }
                 }
+                if !this.model.searching {
+                    this.update_picker();
+                }
             },
         );
         self.loading.insert(key, task);
@@ -127,10 +156,12 @@ impl Tree {
         let query = query.trim();
         if query.is_empty() || self.model.root.is_empty() {
             self.model.search(None);
+            self.update_picker();
             cx.notify();
             return;
         }
         self.model.search(Some(Vec::new()));
+        self.update_picker();
         let url = format!(
             "{}&query={}",
             paths::fs("search", &self.model.root),
@@ -140,7 +171,7 @@ impl Tree {
         self.query_task = Some(run(
             cx,
             async move {
-                tokio::time::sleep(Duration::from_millis(160)).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
                 client.get::<Listing>(&url).await
             },
             |this, result, _| {
@@ -151,6 +182,7 @@ impl Tree {
                             this.message = Some("Partial results. Narrow your search.".into());
                         }
                         this.model.search(Some(listing.entries));
+                        this.update_picker();
                         this.scroll.scroll_to_item(0, ScrollStrategy::Top);
                     }
                     Err(error) => this.message = Some(error.to_string()),
@@ -169,16 +201,18 @@ impl Tree {
         cx.notify();
     }
 
-    fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn activate(&mut self, index: usize, open: Open, cx: &mut Context<Self>) {
         let Some(row) = self.model.rows.get(index) else {
             return;
         };
         let entry = row.entry.clone();
-        self.model.select(index, false, false);
         if entry.is_directory {
             self.toggle(entry.path.clone(), cx);
         } else {
-            cx.emit(InspectorEvent::OpenFile(entry.path.clone()));
+            match open {
+                Open::Preview => cx.emit(FileRoute::Preview(entry.path.clone())),
+                Open::Keep => cx.emit(InspectorEvent::OpenFile(entry.path.clone())),
+            }
         }
         cx.notify();
     }

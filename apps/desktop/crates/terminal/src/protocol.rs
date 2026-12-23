@@ -228,9 +228,16 @@ impl Outbox {
         }
     }
 
-    pub fn ready(&mut self) -> bool {
+    pub fn ready(&mut self) -> Option<Outbound> {
+        let negotiated = self.v2();
         self.protocol = Protocol::V2;
-        self.claim.is_some() && !self.hidden
+        if self.hidden {
+            // A resize can already be in flight when we first learn that the
+            // server supports hide. Subsequent attaches send hide directly.
+            (!negotiated).then_some(Outbound::Hide)
+        } else {
+            self.claim.is_some().then_some(Outbound::Focus)
+        }
     }
 
     pub fn legacy_if_unknown(&mut self) {

@@ -2,18 +2,20 @@ use crate::paths;
 use anyhow::Result;
 use desktop_core::segment;
 use gpui_component::diff::DiffFile;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use similar::TextDiff;
 use std::time::Duration;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Scope {
-    #[default]
     Uncommitted,
     Unstaged,
     Staged,
-    Branch,
     LastTurn,
+    #[default]
+    #[serde(other)]
+    Branch,
 }
 
 impl Scope {

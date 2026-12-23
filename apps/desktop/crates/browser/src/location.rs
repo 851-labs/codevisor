@@ -1,3 +1,5 @@
+use crate::privacy;
+pub use crate::privacy::contains_plugin_path;
 use url::{Host, Url, form_urlencoded};
 
 pub const HOME: &str = "https://www.google.com/";
@@ -46,6 +48,9 @@ pub fn address_bar(input: &str) -> Option<Url> {
     if text.contains("://") || (address && !text.chars().any(char::is_whitespace)) {
         return navigation(text);
     }
+    if privacy::sensitive(text) {
+        return None;
+    }
     let query = desktop_core::segment(text);
     Url::parse(&format!("{HOME}search?q={query}")).ok()
 }
@@ -62,7 +67,7 @@ pub fn display(url: &Url) -> String {
 }
 
 fn canonicalize(url: &mut Url) -> Option<()> {
-    let host = url.host_str()?;
+    let host = url.host_str()?.trim_end_matches('.');
     let base = host
         .strip_suffix(".proxy.localhost")
         .or_else(|| host.strip_suffix(".codevisor.localhost"));
@@ -75,6 +80,7 @@ fn canonicalize(url: &mut Url) -> Option<()> {
             let ip: std::net::Ipv4Addr = alias[5..].replace('-', ".").parse().ok()?;
             url.set_ip_host(ip.into()).ok()?;
         }
+        Some(_) => return None,
         _ => {}
     }
     Some(())
@@ -97,27 +103,9 @@ pub fn proxied(url: &Url) -> Url {
     target
 }
 
-fn private_key(key: &str) -> bool {
-    matches!(
-        key.to_ascii_lowercase().as_str(),
-        "code"
-            | "state"
-            | "access_token"
-            | "id_token"
-            | "refresh_token"
-            | "oauth_token"
-            | "oauth_verifier"
-            | "code_verifier"
-            | "samlresponse"
-            | "session_state"
-            | "password"
-            | "token"
-            | "ott"
-    )
-}
-
 fn private_query(query: &str) -> bool {
-    form_urlencoded::parse(query.as_bytes()).any(|(key, _)| private_key(&key))
+    form_urlencoded::parse(query.as_bytes())
+        .any(|(key, _)| privacy::private_key(&key.to_ascii_lowercase()))
 }
 
 /// Gate every outbound navigation, including new tabs and history completions.
@@ -134,15 +122,15 @@ pub fn shareable(url: &Url) -> bool {
     {
         return false;
     }
-    !contains_plugin_path(url.as_str())
+    !privacy::sensitive(url.as_str())
 }
 
-pub fn contains_plugin_path(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("/v1/plugins/panes/")
-        || lower.contains("/v1/plugins/apps/")
-        || lower.contains("%2fv1%2fplugins%2fpanes%2f")
-        || lower.contains("%2fv1%2fplugins%2fapps%2f")
+pub fn editable(url: &Url) -> String {
+    if shareable(url) {
+        url.to_string()
+    } else {
+        url.origin().ascii_serialization()
+    }
 }
 
 pub fn session(url: &Url) -> Option<String> {
@@ -243,9 +231,19 @@ mod tests {
             "/v1/plugins/apps/v?token=secret",
             "?continue=%2Fv1%2Fplugins%2Fpanes%2Fsecret%2F",
             "?ott=secret",
+            "?api_key=secret",
+            "?accessToken=secret",
+            "?redirect=https%3A%2F%2Fuser%3Apass%40example.org",
+            "#abcdefghijklmno_0123456789_abcdefghijklmno-x",
+            "?X-Amz-Signature=secret",
+            "?next=https%3A%2F%2Fexample.org%2F%3Ftoken%3Dsecret",
+            "#%2Fcallback%3Fcode%3Dsecret",
+            "?next=%252Fv1%252Fplugins%252Fpanes%252Fsecret",
+            "?redirect=http%3A%2F%2Fproxy.localhost%3A3000",
         ] {
             let url = Url::parse(&format!("https://host/{path}")).unwrap();
             assert!(!shareable(&url), "{path}");
+            assert_eq!(editable(&url), "https://host");
         }
         assert!(shareable(
             &navigation("http://localhost:3000/?q=code#search").unwrap()

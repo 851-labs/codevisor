@@ -8,11 +8,12 @@ use crate::{
     action::Action,
     controls::{self, spacer, tool},
     menu::Kind,
-    submission::{Busy, Edit},
+    submission::Busy,
 };
 
 impl Render for ChatPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let approval = self.question.as_ref().is_some_and(|q| !q.request.in_turn());
         let dock = column()
             .w_full()
             .max_w(px(880.))
@@ -21,14 +22,8 @@ impl Render for ChatPane {
             .pb(px(16.))
             .gap(px(8.))
             .children(self.panels(cx))
-            .when(self.question.is_some(), |dock| {
-                dock.child(self.question_card(window, cx))
-            })
-            .when(
-                !self.answering(window, cx)
-                    && self.question.as_ref().is_none_or(|q| q.request.in_turn()),
-                |dock| dock.child(self.composer(cx)),
-            );
+            .when(approval, |dock| dock.child(self.question_card(window, cx)))
+            .when(!approval, |dock| dock.child(self.composer(cx)));
         column()
             .id("chat-pane")
             .relative()
@@ -49,6 +44,8 @@ impl Render for ChatPane {
             )
             .child(dock)
             .children(self.attachment_preview(cx))
+            .children(self.setup_sheet(cx))
+            .children(self.plugin.clone())
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if this.preview.is_some() {
                     if event.keystroke.key == "escape" {
@@ -83,14 +80,14 @@ impl ChatPane {
             .text_size(px(13.))
             .line_height(px(17.))
             .aria_label("Message")
-            .readonly(self.busy == Some(Busy::Save))
-            .on_paste(move |item, _, cx| {
-                weak.update(cx, |this, cx| this.paste(item, cx))
+            .readonly(self.saving() || self.busy == Some(Busy::Answer))
+            .on_paste(move |item, window, cx| {
+                weak.update(cx, |this, cx| this.paste(item, window, cx))
                     .unwrap_or(false)
             });
         let input = column()
             .gap(px(4.))
-            .when(matches!(self.edit, Edit::ReviseGoal(_)), |s| {
+            .when(self.draft.revising(), |s| {
                 s.child(
                     row()
                         .gap(px(4.))
@@ -122,7 +119,7 @@ impl ChatPane {
             .h(px(26.))
             .gap(px(10.))
             .text_size(px(12.));
-        if matches!(self.edit, Edit::ReviseGoal(_)) {
+        if self.draft.revising() {
             bar = bar.child(
                 div()
                     .text_color(cx.theme().muted_foreground)
@@ -134,7 +131,7 @@ impl ChatPane {
                 tool("attach", IconName::Plus, "Attach", cx)
                     .on_click(cx.listener(|this, _, w, cx| this.open(Kind::Attach, w, cx))),
             );
-            if self.edit.queue_id().is_none() {
+            if self.draft.queue_id().is_none() {
                 bar = bar.children(self.settings(cx));
             }
         }
@@ -233,7 +230,7 @@ impl ChatPane {
                     .into_any_element(),
             );
         }
-        if matches!(self.edit, Edit::Goal) {
+        if self.draft.goal() {
             items.push(
                 mode("Goal", IconName::Target, cx)
                     .on_click(cx.listener(|this, _, w, cx| this.cancel_edit(w, cx)))
@@ -245,8 +242,8 @@ impl ChatPane {
 
     fn actions(&self, cx: &mut Context<Self>) -> Div {
         let mut controls = row().gap(px(4.)).flex_none();
-        let queue = self.edit.queue_id().is_some();
-        let goal = matches!(self.edit, Edit::ReviseGoal(_));
+        let queue = self.draft.queue_id().is_some();
+        let goal = self.draft.revising();
         if queue || goal {
             let (symbol, help) = if queue {
                 (IconName::X, "Cancel editing (esc)")
@@ -282,7 +279,7 @@ impl ChatPane {
                 return controls;
             }
         }
-        if self.busy == Some(Busy::Save) {
+        if self.saving() {
             return controls.child(controls::spinner());
         }
         let (symbol, help) = if queue {
@@ -290,11 +287,20 @@ impl ChatPane {
         } else {
             (IconName::ArrowUp, "Send (↩)")
         };
-        let enabled =
-            self.enabled(cx) || (!self.menu.rows.is_empty() && self.menu.kind == Some(Kind::Slash));
+        let enabled = self.enabled(cx)
+            || (self.busy.is_none()
+                && !self.loading_commands()
+                && !self.menu.rows.is_empty()
+                && self.menu.kind == Some(Kind::Slash));
         controls.child(
             controls::submit("submit", symbol, help, enabled, cx).when(enabled, |s| {
-                s.on_click(cx.listener(|this, _, w, cx| this.submit(false, w, cx)))
+                s.on_click(cx.listener(move |this, _, w, cx| {
+                    if queue {
+                        this.save_queue_edit(w, cx);
+                    } else {
+                        this.submit(false, w, cx);
+                    }
+                }))
             }),
         )
     }

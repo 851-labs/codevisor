@@ -71,21 +71,23 @@ impl Menu {
                 }))
                 .separator();
         }
-        let sections = sidebar.roster.sections.items.clone();
-        let current = sidebar.roster.sections.membership(id);
-        let moving = id.to_owned();
-        let actions = self.clone();
-        menu.item(self.action(id, "Edit", IconName::Pencil, BotAction::Edit))
-            .item(self.action(id, "Fork…", IconName::GitFork, BotAction::Fork))
-            .separator()
-            .submenu_with_icon(
+        menu = menu
+            .item(self.action(id, "Edit", IconName::Pencil, BotAction::Edit))
+            .item(self.action(id, "Fork…", IconName::GitFork, BotAction::Fork));
+        if sidebar.can_edit_sections() {
+            let sections = sidebar.roster.sections.items.clone();
+            let current = sidebar.roster.sections.membership(id);
+            let moving = id.to_owned();
+            let actions = self.clone();
+            menu = menu.separator().submenu_with_icon(
                 Some(IconName::Folder.into()),
                 "Move to Section",
                 window,
                 cx,
                 move |menu, _, _| actions.move_to(menu, &moving, &sections, current),
-            )
-            .separator()
+            );
+        }
+        menu.separator()
             .item(self.action(id, "Archive", IconName::Archive, BotAction::Archive))
     }
 
@@ -102,6 +104,9 @@ impl Menu {
                 return;
             };
             let bot = conversation.bot.clone();
+            if bot.is_archived != matches!(action, BotAction::Restore | BotAction::Delete) {
+                return;
+            }
             match action {
                 BotAction::Edit => sidebar.edit(Target::Edit(bot), window, cx),
                 BotAction::Fork => sidebar.edit(Target::Fork(bot), window, cx),
@@ -126,8 +131,9 @@ impl Menu {
                 .checked(current == to)
                 .on_click(move |_, _, cx| {
                     let _ = owner.update(cx, |sidebar, cx| {
-                        let changes = sidebar.roster.sections.move_bot(&id, to);
-                        sidebar.change_sections(Ok(changes), cx);
+                        if let Some(changes) = sidebar.roster.move_bot(&id, to) {
+                            sidebar.change_sections(Ok(changes), cx);
+                        }
                     });
                 })
         };
@@ -149,6 +155,9 @@ impl Menu {
         };
         if sidebar.writing {
             return menu.label("Updating…");
+        }
+        if !sidebar.can_edit_sections() {
+            return menu.label("Sections unavailable");
         }
         menu.item(self.item(
             "Rename Section…",

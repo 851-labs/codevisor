@@ -1,4 +1,4 @@
-use crate::output::Output;
+use crate::{api::Attachment, output::Output};
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 use std::sync::Arc;
@@ -13,6 +13,7 @@ pub(crate) struct Tool {
     pub added: u64,
     pub removed: u64,
     pub parts: Vec<Part>,
+    pub generated: Option<Attachment>,
     pub deferred: Option<Arc<Value>>,
 }
 
@@ -21,13 +22,12 @@ pub(crate) enum Part {
     Code(Output),
     Source { label: String, uri: String },
     File(String),
-    Image(String),
+    Image(Arc<str>),
+    Attachment(Attachment),
 }
 
 impl Tool {
     pub fn new(payload: &Value) -> Self {
-        let input = &payload["rawInput"];
-        let output = &payload["rawOutput"];
         let kind = string(payload, "kind");
         let title = payload["title"]
             .as_str()
@@ -47,35 +47,23 @@ impl Tool {
                 .filter(|v| !v.is_null())
                 .map(|_| Arc::new(payload.clone())),
             parts: Vec::new(),
+            generated: generated_image(payload),
         };
         for location in array(&payload["locations"]) {
             if let Some(path) = location["path"].as_str() {
                 tool.parts.push(Part::File(path.to_owned()));
             }
         }
-        if tool.kind == "execute" {
-            let command = input["command"]
-                .as_str()
-                .or(input["cmd"].as_str())
-                .or(input.as_str());
-            if let Some(command) = command {
-                tool.code("Shell", format!("$ {command}"), "bash");
-            } else {
-                tool.raw("Input", input);
-            }
-        } else {
-            tool.raw("Input", input);
+        if !tool.workflow(payload) && !tool.read_file(payload) {
+            tool.details(payload);
         }
-        if tool.kind == "execute"
-            && let Some(text) = output["output"].as_str().or(output["stdout"].as_str())
+        if payload["parentToolCallId"].is_string()
+            && let Some(image) = tool.generated.take()
         {
-            tool.code("Output", text.to_owned(), "");
-            tool.raw("Errors", &output["stderr"]);
-        } else {
-            tool.raw("Output", output);
+            tool.add_attachment(image);
         }
-        for block in array(&payload["content"]) {
-            tool.content(block);
+        for image in array(&payload["toolImages"]) {
+            tool.add_file(image);
         }
         if let Some(stats) = payload["diffStats"]
             .as_array()
@@ -95,6 +83,72 @@ impl Tool {
             }
         }
         tool
+    }
+
+    pub(super) fn add_file(&mut self, value: &Value) {
+        if let Some(file) = Attachment::captured(value) {
+            self.add_attachment(file);
+        }
+    }
+
+    fn add_attachment(&mut self, file: Attachment) {
+        if !self
+            .parts
+            .iter()
+            .any(|part| matches!(part,Part::Attachment(existing) if existing.file_id==file.file_id))
+        {
+            self.parts.push(Part::Attachment(file));
+        }
+    }
+
+    fn details(&mut self, payload: &Value) {
+        let input = &payload["rawInput"];
+        let output = &payload["rawOutput"];
+        let content = array(&payload["content"]);
+        if self.kind == "execute"
+            && let Some(command) = shell_command(input)
+        {
+            self.code("Shell", format!("$ {command}"), "bash");
+        } else if content.is_empty() {
+            self.raw("Input", input);
+        }
+        let start = self.parts.len();
+        for block in content {
+            self.content(block);
+        }
+        if self.parts.len() != start || self.generated.is_some() {
+            return;
+        }
+        if self.kind == "execute"
+            && let Some(text) = output["output"].as_str().or(output["stdout"].as_str())
+        {
+            self.code("Output", text.to_owned(), "");
+            self.raw("Errors", &output["stderr"]);
+        } else if output["type"] == "image" {
+            self.image(output);
+        } else {
+            self.raw("Output", output);
+        }
+    }
+
+    fn image(&mut self, value: &Value) {
+        if let Some(file) = value.get("attachment") {
+            self.add_file(file);
+            return;
+        }
+        let source = &value["source"];
+        let (mime, data) = if source["type"] == "base64" {
+            (&source["media_type"], &source["data"])
+        } else {
+            (&value["mimeType"], &value["data"])
+        };
+        if let (Some(mime), Some(data)) = (mime.as_str(), data.as_str())
+            && mime.starts_with("image/")
+            && !data.is_empty()
+        {
+            self.parts
+                .push(Part::Image(format!("data:{mime};base64,{data}").into()));
+        }
     }
 
     fn content(&mut self, block: &Value) {
@@ -144,20 +198,13 @@ impl Tool {
                 );
             }
             "terminal" => self.code("Terminal", string(value, "terminalId"), ""),
-            "image" => {
-                if let (Some(mime), Some(data)) =
-                    (value["mimeType"].as_str(), value["data"].as_str())
-                {
-                    self.parts
-                        .push(Part::Image(format!("data:{mime};base64,{data}")));
-                }
-            }
+            "image" => self.image(value),
             "resource" => self.raw("Resource", &value["resource"]),
             _ => self.code("Output", string(value, "text"), ""),
         }
     }
 
-    fn raw(&mut self, label: &str, value: &Value) {
+    pub(super) fn raw(&mut self, label: &str, value: &Value) {
         if value.is_null() {
             return;
         }
@@ -168,7 +215,7 @@ impl Tool {
         }
     }
 
-    fn code(&mut self, label: &str, text: String, language: &str) {
+    pub(super) fn code(&mut self, label: &str, text: String, language: &str) {
         if text.is_empty()
             || self
                 .parts
@@ -186,7 +233,86 @@ impl Tool {
     }
 }
 
-fn array(value: &Value) -> &[Value] {
+fn generated_image(payload: &Value) -> Option<Attachment> {
+    if payload["kind"] != "image_generation" || payload["status"] != "completed" {
+        return None;
+    }
+    let mut image = Attachment::captured(&payload["rawOutput"]["attachment"])?;
+    image.kind = "image".into();
+    Some(image)
+}
+
+fn shell_command(input: &Value) -> Option<String> {
+    let command = input
+        .get("command")
+        .or_else(|| input.get("cmd"))
+        .unwrap_or(input);
+    let text = if let Some(value) = command.as_str() {
+        unwrap_script(value.trim())
+    } else {
+        let args = command
+            .as_array()?
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()?;
+        match args.as_slice() {
+            [shell, flag, script] if shell_invocation(shell, flag) => script.to_string(),
+            _ => args.join(" "),
+        }
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn shell_invocation(shell: &str, flag: &str) -> bool {
+    matches!(
+        shell.rsplit('/').next(),
+        Some("bash" | "sh" | "zsh" | "fish" | "dash")
+    ) && matches!(flag, "-c" | "-cl" | "-lc")
+}
+
+fn unwrap_script(text: &str) -> String {
+    let Some((shell, rest)) = text.split_once(char::is_whitespace) else {
+        return text.into();
+    };
+    let Some((flag, body)) = rest.trim_start().split_once(char::is_whitespace) else {
+        return text.into();
+    };
+    if !shell_invocation(shell, flag) {
+        return text.into();
+    }
+    let body = body.trim_start();
+    if let Some(inner) = body.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        let single = r"'\''";
+        let double = r#"'"'"'"#;
+        if !inner.replace(single, "").replace(double, "").contains('\'') {
+            return inner.replace(single, "'").replace(double, "'");
+        }
+    }
+    if let Some(inner) = body.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let mut decoded = String::new();
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => return text.into(),
+                '\\' => {
+                    let Some(next) = chars.next() else {
+                        return text.into();
+                    };
+                    if !matches!(next, '"' | '\\' | '$' | '`') {
+                        decoded.push('\\');
+                    }
+                    decoded.push(next);
+                }
+                _ => decoded.push(c),
+            }
+        }
+        return decoded;
+    }
+    text.into()
+}
+
+pub(super) fn array(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 

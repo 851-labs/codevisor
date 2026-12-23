@@ -1,8 +1,13 @@
 use anyhow::{Result, ensure};
 use desktop_core::{Client, segment};
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
-use crate::{Selection, catalog::Project};
+use crate::{
+    Selection,
+    catalog::{Catalog, Project},
+    paths,
+};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -12,11 +17,16 @@ pub(crate) enum Location {
     NewWorktree,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 pub(crate) struct Base {
     pub remote: String,
     pub branch: String,
 }
+
+static LEGACY_BASE: LazyLock<Base> = LazyLock::new(|| Base {
+    remote: "origin".into(),
+    branch: "main".into(),
+});
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +41,7 @@ pub(crate) struct Draft {
     pub location: Location,
     pub remember: bool,
     base: Option<Base>,
+    linked: Vec<Project>,
 }
 
 /// Only explicitly confirmed project settings go on the wire. In particular,
@@ -51,6 +62,23 @@ impl Base {
 }
 
 impl Draft {
+    pub fn for_selection(catalog: &Catalog, selection: &Selection) -> Result<Self> {
+        let project = catalog
+            .project(&selection.id)
+            .ok_or_else(|| anyhow::anyhow!("Project unavailable on this machine."))?;
+        ensure!(
+            project.is_git(),
+            "This project is no longer a Git repository."
+        );
+        let mut draft = Self::new(project.clone());
+        draft.choose_location(if selection.new_worktree {
+            Location::NewWorktree
+        } else {
+            Location::ProjectDirectory
+        });
+        Ok(draft)
+    }
+
     pub fn new(project: Project) -> Self {
         let location = if project.is_git() {
             project.default_run_location.unwrap_or_default()
@@ -62,6 +90,29 @@ impl Draft {
             location,
             remember: false,
             base: None,
+            linked: Vec::new(),
+        }
+    }
+
+    pub fn link(&mut self, catalog: &Catalog) {
+        self.linked = catalog.linked(&self.project);
+    }
+
+    pub fn branch_checkouts(&self) -> Vec<String> {
+        let mut projects: Vec<_> = std::iter::once(&self.project)
+            .chain(&self.linked)
+            .filter(|p| p.is_git())
+            .collect();
+        projects.sort_by(|a, b| a.member_order(b));
+        projects.into_iter().map(|p| p.id.clone()).collect()
+    }
+
+    pub fn record(&mut self, updated: Project) {
+        if let Some(entry) = std::iter::once(&mut self.project)
+            .chain(&mut self.linked)
+            .find(|entry| entry.id.eq_ignore_ascii_case(&updated.id))
+        {
+            *entry = updated;
         }
     }
 
@@ -82,19 +133,21 @@ impl Draft {
             && self.location != self.project.default_run_location.unwrap_or_default()
     }
 
-    pub fn base(&self) -> Option<&Base> {
-        self.base.as_ref().or(self.project.worktree_base.as_ref())
+    pub fn base(&self) -> &Base {
+        self.base
+            .as_ref()
+            .or(self.project.worktree_base.as_ref())
+            .unwrap_or(&LEGACY_BASE)
     }
 
     pub fn base_label(&self) -> String {
-        self.base()
-            .map(Base::display)
-            .unwrap_or_else(|| "origin/main".into())
+        self.base().display()
     }
 
     pub fn pick_base(&mut self, base: Base) {
         if self.new_worktree() {
-            self.base = (Some(&base) != self.project.worktree_base.as_ref()).then_some(base);
+            let saved = self.project.worktree_base.as_ref().unwrap_or(&LEGACY_BASE);
+            self.base = (&base != saved).then_some(base);
         }
     }
 
@@ -107,9 +160,25 @@ impl Draft {
     }
 
     pub fn changes(&self) -> Option<Changes> {
-        let worktree_base = self.base.clone().filter(|_| self.new_worktree());
-        let default_run_location =
-            (self.location_changed() && self.remember).then_some(self.location);
+        self.next_update().map(|(_, changes)| changes)
+    }
+
+    pub fn next_update(&self) -> Option<(&Project, Changes)> {
+        std::iter::once(&self.project)
+            .chain(&self.linked)
+            .find_map(|project| self.changes_for(project).map(|changes| (project, changes)))
+    }
+
+    fn changes_for(&self, project: &Project) -> Option<Changes> {
+        if !self.project.is_git() || !project.is_git() {
+            return None;
+        }
+        let worktree_base = self
+            .base
+            .clone()
+            .filter(|base| self.new_worktree() && Some(base) != project.worktree_base.as_ref());
+        let remember = self.remember && Some(self.location) != project.default_run_location;
+        let default_run_location = remember.then_some(self.location);
         if worktree_base.is_none() && default_run_location.is_none() {
             return None;
         }
@@ -131,13 +200,21 @@ impl Changes {
         self.worktree_base.is_some()
     }
 
-    pub async fn save(&self, client: &Client, id: &str) -> Result<Project> {
+    pub async fn save(&self, client: &Client, original: &Project) -> Result<Project> {
         let project = client
-            .patch::<Project>(&format!("/v1/projects/{}", segment(id)), self)
-            .await?
-            .selectable()?;
+            .patch::<Project>(&format!("/v1/projects/{}", segment(&original.id)), self)
+            .await?;
+        self.validate(original, project)
+    }
+
+    fn validate(&self, original: &Project, mut project: Project) -> Result<Project> {
+        if let Some(machine) = original.machine() {
+            project.on_machine(machine);
+        }
+        let project = project.selectable()?;
         ensure!(
-            project.id.eq_ignore_ascii_case(id),
+            project.id.eq_ignore_ascii_case(&original.id)
+                && paths::same_folder(project.path(), original.path()),
             "The server returned a different project."
         );
         ensure!(
@@ -154,91 +231,4 @@ impl Changes {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn draft(git: Option<bool>, location: Option<Location>) -> Draft {
-        Draft::new(
-            serde_json::from_value(json!({
-                "id":"proj", "name":"docs", "createdAt":"2026-01-01",
-                "locations":[{ "folderPath":"/docs", "isGitRepository":git }],
-                "worktreeBase": { "remote":"origin", "branch":"trunk" },
-                "defaultRunLocation":location
-            }))
-            .unwrap(),
-        )
-    }
-
-    fn release() -> Base {
-        Base {
-            remote: "upstream".into(),
-            branch: "release/v2".into(),
-        }
-    }
-
-    #[test]
-    fn only_probed_repositories_can_inherit_a_worktree_preference() {
-        for git in [Some(false), None] {
-            let mut project = draft(git, Some(Location::NewWorktree));
-            assert!(!project.selection().new_worktree);
-            project.choose_location(Location::NewWorktree);
-            project.pick_base(release());
-            project.remember = true;
-            assert!(!project.selection().new_worktree);
-            assert!(project.changes().is_none());
-        }
-        let project = draft(Some(true), Some(Location::NewWorktree));
-        assert!(project.selection().new_worktree);
-        assert!(project.changes().is_none());
-    }
-
-    #[test]
-    fn selecting_a_directory_discards_any_pending_worktree_edits() {
-        let mut project = draft(Some(true), None);
-        assert!(!project.selection().new_worktree);
-        project.choose_location(Location::NewWorktree);
-        assert!(project.selection().new_worktree);
-        assert!(project.changes().is_none());
-        project.pick_base(release());
-        assert_eq!(
-            serde_json::to_value(project.changes().unwrap()).unwrap(),
-            json!({"worktreeBase":{"remote":"upstream","branch":"release/v2"}})
-        );
-
-        project.choose_location(Location::ProjectDirectory);
-        assert_eq!(
-            project.selection(),
-            Selection {
-                id: "proj".into(),
-                name: "docs".into(),
-                new_worktree: false
-            }
-        );
-        assert!(project.changes().is_none());
-    }
-
-    #[test]
-    fn reselecting_worktree_does_not_restore_abandoned_project_edits() {
-        let mut project = draft(Some(true), None);
-        project.choose_location(Location::NewWorktree);
-        project.pick_base(release());
-        project.remember = true;
-        project.choose_location(Location::ProjectDirectory);
-        project.choose_location(Location::NewWorktree);
-        assert_eq!(project.base_label(), "origin/trunk");
-        assert!(project.changes().is_none());
-    }
-
-    #[test]
-    fn remembering_a_location_never_resets_the_base_branch() {
-        let mut project = draft(Some(true), Some(Location::NewWorktree));
-        project.choose_location(Location::ProjectDirectory);
-        assert!(project.changes().is_none());
-        project.remember = true;
-        assert_eq!(
-            serde_json::to_value(project.changes().unwrap()).unwrap(),
-            json!({"defaultRunLocation":"projectDirectory"})
-        );
-    }
-}
+mod tests;

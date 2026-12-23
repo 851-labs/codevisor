@@ -21,6 +21,11 @@ fn identity_edits_do_not_reset_the_session_or_its_projects() {
     };
     assert_eq!(path, "/v1/bots/a%2Fb");
     assert_eq!(body, json!({"name":"New","mascot":look}));
+    assert!(
+        Target::Edit(bot.clone())
+            .request(id, "New", &mascot, None, true, Some("other"))
+            .is_err()
+    );
     let cap: Capability = serde_json::from_value(json!({
         "harness": {"id": "cli", "name": "CLI"},
         "configOptions": [
@@ -53,6 +58,11 @@ fn identity_edits_do_not_reset_the_session_or_its_projects() {
         panic!()
     };
     assert_eq!(path, "/v1/bots");
+    assert!(
+        Target::Create
+            .request(id, "First", &mascot, Some(&cap), true, Some("other"))
+            .is_err()
+    );
     assert_eq!(
         body,
         json!({"id":id,"name":"First","harnessId":"cli","configSelections":{"model":"m"},"projectIds":[],"symbolName":"sparkles","mascot":look})

@@ -4,6 +4,7 @@ fn main() {
         cc::Build::new()
             .file("src/platform/macos/WebView.m")
             .file("src/platform/macos/Cookies.m")
+            .file("src/platform/macos/Download.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("desktop_browser");

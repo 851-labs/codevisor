@@ -1,6 +1,8 @@
 use crate::{
     Target,
-    crypto::Cipher,
+    byte_stream::MAX_CHUNK,
+    crypto::{Cipher, TAG_BYTES},
+    proxy::{Credentials, Event},
     wire::{self, Header, Kind},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -37,6 +39,7 @@ pub struct Session {
     machine: String,
     peer: [u8; 32],
     relay: Arc<crate::Relay>,
+    pub browser: Credentials,
 }
 
 impl Session {
@@ -70,6 +73,7 @@ impl Session {
             machine,
             peer: target.peer.key,
             relay: target.relay.clone(),
+            browser: Credentials::default(),
         }))
     }
 
@@ -78,11 +82,30 @@ impl Session {
     }
 
     pub async fn open(self: &Arc<Self>, kind: &str, params: Value) -> Result<Channel> {
+        self.open_channel(kind, params, Framing::Json).await
+    }
+
+    pub async fn loopback(self: &Arc<Self>) -> Result<Channel> {
+        self.open_channel(
+            "byte-stream",
+            json!({"service":"codevisor-loopback","version":1}),
+            Framing::Bytes,
+        )
+        .await
+    }
+
+    async fn open_channel(
+        self: &Arc<Self>,
+        kind: &str,
+        params: Value,
+        framing: Framing,
+    ) -> Result<Channel> {
         let id = Uuid::new_v4().to_string();
         let (cipher, ephemeral_key) = Cipher::new(&self.relay.device.key, &self.peer)?;
-        let body = serde_json::to_vec(
-            &json!({"channelType":kind,"params":params,"compress":true,"flowControl":true}),
-        )?;
+        let body = serde_json::to_vec(&json!({
+            "channelType":kind,"params":params,
+            "compress":matches!(framing, Framing::Json),"flowControl":true
+        }))?;
         let sealed = cipher.seal(&id, 0, body)?;
         let mut buf = Vec::new();
         wire::append(
@@ -120,6 +143,7 @@ impl Session {
             send,
             seq: 0,
             flow: flow.clone(),
+            framing,
         };
         let mut routes = self.routes.lock().unwrap();
         ensure!(self.alive(), "Machine disconnected");
@@ -150,10 +174,18 @@ struct Flow {
     out: Semaphore,
     remaining: AtomicUsize,
 }
+
+enum Framing {
+    Json,
+    Bytes,
+    Finished,
+}
+
 struct Route {
     send: mpsc::Sender<Packet>,
     seq: u64,
     flow: Arc<Flow>,
+    framing: Framing,
 }
 pub struct Packet {
     seq: u64,
@@ -180,9 +212,20 @@ impl Route {
                     "Invalid channel credit"
                 );
                 self.flow.out.add_permits(bytes);
+                if frame.seq == 0 && matches!(self.framing, Framing::Bytes) {
+                    Event::InitialCredit.trace();
+                }
             }
             Kind::Data => {
-                ensure!(data.len() >= 17, "Invalid sealed frame");
+                match self.framing {
+                    Framing::Json => ensure!(data.len() > TAG_BYTES, "Missing channel framing"),
+                    Framing::Bytes if data.len() == TAG_BYTES => self.framing = Framing::Finished,
+                    Framing::Bytes => ensure!(
+                        (TAG_BYTES + 1..=MAX_CHUNK + TAG_BYTES).contains(&data.len()),
+                        "Invalid byte-stream frame"
+                    ),
+                    Framing::Finished => bail!("Data after byte-stream FIN"),
+                }
                 self.flow
                     .remaining
                     .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
@@ -281,26 +324,39 @@ pub async fn receive<T: DeserializeOwned>(
     tx: &Sender,
     rx: &mut mpsc::Receiver<Packet>,
 ) -> Result<T> {
-    let packet = rx.recv().await.context("Machine channel closed")?;
-    let bytes = packet.data.len();
-    let plain = tx.cipher.open(&tx.id, packet.seq, packet.data)?;
+    let plain = tx.receive_bytes(rx).await?;
     let value = wire::unframe(&plain)?;
-    if !tx.flow.out.is_closed() {
-        let permit = tx.session.out.reserve().await?;
-        tx.flow.remaining.fetch_add(bytes, Ordering::Relaxed);
-        tx.emit(permit, Kind::Credit { bytes }, Vec::new())?;
-    }
+    tx.grant(plain.len() + TAG_BYTES).await?;
     Ok(value)
 }
 
 impl Sender {
+    pub async fn receive_bytes(&self, rx: &mut mpsc::Receiver<Packet>) -> Result<Vec<u8>> {
+        let packet = rx.recv().await.context("Machine channel closed")?;
+        self.cipher.open(&self.id, packet.seq, packet.data)
+    }
+
+    pub async fn grant(&self, bytes: usize) -> Result<()> {
+        if self.flow.out.is_closed() {
+            return Ok(());
+        }
+        let permit = self.session.out.reserve().await?;
+        self.flow.remaining.fetch_add(bytes, Ordering::Relaxed);
+        self.emit(permit, Kind::Credit { bytes }, Vec::new())
+    }
+
     pub async fn send(&self, frame: &impl serde::Serialize) -> Result<()> {
         let mut payload = vec![0];
         serde_json::to_writer(&mut payload, frame)?;
-        let bytes = payload.len() + 16;
+        self.send_bytes(payload).await
+    }
+
+    pub async fn send_bytes(&self, payload: Vec<u8>) -> Result<()> {
+        let bytes = payload.len() + TAG_BYTES;
         ensure!(bytes <= WINDOW, "Message exceeds machine receive window");
         let credit = self.flow.out.acquire_many(bytes as u32).await?;
         let permit = self.session.out.reserve().await?;
+        ensure!(!self.flow.out.is_closed(), "Machine channel closed");
         credit.forget();
         self.emit(permit, Kind::Data, payload)
     }
@@ -367,7 +423,15 @@ mod tests {
             out: Semaphore::new(0),
             remaining: AtomicUsize::new(WINDOW),
         });
-        (Route { seq: 0, send, flow }, rx)
+        (
+            Route {
+                seq: 0,
+                send,
+                flow,
+                framing: Framing::Json,
+            },
+            rx,
+        )
     }
 
     #[test]
@@ -377,6 +441,30 @@ mod tests {
         assert_eq!(inbox.try_recv()?.data.len(), WINDOW - 16);
         assert!(route.accept(frame(1, Kind::Data), &[0; 17]).is_err());
         assert!(inbox.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn sealed_fin_and_chunk_size_are_specific_to_byte_streams() -> Result<()> {
+        let (mut route, mut inbox) = channel();
+        assert!(route.accept(frame(0, Kind::Data), &[0; 16]).is_err());
+        let (mut route, mut inbox_bytes) = channel();
+        route.framing = Framing::Bytes;
+        route.accept(frame(0, Kind::Data), &vec![0; 65552])?;
+        route.accept(frame(1, Kind::Data), &[0; 16])?;
+        assert_eq!(inbox_bytes.try_recv()?.data.len(), 65552);
+        assert_eq!(inbox_bytes.try_recv()?.data.len(), 16);
+        assert!(route.accept(frame(2, Kind::Data), &[0; 17]).is_err());
+        assert!(inbox.try_recv().is_err() && inbox_bytes.try_recv().is_err());
+        for length in [0, 15, 65553] {
+            let (mut route, _rx) = channel();
+            route.framing = Framing::Bytes;
+            assert!(
+                route
+                    .accept(frame(0, Kind::Data), &vec![0; length])
+                    .is_err()
+            );
+        }
         Ok(())
     }
 

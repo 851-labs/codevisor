@@ -1,15 +1,16 @@
 use crate::config::{Configuration, Pick};
+use gpui_component::input::{InlineTokenSpan, Rope};
 use serde::Deserialize;
 use std::{collections::HashSet, ops::Range};
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Skill {
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nullable")]
     description: String,
     #[serde(default)]
     invocation: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nullable")]
     source: String,
 }
 
@@ -18,7 +19,7 @@ pub(crate) struct Skill {
 pub(crate) struct NativeSkills {
     skills: Vec<Skill>,
     invocation_prefix: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nullable")]
     commands: Vec<String>,
 }
 
@@ -35,7 +36,7 @@ pub(crate) struct Token {
 }
 
 impl Token {
-    pub fn parse(text: &gpui_component::input::Rope, selection: Range<usize>) -> Option<Self> {
+    pub fn parse(text: &Rope, selection: Range<usize>, quotes: &[InlineTokenSpan]) -> Option<Self> {
         let caret = selection.start;
         if !selection.is_empty() || caret > text.len() || !text.is_char_boundary(caret) {
             return None;
@@ -47,6 +48,12 @@ impl Token {
             }
             if matches!(ch, '/' | '$') {
                 if before.next().is_some_and(|(_, prev)| !prev.is_whitespace()) {
+                    return None;
+                }
+                if quotes.iter().any(|quote| {
+                    let span = quote.range();
+                    span.start < caret && index < span.end
+                }) {
                     return None;
                 }
                 return Some(Self {
@@ -75,6 +82,14 @@ pub(crate) struct Item {
     pub description: String,
     pub source: &'static str,
     pub command: Command,
+}
+
+#[derive(Default)]
+pub(crate) struct Availability {
+    pub has_agent: bool,
+    pub sent_first: bool,
+    pub running: bool,
+    pub editing_queue: bool,
 }
 
 #[derive(Default)]
@@ -139,8 +154,7 @@ impl Commands {
         token: &Token,
         config: &Configuration,
         previous: Option<&str>,
-        started: bool,
-        running: bool,
+        availability: Availability,
     ) -> Vec<Item> {
         let query = &token.query;
         let mut items = Vec::new();
@@ -157,7 +171,7 @@ impl Commands {
         if let Some((_, pick)) = config.plan() {
             add("plan", "Toggle plan mode", Command::Configure(pick));
         }
-        if config.goals {
+        if config.goals && !availability.editing_queue {
             add("goal", "Toggle goal mode", Command::Goal);
         }
         if let Some((on, pick)) = config.persistent(previous) {
@@ -171,14 +185,14 @@ impl Commands {
                 Command::Configure(pick),
             );
         }
-        if self.compact && started {
+        if self.compact && (availability.has_agent || availability.sent_first) {
             add(
                 "compact",
                 "Summarize the chat to free up context",
                 Command::Compact,
             );
         }
-        if self.fork && started && !running {
+        if self.fork && availability.has_agent && !availability.running {
             add("fork", "Continue this chat in a new chat", Command::Fork);
         }
         let mut prefixed = Vec::new();

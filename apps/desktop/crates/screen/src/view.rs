@@ -356,8 +356,12 @@ impl ScreenPane {
                     };
                     cx.spawn(async move |weak, cx| {
                         if let Ok(Some(clip)) = read.await
+                            && clip
+                                .entries
+                                .iter()
+                                .all(|entry| matches!(entry, ClipboardEntry::String(_)))
                             && let Some(text) = clip.text()
-                            && text.len() <= 65536
+                            && text.len() <= crate::clipboard::LIMIT
                         {
                             let _ = tx
                                 .send(Command::Clipboard(ClipboardAction::Send(text)))

@@ -1,14 +1,28 @@
-use super::{Desk, commands::Command};
+mod drag;
+mod groups;
+mod menu;
+mod sections;
+mod tabs;
+mod tree;
+use crate::profile::RowDetail;
+use drag::Target;
+use groups::{Id, Listing};
+use menu::Menu;
+pub(super) use sections::SectionState;
+
+use super::{Desk, Destination, commands::Command};
 use crate::{appearance, controls::tool};
-use desktop_core::navigation::{Pane, Workspace};
+use desktop_core::navigation::Workspace;
 use desktop_ui::{column, icon, muted, row};
-use gpui::{Context, Div, FontWeight, MouseButton, Role, div, prelude::*, px, rgb};
-use gpui_component::ActiveTheme;
+use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, rgb};
+use gpui_component::{ActiveTheme, menu::ContextMenuExt};
 use gpui_kit_assets::IconName;
+use tabs::{SidebarTab, TabIndex};
 
 impl Desk {
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
         let width = self.state.sidebar_width;
+        let menu = Menu::new(cx);
         if let Some(b) = &self.bots {
             return column()
                 .w(px(width))
@@ -60,7 +74,8 @@ impl Desk {
                         },
                     )
                     .child(self.new_chat(cx))
-                    .children(self.groups(cx)),
+                    .children(self.groups(cx))
+                    .context_menu(move |m, w, cx| menu.sidebar(m, w, cx)),
             )
             .child(self.footer(cx))
     }
@@ -96,7 +111,7 @@ impl Desk {
                                 .justify_center()
                                 .cursor_pointer()
                                 .rounded_full()
-                                .when(self.bots_mode == bots, |d| {
+                                .when(self.bots.is_some() == bots, |d| {
                                     d.bg(muted).font_weight(FontWeight::SEMIBOLD)
                                 })
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -139,90 +154,209 @@ impl Desk {
         cx.notify();
     }
 
-    fn groups(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
-        let mut elements = Vec::new();
-        for (name, archived, pinned) in [
-            ("Pinned", false, true),
-            ("Workspaces", false, false),
-            ("Archived", true, false),
-        ] {
-            let mut rows = self
-                .nav
-                .workspaces
-                .iter()
-                .filter(|workspace| {
-                    let is_bot = self
-                        .nav
-                        .project(&workspace.project_id)
-                        .is_some_and(|p| p.is_bot);
-                    !is_bot
-                        && workspace.is_archived == archived
-                        && (archived || self.state.pinned.contains(&workspace.id) == pinned)
-                })
-                .peekable();
-            if rows.peek().is_none() {
+    fn listing(&self) -> Listing<'_> {
+        Listing::new(
+            &self.nav,
+            &self.state,
+            &self.sections.data,
+            &self.machine,
+            self.sections.limit,
+        )
+    }
+
+    pub(super) fn sidebar_step(&self, next: bool) -> Option<Option<Destination>> {
+        let index = TabIndex::new(&self.nav);
+        let mut stops = vec![None];
+        let mut selected = self.state.selected.is_none().then_some(0);
+        let listing = self.listing();
+        for group in &listing.groups {
+            if group.closed {
                 continue;
             }
-            let closed = self.state.collapsed.contains(name);
-            elements.push(
-                row()
-                    .id(name)
-                    .role(Role::Button)
-                    .aria_label(name)
-                    .cursor_pointer()
-                    .w_full()
-                    .h(px(25.))
-                    .mt(px(8.))
-                    .px(px(12.))
-                    .flex_none()
-                    .text_color(cx.theme().muted_foreground.opacity(0.75))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.state.collapsed.remove(name) {
-                            this.state.collapsed.insert(name.into());
-                        }
-                        this.save(cx);
-                        cx.notify();
-                    }))
-                    .child(name)
-                    .when(closed, |d| d.child(icon(IconName::ChevronRight, 12.)))
-                    .into_any_element(),
-            );
+            for (ws, _) in listing.tree.rows(&group.roots) {
+                let tabs = index.tabs(ws, self.state.layouts.get(&ws.id));
+                let current = self.state.selected.as_ref() == Some(&ws.id);
+                if current {
+                    selected = Some(stops.len());
+                }
+                stops.push(Some(Destination {
+                    workspace: ws.id.clone(),
+                    pane: tabs.main.map(|p| p.id.clone()).unwrap_or_default(),
+                }));
+                for tab in tabs.side {
+                    if current && tab.selected {
+                        selected = Some(stops.len());
+                    }
+                    stops.push(Some(Destination {
+                        workspace: ws.id.clone(),
+                        pane: tab.pane.id.clone(),
+                    }));
+                }
+            }
+        }
+        let destination = tabs::step(stops.len(), selected, next)?;
+        Some(stops.swap_remove(destination))
+    }
+
+    fn groups(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
+        let mut elements = Vec::new();
+        let index = TabIndex::new(&self.nav);
+        let listing = self.listing();
+        for group in &listing.groups {
+            let key = group.id.key();
+            let closed = group.closed;
+            let header = row()
+                .id(format!("group-{key}"))
+                .role(Role::Button)
+                .aria_label(group.title.clone())
+                .cursor_pointer()
+                .w_full()
+                .h(px(25.))
+                .mt(px(if group.id.nested() { 1. } else { 8. }))
+                .px(px(12.))
+                .gap(px(6.))
+                .flex_none()
+                .text_color(cx.theme().muted_foreground.opacity(0.75))
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.state.collapsed.remove(&key) {
+                        this.state.collapsed.insert(key.clone());
+                    }
+                    this.save(cx);
+                    cx.notify();
+                }))
+                .when(group.id.nested(), |d| {
+                    d.child(icon(
+                        if matches!(group.id, Id::Project(_)) {
+                            IconName::Folder
+                        } else {
+                            IconName::Monitor
+                        },
+                        13.,
+                    ))
+                })
+                .child(div().truncate().child(group.title.clone()))
+                .when(closed, |d| d.child(icon(IconName::ChevronRight, 12.)));
+            let header = if group.id == Id::Archive {
+                header
+            } else {
+                self.draggable(
+                    header,
+                    Target::Header(group.id.clone()),
+                    group.title.clone(),
+                    cx,
+                )
+            };
+            if let Id::Custom(id) = group.id {
+                let menu = Menu::new(cx);
+                elements.push(
+                    header
+                        .context_menu(move |m, _, cx| menu.section(id, m, cx))
+                        .into_any_element(),
+                );
+            } else {
+                elements.push(header.into_any_element());
+            }
             if closed {
                 continue;
             }
-            for workspace in rows {
-                elements.push(self.workspace_row(workspace, cx).into_any_element());
-                if !archived {
-                    for pane in self.nav.panes_for(&workspace.id) {
-                        if workspace.main_session_id.is_some()
-                            && pane.session_id() == workspace.main_session_id.as_deref()
-                        {
-                            continue;
-                        }
-                        elements.push(self.tab_row(pane, cx).into_any_element());
-                    }
+            for (workspace, depth) in listing.tree.rows(&group.roots) {
+                let tabs = index.tabs(workspace, self.state.layouts.get(&workspace.id));
+                let focused = self.state.selected.as_ref() == Some(&workspace.id);
+                let selected = focused && !tabs.side.iter().any(|tab| tab.selected);
+                let main = tabs.main.map(|p| p.id.clone());
+                let indent = depth.min(6) as f32 * 12. + if group.id.nested() { 8. } else { 0. };
+                let line = self
+                    .workspace_row(workspace, selected, main, &group.id, cx)
+                    .ml(px(indent));
+                let line = if workspace.is_archived || depth != 0 {
+                    line
+                } else {
+                    self.draggable(
+                        line,
+                        Target::Workspace(group.id.clone(), workspace.id.clone()),
+                        workspace.name.clone(),
+                        cx,
+                    )
+                };
+                let ws = workspace.id.clone();
+                let menu = Menu::new(cx);
+                elements.push(
+                    line.context_menu(move |m, w, cx| menu.workspace(&ws, m, w, cx))
+                        .into_any_element(),
+                );
+                for tab in tabs.side {
+                    let line = self
+                        .tab_row(&tab, focused, workspace.is_archived, cx)
+                        .ml(px(indent + 8.));
+                    let line = if !workspace.is_archived
+                        && let Some(layout) = self.state.layouts.get(&workspace.id)
+                        && let Some(tree) = layout.tabs.iter().find(|t| t.contains(&tab.pane.id))
+                    {
+                        let tab_id = layout.tab_id(tree).to_string();
+                        self.draggable(
+                            line,
+                            Target::Tab(workspace.id.clone(), tab_id),
+                            self.pane_title(tab.pane).to_owned(),
+                            cx,
+                        )
+                    } else {
+                        line
+                    };
+                    elements.push(line.into_any_element());
                 }
+            }
+            if group.more {
+                elements.push(
+                    row()
+                        .id("more-archived")
+                        .role(Role::Button)
+                        .aria_label("Show More")
+                        .h(px(28.))
+                        .px_3()
+                        .flex_none()
+                        .cursor_pointer()
+                        .child(muted("Show More", cx))
+                        .on_click(cx.listener(|desk, _, _, cx| {
+                            let visible = desk.listing().groups.last().map_or(0, |g| g.roots.len());
+                            desk.sections.limit = visible + groups::PAGE;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
             }
         }
         elements
     }
 
-    fn workspace_row(&self, workspace: &Workspace, cx: &Context<Self>) -> impl IntoElement {
+    fn workspace_row(
+        &self,
+        workspace: &Workspace,
+        selected: bool,
+        main: Option<String>,
+        group: &Id,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let id = workspace.id.clone();
-        let menu_id = id.clone();
         let archived = workspace.is_archived;
-        let main = workspace.main_session_id.clone();
-        let selected = self.workspace().is_some_and(|w| w.id == id)
-            && self
-                .current()
-                .is_none_or(|p| p.session_id() == main.as_deref() && p.session_id().is_some());
         let project = self
             .nav
             .project(&workspace.project_id)
             .map_or("", |p| &p.name);
         let state = self.nav.main_session(workspace);
+        let subtitle = groups::subtitle(
+            &self.state,
+            workspace,
+            state,
+            project,
+            matches!(group, Id::Project(_)),
+        );
+        let pr = workspace
+            .git
+            .as_ref()
+            .and_then(|g| g.pull_request.as_ref())
+            .filter(|_| self.state.row_details.contains(&RowDetail::PullRequest));
         let glyph = match state.map(|s| s.sidebar_state.as_str()) {
             Some("waitingForUser") => IconName::CircleQuestionMark,
             Some("errored") => IconName::TriangleAlert,
@@ -238,30 +372,21 @@ impl Desk {
             .id(format!("workspace-{id}"))
             .role(Role::Button)
             .aria_label(workspace.name.clone())
-            .w_full()
             .px(px(11.))
             .gap(px(8.))
             .flex_none()
-            .h(px(41.))
+            .h(px(if subtitle.is_empty() { 28. } else { 41. }))
             .rounded(px(9.))
             .cursor_pointer()
             .when(selected, |d| d.bg(appearance::selected(cx)))
             .when(!selected, |d| d.hover(move |d| d.bg(hover)))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if archived {
-                    this.change_archive(id.clone(), false, window, cx);
-                } else if let Some(main) = &main {
-                    this.pick_session(main, window, cx);
+                if let Some(main) = &main {
+                    this.select_pane(main, window, cx);
                 } else {
                     this.pick_workspace(&id, window, cx);
                 }
             }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, _, window, cx| {
-                    this.workspace_menu(menu_id.clone(), window, cx)
-                }),
-            )
             .child(icon(glyph, 16.).text_color(if active {
                 cx.theme().primary
             } else {
@@ -280,34 +405,59 @@ impl Desk {
                             .font_weight(FontWeight::MEDIUM)
                             .child(workspace.name.clone()),
                     )
-                    .child(
-                        muted(format!("{project} · {}", workspace.handle), cx)
-                            .text_size(px(11.))
-                            .line_height(px(13.))
-                            .truncate(),
-                    ),
+                    .when(!subtitle.is_empty(), |d| {
+                        d.child(
+                            muted(subtitle, cx)
+                                .text_size(px(11.))
+                                .line_height(px(13.))
+                                .truncate(),
+                        )
+                    }),
             )
-            .child(icon(IconName::HardDrive, 14.).text_color(cx.theme().muted_foreground))
+            .when_some(pr, |d, pr| {
+                let url = pr.url.clone();
+                d.child(
+                    div()
+                        .id(format!("pr-{}", workspace.id))
+                        .role(Role::Button)
+                        .aria_label(format!("Open pull request #{}", pr.number))
+                        .text_size(px(11.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("#{}", pr.number))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            if url.starts_with("https://") || url.starts_with("http://") {
+                                cx.open_url(&url);
+                            }
+                        })),
+                )
+            })
+            .when(
+                self.state.row_details.contains(&RowDetail::Machine)
+                    && !matches!(group, Id::Machine(_)),
+                |d| d.child(icon(IconName::HardDrive, 14.).text_color(cx.theme().muted_foreground)),
+            )
     }
 
-    fn tab_row(&self, pane: &Pane, cx: &Context<Self>) -> impl IntoElement {
+    fn tab_row(
+        &self,
+        tab: &SidebarTab<'_>,
+        focused: bool,
+        archived: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let pane = tab.pane;
+        let title = self.pane_title(pane).to_owned();
         let id = pane.id.clone();
-        let selected = self.current().is_some_and(|p| p.id == id);
-        let glyph = match pane.pane_type.as_str() {
-            "terminal" => IconName::SquareTerminal,
-            "browser" => IconName::Globe,
-            "review" => IconName::FileDiff,
-            "file" => IconName::File,
-            "chat" => IconName::MessageSquare,
-            "screen-sharing" => IconName::Monitor,
-            _ => IconName::PanelTop,
-        };
+        let close_id = id.clone();
+        let selected = focused && tab.selected;
+        let glyph = super::panes::pane_icon(pane);
         let hover = cx.theme().foreground.opacity(0.06);
         row()
             .id(format!("tab-{id}"))
             .role(Role::Button)
-            .aria_label(pane.display_title().to_owned())
-            .ml(px(8.))
+            .aria_label(title.clone())
+            .group("sidebar-tab")
             .mt(px(1.))
             .pl(px(12.))
             .pr(px(4.))
@@ -320,21 +470,29 @@ impl Desk {
             .when(!selected, |d| d.hover(move |d| d.bg(hover)))
             .on_click(cx.listener(move |this, _, window, cx| this.select_pane(&id, window, cx)))
             .child(icon(glyph, 14.).text_color(cx.theme().muted_foreground))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(pane.display_title().to_owned()),
-            )
-            .when(selected, |d| {
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .when(tab.split, |d| {
+                d.child(icon(IconName::PanelRight, 12.).text_color(cx.theme().muted_foreground))
+            })
+            .when(!archived, |d| {
                 d.child(
-                    tool("close-tab", "Close pane", IconName::X, cx).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.close(window, cx);
-                        },
-                    )),
+                    div()
+                        .opacity(0.)
+                        .group_hover("sidebar-tab", |style| style.opacity(1.))
+                        .child(
+                            tool(
+                                format!("close-tab-{close_id}"),
+                                "Close tab",
+                                IconName::X,
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.close_tab(&close_id, window, cx);
+                                },
+                            )),
+                        ),
                 )
             })
     }

@@ -1,10 +1,22 @@
+mod control;
+mod focus;
+mod local;
+pub use local::NewTab;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Direction {
+    Left,
     Right,
+    Up,
     Down,
+}
+
+impl Direction {
+    pub fn horizontal(self) -> bool {
+        matches!(self, Self::Right | Self::Left)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -54,7 +66,7 @@ impl Tree {
             } => match (first.retain(keep), second.retain(keep)) {
                 (Some(first), Some(second)) => Some(Self::Split {
                     direction,
-                    ratio: ratio.clamp(0.1, 0.9),
+                    ratio: if ratio > 0. && ratio < 1. { ratio } else { 0.5 },
                     first: Box::new(first),
                     second: Box::new(second),
                 }),
@@ -66,11 +78,20 @@ impl Tree {
     fn split(&mut self, anchor: &str, id: &str, direction: Direction) -> bool {
         match self {
             Self::Leaf(key) if key == anchor => {
+                let mut first = Self::Leaf(key.clone());
+                let mut second = Self::Leaf(id.to_owned());
+                if matches!(direction, Direction::Left | Direction::Up) {
+                    std::mem::swap(&mut first, &mut second);
+                }
                 *self = Self::Split {
-                    direction,
+                    direction: if direction.horizontal() {
+                        Direction::Right
+                    } else {
+                        Direction::Down
+                    },
                     ratio: 0.5,
-                    first: Box::new(Self::Leaf(key.clone())),
-                    second: Box::new(Self::Leaf(id.to_owned())),
+                    first: Box::new(first),
+                    second: Box::new(second),
                 };
                 true
             }
@@ -78,6 +99,15 @@ impl Tree {
                 first.split(anchor, id, direction) || second.split(anchor, id, direction)
             }
             _ => false,
+        }
+    }
+
+    fn earliest(&self, positions: &HashMap<&str, usize>) -> usize {
+        match self {
+            Self::Leaf(id) => positions[id.as_str()],
+            Self::Split { first, second, .. } => {
+                first.earliest(positions).min(second.earliest(positions))
+            }
         }
     }
 
@@ -104,6 +134,9 @@ impl Tree {
 pub struct Layout {
     pub tabs: Vec<Tree>,
     pub focus: String,
+    last_active: std::collections::BTreeSet<String>,
+    tab_ids: std::collections::BTreeMap<String, String>,
+    order: Vec<String>,
 }
 
 impl Layout {
@@ -125,7 +158,31 @@ impl Layout {
                 .filter(|id| remaining.remove(id))
                 .map(|id| Tree::Leaf(id.into())),
         );
-        tabs.sort_by_key(|tree| positions[tree.first()]);
+        self.tab_ids
+            .retain(|leaf, _| positions.contains_key(leaf.as_str()));
+        self.repair_tab_ids(&tabs);
+        if self.order.is_empty() {
+            tabs.sort_by_cached_key(|tree| tree.earliest(&positions));
+        } else {
+            let order: HashMap<_, _> = self
+                .order
+                .iter()
+                .enumerate()
+                .map(|(i, id)| (id.as_str(), i))
+                .collect();
+            tabs.sort_by_cached_key(|tree| {
+                (
+                    order.get(self.tab_id(tree)).copied().unwrap_or(usize::MAX),
+                    tree.earliest(&positions),
+                )
+            });
+            self.order = tabs
+                .iter()
+                .map(|tree| self.tab_id(tree).to_owned())
+                .collect();
+        }
+        self.last_active
+            .retain(|id| positions.contains_key(id.as_str()));
         self.tabs = tabs;
         if self.active().is_none() {
             self.focus = self
@@ -135,6 +192,51 @@ impl Layout {
                 .map(|t| t.first().to_owned())
                 .unwrap_or_default();
         }
+    }
+
+    /// The original anchor may close while its split survives. If that pane
+    /// returns, the surviving tab keeps its ID and the new tab needs a fresh one.
+    fn repair_tab_ids(&mut self, tabs: &[Tree]) {
+        if self.tab_ids.is_empty() {
+            return;
+        }
+        let mut claimed = HashSet::with_capacity(tabs.len());
+        let mut leaves = Vec::new();
+        for tree in tabs {
+            let mut id = self.tab_id(tree).to_owned();
+            if id.is_empty() || !claimed.insert(id.clone()) {
+                id = uuid::Uuid::new_v4().to_string();
+                claimed.insert(id.clone());
+            }
+            leaves.clear();
+            tree.leaves(&mut leaves);
+            for leaf in &leaves {
+                if *leaf != id && self.tab_ids.get(*leaf) != Some(&id) {
+                    self.tab_ids.insert((*leaf).into(), id.clone());
+                } else if *leaf == id && self.tab_ids.get(*leaf).is_some_and(|old| *old != id) {
+                    self.tab_ids.remove(*leaf);
+                }
+            }
+        }
+    }
+
+    pub fn select(&mut self, pane: &str) {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.contains(pane)) {
+            self.last_active.retain(|id| !tab.contains(id));
+            self.last_active.insert(pane.into());
+        }
+        self.focus = pane.into();
+    }
+
+    pub fn tab_focus<'a>(&self, tree: &'a Tree) -> &'a str {
+        let mut leaves = Vec::new();
+        tree.leaves(&mut leaves);
+        leaves
+            .iter()
+            .copied()
+            .find(|id| *id == self.focus)
+            .or_else(|| leaves.into_iter().find(|id| self.last_active.contains(*id)))
+            .unwrap_or_else(|| tree.first())
     }
 
     pub fn active(&self) -> Option<&Tree> {
@@ -149,9 +251,13 @@ impl Layout {
     }
 
     pub fn group(&mut self, pane: &str, anchor: &str, direction: Direction) {
-        if pane == anchor || !self.tabs.iter().any(|tab| tab.contains(anchor)) {
+        let Some(target) = self.tabs.iter().find(|tab| tab.contains(anchor)) else {
+            return;
+        };
+        if pane == anchor {
             return;
         }
+        let tab_id = self.tab_id(target).to_owned();
         let tabs = std::mem::take(&mut self.tabs);
         self.tabs = tabs
             .into_iter()
@@ -162,18 +268,29 @@ impl Layout {
             .iter_mut()
             .any(|tab| tab.split(anchor, pane, direction))
         {
-            self.focus = pane.into();
+            self.tab_ids.insert(pane.to_owned(), tab_id.clone());
+            self.tab_ids.insert(anchor.to_owned(), tab_id);
+            self.select(pane);
         }
     }
 
     pub fn detach(&mut self, pane: &str) {
+        if !self
+            .tabs
+            .iter()
+            .any(|tab| matches!(tab, Tree::Split { .. }) && tab.contains(pane))
+        {
+            return;
+        }
         let tabs = std::mem::take(&mut self.tabs);
         self.tabs = tabs
             .into_iter()
             .filter_map(|tab| tab.retain(&mut |id| id != pane))
             .collect();
         self.tabs.push(Tree::Leaf(pane.to_owned()));
-        self.focus = pane.into();
+        self.tab_ids
+            .insert(pane.into(), uuid::Uuid::new_v4().to_string());
+        self.select(pane);
     }
 
     pub fn cycle(&mut self, step: isize, split: bool) {
@@ -182,12 +299,13 @@ impl Layout {
             active.leaves(&mut choices);
             choices.iter().position(|id| *id == self.focus).unwrap_or(0)
         } else {
-            choices.extend(self.tabs.iter().map(Tree::first));
+            choices.extend(self.tabs.iter().map(|tab| self.tab_focus(tab)));
             self.active_index()
         };
         if !choices.is_empty() {
             let index = (index as isize + step).rem_euclid(choices.len() as isize);
-            self.focus = choices[index as usize].to_owned();
+            let next = choices[index as usize].to_owned();
+            self.select(&next);
         }
     }
 }
@@ -215,10 +333,52 @@ mod tests {
     }
 
     #[test]
+    fn returned_anchor_cannot_steal_a_split_tab_identifier() {
+        let mut layout = Layout::default();
+        layout.reconcile(["a", "b", "other"]);
+        layout.group("b", "a", Direction::Left);
+        layout.reorder(vec!["other".into(), "a".into()]).unwrap();
+        layout.reconcile(["b", "other"]);
+        layout.reconcile(["a", "b", "other"]);
+        assert_eq!(layout.tab("a").unwrap().first(), "b");
+        assert_eq!(layout.focus, "b");
+        let revived = layout.tab_id(&layout.tabs[2]).to_owned();
+        assert_ne!(revived, "a");
+        assert_eq!(layout.tab(&revived).unwrap().first(), "a");
+        let mut restored: Layout =
+            serde_json::from_slice(&serde_json::to_vec(&layout).unwrap()).unwrap();
+        restored.reconcile(["a", "b", "other"]);
+        assert_eq!(restored.tab("a").unwrap().first(), "b");
+        assert_eq!(restored.tab(&revived).unwrap().first(), "a");
+        restored
+            .reorder(vec![revived, "a".into(), "other".into()])
+            .unwrap();
+    }
+
+    #[test]
+    fn stale_layout_data_and_detaching_a_missing_pane_do_not_duplicate_tabs() {
+        let mut layout = Layout::default();
+        layout.reconcile(["a", "b", "c"]);
+        layout.tab_ids.insert("b".into(), "a".into());
+        layout.reconcile(["a", "b", "c"]);
+        layout.detach("missing");
+        layout.detach("a");
+        let ids = layout
+            .tabs
+            .iter()
+            .map(|tree| layout.tab_id(tree))
+            .collect::<HashSet<_>>();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(layout.tab("a").unwrap().first(), "a");
+        assert_eq!(layout.tabs.len(), 3);
+    }
+
+    #[test]
     fn duplicate_or_stale_panes_cannot_survive_a_snapshot() {
         let mut layout = Layout {
             focus: "x".into(),
             tabs: vec![Tree::Leaf("x".into()), Tree::Leaf("x".into())],
+            ..Default::default()
         };
         layout.reconcile(["x", "y", "y"]);
         assert_eq!(layout.tabs.len(), 2);

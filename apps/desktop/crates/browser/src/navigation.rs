@@ -12,13 +12,15 @@ struct Credentials {
 
 #[derive(Clone)]
 pub struct Proxy {
+    pub profile: String,
+    pub search: Option<reqwest::Client>,
     pub base: Url,
     pub username: String,
     pub password: String,
 }
 
 impl Proxy {
-    pub async fn connect(client: &Client) -> Result<Self> {
+    pub async fn connect(client: &Client, profile: String) -> Result<Self> {
         let base = Url::parse(client.base_url())?;
         ensure!(location::is_web(&base), "Invalid machine address");
         let Credentials { username, password } =
@@ -27,7 +29,10 @@ impl Proxy {
             !username.is_empty() && !password.is_empty(),
             "Missing proxy session"
         );
+        let search = crate::suggestions::client(&base, &username, &password).ok();
         Ok(Self {
+            profile,
+            search,
             base,
             username,
             password,
@@ -53,7 +58,7 @@ impl Visit {
         }
         let title = title.trim();
         let label = if title.is_empty()
-            || location::contains_plugin_path(title)
+            || crate::privacy::sensitive(title)
             || title.contains(char::is_control)
         {
             url.host_str().unwrap_or("Browser").to_owned()
@@ -106,6 +111,7 @@ pub struct Page {
     pub forward: bool,
     pub loading: bool,
     pub last_visit: Option<Visit>,
+    committed: Option<Url>,
     pub zoom: u16,
 }
 
@@ -125,11 +131,13 @@ impl Page {
             forward: false,
             loading: true,
             last_visit: None,
+            committed: None,
             zoom: 100,
         }
     }
 
     pub fn apply(&mut self, snapshot: Snapshot) -> Option<Visit> {
+        let was_loading = self.loading;
         self.loading = snapshot.loading;
         self.back = snapshot.back;
         self.forward = snapshot.forward;
@@ -137,12 +145,22 @@ impl Page {
         if self.loading {
             return None;
         }
+        self.committed = Some(self.url.clone());
         let visit = Visit::from_page(&self.url, &snapshot.title)?;
-        if self.last_visit.as_ref() == Some(&visit) {
+        if !was_loading && self.last_visit.as_ref() == Some(&visit) {
             return None;
         }
         self.last_visit = Some(visit.clone());
         Some(visit)
+    }
+
+    pub fn download_started(&mut self) {
+        if self.loading
+            && let Some(url) = &self.committed
+        {
+            self.url = url.clone();
+        }
+        self.loading = false;
     }
 
     pub fn zoom_target(&self, step: i8) -> Option<u16> {
@@ -189,6 +207,55 @@ mod tests {
         assert!(page.apply(state(url, "Home", false)).is_none());
         assert!(page.apply(state("about:blank", "Blank", false)).is_none());
         assert_eq!(page.url.as_str(), "http://localhost:8080/home");
+    }
+
+    #[test]
+    fn a_public_page_cannot_publish_credentials_or_proxy_aliases_in_its_title() {
+        let url = Url::parse("https://example.org/").unwrap();
+        for title in [
+            "Sign in ?token=secret",
+            "http://proxy.localhost:1234",
+            "Bearer example",
+        ] {
+            assert_eq!(Visit::from_page(&url, title).unwrap().title, "example.org");
+        }
+    }
+
+    #[test]
+    fn a_real_reload_can_repopulate_cleared_history_but_idle_snapshots_cannot() {
+        let mut page = Page::new(None);
+        let snapshot = |loading| Snapshot {
+            url: "https://reload.test/".into(),
+            loading,
+            ..Default::default()
+        };
+        let first = page.apply(snapshot(false)).unwrap();
+        assert_eq!(page.apply(snapshot(false)), None);
+        assert_eq!(page.apply(snapshot(true)), None);
+        assert_eq!(page.apply(snapshot(false)), Some(first));
+    }
+
+    #[test]
+    fn downloads_restore_the_document_instead_of_publishing_a_provisional_url() {
+        let mut page = Page::new(None);
+        let document = page
+            .apply(Snapshot {
+                url: "https://example.org/".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            page.apply(Snapshot {
+                url: "https://example.org/download?token=test".into(),
+                loading: true,
+                ..Default::default()
+            })
+            .is_none()
+        );
+        page.download_started();
+        assert!(!page.loading);
+        assert_eq!(page.url.as_str(), document.url);
+        assert_eq!(page.last_visit, Some(document));
     }
 
     #[test]

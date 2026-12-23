@@ -1,7 +1,7 @@
 mod frame;
 use crate::{
     api::Host,
-    clipboard::ClipboardAction,
+    clipboard::{ClipboardAction, Transfer},
     input::{Input, Pointer},
     session::{Access, Command, InputQueue, Picture, Pictures, Updates},
 };
@@ -94,6 +94,8 @@ pub async fn view(
         let mut frame = frame::Frame::default();
         let mut buttons = 0;
         let mut clip = None;
+        let mut relay = false;
+        let mut transfer = None;
         let mut pending: Option<time::Instant> = None;
         // A resize completes only after processing a response on this socket.
         // Drive the request alongside frame reads, and cancel it on disconnect.
@@ -119,7 +121,9 @@ pub async fn view(
             };
             match event {
                 Event::Frame(event) => match event {
-                    VncEvent::Text(text) => clip = Some(text),
+                    VncEvent::Text(text) => {
+                        clip = (!relay && text.len() <= crate::clipboard::LIMIT).then_some(text)
+                    }
                     event => {
                         frame.update(event)?;
                         let resize = display == "vnc:desktop" && vnc.desktop_layout().is_some();
@@ -134,6 +138,9 @@ pub async fn view(
                     updates.send_modify(|s| s.notice = result.err().map(|e| e.to_string()))
                 }
                 Event::Tick => {
+                    if let Some(cancel) = Transfer::expire(&mut transfer, updates) {
+                        send.send(clipboard_frame(cancel)).await?;
+                    }
                     if pending.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) {
                         pending = None;
                         send.send(json!({"type":"release"})).await?;
@@ -150,6 +157,19 @@ pub async fn view(
                     vnc.input(X11Event::Refresh).await?;
                 }
                 Event::Lease(event) => match event["type"].as_str() {
+                    Some("clipboard-host") if event["richContent"] == true => {
+                        relay = true;
+                        clip = None;
+                        send.send(json!({"type":"clipboard-viewer","sharing":false}))
+                            .await?;
+                    }
+                    Some("clipboard") if relay && control && event["version"] == 1 => {
+                        if let Some(reply) =
+                            Transfer::receive(&mut transfer, &event["message"], updates)
+                        {
+                            send.send(clipboard_frame(reply)).await?;
+                        }
+                    }
                     Some("granted") if pending.is_some() => {
                         pending = None;
                         control = true;
@@ -158,6 +178,7 @@ pub async fn view(
                     Some("revoked") => {
                         pending = None;
                         control = false;
+                        Transfer::cancel(&mut transfer, updates, None);
                         buttons = 0;
                         let name = event["by"].as_str().unwrap_or("Another viewer");
                         updates.send_modify(|s| {
@@ -168,6 +189,12 @@ pub async fn view(
                 },
                 Event::Command(cmd) => match cmd {
                     Command::Control(wanted) => {
+                        if wanted && (control || pending.is_some()) {
+                            continue;
+                        }
+                        if let Some(cancel) = Transfer::cancel(&mut transfer, updates, None) {
+                            send.send(clipboard_frame(cancel)).await?;
+                        }
                         pending = (wanted && lease).then(time::Instant::now);
                         control = wanted && !lease;
                         buttons = 0;
@@ -215,7 +242,13 @@ pub async fn view(
                     Command::Scale(scale) => {
                         changes.push(Box::pin(host.set_scale(display, scale)));
                     }
-                    Command::Clipboard(action) if control => match action {
+                    Command::Clipboard(action) if control && relay && transfer.is_none() => {
+                        let (next, msg) = Transfer::start(action, true);
+                        transfer = Some(next);
+                        updates.send_modify(|s| s.clipboard_busy = true);
+                        send.send(clipboard_frame(msg)).await?;
+                    }
+                    Command::Clipboard(action) if control && !relay => match action {
                         ClipboardAction::Send(text) => vnc.input(X11Event::CopyText(text)).await?,
                         ClipboardAction::Get => updates.send_modify(|s| {
                             if let Some(text) = clip.clone() {
@@ -231,6 +264,10 @@ pub async fn view(
         }
     };
     tokio::select! {res=read=>res,res=write=>res,res=session=>res}
+}
+
+fn clipboard_frame(message: Value) -> Value {
+    json!({"type":"clipboard","version":1,"message":message})
 }
 
 fn translate(input: Input, (width, height): (u32, u32), buttons: &mut u8) -> Vec<X11Event> {

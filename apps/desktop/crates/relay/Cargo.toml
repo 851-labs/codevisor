@@ -13,7 +13,7 @@ codevisor-net = { path = "../../../../packages/net/crates/codevisor-net" }
 flate2 = "1"
 futures-util.workspace = true
 http-body-util = "0.1"
-hyper = { version = "1", features = ["http1", "server"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 serde.workspace = true
 serde_json.workspace = true

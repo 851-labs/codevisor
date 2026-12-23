@@ -17,15 +17,26 @@ pub(crate) struct Attachment {
 pub(crate) struct Queued {
     pub id: String,
     pub text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nullable")]
     pub attachments: Vec<Attachment>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nullable")]
     origin: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nullable")]
     steered: bool,
+    attribution: Option<Attribution>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Attribution {
+    plugin: String,
 }
 
 impl Queued {
+    pub fn sender(&self) -> Option<&str> {
+        let name = self.attribution.as_ref()?.plugin.trim();
+        (!name.is_empty()).then_some(name)
+    }
+
     pub fn visible(&self) -> bool {
         self.origin != "system" && !self.steered
     }
@@ -84,12 +95,14 @@ struct Message {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Summary {
     pub harness_id: String,
+    #[serde(deserialize_with = "crate::nullable")]
     pub agent_session_id: String,
     pub project_id: String,
     pub cwd: String,
     pub config_selections: BTreeMap<String, String>,
     pub unavailable_config_selections: BTreeMap<String, String>,
     pub sidebar_state: String,
+    #[serde(deserialize_with = "crate::nullable")]
     pub pending_plan_approval: bool,
 }
 
@@ -118,7 +131,7 @@ pub(crate) struct Detail {
     pub event_cursor: u64,
     next_before: Option<String>,
     pub pending_question: Option<Request>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nullable")]
     pending_plan_approval: bool,
     pub goal: Option<Goal>,
     pub session_plan: Option<Plan>,
@@ -137,6 +150,10 @@ impl Detail {
     pub fn has_agent(&self) -> bool {
         !self.session.agent_session_id.is_empty()
     }
+    pub fn has_prompt(&self) -> bool {
+        self.messages().iter().any(|m| m.role == "user") || self.queue().next().is_some()
+    }
+
     pub fn fresh(&self) -> bool {
         !self.has_agent()
             && self.messages().is_empty()
@@ -155,13 +172,10 @@ impl Detail {
         }
     }
     pub fn approvals(&self) -> Option<Request> {
-        self.pending_question
-            .clone()
-            .filter(|q| !q.questions.is_empty())
-            .or_else(|| {
-                (self.pending_plan_approval || self.session.pending_plan_approval)
-                    .then(Request::plan)
-            })
+        Request::active(
+            self.pending_question.clone(),
+            self.pending_plan_approval || self.session.pending_plan_approval,
+        )
     }
     pub fn options(&self) -> &[Setting] {
         self.state_updates
@@ -241,6 +255,10 @@ pub(crate) struct History {
 }
 
 impl History {
+    pub fn reset_cursor(&mut self) {
+        self.index = None;
+    }
+
     pub fn update(&mut self, detail: &Detail) -> bool {
         let entries = prompts(detail.messages());
         if self.tail_cursor == detail.next_before && self.entries[self.tail_start..] == entries {

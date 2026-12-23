@@ -92,5 +92,6 @@ pub fn bytes(bytes: u64) -> String {
 }
 
 pub fn copy(text: impl Into<String>, cx: &mut App) {
+    crate::clipboard::invalidate(cx);
     cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::commands::Command;
+use crate::platform::keys;
 use ::windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 
 pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResult<()> {
@@ -8,6 +8,28 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
     let mut token = 0;
     let loading = Rc::new(Cell::new(true));
     unsafe {
+        let events = sender.clone();
+        b.controller.add_AcceleratorKeyPressed(
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+                    args.KeyEventKind(&mut kind)?;
+                    let mut key = 0;
+                    args.VirtualKey(&mut key)?;
+                    if matches!(
+                        kind,
+                        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                            | COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+                    ) && let Some(command) = shortcut(key, plugin)
+                    {
+                        args.SetHandled(true)?;
+                        events.send(Event::Key(command));
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
         let settings = web.Settings()?;
         settings.SetIsWebMessageEnabled(plugin)?;
         settings.SetAreHostObjectsAllowed(false)?;
@@ -121,10 +143,11 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
             &mut token,
         )?;
         let events = sender.clone();
+        let history_loading = loading.clone();
         web.add_HistoryChanged(
             &HistoryChangedEventHandler::create(Box::new(move |view, _| {
                 if let Some(view) = view {
-                    snapshot(&view, &events, loading.get(), None)?;
+                    snapshot(&view, &events, history_loading.get(), None)?;
                 }
                 Ok(())
             })),
@@ -201,6 +224,7 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
                 )?;
             }
             Config::Browser(proxy) => {
+                download::install(web, sender, loading)?;
                 let proxy = proxy.clone();
                 web.cast::<ICoreWebView2_10>()?
                     .add_BasicAuthenticationRequested(
@@ -224,28 +248,6 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
                         )),
                         &mut token,
                     )?;
-                let events = sender.clone();
-                b.controller.add_AcceleratorKeyPressed(
-                    &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
-                        if let Some(args) = args {
-                            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
-                            args.KeyEventKind(&mut kind)?;
-                            let mut key = 0;
-                            args.VirtualKey(&mut key)?;
-                            if matches!(
-                                kind,
-                                COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                                    | COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
-                            ) && let Some(command) = shortcut(key)
-                            {
-                                args.SetHandled(true)?;
-                                events.send(Event::Key(command));
-                            }
-                        }
-                        Ok(())
-                    })),
-                    &mut token,
-                )?;
                 sender.send(Event::Ready);
             }
         }
@@ -275,26 +277,23 @@ fn snapshot(
     Ok(())
 }
 
-fn shortcut(key: u32) -> Option<Command> {
+fn shortcut(key: u32, plugin: bool) -> Option<keys::Shortcut> {
     let pressed = |vk| unsafe { GetKeyState(vk) < 0 };
-    match (pressed(17), pressed(18), key) {
-        (true, false, 76) => Some(Command::Location),
-        (true, false, 70) => Some(Command::Find),
-        (true, false, 71) => Some(if pressed(16) {
-            Command::Previous
-        } else {
-            Command::Next
-        }),
-        (true, false, 82) => Some(if pressed(16) {
-            Command::HardReload
-        } else {
-            Command::Reload
-        }),
-        (true, false, 187 | 107) => Some(Command::ZoomIn),
-        (true, false, 189 | 109) => Some(Command::ZoomOut),
-        (true, false, 48) => Some(Command::ZoomReset),
-        (false, true, 37) => Some(Command::Back),
-        (false, true, 39) => Some(Command::Forward),
-        _ => None,
+    if pressed(91) || pressed(92) {
+        return None;
     }
+    let name = match key {
+        37 => "left",
+        38 => "up",
+        39 => "right",
+        40 => "down",
+        187 | 107 => "=",
+        189 | 109 => "-",
+        188 => ",",
+        219 => "[",
+        221 => "]",
+        48..=57 | 65..=90 => &char::from_u32(key)?.to_ascii_lowercase().to_string(),
+        _ => return None,
+    };
+    keys::shortcut(name, pressed(17), pressed(18), pressed(16), plugin)
 }

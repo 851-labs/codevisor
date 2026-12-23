@@ -15,6 +15,31 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+fn selected_projects<'a>(
+    bot: &'a Bot,
+    projects: Option<&'a [Project]>,
+    adding: Option<&'a str>,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let saved = bot.projects.iter().map(|checkout| {
+        (
+            checkout.project_id.as_str(),
+            Some(checkout.folder_name.as_str()),
+        )
+    });
+    let pending = adding
+        .filter(|id| !bot.has_project(id))
+        .map(|id| (id, None));
+    saved.chain(pending).filter_map(move |(id, folder)| {
+        let Some(projects) = projects else {
+            return folder.map(|name| (id, name));
+        };
+        let project = projects
+            .iter()
+            .find(|p| p.id.eq_ignore_ascii_case(id) && p.eligible())?;
+        Some((id, project.name.as_str()))
+    })
+}
+
 impl Editor {
     pub(super) fn load_projects(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
@@ -33,38 +58,23 @@ impl Editor {
 
     pub(super) fn project_section(&self, bot: &Bot, cx: &Context<Self>) -> Div {
         let mut rows = sheet::card(cx);
-        let mut count = 0;
-        for checkout in &bot.projects {
-            let id = &checkout.project_id;
-            let name = self.project(id).map_or(&checkout.folder_name, |p| &p.name);
-            if count > 0 {
+        let adding = match &self.operation {
+            Some(Operation::ChangingProject { id, adding: true }) => Some(id.as_str()),
+            _ => None,
+        };
+        let mut selected = selected_projects(bot, self.projects.as_deref(), adding).peekable();
+        if selected.peek().is_none() {
+            rows = rows.child(self.empty_projects(cx));
+        }
+        for (index, (id, name)) in selected.enumerate() {
+            if index > 0 {
                 rows = rows.child(sheet::divider(cx));
             }
             rows = rows.child(self.project_row(id, name, cx));
-            count += 1;
-        }
-        if let Some(Operation::ChangingProject { id, adding: true }) = &self.operation
-            && let Some(project) = self.project(id)
-        {
-            if count > 0 {
-                rows = rows.child(sheet::divider(cx));
-            }
-            rows = rows.child(self.project_row(id, &project.name, cx));
-            count += 1;
-        }
-        if count == 0 {
-            rows = rows.child(self.empty_projects(cx));
         }
         sheet::section("Projects")
             .child(rows)
             .child(row().w_full().justify_end().child(self.add_menu(bot, cx)))
-    }
-
-    fn project(&self, id: &str) -> Option<&Project> {
-        self.projects
-            .as_ref()?
-            .iter()
-            .find(|p| p.id.eq_ignore_ascii_case(id))
     }
 
     fn empty_projects(&self, cx: &App) -> Div {
@@ -93,7 +103,7 @@ impl Editor {
                     .truncate()
                     .child(name.to_owned()),
             );
-        if matches!(&self.operation, Some(Operation::ChangingProject { id: changing, .. }) if changing == id)
+        if matches!(&self.operation, Some(Operation::ChangingProject { id: changing, .. }) if changing.eq_ignore_ascii_case(id))
         {
             return line.child(Spinner::new().small());
         }
@@ -168,11 +178,14 @@ impl Editor {
                 cx.notify();
                 return;
             }
-            if editor.project(&project.id).is_none() {
-                editor
-                    .projects
-                    .get_or_insert_default()
-                    .push(project.clone());
+            let projects = editor.projects.get_or_insert_default();
+            if let Some(stale) = projects
+                .iter_mut()
+                .find(|p| p.id.eq_ignore_ascii_case(&project.id))
+            {
+                stale.clone_from(project);
+            } else {
+                projects.push(project.clone());
             }
             editor.change_project(&project.id, true, cx);
         })
@@ -212,3 +225,6 @@ impl Editor {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests;

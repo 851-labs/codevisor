@@ -3,15 +3,23 @@ mod attachments;
 mod composer;
 mod config;
 mod controls;
+mod draft;
 mod menu;
+mod navigation;
 mod outbox;
 mod panels;
 mod picker;
+mod plugin;
 mod question;
+mod question_card;
+mod question_keys;
 mod questions;
 mod queue;
 mod quotes;
+mod retention;
 mod session;
+mod setup;
+mod sheet;
 mod slash;
 mod state;
 mod submission;
@@ -30,16 +38,28 @@ use menu::Menu;
 use outbox::Outbox;
 use session::{Detail, History};
 use slash::{Commands, Skill};
-use submission::{Busy, Edit};
+use submission::Busy;
 
 pub use config::{Choice, Setting};
+pub use draft::ComposerDraft;
+pub use retention::clear_retained_drafts;
 pub use upload::upload;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatEvent {
     OpenFile(String),
     Changed,
+    DraftChanged(ComposerDraft),
     OpenSession(String),
+}
+
+fn nullable<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de> + Default,
+{
+    use serde::Deserialize;
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 impl EventEmitter<ChatEvent> for ChatPane {}
@@ -51,7 +71,8 @@ pub struct ChatPane {
     editor: Entity<TextareaState>,
     files: Vec<Entity<Chip>>,
     preview: Option<Entity<Chip>>,
-    edit: Edit,
+    draft: draft::DraftState,
+    retention: retention::Retention,
     history: History,
     recall_task: Option<Task<()>>,
     outbox: Entity<Outbox>,
@@ -69,9 +90,13 @@ pub struct ChatPane {
     skills_task: Option<Task<()>>,
     menu: Menu,
     question: Option<question::Draft>,
+    setup: Option<setup::Flow>,
+    plugin: Option<Entity<plugin::Connect>>,
     answer: Entity<TextareaState>,
     secret: Entity<InputState>,
     question_focus: FocusHandle,
+    option_scroll: gpui::ScrollHandle,
+    reveal_option: std::rc::Rc<std::cell::Cell<bool>>,
     advance: Option<Task<()>>,
     busy: Option<Busy>,
     expanded: bool,
@@ -89,8 +114,28 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let transcript =
-            cx.new(|cx| TranscriptPane::new(client.clone(), session_id.clone(), window, cx));
+        let question_focus = cx.focus_handle();
+        let chat = cx.weak_entity();
+        let connect = cx.listener(Self::connect_plugin);
+        let transcript = cx.new(|cx| {
+            TranscriptPane::new(client.clone(), session_id.clone(), window, cx).with_interactions(
+                question_focus.clone(),
+                move |request, w, cx| {
+                    chat.update(cx, |pane, cx| pane.inline_question(request, w, cx))
+                        .ok()
+                        .flatten()
+                },
+                connect,
+            )
+        });
+        cx.observe_in(&transcript, window, |this, transcript, window, cx| {
+            this.reconcile_plugin(window, cx);
+            let request = transcript.read(cx).pending_question();
+            if request != this.question.as_ref().map(|draft| &draft.request) {
+                this.sync_question(request.cloned(), window, cx);
+            }
+        })
+        .detach();
         cx.subscribe_in(
             &transcript,
             window,
@@ -116,11 +161,7 @@ impl ChatPane {
                     secondary,
                     shift: false,
                 } => this.submit(*secondary, window, cx),
-                InputEvent::Change => {
-                    this.recall_task = None;
-                    this.sync_slash(cx);
-                    cx.notify();
-                }
+                InputEvent::Change => this.editor_changed(cx),
                 _ => {}
             },
         )
@@ -148,20 +189,34 @@ impl ChatPane {
         })
         .detach();
 
+        cx.on_focus(&question_focus, window, |this, _, cx| {
+            this.reveal_option.set(true);
+            cx.notify();
+        })
+        .detach();
+        cx.on_blur(&question_focus, window, |this, _, cx| {
+            this.advance = None;
+            cx.notify();
+        })
+        .detach();
+
         let api = SessionApi::new(client, &session_id);
         let outbox = Outbox::attach(&api, window, cx);
         let mut pane = Self {
+            retention: retention::Retention::new(&api, cx),
             api,
             session_id,
             transcript,
             editor,
             answer,
             secret,
-            question_focus: cx.focus_handle(),
+            question_focus,
+            option_scroll: gpui::ScrollHandle::new(),
+            reveal_option: Default::default(),
             menu: Menu::new(window, cx),
             files: Vec::new(),
             preview: None,
-            edit: Edit::Compose,
+            draft: draft::DraftState::default(),
             history: History::default(),
             recall_task: None,
             outbox,
@@ -178,6 +233,8 @@ impl ChatPane {
             skills: Vec::new(),
             skills_task: None,
             question: None,
+            setup: None,
+            plugin: None,
             advance: None,
             busy: None,
             expanded: false,
@@ -187,13 +244,18 @@ impl ChatPane {
             capability_error: None,
             dismissed_model: None,
         };
-        pane.restore_draft(window, cx);
+        pane.retain_draft(window, cx);
         pane.refresh(window, cx);
         pane
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.question.is_some() {
+        if self
+            .question
+            .as_ref()
+            .is_some_and(|q| q.request.setup().is_none())
+        {
+            self.invalidate_question(true, cx);
             self.question_focus.focus(window, cx);
         } else {
             self.focus_editor(window, cx);
@@ -205,11 +267,13 @@ impl ChatPane {
     }
 
     pub fn insert(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving() || self.busy == Some(Busy::Answer) {
+            return;
+        }
         self.editor
             .update(cx, |editor, cx| quotes::insert(editor, text, window, cx));
         self.focus_editor(window, cx);
-        self.sync_slash(cx);
-        cx.notify();
+        self.editor_changed(cx);
     }
 
     fn focus_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -226,5 +290,7 @@ impl ChatPane {
     }
 }
 
+#[cfg(test)]
+mod question_tests;
 #[cfg(test)]
 mod tests;

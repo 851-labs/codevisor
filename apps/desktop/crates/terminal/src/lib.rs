@@ -1,15 +1,21 @@
 //! Server-owned terminal panes. Dropping a pane detaches its socket and preserves
 //! the shell. Use `will_delete` only when the workspace deletes the terminal.
 
+mod accessibility;
+mod clipboard;
 mod colors;
+mod control;
 mod echo;
 mod engine;
 mod ime;
 mod keyboard;
+mod links;
 mod mouse;
 mod paint;
+mod prompts;
 mod protocol;
 mod screen;
+mod selection;
 mod transport;
 mod view;
 
@@ -18,13 +24,12 @@ use std::{sync::Arc, time::Duration};
 use alacritty_terminal::term::TermMode;
 use async_channel::Sender;
 use desktop_core::Client;
-use gpui::{
-    App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window,
-};
+use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window};
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use engine::{Command, Engine, Update};
 use ime::Composition;
+use keyboard::Keyboard;
 use mouse::Pointer;
 use paint::Geometry;
 use protocol::Session;
@@ -43,12 +48,16 @@ pub struct TerminalPane {
     _subscriptions: Vec<Subscription>,
     screen: Option<Arc<Snapshot>>,
     geometry: Geometry,
+    font_size: f32,
     viewport: Option<Viewport>,
     pointer: Pointer,
+    keyboard: Keyboard,
     ime: Composition,
     status: Option<String>,
     exited: bool,
+    read_only: bool,
     visible: bool,
+    accessibility_active: bool,
     blink: Option<Task<()>>,
     cursor_on: bool,
     bell: bool,
@@ -73,6 +82,7 @@ impl TerminalPane {
     ) -> Self {
         let session = Session::new(client, terminal_key, cwd);
         paint::register_fonts(cx);
+        keyboard::register(cx);
         let handle = cx.focus_handle();
         let subscriptions = vec![
             cx.on_focus(&handle, window, Self::focus_changed),
@@ -86,12 +96,16 @@ impl TerminalPane {
             _subscriptions: subscriptions,
             screen: None,
             geometry: Geometry::default(),
+            font_size: paint::FONT_SIZE,
             viewport: None,
             pointer: Pointer::default(),
+            keyboard: Keyboard::default(),
             ime: Composition::default(),
             status: None,
             exited: false,
+            read_only: false,
             visible: true,
+            accessibility_active: false,
             blink: None,
             cursor_on: true,
             bell: false,
@@ -100,8 +114,13 @@ impl TerminalPane {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.visible || !window.is_window_active() || window.has_active_prompt() {
+            return;
+        }
         if self.handle.is_focused(window) {
-            self.command(Command::Focus(true));
+            if !self.exited {
+                self.command(Command::Focus(true));
+            }
         } else {
             self.handle.focus(window, cx);
         }
@@ -112,18 +131,48 @@ impl TerminalPane {
         if self.visible == visible {
             return;
         }
+        if !visible {
+            self.release_keys();
+        }
         self.visible = visible;
         self.command(Command::Visible(visible));
         if !visible {
             self.blink = None;
-            self.pointer = Pointer::default();
+            self.reset_interaction();
             self.clipboard_prompt = None;
+            self.set_accessibility_active(false);
         }
         cx.notify();
     }
 
     pub fn clear(&self) {
-        self.command(Command::Clear);
+        if self.writable() {
+            self.command(Command::Clear);
+        }
+    }
+
+    /// Reset the local emulator without clearing the server shell or disconnecting other clients.
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.reset_interaction();
+        self.clipboard_prompt = None;
+        self.command(Command::Reset);
+        cx.notify();
+    }
+
+    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        if self.read_only == read_only {
+            return;
+        }
+        self.release_keys();
+        self.read_only = read_only;
+        self.reset_interaction();
+        self.clipboard_prompt = None;
+        self.command(Command::ReadOnly(read_only));
+        cx.notify();
+    }
+
+    fn writable(&self) -> bool {
+        self.visible && !self.read_only && !self.exited && self.worker.is_some()
     }
 
     pub fn reconnect(&self) {
@@ -138,6 +187,7 @@ impl TerminalPane {
     }
 
     pub fn detach(&mut self) {
+        self.reset_interaction();
         self.worker = None;
         self.clipboard_prompt = None;
         self.blink = None;
@@ -145,6 +195,7 @@ impl TerminalPane {
 
     /// Detach immediately and delete the server shell, even if the pane is released.
     pub fn will_delete(&mut self) -> JoinHandle<anyhow::Result<()>> {
+        self.reset_interaction();
         self.blink = None;
         self.clipboard_prompt = None;
         let previous = self.worker.take().and_then(|mut worker| worker.job.take());
@@ -161,12 +212,12 @@ impl TerminalPane {
     pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let deletion = self.will_delete();
         self.screen = None;
-        self.pointer = Pointer::default();
         cx.emit(TerminalEvent::Title(String::new()));
-        self.ime = Composition::default();
         self.viewport = None;
         self.status = None;
         self.exited = false;
+        self.read_only = false;
+        self.accessibility_active = false;
         self.worker = Some(Worker::new(self.session.clone(), Some(deletion), cx));
         if !self.visible {
             self.command(Command::Visible(false));
@@ -176,14 +227,33 @@ impl TerminalPane {
     }
 
     fn focus_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = self.handle.is_focused(window) && window.is_window_active();
-        self.command(Command::Focus(focused));
+        let focused = self.focused(window);
+        if focused {
+            self.sync_modifiers(window);
+        } else {
+            self.release_keys();
+        }
+        if !self.exited {
+            self.command(Command::Focus(focused));
+        }
         if !focused {
-            self.pointer = Pointer::default();
-            self.ime = Composition::default();
+            self.reset_interaction();
         }
         self.cursor_on = true;
         cx.notify();
+    }
+
+    fn focused(&self, window: &Window) -> bool {
+        self.visible
+            && self.handle.is_focused(window)
+            && window.is_window_active()
+            && !window.has_active_prompt()
+    }
+
+    fn reset_interaction(&mut self) {
+        self.pointer = Pointer::default();
+        self.keyboard = Keyboard::default();
+        self.ime = Composition::default();
     }
 
     fn layout(&mut self, geometry: Geometry, viewport: Viewport) {
@@ -200,7 +270,7 @@ impl TerminalPane {
     }
 
     fn mode(&self) -> TermMode {
-        if self.exited || self.worker.is_none() {
+        if !self.writable() {
             return TermMode::default();
         }
         self.screen
@@ -209,7 +279,7 @@ impl TerminalPane {
     }
 
     fn input(&self, data: impl Into<String>) {
-        if !self.exited {
+        if self.writable() {
             self.command(Command::Input(data.into()));
         }
     }
@@ -233,7 +303,17 @@ impl TerminalPane {
                 }
                 self.screen = Some(screen);
             }
-            Update::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Update::Copy(target, text) => clipboard::write(target, text, cx),
+            Update::Clipboard(target, text) => {
+                let weak = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = weak.update_in(cx, |pane, window, cx| {
+                        if pane.writable() && pane.focused(window) {
+                            clipboard::write(target, text, cx);
+                        }
+                    });
+                });
+            }
             Update::ClipboardRead(request) => {
                 let weak = cx.weak_entity();
                 cx.defer(move |cx| {
@@ -246,7 +326,7 @@ impl TerminalPane {
             Update::Event(event) => {
                 if let TerminalEvent::Exited(code) = event {
                     self.clipboard_prompt = None;
-                    self.ime = Composition::default();
+                    self.reset_interaction();
                     self.exited = true;
                     self.status = Some(format!("Process exited with code {code}"));
                 }

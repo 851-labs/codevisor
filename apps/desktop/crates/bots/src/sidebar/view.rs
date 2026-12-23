@@ -1,18 +1,20 @@
 use super::{BotSidebar, drag::Item, menu::Menu, roster::Row};
 use crate::{
+    avatar::{avatar, symbol},
     conversation::{Activity, Conversation, Motion},
     sheet,
 };
 use desktop_ui::{column, icon, row};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Render, Role, Window, div,
-    img, linear_color_stop, linear_gradient, list, prelude::*, px, rgb,
+    img, list, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonVariants},
     menu::ContextMenuExt,
     spinner::Spinner,
+    tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
 use std::time::Duration;
@@ -27,15 +29,10 @@ impl Render for BotSidebar {
             .text_size(px(13.))
             .text_color(cx.theme().foreground)
             .id("bot-sidebar")
+            .tab_group()
+            .tab_index(0)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|sidebar, event: &gpui::KeyDownEvent, _, cx| {
-                match event.keystroke.key.as_str() {
-                    "up" => sidebar.step(-1, cx),
-                    "down" => sidebar.step(1, cx),
-                    _ => return,
-                }
-                cx.stop_propagation();
-            }));
+            .on_key_down(cx.listener(Self::key));
         if !self.rows.is_empty() {
             pane = pane.child(
                 row()
@@ -45,6 +42,9 @@ impl Render for BotSidebar {
                     .h(px(32.))
                     .flex_shrink_0()
                     .when(self.writing, |d| d.child(Spinner::new().small()))
+                    .when(self.roster.active().next().is_some(), |d| {
+                        d.child(self.search_button(cx))
+                    })
                     .child(
                         Button::new("compose-bot")
                             .ghost()
@@ -81,6 +81,7 @@ impl Render for BotSidebar {
                     ),
             );
         }
+        let can_edit = self.can_edit_sections();
         pane.child(
             list(
                 self.list.clone(),
@@ -92,7 +93,7 @@ impl Render for BotSidebar {
             .px(px(8.))
             .py(px(8.)),
         )
-        .context_menu(move |m, _, _| m.item(menu.new_section(None)))
+        .context_menu(move |m, _, _| m.item(menu.new_section(None).disabled(!can_edit)))
     }
 }
 
@@ -103,9 +104,13 @@ impl BotSidebar {
         };
         let item = match kind {
             Row::Bot(i) => self.conversation(&self.roster.conversations[i], index, cx),
-            Row::Archived => {
-                self.header(kind, "Archived", self.display.archived_expanded, index, cx)
-            }
+            Row::Archived => self.header(
+                kind,
+                "Archived",
+                self.display.preferences.archived_expanded,
+                index,
+                cx,
+            ),
             Row::Section(id) => {
                 let Some(section) = self.roster.sections.get(id) else {
                     return div().into_any_element();
@@ -113,7 +118,7 @@ impl BotSidebar {
                 self.header(
                     kind,
                     &section.name,
-                    !self.display.collapsed.contains(&id),
+                    !self.display.preferences.collapsed.contains(&id),
                     index,
                     cx,
                 )
@@ -135,11 +140,15 @@ impl BotSidebar {
         } else {
             IconName::ChevronRight
         };
+        let disclosure = if expanded { "Collapse" } else { "Expand" };
+        let help = format!("{disclosure} {title}");
+        let color = cx.theme().muted_foreground;
         let header = row()
             .id(format!("bot-header-{kind:?}"))
             .role(Role::Button)
             .aria_expanded(expanded)
-            .aria_label(title.to_owned())
+            .aria_label(help.clone())
+            .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
             .tab_index(0)
             .group("bot-header")
             .w_full()
@@ -148,19 +157,27 @@ impl BotSidebar {
             .pt(px(12.))
             .pb(px(4.))
             .cursor_pointer()
-            .text_color(cx.theme().muted_foreground)
+            .text_color(if cx.theme().is_dark() {
+                color
+            } else {
+                color.opacity(0.75)
+            })
+            .focus_visible(|s| s.text_color(cx.theme().foreground))
             .text_size(px(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(div().flex_1().truncate().child(title.to_owned()))
             .child(
-                div()
+                row()
+                    .size(px(16.))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .text_color(color)
                     .opacity(0.)
                     .group_hover("bot-header", |s| s.opacity(1.))
-                    .child(icon(arrow, 13.)),
+                    .child(icon(arrow, 11.)),
             )
             .on_click(cx.listener(move |sidebar, _, _, cx| {
-                sidebar.display.toggle(kind);
-                sidebar.rebuild(false, cx);
+                sidebar.toggle(kind, cx);
             }));
         if let Row::Section(id) = kind {
             let menu = Menu::new(cx);
@@ -268,14 +285,7 @@ impl BotSidebar {
                 )
             });
         }
-        let fill = linear_gradient(
-            180.,
-            linear_color_stop(rgb(0xa6abb8), 0.),
-            linear_color_stop(rgb(0x858a94), 1.),
-        );
-        slot.rounded_full()
-            .bg(fill)
-            .child(icon(symbol(c.bot.symbol_name.as_deref()), 18.).text_color(gpui::white()))
+        avatar(symbol(c.bot.symbol_name.as_deref()), None, 40.)
     }
 }
 
@@ -321,28 +331,4 @@ fn typing(cx: &App) -> Div {
             })
             .into_any_element()
         }))
-}
-
-fn symbol(name: Option<&str>) -> IconName {
-    match name.unwrap_or_default() {
-        "brain" => IconName::Brain,
-        "wand.and.stars" => IconName::WandSparkles,
-        "hammer" => IconName::Hammer,
-        "wrench.and.screwdriver" => IconName::Wrench,
-        "ladybug" | "ant" => IconName::Bug,
-        "shield.lefthalf.filled" => IconName::Shield,
-        "magnifyingglass" => IconName::Search,
-        "doc.text" => IconName::FileText,
-        "book" => IconName::Book,
-        "paintbrush" => IconName::Paintbrush,
-        "chart.line.uptrend.xyaxis" => IconName::ChartLine,
-        "bolt" => IconName::Bolt,
-        "flame" => IconName::Flame,
-        "leaf" => IconName::Leaf,
-        "paperplane" => IconName::Send,
-        "bell" => IconName::Bell,
-        "star" => IconName::Star,
-        "cpu" => IconName::Cpu,
-        _ => IconName::Sparkles,
-    }
 }

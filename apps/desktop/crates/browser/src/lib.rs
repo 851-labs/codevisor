@@ -1,15 +1,20 @@
 //! Browser and plugin panes. Keep the entity when switching tabs to preserve
 //! page state. Subscribe to BrowserEvent before the next GPUI update.
 
+mod address;
 mod commands;
 mod cookies;
+mod downloads;
 mod driver;
 mod error;
 mod find;
+mod history;
+pub use history::BrowserProfile;
 mod location;
 mod navigation;
 mod platform;
 mod plugin;
+mod privacy;
 mod suggestions;
 mod toolbar;
 mod view;
@@ -52,6 +57,15 @@ pub struct BrowserPane {
     controls: Option<Controls>,
     subscriptions: Vec<Subscription>,
     dark: bool,
+    hosted_toolbar: bool,
+    covered: bool,
+}
+
+/// Space reserved by the window for its own controls, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Titlebar {
+    pub leading: f32,
+    pub trailing: f32,
 }
 
 enum Phase {
@@ -69,6 +83,11 @@ struct Session {
 }
 
 struct Controls {
+    profile: BrowserProfile,
+    downloads: Entity<downloads::Downloads>,
+    show_downloads: bool,
+    history: Entity<history::History>,
+    results_scroll: gpui::ScrollHandle,
     address: Entity<InputState>,
     editing: bool,
     last_input: String,
@@ -97,9 +116,37 @@ impl BrowserPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        commands::install(cx);
-        let mut pane = Self::init(client, pane_id, None, url, cx);
-        pane.install_controls(window, cx);
+        let profile = BrowserProfile::for_client(&client);
+        Self::browser(client, pane_id, url, profile, window, cx)
+    }
+
+    /// Use a stable machine identity even if its direct server address changes.
+    pub fn new_with_profile(
+        client: Client,
+        pane_id: String,
+        url: Option<String>,
+        profile: BrowserProfile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::browser(client, pane_id, url, Some(profile), window, cx)
+    }
+
+    fn browser(
+        client: Client,
+        pane_id: String,
+        url: Option<String>,
+        profile: Option<BrowserProfile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut pane = Self::init(client, pane_id, None, profile.as_ref().and(url), cx);
+        if let Some(profile) = profile {
+            commands::install(cx);
+            pane.install_controls(profile, window, cx);
+        }
+        #[cfg(target_os = "linux")]
+        pane.track_page_input(window, cx);
         pane.start(true, false, window, cx);
         pane
     }
@@ -126,6 +173,8 @@ impl BrowserPane {
                     cx.notify();
                 }
             }));
+        #[cfg(target_os = "linux")]
+        pane.track_page_input(window, cx);
         pane.start(false, false, window, cx);
         pane
     }
@@ -154,6 +203,8 @@ impl BrowserPane {
             controls: None,
             subscriptions: vec![],
             dark: cx.theme().is_dark(),
+            hosted_toolbar: false,
+            covered: false,
         }
     }
 
@@ -186,7 +237,19 @@ impl BrowserPane {
         self.command(commands::Command::Location, window, cx);
     }
 
+    #[cfg(target_os = "linux")]
+    fn track_page_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.subscriptions
+            .push(cx.on_blur(&self.focus, window, |pane, _, _| {
+                if let Some(session) = &pane.session {
+                    session.view.focus_host();
+                }
+            }));
+    }
+
     fn focus_page(&self, window: &mut Window, cx: &mut App) {
+        #[cfg(target_os = "linux")]
+        window.focus(&self.focus, cx);
         if let Some(session) = &self.session
             && matches!(self.phase, Phase::Showing)
         {

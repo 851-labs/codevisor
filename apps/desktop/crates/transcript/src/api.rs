@@ -1,9 +1,13 @@
+use crate::{
+    interaction::{self, Interaction},
+    question,
+};
 use anyhow::{Result, ensure};
 use desktop_core::{Client, segment};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::Deserialize;
 use serde_json::Value;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Clone)]
 pub(crate) struct Api {
@@ -19,7 +23,8 @@ pub(crate) struct Page {
     pub event_cursor: u64,
     #[serde(default)]
     pub setup_activities: Vec<crate::setup::Setup>,
-    pub pending_question: Option<Value>,
+    pub pending_question: Option<question::Request>,
+    pub pending_plan_approval: Option<bool>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -51,17 +56,32 @@ pub(crate) struct Item {
     pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub apps: Vec<Value>,
-    #[serde(default)]
-    pub plugin_setups: Vec<Value>,
+    #[serde(default, deserialize_with = "interaction::setups")]
+    pub setup_requests: Vec<Arc<Interaction>>,
+    #[serde(default, deserialize_with = "interaction::questions")]
+    pub interactions: Vec<Arc<Interaction>>,
+    #[serde(default, deserialize_with = "interaction::plugins")]
+    pub plugin_setups: Vec<Arc<Interaction>>,
 }
 
-#[derive(Clone, Deserialize)]
+impl Item {
+    pub fn cards(&self) -> impl Iterator<Item = &Arc<Interaction>> {
+        self.setup_requests
+            .iter()
+            .chain(&self.interactions)
+            .chain(&self.plugin_setups)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Attachment {
     pub file_id: String,
     pub name: String,
     pub mime_type: String,
+    #[serde(default)]
     pub kind: String,
+    #[serde(default)]
     pub size_bytes: u64,
 }
 

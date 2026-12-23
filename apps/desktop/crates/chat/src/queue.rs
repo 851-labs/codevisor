@@ -36,6 +36,7 @@ impl ChatPane {
         }
         let rows = desktop_ui::column()
             .id("queued")
+            .aria_label("Queued messages")
             .max_h(px(220.))
             .overflow_y_scroll()
             .children(remote.enumerate().map(|(i, q)| self.queued(i, q, cx)))
@@ -57,12 +58,12 @@ impl ChatPane {
     }
 
     fn queued(&self, index: usize, item: &Queued, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let editing = self.edit.queue_id() == Some(&item.id);
+        let editing = self.draft.queue_id() == Some(&item.id);
         let hover = cx.theme().foreground.opacity(0.06);
         let id = item.id.clone();
         let delete = id.clone();
         let send = id.clone();
-        let edit = item.clone();
+        let edit = id.clone();
         let title = preview(&item.text);
         let drag = Drag {
             session: self.session_id.clone(),
@@ -71,12 +72,29 @@ impl ChatPane {
         };
         let content = row()
             .id(("edit", index))
+            .role(gpui::Role::Button)
+            .aria_label(format!("Edit queued message: {title}"))
+            .aria_selected(editing)
+            .tooltip(|w, cx| Tooltip::new("Edit").build(w, cx))
             .gap(px(8.))
             .flex_1()
             .min_w_0()
             .cursor_pointer()
             .child(icon(IconName::ListEnd, 14.))
             .child(div().flex_1().min_w_0().truncate().child(title))
+            .when_some(item.sender(), |s, name| {
+                s.child(
+                    div()
+                        .max_w(gpui::relative(0.35))
+                        .truncate()
+                        .text_size(px(11.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("via {name}")),
+                )
+            })
+            .when(!item.attachments.is_empty(), |s| {
+                s.child(count(item.attachments.len()))
+            })
             .on_click(cx.listener(move |this, _, w, cx| this.edit_queued(&edit, w, cx)));
         row()
             .id(("queue", index))
@@ -102,9 +120,6 @@ impl ChatPane {
                 }
             }))
             .child(content)
-            .when(!item.attachments.is_empty(), |s| {
-                s.child(count(item.attachments.len()))
-            })
             .when(
                 self.configuration.steering
                     && !editing

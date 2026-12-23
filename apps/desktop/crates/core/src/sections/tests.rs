@@ -1,7 +1,7 @@
 use super::*;
 
 fn read(entries: Value) -> Sections {
-    Sections::from_document(serde_json::from_value(json!({"entries": entries})).unwrap())
+    serde_json::from_value(json!({"entries": entries})).unwrap()
 }
 
 const A: Uuid = Uuid::from_u128(1);
@@ -74,4 +74,7 @@ fn moving_a_section_changes_only_its_position() {
     let section = &changes.entries[0];
     assert_eq!(section["value"]["name"], "First");
     assert!(section["value"]["position"].as_str().unwrap() > "0100000000008");
+    assert!(store.reorder(B, 1).unwrap().is_empty());
+    assert!(store.rename(A, "  First  ").unwrap().is_empty());
+    assert!(store.delete(Uuid::from_u128(3)).is_empty());
 }

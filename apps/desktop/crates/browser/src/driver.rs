@@ -5,7 +5,6 @@ use crate::{
     navigation::{Proxy, Visit},
     platform::{self, Action, Config, Event, Events, Failure, WebView},
     plugin::{self, Message, Plugin},
-    suggestions::History,
 };
 use desktop_core::{Client, background};
 use futures::FutureExt;
@@ -25,6 +24,7 @@ impl Opening {
         plugin: Option<Result<Plugin, plugin::Failure>>,
         dark: bool,
         restore: bool,
+        profile: Option<String>,
     ) -> Result<Self, PageError> {
         if let Some(plugin) = plugin {
             let launch = plugin
@@ -41,7 +41,8 @@ impl Opening {
                 restored: None,
             });
         }
-        let (proxy, restored) = tokio::join!(Proxy::connect(&client), async {
+        let profile = profile.ok_or_else(PageError::missing_profile)?;
+        let (proxy, restored) = tokio::join!(Proxy::connect(&client, profile), async {
             if restore {
                 Visit::restore(&client, &id).await
             } else {
@@ -76,8 +77,9 @@ impl BrowserPane {
             self.plugin.clone(),
             self.dark,
         );
+        let profile = self.controls.as_ref().map(|c| c.profile.key.clone());
         self.driver = Some(cx.spawn_in(window, async move |weak, cx| {
-            let opening = background(async move { Ok(Opening::prepare(client, id, plugin, dark, restore).await) }).await;
+            let opening = background(async move { Ok(Opening::prepare(client, id, plugin, dark, restore, profile).await) }).await;
             let (tx, rx) = async_channel::unbounded();
             let installed = weak.update_in(cx, |pane, window, cx| {
                 let Ok(opening) = opening else {
@@ -102,7 +104,7 @@ impl BrowserPane {
                 }
                 let (browser, launch) = match opening.config {
                     Config::Browser(proxy) => {
-                        let profile = cx.default_global::<Profiles>().get(pane.client.base_url());
+                        let profile = cx.default_global::<Profiles>().get(&proxy.profile);
                         (Some((proxy, profile)), None)
                     }
                     Config::Plugin { launch, .. } => (None, Some(launch.url)),
@@ -183,6 +185,22 @@ impl BrowserPane {
                     self.focus_page(window, cx);
                 }
             }
+            Event::Download(name, transfer) => {
+                if let Some(c) = &self.controls {
+                    self.page.download_started();
+                    self.update_address(window, cx);
+                    c.downloads
+                        .update(cx, |downloads, cx| downloads.request(name, transfer, cx));
+                }
+            }
+            Event::DownloadFailed => {
+                if let Some(c) = &self.controls {
+                    self.page.download_started();
+                    self.update_address(window, cx);
+                    c.downloads
+                        .update(cx, |downloads, cx| downloads.failed("download".into(), cx));
+                }
+            }
             Event::State(snapshot) => {
                 if !matches!(self.phase, Phase::Showing) {
                     return;
@@ -232,6 +250,11 @@ impl BrowserPane {
                     session.view.navigate(&url);
                 }
             }
+            #[cfg(target_os = "linux")]
+            Event::PageFocused => {
+                self.finish_edit(window, cx);
+                window.focus(&self.focus, cx);
+            }
             Event::Emit(event) => cx.emit(event),
             Event::Plugin(message) => self.plugin_message(message, cx),
             Event::Found(revision, counts) => {
@@ -244,7 +267,17 @@ impl BrowserPane {
                 }
             }
             #[cfg(not(target_os = "macos"))]
-            Event::Key(command) => self.command(command, window, cx),
+            Event::Key(platform::keys::Shortcut::Browser(command)) => {
+                self.command(command, window, cx)
+            }
+            #[cfg(not(target_os = "macos"))]
+            Event::Key(platform::keys::Shortcut::Desktop(stroke)) => {
+                if self.hidden.get().is_none() {
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_keystroke(stroke, cx);
+                    });
+                }
+            }
         }
         cx.notify();
     }
@@ -316,8 +349,10 @@ impl BrowserPane {
             return;
         };
         let client = self.client.clone();
-        cx.default_global::<History>()
-            .record(client.base_url(), visit.clone());
+        if let Some(c) = &self.controls {
+            c.history
+                .update(cx, |history, _| history.record(visit.clone()));
+        }
         let view = Rc::downgrade(view);
         let profile = profile.clone();
         let pane_id = self.pane_id.clone();
@@ -389,6 +424,29 @@ impl BrowserPane {
     pub(super) fn perform(&self, action: Action) {
         if let Some(session) = &self.session {
             session.view.perform(action);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relay_never_derives_browser_state_from_its_temporary_port() {
+        let client = Client::remote("http://127.0.0.1:4321", "test-only".into()).unwrap();
+        assert!(crate::BrowserProfile::for_client(&client).is_none());
+        let Some(Err(error)) =
+            Opening::prepare(client, "pane".into(), None, false, true, None).now_or_never()
+        else {
+            panic!("Missing machine identity should prevent network access")
+        };
+        assert_eq!(error.title, "Browser profile unavailable");
+        assert!(!error.detail.contains("127.0.0.1"));
+        for direct in ["http://127.0.0.1:4321", "https://remote.example"] {
+            assert!(
+                crate::BrowserProfile::for_client(&Client::new(direct, None).unwrap()).is_some()
+            );
         }
     }
 }

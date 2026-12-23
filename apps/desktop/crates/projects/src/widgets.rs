@@ -1,7 +1,6 @@
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
-    App, Div, ElementId, Entity, FontWeight, Pixels, Role, ScrollStrategy, Stateful,
-    UniformListScrollHandle, Window, div, prelude::*, px,
+    App, Div, ElementId, Entity, FontWeight, Pixels, Role, Stateful, Window, div, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _,
@@ -19,6 +18,50 @@ pub(crate) fn sheet() -> Div {
         .min_w_0()
         .gap(px(12.))
         .p(px(20.))
+}
+
+pub(crate) fn menu_sheet() -> Div {
+    sheet().gap(px(4.)).p(px(5.)).text_size(px(13.))
+}
+
+pub(crate) fn menu_choice(
+    id: impl Into<ElementId>,
+    label: String,
+    image: IconName,
+    selected: bool,
+    active: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    option_row(id, px(24.), label, active, cx)
+        .aria_selected(selected)
+        .rounded(px(6.))
+        .gap(px(8.))
+        .pl(px(11.))
+        .pr(px(2.))
+        .when(active, |view| view.aria_active_descendant())
+        .child(
+            div()
+                .w(px(12.))
+                .flex_none()
+                .when(selected, |view| view.child(icon(IconName::Check, 12.))),
+        )
+        .child(icon(image, 16.).text_color(cx.theme().muted_foreground))
+}
+
+pub(crate) fn menu_action(
+    id: &'static str,
+    title: &'static str,
+    image: IconName,
+    active: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    option_row(id, px(24.), title.into(), active, cx)
+        .role(Role::Button)
+        .flex_1()
+        .pl(px(31.))
+        .gap(px(8.))
+        .child(icon(image, 16.).text_color(cx.theme().muted_foreground))
+        .child(title)
 }
 
 pub(crate) fn heading(title: impl Into<gpui::SharedString>) -> Div {
@@ -125,93 +168,4 @@ pub(crate) fn option_row(
         .when(!active, |item| {
             item.hover(|style| style.bg(cx.theme().list_hover))
         })
-}
-
-/// Rows stay in server order. A query changes their visible indices, never the
-/// identity passed to the click/keyboard handlers.
-#[derive(Default)]
-pub(crate) struct Matches {
-    keys: Vec<String>,
-    visible: Vec<usize>,
-    current: usize,
-    pub scroll: UniformListScrollHandle,
-}
-
-impl Matches {
-    pub fn new(keys: impl IntoIterator<Item = String>, query: &str) -> Self {
-        let mut result = Self {
-            keys: keys.into_iter().map(|s| s.to_lowercase()).collect(),
-            ..Self::default()
-        };
-        result.filter(query);
-        result
-    }
-
-    pub fn filter(&mut self, query: &str) {
-        let query = query.trim().to_lowercase();
-        self.visible.clear();
-        self.visible.extend(
-            self.keys
-                .iter()
-                .enumerate()
-                .filter(|(_, key)| query.split_whitespace().all(|term| key.contains(term)))
-                .map(|(index, _)| index),
-        );
-        self.current = 0;
-        if !self.visible.is_empty() {
-            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-        }
-    }
-
-    pub fn highlight(&mut self, value: usize) {
-        if let Some(index) = self.visible.iter().position(|row| *row == value) {
-            self.current = index;
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        self.visible.len()
-    }
-
-    pub fn row(&self, index: usize) -> Option<usize> {
-        self.visible.get(index).copied()
-    }
-
-    pub fn active(&self) -> Option<usize> {
-        self.row(self.current)
-    }
-
-    pub fn navigate(&mut self, down: bool) {
-        let n = self.visible.len();
-        if n == 0 {
-            return;
-        }
-        self.current = (self.current + if down { 1 } else { n - 1 }) % n;
-        self.scroll
-            .scroll_to_item(self.current, ScrollStrategy::Nearest);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn filtered_keyboard_selection_resolves_to_the_matching_source_row() {
-        let mut choices = Matches::new(
-            ["No project", "Web /src", "Web /work", "API /work"].map(String::from),
-            "",
-        );
-        choices.filter("WORK");
-        choices.navigate(false);
-        assert_eq!(choices.active(), Some(3));
-        choices.navigate(true);
-        assert_eq!(choices.active(), Some(2));
-        choices.filter("api src");
-        choices.navigate(false);
-        assert_eq!(choices.active(), None);
-        choices.filter("Web  WORK");
-        assert_eq!(choices.active(), Some(2));
-    }
 }

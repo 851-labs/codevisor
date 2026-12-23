@@ -2,6 +2,7 @@ use crate::{
     Target,
     channel::Channel,
     http::{self, Body},
+    proxy::{self, Event},
     socket,
 };
 use anyhow::{Result, ensure};
@@ -14,15 +15,20 @@ use http_body_util::{BodyExt, Empty};
 use hyper::{
     Method, Request, Response,
     body::Incoming,
-    header::{AUTHORIZATION, HOST, ORIGIN},
+    header::{AUTHORIZATION, CONNECTION, HOST, HeaderValue, ORIGIN, PROXY_AUTHORIZATION},
     server::conn::http1,
     service::service_fn,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use subtle::ConstantTimeEq;
 use tokio::{
     net::{TcpListener, TcpStream},
+    sync::mpsc,
     task::JoinHandle,
     time::timeout,
 };
@@ -58,6 +64,7 @@ impl Bridge {
             target,
         });
         let task = tokio::spawn(serve(listener, access));
+        Event::BridgeReady.trace();
         Ok(Self { base, token, task })
     }
 
@@ -94,43 +101,74 @@ async fn serve(listener: TcpListener, access: Arc<Access>) {
 }
 
 async fn client(stream: TcpStream, access: Arc<Access>) -> Result<()> {
-    let upgrade = Upgrade::default();
+    let upgrade = Mutex::new(None);
+    let (driver, mut pending) = mpsc::channel(1);
     let service = service_fn(|request| {
-        let response = request_handler(&access, request, &upgrade);
+        let response = request_handler(&access, request, &upgrade, &driver);
         async move { Ok::<_, Infallible>(response.await) }
     });
-    let parts = http1::Builder::new()
+    let local = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(Duration::from_secs(10))
-        .keep_alive(false)
         .serve_connection(TokioIo::new(stream), service)
-        .without_shutdown()
-        .await?;
-    let channel = upgrade.lock().unwrap().take();
-    if let Some(channel) = channel {
-        socket::forward(parts.io.into_inner(), parts.read_buf.to_vec(), channel).await?;
+        .without_shutdown();
+    let remote = async {
+        if let Some(proxy) = pending.recv().await {
+            proxy.run().await;
+        }
+    };
+    tokio::pin!(local);
+    let parts = tokio::select! {
+        result = &mut local => result,
+        () = remote => local.await,
     }
-    Ok(())
+    .inspect_err(|_| Event::LocalProtocolError.trace())?;
+    let stream = parts.io.into_inner();
+    let upgrade = upgrade.lock().unwrap().take();
+    match upgrade {
+        Some(Upgrade::Api(channel)) => {
+            socket::forward(stream, parts.read_buf.to_vec(), channel).await
+        }
+        Some(Upgrade::Browser(tunnel)) => tunnel.run(stream, parts.read_buf).await,
+        None => Ok(()),
+    }
 }
 
-type Upgrade = std::sync::Mutex<Option<Channel>>;
+enum Upgrade {
+    Api(Channel),
+    Browser(proxy::Tunnel),
+}
 
 async fn request_handler(
     access: &Access,
     request: Request<Incoming>,
-    upgrade: &Upgrade,
+    upgrade: &Mutex<Option<Upgrade>>,
+    driver: &mpsc::Sender<proxy::Driver>,
 ) -> Response<Body> {
-    if !authorized(&request, &access.host, &access.token) {
-        return empty(403);
-    }
+    let proxy_request = proxy::is_proxy(&request);
+    let issue = request.method() == Method::POST && request.uri() == "/v1/browser/proxy-session";
     let operation = async {
+        if proxy_request {
+            let (response, tunnel) =
+                proxy::forward(&access.target, &access.host, &access.token, request, driver)
+                    .await?;
+            *upgrade.lock().unwrap() = tunnel.map(Upgrade::Browser);
+            return Ok(response);
+        }
+        if !authorized(&request, &access.host, &access.token) {
+            Event::LocalRouteDenied.trace();
+            return Ok(empty(403));
+        }
+        if issue {
+            Event::SessionRequested.trace();
+        }
         let session = access.target.session().await?;
         if request.headers().contains_key("upgrade") {
             let key = socket_key(&request)?;
             let channel = session
                 .open("ws", serde_json::json!({"path":request.uri().to_string()}))
                 .await?;
-            *upgrade.lock().unwrap() = Some(channel);
+            *upgrade.lock().unwrap() = Some(Upgrade::Api(channel));
             return Ok(Response::builder()
                 .status(101)
                 .header("connection", "Upgrade")
@@ -138,13 +176,44 @@ async fn request_handler(
                 .header("sec-websocket-accept", derive_accept_key(key))
                 .body(empty_body())?);
         }
-        http::forward(&session, request).await
+        let response = http::forward(&session, request).await?;
+        if issue {
+            let response = session
+                .browser
+                .register(response)
+                .await
+                .inspect_err(|_| Event::SessionInvalid.trace())?;
+            if response.status().is_success() {
+                Event::SessionRegistered.trace();
+            } else {
+                Event::SessionRejected.trace();
+            }
+            return Ok(response);
+        }
+        anyhow::Ok(response)
     };
-    match timeout(Duration::from_secs(90), operation).await {
+    let mut response = match timeout(Duration::from_secs(90), operation).await {
         Ok(Ok(response)) => response,
-        Ok(Err(_)) => empty(502),
-        Err(_) => empty(504),
+        Ok(Err(_)) => {
+            if proxy_request || issue {
+                Event::RelayError.trace();
+            }
+            empty(502)
+        }
+        Err(_) => {
+            if proxy_request || issue {
+                Event::Timeout.trace();
+            }
+            empty(504)
+        }
+    };
+    // A blanket keep_alive(false) also advertises close on successful CONNECT.
+    if upgrade.lock().unwrap().is_none() {
+        response
+            .headers_mut()
+            .insert(CONNECTION, HeaderValue::from_static("close"));
     }
+    response
 }
 
 fn authorized<T>(request: &Request<T>, host: &str, token: &str) -> bool {
@@ -154,6 +223,7 @@ fn authorized<T>(request: &Request<T>, host: &str, token: &str) -> bool {
         || uri.authority().is_some()
         || !uri.path().starts_with("/v1/")
         || headers.contains_key(ORIGIN)
+        || headers.contains_key(PROXY_AUTHORIZATION)
         || headers.get(HOST).is_none_or(|v| v != host)
         || headers.get_all(HOST).iter().count() != 1
         || headers.get_all(AUTHORIZATION).iter().count() != 1
@@ -203,7 +273,7 @@ fn socket_key<T>(request: &Request<T>) -> Result<&[u8]> {
     Ok(key)
 }
 
-fn empty(status: u16) -> Response<Body> {
+pub(super) fn empty(status: u16) -> Response<Body> {
     Response::builder()
         .status(status)
         .body(empty_body())

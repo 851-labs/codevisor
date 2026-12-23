@@ -21,15 +21,53 @@ pub(super) trait Screen: Send {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Ui<'a, 'b> {
     pub pane: &'a SettingsPane,
     pub cx: &'a Context<'b, SettingsPane>,
     pub query: String,
+    loading: bool,
 }
 
-impl Ui<'_, '_> {
+pub(super) fn line(
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let detail = detail.into();
+    row().gap(px(10.)).child(
+        column()
+            .flex_1()
+            .min_w_0()
+            .gap(px(2.))
+            .child(div().child(title.into()))
+            .when(!detail.is_empty(), |col| col.child(note(detail, cx))),
+    )
+}
+
+fn note(text: impl Into<SharedString>, cx: &App) -> Div {
+    muted(text, cx).text_size(px(12.)).line_height(px(16.))
+}
+
+impl<'a, 'b> Ui<'a, 'b> {
+    pub fn new(pane: &'a SettingsPane, cx: &'a Context<'b, SettingsPane>) -> Self {
+        Self {
+            pane,
+            cx,
+            query: pane.search.read(cx).value().trim().to_lowercase(),
+            loading: pane.loading.is_some(),
+        }
+    }
+
+    pub fn local(&self) -> Self {
+        Self {
+            loading: false,
+            ..self.clone()
+        }
+    }
+
     pub fn busy(&self) -> bool {
-        self.pane.saving || self.pane.loading.is_some()
+        self.pane.saving || self.loading
     }
 
     pub fn button(
@@ -104,7 +142,7 @@ impl Ui<'_, '_> {
     }
 
     pub fn note(&self, text: impl Into<SharedString>) -> Div {
-        muted(text, self.cx).text_size(px(12.)).line_height(px(16.))
+        note(text, self.cx)
     }
 
     pub fn section(&self, title: impl Into<SharedString>, rows: Vec<Div>) -> Div {
@@ -140,15 +178,7 @@ impl Ui<'_, '_> {
     }
 
     pub fn line(&self, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
-        let detail = detail.into();
-        row().gap(px(10.)).child(
-            column()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.))
-                .child(div().child(title.into()))
-                .when(!detail.is_empty(), |col| col.child(self.note(detail))),
-        )
+        line(title, detail, self.cx)
     }
 
     pub fn link(

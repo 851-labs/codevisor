@@ -20,7 +20,6 @@ use gpui_kit_assets::IconName;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
-use url::{Host, Url};
 
 pub(crate) struct AddProject {
     client: Client,
@@ -109,7 +108,7 @@ impl AddProject {
     }
 
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !local_server(self.client.base_url()) {
+        if self.client.is_remote() {
             let folders = Folders::open(self.client.clone(), self.machine.clone(), window, cx);
             cx.subscribe(&folders, |view, _, path: &Folder, cx| {
                 view.add(path.0.clone(), cx)
@@ -323,13 +322,4 @@ impl Render for AddProject {
                     ),
             )
     }
-}
-
-fn local_server(base: &str) -> bool {
-    Url::parse(base).ok().is_some_and(|url| match url.host() {
-        Some(Host::Domain("localhost")) => true,
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback(),
-        _ => false,
-    })
 }

@@ -1,18 +1,16 @@
 mod directory;
+mod keys;
 mod trail;
 mod view;
 
 use desktop_core::Client;
 use desktop_ui::run;
-use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Task, Window,
-};
-use gpui_component::input::{InputEvent, InputState};
+use gpui::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, Task, Window};
+use gpui_component::input::InputState;
 
 use self::{directory::Directory, trail::Trail};
 use crate::{
-    catalog,
-    picker::AddEvent,
+    paths,
     widgets::{field, focus},
 };
 
@@ -43,7 +41,12 @@ enum Destination {
     Parent,
 }
 
-impl EventEmitter<AddEvent> for Browser {}
+pub(crate) enum FolderEvent {
+    Cancel,
+    Choose(String),
+}
+
+impl EventEmitter<FolderEvent> for Browser {}
 
 impl Browser {
     pub fn new(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -67,12 +70,7 @@ impl Browser {
             error: None,
         };
 
-        let url = url::Url::parse(browser.client.base_url()).ok();
-        let local = matches!(
-            url.as_ref().and_then(url::Url::host_str),
-            Some("127.0.0.1" | "localhost" | "[::1]")
-        );
-        let start = if local { "~" } else { "/" };
+        let start = if browser.client.is_remote() { "/" } else { "~" };
         browser.list(start.into(), Destination::Open, cx);
         browser
     }
@@ -120,6 +118,7 @@ impl Browser {
         if let Some(path) = self.trail.select(column, index) {
             self.list(path, Destination::Child, cx);
         }
+        cx.notify();
     }
 
     fn up(&mut self, cx: &mut Context<Self>) {
@@ -198,7 +197,7 @@ impl Browser {
         }
         self.loading = None;
         if self.mode == Mode::Browse {
-            cx.emit(AddEvent::Cancel);
+            cx.emit(FolderEvent::Cancel);
         } else {
             self.show_browser();
             cx.notify();
@@ -207,12 +206,11 @@ impl Browser {
 
     fn go(&mut self, cx: &mut Context<Self>) {
         let input = self.path.read(cx).value();
-        let path = input.trim();
-        if path.is_empty() {
+        let Some(path) = paths::browse_path(&input) else {
             self.error = Some("Enter an absolute path or ~ for the home folder.".into());
             cx.notify();
             return;
-        }
+        };
         self.list(path.into(), Destination::Open, cx);
     }
 
@@ -273,68 +271,7 @@ impl Browser {
         let Some(directory) = self.trail.directory() else {
             return;
         };
-        let path = directory.path.clone();
-        let client = self.client.clone();
-        self.error = None;
-        self.writing = Some(run(
-            cx,
-            async move { catalog::add_folder(&client, &path).await },
-            |this, result, cx| {
-                this.writing = None;
-                match result {
-                    Ok(project) => cx.emit(AddEvent::Added(project)),
-                    Err(err) => this.error = Some(err.to_string()),
-                }
-            },
-        ));
-        cx.notify();
-    }
-
-    fn on_input(
-        &mut self,
-        input: &Entity<InputState>,
-        event: &InputEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            InputEvent::PressEnter { .. } if input == &self.name => self.create(cx),
-            InputEvent::PressEnter { .. } if self.mode == Mode::GoTo => self.go(cx),
-            InputEvent::Change => {
-                self.error = None;
-                if self.mode == Mode::GoTo {
-                    self.loading = None;
-                }
-                cx.notify();
-            }
-            _ => {}
-        }
-    }
-
-    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let modifiers = event.keystroke.modifiers;
-        let key = event.keystroke.key.as_str();
-        if key == "escape" {
-            self.cancel(cx);
-        } else if self.mode == Mode::Browse && self.writing.is_none() {
-            match (key, modifiers.secondary(cx), modifiers.shift) {
-                ("g", true, true) => self.edit(Mode::GoTo, window, cx),
-                ("n", true, true) => self.edit(Mode::Create, window, cx),
-                ("." | ">", true, true) => self.toggle_hidden(cx),
-                ("up", true, false) if !self.busy() => self.up(cx),
-                ("enter", false, false) if !event.is_held => self.choose(cx),
-                ("up" | "down" | "left" | "right", false, false) => {
-                    if let Some(path) = self.trail.move_selection(key) {
-                        self.list(path, Destination::Child, cx);
-                    }
-                    cx.notify();
-                }
-                _ => return,
-            }
-        } else {
-            return;
-        }
-        cx.stop_propagation();
+        cx.emit(FolderEvent::Choose(directory.path.clone()));
     }
 }
 

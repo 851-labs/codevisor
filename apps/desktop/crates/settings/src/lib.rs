@@ -9,17 +9,19 @@ mod controls;
 mod form;
 mod general;
 mod harnesses;
+mod login;
 mod navigation;
 mod notifications;
 mod plugins;
+mod preferences;
 mod projects;
 mod shortcuts;
 mod skills;
 mod updates;
 
 pub use account::CloudSession;
-pub use general::SettingsPreferences;
 pub use navigation::SettingsTab;
+pub use preferences::SettingsPreferences;
 
 use action::{Action, Call, Confirmation};
 use anyhow::Result;
@@ -141,9 +143,7 @@ impl SettingsPane {
         mut preferences: SettingsPreferences,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(preferences.theme.as_str(), "system" | "light" | "dark") {
-            preferences.theme = "system".into();
-        }
+        preferences.normalize_appearance();
         self.preferences = preferences;
         cx.notify();
     }
@@ -220,6 +220,9 @@ impl SettingsPane {
         let client = self.client.clone();
         self.poll = None;
         let page = self.history.current.clone();
+        if page == Page::Tab(SettingsTab::General) && self.screen.is_none() {
+            self.screen = Some(general::local());
+        }
         let alpha = self.preferences.alpha_updates_enabled;
         let cloud = self.cloud.clone();
         self.loading = Some(desktop_ui::run(

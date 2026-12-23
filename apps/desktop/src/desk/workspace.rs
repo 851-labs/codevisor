@@ -60,7 +60,32 @@ impl Tab {
         tab.metadata = Some(json!({"schemaVersion":1}).to_string());
         tab
     }
-    fn body(self) -> Value {
+    pub(super) fn review_path(metadata: Option<&str>) -> Option<String> {
+        let data: Value = serde_json::from_str(metadata?).ok()?;
+        data.get("path")?.as_str().map(str::to_owned)
+    }
+
+    fn matches_file(&self, pane: &Pane) -> bool {
+        if pane.pane_type != self.kind
+            || pane.provider_id != self.provider
+            || pane.resource_id != self.resource
+        {
+            return false;
+        }
+        if self.kind == "review" {
+            return Self::review_path(pane.metadata.as_deref()).unwrap_or_default()
+                == Self::review_path(self.metadata.as_deref()).unwrap_or_default();
+        }
+        pane.metadata == self.metadata
+    }
+
+    pub(super) fn plugin(id: &str, kind: &str, title: &str) -> Self {
+        let mut tab = Self::new(kind, title);
+        tab.provider = format!("plugin:{id}");
+        tab
+    }
+
+    pub(super) fn body(self) -> Value {
         let mut data = json!({"providerId":self.provider,"paneType":self.kind,"title":self.title});
         for (name, value) in [
             ("resourceKind", self.resource_kind),
@@ -83,18 +108,18 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(workspace) = self.workspace() else {
+        let Some(workspace) = self.workspace().filter(|ws| !ws.is_archived) else {
             return;
         };
         let kind = if diff { "review" } else { "file" };
         let title = if diff {
-            "Changes"
+            "Changes".to_owned()
         } else if path.is_empty() {
-            "Files"
+            "Files".to_owned()
         } else {
-            path.rsplit(['/', '\\']).next().unwrap_or("File")
-        }
-        .to_owned();
+            desktop_inspector::FilePane::file_name(&path)
+        };
+
         let cwd = self.nav.directory(workspace, None).unwrap_or_default();
         let path = if path.is_empty() && !diff {
             cwd.into()
@@ -111,11 +136,7 @@ impl Desk {
         let found = self
             .nav
             .panes_for(&workspace.id)
-            .find(|p| {
-                p.pane_type == tab.kind
-                    && p.metadata == tab.metadata
-                    && p.resource_id == tab.resource
-            })
+            .find(|p| tab.matches_file(p))
             .cloned();
         if let Some(pane) = found {
             self.reveal_pane(&pane, None, window, cx);
@@ -131,16 +152,20 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(workspace) = self.workspace() else {
+        let Some(workspace) = self.workspace().filter(|ws| !ws.is_archived) else {
             return;
         };
         let target = workspace.id.clone();
         let split = split.and_then(|direction| self.current().map(|p| (p.id.clone(), direction)));
-        let id = Uuid::new_v4().to_string();
+        let id = self
+            .current()
+            .filter(|p| split.is_none() && crate::layout::NewTab::matches(p))
+            .map(|p| p.id.clone())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
         self.upsert(target, id, tab.body(), split, window, cx);
     }
 
-    fn upsert(
+    pub(super) fn upsert(
         &mut self,
         workspace: String,
         id: String,
@@ -178,12 +203,124 @@ impl Desk {
         let Some(pane) = self.current().cloned() else {
             return;
         };
-        if self.workspace().is_some_and(|w| {
-            w.main_session_id.as_deref() == pane.session_id() && pane.session_id().is_some()
-        }) {
-            self.go(None, window, cx);
+        self.request_close(vec![pane], window, cx);
+    }
+
+    pub(super) fn close_tab(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ws) = self.nav.pane(pane).map(|p| p.workspace_id.clone()) else {
+            return;
+        };
+        let Some(tree) = self
+            .state
+            .layouts
+            .get(&ws)
+            .and_then(|layout| layout.tabs.iter().find(|t| t.contains(pane)))
+        else {
+            return;
+        };
+        let mut leaves = Vec::new();
+        tree.leaves(&mut leaves);
+        let items = leaves
+            .into_iter()
+            .filter_map(|id| self.nav.pane(id).cloned())
+            .collect();
+        self.request_close(items, window, cx);
+    }
+
+    fn should_stop(&self, pane: &Pane) -> bool {
+        pane.session_id()
+            .and_then(|id| self.nav.session(id))
+            .is_some_and(working_chat)
+    }
+
+    fn request_close(&mut self, panes: Vec<Pane>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ws) = panes
+            .first()
+            .and_then(|p| self.nav.workspace(&p.workspace_id))
+            .filter(|ws| !ws.is_archived)
+        else {
+            return;
+        };
+        if panes.len() == self.nav.panes_for(&ws.id).count()
+            && !panes.iter().all(crate::layout::NewTab::matches)
+        {
+            crate::confirm::ask(
+                crate::confirm::Question::CloseWindow,
+                window,
+                cx,
+                |_, _, w, _| w.remove_window(),
+            );
             return;
         }
+        if panes.iter().any(|pane| is_primary(ws, pane)) {
+            self.notice = Some("The main chat stays open with its workspace.".into());
+            cx.notify();
+            return;
+        }
+        if !panes.iter().any(|pane| self.should_stop(pane))
+            || !self
+                .profile
+                .read(cx)
+                .preferences
+                .settings
+                .confirm_before_closing_working_chat
+        {
+            self.close_validated(panes, window, cx);
+            return;
+        }
+        let question = if panes.len() > 1 {
+            crate::confirm::Question::StopTab
+        } else {
+            crate::confirm::Question::StopChat
+        };
+        crate::confirm::ask(question, window, cx, move |this, suppress, w, cx| {
+            if suppress {
+                this.profile.update(cx, |profile, _| {
+                    profile
+                        .preferences
+                        .settings
+                        .confirm_before_closing_working_chat = false;
+                    profile.save();
+                });
+            }
+            this.close_validated(panes, w, cx);
+        });
+    }
+
+    fn close_validated(&mut self, panes: Vec<Pane>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut local_change = false;
+        for original in panes {
+            let Some(pane) = self.nav.pane(&original.id).cloned() else {
+                continue;
+            };
+            let Some(ws) = self.nav.workspace(&pane.workspace_id) else {
+                continue;
+            };
+            if !can_close(ws, &original, &pane) {
+                continue;
+            }
+            if crate::layout::NewTab::matches(&pane) {
+                self.state.new_tabs.retain(|tab| tab.id != pane.id);
+                local_change = true;
+            } else {
+                let stop = self.should_stop(&pane);
+                self.close_server_pane(pane, stop, window, cx);
+            }
+        }
+        if local_change {
+            self.reconcile();
+            self.show(true, window, cx);
+            self.save(cx);
+        }
+    }
+
+    fn close_server_pane(
+        &mut self,
+        pane: Pane,
+        stop: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
         let path = format!(
             "/v1/workspaces/{}/panes/{}/close",
@@ -197,14 +334,32 @@ impl Desk {
                 None
             }
         });
+        let cancel = pane
+            .session_id()
+            .filter(|_| stop)
+            .map(|id| format!("/v1/sessions/{}/cancel", segment(id)));
         run_in(
             window,
             cx,
-            async move { client.post::<Value>(&path, &json!({})).await },
+            async move {
+                client.post::<Value>(&path, &json!({})).await?;
+                let mut stopped = true;
+                if let Some(route) = cancel {
+                    stopped = client
+                        .post::<Value>(&route, &json!({"clientActionId": Uuid::new_v4()}))
+                        .await
+                        .is_ok();
+                }
+                Ok(stopped)
+            },
             move |this, result, window, cx| {
                 if let Err(e) = result {
                     this.notice = Some(format!("{e:#}"));
                     return;
+                }
+                if matches!(result, Ok(false)) {
+                    this.notice =
+                        Some("The pane closed, but the agent could not be stopped.".into());
                 }
                 if let Some(view) = view {
                     let job = view.update(cx, |term, _| term.will_delete());
@@ -229,17 +384,17 @@ impl Desk {
     }
 
     pub(super) fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.closed.pop() else {
+        let Some(ws) = self.workspace().filter(|ws| !ws.is_archived) else {
             return;
         };
-        if !self
-            .nav
-            .workspace(&pane.workspace_id)
-            .is_some_and(|w| !w.is_archived)
-        {
+        let Some(index) = self
+            .closed
+            .iter()
+            .rposition(|pane| pane.workspace_id == ws.id)
+        else {
             return;
-        }
-        self.pick_workspace(&pane.workspace_id, window, cx);
+        };
+        let pane = self.closed.remove(index);
         let tab = Tab {
             kind: pane.pane_type,
             title: pane.title,
@@ -307,41 +462,93 @@ impl Desk {
     }
 }
 
-impl Desk {
-    pub(super) fn workspace_menu(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
-        let archive = !self.nav.workspace(&id).is_some_and(|ws| ws.is_archived);
-        let items = vec![
-            Item::new(
-                if self.state.pinned.contains(&id) {
-                    "Unpin"
-                } else {
-                    "Pin"
-                },
-                "",
-            )
-            .icon(IconName::Pin),
-            Item::new("Rename…", "").icon(IconName::SquarePen),
-            Item::new(if archive { "Archive…" } else { "Restore" }, "").icon(IconName::Archive),
-        ];
-        let picker = cx.new(|cx| Picker::new("Workspace actions", items, w, cx));
-        cx.subscribe_in(&picker, w, move |this, _, e: &Pick, w, cx| {
-            this.dismiss(w, cx);
-            match e {
-                Pick::Selected(0) => this.pin(id.clone(), cx),
-                Pick::Selected(1) => this.rename_workspace(&id, w, cx),
-                Pick::Selected(2) => this.change_archive(id.clone(), archive, w, cx),
-                _ => {}
-            }
-        })
-        .detach();
-        self.overlay = Some(Overlay::new(picker, 280., 176.));
-        cx.notify();
-    }
+fn is_primary(ws: &desktop_core::navigation::Workspace, pane: &Pane) -> bool {
+    pane.session_id()
+        .is_some_and(|id| Some(id) == ws.main_session_id.as_deref())
+}
+
+fn can_close(ws: &desktop_core::navigation::Workspace, original: &Pane, current: &Pane) -> bool {
+    !ws.is_archived
+        && !is_primary(ws, current)
+        && ws.id == current.workspace_id
+        && current.resource_kind == original.resource_kind
+        && current.resource_server_id == original.resource_server_id
+        && current.workspace_id == original.workspace_id
+        && current.id == original.id
+        && current.provider_id == original.provider_id
+        && current.pane_type == original.pane_type
+        && current.resource_id == original.resource_id
+}
+
+fn working_chat(session: &desktop_core::navigation::Session) -> bool {
+    session.sidebar_state == "inProgress"
+        && !session.is_archived
+        && (session.is_detached || session.created_by_agent_id.is_none())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn confirmation_never_closes_the_main_chat_or_a_replaced_resource() {
+        let mut ws:desktop_core::navigation::Workspace=serde_json::from_value(json!({
+            "id":"w","projectId":"p","serverId":"host","name":"Workspace","handle":"dev","createdAt":"",
+            "isArchived":false,"mainSessionId":"main"
+        })).unwrap();
+        let side:Pane=serde_json::from_value(json!({
+            "id":"tab","workspaceId":"w","title":"Chat","providerId":"codevisor","paneType":"chat",
+            "revision":1,"createdAt":"","resourceKind":"session","resourceId":"side","resourceServerId":"host"
+        })).unwrap();
+        assert!(can_close(&ws, &side, &side));
+        let mut other = side.clone();
+        other.resource_server_id = Some("elsewhere".into());
+        assert!(!can_close(&ws, &side, &other));
+        other = side.clone();
+        other.resource_kind = None;
+        assert!(!can_close(&ws, &side, &other));
+        other = side.clone();
+        other.resource_id = Some("main".into());
+        assert!(!can_close(&ws, &other, &other));
+        ws.is_archived = true;
+        assert!(!can_close(&ws, &side, &side));
+        ws.is_archived = false;
+        ws.id = "other".into();
+        assert!(!can_close(&ws, &side, &side));
+    }
+
+    #[test]
+    fn closing_an_agent_owned_chat_does_not_interrupt_its_owner() {
+        let mut session = serde_json::from_value(json!({
+            "id":"chat","projectId":"project","title":"Chat", "harnessId":"harness",
+            "createdAt":"", "sidebarState":"inProgress", "createdByAgentId":"owner"
+        }))
+        .unwrap();
+        assert!(!working_chat(&session));
+        session.is_detached = true;
+        assert!(working_chat(&session));
+        session.is_detached = false;
+        session.created_by_agent_id = None;
+        assert!(working_chat(&session));
+        session.sidebar_state = "idle".into();
+        assert!(!working_chat(&session));
+    }
+
+    #[test]
+    fn review_identity_ignores_viewed_files_and_comparison_but_respects_target() {
+        let mut tab = Tab::new("review", "Changes");
+        let mut pane: Pane = serde_json::from_value(json!({
+            "id": "review", "workspaceId":"ws", "providerId":"codevisor",
+            "paneType":"review", "title":"Changes", "revision": 2, "createdAt":"2026-01-01",
+            "metadata":json!({"schemaVersion":1, "path":"foo", "viewed":["bar"]}).to_string(),
+        }))
+        .unwrap();
+        assert!(!tab.matches_file(&pane));
+        tab.metadata = Some(json!({"path":"foo"}).to_string());
+        assert!(tab.matches_file(&pane));
+        pane.provider_id = "other".into();
+        assert!(!tab.matches_file(&pane));
+    }
+
     #[test]
     fn resources_are_typed_and_omitted_for_new_chats() {
         assert_eq!(

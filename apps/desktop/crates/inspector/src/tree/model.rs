@@ -49,6 +49,7 @@ pub struct Model {
     pub selection: HashSet<String>,
     anchor: Option<String>,
     pub cursor: Option<String>,
+    pending: Option<String>,
     pub searching: bool,
 }
 
@@ -93,11 +94,12 @@ impl Model {
             }
         }
         self.prune_selection();
+        self.select_pending();
     }
 
     pub fn search(&mut self, results: Option<Vec<Entry>>) {
         self.searching = results.is_some();
-        self.clear_selection();
+        self.reset_selection();
         if let Some(results) = results {
             self.rows = results
                 .into_iter()
@@ -111,6 +113,7 @@ impl Model {
                     depth: 0,
                 })
                 .collect();
+            self.select_pending();
         } else {
             self.rebuild();
         }
@@ -128,13 +131,18 @@ impl Model {
     }
 
     pub fn clear_selection(&mut self) {
+        self.pending = None;
+        self.reset_selection();
+    }
+
+    fn reset_selection(&mut self) {
         self.cursor = None;
         self.anchor = None;
         self.selection.clear();
     }
 
     fn prune_selection(&mut self) {
-        if self.selection.is_empty() {
+        if self.selection.is_empty() && self.cursor.is_none() && self.anchor.is_none() {
             return;
         }
         let visible: HashSet<_> = self
@@ -168,12 +176,39 @@ impl Model {
         self.index(self.cursor.as_deref()?)
     }
 
+    pub fn select_path(&mut self, path: &str) {
+        self.reset_selection();
+        self.pending = Some(path.to_owned());
+        self.select_pending();
+    }
+
+    fn select_pending(&mut self) {
+        let Some(path) = self.pending.as_deref() else {
+            return;
+        };
+        let index = self.index(path).or_else(|| {
+            if !paths::windows(&self.root) {
+                return None;
+            }
+            self.rows
+                .iter()
+                .position(|row| paths::same_windows_path(&row.entry.path, path))
+        });
+        if let Some(index) = index {
+            self.select(index, false, false);
+        }
+    }
+
     pub fn select(&mut self, index: usize, extend: bool, toggle: bool) {
         let Some(row) = self.rows.get(index) else {
             return;
         };
         let target = row.entry.path.clone();
-        if extend && let Some(anchor) = self.anchor.as_ref().and_then(|path| self.index(path)) {
+        self.pending = None;
+        if extend
+            && !toggle
+            && let Some(anchor) = self.anchor.as_ref().and_then(|path| self.index(path))
+        {
             self.selection = self.rows[index.min(anchor)..=index.max(anchor)]
                 .iter()
                 .map(|row| row.entry.path.clone())
@@ -197,10 +232,32 @@ impl Model {
         }
     }
 
+    pub fn single(&self) -> Option<&str> {
+        if self.selection.len() == 1 {
+            return self.selection.iter().next().map(String::as_str);
+        }
+        None
+    }
+
+    pub fn selected_paths(&self) -> Vec<&str> {
+        self.rows
+            .iter()
+            .filter(|row| self.selection.contains(&row.entry.path))
+            .map(|row| row.entry.path.as_str())
+            .collect()
+    }
+
     pub fn targets(&self, path: &str) -> Vec<String> {
         if !self.selection.contains(path) {
             return vec![path.into()];
         }
+        self.selected_roots()
+            .into_iter()
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
+    pub fn selected_roots(&self) -> Vec<&Entry> {
         let mut result = Vec::new();
         let mut skip_children = None;
         for row in &self.rows {
@@ -210,17 +267,16 @@ impl Model {
             skip_children = None;
             if self.selection.contains(&row.entry.path) {
                 skip_children = Some(row.depth);
-                result.push(row.entry.path.clone());
+                result.push(row.entry.as_ref());
             }
         }
         result
     }
 
     pub fn find(&self, prefix: &str) -> Option<usize> {
-        let start = self.position().map_or(0, |n| n + 1);
-        (start..self.rows.len())
-            .chain(0..start)
-            .find(|&n| self.rows[n].entry.name.to_lowercase().starts_with(prefix))
+        self.rows
+            .iter()
+            .position(|row| row.entry.name.to_lowercase().starts_with(prefix))
     }
 }
 
@@ -285,5 +341,78 @@ mod tests {
         );
         tree.invalidate("/repo/src");
         assert!(!tree.open.contains("/repo/src"));
+    }
+
+    #[test]
+    fn active_file_selection_waits_for_its_listing_but_yields_to_an_explicit_click() {
+        let mut model = Model::new("/repo".into());
+        model.select_path("/repo/a");
+        model.list(
+            "/repo".into(),
+            listing(r#"{"entries":[{"name":"a","path":"/repo/a","isDirectory":false}]}"#),
+        );
+        assert_eq!(model.single(), Some("/repo/a"));
+        model.select_path("/repo/b");
+        model.select(0, false, false);
+        model.list("/repo".into(), listing(r#"{"entries":[{"name":"a","path":"/repo/a","isDirectory":false},{"name":"b","path":"/repo/b","isDirectory":false}]}"#));
+        assert_eq!(model.single(), Some("/repo/a"));
+    }
+
+    #[test]
+    fn active_file_follows_a_pending_search_and_uses_the_server_spelling() {
+        let mut model = Model::new(r"C:\work".into());
+        model.search(Some(Vec::new()));
+        model.select_path("c:/work/docs/INDEX.md");
+        model.search(Some(
+            listing(r#"{"entries":[{"name":"index.md","path":"C:\\work\\docs\\index.md","isDirectory":false}]}"#).entries
+        ));
+        assert_eq!(model.single(), Some(r"C:\work\docs\index.md"));
+        assert_eq!(model.position(), Some(0));
+
+        let mut model = tree();
+        model.select_path("/repo/SRC/lib.rs");
+        model.rebuild();
+        assert_eq!(model.single(), None);
+    }
+
+    #[test]
+    fn rename_and_copy_follow_the_selection_even_when_the_cursor_was_toggled_off() {
+        let mut tree = tree();
+        tree.select(2, false, false);
+        tree.select(1, false, true);
+        assert_eq!(tree.single(), None);
+        assert_eq!(tree.selected_paths(), ["/repo/src/lib.rs", "/repo/.env"]);
+        tree.select(1, true, true);
+        assert_eq!(tree.position(), Some(1));
+        assert_eq!(tree.single(), Some("/repo/.env"));
+    }
+
+    #[test]
+    fn refining_a_prefix_keeps_the_first_matching_row() {
+        let mut tree = tree();
+        tree.search(Some(
+            listing(
+                r#"{"entries":[
+                {"name":"index.html","path":"/repo/index.html","isDirectory":false},
+                {"name":"Info.plist","path":"/repo/Info.plist","isDirectory":false}
+            ]}"#,
+            )
+            .entries,
+        ));
+        tree.select(tree.find("i").unwrap(), false, false);
+        assert_eq!(tree.find("in"), Some(0));
+        assert_eq!(tree.find("inf"), Some(1));
+    }
+
+    #[test]
+    fn a_collapsed_cursor_does_not_reappear_after_the_last_row_was_deselected() {
+        let mut tree = tree();
+        tree.select(1, false, false);
+        tree.select(1, false, true);
+        tree.open.clear();
+        tree.rebuild();
+        tree.open.insert("/repo/src".into());
+        tree.rebuild();
+        assert_eq!(tree.position(), None);
     }
 }

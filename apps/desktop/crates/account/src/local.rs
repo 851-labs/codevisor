@@ -1,9 +1,15 @@
 use crate::{
     api::{Cloud, Token},
     links::Origin,
+    roster::Roster,
 };
 use desktop_core::Client;
 use serde::{Deserialize, Serialize};
+
+pub(crate) struct LocalMachine {
+    pub id: String,
+    pub managed: bool,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,8 +21,8 @@ struct Registration {
     server_url: Option<String>,
 }
 impl Registration {
-    fn managed(&self, origin: &Origin) -> Option<&str> {
-        if !self.connected || self.managed_by.as_deref() != Some("app") {
+    fn device(&self, origin: &Origin) -> Option<&str> {
+        if !self.connected {
             return None;
         }
         if let Some(url) = &self.server_url
@@ -24,7 +30,20 @@ impl Registration {
         {
             return None;
         }
-        self.device_id.as_deref().filter(|v| !v.is_empty())
+        self.device_id.as_deref().filter(|v| !v.trim().is_empty())
+    }
+
+    fn managed(&self, origin: &Origin) -> Option<&str> {
+        self.device(origin)
+            .filter(|_| self.managed_by.as_deref() == Some("app"))
+    }
+
+    fn existing(&self, origin: &Origin, roster: &Roster) -> Option<LocalMachine> {
+        let id = self.device(origin)?;
+        Some(LocalMachine {
+            id: id.to_owned(),
+            managed: self.managed(origin).is_some() && roster.get(id).is_some(),
+        })
     }
 }
 
@@ -39,6 +58,9 @@ struct Connect<'a> {
 pub(crate) struct Local(Client);
 impl Local {
     pub fn trusted(client: Client) -> Option<Self> {
+        if client.is_remote() {
+            return None;
+        }
         Origin::parse(client.base_url())
             .ok()?
             .is_local()
@@ -48,18 +70,15 @@ impl Local {
         &self,
         cloud: &Cloud,
         token: &Token,
-        roster: &[String],
-    ) -> anyhow::Result<Option<String>> {
+        roster: &Roster,
+    ) -> anyhow::Result<Option<LocalMachine>> {
         let mut current: Registration = self.0.get("/v1/cloud").await?;
         if current.state.as_deref() == Some("revoked") && current.managed(&cloud.origin).is_some() {
             self.disconnect().await?;
             current = self.0.get("/v1/cloud").await?;
         }
         if current.connected {
-            return Ok(current
-                .managed(&cloud.origin)
-                .filter(|id| roster.iter().any(|m| m == id))
-                .map(str::to_owned));
+            return Ok(current.existing(&cloud.origin, roster));
         }
         #[derive(Deserialize)]
         struct Connected {
@@ -76,7 +95,11 @@ impl Local {
                 },
             )
             .await?;
-        Ok(Some(response.id))
+        anyhow::ensure!(!response.id.trim().is_empty(), "Missing local device ID");
+        Ok(Some(LocalMachine {
+            id: response.id,
+            managed: true,
+        }))
     }
     async fn disconnect(&self) -> anyhow::Result<()> {
         self.0
@@ -97,16 +120,49 @@ impl Local {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn only_the_same_cloud_app_registration_is_eligible_for_removal() {
+    fn only_a_direct_local_server_can_receive_registration_credentials() {
+        let address = "http://127.0.0.1:4321";
+        let local = Client::new(address, None).unwrap();
+        let bridge = Client::remote(address, "bridge-token".into()).unwrap();
+        let remote = Client::new("https://machine.example", None).unwrap();
+
+        assert!(Local::trusted(local).is_some());
+        assert!(Local::trusted(bridge).is_none());
+        assert!(Local::trusted(remote).is_none());
+    }
+
+    #[test]
+    fn recognizes_external_local_registrations_but_only_removes_its_own() {
         let origin = Origin::parse("https://cloud.example").unwrap();
-        for (owner, server, expect) in [
-            ("external", "https://cloud.example", None),
-            ("app", "https://other.example", None),
-            ("app", "https://cloud.example:443", Some("this")),
+        let roster: Roster =
+            serde_json::from_value(serde_json::json!([crate::test_support::machine("this", 1)]))
+                .unwrap();
+        for (owner, server, local, managed) in [
+            ("external", "https://cloud.example", Some("this"), None),
+            ("app", "https://other.example", None, None),
+            (
+                "app",
+                "https://cloud.example:443",
+                Some("this"),
+                Some("this"),
+            ),
         ] {
-            let registration:Registration=serde_json::from_value(serde_json::json!({"deviceId":"this","connected":true,"managedBy":owner,"state":"revoked","serverUrl":server})).unwrap();
-            assert_eq!(registration.managed(&origin), expect);
+            let registration: Registration = serde_json::from_value(serde_json::json!({
+                "deviceId":"this", "connected":true, "managedBy":owner,
+                "state":"revoked", "serverUrl":server
+            }))
+            .unwrap();
+            let existing = registration.existing(&origin, &roster);
+            assert_eq!(existing.as_ref().map(|m| m.id.as_str()), local);
+            assert_eq!(existing.is_some_and(|m| m.managed), managed.is_some());
+            assert!(
+                !registration
+                    .existing(&origin, &Roster::default())
+                    .is_some_and(|m| m.managed)
+            );
+            assert_eq!(registration.managed(&origin), managed);
         }
     }
 }

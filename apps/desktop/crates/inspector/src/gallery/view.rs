@@ -142,14 +142,16 @@ impl Gallery {
             .into_any_element()
     }
 
-    fn viewer(&self, item: &Media, cx: &Context<Self>) -> Div {
-        let image = self
-            .original
-            .clone()
-            .or_else(|| self.previews.get(&item.attachment.file_id)?.image.clone());
+    fn viewer(&self, selection: &Selection, cx: &Context<Self>) -> Div {
+        let item = &selection.item;
         let session = item.session_id.clone();
         let name = item.attachment.name.clone();
         let url = item.url();
+        let target = crate::location::attachment_target(
+            &item.attachment.file_id,
+            &name,
+            &item.attachment.mime_type,
+        );
         let mut controls = row()
             .gap(px(4.))
             .w_full()
@@ -158,6 +160,16 @@ impl Gallery {
                     .on_click(cx.listener(|this, _, win, cx| this.show(None, win, cx))),
             )
             .child(label(name.clone()))
+            .when_some(target, |bar, path| {
+                bar.child(
+                    tool("open-tab", I::File, "Open in Tab", cx).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.show(None, window, cx);
+                            cx.emit(InspectorEvent::OpenFile(path.clone()));
+                        },
+                    )),
+                )
+            })
             .child(
                 tool("download", I::Download, "Download original", cx).on_click(cx.listener(
                     move |this, _, _, cx| {
@@ -192,17 +204,8 @@ impl Gallery {
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .justify_center()
-                    .when(image.is_none(), |s| {
-                        s.child(icon(if item.video() { I::Video } else { I::Image }, 32.))
-                    })
-                    .when_some(image, |s, image| {
-                        s.child(img(image).size_full().object_fit(ObjectFit::Contain))
-                    }),
+                    .child(selection.viewer.clone()),
             )
-            .when(item.video(), |s| {
-                s.child(muted("Download the original to play this video.", cx).text_center())
-            })
             .child(
                 row()
                     .justify_between()
@@ -288,18 +291,26 @@ impl Render for Gallery {
             .size_full()
             .min_h_0()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, win, cx| {
-                if this.selected.is_none() {
-                    return;
-                }
-                match event.keystroke.key.as_str() {
-                    "escape" => this.show(None, win, cx),
-                    "left" => this.advance(false, win, cx),
-                    "right" => this.advance(true, win, cx),
-                    _ => return,
-                }
-                cx.stop_propagation();
-            }));
+            .when(self.selected.is_some(), |view| {
+                view.key_context(crate::keyboard::MEDIA)
+                    .on_action(
+                        cx.listener(|this, _: &crate::keyboard::CloseMedia, win, cx| {
+                            this.show(None, win, cx)
+                        }),
+                    )
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, win, cx| {
+                        let mods = event.keystroke.modifiers;
+                        if mods.alt || mods.platform || mods.control || mods.shift {
+                            return;
+                        }
+                        match event.keystroke.key.as_str() {
+                            "left" => this.advance(false, win, cx),
+                            "right" => this.advance(true, win, cx),
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                    }))
+            });
         if let Some(item) = &self.selected {
             view = view.child(self.viewer(item, cx));
         } else if !self.page.items.is_empty() {

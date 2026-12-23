@@ -1,10 +1,13 @@
-use alacritty_terminal::{term::TermMode, vte::ansi::CursorShape};
+use alacritty_terminal::{
+    term::{ClipboardType, TermMode},
+    vte::ansi::CursorShape,
+};
 use gpui::{
     Context, ElementInputHandler, IntoElement, MouseButton, MouseMoveEvent, Render, WeakEntity,
     Window, canvas, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme,
+    ActiveTheme, input,
     menu::{ContextMenuExt, PopupMenuItem},
 };
 
@@ -21,7 +24,8 @@ enum Menu {
     Copy,
     Paste,
     SelectAll,
-    Clear,
+    Reset,
+    ReadOnly,
     Reconnect,
     Restart,
 }
@@ -32,23 +36,26 @@ impl TerminalPane {
             Menu::Copy => "Copy",
             Menu::Paste => "Paste",
             Menu::SelectAll => "Select All",
-            Menu::Clear => "Clear",
+            Menu::Reset => "Reset Terminal",
+            Menu::ReadOnly => "Terminal Read-only",
             Menu::Reconnect => "Reconnect",
             Menu::Restart => "Restart Terminal",
         };
         let enabled = match action {
-            Menu::Copy => self.screen.as_ref().is_some_and(|s| s.selection.is_some()),
-            Menu::Paste | Menu::Clear | Menu::Reconnect => !self.exited,
+            Menu::Paste => self.writable(),
+            Menu::ReadOnly | Menu::Reconnect => !self.exited,
             _ => true,
         };
         PopupMenuItem::new(label)
             .disabled(!enabled)
+            .checked(matches!(action, Menu::ReadOnly) && self.read_only)
             .on_click(move |_, window, cx| {
                 let _ = weak.update(cx, |pane, cx| match action {
-                    Menu::Copy => pane.command(Command::Local(Local::Copy)),
+                    Menu::Copy => pane.command(Command::Copy(ClipboardType::Clipboard)),
                     Menu::Paste => pane.paste_clipboard(window, cx),
-                    Menu::SelectAll => pane.command(Command::Local(Local::SelectAll)),
-                    Menu::Clear => pane.clear(),
+                    Menu::SelectAll => pane.select(Local::SelectAll),
+                    Menu::Reset => pane.reset(cx),
+                    Menu::ReadOnly => pane.set_read_only(!pane.read_only, cx),
                     Menu::Reconnect => pane.reconnect(),
                     Menu::Restart => pane.restart(window, cx),
                 });
@@ -70,16 +77,22 @@ impl TerminalPane {
         }
     }
 
-    fn surface(&self, active: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn surface(
+        &self,
+        active: bool,
+        hover: Option<std::ops::Range<usize>>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let entity = cx.entity();
         let view = entity.clone();
         let handle = self.handle.clone();
         let cursor = self.cursor(active);
         let screen = self.screen.clone();
         let ime = self.ime.clone();
+        let font_size = self.font_size;
         canvas(
             move |bounds, window, cx| {
-                let geometry = Geometry::measure(bounds, window, cx);
+                let geometry = Geometry::measure(bounds, font_size, window, cx);
                 if let Some(viewport) = geometry.viewport(Theme::current(cx)) {
                     view.update(cx, |pane, _| pane.layout(geometry, viewport));
                 }
@@ -105,8 +118,9 @@ impl TerminalPane {
                         geometry,
                         cursor,
                         ime: &ime,
+                        hover,
                     }
-                    .paint(window, cx);
+                    .paint(bounds, window, cx);
                 }
             },
         )
@@ -118,7 +132,10 @@ impl TerminalPane {
 
 impl Render for TerminalPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = self.visible && self.handle.is_focused(window) && window.is_window_active();
+        if !self.visible {
+            return div().size_full().into_any_element();
+        }
+        let active = self.focused(window);
         let blinking = self
             .screen
             .as_ref()
@@ -131,6 +148,9 @@ impl Render for TerminalPane {
             window.play_system_bell();
         }
 
+        let hover = self
+            .link_under_pointer(window.mouse_position(), window.modifiers(), cx)
+            .map(|link| link.cells);
         let mut pane = div()
             .id("terminal")
             .size_full()
@@ -139,25 +159,55 @@ impl Render for TerminalPane {
             .flex_col()
             .overflow_hidden()
             .bg(cx.theme().background)
-            .cursor_text()
+            .cursor(
+                self.screen
+                    .as_ref()
+                    .map_or(gpui::CursorStyle::IBeam, |s| s.pointer),
+            )
+            .when(hover.is_some(), |pane| pane.cursor_pointer())
             .track_focus(&self.handle)
             .key_context("Terminal")
+            .on_action(cx.listener(Self::zoom))
+            .on_action(cx.listener(|pane, _: &crate::keyboard::Clear, _, _| pane.clear()))
+            .on_action(cx.listener(|pane, _: &input::Copy, _, _| {
+                pane.command(Command::Copy(ClipboardType::Clipboard))
+            }))
+            .on_action(
+                cx.listener(|pane, _: &input::Paste, window, cx| pane.paste_clipboard(window, cx)),
+            )
+            .on_action(
+                cx.listener(|pane, _: &crate::keyboard::PasteSelection, window, cx| {
+                    if cfg!(target_os = "windows") {
+                        pane.paste_clipboard(window, cx);
+                    } else {
+                        pane.paste_selection(window, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|pane, _: &input::SelectAll, _, _| pane.select(Local::SelectAll)),
+            )
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(Self::key_up))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
+            .on_hover(cx.listener(|_, _, _, cx| cx.notify()))
             .on_scroll(cx.listener(Self::wheel))
             .on_drop(cx.listener(Self::paste_paths))
-            .child(self.surface(active, cx));
+            .child(self.surface(active, hover, cx));
 
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             pane = pane
                 .on_mouse_up(button, cx.listener(Self::mouse_up))
                 .on_mouse_up_out(button, cx.listener(Self::mouse_up));
         }
+        let mut pane = self.accessible(pane, window, cx);
         if let Some(status) = self.status.clone() {
             pane = pane.child(
                 div()
+                    .id("terminal-status")
+                    .role(gpui::Role::Status)
                     .when(self.exited, |div| div.flex_none())
                     .when(!self.exited, |div| {
                         div.absolute().left(px(0.)).bottom(px(0.))
@@ -167,7 +217,7 @@ impl Render for TerminalPane {
                     .py(px(2.))
                     .bg(cx.theme().background)
                     .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(px(11.7))
+                    .text_size(px(self.font_size))
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("[codevisor] {status}")),
             );
@@ -179,12 +229,17 @@ impl Render for TerminalPane {
         pane.context_menu(move |menu, _, cx| {
             let pane = entity.read(cx);
             let item = |action| pane.menu_item(action, entity.downgrade());
-            menu.item(item(Menu::Copy))
+            let has_selection = pane.screen.as_ref().is_some_and(|s| s.selection.is_some());
+            menu.when(has_selection, |menu| menu.item(item(Menu::Copy)))
                 .item(item(Menu::Paste))
                 .item(item(Menu::SelectAll))
                 .separator()
-                .item(item(Menu::Clear))
-                .item(item(Menu::Reconnect))
+                .item(item(Menu::Reset))
+                .item(item(Menu::ReadOnly))
+                .when(!pane.exited && pane.status.is_some(), |menu| {
+                    menu.item(item(Menu::Reconnect))
+                })
+                .separator()
                 .item(item(Menu::Restart))
         })
         .into_any_element()

@@ -250,7 +250,7 @@ async fn connect(
             .await
             .context("Couldn’t reach Codevisor Server.")?;
         updates.send_modify(|s| s.name.clone_from(&info.name));
-        if info.is_local_mac(host.client.base_url()) {
+        if !host.client.is_remote() && info.is_local_mac(host.client.base_url()) {
             return Err(Failure {
                 message: "Codevisor doesn't show the desktop of the Mac it's running on.".into(),
                 action: None,

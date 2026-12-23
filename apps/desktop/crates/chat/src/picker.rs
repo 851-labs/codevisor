@@ -4,14 +4,17 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme, Sizable,
-    input::{Escape, IndentInline, Input, MoveDown, MoveUp, OutdentInline},
+    input::{
+        DeleteToEndOfLine, Escape, IndentInline, Input, MoveDown, MoveEnd, MoveHome, MoveUp,
+        OutdentInline,
+    },
 };
 use gpui_kit_assets::IconName;
 
 use crate::{
     ChatPane, controls,
     menu::{Entry, Kind, Selection},
-    submission::Edit,
+    navigation::Move,
 };
 
 impl ChatPane {
@@ -20,10 +23,25 @@ impl ChatPane {
             .capture_action(
                 cx.listener(|this, _: &MoveDown, w, cx| this.move_selection(false, w, cx)),
             )
+            .capture_action(cx.listener(|this, _: &MoveHome, w, cx| {
+                if !w.modifiers().modified() {
+                    this.search_navigation(Move::First, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveEnd, w, cx| {
+                if !w.modifiers().modified() {
+                    this.search_navigation(Move::Last, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &DeleteToEndOfLine, w, cx| {
+                if w.modifiers() == gpui::Modifiers::control() {
+                    this.search_navigation(Move::Up, cx);
+                }
+            }))
             .capture_action(cx.listener(|this, _: &Escape, w, cx| {
-                if this.menu.visible() {
+                if this.menu.visible() || this.loading_commands() {
                     this.close_menu(w, cx);
-                } else if !matches!(this.edit, Edit::Compose) {
+                } else if this.draft.goal() || this.draft.queue_id().is_some() {
                     this.cancel_edit(w, cx);
                 } else {
                     return;
@@ -31,18 +49,23 @@ impl ChatPane {
                 cx.stop_propagation();
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, w, cx| {
-                if !this.accept_selected(w, cx) {
+                if !this.loading_commands() && !this.accept_selected(w, cx) && !this.menu.visible()
+                {
                     w.focus_next(cx);
                 }
                 cx.stop_propagation();
             }))
             .capture_action(cx.listener(|this, _: &OutdentInline, w, cx| {
-                if !this.menu.visible() {
+                if !this.menu.visible() && !this.loading_commands() {
                     w.focus_prev(cx);
                 }
                 cx.stop_propagation();
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
+                if this.menu_shortcut(event, cx) {
+                    w.prevent_default();
+                    return;
+                }
                 if event.keystroke.key == "enter"
                     && event.keystroke.modifiers.alt
                     && this.editor.focus_handle(cx).is_focused(w)
@@ -55,31 +78,65 @@ impl ChatPane {
             }))
     }
 
+    fn menu_shortcut(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let key = &event.keystroke;
+        if key.modifiers != gpui::Modifiers::control() {
+            return false;
+        }
+        match key.key.as_str() {
+            "k" | "p" => self.search_navigation(Move::Up, cx),
+            "j" | "n" => self.search_navigation(Move::Down, cx),
+            _ => false,
+        }
+    }
+
+    fn search_navigation(&mut self, movement: Move, cx: &mut Context<Self>) -> bool {
+        if !matches!(self.menu.kind, Some(Kind::Models | Kind::Parameters))
+            || self.menu.search.read(cx).is_composing()
+        {
+            return false;
+        }
+        self.navigate_menu(movement);
+        cx.stop_propagation();
+        cx.notify();
+        true
+    }
+
+    fn navigate_menu(&mut self, movement: Move) {
+        let Some(kind) = self.menu.kind else { return };
+        self.menu
+            .cursor
+            .navigate(kind, self.menu.rows.len(), movement);
+        if let Some(index) = self.menu.cursor.index {
+            self.menu
+                .scroll
+                .scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+        }
+    }
+
     fn move_selection(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.search.read(cx).is_composing() || self.editor.read(cx).is_composing() {
+            return;
+        }
         if self.recall_task.is_some() && older {
             cx.stop_propagation();
             return;
         }
         self.recall_task = None;
-        let count = self.menu.rows.len();
-        if count != 0 {
-            let step = if older { count - 1 } else { 1 };
-            self.menu.highlight = (self.menu.highlight + step) % count;
-            self.menu
-                .scroll
-                .scroll_to_item(self.menu.highlight, gpui::ScrollStrategy::Nearest);
+        if self.menu.visible() || self.loading_commands() {
+            self.navigate_menu(if older { Move::Up } else { Move::Down });
             cx.stop_propagation();
             cx.notify();
             return;
         }
         if !self.files.is_empty()
-            || matches!(self.edit, Edit::ReviseGoal(_))
+            || self.draft.revising()
             || !self.editor.focus_handle(cx).is_focused(window)
         {
             return;
         }
         let editor = self.editor.read(cx);
-        if !editor.selected_range().is_empty() || editor.is_composing() {
+        if !editor.selected_range().is_empty() {
             return;
         }
         let display = editor.display_map();
@@ -135,7 +192,7 @@ impl ChatPane {
         let slash = kind == Some(Kind::Slash);
         let search = matches!(kind, Some(Kind::Models | Kind::Parameters));
         let len = self.menu.rows.len();
-        let list = if len == 0 {
+        let list = if len == 0 || self.loading_commands() {
             let hint = if self.capabilities.is_some() || self.detail.is_none() {
                 "Connecting to harness…"
             } else if slash {
@@ -167,6 +224,12 @@ impl ChatPane {
         };
         let card = controls::surface(cx)
             .id("chat-popup")
+            .aria_label(match kind {
+                Some(Kind::Slash) => "Commands and skills",
+                Some(Kind::Models) => "Models",
+                Some(Kind::Parameters) => "Model parameters",
+                _ => "Attachments",
+            })
             .p(px(6.))
             .shadow_md()
             .occlude()
@@ -178,10 +241,11 @@ impl ChatPane {
                 card.child(Input::new(&self.menu.search).small().appearance(false))
             })
             .child(list)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.menu.close();
-                cx.notify();
-            }));
+            .when(!slash, |card| {
+                card.on_mouse_down_out(cx.listener(|this, _, w, cx| {
+                    this.close_menu(w, cx);
+                }))
+            });
         div()
             .absolute()
             .bottom(relative(1.))
@@ -197,7 +261,7 @@ impl ChatPane {
         entry: &Entry,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let active = self.menu.highlight == index;
+        let active = self.menu.cursor.index == Some(index);
         let theme = cx.theme();
         let secondary = if active {
             theme.primary_foreground.opacity(0.8)
@@ -207,6 +271,35 @@ impl ChatPane {
         let hover = theme.foreground.opacity(0.06);
         row()
             .id(("chat-choice", index))
+            .role(gpui::Role::Button)
+            .aria_label(
+                [
+                    entry.title.as_str(),
+                    entry.description.as_str(),
+                    entry.source.as_str(),
+                ]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
+            )
+            .aria_selected(if self.menu.kind == Some(Kind::Slash) {
+                active
+            } else {
+                entry.selected
+            })
+            .when(self.menu.kind != Some(Kind::Slash), |s| {
+                s.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.menu.cursor.index = Some(index);
+                    } else if this.menu.cursor.index == Some(index)
+                        && this.menu.search.read(cx).value().trim().is_empty()
+                    {
+                        this.menu.cursor.reset();
+                    }
+                    cx.notify();
+                }))
+            })
             .w_full()
             .h(px(30.))
             .flex_none()

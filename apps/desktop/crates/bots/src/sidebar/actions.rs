@@ -2,7 +2,7 @@ use super::{BotSidebar, roster::Placement};
 use crate::{
     BotEvent,
     conversation::{Attention, Bot},
-    sections::Changes,
+    sections::{Changes, Namespace, Sections},
 };
 use anyhow::Result;
 use chrono::Utc;
@@ -11,6 +11,7 @@ use gpui::Context;
 
 enum Completion {
     Refresh,
+    Sections(Sections),
     Archive {
         session: String,
         replacement: Option<String>,
@@ -46,14 +47,14 @@ impl BotSidebar {
             return;
         };
         let bot = conversation.bot.clone();
-        let mut cleanup = self.roster.sections.move_bot(id, None);
+        let mut cleanup = self.roster.sections.move_member(id, None);
         self.stamp(&mut cleanup);
         let client = self.client.clone();
         self.write(
             async move {
                 client.delete::<()>(&bot.path()).await?;
                 let warning = cleanup
-                    .save(&client)
+                    .save(&client, Namespace::Bots)
                     .await
                     .err()
                     .map(|error| format!("Bot deleted. Couldn’t clear its section: {error}"));
@@ -90,6 +91,9 @@ impl BotSidebar {
     }
 
     pub(super) fn place(&mut self, placement: Result<Option<Placement>>, cx: &mut Context<Self>) {
+        if !self.can_edit_sections() {
+            return;
+        }
         let mut placement = match placement {
             Ok(Some(placement)) => placement,
             Ok(None) => return,
@@ -109,8 +113,11 @@ impl BotSidebar {
                 if let Some(order) = placement.order {
                     order.save(&client).await?;
                 }
-                placement.changes.save(&client).await?;
-                Ok(Completion::Refresh)
+                Ok(placement
+                    .changes
+                    .save(&client, Namespace::Bots)
+                    .await?
+                    .map_or(Completion::Refresh, Completion::Sections))
             },
             cx,
         );
@@ -165,6 +172,11 @@ impl BotSidebar {
                 }
             }
             Completion::Refresh => {}
+            Completion::Sections(sections) => {
+                self.roster.sections = sections;
+                self.remember(true);
+                self.rebuild(false, cx);
+            }
         }
     }
 

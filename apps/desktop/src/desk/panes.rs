@@ -1,3 +1,4 @@
+mod split;
 use super::{Desk, Destination};
 use crate::{
     launch::{Existing, Launcher},
@@ -9,9 +10,13 @@ use desktop_core::{navigation::Pane, segment};
 use desktop_inspector::FilePane;
 use desktop_terminal::{TerminalEvent, TerminalPane};
 use desktop_ui::{column, muted, row};
-use gpui::{App, Context, Entity, IntoElement, MouseButton, Window, div, prelude::*, px, relative};
+use gpui::{
+    App, Context, Entity, Focusable, IntoElement, MouseButton, Window, div, prelude::*, px,
+    relative,
+};
 use gpui_component::ActiveTheme;
 use serde_json::json;
+pub(super) use split::pane_icon;
 
 #[derive(Clone, PartialEq)]
 struct Divider(String, String);
@@ -22,6 +27,7 @@ impl gpui::Render for Divider {
 }
 
 pub(super) enum Content {
+    Blank(Entity<super::blank::Blank>),
     Chat(String, Entity<ChatPane>),
     File(Pane, Entity<FilePane>),
     Browser(Pane, Entity<BrowserPane>),
@@ -38,7 +44,7 @@ impl Content {
             Self::Screen(kind, _) => kind == &pane.pane_type,
             Self::File(p, _) => {
                 p.resource_id == pane.resource_id
-                    && p.metadata == pane.metadata
+                    && (pane.pane_type == "review" || p.metadata == pane.metadata)
                     && p.pane_type == pane.pane_type
             }
             Self::Browser(p, _) => {
@@ -46,11 +52,21 @@ impl Content {
                     && p.pane_type == pane.pane_type
                     && p.resource_id == pane.resource_id
             }
+            Self::Blank(_) => crate::layout::NewTab::matches(pane),
             Self::Chat(id, _) => pane.session_id() == Some(id),
             Self::New(_) => pane.pane_type == "chat" && pane.session_id().is_none(),
             Self::Terminal(key, _) => {
                 pane.pane_type == "terminal" && pane.resource_id.as_ref().unwrap_or(&pane.id) == key
             }
+        }
+    }
+
+    pub(super) fn set_visible(&self, visible: bool, cx: &mut App) {
+        match self {
+            Self::Terminal(_, term) => term.update(cx, |term, cx| term.set_visible(visible, cx)),
+            #[cfg(feature = "screen")]
+            Self::Screen(_, view) => view.update(cx, |pane, cx| pane.set_visible(visible, cx)),
+            _ => {}
         }
     }
 
@@ -62,6 +78,7 @@ impl Content {
             Self::File(_, v) => v.clone().into_any_element(),
             Self::Browser(_, v) => v.clone().into_any_element(),
             Self::New(view) => view.clone().into_any_element(),
+            Self::Blank(view) => view.clone().into_any_element(),
             Self::Terminal(_, view) => view.clone().into_any_element(),
         }
     }
@@ -71,8 +88,9 @@ impl Content {
             Self::Chat(_, view) => view.update(cx, |view, cx| view.focus(window, cx)),
             #[cfg(feature = "screen")]
             Self::Screen(_, v) => gpui::Focusable::focus_handle(v.read(cx), cx).focus(window, cx),
-            Self::File(_, _) => {}
+            Self::File(_, view) => view.update(cx, |view, cx| view.focus(window, cx)),
             Self::Browser(_, v) => v.update(cx, |v, cx| v.focus(window, cx)),
+            Self::Blank(view) => view.update(cx, |view, cx| view.focus(window, cx)),
             Self::New(view) => view.update(cx, |view, cx| view.focus(window, cx)),
             Self::Terminal(_, view) => view.update(cx, |view, cx| view.focus(window, cx)),
         }
@@ -80,15 +98,41 @@ impl Content {
 }
 
 impl Desk {
+    fn live_title(&mut self, id: &str, title: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.views.contains_key(id) {
+            return;
+        }
+        if title.trim().is_empty() {
+            self.live_titles.remove(id);
+        } else {
+            self.live_titles.insert(id.to_owned(), title);
+        }
+        if self.visible
+            && let Some(pane) = self.current().filter(|pane| pane.id == id)
+        {
+            window.set_window_title(self.pane_title(pane));
+        }
+        cx.notify();
+    }
+
     pub(super) fn show(&mut self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.visible {
             return;
         }
-        self.update_inspector(window, cx);
-        if let Some(b) = &self.bots {
-            let id = self.current().and_then(Pane::session_id).map(str::to_owned);
-            b.sidebar.update(cx, |v, cx| v.set_selected_session(id, cx));
+        if self
+            .manual_unread
+            .as_ref()
+            .is_some_and(|(id, _)| self.current().and_then(Pane::session_id) != Some(id.as_str()))
+        {
+            self.manual_unread = None;
         }
+        self.sync_bot_workspace(window, cx);
+        self.update_inspector(window, cx);
+        if self.archived() {
+            self.show_archive(focus, window, cx);
+            return;
+        }
+        self.archived_chat = None;
         let mut leaves = Vec::new();
         if let Some(tree) = self.layout().and_then(|layout| layout.active()) {
             tree.leaves(&mut leaves);
@@ -104,22 +148,37 @@ impl Desk {
             {
                 self.views.insert(pane.id.clone(), content);
             }
-        }
-        for (id, content) in &self.views {
-            if let Content::Terminal(_, term) = content {
-                let active = visible.iter().any(|pane| &pane.id == id);
-                term.update(cx, |term, cx| term.set_visible(active, cx));
+            if pane.pane_type == "review"
+                && let Some(Content::File(_, view)) = self.views.get(&pane.id)
+            {
+                let base = self
+                    .nav
+                    .workspace(&pane.workspace_id)
+                    .and_then(|ws| self.nav.project(&ws.project_id))
+                    .and_then(|project| project.worktree_base.as_ref())
+                    .map(|base| format!("{}/{}", base.remote, base.branch));
+                view.update(cx, |review, cx| {
+                    review.set_project_base(base, cx);
+                    review.apply_review(pane, cx);
+                });
             }
         }
-        if let Some(pane) = self.current() {
-            window.set_window_title(pane.display_title());
-        } else {
-            window.set_window_title("New chat");
+        for (id, content) in &self.views {
+            content.set_visible(visible.iter().any(|pane| &pane.id == id), cx);
         }
-        if focus && self.overlay.is_none() {
+        if let Some(pane) = self.current() {
+            window.set_window_title(self.pane_title(pane));
+        } else {
+            window.set_window_title(if self.bots.is_some() {
+                "Bots"
+            } else {
+                "New chat"
+            });
+        }
+        if focus && !self.modal_open() {
             self.focus_current(window, cx);
         }
-        if window.is_window_active() && self.overlay.is_none() {
+        if window.is_window_active() && !self.modal_open() {
             self.read_current();
         }
         cx.notify();
@@ -131,15 +190,26 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Content> {
+        if crate::layout::NewTab::matches(pane) {
+            return Some(self.blank_view(pane.id.clone(), window, cx));
+        }
         let ws = self.nav.workspace(&pane.workspace_id)?;
         let client = self.client.clone();
         let cwd = self.nav.directory(ws, Some(pane)).map(str::to_owned);
         if let Some(session) = pane.session_id() {
             let chat = cx.new(|cx| ChatPane::new(client, session.into(), window, cx));
+            let drafts = self.profile.read(cx).drafts.clone();
+            let session_key = session.to_owned();
+            if let Some(saved) = drafts.chat(&self.machine.id, session) {
+                chat.update(cx, |view, cx| view.restore_draft(saved, window, cx));
+            }
             cx.subscribe_in(
                 &chat,
                 window,
-                |this, _, event: &ChatEvent, window, cx| match event {
+                move |this, _, event: &ChatEvent, window, cx| match event {
+                    ChatEvent::DraftChanged(saved) => {
+                        drafts.save_chat(&this.machine.id, &session_key, saved)
+                    }
                     ChatEvent::Changed => this.refresh(),
                     ChatEvent::OpenSession(id) => this.pick_session(id, window, cx),
                     ChatEvent::OpenFile(path) => this.open_file(path.clone(), false, window, cx),
@@ -158,7 +228,14 @@ impl Desk {
                 let id = pane.id.clone();
                 let view = cx.new(|cx| {
                     if !plugin {
-                        BrowserPane::new(client, id.clone(), pane.url(), window, cx)
+                        BrowserPane::new_with_profile(
+                            client,
+                            id.clone(),
+                            pane.url(),
+                            self.browser.clone(),
+                            window,
+                            cx,
+                        )
                     } else {
                         BrowserPane::plugin(
                             client,
@@ -179,12 +256,7 @@ impl Desk {
                             this.create(super::workspace::Tab::browser(Some(url)), None, w, cx)
                         }
                         BrowserEvent::OpenSession(session) => this.pick_session(session, w, cx),
-                        BrowserEvent::Title(title) => {
-                            if let Some(p) = this.nav.panes.iter_mut().find(|p| p.id == id) {
-                                p.live_title = Some(title.clone());
-                                cx.notify();
-                            }
-                        }
+                        BrowserEvent::Title(title) => this.live_title(&id, title.clone(), w, cx),
                         BrowserEvent::Navigate(_) => this.refresh(),
                     },
                 )
@@ -204,6 +276,8 @@ impl Desk {
                 };
                 Some(Content::New(Self::launcher(
                     client,
+                    &self.machine.id,
+                    &self.profile,
                     &self.state,
                     Some(existing),
                     window,
@@ -215,15 +289,35 @@ impl Desk {
                 let cwd = cwd?;
                 let term = cx.new(|cx| TerminalPane::new(client, key.clone(), cwd, window, cx));
                 let id = pane.id.clone();
-                cx.subscribe(&term, move |this, _, event: &TerminalEvent, cx| {
-                    if let Some(pane) = this.nav.panes.iter_mut().find(|pane| pane.id == id) {
-                        pane.live_title = Some(match event {
+                let focused = id.clone();
+                cx.on_focus(
+                    &term.read(cx).focus_handle(cx),
+                    window,
+                    move |desk, w, cx| {
+                        if desk.visible
+                            && !desk.modal_open()
+                            && desk.current().is_some_and(|p| p.id != focused)
+                            && desk
+                                .layout()
+                                .and_then(|l| l.active())
+                                .is_some_and(|t| t.contains(&focused))
+                        {
+                            desk.select_pane(&focused, w, cx);
+                        }
+                    },
+                )
+                .detach();
+                cx.subscribe_in(
+                    &term,
+                    window,
+                    move |this, _, event: &TerminalEvent, w, cx| {
+                        let title = match event {
                             TerminalEvent::Title(title) => title.clone(),
                             TerminalEvent::Exited(code) => format!("Terminal • exited {code}"),
-                        });
-                        cx.notify();
-                    }
-                })
+                        };
+                        this.live_title(&id, title, w, cx);
+                    },
+                )
                 .detach();
                 Some(Content::Terminal(key, term))
             }
@@ -251,10 +345,7 @@ impl Desk {
                                 this.close(w, cx);
                             }
                         }
-                        ScreenEvent::Title(title) => {
-                            pane.live_title = Some(title.clone());
-                            cx.notify();
-                        }
+                        ScreenEvent::Title(title) => this.live_title(&id, title.clone(), w, cx),
                         ScreenEvent::Metadata(data) => {
                             let path = format!(
                                 "/v1/workspaces/{}/panes/{}",
@@ -288,16 +379,21 @@ impl Desk {
             "file" | "review" => {
                 let diff = pane.pane_type == "review";
                 let path = if diff {
-                    pane.metadata
-                        .as_ref()
-                        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-                        .and_then(|v| v["path"].as_str().map(str::to_owned))
+                    super::workspace::Tab::review_path(pane.metadata.as_deref())
                 } else {
                     pane.resource_id.clone()
                 };
                 let cwd = cwd?;
                 let view = cx.new(|cx| {
-                    FilePane::new(client, cwd, path.unwrap_or_default(), diff, window, cx)
+                    FilePane::new_with_profile(
+                        client,
+                        cwd,
+                        path.unwrap_or_default(),
+                        diff,
+                        self.files.as_ref(),
+                        window,
+                        cx,
+                    )
                 });
                 cx.subscribe_in(&view, window, |this, _, e, w, cx| {
                     this.inspect_event(e, w, cx)
@@ -322,6 +418,9 @@ impl Desk {
     }
 
     pub(super) fn read_current(&self) {
+        if self.archived() {
+            return;
+        }
         let Some(session) = self
             .current()
             .and_then(Pane::session_id)
@@ -329,19 +428,19 @@ impl Desk {
         else {
             return;
         };
-        self.notifications.clear_notifications(&session.id);
-        if session.unread_count == 0 && session.sidebar_state != "unread" {
+        if self.manual_unread.as_ref().is_some_and(|(id, sequence)| {
+            id == &session.id && session.latest_attention_sequence == Some(*sequence)
+        }) {
             return;
         }
-        let Some(sequence) = session.latest_attention_sequence else {
+        self.notifications.clear_notifications(&session.id);
+        let Some(attention) = session.attention().filter(|a| a.unread) else {
             return;
         };
-        let path = format!("/v1/sessions/{}/read", segment(&session.id));
+        let id = session.id.clone();
         let client = self.client.clone();
         desktop_core::spawn(async move {
-            let _ = client
-                .post::<serde_json::Value>(&path, &json!({"throughSequence":sequence}))
-                .await;
+            let _ = attention.toggle(&id, &client).await;
         });
     }
 
@@ -354,7 +453,7 @@ impl Desk {
                 first,
                 second,
             } => {
-                let horizontal = *direction == crate::layout::Direction::Right;
+                let horizontal = direction.horizontal();
                 let parent = if horizontal { row() } else { column() };
                 let divider = Divider(first.first().into(), second.first().into());
                 let spacer = div()
@@ -432,17 +531,16 @@ impl Desk {
             .layout()
             .is_some_and(|l| matches!(l.active(), Some(Tree::Split { .. })));
         let focused = self.current().is_some_and(|p| p.id == id);
-        div()
+        column()
             .id(name.clone())
             .size_full()
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
             .when(split, |d| {
-                d.border_1().border_color(if focused {
-                    cx.theme().primary.opacity(0.65)
-                } else {
-                    cx.theme().border
+                let d = self.split_target(d, id, cx);
+                d.when_some(self.nav.pane(id), |d, pane| {
+                    d.child(self.split_header(pane, focused, cx))
                 })
             })
             .on_mouse_down(
@@ -462,7 +560,14 @@ impl Desk {
                     }
                 }),
             )
-            .child(content)
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(content),
+            )
             .into_any_element()
     }
 }

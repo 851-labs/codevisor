@@ -1,10 +1,10 @@
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
-    Context, Entity, EventEmitter, FontWeight, IntoElement, KeyDownEvent, Render, Role,
+    Context, Entity, EventEmitter, Focusable, FontWeight, IntoElement, KeyDownEvent, Render, Role,
     ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::{
-    ActiveTheme,
+    ActiveTheme, Sizable,
     input::{Input, InputEvent, InputState},
     scroll::Scrollbar,
 };
@@ -47,6 +47,7 @@ pub enum Pick {
 
 pub struct Picker {
     title: &'static str,
+    compact: bool,
     input: Entity<InputState>,
     items: Vec<Item>,
     matches: Vec<usize>,
@@ -58,6 +59,39 @@ impl EventEmitter<Pick> for Picker {}
 
 impl Picker {
     pub fn new(
+        title: &'static str,
+        items: Vec<Item>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let picker = Self::unfocused(title, items, window, cx);
+        picker.focus(window, cx);
+        picker
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
+        self.input.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    pub fn extend(&mut self, items: impl IntoIterator<Item = Item>, cx: &mut Context<Self>) {
+        self.items.extend(items);
+        let query = self.input.read(cx).value().to_lowercase();
+        let selected = self.matches.get(self.cursor).copied();
+        self.matches = rank(&self.items, &query);
+        self.cursor = selected
+            .and_then(|i| self.matches.iter().position(|p| *p == i))
+            .unwrap_or_default();
+        cx.notify();
+    }
+
+    pub fn for_tab(items: Vec<Item>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            compact: true,
+            ..Self::unfocused("Search", items, window, cx)
+        }
+    }
+
+    fn unfocused(
         title: &'static str,
         items: Vec<Item>,
         window: &mut Window,
@@ -75,9 +109,9 @@ impl Picker {
             _ => {}
         })
         .detach();
-        input.update(cx, |field, cx| field.focus(window, cx));
         Self {
             title,
+            compact: false,
             input,
             matches: (0..items.len()).collect(),
             items,
@@ -113,7 +147,7 @@ impl Picker {
         cx.notify();
     }
 
-    fn item(&self, index: usize, cx: &Context<Self>) -> impl IntoElement {
+    fn item(&self, index: usize, focused: bool, cx: &Context<Self>) -> impl IntoElement {
         let key = self.matches[index];
         let item = &self.items[key];
         let active = index == self.cursor;
@@ -123,12 +157,16 @@ impl Picker {
             .aria_label(item.label.clone())
             .cursor_pointer()
             .w_full()
-            .h(px(30.))
-            .px(px(9.))
+            .h(px(if self.compact { 24. } else { 30. }))
+            .px(px(if self.compact { 11. } else { 9. }))
             .gap_2()
             .rounded_md()
-            .when(active, |d| d.bg(cx.theme().muted))
-            .hover(|d| d.bg(cx.theme().accent))
+            .when(active && !self.compact, |d| d.bg(cx.theme().muted))
+            .when(active && self.compact, |d| {
+                d.text_color(gpui::white())
+                    .bg(cx.theme().primary.opacity(if focused { 1. } else { 0.6 }))
+            })
+            .when(!active, |d| d.hover(|d| d.bg(cx.theme().accent)))
             .when_some(item.icon, |d, glyph| d.child(icon(glyph, 15.)))
             .child(
                 div()
@@ -149,9 +187,10 @@ impl Render for Picker {
         let choices = uniform_list(
             "picker",
             count,
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+            cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                let focused = this.input.read(cx).focus_handle(cx).is_focused(window);
                 range
-                    .map(|index| this.item(index, cx).into_any_element())
+                    .map(|index| this.item(index, focused, cx).into_any_element())
                     .collect()
             }),
         )
@@ -159,13 +198,25 @@ impl Render for Picker {
         .size_full();
         column()
             .size_full()
-            .p(px(10.))
-            .gap_2()
+            .p(px(if self.compact { 5. } else { 10. }))
+            .gap(px(if self.compact { 4. } else { 8. }))
             .capture_key_down(cx.listener(Self::key))
             .child(
                 Input::new(&self.input)
                     .prefix(icon(IconName::Search, 15.))
-                    .aria_label(self.title)
+                    .aria_label(if self.compact {
+                        "Search new tab options"
+                    } else {
+                        self.title
+                    })
+                    .when(self.compact, |input| {
+                        input
+                            .small()
+                            .focus_bordered(false)
+                            .h(px(28.))
+                            .rounded_full()
+                            .bg(cx.theme().foreground.opacity(0.08))
+                    })
                     .cleanable(true),
             )
             .child(

@@ -1,42 +1,21 @@
-use super::{Identity, LaunchEvent, Launcher};
+use super::{Control, LaunchEvent, Launcher};
 use crate::{
     overlay::Overlay,
     picker::{Item, Pick, Picker},
 };
-use desktop_projects::{ProjectEvent, ProjectPicker};
-use gpui::{Context, Window, prelude::*};
+use desktop_projects::ProjectPicker;
+use gpui::{Context, Entity, FocusHandle, Window, prelude::*};
 use gpui_kit_assets::IconName;
 
-impl Launcher {
-    pub(super) fn projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending.is_some() || self.existing.is_some() {
-            return;
-        }
-        let picker = cx.new(|cx| ProjectPicker::new(self.client.clone(), window, cx));
-        cx.subscribe_in(
-            &picker,
-            window,
-            |this, _, event: &ProjectEvent, window, cx| {
-                match event {
-                    ProjectEvent::Selected(project) => {
-                        if &this.project != project {
-                            this.project = project.clone();
-                            this.identity = Identity::default();
-                        }
-                    }
-                    ProjectEvent::Changed => return,
-                    ProjectEvent::Close => {}
-                }
-                this.dismiss(window, cx);
-            },
-        )
-        .detach();
-        self.overlay = Some(Overlay::new(picker, 480., 450.));
-        cx.notify();
-    }
+pub(super) enum Menu {
+    Modal(Overlay),
+    Add(FocusHandle, Entity<ProjectPicker>),
+    Picker(Control, Entity<ProjectPicker>),
+}
 
+impl Launcher {
     pub(super) fn models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending.is_some() {
+        if self.sending.is_some() || !self.models_ready() {
             return;
         }
         let models = self.catalog.models();
@@ -51,10 +30,11 @@ impl Launcher {
             if let Pick::Selected(index) = event {
                 if let Some(model) = models.get(*index) {
                     if this.model.as_ref() != Some(model) {
-                        this.parameters.clear();
+                        this.draft.parameters.clear();
                     }
                     this.model = Some(model.clone());
-                    this.preferred = Some(model.key());
+                    this.draft.preferred = Some(model.key());
+                    this.save_draft(cx);
                     cx.emit(LaunchEvent::Preferred(model.key()));
                 } else {
                     cx.emit(LaunchEvent::Settings);
@@ -62,7 +42,7 @@ impl Launcher {
             }
         })
         .detach();
-        self.overlay = Some(Overlay::new(picker, 425., 432.));
+        self.menu = Some(Menu::Modal(Overlay::new(picker, 425., 432.)));
         cx.notify();
     }
 
@@ -77,6 +57,7 @@ impl Launcher {
         let mut choices = Vec::new();
         for option in self.catalog.options(&model.harness) {
             let current = self
+                .draft
                 .parameters
                 .get(&option.id)
                 .unwrap_or(&option.current_value);
@@ -93,17 +74,18 @@ impl Launcher {
         cx.subscribe_in(&picker, window, move |this, _, event: &Pick, window, cx| {
             if let Pick::Selected(index) = event {
                 let (field, value) = fields[*index].clone();
-                this.parameters.insert(field, value);
+                this.draft.parameters.insert(field, value);
+                this.save_draft(cx);
             }
             this.dismiss(window, cx);
         })
         .detach();
-        self.overlay = Some(Overlay::new(picker, 370., 320.));
+        self.menu = Some(Menu::Modal(Overlay::new(picker, 370., 320.)));
         cx.notify();
     }
 
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.overlay = None;
+        self.menu = None;
         self.focus(window, cx);
         cx.notify();
     }

@@ -19,14 +19,17 @@ use crate::{
     screen::{Snapshot, Viewport},
 };
 
-const FONT_SIZE: f32 = 13.0 * 0.9;
-const CELL_HEIGHT: f32 = 16.0;
+pub(super) const FONT_SIZE: f32 = 13.0 * 0.9;
 
 struct TerminalFont {
     face: Font,
-    advance: Pixels,
+    metrics: gpui::Size<Pixels>,
 }
 impl Global for TerminalFont {}
+
+pub(super) fn font_family(cx: &App) -> gpui::SharedString {
+    cx.global::<TerminalFont>().face.family.clone()
+}
 
 pub(super) fn register_fonts(cx: &mut App) {
     if cx.has_global::<TerminalFont>() {
@@ -64,7 +67,9 @@ pub(super) fn register_fonts(cx: &mut App) {
     let advance = system
         .advance(id, px(FONT_SIZE), 'M')
         .map_or(px(7.), |s| s.width);
-    cx.set_global(TerminalFont { face, advance });
+    let height = system.ascent(id, px(FONT_SIZE)).abs() + system.descent(id, px(FONT_SIZE)).abs();
+    let metrics = size(advance, height);
+    cx.set_global(TerminalFont { face, metrics });
 }
 
 #[derive(Clone, Copy, Default)]
@@ -72,17 +77,33 @@ pub(super) struct Geometry {
     pub bounds: Bounds<Pixels>,
     pub width: Pixels,
     pub height: Pixels,
+    pub font_size: Pixels,
 }
 
 impl Geometry {
-    pub fn measure(bounds: Bounds<Pixels>, window: &Window, cx: &App) -> Self {
-        let advance = cx.global::<TerminalFont>().advance;
-        let scale = window.scale_factor();
-        let width = (advance * scale).round() / scale;
-        Self {
+    pub fn measure(bounds: Bounds<Pixels>, font_size: f32, window: &Window, cx: &App) -> Self {
+        Self::fit(
             bounds,
-            width: width.max(px(1.)),
-            height: px(CELL_HEIGHT),
+            cx.global::<TerminalFont>().metrics,
+            font_size,
+            window.scale_factor(),
+        )
+    }
+
+    fn fit(
+        bounds: Bounds<Pixels>,
+        metrics: gpui::Size<Pixels>,
+        font_size: f32,
+        scale: f32,
+    ) -> Self {
+        let snapped = |px: Pixels| (px * (font_size / FONT_SIZE) * scale).round() / scale;
+        Self {
+            // Ghostty applies two points on every edge. Fractional cells are
+            // left at the bottom and right, without shifting the grid origin.
+            bounds: bounds.inset(px(2.)),
+            width: snapped(metrics.width).max(px(1.)),
+            height: snapped(metrics.height).max(px(1.)),
+            font_size: px(font_size),
         }
     }
 
@@ -116,13 +137,13 @@ pub(super) struct Grid<'a> {
     pub geometry: Geometry,
     pub cursor: CursorShape,
     pub ime: &'a Composition,
+    pub hover: Option<std::ops::Range<usize>>,
 }
 
 impl Grid<'_> {
-    pub fn paint(&self, window: &mut Window, cx: &mut App) {
+    pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let palette = Palette::new(Theme::current(cx), &self.screen.colors);
-        let selection = cx.theme().selection;
-        window.paint_quad(fill(self.geometry.bounds, palette.background()));
+        window.paint_quad(fill(bounds, palette.background()));
         for (row, cells) in self
             .screen
             .cells
@@ -132,7 +153,7 @@ impl Grid<'_> {
             let mut col = 0;
             while col < cells.len() {
                 let cell = &cells[col];
-                let style = self.style(cell, row, col, &palette, selection);
+                let style = self.style(cell, row, col, &palette);
                 let wide = cell.flags.contains(Flags::WIDE_CHAR);
                 let mut end = (col + if wide { 2 } else { 1 }).min(cells.len());
                 if !wide && !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
@@ -140,7 +161,7 @@ impl Grid<'_> {
                         && !cells[end]
                             .flags
                             .intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
-                        && self.style(&cells[end], row, end, &palette, selection) == style
+                        && self.style(&cells[end], row, end, &palette) == style
                     {
                         end += 1;
                     }
@@ -150,7 +171,7 @@ impl Grid<'_> {
                     window.paint_quad(fill(rect, style.background));
                 }
                 if !style.flags.contains(Flags::HIDDEN) {
-                    style.text(&cells[col..end], rect, self.geometry.width, window, cx);
+                    style.text(&cells[col..end], rect, self.geometry, window, cx);
                 }
                 style.draw_cursor(rect, window);
                 col = end;
@@ -159,20 +180,10 @@ impl Grid<'_> {
         self.overlay(&palette, window, cx);
     }
 
-    fn style(
-        &self,
-        cell: &Cell,
-        row: usize,
-        col: usize,
-        palette: &Palette,
-        selection: Hsla,
-    ) -> Style {
+    fn style(&self, cell: &Cell, row: usize, col: usize, palette: &Palette) -> Style {
         let at = CellPoint::new(Line(row as i32 - self.screen.offset as i32), Column(col));
         let mut foreground = palette.get(cell.fg);
         let mut background = palette.get(cell.bg);
-        if cell.flags.contains(Flags::DIM) {
-            foreground = background.blend(foreground.opacity(0.66));
-        }
         if cell.flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut foreground, &mut background);
         }
@@ -181,7 +192,10 @@ impl Grid<'_> {
                 || (cell.flags.contains(Flags::WIDE_CHAR)
                     && range.contains(CellPoint::new(at.line, Column(col + 1))))
         }) {
-            background = background.blend(selection);
+            foreground = palette.background();
+            background = palette.get(Color::Named(NamedColor::Foreground));
+        } else if cell.flags.contains(Flags::DIM) {
+            foreground = background.blend(foreground.opacity(0.5));
         }
         let cursor = if at == self.screen.cursor.point {
             self.cursor
@@ -197,13 +211,21 @@ impl Grid<'_> {
             foreground = background;
             background = color;
         }
+        let mut flags = cell.flags
+            & (Flags::BOLD_ITALIC | Flags::ALL_UNDERLINES | Flags::STRIKEOUT | Flags::HIDDEN);
+        if self
+            .hover
+            .as_ref()
+            .is_some_and(|range| range.contains(&(row * self.screen.size.cols + col)))
+        {
+            flags.insert(Flags::UNDERLINE);
+        }
         Style {
             foreground,
             background,
             cursor,
             cursor_color: color,
-            flags: cell.flags
-                & (Flags::BOLD_ITALIC | Flags::ALL_UNDERLINES | Flags::STRIKEOUT | Flags::HIDDEN),
+            flags,
             underline: cell.underline_color().map(|c| palette.get(c)),
         }
     }
@@ -235,9 +257,10 @@ impl Grid<'_> {
                 wavy: false,
             }),
         };
-        let line = window
-            .text_system()
-            .shape_line(text.into(), px(FONT_SIZE), &[run], None);
+        let line =
+            window
+                .text_system()
+                .shape_line(text.into(), self.geometry.font_size, &[run], None);
         let _ = line.paint(
             area.origin,
             area.size.height,
@@ -274,7 +297,7 @@ impl Style {
         &self,
         cells: &[Cell],
         rect: Bounds<Pixels>,
-        width: Pixels,
+        geometry: Geometry,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -317,10 +340,13 @@ impl Style {
             underline: None,
             strikethrough: None,
         };
-        let origin = rect.origin + point(width * first as f32, px(0.));
-        let line = window
-            .text_system()
-            .shape_line(text.into(), px(FONT_SIZE), &[run], Some(width));
+        let origin = rect.origin + point(geometry.width * first as f32, px(0.));
+        let line = window.text_system().shape_line(
+            text.into(),
+            geometry.font_size,
+            &[run],
+            Some(geometry.width),
+        );
         let _ = line.paint(origin, rect.size.height, TextAlign::Left, None, window, cx);
     }
 
@@ -377,3 +403,6 @@ impl Style {
         window.paint_quad(fill(rect, self.cursor_color));
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -70,7 +70,7 @@ impl Setting {
 pub(crate) struct Mode {
     pub id: String,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nullable")]
     canonical_id: String,
 }
 

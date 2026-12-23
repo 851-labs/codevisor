@@ -1,150 +1,50 @@
 use super::*;
-use crate::widgets::*;
+use crate::{keyboard::Document, widgets::*};
 use desktop_ui::{column, muted, row};
 use gpui_component::{
     ActiveTheme, Sizable,
-    input::{Editor, Input},
-    text::TextView,
+    input::{Editor, Escape, Input, Replace, Search},
 };
 use gpui_kit_assets::IconName as I;
 
 impl Source {
-    fn can_preview(&self) -> bool {
-        matches!(
-            paths::extension(&self.path).as_str(),
-            "md" | "mdx" | "markdown" | "html" | "htm" | "svg"
-        )
+    pub(super) fn can_preview(&self) -> bool {
+        self.kind == Some(Kind::Svg) || links::has_markup(self.location.name())
     }
 
-    fn keyboard(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = &e.keystroke;
-        if key.key == "escape" && self.show_line {
-            self.show_line = false;
-            self.editor.update(cx, |s, cx| s.focus(window, cx));
-        } else if key.modifiers.secondary(cx) && self.has_text() {
-            match key.key.as_str() {
-                "s" => self.save(false, cx),
-                "g" | "l" => self.prompt_line(window, cx),
-                "f" => self.find(key.modifiers.alt, window, cx),
-                "h" if !key.modifiers.platform => self.find(true, window, cx),
-                "p" if key.modifiers.shift && self.can_preview() => self.preview = !self.preview,
-                _ => return,
+    fn command(&mut self, command: &Document, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Document::Save if self.buffer.editable() => self.save(false, cx),
+            Document::GoToLine => self.prompt_line(window, cx),
+            Document::TogglePreview if self.can_preview() => self.toggle_preview(window, cx),
+            Document::NextMatch | Document::PreviousMatch
+                if !self.preview && self.editor.read(cx).search_session().is_active() =>
+            {
+                self.editor.update(cx, |state, cx| {
+                    if *command == Document::NextMatch {
+                        state.next_search_match(cx);
+                    } else {
+                        state.previous_search_match(cx);
+                    }
+                });
             }
-        } else {
-            return;
+            _ => cx.propagate(),
         }
-        cx.stop_propagation();
-        cx.notify();
     }
 
-    fn has_text(&self) -> bool {
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reviewing = None;
+        self.show_line = false;
+        self.focus(window, cx);
+        cx.notify();
+        cx.stop_propagation();
+    }
+
+    pub(super) fn has_text(&self) -> bool {
         self.buffer
             .base
             .as_ref()
             .is_some_and(|s| s.content.is_some())
-    }
-
-    fn toolbar(&self, cx: &Context<Self>) -> Div {
-        let mut bar = row()
-            .gap(px(2.))
-            .w_full()
-            .flex_shrink_0()
-            .px(px(6.))
-            .py(px(4.))
-            .border_b_1()
-            .border_color(cx.theme().border);
-        if self.has_text() {
-            bar = bar
-                .child(
-                    button("go-to", "Go to Line", self.show_line, cx)
-                        .on_click(cx.listener(|this, _, win, cx| this.prompt_line(win, cx))),
-                )
-                .child(
-                    tool("find", I::Search, "Find", cx)
-                        .on_click(cx.listener(|this, _, win, cx| this.find(false, win, cx))),
-                )
-                .when(self.buffer.editable(), |bar| {
-                    bar.child(
-                        tool("replace", I::Replace, "Find and replace", cx)
-                            .on_click(cx.listener(|this, _, win, cx| this.find(true, win, cx))),
-                    )
-                })
-                .child(
-                    tool("wrap", I::TextWrap, "Wrap lines", cx)
-                        .when(self.wrap, |s| s.bg(cx.theme().accent))
-                        .on_click(cx.listener(|this, _, win, cx| this.toggle_wrap(win, cx))),
-                )
-                .child(
-                    tool("numbers", I::ListOrdered, "Line numbers", cx)
-                        .when(self.numbers, |s| s.bg(cx.theme().accent))
-                        .on_click(cx.listener(|this, _, win, cx| {
-                            this.numbers = !this.numbers;
-                            this.editor
-                                .update(cx, |s, cx| s.set_line_number(this.numbers, win, cx));
-                            cx.notify();
-                        })),
-                )
-                .child(div().flex_1())
-                .when(self.can_preview(), |bar| {
-                    bar.child(
-                        button(
-                            "preview",
-                            if self.preview { "Source" } else { "Preview" },
-                            self.preview,
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.preview = !this.preview;
-                            this.show_line = false;
-                            cx.notify();
-                        })),
-                    )
-                })
-                .when(self.buffer.editable(), |bar| {
-                    bar.child(
-                        tool("save", I::Save, "Save", cx)
-                            .when(!self.buffer.dirty || self.buffer.saving, |s| {
-                                s.opacity(0.45)
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
-                    )
-                });
-        } else if self.picture.is_some() {
-            bar = bar
-                .child(
-                    tool("minus", I::ZoomOut, "Zoom out", cx).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.zoom = (this.zoom / 1.25).max(0.25);
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(
-                    button("fit", format!("{:.0}%", self.zoom * 100.), false, cx).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.zoom = 1.;
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(tool("plus", I::ZoomIn, "Zoom in", cx).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.zoom = (this.zoom * 1.25).min(8.);
-                        cx.notify();
-                    },
-                )))
-                .child(div().flex_1());
-        } else {
-            bar = bar.child(div().flex_1());
-        }
-        bar.child(
-            tool("reload", I::RefreshCw, "Refresh from disk", cx)
-                .on_click(cx.listener(|this, _, win, cx| this.refresh(win, cx))),
-        )
-        .child(
-            tool("download", I::Download, "Save a copy from disk", cx)
-                .on_click(cx.listener(|this, _, _, cx| this.download(cx))),
-        )
     }
 
     fn issue(&self, issue: &Issue, cx: &Context<Self>) -> Div {
@@ -156,18 +56,10 @@ impl Source {
             .text_size(px(12.))
             .bg(cx.theme().warning.opacity(0.13));
         match issue {
-            Issue::Conflict(latest) => bar
-                .child("File changed on disk.")
-                .child(
-                    button("disk", "Use disk version", false, cx)
-                        .on_click(cx.listener(|this, _, win, cx| this.resolve(false, win, cx))),
-                )
-                .when(latest.writable && latest.content.is_some(), |bar| {
-                    bar.child(
-                        button("keep", "Keep my edits", true, cx)
-                            .on_click(cx.listener(|this, _, win, cx| this.resolve(true, win, cx))),
-                    )
-                }),
+            Issue::Conflict(_) => bar.child("This file changed elsewhere").child(
+                button("review", "Review Changes", true, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.review_conflict(window, cx))),
+            ),
             Issue::Missing => {
                 bar.child("File moved or deleted.")
                     .when(self.buffer.editable(), |bar| {
@@ -182,10 +74,9 @@ impl Source {
                     .child(button("retry", "Retry", true, cx).on_click(cx.listener(
                         |this, _, win, cx| {
                             if this.buffer.dirty {
-                                this.save(false, cx);
-                            } else {
-                                this.refresh(win, cx);
+                                this.backup(false, cx);
                             }
+                            this.refresh(win, cx);
                         },
                     )))
             }
@@ -216,7 +107,7 @@ impl Source {
             .child(status)
             .child(div().flex_1())
             .when_some(self.buffer.base.as_ref(), |bar, s| bar.child(bytes(s.size)))
-            .child(language(&self.path))
+            .child(language(self.location.name()))
             .child(
                 button(
                     "position",
@@ -228,69 +119,16 @@ impl Source {
             )
     }
 
-    fn markup(&self, cx: &Context<Self>) -> AnyElement {
-        let text = self.editor.read(cx).value();
-        let path = self.path.clone();
-        let weak = cx.weak_entity();
-        let view = match paths::extension(&path).as_str() {
-            "svg" => {
-                return img(Arc::new(Image::from_bytes(
-                    ImageFormat::Svg,
-                    text.as_bytes().to_owned(),
-                )))
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element();
-            }
-            "html" | "htm" => TextView::html("html", text),
-            _ => TextView::markdown("markdown", text),
-        };
-        let view = view
-            .selectable(true)
-            .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
-            .on_link_click(move |href, _, _, cx| {
-                let event = if paths::web_url(href) {
-                    InspectorEvent::OpenUrl(href.to_string())
-                } else if !href.contains(':') && !href.starts_with(['#', '/']) {
-                    InspectorEvent::OpenFile(paths::absolute(paths::parent(&path), href))
-                } else {
-                    return;
-                };
-                let _ = weak.update(cx, |_, cx| cx.emit(event));
-            });
-        div()
-            .id("markup")
-            .size_full()
-            .overflow_y_scroll()
-            .p(px(18.))
-            .child(view)
-            .into_any_element()
-    }
-
     fn body(&self, cx: &Context<Self>) -> AnyElement {
-        if let Some(image) = &self.picture {
-            return div()
-                .id("picture")
-                .size_full()
-                .overflow_scroll()
-                .child(
-                    div().w(relative(self.zoom)).h(relative(self.zoom)).child(
-                        img(image.clone())
-                            .size_full()
-                            .object_fit(ObjectFit::Contain),
-                    ),
-                )
-                .into_any_element();
+        if let Some(viewer) = &self.viewer {
+            return viewer.element();
         }
         if self.has_text() {
-            if self.preview {
-                return self.markup(cx);
-            }
             return Editor::new(&self.editor)
                 .appearance(false)
                 .bordered(false)
-                .readonly(!self.buffer.editable())
-                .aria_label(self.path.clone())
+                .readonly(!self.active() || !self.buffer.editable())
+                .aria_label(self.location.name().to_owned())
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_size(px(13.))
                 .h(relative(1.))
@@ -298,7 +136,7 @@ impl Source {
                 .into_any_element();
         }
         if self.loading.is_some() {
-            return hint("Loading…", paths::name(&self.path).to_owned(), I::File, cx)
+            return hint("Loading…", self.location.name().to_owned(), I::File, cx)
                 .into_any_element();
         }
         let reason = self
@@ -313,14 +151,43 @@ impl Source {
 
 impl Render for Source {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let (Some(review), Some(Issue::Conflict(latest))) = (&self.reviewing, &self.buffer.issue)
+        {
+            return self
+                .conflict(review, latest, cx)
+                .id("conflict")
+                .track_focus(&self.focus)
+                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, win, cx| {
+                    if e.keystroke.key == "escape" {
+                        this.dismiss(win, cx);
+                    }
+                }));
+        }
         column()
             .id("source")
             .track_focus(&self.focus)
             .size_full()
             .min_h_0()
             .overflow_hidden()
-            .capture_key_down(cx.listener(Self::keyboard))
-            .child(self.toolbar(cx))
+            .when(self.has_text(), |view| {
+                view.key_context(crate::keyboard::TEXT)
+                    .on_action(cx.listener(Self::command))
+                    .capture_action(cx.listener(|this, _: &Search, win, cx| {
+                        this.find(false, win, cx);
+                        cx.stop_propagation();
+                    }))
+                    .capture_action(cx.listener(|this, _: &Replace, win, cx| {
+                        this.find(true, win, cx);
+                        cx.stop_propagation();
+                    }))
+            })
+            .when(self.show_line, |view| {
+                view.capture_action(cx.listener(|this, _: &Escape, win, cx| {
+                    if !this.line.read(cx).is_composing() {
+                        this.dismiss(win, cx);
+                    }
+                }))
+            })
             .when(self.show_line, |view| {
                 view.child(
                     row()
@@ -338,6 +205,26 @@ impl Render for Source {
             .when_some(self.buffer.issue.as_ref(), |view, issue| {
                 view.child(self.issue(issue, cx))
             })
+            .when_some(self.backup_error, |view, error| {
+                view.child(
+                    row()
+                        .gap(px(8.))
+                        .p(px(8.))
+                        .bg(cx.theme().warning.opacity(0.13))
+                        .child(error)
+                        .when(self.buffer.dirty || self.rename.pending(), |bar| {
+                            bar.child(button("retry-backup", "Retry", true, cx).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    if this.rename.pending() {
+                                        this.move_backup(window, cx);
+                                    } else {
+                                        this.backup(false, cx);
+                                    }
+                                }),
+                            ))
+                        }),
+                )
+            })
             .when_some(self.message.clone(), |view, msg| {
                 view.child(muted(msg, cx).p(px(8.)))
             })
@@ -349,6 +236,8 @@ impl Render for Source {
                     .overflow_hidden()
                     .child(self.body(cx)),
             )
-            .when(self.has_text(), |view| view.child(self.footer(cx)))
+            .when(self.has_text() && !self.preview, |view| {
+                view.child(self.footer(cx))
+            })
     }
 }

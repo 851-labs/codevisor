@@ -1,7 +1,11 @@
 mod model;
 mod view;
 
-use crate::{InspectorEvent, paths, transfer};
+use crate::{
+    InspectorEvent, paths,
+    preview::{self, Kind, Request, Viewer},
+    transfer,
+};
 use desktop_core::{Client, segment};
 use desktop_ui::run;
 use gpui::{prelude::*, *};
@@ -11,7 +15,12 @@ use tokio::sync::Semaphore;
 
 struct Preview {
     metadata: Metadata,
-    image: Option<Arc<Image>>,
+    image: Option<Arc<RenderImage>>,
+}
+
+struct Selection {
+    item: Media,
+    viewer: Entity<Viewer>,
 }
 
 pub(super) struct Gallery {
@@ -26,9 +35,7 @@ pub(super) struct Gallery {
     permits: Arc<Semaphore>,
     scroll: UniformListScrollHandle,
     width: f32,
-    selected: Option<Media>,
-    original: Option<Arc<Image>>,
-    full: Option<Task<()>>,
+    selected: Option<Selection>,
     focus: FocusHandle,
 }
 
@@ -49,10 +56,14 @@ impl Gallery {
             scroll: UniformListScrollHandle::new(),
             width: 280.,
             selected: None,
-            original: None,
-            full: None,
             focus: cx.focus_handle(),
         };
+        cx.on_release(|this, cx| {
+            for image in this.previews.values_mut().filter_map(|p| p.image.take()) {
+                cx.drop_image(image, None);
+            }
+        })
+        .detach();
         gallery.refresh(cx);
         gallery
     }
@@ -99,8 +110,13 @@ impl Gallery {
             let keep = range.start.saturating_sub(18)..(range.end + 18).min(self.page.items.len());
             let visible: std::collections::HashSet<_> =
                 self.page.items[keep].iter().map(Item::key).collect();
-            self.previews
-                .retain(|key, _| visible.contains(key.as_str()));
+            self.previews.retain(|key, preview| {
+                let keep = visible.contains(key.as_str());
+                if !keep && let Some(image) = preview.image.take() {
+                    cx.drop_image(image, None);
+                }
+                keep
+            });
             self.requests
                 .retain(|key, _| visible.contains(key.as_str()));
         }
@@ -140,23 +156,32 @@ impl Gallery {
     }
 
     fn show(&mut self, media: Option<Media>, window: &mut Window, cx: &mut Context<Self>) {
-        self.original = None;
-        self.full = None;
-        self.selected = media;
-        self.focus.focus(window, cx);
-        if let Some(item) = &self.selected
-            && !item.video()
-        {
-            let client = self.client.clone();
-            let path = item.url();
-            self.full = Some(run(
-                cx,
-                async move { transfer::image(&client, &path, 24 * 1024 * 1024).await },
-                |this, result, _| {
-                    this.original = result.ok();
-                    this.full = None;
-                },
-            ));
+        self.selected = media.map(|item| {
+            let file = &item.attachment;
+            let name = preview::typed_name(&file.name, &file.mime_type);
+            let kind = Kind::media(&name).unwrap_or(Kind::Image);
+            let request = Request {
+                name,
+                url: item.url(),
+                kind,
+                size: Some(file.size_bytes),
+                svg: None,
+            };
+            let poster = self
+                .previews
+                .get(&file.file_id)
+                .and_then(|p| p.image.clone());
+            let viewer = cx.new(|cx| {
+                Viewer::new(self.client.clone(), request, window, cx).with_poster(poster)
+            });
+            Selection { item, viewer }
+        });
+        if let Some(selection) = &self.selected {
+            selection
+                .viewer
+                .update(cx, |viewer, cx| viewer.focus(window, cx));
+        } else {
+            self.focus.focus(window, cx);
         }
         cx.notify();
     }
@@ -169,14 +194,12 @@ impl Gallery {
             .page
             .items
             .iter()
-            .position(|i| i.key() == selected.attachment.file_id)
+            .position(|i| i.key() == selected.item.attachment.file_id)
         else {
             return;
         };
-        let next = if forward {
-            index + 1
-        } else {
-            index.saturating_sub(1)
+        let Some(next) = index.checked_add_signed(if forward { 1 } else { -1 }) else {
+            return;
         };
         if let Some(Item::Media(media)) = self.page.items.get(next) {
             self.show(Some(media.clone()), window, cx);
@@ -189,7 +212,7 @@ impl Gallery {
 
 async fn thumbnail(client: &Client, item: Item) -> anyhow::Result<Preview> {
     let (metadata, path) = match item {
-        Item::Media(media) => (Metadata::default(), format!("{}?preview=1", media.url())),
+        Item::Media(media) => (Metadata::default(), preview::poster_url(&media.url())),
         Item::Link(link) => {
             let url = segment(&link.url);
             let metadata: Metadata = client.get(&format!("/v1/link-previews?url={url}")).await?;
@@ -202,6 +225,6 @@ async fn thumbnail(client: &Client, item: Item) -> anyhow::Result<Preview> {
             (metadata, format!("/v1/link-previews/image?url={url}"))
         }
     };
-    let image = transfer::image(client, &path, 4 * 1024 * 1024).await.ok();
+    let image = preview::thumbnail(client, &path, 320).await.ok();
     Ok(Preview { metadata, image })
 }

@@ -1,7 +1,7 @@
 use crate::git::{Comparison, Refs, Snapshot};
 use gpui::SharedString;
 use gpui_component::diff::DiffFile;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
 pub struct File {
@@ -9,9 +9,16 @@ pub struct File {
     pub notice: Option<&'static str>,
     fingerprint: Option<String>,
 }
+impl File {
+    pub fn can_mark(&self) -> bool {
+        self.fingerprint.is_some()
+    }
+}
+
 #[derive(Default)]
 pub struct Prepared {
     pub files: Vec<File>,
+    by_path: HashMap<SharedString, usize>,
 }
 
 impl Prepared {
@@ -38,33 +45,46 @@ impl Prepared {
                 fingerprint: change.fingerprint.clone(),
             });
         }
-        Ok(Self { files })
+        let by_path = files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| (file.diff.path().clone(), index))
+            .collect();
+        Ok(Self { files, by_path })
     }
     pub fn find(&self, path: &str) -> Option<&File> {
-        self.files.iter().find(|f| f.diff.path().as_str() == path)
+        self.files.get(*self.by_path.get(path)?)
     }
 }
 
-#[derive(Default)]
-pub struct Viewed(HashMap<SharedString, String>);
+#[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Viewed(pub(super) HashMap<String, String>);
 impl Viewed {
     pub fn has(&self, file: &File) -> bool {
-        file.fingerprint.is_some() && self.0.get(file.diff.path()) == file.fingerprint.as_ref()
+        file.fingerprint.is_some()
+            && self.0.get(file.diff.path().as_str()) == file.fingerprint.as_ref()
     }
-    pub fn toggle(&mut self, file: &File) -> bool {
+    pub fn toggle(&mut self, file: &File, data: &Snapshot) -> bool {
         let Some(value) = &file.fingerprint else {
             return false;
         };
+        let current: HashSet<_> = data
+            .files
+            .iter()
+            .map(|change| change.path.as_str())
+            .collect();
+        self.0.retain(|path, _| current.contains(path.as_str()));
         if self.has(file) {
-            self.0.remove(file.diff.path());
+            self.0.remove(file.diff.path().as_str());
             false
         } else {
-            self.0.insert(file.diff.path().clone(), value.clone());
+            self.0.insert(file.diff.path().to_string(), value.clone());
             true
         }
     }
     pub fn reconcile(
         &self,
+        previous: &Viewed,
         old: &Prepared,
         new: &Prepared,
     ) -> (Vec<SharedString>, Vec<SharedString>) {
@@ -72,7 +92,7 @@ impl Viewed {
         let mut expand = Vec::new();
         for file in &new.files {
             let path = file.diff.path();
-            let was = old.find(path).is_some_and(|f| self.has(f));
+            let was = old.find(path).is_some_and(|f| previous.has(f));
             if self.has(file) != was {
                 if was {
                     expand.push(path.clone());
@@ -135,10 +155,10 @@ mod tests {
         let old = Prepared::build(&data, None, &Prepared::default()).unwrap();
         assert_eq!(old.find("pic").unwrap().notice, Some("Binary file"));
         let mut viewed = Viewed::default();
-        assert!(viewed.toggle(old.find("a").unwrap()));
+        assert!(viewed.toggle(old.find("a").unwrap(), &data));
         data.files[0].fingerprint = Some("next".into());
         let new = Prepared::build(&data, None, &old).unwrap();
-        let (_, expand) = viewed.reconcile(&old, &new);
+        let (_, expand) = viewed.reconcile(&viewed, &old, &new);
         assert_eq!(expand[0].as_str(), "a");
         assert!(!viewed.has(new.find("a").unwrap()));
     }

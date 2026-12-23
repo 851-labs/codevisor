@@ -1,8 +1,16 @@
+mod account;
+mod connections;
+mod remember;
+
+use crate::overlay::Overlay;
 use crate::{
     appearance,
     desk::{Desk, DeskEvent},
     profile::Profile,
 };
+pub(crate) use account::CloudAccess;
+use connections::{ConnectionAttempt, Server};
+use desktop_account::AccountPane;
 use desktop_core::{Client, navigation::Machine};
 use desktop_ui::{column, icon, muted, row, run_in};
 use gpui::{
@@ -10,8 +18,9 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme,
+    ActiveTheme, Disableable,
     button::{Button, ButtonVariants},
+    checkbox::Checkbox,
     input::{Input, InputEvent, InputState},
 };
 use gpui_kit_assets::IconName;
@@ -24,10 +33,16 @@ pub struct Shell {
     profile: Entity<Profile>,
     address: Entity<InputState>,
     token: Entity<InputState>,
-    desks: Vec<(String, Entity<Desk>)>,
+    desks: Vec<Server>,
+    account: Option<Entity<AccountPane>>,
+    cloud: Option<CloudAccess>,
+    showing_account: bool,
     current: Option<usize>,
-    connecting: Option<Task<()>>,
+    connecting: Option<ConnectionAttempt>,
     error: Option<String>,
+    remember: bool,
+    restoring_cloud: Option<Task<()>>,
+    credential_warning: Option<String>,
 }
 
 impl Shell {
@@ -41,11 +56,7 @@ impl Shell {
             while let Some(url) = callbacks.recv().await {
                 let result = cx.update(|w, cx| {
                     weak.update(cx, |shell, cx| {
-                        if let Some(i) = shell.current
-                            && shell.desks[i]
-                                .1
-                                .update(cx, |desk, cx| desk.handle_callback(&url, cx))
-                        {
+                        if shell.receive_callback(&url, w, cx) {
                             w.activate_window();
                         }
                     })
@@ -96,16 +107,8 @@ impl Shell {
             while let Some(target) = activations.recv().await {
                 let result = cx.update(|window, cx| {
                     weak.update(cx, |shell, cx| {
-                        if let Some(index) = shell
-                            .desks
-                            .iter()
-                            .position(|(_, d)| d.read(cx).machine_id() == target.server_id)
-                        {
-                            shell.select(Some(index), window, cx);
+                        if shell.open_session(&target.server_id, &target.session_id, window, cx) {
                             window.activate_window();
-                            shell.desks[index].1.update(cx, |desk, cx| {
-                                desk.pick_session(&target.session_id, window, cx)
-                            });
                             cx.notify();
                         }
                     })
@@ -126,16 +129,33 @@ impl Shell {
                 if let Some(index) = this
                     .desks
                     .iter()
-                    .position(|(_, d)| d.read(cx).machine_id() == event.server_id)
+                    .position(|server| server.desk.read(cx).machine_id() == event.server_id)
                 {
                     this.select(Some(index), w, cx);
                     w.activate_window();
                     this.desks[index]
-                        .1
+                        .desk
                         .update(cx, |desk, cx| desk.pick_session(&event.session_id, w, cx));
                 }
             },
         )
+        .detach();
+        let shell_handle = cx.weak_entity();
+        window.on_window_should_close(cx, move |w, cx| {
+            shell_handle
+                .update(cx, |shell, cx| shell.can_close(w, cx))
+                .unwrap_or(true)
+        });
+        cx.set_global(profile.preferences.project_choices.clone());
+        cx.observe_global::<desktop_projects::ProjectPreferences>(|shell, cx| {
+            let projects = cx.global::<desktop_projects::ProjectPreferences>().clone();
+            shell.profile.update(cx, |profile, _| {
+                if profile.preferences.project_choices != projects {
+                    profile.preferences.project_choices = projects;
+                    profile.save();
+                }
+            });
+        })
         .detach();
         let mut shell = Self {
             #[cfg(feature = "voice")]
@@ -145,18 +165,54 @@ impl Shell {
             address,
             token,
             desks: Vec::new(),
+            account: None,
+            cloud: None,
+            showing_account: false,
             current: None,
             connecting: None,
             error: None,
+            remember: false,
+            restoring_cloud: None,
+            credential_warning: None,
         };
+        shell.restore_account(window, cx);
         if let Some(server) = automatic {
             shell.connect(server, env::var("CODEVISOR_DESKTOP_TOKEN").ok(), window, cx);
-        } else {
+        } else if !shell.resume_server(window, cx) {
             shell
                 .address
                 .update(cx, |input, cx| input.focus(window, cx));
         }
         shell
+    }
+
+    fn can_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if crate::confirm::active(cx) {
+            return false;
+        }
+        let preferences = &self.profile.read(cx).preferences;
+        if !crate::confirm::confirm_quit(
+            cfg!(debug_assertions),
+            !preferences.servers.is_empty() || !self.desks.is_empty(),
+            preferences.settings.confirm_before_quitting,
+        ) {
+            return true;
+        }
+        crate::confirm::ask(
+            crate::confirm::Question::Quit,
+            w,
+            cx,
+            |shell, suppress, w, cx| {
+                if suppress {
+                    shell.profile.update(cx, |profile, _| {
+                        profile.preferences.settings.confirm_before_quitting = false;
+                        profile.save();
+                    });
+                }
+                w.remove_window();
+            },
+        );
+        false
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -165,110 +221,7 @@ impl Shell {
         }
         let address = self.address.read(cx).value().to_string();
         let token = self.token.read(cx).value().to_string();
-        self.connect(address, Some(token), window, cx);
-    }
-
-    fn connect(
-        &mut self,
-        address: String,
-        token: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.error = None;
-        self.connecting = Some(run_in(
-            window,
-            cx,
-            async move {
-                let client = Client::new(&address, token)?;
-                let machine: Machine = client.get("/v1/info").await?;
-                Ok((client, machine))
-            },
-            |this, result, window, cx| {
-                this.connecting = None;
-                match result {
-                    Ok((client, machine)) => {
-                        this.connected(client, machine, window, cx);
-                    }
-                    Err(e) => this.error = Some(format!("{e:#}")),
-                }
-            },
-        ));
-        cx.notify();
-    }
-
-    fn connected(
-        &mut self,
-        client: Client,
-        machine: Machine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.token
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.profile.update(cx, |profile, _| {
-            profile.preferences.last_server = Some(client.base_url().to_owned());
-            profile.save();
-        });
-        let title = machine.name.clone();
-        let desk = cx.new(|cx| {
-            Desk::new(
-                client,
-                machine,
-                self.profile.clone(),
-                self.notifications.clone(),
-                #[cfg(feature = "voice")]
-                self.calls.clone(),
-                window,
-                cx,
-            )
-        });
-        cx.subscribe_in(&desk, window, |this, _, event: &DeskEvent, window, cx| {
-            match event {
-                DeskEvent::Reset => {
-                    this.profile.update(cx, |p, _| {
-                        p.preferences = Default::default();
-                        p.save();
-                    });
-                    this.select(None, window, cx);
-                    this.desks.clear();
-                    this.address.update(cx, |i, cx| i.set_value("", window, cx));
-                    appearance::set("system", cx);
-                }
-                DeskEvent::OtherServer => {
-                    this.select(None, window, cx);
-                    this.address
-                        .update(cx, |input, cx| input.set_value("", window, cx));
-                    this.address.update(cx, |input, cx| input.focus(window, cx));
-                }
-                DeskEvent::Connect(url, token) => {
-                    this.connect(url.clone(), token.clone(), window, cx)
-                }
-            }
-            cx.notify();
-        })
-        .detach();
-        self.desks.push((title, desk));
-        self.select(Some(self.desks.len() - 1), window, cx);
-        cx.notify();
-    }
-
-    fn select(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.current == index {
-            return;
-        }
-        if let Some(i) = self.current {
-            self.desks[i]
-                .1
-                .update(cx, |desk, cx| desk.set_visible(false, window, cx));
-        }
-        self.current = index;
-        if let Some(i) = index {
-            self.desks[i]
-                .1
-                .update(cx, |desk, cx| desk.set_visible(true, window, cx));
-        }
-        cx.notify();
+        self.connect_manually(address, token, window, cx);
     }
 
     fn form(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -316,6 +269,16 @@ impl Shell {
                             .aria_label("Connection token")
                             .disabled(busy),
                     )
+                    .child(
+                        Checkbox::new("save-server")
+                            .label("Remember this connection on this device")
+                            .checked(self.remember)
+                            .disabled(busy)
+                            .on_change(cx.listener(|this, remember, _, cx| {
+                                this.remember = *remember;
+                                cx.notify();
+                            })),
+                    )
                     .when_some(self.error.clone(), |d, error| {
                         d.child(div().text_color(cx.theme().danger).child(error))
                     })
@@ -326,34 +289,95 @@ impl Shell {
                             .loading(busy)
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     )
-                    .children(self.desks.iter().enumerate().map(|(i, (name, _))| {
-                        row()
-                            .id(("connected", i))
-                            .gap_2()
-                            .p_2()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(|d| d.bg(cx.theme().muted))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.select(Some(i), window, cx);
-                                this.error = None;
-                                cx.notify();
-                            }))
-                            .child(icon(IconName::Monitor, 16.))
-                            .child(name.clone())
-                    })),
+                    .when(Self::cloud_origin().is_some(), |d| {
+                        d.child(
+                            Button::new("connect-cloud")
+                                .label(if self.cloud.is_some() {
+                                    "Codevisor Account…"
+                                } else {
+                                    "Sign in to Codevisor Cloud…"
+                                })
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, w, cx| this.show_account(w, cx))),
+                        )
+                    })
+                    .children(self.remembered_rows(cx))
+                    .children(self.connected_rows(cx)),
             )
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(index) = self.current
-            && self.connecting.is_none()
-            && self.error.is_none()
-        {
-            return self.desks[index].1.clone().into_any_element();
-        }
-        self.form(cx).into_any_element()
+        let body = if let Some(index) = self.current {
+            self.desks[index].desk.clone().into_any_element()
+        } else {
+            self.form(cx).into_any_element()
+        };
+        div()
+            .relative()
+            .size_full()
+            .on_action(cx.listener(|shell, _: &crate::desk::menu::Quit, w, cx| {
+                if shell.can_close(w, cx) {
+                    w.remove_window();
+                }
+            }))
+            .on_action(|_: &crate::desk::menu::About, w, cx| {
+                let _response = w.prompt(
+                    gpui::PromptLevel::Info,
+                    "Codevisor Rust Alpha",
+                    Some(concat!(
+                        "Version ",
+                        env!("CARGO_PKG_VERSION"),
+                        "\nA desktop client for macOS, Windows, and Linux."
+                    )),
+                    &["OK"],
+                    cx,
+                );
+            })
+            .on_action(|_: &crate::desk::menu::Minimize, w, _| w.minimize_window())
+            .on_action(|_: &crate::desk::menu::Zoom, w, _| w.zoom_window())
+            .on_action(|_: &crate::desk::menu::FullScreen, w, _| w.toggle_fullscreen())
+            .child(body)
+            .when_some(self.credential_warning.clone(), |d, warning| {
+                d.child(
+                    row()
+                        .absolute()
+                        .bottom_2()
+                        .left_2()
+                        .right_2()
+                        .rounded_lg()
+                        .p_2()
+                        .gap_2()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(div().flex_1().child(warning))
+                        .child(
+                            Button::new("close-credential-warning")
+                                .label("Dismiss")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.credential_warning = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+            .when_some(
+                self.account.as_ref().filter(|_| self.showing_account),
+                |d, account| {
+                    let modal = Overlay::new(account.clone(), 620., 560.);
+                    d.capture_key_down(cx.listener(|this, key: &gpui::KeyDownEvent, w, cx| {
+                        if key.keystroke.key == "escape" {
+                            this.close_account(w, cx);
+                            cx.stop_propagation();
+                            w.prevent_default();
+                        }
+                    }))
+                    .child(
+                        modal.render(cx, cx.listener(|this, _, w, cx| this.close_account(w, cx))),
+                    )
+                },
+            )
     }
 }

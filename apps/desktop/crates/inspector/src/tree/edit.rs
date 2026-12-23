@@ -1,5 +1,5 @@
 use super::*;
-use crate::transfer;
+use crate::{clipboard, transfer};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -20,6 +20,11 @@ impl Edit {
     }
 
     fn request(&self, name: &str) -> anyhow::Result<(String, Value, String)> {
+        let name = if matches!(self, Self::Rename(_)) {
+            name.trim()
+        } else {
+            name
+        };
         anyhow::ensure!(
             paths::valid_leaf(name),
             "Enter a single file or folder name."
@@ -28,6 +33,12 @@ impl Edit {
             Self::File(folder) | Self::Folder(folder) => folder,
             Self::Rename(path) => paths::parent(path),
         };
+        if paths::windows(folder) {
+            anyhow::ensure!(
+                !name.ends_with(['.', ' ']) && !name.contains(['<', '>', ':', '"', '|', '?', '*']),
+                "This name can’t be used on Windows."
+            );
+        }
         let target = paths::absolute(folder, name);
         let (url, body) = match self {
             Self::File(_) => (paths::fs("document", &target), json!({"content":""})),
@@ -38,26 +49,45 @@ impl Edit {
     }
 }
 
+fn rename_selection(name: &str, directory: bool) -> std::ops::Range<usize> {
+    let end = name
+        .rfind('.')
+        .filter(|&i| !directory && i > 0)
+        .unwrap_or(name.len());
+    0..end
+}
+
 impl Tree {
     pub(super) fn begin(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        let initial = match &edit {
-            Edit::Rename(path) => paths::name(path).to_owned(),
-            _ => String::new(),
+        let (initial, selection) = match &edit {
+            Edit::Rename(path) => {
+                let Some(index) = self.model.index(path) else {
+                    return;
+                };
+                self.model.select(index, false, false);
+                self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+                let entry = &self.model.rows[index].entry;
+                (
+                    entry.name.clone(),
+                    rename_selection(&entry.name, entry.is_directory),
+                )
+            }
+            _ => (String::new(), 0..0),
         };
         self.field.update(cx, |input, cx| {
             input.set_value(initial, window, cx);
             input.focus(window, cx);
-            input.select_all(window, cx);
+            input.set_selected_range(selection, cx);
         });
         self.form = Some(edit);
         self.message = None;
         cx.notify();
     }
 
-    pub(super) fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn commit(&mut self, refocus: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -65,6 +95,16 @@ impl Tree {
             return;
         };
         let name = self.field.read(cx).value();
+        if let Edit::Rename(path) = &edit {
+            self.form = None;
+            if refocus {
+                self.focus.focus(window, cx);
+            }
+            cx.notify();
+            if name.trim() == paths::name(path) {
+                return;
+            }
+        }
         let (url, body, target) = match edit.request(&name) {
             Ok(request) => request,
             Err(err) => {
@@ -73,11 +113,8 @@ impl Tree {
                 return;
             }
         };
-        self.focus.focus(window, cx);
-        if matches!(&edit,Edit::Rename(path) if path==&target) {
-            self.form = None;
-            cx.notify();
-            return;
+        if !matches!(edit, Edit::Rename(_)) {
+            self.focus.focus(window, cx);
         }
         self.busy = true;
         self.message = None;
@@ -88,14 +125,23 @@ impl Tree {
             move |this, result, cx| {
                 this.busy = false;
                 match result {
-                    Ok(_) => {
+                    Ok(response) => {
                         this.form = None;
+                        let target = response["path"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or(target);
                         if let Edit::Rename(old) = &edit {
                             let expanded = this.model.open.contains(old);
                             this.model.invalidate(old);
                             if expanded {
                                 this.model.open.insert(target.clone());
                             }
+                            this.model.select_path(&target);
+                            cx.emit(FileRoute::Renamed {
+                                from: old.clone(),
+                                to: target.clone(),
+                            });
                         }
                         let folder = paths::parent(&target);
                         if folder != this.model.root {
@@ -214,6 +260,25 @@ impl Tree {
         .detach();
     }
 
+    pub(super) fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        let items = self
+            .model
+            .selected_roots()
+            .into_iter()
+            .map(|entry| clipboard::Item::entry(&entry.path, &entry.name, entry.is_directory))
+            .collect::<Vec<_>>();
+        if self.busy || items.is_empty() {
+            return;
+        }
+        self.busy = true;
+        self.message = None;
+        clipboard::copy(self.client.clone(), items, cx, |tree, error| {
+            tree.busy = false;
+            tree.message = error;
+        });
+        cx.notify();
+    }
+
     pub(super) fn download(&mut self, entry: &Entry, cx: &mut Context<Self>) {
         let (resource, name) = if entry.is_directory {
             ("archive", format!("{}.tar", entry.name))
@@ -234,7 +299,31 @@ impl Tree {
 
 #[cfg(test)]
 mod tests {
-    use super::Edit;
+    use super::{Edit, rename_selection};
+    #[test]
+    fn rename_preserves_the_last_extension_and_selects_whole_folders_and_dotfiles() {
+        for (name, directory, selected) in [
+            ("日本語.tar.gz", false, "日本語.tar"),
+            (".env", false, ".env"),
+            ("notes.md", true, "notes.md"),
+            ("README", false, "README"),
+        ] {
+            assert_eq!(&name[rename_selection(name, directory)], selected);
+        }
+    }
+    #[test]
+    fn machine_specific_names_cannot_turn_a_windows_rename_into_an_alternate_stream() {
+        let edit = Edit::Rename(r"C:\src\old".into());
+        for invalid in ["new:stream", "name.", "a*b", "a?b", "a|b"] {
+            assert!(edit.request(invalid).is_err(), "{invalid}");
+        }
+        assert_eq!(edit.request("readme.md").unwrap().2, r"C:\src\readme.md");
+        assert_eq!(
+            Edit::Rename("/src/old".into()).request("a:b").unwrap().2,
+            "/src/a:b"
+        );
+    }
+
     #[test]
     fn creates_exclusively_and_renames_within_same_folder() {
         let (url, body, target) = Edit::File("/repo".into()).request("a b").unwrap();
@@ -242,7 +331,7 @@ mod tests {
         assert_eq!(body["content"], "");
         let rename = Edit::Rename(target);
         assert!(rename.request("../move").is_err());
-        let (_, body, _) = rename.request("renamed").unwrap();
+        let (_, body, _) = rename.request("  renamed  ").unwrap();
         assert_eq!(body["to"], "/repo/renamed");
         assert_eq!(body["from"], "/repo/a b");
     }

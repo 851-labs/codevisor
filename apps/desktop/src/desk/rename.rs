@@ -7,6 +7,8 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Value, json};
 
 struct Rename {
+    title: &'static str,
+    submit_label: &'static str,
     original: String,
     input: Entity<InputState>,
 }
@@ -24,7 +26,13 @@ fn changed_name<'a>(original: &str, input: &'a str) -> Option<&'a str> {
 }
 
 impl Rename {
-    fn new(original: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        title: &'static str,
+        submit_label: &'static str,
+        original: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(original.clone()));
         input.update(cx, |field, cx| {
             field.focus(window, cx);
@@ -36,7 +44,12 @@ impl Rename {
             _ => {}
         })
         .detach();
-        Self { original, input }
+        Self {
+            title,
+            submit_label,
+            original,
+            input,
+        }
     }
 
     fn submit(&self, cx: &mut Context<Self>) {
@@ -53,7 +66,7 @@ impl Render for Rename {
         column()
             .p_4()
             .gap_3()
-            .child("Rename workspace")
+            .child(self.title)
             .child(Input::new(&self.input))
             .child(
                 row()
@@ -65,8 +78,8 @@ impl Render for Rename {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Decision::Cancel))),
                     )
                     .child(
-                        pill("save", "Rename", cx)
-                            .child("Rename")
+                        pill("save", self.submit_label, cx)
+                            .child(self.submit_label)
                             .when(!enabled, |button| button.opacity(0.45).cursor_default())
                             .when(enabled, |button| {
                                 button.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
@@ -87,15 +100,13 @@ impl Desk {
             return;
         };
         let path = format!("/v1/workspaces/{}", segment(id));
-        let dialog = cx.new(|cx| Rename::new(workspace.name.clone(), window, cx));
-        cx.subscribe_in(
-            &dialog,
+        self.name_dialog(
+            "Rename workspace",
+            "Rename",
+            workspace.name.clone(),
             window,
-            move |this, _, decision: &Decision, window, cx| {
-                this.dismiss(window, cx);
-                let Decision::Save(name) = decision else {
-                    return;
-                };
+            cx,
+            move |this, name, window, cx| {
                 let body = json!({"name": name, "hasCustomName": true});
                 let client = this.client.clone();
                 let path = path.clone();
@@ -109,6 +120,27 @@ impl Desk {
                     },
                 )
                 .detach();
+            },
+        );
+    }
+    pub(super) fn name_dialog(
+        &mut self,
+        title: &'static str,
+        submit_label: &'static str,
+        original: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_save: impl Fn(&mut Self, &str, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let dialog = cx.new(|cx| Rename::new(title, submit_label, original, window, cx));
+        cx.subscribe_in(
+            &dialog,
+            window,
+            move |this, _, decision: &Decision, window, cx| {
+                this.dismiss(window, cx);
+                if let Decision::Save(name) = decision {
+                    on_save(this, name, window, cx);
+                }
             },
         )
         .detach();

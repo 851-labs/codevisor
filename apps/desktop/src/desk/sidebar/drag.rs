@@ -1,0 +1,256 @@
+use super::{
+    Desk,
+    groups::{self, Id},
+};
+use gpui::{Context, Div, EntityId, Render, Stateful, Window, div, prelude::*, px};
+use gpui_component::ActiveTheme;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Header(Id),
+    Workspace(Id, String),
+    Tab(String, String),
+}
+
+impl Target {
+    fn accepts(&self, from: &Self) -> bool {
+        if self == from {
+            return false;
+        }
+        match (self, from) {
+            (Self::Tab(ws, _), Self::Tab(other, _)) => ws == other,
+            (Self::Header(Id::Custom(_)), Self::Header(Id::Custom(_))) => true,
+            (Self::Header(Id::Project(_)), Self::Header(Id::Project(_))) => true,
+            (Self::Header(Id::Machine(_)), Self::Header(Id::Machine(_))) => true,
+            (Self::Workspace(to, _) | Self::Header(to), Self::Workspace(src, _)) => {
+                *to != Id::Archive && *src != Id::Archive && (!to.nested() || to == src)
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Drag {
+    owner: EntityId,
+    from: Target,
+    title: String,
+}
+
+impl Render for Drag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .rounded(px(8.))
+            .shadow_md()
+            .py_1()
+            .px_2()
+            .bg(cx.theme().background)
+            .max_w(px(280.))
+            .truncate()
+            .child(self.title.clone())
+    }
+}
+
+impl Desk {
+    pub(super) fn draggable(
+        &self,
+        element: Stateful<Div>,
+        target: Target,
+        title: String,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        if !self.editable() && !matches!(target, Target::Tab(..)) {
+            return element;
+        }
+        let owner = cx.entity_id();
+        let on_move = target.clone();
+        let active = self
+            .sections
+            .drop_target
+            .as_ref()
+            .filter(|(t, _)| *t == target && cx.has_active_drag());
+        let element = if matches!(target, Target::Header(Id::List | Id::Pinned)) {
+            element
+        } else {
+            element.on_drag(
+                Drag {
+                    owner,
+                    from: target.clone(),
+                    title,
+                },
+                |d, _, _, cx| cx.new(|_| d.clone()),
+            )
+        };
+        element
+            .on_drag_move::<Drag>(cx.listener(
+                move |desk, event: &gpui::DragMoveEvent<Drag>, _, cx| {
+                    let drag = event.drag(cx);
+                    if drag.owner != owner
+                        || !event.bounds.contains(&event.event.position)
+                        || !on_move.accepts(&drag.from)
+                    {
+                        return;
+                    }
+                    let after = event.event.position.y > event.bounds.center().y;
+                    if desk
+                        .sections
+                        .drop_target
+                        .as_ref()
+                        .is_none_or(|(t, a)| t != &on_move || *a != after)
+                    {
+                        desk.sections.drop_target = Some((on_move.clone(), after));
+                        cx.notify();
+                    }
+                },
+            ))
+            .when_some(active, |d, (_, after)| {
+                let line = d.border_color(cx.theme().primary);
+                if *after {
+                    line.border_b_2()
+                } else {
+                    line.border_t_2()
+                }
+            })
+            .on_drop(cx.listener(move |desk, drag: &Drag, _, cx| {
+                let Some((hover, after)) = desk.sections.drop_target.take() else {
+                    return;
+                };
+                if hover != target || owner != drag.owner || !target.accepts(&drag.from) {
+                    return;
+                }
+                desk.drop_row(&drag.from, &target, after, cx);
+            }))
+    }
+
+    fn drop_row(&mut self, from: &Target, target: &Target, after: bool, cx: &mut Context<Self>) {
+        match (from, target) {
+            (Target::Tab(workspace, source), Target::Tab(_, anchor)) => {
+                if self
+                    .nav
+                    .workspace(workspace)
+                    .is_none_or(|ws| ws.is_archived)
+                {
+                    return;
+                }
+                let Some(layout) = self.state.layouts.get_mut(workspace) else {
+                    return;
+                };
+                let mut ids: Vec<_> = layout
+                    .tabs
+                    .iter()
+                    .map(|t| layout.tab_id(t).to_owned())
+                    .collect();
+                if move_next_to(&mut ids, source, anchor, after) && layout.reorder(ids).is_ok() {
+                    self.save(cx);
+                    cx.notify();
+                }
+            }
+            (Target::Header(Id::Custom(id)), Target::Header(Id::Custom(anchor))) => {
+                let data = &self.sections.data;
+                let mut ids: Vec<_> = data.items.iter().map(|s| s.id).collect();
+                if move_next_to(&mut ids, id, anchor, after)
+                    && let Some(index) = ids.iter().position(|i| i == id)
+                {
+                    self.commit_sections(data.reorder(*id, index), None, None, cx);
+                }
+            }
+            (Target::Header(id), Target::Header(anchor)) => {
+                let mut keys: Vec<_> = self
+                    .listing()
+                    .groups
+                    .into_iter()
+                    .filter(|g| g.id.nested())
+                    .map(|g| g.id.key())
+                    .collect();
+                if move_next_to(&mut keys, &id.key(), &anchor.key(), after) {
+                    let order = &mut self.state.group_order;
+                    for key in &keys {
+                        if !order.contains(key) {
+                            order.push(key.clone());
+                        }
+                    }
+                    let mut ordered = keys.iter();
+                    for key in order.iter_mut().filter(|k| keys.contains(k)) {
+                        if let Some(moved) = ordered.next() {
+                            key.clone_from(moved);
+                        }
+                    }
+                    self.save(cx);
+                    cx.notify();
+                }
+            }
+            (Target::Workspace(old, id), Target::Header(to) | Target::Workspace(to, _)) => {
+                let listing = self.listing();
+                let Some(moving) = listing
+                    .groups
+                    .iter()
+                    .find(|g| &g.id == old)
+                    .and_then(|g| g.roots.iter().find(|w| w.id == *id))
+                else {
+                    return;
+                };
+                let Some(group) = listing.groups.iter().find(|g| &g.id == to) else {
+                    return;
+                };
+                let order = if let Target::Workspace(_, anchor) = target {
+                    match groups::order(moving, group, anchor, after) {
+                        Ok(order) => order,
+                        Err(e) => {
+                            self.notice = Some(e.to_string());
+                            cx.notify();
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+                self.place_workspace(id.clone(), to.clone(), order, cx);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn move_next_to<T: PartialEq>(items: &mut Vec<T>, from: &T, to: &T, after: bool) -> bool {
+    let Some(i) = items.iter().position(|t| t == from) else {
+        return false;
+    };
+    let Some(j) = items.iter().position(|t| t == to) else {
+        return false;
+    };
+    if i == j {
+        return false;
+    }
+    let destination = j - usize::from(i < j) + usize::from(after);
+    if destination == i {
+        return false;
+    }
+    let item = items.remove(i);
+    items.insert(destination, item);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dragging_across_a_tab_preserves_other_tabs_and_ignores_stale_targets() {
+        let mut ids = vec!["a", "b", "c"];
+        assert!(move_next_to(&mut ids, &"a", &"b", true));
+        assert_eq!(ids, ["b", "a", "c"]);
+        assert!(move_next_to(&mut ids, &"c", &"a", false));
+        assert!(!move_next_to(&mut ids, &"c", &"a", false));
+        assert!(!move_next_to(&mut ids, &"c", &"gone", true));
+        assert_eq!(ids, ["b", "c", "a"]);
+    }
+    #[test]
+    fn tab_and_workspace_drops_respect_workspace_and_project_boundaries() {
+        let a = Target::Tab("a".into(), "1".into());
+        assert!(!a.accepts(&Target::Tab("b".into(), "2".into())));
+        let project = Target::Workspace(Id::Project("p".into()), "w".into());
+        assert!(!project.accepts(&Target::Workspace(Id::Project("other".into()), "o".into())));
+        assert!(Target::Header(Id::Pinned).accepts(&project));
+        assert!(!Target::Header(Id::Archive).accepts(&project));
+        assert!(!Target::Header(Id::Pinned).accepts(&a));
+    }
+}

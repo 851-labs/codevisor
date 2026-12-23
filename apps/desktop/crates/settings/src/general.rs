@@ -1,50 +1,7 @@
 use super::*;
-use serde::Serialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SETTINGS: &str = "/v1/sync/settings";
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase")]
-pub struct SettingsPreferences {
-    pub theme: String,
-    pub confirm_before_quitting: bool,
-    pub confirm_before_closing_working_chat: bool,
-    pub notifications_enabled: bool,
-    pub system_notifications_enabled: bool,
-    pub notification_sounds_enabled: bool,
-    pub chat_finished_sound_path: String,
-    pub action_required_sound_path: String,
-    pub custom_sounds: Vec<String>,
-    pub alpha_updates_enabled: bool,
-}
-
-impl Default for SettingsPreferences {
-    fn default() -> Self {
-        let sound = notifications::default_sound().to_owned();
-        Self {
-            theme: "system".into(),
-            confirm_before_quitting: true,
-            confirm_before_closing_working_chat: true,
-            notifications_enabled: true,
-            system_notifications_enabled: true,
-            notification_sounds_enabled: true,
-            chat_finished_sound_path: sound.clone(),
-            action_required_sound_path: sound,
-            custom_sounds: vec![],
-            alpha_updates_enabled: false,
-        }
-    }
-}
-
-impl Action {
-    pub(super) fn preference(edit: impl Fn(&mut SettingsPreferences) + 'static) -> Self {
-        Self::new(move |pane, cx| {
-            edit(&mut pane.preferences);
-            pane.changed(cx);
-        })
-    }
-}
 
 #[derive(Deserialize)]
 struct Synced {
@@ -120,63 +77,35 @@ pub(super) fn write_setting(path: &'static str, key: String, value: Value) -> Ac
 }
 
 struct General(Option<Synced>);
+
+pub(super) fn local() -> Box<dyn Screen> {
+    Box::new(General(None))
+}
+
 pub(super) async fn load(client: &Client) -> Result<Box<dyn Screen>> {
     Ok(Box::new(General(client.get(SETTINGS).await.ok())))
 }
 
 impl Screen for General {
     fn body(&self, ui: &Ui) -> Div {
-        let p = &ui.pane.preferences;
-        let themes = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
-        let theme = themes
-            .iter()
-            .find(|(id, _)| *id == p.theme)
-            .map_or("System", |t| t.1);
-        let options = themes
-            .into_iter()
-            .map(|(id, label)| {
-                (
-                    label.into(),
-                    id == p.theme,
-                    Action::new(move |pane, cx| {
-                        pane.preferences.theme = id.into();
-                        cx.emit(SettingsEvent::Theme(id.into()));
-                        pane.changed(cx);
-                    }),
-                )
-            })
-            .collect();
-        let quit = ui.toggle(
-            "quit",
-            "Ask before quitting",
-            p.confirm_before_quitting,
-            Action::preference(|p| p.confirm_before_quitting = !p.confirm_before_quitting),
-        );
-        let working = ui.toggle(
-            "close-chat",
-            "Ask before closing a working chat",
-            p.confirm_before_closing_working_chat,
-            Action::preference(|p| {
-                p.confirm_before_closing_working_chat = !p.confirm_before_closing_working_chat
-            }),
-        );
-        let general = ui.section("General", vec![
-            ui.line("Appearance", "").child(ui.menu("theme", theme, options)),
-            ui.line("Ask before quitting", "").child(quit),
-            ui.line("Ask before closing a working chat", "").child(working),
-        ]).child(ui.note("Shows a confirmation when you quit, or close a chat while its agent is still working."));
-        let mut view = ui.stack().child(general);
+        let mut view = ui.stack().child(preferences::section(&ui.local()));
         if let Some(settings) = &self.0 {
             view = view
                 .child(retention(ui, settings))
                 .children(permissions(ui))
                 .child(privacy(ui, settings));
+        } else if ui.pane.loading.is_some() {
+            view = view
+                .child(ui.empty("Loading privacy and chat retention…"))
+                .children(permissions(ui));
         } else {
-            view = view.children(permissions(ui)).child(ui.section(
-                "Synced Settings",
-                vec![ui.line("Unable to load privacy and chat retention.","")
-                .child(ui.button("retry-sync","Retry",Action::new(SettingsPane::refresh)))],
-            ));
+            let retry = ui.button("retry-sync", "Retry", Action::new(SettingsPane::refresh));
+            let warning = ui
+                .line("Unable to load privacy and chat retention.", "")
+                .child(retry);
+            view = view
+                .children(permissions(ui))
+                .child(ui.section("Synced Settings", vec![warning]));
         }
         let delete = Action::event(SettingsEvent::DeleteAppData).confirm(
             "Delete Codevisor’s app data on this device?",
@@ -434,16 +363,6 @@ impl Screen for Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn preferences_round_trip_and_missing_keys_use_swift_defaults() {
-        let preferences: SettingsPreferences =
-            serde_json::from_value(json!({"theme":"dark","notificationsEnabled":false})).unwrap();
-        assert!(
-            preferences.confirm_before_quitting && preferences.confirm_before_closing_working_chat
-        );
-        assert!(!preferences.notifications_enabled);
-        assert_eq!(serde_json::to_value(preferences).unwrap()["theme"], "dark");
-    }
 
     #[test]
     fn sync_writes_only_the_changed_key_and_advances_past_tombstones() {

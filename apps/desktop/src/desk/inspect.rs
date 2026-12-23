@@ -9,7 +9,10 @@ pub(super) struct Details {
 }
 impl Desk {
     pub(super) fn update_inspector(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(ws) = self.workspace().filter(|_| self.state.inspector) else {
+        let Some(ws) = self
+            .workspace()
+            .filter(|ws| !ws.is_archived && self.state.inspector)
+        else {
             self.inspector = None;
             return;
         };
@@ -24,11 +27,16 @@ impl Desk {
             .directory(ws, self.current())
             .unwrap_or_default()
             .to_owned();
-        if self
+        let active = self
+            .current()
+            .filter(|p| p.provider_id == "codevisor" && p.pane_type == "file")
+            .and_then(|p| p.resource_id.clone());
+        if let Some(i) = self
             .inspector
             .as_ref()
-            .is_some_and(|i| i.workspace == workspace && i.session == session && i.cwd == cwd)
+            .filter(|i| i.workspace == workspace && i.session == session && i.cwd == cwd)
         {
+            i.view.update(cx, |v, cx| v.set_active_file(active, cx));
             return;
         }
         let view = cx.new(|cx| {
@@ -41,6 +49,7 @@ impl Desk {
                 cx,
             )
         });
+        view.update(cx, |v, cx| v.set_active_file(active, cx));
         cx.subscribe_in(&view, w, |this, _, e, w, cx| this.inspect_event(e, w, cx))
             .detach();
         self.inspector = Some(Details {

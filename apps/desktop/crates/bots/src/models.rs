@@ -26,6 +26,23 @@ pub(crate) struct Capability {
 pub(crate) struct Harness {
     pub id: String,
     pub name: String,
+    enabled: Option<bool>,
+    readiness: Option<Readiness>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Readiness {
+    state: String,
+}
+
+impl Harness {
+    fn available(&self) -> bool {
+        self.enabled != Some(false)
+            && self
+                .readiness
+                .as_ref()
+                .is_none_or(|status| status.state == "ready")
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -60,12 +77,39 @@ struct ConfigReply {
 }
 
 impl Catalog {
-    pub async fn load(client: &Client, editing: Option<&Bot>) -> Result<Self> {
-        let filter = editing.map(|bot| bot.harness_id.as_str());
-        let selections = editing
-            .map(|bot| bot.config_selections.clone())
-            .unwrap_or_default();
-        Self::fetch(client, filter, &selections).await
+    pub async fn load(
+        client: &Client,
+        editing: Option<&Bot>,
+        preferred: Option<(String, String)>,
+    ) -> Result<Self> {
+        if let Some(bot) = editing {
+            return Self::fetch(client, Some(&bot.harness_id), &bot.config_selections).await;
+        }
+        let mut catalog = Self::fetch(client, None, &Selections::new()).await?;
+        catalog.seed(preferred);
+        if let Some(active) = catalog.harnesses.get_mut(catalog.active) {
+            active.resolve(client).await;
+        }
+        Ok(catalog)
+    }
+
+    fn seed(&mut self, preferred: Option<(String, String)>) {
+        let Some((harness, value)) = preferred else {
+            return;
+        };
+        if let Some(index) = self
+            .harnesses
+            .iter()
+            .position(|cap| cap.harness.id == harness)
+        {
+            self.active = index;
+            let active = &mut self.harnesses[index];
+            if let Some(model) = active.options.iter_mut().find(|field| field.is_model())
+                && model.supports(&value)
+            {
+                model.current_value = value;
+            }
+        }
     }
 
     async fn fetch(
@@ -80,8 +124,11 @@ impl Catalog {
     }
 
     fn normalize(&mut self, filter: Option<&str>, selections: &Selections) {
-        self.harnesses
-            .retain(|cap| filter.is_none_or(|id| id == cap.harness.id) && cap.model().is_some());
+        self.harnesses.retain(|cap| {
+            cap.harness.available()
+                && filter.is_none_or(|id| id == cap.harness.id)
+                && cap.model().is_some()
+        });
         for capability in &mut self.harnesses {
             capability.apply(selections);
         }
@@ -91,14 +138,9 @@ impl Catalog {
         self.harnesses.get(self.active)
     }
 
-    /// Selecting an existing bot's configuration changes that session immediately.
-    /// For new bots only model changes need a server-side capability resolution.
-    pub async fn choose(
-        mut self,
-        pick: Pick,
-        session: Option<String>,
-        client: &Client,
-    ) -> Result<Self> {
+    /// Draft parameters are local. Model changes and all existing session
+    /// updates keep the previous selection intact until the request completes.
+    pub fn choose(&mut self, pick: Pick, session: Option<String>) -> Result<Option<Pending>> {
         let Some(index) = self
             .harnesses
             .iter()
@@ -106,49 +148,100 @@ impl Catalog {
         else {
             anyhow::bail!("This harness is no longer available.");
         };
-        let cap = &mut self.harnesses[index];
-        let Some(field) = cap.options.iter_mut().find(|field| field.id == pick.field) else {
+        let capability = &mut self.harnesses[index];
+        let Some(slot) = capability
+            .options
+            .iter()
+            .position(|field| field.id == pick.field)
+        else {
             anyhow::bail!("This option is no longer available.");
         };
+        let field = &mut capability.options[slot];
         ensure!(
             field.supports(&pick.value),
             "The selected value is no longer available."
         );
-        let is_model = field.is_model();
-        field.current_value.clone_from(&pick.value);
-        self.active = index;
+        ensure!(
+            index == self.active || session.is_none() && field.is_model(),
+            "Choose a model for this harness first."
+        );
+        if index == self.active && field.current_value == pick.value {
+            return Ok(None);
+        }
+        if session.is_none() && !field.is_model() {
+            field.current_value = pick.value;
+            return Ok(None);
+        }
+        let mut capability = capability.clone();
+        capability.options[slot].current_value = pick.value;
+        Ok(Some(Pending {
+            capability,
+            slot,
+            session,
+        }))
+    }
 
-        if let Some(session) = session {
-            let path = format!("/v1/sessions/{}/config", segment(&session));
-            let reply: ConfigReply = client
-                .post(
-                    &path,
-                    &json!({
-                        "configId": pick.field, "value": pick.value
-                    }),
-                )
-                .await?;
+    pub fn accept(&mut self, capability: Capability) {
+        if let Some(index) = self
+            .harnesses
+            .iter()
+            .position(|c| c.harness.id == capability.harness.id)
+        {
+            self.harnesses[index] = capability;
+            self.active = index;
+        }
+    }
+}
+
+pub(crate) struct Pending {
+    capability: Capability,
+    slot: usize,
+    session: Option<String>,
+}
+
+impl Pending {
+    pub fn model_name(&self) -> Option<&str> {
+        let field = &self.capability.options[self.slot];
+        field.is_model().then(|| field.current_name())
+    }
+
+    fn session_request(&self) -> Option<(String, serde_json::Value)> {
+        let path = format!("/v1/sessions/{}/config", segment(self.session.as_ref()?));
+        let field = &self.capability.options[self.slot];
+        Some((
+            path,
+            json!({"configId": field.id, "value": field.current_value}),
+        ))
+    }
+
+    pub async fn resolve(mut self, client: &Client) -> Result<Capability> {
+        if let Some((path, body)) = self.session_request() {
+            let reply: ConfigReply = client.post(&path, &body).await?;
             if reply.config_options.iter().any(Field::is_model) {
-                cap.options = reply.config_options;
-                cap.apply(&Selections::new());
-                return Ok(self);
+                self.capability.options = reply.config_options;
+                self.capability.apply(&Selections::new());
+                return Ok(self.capability);
             }
         }
-
-        if is_model {
-            let selections = Selections::from([(pick.field, pick.value)]);
-            // A timed-out inspection can still use the advertised catalog and the user's pick.
-            if let Ok(resolved) = Self::fetch(client, Some(&pick.harness), &selections).await
-                && let Some(updated) = resolved.harnesses.into_iter().next()
-            {
-                *cap = updated;
-            }
+        if self.model_name().is_some() {
+            self.capability.resolve(client).await;
         }
-        Ok(self)
+        Ok(self.capability)
     }
 }
 
 impl Capability {
+    async fn resolve(&mut self, client: &Client) {
+        let Some(model) = self.model() else { return };
+        let selections = Selections::from([(model.id.clone(), model.current_value.clone())]);
+        // A timed-out inspection can still use the advertised catalog and the user's pick.
+        if let Ok(resolved) = Catalog::fetch(client, Some(&self.harness.id), &selections).await
+            && let Some(updated) = resolved.harnesses.into_iter().next()
+        {
+            *self = updated;
+        }
+    }
+
     pub fn model(&self) -> Option<&Field> {
         self.options.iter().find(|field| field.is_model())
     }

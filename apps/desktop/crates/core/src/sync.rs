@@ -13,7 +13,7 @@ use tokio::{
 
 #[derive(Debug)]
 pub enum Update {
-    Snapshot(Machine, Navigation),
+    Snapshot(Machine, Box<Navigation>),
     Delta(Box<Delta>),
     Catalog,
     Bots,
@@ -143,7 +143,8 @@ async fn follow(client: &Client, tx: &mpsc::Sender<Update>) -> Result<()> {
         tokio::try_join!(client.get("/v1/info"), client.get("/v1/navigation"))?;
     snapshot.normalize();
     let mut cursor = snapshot.event_cursor;
-    tx.send(Update::Snapshot(machine, snapshot)).await?;
+    tx.send(Update::Snapshot(machine, Box::new(snapshot)))
+        .await?;
     let mut socket = client
         .socket(&format!("/v1/events/socket?since={cursor}&sync=1"))
         .await?;
@@ -215,6 +216,12 @@ fn decode(cursor: &mut u64, bytes: &[u8]) -> Result<Option<Update>> {
     Ok(update)
 }
 
+impl Delta {
+    pub fn sessions(&self) -> &[crate::navigation::Session] {
+        &self.changes.sessions
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,11 +256,5 @@ mod tests {
         assert_eq!(cursor, 10);
         assert!(decode(&mut cursor, update).unwrap().is_none());
         assert!(decode(&mut cursor, br#"{"kind":"keepalive","id":12}"#).is_err());
-    }
-}
-
-impl Delta {
-    pub fn sessions(&self) -> &[crate::navigation::Session] {
-        &self.changes.sessions
     }
 }

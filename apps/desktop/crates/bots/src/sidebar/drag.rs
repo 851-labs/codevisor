@@ -36,6 +36,9 @@ impl BotSidebar {
         index: usize,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        if !self.can_edit_sections() {
+            return row;
+        }
         let owner = cx.entity_id();
         let target = item.clone();
         row.on_drag(
@@ -54,39 +57,48 @@ impl BotSidebar {
             }
         })
         .on_drop(cx.listener(move |sidebar, drag: &Drag, window, cx| {
-            if owner != drag.owner || drag.item == item || sidebar.writing {
+            if owner != drag.owner || drag.item == item || !sidebar.can_edit_sections() {
                 return;
             }
-            let after = sidebar
-                .list
-                .bounds_for_item(index)
-                .is_some_and(|b| window.mouse_position().y > b.center().y);
-            let sections = &sidebar.roster.sections;
-            match (&drag.item, &item) {
-                (Item::Bot(id), Item::Bot(anchor)) => {
-                    sidebar.place(sidebar.roster.placement(id, anchor, after), cx)
+            let Some(&row) = sidebar.rows.get(index) else {
+                return;
+            };
+            // A refresh may have reused this list index during the drag.
+            let same_target = match &item {
+                Item::Bot(id) => sidebar.roster.bot(row).is_some_and(|bot| &bot.id == id),
+                Item::Section(id) => row == super::roster::Row::Section(*id),
+            };
+            if !same_target {
+                return;
+            }
+            let Some(bounds) = sidebar.list.bounds_for_item(index) else {
+                return;
+            };
+            let y = window.mouse_position().y;
+            match &drag.item {
+                Item::Bot(id) => {
+                    let placement =
+                        sidebar
+                            .roster
+                            .placement(&sidebar.rows, id, index, y > bounds.center().y);
+                    sidebar.place(placement, cx);
                 }
-                (Item::Bot(id), Item::Section(section)) => {
-                    sidebar.change_sections(Ok(sections.move_bot(id, Some(*section))), cx)
-                }
-                (Item::Section(id), target) => {
-                    let section = match target {
-                        Item::Section(s) => Some(*s),
-                        Item::Bot(bot) => sections.membership(bot),
-                    };
-                    let dest = sections
-                        .items
-                        .iter()
-                        .filter(|s| s.id != *id)
-                        .position(|s| Some(s.id) == section);
+                Item::Section(id) => {
+                    let dest =
+                        sidebar
+                            .roster
+                            .section_index(&sidebar.rows, *id, index, |first, last| {
+                                let top =
+                                    sidebar.list.bounds_for_item(first).unwrap_or(bounds).top();
+                                let bottom = sidebar
+                                    .list
+                                    .bounds_for_item(last)
+                                    .unwrap_or(bounds)
+                                    .bottom();
+                                y > (top + bottom) / 2.
+                            });
                     if let Some(i) = dest {
-                        sidebar.change_sections(
-                            sections.reorder(
-                                *id,
-                                i + usize::from(after || matches!(target, Item::Bot(_))),
-                            ),
-                            cx,
-                        );
+                        sidebar.change_sections(sidebar.roster.sections.reorder(*id, i), cx);
                     }
                 }
             }

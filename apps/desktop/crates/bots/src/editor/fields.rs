@@ -1,9 +1,10 @@
-use super::{Destination, Editor, Operation};
+use super::{Editor, Operation};
 use crate::{
     models::{Catalog, Field, Pick},
+    search::SearchMenu,
     sheet,
 };
-use desktop_ui::{muted, row};
+use desktop_ui::{icon, muted, row};
 use gpui::{Anchor, Context, Div, WeakEntity, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
@@ -12,6 +13,7 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
     spinner::Spinner,
 };
+use gpui_kit_assets::IconName;
 
 impl Editor {
     pub(super) fn identity(&self, cx: &Context<Self>) -> Div {
@@ -30,32 +32,31 @@ impl Editor {
         if self.setup.is_some() {
             return row().child(Spinner::new().small());
         }
-        if self.destinations.is_empty() {
+        if self.machine.is_none() || self.target.edited().is_some() {
             return muted(self.machine_name().to_owned(), cx).truncate();
         }
-        let local_name = self
-            .machine
-            .as_ref()
-            .map(|m| m.name.clone())
-            .unwrap_or_default();
-        let machines = self.destinations.clone();
-        let selected = self.destination.as_ref().map(|m| m.id.clone());
-        let editor = cx.weak_entity();
+        if self.destinations.is_empty() {
+            return row()
+                .min_w_0()
+                .gap(px(5.))
+                .child(icon(IconName::Monitor, 12.).text_color(cx.theme().muted_foreground))
+                .child(gpui::div().truncate().child(self.machine_name().to_owned()));
+        }
+        let trigger = dropdown("machine", self.machine_name(), self.operation.is_some())
+            .ghost()
+            .dropdown_caret(false)
+            .icon(IconName::Monitor)
+            .accessibility_label(format!("Machine, {}", self.machine_name()));
         row().child(
-            dropdown("machine", self.machine_name(), self.operation.is_some())
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                    let local = destination_item(local_name.clone(), None, &editor)
-                        .checked(selected.is_none());
-                    let mut menu = menu.item(local);
-                    for machine in &machines {
-                        menu = menu.item(
-                            destination_item(machine.name.clone(), Some(machine.clone()), &editor)
-                                .checked(selected.as_ref() == Some(&machine.id))
-                                .disabled(!machine.online),
-                        );
+            SearchMenu::popup("bot-machine", trigger, self.machine_menu.as_ref(), cx)
+                .on_open_change(cx.listener(|editor, open, window, cx| {
+                    if *open {
+                        editor.pick_machine(window, cx);
+                    } else {
+                        editor.machine_menu = None;
+                        cx.notify();
                     }
-                    menu
-                }),
+                })),
         )
     }
 
@@ -69,15 +70,21 @@ impl Editor {
                     .child(muted("Loading Models…", cx))
                     .child(Spinner::new().small())
             } else {
+                let message = if self.catalog.is_none() {
+                    "Couldn’t load models."
+                } else {
+                    "No signed-in harnesses on this machine."
+                };
                 row()
                     .min_h(px(38.))
                     .justify_between()
-                    .child(muted("No signed-in harnesses on this machine.", cx))
+                    .child(muted(message, cx))
                     .child(
                         Button::new("reload-models")
                             .ghost()
                             .small()
                             .label("Retry")
+                            .disabled(self.operation.is_some())
                             .on_click(cx.listener(|editor, _, _, cx| editor.load(cx))),
                     )
             };
@@ -95,13 +102,39 @@ impl Editor {
                 cx,
             ));
         }
-        group.child(fields)
+        group.child(fields).when_some(
+            self.destination
+                .as_ref()
+                .filter(|_| self.peer_client().is_none()),
+            |group, to| {
+                let source = self
+                    .machine
+                    .as_ref()
+                    .map_or("the source machine", |m| m.name.as_str());
+                group.child(
+                    muted(
+                        format!(
+                            "Showing models from {source}. {} must support the selected model.",
+                            to.name
+                        ),
+                        cx,
+                    )
+                    .text_size(px(12.)),
+                )
+            },
+        )
     }
 
     fn model_field(&self, label: &str, field: &Field, model: bool, cx: &Context<Self>) -> Div {
         let editor = cx.weak_entity();
         let field_id = field.id.clone();
-        let popup = dropdown(&field.id, field.current_name(), self.operation.is_some())
+        let pending = match &self.operation {
+            Some(Operation::Resolving { model: Some(name) }) if model => Some(name.as_str()),
+            _ => None,
+        };
+        let value = pending.unwrap_or_else(|| field.current_name());
+        let popup = dropdown(&field.id, value, self.operation.is_some())
+            .accessibility_label(format!("{label}, {value}"))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                 let Some(view) = editor.upgrade() else {
                     return menu;
@@ -115,10 +148,9 @@ impl Editor {
             row()
                 .min_w_0()
                 .gap(px(6.))
-                .when(
-                    model && matches!(self.operation, Some(Operation::Resolving)),
-                    |d| d.child(Spinner::new().small().color(cx.theme().muted_foreground)),
-                )
+                .when(pending.is_some(), |d| {
+                    d.child(Spinner::new().small().color(cx.theme().muted_foreground))
+                })
                 .child(popup),
         )
     }
@@ -131,21 +163,6 @@ fn dropdown(id: &str, label: &str, disabled: bool) -> Button {
         .max_w(px(245.))
         .dropdown_caret(true)
         .disabled(disabled)
-}
-
-fn destination_item(
-    label: String,
-    destination: Option<Destination>,
-    editor: &WeakEntity<Editor>,
-) -> PopupMenuItem {
-    let editor = editor.clone();
-    PopupMenuItem::new(label).on_click(move |_, _, cx| {
-        let _ = editor.update(cx, |editor, cx| {
-            editor.destination = destination.clone();
-            editor.error = None;
-            cx.notify();
-        });
-    })
 }
 
 fn choices(

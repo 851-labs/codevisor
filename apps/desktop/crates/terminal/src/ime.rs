@@ -1,16 +1,11 @@
 use std::ops::Range;
 
-use alacritty_terminal::term::TermMode;
 use gpui::{
-    Bounds, ClipboardEntry, ClipboardItem, Context, EntityInputHandler, ExternalPaths, Pixels,
-    Point, PromptLevel, UTF16Selection, Window,
+    Bounds, ClipboardItem, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window,
 };
 use unicode_width::UnicodeWidthStr;
 
-use crate::{
-    TerminalPane,
-    engine::{ClipboardRequest, Command},
-};
+use crate::TerminalPane;
 
 #[derive(Default, Clone)]
 pub(super) struct Composition {
@@ -38,6 +33,17 @@ impl Composition {
         self.text[..self.boundary(offset).0].width()
     }
 
+    fn commit(&mut self, range: Option<Range<usize>>, text: &str) -> Option<String> {
+        // During composition a lone C0 key (especially Return) operates the
+        // candidate picker. The actual commit arrives separately.
+        if !self.text.is_empty() && matches!(text.as_bytes(), [0..=0x1f]) {
+            return None;
+        }
+        self.replace(range, text, None);
+        let committed = std::mem::take(self).text;
+        (!committed.is_empty()).then_some(committed)
+    }
+
     fn replace(&mut self, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>) {
         let range = range.unwrap_or(0..self.len());
         let (start, units) = self.boundary(range.start);
@@ -50,6 +56,10 @@ impl Composition {
 }
 
 impl EntityInputHandler for TerminalPane {
+    fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+        self.writable() && self.focused(window)
+    }
+
     fn text_for_range(
         &mut self,
         range: Range<usize>,
@@ -92,9 +102,10 @@ impl EntityInputHandler for TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ime.replace(range, text, None);
-        let committed = std::mem::take(&mut self.ime).text;
-        if !committed.is_empty() {
+        if !self.writable() || !self.focused(window) {
+            return;
+        }
+        if let Some(committed) = self.ime.commit(range, text) {
             self.input(committed);
         }
         window.notify_text_input_changed(&self.handle);
@@ -109,6 +120,9 @@ impl EntityInputHandler for TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.writable() || !self.focused(window) {
+            return;
+        }
         self.ime.replace(range, text, selection);
         window.notify_text_input_changed(&self.handle);
         cx.notify();
@@ -152,141 +166,7 @@ impl EntityInputHandler for TerminalPane {
     }
 
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(paths) = item.entries().iter().find_map(|item| match item {
-            ClipboardEntry::ExternalPaths(paths) => Some(paths),
-            _ => None,
-        }) {
-            self.paste_paths(paths, window, cx);
-        } else if let Some(text) = item.text() {
-            self.paste_text(text, window, cx);
-        }
-    }
-}
-
-impl TerminalPane {
-    pub(super) fn request_clipboard(
-        &mut self,
-        request: ClipboardRequest,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.visible
-            || self.exited
-            || self.clipboard_prompt.is_some()
-            || !self.handle.is_focused(window)
-            || !window.is_window_active()
-        {
-            return;
-        }
-        let Some(commands) = self.worker.as_ref().map(|w| w.commands.clone()) else {
-            return;
-        };
-        let approval = window.prompt(PromptLevel::Warning, "Authorize Clipboard Access",
-            Some("An application in this terminal is attempting to read your clipboard. Its contents will be sent to the server."),
-            &["Cancel", "Allow"], cx);
-        self.clipboard_prompt = Some(cx.spawn(async move |this, cx| {
-            if approval.await == Ok(1)
-                && let Ok(Some(read)) = this.update_in(cx, |pane, window, cx| {
-                    (pane.visible && !pane.exited && pane.handle.is_focused(window))
-                        .then(|| cx.read_from_clipboard_async())
-                })
-                && let Ok(Some(item)) = read.await
-                && let Some(text) = item.text()
-            {
-                let _ = commands.try_send(Command::ClipboardReply(request, text));
-            }
-            let _ = this.update(cx, |pane, _| pane.clipboard_prompt = None);
-        }));
-    }
-
-    pub(super) fn paste_paths(
-        &mut self,
-        paths: &ExternalPaths,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.exited || !self.visible {
-            return;
-        }
-        self.focus(window, cx);
-        let data = paths
-            .paths()
-            .iter()
-            .map(|path| quote_path(&path.to_string_lossy()))
-            .collect::<Vec<_>>()
-            .join(" ");
-        self.paste_text(data, window, cx);
-        cx.stop_propagation();
-    }
-
-    pub(super) fn paste_clipboard(&self, window: &Window, cx: &mut Context<Self>) {
-        let Some(commands) = self.worker.as_ref().map(|worker| worker.commands.clone()) else {
-            return;
-        };
-        let read = cx.read_from_clipboard_async();
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Some(item)) = read.await {
-                let _ = this.update_in(cx, |pane, window, cx| {
-                    if pane.visible
-                        && pane
-                            .worker
-                            .as_ref()
-                            .is_some_and(|w| commands.same_channel(&w.commands))
-                    {
-                        pane.paste(item, window, cx);
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn paste_text(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.exited || text.is_empty() {
-            return;
-        }
-        let Some(worker) = &self.worker else {
-            return;
-        };
-        let bracketed = self.mode().contains(TermMode::BRACKETED_PASTE);
-        let confirm = !bracketed && text.contains(['\r', '\n']);
-        let paste = Command::Paste { text, bracketed };
-        if !confirm {
-            self.command(paste);
-            return;
-        }
-        let response = window.prompt(
-            PromptLevel::Warning,
-            "Paste multiple lines into Terminal?",
-            Some("This text contains line breaks and may run commands."),
-            &["Paste", "Cancel"],
-            cx,
-        );
-        let commands = worker.commands.clone();
-        cx.spawn(async move |_, _| {
-            if response.await == Ok(0) {
-                let _ = commands.try_send(paste);
-            }
-        })
-        .detach();
-    }
-}
-
-fn quote_path(path: &str) -> String {
-    let escape = if cfg!(target_os = "windows") {
-        "''"
-    } else {
-        "'\\''"
-    };
-    format!("'{}'", path.replace("'", escape))
-}
-
-pub(super) fn paste_data(text: &str, bracketed: bool) -> String {
-    let clean = text.replace(['\x1b', '\u{9b}', '\0'], "");
-    if bracketed {
-        format!("\x1b[200~{clean}\x1b[201~")
-    } else {
-        clean.replace("\r\n", "\r").replace('\n', "\r")
+        self.paste_item(item, window, cx);
     }
 }
 
@@ -311,11 +191,14 @@ mod tests {
     }
 
     #[test]
-    fn paste_normalizes_shell_returns_and_cannot_break_out_of_bracketed_mode() {
-        assert_eq!(paste_data("a\r\nb\nc", false), "a\rb\rc");
-        assert_eq!(
-            paste_data("a\x1b[201~\n\0b", true),
-            "\x1b[200~a[201~\nb\x1b[201~"
-        );
+    fn ime_control_events_do_not_send_a_return_or_discard_the_composition() {
+        let mut ime = Composition::default();
+        ime.replace(None, "かな", Some(1..2));
+        for control in ["\r", "\x1b", "\t", "\x08"] {
+            assert_eq!(ime.commit(None, control), None);
+            assert_eq!(ime.text, "かな");
+        }
+        assert_eq!(ime.commit(None, "仮名").as_deref(), Some("仮名"));
+        assert_eq!(ime.commit(None, "\r").as_deref(), Some("\r"));
     }
 }
