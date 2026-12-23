@@ -12,9 +12,9 @@ Codevisor Cloud uses the same runner across Linux sandbox providers, including t
 
 Cloud passes a single-use invite over standard input. After redemption, the joining machine receives its project, the sandbox chat key, a reference to the selected Codex account, and a GitHub token for cloning if one is available. The runner fetches Codex tokens on demand. Cloud keeps the chat key encrypted with the other sandbox secrets.
 
-During an active chat the managed runner checks the Git branch, commit and working tree. It waits 10 seconds between checks and checks again when the last turn ends. Changes trigger an encrypted checkpoint in Cloud. The checks use a temporary Git index and leave staged files alone. Cloud also checks for completed chat activity on its maintenance cycle and saves a fresh copy before explicit destruction.
+Git is the source for a replacement checkout. The runner checks the current branch during live turns and when the last turn ends. It sends Cloud only the branch name when it finds a corresponding remote-tracking ref on `origin`. It never pushes work automatically. Local commits, edits, untracked files and private Codex session files stay on the sandbox disk.
 
-After machine loss, a trusted device shares the latest archive with the replacement. Unpushed work is limited to a 32 MiB Git bundle. Ignored files, edits after the last successful checkpoint and the distinction between staged and unstaged changes do not survive machine loss. If no checkpoint exists, a replacement can recover chat history and a fresh checkout.
+A replacement clones the repository and checks out the last reported branch from `origin`. If that branch is missing it tries the workspace branch (`codevisor/<project ID>`), then uses the repository's default branch as the starting point. A scratch project without a repository starts empty. Push work to the project remote before releasing a sandbox.
 
 Extract the core archive into a clean directory. Use a single build and architecture for all archives. Check each archive against its adjacent SHA-256 file before extracting.
 
@@ -33,13 +33,13 @@ With the network archive installed, the Swift client can open a session, send te
 
 This path is experimental. The managed runner exposes one project and Codex. Attachments and full app navigation still need the server. A steering request queues the message if a turn is active.
 
-To reopen a native chat on a replacement, provision the same chat key and checkout path with fresh machine credentials. Cloud verifies the managed replacement and retirement of the previous machine on open. A new chat key cannot read the old transcript.
-
 ## Recovering a chat
 
-Cloud stores the encrypted transcript and launch settings for chats created through `POST /api/chats`. A restart reuses the local agent session when available. After disk loss, the next prompt starts a new session with a recap of the most recent user and assistant messages. The recap stays out of the visible transcript. It uses up to 50 messages and a 24,000-character text budget.
+Codevisor Cloud keeps the project identity, branch and chat key encrypted separately from the sandbox assignment. Cloud stores chat transcripts and launch settings. Messages and tool output can contain code. The runner does not upload the working tree, Git bundles or raw Codex rollout files. Restoring an older device-sealed archive still requires a trusted device.
 
-When Cloud replaces a managed sandbox, send the next prompt to the same chat ID. Cloud checks the old machine's credential has been revoked and wraps the chat key for the replacement. The replacement keeps only the wrapped key on disk. Its checkout must be available at the original path.
+When the provider reports a missing machine and the old runner is offline, Cloud replaces it during maintenance for live chats or on wake for idle workspaces. Cloud revokes the old credential and reconnects the same chat IDs. A lost turn is marked interrupted. Queued prompts can continue without replaying that turn.
+
+Waking with an intact disk reuses the local Codex session. On a fresh disk the next prompt starts a new agent session with a recap from Cloud of up to 50 recent messages and 24,000 characters. The recap stays out of the visible transcript.
 
 For a manual move between independently provisioned runners, supply the same chat key to the target. Once it connects to Cloud, send an authenticated `POST /api/chats/:chatId/transfer` with the chat key header and this JSON body.
 

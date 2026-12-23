@@ -1,41 +1,41 @@
 import { afterEach, expect, it, vi } from "vitest"
 
-import { workCheckpoints } from "./work-checkpoints.js"
+import { branchSync } from "./branch-sync.js"
 
 afterEach(() => {
   vi.useRealTimers()
 })
 
-it("saves changes throughout a long turn and stops checking when the last chat ends", async () => {
+it("syncs branch changes throughout a long turn and stops checking when the last chat ends", async () => {
   vi.useFakeTimers()
-  let tree = "first"
-  const copies: Array<string> = []
-  const checkpoints = workCheckpoints({
-    version: async () => tree,
-    save: async () => {
-      copies.push(tree)
+  let branch = "first"
+  const branches: Array<string> = []
+  const sync = branchSync({
+    currentBranch: async () => branch,
+    save: async (current) => {
+      branches.push(current)
     },
     log: vi.fn()
   })
   await vi.advanceTimersByTimeAsync(60_000)
-  expect(copies).toEqual([])
-  checkpoints.activity(true)
+  expect(branches).toEqual([])
+  sync.activity(true)
   await vi.advanceTimersByTimeAsync(8_000)
-  checkpoints.activity(true)
+  sync.activity(true)
   await vi.advanceTimersByTimeAsync(2_000)
-  expect(copies).toEqual(["first"])
+  expect(branches).toEqual(["first"])
   await vi.advanceTimersByTimeAsync(20_000)
-  tree = "edited"
+  branch = "edited"
   await vi.advanceTimersByTimeAsync(10_000)
-  expect(copies).toEqual(["first", "edited"])
-  tree = "finished"
-  checkpoints.activity(false)
+  expect(branches).toEqual(["first", "edited"])
+  branch = "finished"
+  sync.activity(false)
   await vi.advanceTimersByTimeAsync(1_000)
-  expect(copies).toEqual(["first", "edited", "finished"])
+  expect(branches).toEqual(["first", "edited", "finished"])
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it("serializes the final copy behind an in-flight save and retries a refused checkpoint", async () => {
+it("retries the final branch after a pending update", async () => {
   vi.useFakeTimers()
   const first = Promise.withResolvers<void>()
   const save = vi
@@ -43,13 +43,13 @@ it("serializes the final copy behind an in-flight save and retries a refused che
     .mockImplementationOnce(() => first.promise)
     .mockRejectedValueOnce(new Error("busy"))
     .mockResolvedValue(undefined)
-  let tree = "original"
+  let branch = "original"
   const log = vi.fn()
-  const checkpoints = workCheckpoints({ version: async () => tree, save, log })
-  checkpoints.activity(true)
+  const sync = branchSync({ currentBranch: async () => branch, save, log })
+  sync.activity(true)
   await vi.advanceTimersByTimeAsync(10_000)
-  tree = "final"
-  checkpoints.activity(false)
+  branch = "final"
+  sync.activity(false)
   await vi.advanceTimersByTimeAsync(30_000)
   expect(save).toHaveBeenCalledTimes(1)
   first.resolve()
@@ -60,14 +60,14 @@ it("serializes the final copy behind an in-flight save and retries a refused che
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it("doesn't ask Cloud to save after the runner shuts down during a scan", async () => {
+it("doesn't ask Cloud to save after the runner shuts down during a branch lookup", async () => {
   vi.useFakeTimers()
   const scanning = Promise.withResolvers<string>()
   const save = vi.fn()
-  const checkpoints = workCheckpoints({ version: () => scanning.promise, save, log: vi.fn() })
-  checkpoints.activity(true)
+  const sync = branchSync({ currentBranch: () => scanning.promise, save, log: vi.fn() })
+  sync.activity(true)
   await vi.advanceTimersByTimeAsync(10_000)
-  checkpoints.close()
+  sync.close()
   scanning.resolve("outdated")
   await vi.runAllTimersAsync()
   expect(save).not.toHaveBeenCalled()

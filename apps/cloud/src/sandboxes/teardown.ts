@@ -12,6 +12,7 @@ import {
 import type { StoredSandbox } from "./records.js"
 import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
 import { linkedWorkspaceArchived, workspaceIsArchived } from "./workspace-archive.js"
+import { workspaceFor } from "./workspace-recovery.js"
 
 export const SANDBOX_ARCHIVE_PATH = "/v1/sandbox-archive"
 
@@ -46,6 +47,22 @@ export const destroySandbox = async (
   if (sandbox.deviceId === undefined || sandbox.state === "failed") {
     await releaseUnplaced(deps, sandbox)
     await deps.records.remove(sandbox.id)
+    return
+  }
+  if (sandbox.runner) {
+    const deviceId = sandbox.deviceId
+    await failingWith(deps, sandbox, "couldn't release the sandbox", async () => {
+      const activity = await deps.services.store.runnerActivity(deps.userId, deviceId)
+      if (activity.live)
+        throw new Error("Wait for the running chat to finish before destroying its sandbox")
+      await workspaceFor(deps, sandbox)
+      await deps.records.put({ ...sandbox, state: "destroying", destroyingSince: isoNow(deps) })
+      await destroySaved(deps, sandbox, false)
+    })
+    await finishDestroy(deps, sandbox, {
+      hasSavedChats: !!sandbox.workspaceId,
+      hasSavedWork: false
+    })
     return
   }
   if ((await recipientsFor(deps, sandbox)).length === 0) {
@@ -111,7 +128,7 @@ const saveFirst = async (
 
 const savePackage = async (
   deps: ManagerDeps,
-  running: Sandbox,
+  running: StoredSandbox,
   reach: SandboxReach,
   checkpoint: boolean
 ): Promise<SavedSandbox> => {
@@ -124,30 +141,18 @@ const savePackage = async (
     provider: running.provider,
     ...(checkpoint ? { checkpoint: true } : {}),
     ...(running.workspaceId === undefined ? {} : { workspaceId: running.workspaceId }),
-    ...(running.remoteProjectId === undefined || (checkpoint && !running.repoUrl)
+    ...(checkpoint || running.remoteProjectId === undefined
       ? {}
       : { remoteProjectId: running.remoteProjectId }),
     recipients
   }
-  let answer: unknown
-  if (reach.savedWork && running.deviceId) {
-    const activity = await deps.services.store.runnerActivity(deps.userId, running.deviceId)
-    if (activity.live && !checkpoint)
-      throw new Error("Wait for the running chat to finish before saving the project")
-    await reach.savedWork(request)
-    answer = {
-      chats: activity.live || activity.lastChat > 0 || running.hasSavedChats ? 1 : 0,
-      work: true
-    }
-  } else answer = await reach.request("POST", SANDBOX_ARCHIVE_PATH, request)
+  const answer = await reach.request("POST", SANDBOX_ARCHIVE_PATH, request)
   const stored = await deps.services.store.archiveInfo(deps.userId, running.id)
   if (stored === undefined || previous?.createdAt === stored.createdAt) {
     throw new Error("the sandbox's new package never reached Codevisor Cloud")
   }
   if (!checkpoint)
-    await deps.log(running.id, [
-      `Saved chats and work, sealed to your machines (${stored.bytes} bytes)`
-    ])
+    await deps.log(running.id, [`Saved encrypted chats and work (${stored.bytes} bytes)`])
   return { sandbox: running, answer }
 }
 
@@ -156,10 +161,10 @@ export const checkpointSandbox = async (
   sandbox: StoredSandbox,
   reach: SandboxReach
 ): Promise<StoredSandbox> => {
-  if (!sandbox.workspaceId || !sandbox.deviceId) return sandbox
+  if (sandbox.runner || !sandbox.workspaceId || !sandbox.deviceId) return sandbox
   const checkpointAt = deps.services.runtime.clock.now()
   const { answer } = await savePackage(deps, sandbox, reach, true)
-  if (!field(answer, "chats") && !sandbox.runner) return sandbox
+  if (!field(answer, "chats")) return sandbox
   const saved = {
     ...sandbox,
     checkpointAt,
@@ -220,6 +225,7 @@ const finishDestroy = async (
   }
   await deps.records.put({
     ...rest,
+    ...(running.runner && running.workspaceId ? { cloudRecovery: true } : {}),
     ...(source ? { previousDeviceIds: [...(running.previousDeviceIds ?? []), source] } : {}),
     state: "archived",
     archiveMigration: { state: "complete" },
@@ -257,7 +263,7 @@ export const resumeDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promis
 
 export const recipientsFor = async (
   deps: ManagerDeps,
-  sandbox: Sandbox
+  sandbox: StoredSandbox
 ): Promise<ReadonlyArray<ArchiveRecipient>> => {
   const machines = (await deps.account.presences())
     .filter(

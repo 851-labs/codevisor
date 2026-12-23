@@ -43,6 +43,7 @@ export const importSandboxArchives = async (deps: ArchiveImportDeps): Promise<nu
   let imported = 0
   for (const sandbox of decodeSandboxes(await deps.cloud.request("GET", "/api/sandboxes"))) {
     try {
+      if (sandbox.cloudRecovery) continue
       if (
         (sandbox.state === "bootstrapping" ||
           sandbox.state === "syncing" ||

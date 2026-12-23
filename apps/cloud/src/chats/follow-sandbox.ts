@@ -2,7 +2,7 @@ import { generateDeviceKeyPair, toBase64Url } from "@codevisor/cloud-crypto"
 import type { ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import type { CloudQueries } from "@codevisor/cloud-db"
-import { apikey, type cloudChat, sandboxRecord } from "@codevisor/cloud-db/schema"
+import { apikey, type cloudChat, runnerWorkspace, sandboxRecord } from "@codevisor/cloud-db/schema"
 import { and, eq, sql } from "drizzle-orm"
 
 import { metadataDeviceId, metadataPublicKey } from "../machine-keys.js"
@@ -19,6 +19,10 @@ export const followSandbox = async (
 ) => {
   const { chatId, userId, deviceId: fromDeviceId } = chat
   const record = sql`${sandboxRecord.record}::jsonb`
+  const placement = tx
+    .select({ id: runnerWorkspace.sandboxId })
+    .from(runnerWorkspace)
+    .where(and(eq(runnerWorkspace.userId, userId), eq(runnerWorkspace.id, chat.workspaceId ?? "")))
   const targets = await tx
     .select({
       deviceId: sql<string | null>`${record}->>'deviceId'`,
@@ -28,6 +32,7 @@ export const followSandbox = async (
     .where(
       and(
         eq(sandboxRecord.userId, userId),
+        chat.workspaceId ? eq(sandboxRecord.id, placement) : undefined,
         sql`${record}->>'createdOn' = ${CLOUD_INVITER.deviceId}`,
         sql`(${record}->'previousDeviceIds' @> ${JSON.stringify([fromDeviceId])}::jsonb or ${record}->>'replacingDevice' = ${fromDeviceId})`
       )

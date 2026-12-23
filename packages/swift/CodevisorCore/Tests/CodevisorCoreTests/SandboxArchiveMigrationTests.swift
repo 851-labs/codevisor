@@ -7,6 +7,27 @@ import Testing
 @MainActor
 @Suite("Upgrading past paused cloud sandboxes")
 struct SandboxArchiveMigrationTests {
+  @Test("Cloud restores a managed workspace without asking the app to open or share the package")
+  func managedRecovery() async throws {
+    let cloud = FakeCloudProvider()
+    let calls = ArchiveChecks()
+    let record = """
+      {"id":"one","name":"App","state":"archived","provider":"daytona","profileId":"profile",
+       "projectId":"project","cloudRecovery":true}
+      """
+    let sandbox = try JSONDecoder().decode(ServerSandbox.self, from: Data(record.utf8))
+    cloud.sandboxClient = CloudSandboxClient { method, path, body in
+      await calls.record(method: method, path: path, body: body)
+      return (Data(record.utf8), 201)
+    }
+    let archives = CloudArchivedSandboxes()
+    archives.connect(to: { cloud }, machineHolds: { _ in false }, machineOf: { _ in "" }, publish: { _ in })
+    await archives.restore(sandbox)
+    #expect(archives.errorMessage == nil)
+    #expect(await calls.requests == ["POST /api/sandboxes"])
+    #expect(await calls.body?["restoreFrom"] == sandbox.id)
+  }
+
   @Test("Only the paused cloud device with a matching saved archive gets a check, even before navigation loads")
   func archivedWorkspace() async throws {
     let fixture = try ClientCacheFixture()

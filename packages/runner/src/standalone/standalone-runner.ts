@@ -12,12 +12,12 @@ import {
   prepareMachineTunnel
 } from "@codevisor/cloud-client/node-tunnel"
 import { serveMachineRoutes } from "@codevisor/machine-routes"
-import { worktreeSnapshotVersion } from "@codevisor/worktrees"
 
 import { openEventJournal } from "../event-journal.js"
 import { makeEventDelivery } from "../runner-events.js"
 import type { RunnerHost } from "../runner-host.js"
 import { machineServices } from "../runner-process.js"
+import { syncProjectBranch } from "./branch-sync.js"
 import { openChatBindings } from "./chat-bindings.js"
 import { makeChatCommands } from "./chat-commands.js"
 import { chatInbox, runnerKeys } from "./chat-inbox.js"
@@ -30,7 +30,6 @@ import {
   readStandaloneConfig,
   STANDALONE_CONFIG_FILE
 } from "./standalone-config.js"
-import { requestCheckpoint, workCheckpoints } from "./work-checkpoints.js"
 
 export interface StandaloneOptions {
   readonly dataDir: string
@@ -70,16 +69,10 @@ export const startStandaloneRunner = async (
   const managed = project
     ? managedProject(project, services.runtime, cloud, options.dataDir, device)
     : undefined
-  const checkpoints = project
-    ? workCheckpoints({
-        version: () => worktreeSnapshotVersion(project.folderPath),
-        save: () => requestCheckpoint(cloud),
-        log
-      })
-    : undefined
+  const branches = project?.repoUrl ? syncProjectBranch(project, cloud, log) : undefined
   const commands = makeChatCommands({
     account: managed?.account,
-    activity: checkpoints?.activity,
+    activity: branches?.activity,
     runtime: services.runtime,
     bindings,
     recover: chatRecoveryClient(cloud),
@@ -167,7 +160,7 @@ export const startStandaloneRunner = async (
     pauseForUpdate: () => inbox.drain(commands.pauseForUpdate),
     uploaded: uploads.uploaded,
     stop: async () => {
-      checkpoints?.close()
+      branches?.close()
       connection.stop()
       await tunnel?.stop()
       services.saveTerminals()

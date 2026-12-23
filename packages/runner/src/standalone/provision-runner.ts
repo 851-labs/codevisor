@@ -8,7 +8,7 @@ import { fromBase64Url } from "@codevisor/cloud-crypto"
 import { checkoutNewBranch, cloneRepository, runGit } from "@codevisor/worktrees"
 import { Schema } from "effect"
 
-import { snapshotEnvironment } from "./managed-work.js"
+import { gitIdentity } from "./managed-work.js"
 import {
   discoverEndpoints,
   STANDALONE_CONFIG_FILE,
@@ -31,7 +31,7 @@ const checkout = async (setup: ManagedRunnerSetup, folder: string) => {
       "commit",
       ["commit", "--allow-empty", "-m", "Start sandbox project"],
       folder,
-      snapshotEnvironment()
+      gitIdentity()
     )
     return
   }

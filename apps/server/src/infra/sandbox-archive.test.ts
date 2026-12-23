@@ -94,6 +94,20 @@ describe("a sandbox's archive", () => {
     expect(stored).toEqual([])
   })
 
+  it("never exports project files on an automatic save, even for an older Cloud request", async () => {
+    const stored: Array<{ path: string; text: string }> = []
+    const archived = await storeSandboxArchive(deps(stored), { ...request, checkpoint: true })
+    expect(archived).toEqual({ chats: 1, work: false })
+    const sealed = parseSealedPackage(stored[0]!.text)
+    const payload: unknown = JSON.parse(
+      new TextDecoder().decode(
+        openForDevice(macKeys.secretKey, "mac", sandboxKeys.publicKey, sealed)
+      )
+    )
+    expect(payload).not.toHaveProperty("work")
+    expect(payload).toHaveProperty("chatFiles")
+  })
+
   it("seals its chats and work for the user's machines and hands them to Codevisor Cloud", async () => {
     const stored: Array<{ path: string; text: string }> = []
 

@@ -2,6 +2,7 @@ import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import { parseSealedPackage, sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import {
   machineInvite,
+  runnerWorkspace,
   sandboxArchive,
   sandboxConsent,
   sandboxRecord,
@@ -369,6 +370,64 @@ describe("sandbox settings in Codevisor Cloud", () => {
     expect(await first.json()).toMatchObject({ sealed: packaged })
     expect(second.status).toBe(409)
     expect(notARecipient.status).toBe(403)
+  })
+
+  it("refuses managed runner file uploads, even from a runner installed before the migration", async () => {
+    const session = await devLogin()
+    const userId = await userIdOf(session)
+    const machine = await connectMachine(session, "runner")
+    const id = "runner-on-daytona"
+    const runner = { projectId: "project", accountId: "account", archiveBase: "base" }
+    const sandbox = {
+      ...record(id, "daytona"),
+      createdOn: "codevisor-cloud",
+      deviceId: machine.deviceId,
+      runner
+    }
+    await testDb()
+      .insert(sandboxRecord)
+      .values({ userId, id, record: JSON.stringify(sandbox), updatedAt: Date.now() })
+    const other = await connectMachine(session, "other-machine")
+    await agree(session)
+    const changeBranch = (apiKey: string, branch: string) =>
+      call("/api/machine/sandboxes/" + id + "/branch", {
+        method: "PUT",
+        ...json({ branch }, { "x-api-key": apiKey })
+      })
+    expect((await changeBranch(other.apiKey, "main")).status).toBe(403)
+    expect((await changeBranch(machine.apiKey, "bad\nbranch")).status).toBe(400)
+    const response = await call("/api/machine/sandbox-archive/" + id, {
+      method: "PUT",
+      headers: { "x-api-key": machine.apiKey },
+      body: "private code"
+    })
+    expect(response.status).toBe(403)
+    expect(await testDb().$count(sandboxArchive, eq(sandboxArchive.sandboxId, id))).toBe(0)
+  })
+
+  it("keeps managed workspace checkpoints in Cloud when an older Mac tries to import them", async () => {
+    const session = await devLogin()
+    const userId = await userIdOf(session)
+    const mac = await connectMachine(session, "mac")
+    const sandboxId = "durable"
+    const sealed = JSON.stringify(
+      sealForDevices(
+        generateDeviceKeyPair().secretKey,
+        [{ deviceId: mac.deviceId, publicKey: mac.keys.publicKey }],
+        new Uint8Array([1])
+      )
+    )
+    await testDb()
+      .insert(sandboxArchive)
+      .values({ userId, sandboxId, sealed, bytes: sealed.length, createdAt: Date.now() })
+    await testDb()
+      .insert(runnerWorkspace)
+      .values({ userId, id: "workspace", sandboxId, keyVersion: 1, sealed: "test" })
+    const path = "/api/machine/sandbox-archives/" + sandboxId
+    const headers = { "x-api-key": mac.apiKey }
+    expect((await call(path + "/claim", { method: "POST", headers })).status).toBe(409)
+    expect((await call(path, { method: "DELETE", headers })).status).toBe(409)
+    expect(await testDb().$count(sandboxArchive, eq(sandboxArchive.sandboxId, sandboxId))).toBe(1)
   })
 
   it("deletes everything it stored for sandboxes when the last provider is removed", async () => {

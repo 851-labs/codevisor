@@ -1,7 +1,7 @@
-import type { Sandbox } from "@codevisor/api"
 import { parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
 
 import type { ManagerDeps } from "./manager-deps.js"
+import type { StoredSandbox } from "./records.js"
 import type { SandboxReach } from "./sandbox-reach.js"
 
 export const SANDBOX_RESTORE_PATH = "/v1/sandbox-restore"
@@ -11,14 +11,14 @@ const HANDOVER_WAIT_MS = 15 * 60 * 1000
 export const restoreFromPackage = async (
   deps: ManagerDeps,
   reach: SandboxReach,
-  sandbox: Sandbox & { readonly restoreFrom: string },
+  sandbox: StoredSandbox & { readonly restoreFrom: string },
   remoteProjectId: string,
   say: (line: string) => Promise<void>,
   beforeRestore: () => Promise<void>
 ): Promise<void> => {
   const deviceId = sandbox.deviceId
   if (deviceId === undefined) throw new Error("The sandbox didn't join your account")
-  await say("Waiting for one of your devices to hand the saved chats and work to the sandbox")
+  await say("Retrieving the encrypted workspace checkpoint")
   await untilSharedWith(deps, sandbox.restoreFrom, deviceId)
   const archived = await deps.records.existing(sandbox.restoreFrom)
   await beforeRestore()

@@ -29,6 +29,7 @@ import {
   sandboxBody,
   settledSandboxRequest
 } from "./settings-routes.js"
+import { workspaceFor } from "./workspace-recovery.js"
 
 export const sandboxRoutes = new Hono<{ Bindings: CloudEnv }>()
 
@@ -105,6 +106,11 @@ sandboxRoutes.post("/api/sandboxes", bodyLimit({ maxSize: 256_000 }), (c) =>
     const { caller, services, context } = await openSandboxRequest(c)
     await requireConsent(services, caller.userId)
     const request = await withProjectSource(context, await sandboxBody(c, CreateSandboxRequest))
+    if (request.restoreFrom && !isPerson(caller)) {
+      const source = await context.deps.records.existing(request.restoreFrom)
+      if (source.runner && source.profileId !== request.profileId)
+        throw new SandboxFailure(403, "Sign in to move a workspace to another profile")
+    }
     return c.json(await context.manager.create(request), 201)
   })
 )
@@ -247,6 +253,32 @@ sandboxRoutes.post("/api/sandboxes/import", bodyLimit({ maxSize: 4_000_000 }), (
   })
 )
 
+const RunnerBranch = Schema.Struct({
+  branch: Schema.NonEmptyString.check(Schema.isMaxLength(1024))
+})
+
+sandboxRoutes.put("/api/machine/sandboxes/:id/branch", bodyLimit({ maxSize: 8192 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const machine = await machineCallerOf(c.env, c.req.raw.headers)
+    const services = sandboxServices(c.env)
+    await requireConsent(services, machine.userId)
+    const { deps } = managerContext(c.env, services, machine.userId)
+    const sandbox = await deps.records.existing(c.req.param("id"))
+    if (
+      !sandbox.runner ||
+      sandbox.deviceId !== machine.deviceId ||
+      sandbox.createdOn !== CLOUD_CREATOR
+    )
+      throw new SandboxFailure(403, "Only the active runner can change its workspace branch")
+    const { branch } = await sandboxBody(c, RunnerBranch)
+    if (branch.startsWith("-") || branch === "HEAD" || /[\s\p{Cc}]/u.test(branch))
+      throw new SandboxFailure(400, "Invalid Git branch")
+    await workspaceFor(deps, sandbox)
+    await services.store.workspaces.rememberBranch(machine.userId, sandbox, branch)
+    return c.body(null, 204)
+  })
+)
+
 sandboxRoutes.post("/api/machine/sandbox-checkpoint", (c) =>
   settledSandboxRequest(c, async () => {
     const machine = await machineCallerOf(c.env, c.req.raw.headers)
@@ -270,6 +302,8 @@ sandboxRoutes.put(
       if (sandbox.deviceId !== machine.deviceId) {
         throw new SandboxFailure(403, "Only the sandbox itself can store its package")
       }
+      if (sandbox.runner)
+        throw new SandboxFailure(403, "Managed runners cannot upload workspace files")
       const sealed = await c.req.text()
       if (sealed.length === 0) throw new SandboxFailure(400, "That package is empty")
       await services.store.putArchive(machine.userId, sandbox.id, sealed)
@@ -287,6 +321,7 @@ sandboxRoutes.post("/api/machine/sandbox-archives/:sandboxId/claim", (c) =>
     if (!sealedFor(stored.sealed, machine.deviceId)) {
       throw new SandboxFailure(403, "That package wasn't sealed for this machine")
     }
+    await services.store.workspaces.guardArchive(machine.userId, sandboxId, machine.deviceId)
     const staleBefore = services.runtime.clock.now() - ARCHIVE_CLAIM_MS
     const claimed = await services.store.claimArchive(
       machine.userId,
@@ -303,7 +338,9 @@ sandboxRoutes.delete("/api/machine/sandbox-archives/:sandboxId", (c) =>
   settledSandboxRequest(c, async () => {
     const machine = await machineCallerOf(c.env, c.req.raw.headers)
     const services = sandboxServices(c.env)
-    await services.store.removeArchive(machine.userId, c.req.param("sandboxId"))
+    const id = c.req.param("sandboxId")
+    await services.store.workspaces.guardArchive(machine.userId, id)
+    await services.store.removeArchive(machine.userId, id)
     return c.body(null, 204)
   })
 )

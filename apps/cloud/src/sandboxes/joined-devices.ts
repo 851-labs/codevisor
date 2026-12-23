@@ -36,6 +36,8 @@ export const withKeptPackages = async (
   if (!sandboxes.some(needsPackage)) return sandboxes
   const kept = await archivedIds()
   return sandboxes.map((sandbox) =>
-    needsPackage(sandbox) && kept.has(sandbox.id) ? { ...sandbox, keptInCloud: true } : sandbox
+    needsPackage(sandbox) && (sandbox.cloudRecovery || kept.has(sandbox.id))
+      ? { ...sandbox, keptInCloud: true }
+      : sandbox
   )
 }

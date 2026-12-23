@@ -17,6 +17,7 @@ export const cloudChat = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     deviceId: text("device_id").notNull(),
+    workspaceId: text("workspace_id"),
     revision: integer("revision").notNull().default(0),
     nextPosition: integer("next_position").notNull().default(0),
     currentItemId: text("current_item_id"),
@@ -30,6 +31,7 @@ export const cloudChat = pgTable(
     updatedAt: epochMilliseconds("updated_at").notNull()
   },
   (table) => [
+    index("cloud_chat_workspace").on(table.userId, table.workspaceId),
     index("cloud_chat_user").on(table.userId),
     index("cloud_chat_attention_settle").on(table.attentionSettleAt)
   ]

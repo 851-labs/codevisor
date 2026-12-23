@@ -1,3 +1,4 @@
+import { reconnectWorkspace } from "../chats/reconnect-workspace.js"
 import { sandboxCloudUrl, type CloudEnv } from "../env.js"
 import { removeMachine } from "../machine-removal.js"
 import { accountRealtime } from "../realtime.js"
@@ -42,6 +43,8 @@ export const managerContext = (
     }),
     environment: machineEnvironment(services.store, userId),
     account: {
+      reconnect: (workspaceId, deviceId, chatKey) =>
+        reconnectWorkspace(env, userId, workspaceId, deviceId, chatKey),
       presences: () => realtime.listMachines(),
       invite: (provider, sandboxId) =>
         mintSandboxInvite(env, userId, provider, sandboxId, services.runtime.clock.now()),

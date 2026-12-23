@@ -4,13 +4,15 @@ import { join } from "node:path"
 
 import { HealthResponse, ServerInfo } from "@codevisor/api"
 import { toBase64Url } from "@codevisor/cloud-crypto"
-import { parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
+import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
+import { saveWork, runGit } from "@codevisor/worktrees"
 import { Schema } from "effect"
 import { expect, it, onTestFinished } from "vitest"
 
 import { idleRuntime } from "../test-support.js"
+import { pushedBranch } from "./branch-sync.js"
 import { managedProject } from "./managed-project.js"
-import { managedWork } from "./managed-work.js"
+import { gitIdentity, restoreLegacyWork } from "./managed-work.js"
 import { provisionRunner } from "./provision-runner.js"
 import { readStandaloneConfig } from "./standalone-config.js"
 
@@ -50,50 +52,56 @@ const cloud = (data: unknown) => async (input: RequestInfo | URL, init?: Request
   }
 }
 
-it(
-  "seals a working tree and restores a new file in a fresh project",
-  { timeout: 30_000 },
-  async () => {
-    const home = directory()
-    const replacement = directory()
-    await provisionRunner(home, enroll, cloud(setup), home)
-    await provisionRunner(replacement, enroll, cloud(setup), replacement)
-    const target = readStandaloneConfig(replacement)
-    writeFileSync(
-      join(readStandaloneConfig(home).project!.folderPath, "note.txt"),
-      "unfinished work"
-    )
-    let sealed = ""
-    const send = async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (url === host + "/.well-known/codevisor") return new Response("", { status: 404 })
-      expect(init?.redirect).toBe("error")
-      if (init?.method === "PUT" && typeof init.body === "string") {
-        expect(url).toBe(host + "/api/machine/sandbox-archive/sandbox")
-        sealed = init.body
-        return new Response(null, { status: 204 })
-      }
-      expect(url).toBe(host + "/api/machine/sandbox-archives/sandbox/claim")
-      return Response.json({ sealed })
-    }
-    await managedWork(
-      home,
-      JSON.stringify({
-        sandboxId: "sandbox",
-        recipients: [{ deviceId: target.deviceId, publicKey: target.publicKey }]
-      }),
-      send
-    )
-    expect(parseSealedPackage(sealed).recipients).toHaveLength(1)
-    await managedWork(
-      replacement,
-      JSON.stringify({ sandboxId: "sandbox", archivedId: "sandbox" }),
-      send
-    )
-    expect(readFileSync(join(target.project!.folderPath, "note.txt"), "utf8")).toBe(
-      "unfinished work"
-    )
+it("reads legacy work from a trusted device and refuses requests to save files", async () => {
+  const home = directory()
+  const replacement = directory()
+  await provisionRunner(home, enroll, cloud(setup), home)
+  await provisionRunner(replacement, enroll, cloud(setup), replacement)
+  const target = readStandaloneConfig(replacement)
+  const source = readStandaloneConfig(home)
+  writeFileSync(join(source.project!.folderPath, "note.txt"), "unfinished work")
+  const work = await saveWork(source.project!.folderPath, gitIdentity())
+  const plain = JSON.stringify({
+    format: 1,
+    sandboxId: "sandbox",
+    work: { ...work, bundle: work.bundle.toString("base64") }
+  })
+  const recipients = [{ deviceId: target.deviceId, publicKey: target.publicKey }]
+  const sealed = JSON.stringify(
+    sealForDevices(source.secretKey, recipients, new TextEncoder().encode(plain))
+  )
+  const send = async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (url === host + "/.well-known/codevisor") return new Response("", { status: 404 })
+    expect(init?.method).toBe("POST")
+    expect(init?.redirect).toBe("error")
+    expect(url).toBe(host + "/api/machine/sandbox-archives/sandbox/claim")
+    return Response.json({ sealed })
   }
-)
+  await expect(
+    restoreLegacyWork(home, JSON.stringify({ sandboxId: "sandbox", recipients }), send)
+  ).rejects.toThrow("archivedId")
+  await restoreLegacyWork(
+    replacement,
+    JSON.stringify({ sandboxId: "sandbox", archivedId: "sandbox" }),
+    send
+  )
+  expect(readFileSync(join(target.project!.folderPath, "note.txt"), "utf8")).toBe("unfinished work")
+})
+
+it("only remembers a branch that was pushed, even with a different upstream name", async () => {
+  const home = directory()
+  const remote = directory()
+  await provisionRunner(home, enroll, cloud(setup), home)
+  const folder = readStandaloneConfig(home).project!.folderPath
+  await runGit("init", ["init", "--bare"], remote)
+  await runGit("remote", ["remote", "add", "origin", remote], folder)
+  expect(await pushedBranch(folder)).toBeUndefined()
+  await runGit("push", ["push", "-u", "origin", "HEAD:refs/heads/feature/one"], folder)
+  writeFileSync(join(folder, "private"), "unsaved")
+  expect(await pushedBranch(folder)).toBe("feature/one")
+  await runGit("checkout", ["checkout", "--detach"], folder)
+  expect(await pushedBranch(folder)).toBeUndefined()
+})
 
 it("answers native connection and migration probes before opening the project", async () => {
   const home = directory()

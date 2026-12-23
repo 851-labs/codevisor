@@ -2,6 +2,7 @@ import { parseSealedPackage, type SealedRecipient } from "@codevisor/cloud-crypt
 import type { CloudDatabase } from "@codevisor/cloud-db"
 import {
   cloudChat,
+  runnerWorkspace,
   sandboxArchive,
   sandboxConsent,
   sandboxDevice,
@@ -12,6 +13,7 @@ import {
 } from "@codevisor/cloud-db/schema"
 import { and, asc, desc, eq, isNull, lt, or, sql } from "drizzle-orm"
 
+import { runnerWorkspaces } from "./runner-workspaces.js"
 import type { SecretBox } from "./secret-box.js"
 import { setupLeases } from "./setup-lease.js"
 
@@ -39,6 +41,7 @@ export interface SandboxStore {
     userId: string,
     deviceId: string
   ) => Promise<{ lastActive: number; lastChat: number; live: boolean }>
+  readonly workspaces: ReturnType<typeof runnerWorkspaces>
   readonly setups: ReturnType<typeof setupLeases>
   readonly consent: (userId: string) => Promise<StoredConsent | undefined>
   readonly agree: (userId: string, statementVersion: number) => Promise<void>
@@ -109,6 +112,7 @@ const parsed = (text: string | undefined): unknown =>
 
 export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now): SandboxStore => {
   return {
+    workspaces: runnerWorkspaces(db, box),
     setups: setupLeases(db, now),
     runnerActivity: async (userId, deviceId) => {
       const [row] = await db
@@ -146,6 +150,7 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
     forgetEverything: async (userId) => {
       await db.transaction(async (tx) => {
         await tx.delete(sandboxSecret).where(eq(sandboxSecret.userId, userId))
+        await tx.delete(runnerWorkspace).where(eq(runnerWorkspace.userId, userId))
         await tx.delete(sandboxConsent).where(eq(sandboxConsent.userId, userId))
         await tx.delete(sandboxDevice).where(eq(sandboxDevice.userId, userId))
       })
@@ -254,6 +259,9 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
     },
     removeRecord: async (userId, id) => {
       await db.transaction(async (tx) => {
+        await tx
+          .delete(runnerWorkspace)
+          .where(and(eq(runnerWorkspace.userId, userId), eq(runnerWorkspace.sandboxId, id)))
         await tx
           .delete(sandboxRecord)
           .where(and(eq(sandboxRecord.userId, userId), eq(sandboxRecord.id, id)))

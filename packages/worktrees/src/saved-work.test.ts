@@ -8,7 +8,6 @@ import { describe, expect, it } from "vitest"
 import { testTempDir } from "./git-test-support.js"
 import { GitError } from "./git.js"
 import { restoreSavedWork, saveWork } from "./saved-work.js"
-import { worktreeSnapshotVersion } from "./worktree-archive.js"
 
 const git = (cwd: string, ...args: ReadonlyArray<string>): string =>
   execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
@@ -43,30 +42,6 @@ const workedOn = (clone: string): void => {
 }
 
 describe("work saved from a checkout", () => {
-  it("detects successive edits and branch or commit changes without disturbing staging", async () => {
-    const repo = originWithClone().cloneAs("changing")
-    const version = () => worktreeSnapshotVersion(repo)
-    const initial = await version()
-    git(repo, "checkout", "-b", "new-branch")
-    const renamed = await version()
-    expect(renamed).not.toBe(initial)
-    git(repo, "commit", "--allow-empty", "-m", "new head")
-    const committed = await version()
-    expect(committed).not.toBe(renamed)
-    writeFileSync(join(repo, "new.txt"), "one")
-    const first = await version()
-    expect(first).not.toBe(committed)
-    git(repo, "add", "new.txt")
-    expect(await version()).toBe(first)
-    writeFileSync(join(repo, "new.txt"), "two")
-    const second = await version()
-    expect(second).not.toBe(first)
-    expect(git(repo, "show", ":new.txt")).toBe("one")
-    writeFileSync(join(repo, ".git", "info", "exclude"), "ignored.txt\n")
-    writeFileSync(join(repo, "ignored.txt"), "ignored")
-    expect(await version()).toBe(second)
-  })
-
   it("comes back in a fresh clone: branch, unpushed commits, and uncommitted changes", async () => {
     const { cloneAs } = originWithClone()
     const first = cloneAs("first")

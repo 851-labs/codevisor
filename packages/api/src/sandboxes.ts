@@ -130,6 +130,7 @@ export const Sandbox = Schema.Struct({
   lastActiveAt: Schema.optional(Schema.String),
   pausedSnapshot: Schema.optional(Schema.String),
   leftoverSnapshots: Schema.optional(Schema.Array(Schema.String)),
+  cloudRecovery: Schema.optional(Schema.Boolean),
   keptInCloud: Schema.optional(Schema.Boolean),
   destroyWaitsForDevice: Schema.optional(Schema.Boolean),
   archiveMigration: Schema.optional(
