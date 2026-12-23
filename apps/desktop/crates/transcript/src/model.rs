@@ -188,13 +188,11 @@ impl Turn {
         let old = self.blocks.get(&key);
         if let Some(block) = old
             && block.revision >= revision
-        {
-            if block.revision > revision
+            && (block.revision > revision
                 || live
-                || !matches!(&block.content,Content::Tool(tool) if tool.parts.is_empty())
-            {
-                return Ok(());
-            }
+                || !matches!(&block.content,Content::Tool(tool) if tool.parts.is_empty()))
+        {
+            return Ok(());
         }
         self.segments.take();
         let parent = payload["parentToolCallId"].as_str().map(str::to_owned);
