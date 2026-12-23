@@ -1,6 +1,8 @@
 # GitHub for Codevisor
 
-Install GitHub in the plugin catalog. Install the [Codevisor Agent GitHub App](https://github.com/apps/codevisor-agent/installations/new) on selected repositories and authorize your GitHub account. Tools run with the access shared by the app and the selected user. GitHub can deny operations in the REST catalog if the app lacks permissions.
+Choose **Add Account** in the GitHub plugin. Pick your personal account or organization, then choose the repositories to share with [Codevisor Agent](https://github.com/apps/codevisor-agent/installations/new). GitHub continues to authorization in the same tab. To add another organization, use **Add Account** again with the same GitHub login.
+
+Tools run with the access shared by the app and the selected user. GitHub can deny operations in the REST catalog if the app lacks permissions.
 
 ## Following a pull request
 
@@ -30,7 +32,7 @@ bun run setup:github-oauth --plugin --prod --org 851-labs --out "$HOME/.codeviso
 
 In the app’s **Display information** settings, upload [the GitHub App logo](./codevisor-agent.png) at full crop and set the badge background to `#000000`. The 512 × 512 PNG uses the [standalone Codevisor mark](../../packages/swift/CodevisorUI/Symbols/codevisor-mark.svg) on solid black. GitHub adds the circular frame and padding.
 
-Store the client ID and secret in the cloud service as `GITHUB_PLUGIN_CLIENT_ID` and `GITHUB_PLUGIN_CLIENT_SECRET`. Set `CODEVISOR_GITHUB_WEBHOOK_SECRET` in the `cloud-production` GitHub Actions environment. The deploy workflows pass it to Realtime as `GITHUB_PLUGIN_WEBHOOK_SECRET`. Keep the private key in the team vault. The manifest sets the OAuth callback and webhook URL. Deploy both services before testing sign-in and delivery.
+Store the client ID and secret in the cloud service as `GITHUB_PLUGIN_CLIENT_ID` and `GITHUB_PLUGIN_CLIENT_SECRET`. Set `CODEVISOR_GITHUB_WEBHOOK_SECRET` in the `cloud-production` GitHub Actions environment. The deploy workflows pass it to Realtime as `GITHUB_PLUGIN_WEBHOOK_SECRET`. Keep the private key in the team vault. The manifest sets the OAuth callback, setup URL and webhook URL. For an existing app, after deploying Cloud, set **Setup URL** to `https://cloud.codevisor.dev/oauth/plugins/github/setup`, enable **Redirect on update**, and leave **Request user authorization (OAuth) during installation** off. The setup redirect continues the original PKCE sign-in. Deploy both services before testing sign-in and delivery.
 
 ## Updating the tool catalog
 

@@ -11,6 +11,7 @@ import {
 import { managedTokenFetch, type ManagedOAuthClients } from "@codevisor/mcp"
 
 import { HttpFailure } from "../../server-context.js"
+import { githubInstallationUrl } from "./github-account-setup.js"
 import { type InstalledOAuthClients, noInstalledOAuthClients } from "./installed-oauth-clients.js"
 import type { SplitFieldValues } from "./plugin-account-fields.js"
 import {
@@ -121,6 +122,10 @@ export const makePluginOAuthFlows = (deps: PluginOAuthFlowsDeps) => {
         deps.redirects
       )
       const started = await beginPluginOAuth(oauth, client, redirect.redirectUri, redirect.state)
+      const installation =
+        input.previous === undefined
+          ? githubInstallationUrl(server.catalogId, oauth, started.authorizationUrl)
+          : undefined
       await pending.add({
         spec: oauth,
         flow: pendingFlow(server, input, {
@@ -134,7 +139,7 @@ export const makePluginOAuthFlows = (deps: PluginOAuthFlowsDeps) => {
       })
       return {
         flowId,
-        authorizationUrl: started.authorizationUrl,
+        authorizationUrl: installation ?? started.authorizationUrl,
         ...(redirect.callbackScheme === undefined
           ? {}
           : { callbackScheme: redirect.callbackScheme })

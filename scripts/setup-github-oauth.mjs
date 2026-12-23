@@ -78,6 +78,8 @@ const pluginManifest = (redirectUrl) => ({
   ].join("\n\n"),
   redirect_url: redirectUrl,
   callback_urls: ["https://cloud.codevisor.dev/oauth/plugins/callback"],
+  setup_url: "https://cloud.codevisor.dev/oauth/plugins/github/setup",
+  setup_on_update: true,
   hook_attributes: { url: "https://cloud.codevisor.dev/push/github", active: true },
   default_permissions: {
     contents: "write",
