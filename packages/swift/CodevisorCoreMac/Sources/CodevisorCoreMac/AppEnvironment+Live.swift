@@ -41,7 +41,7 @@ extension AppEnvironment {
       composerDrafts: composerDrafts,
       settings: settings,
       machineStore: store,
-      cloudCredentialStore: KeychainCloudCredentialStore.shared,
+      cloudCredentialStore: MacCloudCredentials.live(),
       paneGroups: DefaultPaneGroupRepository(store: store),
       localServer: localServer,
       appUpdate: AppUpdateModel(
