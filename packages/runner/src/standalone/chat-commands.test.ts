@@ -82,17 +82,19 @@ const commandsFor = (
   recover: ChatCommandsOptions["recover"] = async () => undefined
 ) => {
   const events: Array<readonly [string, RuntimeEvent]> = []
+  const activity: Array<boolean> = []
   const bindings = openChatBindings(directory)
   const commands = makeChatCommands({
     runtime,
     bindings,
     recover,
+    activity: (running) => activity.push(running),
     sink: (chatId) => (event) => {
       events.push([chatId, event])
     },
     log: () => undefined
   })
-  return { commands, bindings, events }
+  return { commands, bindings, events, activity }
 }
 
 const start = { type: "start", commandId: "s1", harnessId: "claude", cwd: "/work" } as const
@@ -291,6 +293,7 @@ it("continues the interrupted Codex turn once without ending it in Cloud or repl
   await first.commands.pauseForUpdate()
   await first.commands.idle()
   expect(first.events).toHaveLength(1)
+  expect(first.activity).toEqual([true, false])
   const after = recordingRuntime()
   const resumed: string[] = []
   const next = commandsFor(dir, {
@@ -311,6 +314,7 @@ it("continues the interrupted Codex turn once without ending it in Cloud or repl
     payload: { turnState: "ended", stopReason: "end_turn" }
   })
   expect(next.events).toHaveLength(1)
+  expect(next.activity).toEqual([true, false])
   expect(next.events[0]?.[1].payload).toMatchObject({ turnState: "ended" })
   expect(resumed).toEqual(["agent-1"])
   const later = commandsFor(dir, recordingRuntime().runtime)

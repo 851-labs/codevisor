@@ -20,6 +20,7 @@ export interface ChatCommandsOptions {
   readonly bindings: ChatBindings
   readonly recover: (chatId: string, promptId: string) => Promise<RunnerChatRecovery | undefined>
   readonly sink: (chatId: string) => RuntimeEventSink
+  readonly activity?: ((running: boolean) => void) | undefined
   readonly log: (line: string) => void
 }
 
@@ -45,9 +46,10 @@ export const makeChatCommands = ({
   bindings,
   recover,
   sink,
+  activity,
   log
 }: ChatCommandsOptions): ChatCommands => {
-  const handoff = chatHandoff(bindings, runtime, sink)
+  const handoff = chatHandoff(bindings, runtime, sink, activity)
   const turns = new Set<Promise<void>>()
   const chatTails = new Map<string, Promise<void>>()
 

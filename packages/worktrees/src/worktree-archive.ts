@@ -1,4 +1,4 @@
-import { releaseBranch, runGit } from "./git.js"
+import { gitCurrentBranch, releaseBranch, runGit } from "./git.js"
 import {
   copyRealIndex,
   heavyGit as heavy,
@@ -59,16 +59,32 @@ const seedScratchIndex = async (
   )
 }
 
-export const snapshotWorktree = async (
-  repoDir: string,
+const withSnapshotTree = async <A>(
   worktreeDir: string,
-  worktreeId: string,
-  env?: NodeJS.ProcessEnv
-): Promise<WorktreeSnapshot> => {
+  env: NodeJS.ProcessEnv | undefined,
+  use: (parentSha: string, tree: string, scratch: ScratchIndex) => Promise<A>
+): Promise<A> => {
   const parentSha = await runGit("rev-parse", ["rev-parse", "HEAD"], worktreeDir, env)
   return withScratchIndex(env, async (scratch) => {
     await seedScratchIndex(worktreeDir, parentSha, scratch, env)
     const tree = await writeWorkingTree(worktreeDir, scratch)
+    return use(parentSha, tree, scratch)
+  })
+}
+
+export const worktreeSnapshotVersion = (dir: string, env?: NodeJS.ProcessEnv): Promise<string> =>
+  withSnapshotTree(dir, env, async (parent, tree) => {
+    const branch = await gitCurrentBranch(dir, env ?? process.env)
+    return JSON.stringify([branch, parent, tree])
+  })
+
+export const snapshotWorktree = (
+  repoDir: string,
+  worktreeDir: string,
+  worktreeId: string,
+  env?: NodeJS.ProcessEnv
+): Promise<WorktreeSnapshot> =>
+  withSnapshotTree(worktreeDir, env, async (parentSha, tree, scratch) => {
     const snapshotSha = await runGit(
       "commit-tree",
       ["commit-tree", tree, "-p", parentSha, "-m", `codevisor archive ${worktreeId}`],
@@ -80,7 +96,6 @@ export const snapshotWorktree = async (
     await runGit("update-ref", ["update-ref", snapshotRef, snapshotSha], repoDir, env, heavy)
     return { parentSha, snapshotSha, snapshotRef }
   })
-}
 
 export const removeArchivedWorktreeFiles = async (
   repoDir: string,

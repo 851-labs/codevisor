@@ -12,7 +12,9 @@ Codevisor Cloud uses the same runner across Linux sandbox providers, including t
 
 Cloud passes a single-use invite over standard input. After redemption, the joining machine receives its project, the sandbox chat key, a reference to the selected Codex account, and a GitHub token for cloning if one is available. The runner fetches Codex tokens on demand. Cloud keeps the chat key encrypted with the other sandbox secrets.
 
-The runner uses the existing encrypted sandbox archives for Git work. Cloud checks for completed chat activity on its maintenance cycle and saves a fresh copy before explicit destruction. Restoring an archive needs a trusted device to share it with the new machine. Unpushed work is limited to a 32 MiB Git bundle. Ignored files and changes since the last successful checkpoint can be lost if the machine disappears. If no checkpoint exists, a replacement can recover chat history and a fresh checkout.
+During an active chat the managed runner checks the Git branch, commit and working tree. It waits 10 seconds between checks and checks again when the last turn ends. Changes trigger an encrypted checkpoint in Cloud. The checks use a temporary Git index and leave staged files alone. Cloud also checks for completed chat activity on its maintenance cycle and saves a fresh copy before explicit destruction.
+
+After machine loss, a trusted device shares the latest archive with the replacement. Unpushed work is limited to a 32 MiB Git bundle. Ignored files, edits after the last successful checkpoint and the distinction between staged and unstaged changes do not survive machine loss. If no checkpoint exists, a replacement can recover chat history and a fresh checkout.
 
 Extract the core archive into a clean directory. Use a single build and architecture for all archives. Check each archive against its adjacent SHA-256 file before extracting.
 

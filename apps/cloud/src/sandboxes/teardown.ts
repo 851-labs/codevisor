@@ -132,10 +132,13 @@ const savePackage = async (
   let answer: unknown
   if (reach.savedWork && running.deviceId) {
     const activity = await deps.services.store.runnerActivity(deps.userId, running.deviceId)
-    if (activity.live)
+    if (activity.live && !checkpoint)
       throw new Error("Wait for the running chat to finish before saving the project")
     await reach.savedWork(request)
-    answer = { chats: activity.lastChat > 0 || running.hasSavedChats ? 1 : 0, work: true }
+    answer = {
+      chats: activity.live || activity.lastChat > 0 || running.hasSavedChats ? 1 : 0,
+      work: true
+    }
   } else answer = await reach.request("POST", SANDBOX_ARCHIVE_PATH, request)
   const stored = await deps.services.store.archiveInfo(deps.userId, running.id)
   if (stored === undefined || previous?.createdAt === stored.createdAt) {

@@ -8,13 +8,19 @@ type Resume = (chatId: string) => Promise<void>
 export const chatHandoff = (
   bindings: ChatBindings,
   runtime: AgentRuntimeService,
-  send: (chatId: string) => RuntimeEventSink
+  send: (chatId: string) => RuntimeEventSink,
+  activity?: (running: boolean) => void
 ) => {
   const active = new Set<string>()
   const pausing = new Map<string, { end?: RuntimeEvent }>()
   const resuming = new Set<string>()
 
+  const endActivity = (chatId: string) => {
+    if (active.delete(chatId) && active.size === 0) activity?.(false)
+  }
+
   const finish = (chatId: string) => {
+    endActivity(chatId)
     const binding = bindings.get(chatId)
     if (!binding?.promptId) return
     const { promptId: _done, resumeForUpdate: _resume, ...rest } = binding
@@ -27,14 +33,15 @@ export const chatHandoff = (
       if (event.kind !== "session.updated") return deliver(event)
       const payload = Object(event.payload)
       if (payload.turnState === "started") {
+        if (active.size === 0) activity?.(true)
         active.add(chatId)
         if (resuming.delete(chatId)) return
       }
       if (payload.turnState === "ended") {
-        active.delete(chatId)
         resuming.delete(chatId)
         const pause = pausing.get(chatId)
         if (pause && payload.stopReason === "cancelled") {
+          endActivity(chatId)
           pause.end = event
           return
         }
