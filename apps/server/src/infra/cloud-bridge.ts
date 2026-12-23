@@ -441,8 +441,8 @@ export const makeCloudServerControl = (
       createMachineInvite(fetchImpl(), await storedCredentials(), inviteOptions),
     removePeer: async (deviceId) =>
       removeMachinePeer(fetchImpl(), await storedCredentials(), deviceId),
-    machineRequest: async (method, path, body) =>
-      machineApiRequest(fetchImpl(), await storedCredentials(), { method, path, body }),
+    machineRequest: async (method, path, body, signal) =>
+      machineApiRequest(fetchImpl(), await storedCredentials(), { method, path, body, signal }),
     cloudFetch: (input, init) => fetchImpl()(input, init),
     close: async () => {
       await current?.stop()

@@ -16,6 +16,7 @@ export interface CloudBindings {
   GITHUB_CLIENT_SECRET?: string
   GITHUB_PLUGIN_CLIENT_ID?: string
   GITHUB_PLUGIN_CLIENT_SECRET?: string
+  GITHUB_PLUGIN_PRIVATE_KEY?: string
   MCP_GITHUB_CLIENT_ID?: string
   MCP_GITHUB_CLIENT_SECRET?: string
   MCP_SLACK_CLIENT_ID?: string

@@ -18,6 +18,7 @@ import { Server } from "@modelcontextprotocol/server"
 
 import { githubApi, installationUrl, row, type Fetch, type Row } from "./github-api.js"
 import { eventTypes, ingress } from "./github-events.js"
+import { githubInstallations } from "./github-installations.js"
 import { githubTools, runGitHubTool } from "./github-tools.js"
 import { createWatches } from "./github-watch.js"
 
@@ -35,6 +36,13 @@ export const githubSkill = {
   files: []
 }
 const skills = skillCatalog([githubSkill])
+
+const credentials = (meta: Row | undefined) => {
+  const account = accountFromMeta(meta)
+  if (!account?.accessToken) throw invalidParamsError("Sign in to GitHub in Codevisor")
+  return { id: account.id, token: account.accessToken, identity: account.identity }
+}
+
 export const createGitHubServer = (options: { fetch?: Fetch; clock?: Clock } = {}) => {
   const server = new Server(
     { name: "github", version: "1.0.0" },
@@ -51,18 +59,20 @@ export const createGitHubServer = (options: { fetch?: Fetch; clock?: Clock } = {
     }
   )
   const watches = createWatches(options.clock ?? systemClock)
+  const fetcher = options.fetch ?? fetch
   const account = (meta: Row | undefined) => {
-    const a = accountFromMeta(meta)
-    if (!a?.accessToken) throw invalidParamsError("Sign in to GitHub in Codevisor")
-    return { api: githubApi(options.fetch ?? fetch, a.accessToken), id: a.id }
+    const { id, token } = credentials(meta)
+    return { api: githubApi(fetcher, token), id }
   }
   server.setRequestHandler("tools/list", () => ({ tools: githubTools }))
   server.setRequestHandler("tools/call", (req, ctx) =>
     runGitHubTool(account(ctx.mcpReq._meta).api, req.params.name, req.params.arguments ?? {})
   )
   server.setRequestHandler(accountCheckRequest.method, accountCheckRequest, async (_, ctx) => {
-    const { api } = account(ctx.mcpReq._meta)
-    const user = row(await api.request("/user"))
+    const { token, identity } = credentials(ctx.mcpReq._meta)
+    if (identity)
+      return { identity, githubInstallations: await githubInstallations(fetcher, token) }
+    const user = row(await githubApi(fetcher, token).request("/user"))
     if (typeof user.login !== "string" || !user.login)
       throw invalidParamsError("Invalid GitHub user")
     return { identity: user.login }

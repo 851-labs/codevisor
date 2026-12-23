@@ -54,6 +54,8 @@ export interface PluginPlatformDeps {
   readonly appScheme?: string
 }
 
+const githubSignOutTimeoutMs = 15_000
+
 export const makePluginPlatform = (deps: PluginPlatformDeps): PluginPlatform => {
   let mcp: McpManager | undefined
   const listeners = new Set<(entries: ReadonlyArray<SyncEntryRecord>) => void>()
@@ -79,6 +81,13 @@ export const makePluginPlatform = (deps: PluginPlatformDeps): PluginPlatform => 
     managedClients: managedOAuthClients(deps),
     check: (found, account) =>
       checkPluginAccount((id) => requireMcp(mcp).pluginConnection(id), found, account),
+    uninstallPersonalGitHub: (accessToken) =>
+      requireCloudRequest(deps)(
+        "POST",
+        "/api/machine/oauth-clients/github-plugin/uninstall-personal",
+        { accessToken },
+        AbortSignal.timeout(githubSignOutTimeoutMs)
+      ),
     beforeRemove: async (serverId, accountId) => {
       await Promise.allSettled([...removing].map((listener) => listener(serverId, accountId)))
     },

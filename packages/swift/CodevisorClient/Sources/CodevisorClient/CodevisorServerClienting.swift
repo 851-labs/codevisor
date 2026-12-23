@@ -148,7 +148,9 @@ public protocol CodevisorServerClienting: BrowserStateClienting, BrowserFaviconC
     accountId: String?,
     draft: ServerPluginAccountDraft
   ) async throws -> ServerPluginAccount
-  func removePluginAccount(serverId: String, accountId: String) async throws
+  func removePluginAccount(
+    serverId: String, accountId: String, uninstallPersonalGitHub: Bool
+  ) async throws -> ServerPluginAccountRemoval
   func startPluginAccountOAuth(
     serverId: String,
     request: ServerPluginAccountOAuthRequest,

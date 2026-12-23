@@ -180,6 +180,16 @@ export type PluginAccountMethod = typeof PluginAccountMethod.Type
 export const PluginAccountStatus = Schema.Literals(["ok", "reauthorize"])
 export type PluginAccountStatus = typeof PluginAccountStatus.Type
 
+export const GitHubInstallation = Schema.Struct({
+  id: Schema.String,
+  login: Schema.String,
+  kind: Schema.Literals(["user", "organization"]),
+  avatarUrl: Schema.optional(Schema.String),
+  repositorySelection: Schema.Literals(["all", "selected"]),
+  suspended: Schema.Boolean
+})
+export type GitHubInstallation = typeof GitHubInstallation.Type
+
 export const PluginAccount = Schema.Struct({
   id: Schema.String,
   plugin: Schema.String,
@@ -189,6 +199,7 @@ export const PluginAccount = Schema.Struct({
   values: ConfigFieldValues,
   secretsSet: Schema.Array(Schema.String),
   scopes: Schema.optional(Schema.Array(Schema.String)),
+  githubInstallations: Schema.optional(Schema.Array(GitHubInstallation)),
   status: PluginAccountStatus,
   createdAt: Schema.String
 })

@@ -44,6 +44,8 @@ struct PluginAccountsSection: View {
       ) { account in
         Button(actions.removeTitle, role: .destructive) { remove(account) }
         Button("Cancel", role: .cancel) {}
+      } message: { account in
+        if let message = actions.removalMessage(for: account) { Text(message) }
       }
     }
   }

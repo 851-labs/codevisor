@@ -148,7 +148,12 @@ export interface CloudServerControl {
     options?: import("@codevisor/cloud-client").MachineInviteOptions
   ) => Promise<import("@codevisor/cloud-client").MachineInvite>
   readonly removePeer?: (deviceId: string) => Promise<void>
-  readonly machineRequest?: (method: string, path: string, body?: unknown) => Promise<unknown>
+  readonly machineRequest?: (
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal
+  ) => Promise<unknown>
   readonly cloudFetch?: (input: string, init?: RequestInit) => Promise<Response>
   readonly disconnect: () => Promise<{ readonly removedFromAccount: boolean }>
   readonly close?: () => Promise<void>

@@ -123,7 +123,15 @@ public final class PluginAccountsModel {
   }
 
   public func remove(_ account: ServerPluginAccount) async {
-    _ = await perform { try await client.removePluginAccount(serverId: serverId, accountId: account.id) }
+    let uninstall = account.shouldUninstallPersonalGitHub
+    let result = await perform {
+      try await client.removePluginAccount(
+        serverId: serverId, accountId: account.id, uninstallPersonalGitHub: uninstall)
+    }
+    if uninstall, let result, result.removed, !result.personalGitHubRemovalConfirmed {
+      errorMessage =
+        "Signed out. Couldn’t confirm removal of Codevisor Agent from your personal account. Check GitHub Settings → Applications → Installed GitHub Apps."
+    }
   }
 
   private func closeSignInIfAccountsChanged() {

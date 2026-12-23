@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { checkPluginAccount } from "./plugin-account-check.js"
 import { cloudRedirect, oauthFixture } from "./plugin-account-oauth-test-support.js"
 
 const picker = "https://github.com/apps/codevisor-agent/installations/new"
@@ -8,6 +9,7 @@ const clientId = "agent"
 const githubFixture = async (setupUrl = picker, catalogId = "dev.codevisor/github") => {
   const registered: string[] = []
   let login = "octocat"
+  const installations = new Map<string, unknown[]>()
   const fixture = await oauthFixture(
     (provider) => ({
       label: "GitHub account",
@@ -22,7 +24,16 @@ const githubFixture = async (setupUrl = picker, catalogId = "dev.codevisor/githu
     {},
     {
       catalogId,
-      check: async () => ({ identity: login }),
+      check: async (server, account) => {
+        if (!account.identity) return { identity: login }
+        const githubInstallations = installations.get(account.accessToken ?? "")
+        if (!githubInstallations) throw new Error("GitHub unavailable")
+        return checkPluginAccount(
+          async () => ({ request: async () => ({ githubInstallations }) }),
+          server,
+          account
+        )
+      },
       relay: {
         signedInPage: () => undefined,
         register: async (state) => {
@@ -63,7 +74,7 @@ const githubFixture = async (setupUrl = picker, catalogId = "dev.codevisor/githu
     await accounts.completeOAuth(grant.state, grant.code)
     return accounts.list(server.id)
   }
-  return { start, install, ...fixture }
+  return { start, install, installations, ...fixture }
 }
 
 describe("GitHub account setup", () => {
@@ -87,6 +98,35 @@ describe("GitHub account setup", () => {
     expect(both.map((account) => account.identity)).toEqual(
       expect.arrayContaining(["another", "octocat"])
     )
+  })
+
+  it("refreshes installations per saved login without losing either account when one lookup fails", async () => {
+    const { install, installations, restarted, server, changes } = await githubFixture()
+    const [first] = await install("octocat")
+    await install("another")
+    const organization = {
+      id: "123",
+      login: "acme",
+      avatarUrl: "https://avatars.githubusercontent.com/u/123?v=4&s=96",
+      kind: "organization",
+      repositorySelection: "selected",
+      suspended: false
+    }
+    installations.set("access-1", [organization])
+    const accounts = restarted()
+    const before = changes.length
+    const listed = await accounts.list(server.id)
+    expect(listed).toHaveLength(2)
+    expect(listed.find((account) => account.id === first!.id)).toEqual({
+      ...first,
+      githubInstallations: [organization]
+    })
+    expect(listed.find((account) => account.identity === "another")).not.toHaveProperty(
+      "githubInstallations"
+    )
+    installations.set("access-1", [])
+    expect(await accounts.list(server.id)).toContainEqual({ ...first, githubInstallations: [] })
+    expect(changes).toHaveLength(before)
   })
 
   it("never offers a third-party setup URL in place of the GitHub App", async () => {

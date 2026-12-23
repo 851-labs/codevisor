@@ -27,6 +27,7 @@ struct PluginAccountRow: View {
         PluginAccountRemovalDialog(
           account: account, actions: actions, isPresented: $confirmsRemoval, onRemove: onRemove)
       )
+    GitHubInstallationRows(account: account)
     ForEach(ingress) { PluginIngressRow(ingress: $0) }
   }
 }

@@ -33,6 +33,13 @@ public struct PluginAccountActions: Equatable, Sendable {
     account.label ?? account.identity ?? spec.label
   }
 
+  public func removalMessage(for account: ServerPluginAccount) -> String? {
+    guard account.plugin == "dev.codevisor/github", account.isOAuth else { return nil }
+    guard account.shouldUninstallPersonalGitHub else { return "Organization installations won’t change." }
+    return
+      "This will uninstall Codevisor Agent from your personal GitHub account if installed. Organization installations won’t change."
+  }
+
   public func removalPrompt(for account: ServerPluginAccount) -> String {
     spec.oauth == nil ? "Remove \(name(of: account))?" : "Sign out of \(name(of: account))?"
   }

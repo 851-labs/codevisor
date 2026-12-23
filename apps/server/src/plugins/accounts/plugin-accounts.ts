@@ -14,7 +14,12 @@ import type { ManagedOAuthClients } from "@codevisor/mcp"
 import type { SyncEntryRecord } from "@codevisor/sync"
 
 import { HttpFailure } from "../../server-context.js"
-import { existingGitHubAccount } from "./github-account-setup.js"
+import {
+  existingGitHubAccount,
+  withGitHubInstallations,
+  uninstallPersonalGitHub,
+  type PersonalGitHubRemoval
+} from "./github-account-setup.js"
 import type { InstalledOAuthClients } from "./installed-oauth-clients.js"
 import { splitFieldValues } from "./plugin-account-fields.js"
 import { makePluginOAuthFlows } from "./plugin-account-flows.js"
@@ -49,7 +54,7 @@ export interface AccountContext {
   readonly fields: Readonly<Record<string, string | number | boolean>>
 }
 
-export interface AccountCheck {
+export interface AccountCheck extends Pick<PluginAccount, "githubInstallations"> {
   readonly identity?: string
   readonly label?: string
   readonly routeKeys?: ReadonlyArray<string>
@@ -69,6 +74,7 @@ export interface PluginAccountsDeps {
   readonly pendingStorage?: PendingOAuthStorage | undefined
   readonly managedClients?: ManagedOAuthClients | undefined
   readonly installedClients?: InstalledOAuthClients | undefined
+  readonly uninstallPersonalGitHub?: (accessToken: string) => Promise<unknown>
   readonly beforeRemove?: (serverId: string, accountId: string) => Promise<void>
   readonly check?: AccountChecker
   readonly onChanged: (entries: ReadonlyArray<SyncEntryRecord>) => void
@@ -93,7 +99,11 @@ export interface PluginAccounts {
   ) => Promise<PluginAccountOAuthStart>
   readonly completeOAuth: (state: string, code: string | undefined, error?: string) => Promise<void>
   readonly ownsOAuthState: (state: string) => Promise<boolean>
-  readonly remove: (serverId: string, accountId: string) => Promise<void>
+  readonly remove: (
+    serverId: string,
+    accountId: string,
+    uninstallPersonal?: boolean
+  ) => Promise<PersonalGitHubRemoval | undefined>
   readonly removePlugin: (pluginKey: string, serverId?: string) => Promise<void>
   readonly guide: (
     serverId: string,
@@ -176,7 +186,13 @@ export const makePluginAccounts = (deps: PluginAccountsDeps): PluginAccounts => 
     (await deps.check?.(server, { id, fields: { ...split.values, ...split.secrets } })) ?? {}
 
   return {
-    list: async (serverId) => (await accountsOf(serverId)).map(publicAccount),
+    list: async (serverId) => {
+      const server = await deps.server(serverId)
+      const records = await deps.store.list(pluginKeyOf(server))
+      return Promise.all(
+        records.map((record) => withGitHubInstallations(server, record, contextOf, deps.check))
+      )
+    },
     saveFields: async (serverId, request, accountId) => {
       const server = await deps.server(serverId)
       const spec = requireSpec(deps.spec(server), server)
@@ -213,8 +229,13 @@ export const makePluginAccounts = (deps: PluginAccountsDeps): PluginAccounts => 
       if (!guideUsesIngress(guide)) return resolveAccountGuide(guide, id, [], server.name)
       return resolveAccountGuide(guide, id, await ingress(), server.name)
     },
-    remove: async (serverId, accountId) =>
-      forget(await ownedAccount(serverId, accountId), serverId),
+    remove: async (serverId, accountId, uninstallPersonal = false) => {
+      const record = await ownedAccount(serverId, accountId)
+      let outcome: PersonalGitHubRemoval | undefined
+      if (uninstallPersonal) outcome = await uninstallPersonalGitHub(record, deps)
+      await forget(record, serverId)
+      return outcome
+    },
     removePlugin: async (pluginKey, serverId) => {
       for (const account of await deps.store.list(pluginKey)) await forget(account, serverId)
     },
