@@ -1,0 +1,80 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+anyhow = "1"
+async-channel = "2"
+base64 = "0.22"
+chrono = "0.4"
+desktop-core = { path = "crates/core" }
+desktop-ui = { path = "crates/ui" }
+futures = "0.3"
+futures-util = "0.3"
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "runtime_shaders", "font-kit"] }
+gpui-component = "=1.1.0"
+gpui-kit-assets = "=1.1.0"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "query", "multipart", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs", "process"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[package]
+name = "codevisor-desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+default = []
+screen = ["dep:desktop-screen"]
+voice = ["dep:desktop-voice"]
+
+[dependencies]
+desktop-voice = { path = "crates/voice", optional = true }
+desktop-control = { path = "crates/control" }
+desktop-account = { path = "crates/account" }
+desktop-screen = { path = "crates/screen", optional = true }
+desktop-notifications = { path = "crates/notifications" }
+desktop-bots = { path = "crates/bots" }
+desktop-browser = { path = "crates/browser" }
+desktop-inspector = { path = "crates/inspector" }
+desktop-machines = { path = "crates/machines" }
+desktop-settings = { path = "crates/settings" }
+desktop-chat = { path = "crates/chat" }
+desktop-terminal = { path = "crates/terminal" }
+desktop-projects = { path = "crates/projects" }
+unicode-segmentation = "1"
+dirs = "6"
+tempfile.workspace = true
+anyhow.workspace = true
+desktop-core.workspace = true
+desktop-ui.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui-component.workspace = true
+gpui-kit-assets.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[profile.dev]
+debug = 0
+incremental = true
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

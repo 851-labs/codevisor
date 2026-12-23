@@ -1,0 +1,61 @@
+# Codevisor Rust desktop alpha
+
+An independent GPUI client for Codevisor Server. It shares the server's data and APIs with the Swift clients. A prompt, file edit, terminal command, archive, or settings change reaches the selected server and can affect other clients. Use the worktree development server for testing.
+
+## Run from the repository root
+
+On macOS start `bun run dev` in the worktree, then run `node apps/desktop/dev.mjs run` in another terminal. The launcher looks for this worktree's development server and uses a separate app identifier and profile. It never reads the Swift client's saved credentials.
+
+On Linux and Windows use `node apps/desktop/dev.mjs run --connect` and enter the address and optional token of a reachable development server. An existing server is required. For a repeatable launch use `--server https://your-server` or set `CODEVISOR_DESKTOP_SERVER` and `CODEVISOR_DESKTOP_TOKEN` together. Keep tokens out of arguments and version control. Use `--profile PATH` for a fresh test profile.
+
+On Linux, a virtual GPU can produce a black window even after the server connects. Use `node apps/desktop/dev.mjs run --connect --software-rendering` with Mesa OpenGL for an Xvfb session or to diagnose rendering problems.
+
+Build from the full checkout. Terminal fonts and harness marks are compiled from existing assets in apps/ios and packages/swift. Install Node, rustup and the native build tools for the platform. The client pins its own Rust toolchain.
+
+- macOS requires Xcode and its command line tools.
+- Windows requires MSVC C++ build tools, the Windows SDK and WebView2.
+- Linux requires a C/C++ toolchain, pkg-config, clang, GTK 3, WebKitGTK 4.1, libsoup 3, Vulkan, X11/XCB, Wayland, fontconfig, libxkbcommon, ALSA and D-Bus development libraries.
+
+## Develop
+
+The Node wrapper sets the working directory so Cargo uses the local manifest, lockfile and toolchain. The default development profile enables incremental compilation with debug symbols off. Use package-specific tests to avoid relinking unrelated panes.
+
+```sh
+node apps/desktop/dev.mjs build --locked
+node apps/desktop/dev.mjs test --locked -p codevisor-desktop -p desktop-core
+node apps/desktop/dev.mjs test --locked -p desktop-chat -p desktop-transcript
+node --test apps/desktop/crates/browser/tests/scripts.mjs
+node apps/desktop/dev.mjs clippy -p codevisor-desktop --no-deps
+node apps/desktop/dev.mjs bundle
+```
+
+Bundle produces local unsigned output under apps/desktop/.artifacts. It does not package a server, register a release channel, or replace the existing macOS or iOS apps.
+
+## Compare with Swift
+
+Use separate profiles pointed at the same development machine. Compare the same chat, window size, theme and display scale. Avoid simultaneous writes to the same session.
+
+1. Open a Swift-created chat from the sidebar. Compare its history, code formatting, scroll position, and composer controls.
+2. Create a scratch chat in Rust, select an authenticated model and send a short prompt. Check message ordering and completion in both clients. Reopen the chat after relaunch.
+3. Open the new tab picker, then a terminal and a file pane. Check split focus, resize, close and reopen. Verify changes through the inspector.
+4. Disconnect and reconnect. Check drafts, missing or duplicated events and pane selection. Cancel an archive, then archive and restore a disposable workspace.
+5. Compare keyboard handling, accessibility labels, dark mode, and scaling on each native host. A cross-compile alone cannot verify these.
+
+This is a development client. Feature and visual parity with Swift have not been established.
+
+## Alpha coverage and limits
+
+The default build includes the workspace sidebar, split panes, chat, transcript, project and worktree creation, files and Git inspector, terminal, embedded browser, Bots, account and machine views, settings, and notifications. Use the command palette in the sidebar to see available actions. The browser needs WebKitGTK 4.1 version 2.42 or newer on Linux and an X11 window for embedding.
+
+- To exercise account sign-in in a debug build, set `CODEVISOR_DESKTOP_CLOUD` to your development Cloud URL. The launcher registers a worktree-specific callback scheme on macOS. Windows and Linux callback registration is incomplete.
+- Direct server connections work independently of account sign-in. The relay library is separate. The account UI cannot yet establish a trusted relay connection.
+- For voice calls, screen sharing and the simulator, use `node apps/desktop/dev.mjs run --features screen,voice`. This pulls in the WebRTC and media stacks and requires compatible server features. These are experimental paths.
+- Layouts persist per machine. Unsent text can be lost on restart. Native menus, keyboard shortcuts, accessibility, browser downloads, plug-in behavior, media previews and system integrations need further comparison with Swift.
+- This client has its own local settings. It has no auto-updater or production startup integration. The Swift clients remain the reference for interaction and appearance.
+
+For a local regression run with the default app features, use the commands below. The last command reads from the running worktree server.
+
+```sh
+node apps/desktop/dev.mjs test --locked --workspace --exclude desktop-voice --exclude desktop-screen --exclude desktop-relay
+node apps/desktop/dev.mjs test --locked -p desktop-core --test development -- --ignored
+```

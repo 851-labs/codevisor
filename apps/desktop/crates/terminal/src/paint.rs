@@ -1,0 +1,379 @@
+use std::borrow::Cow;
+use unicode_width::UnicodeWidthStr;
+
+use alacritty_terminal::{
+    index::{Column, Line, Point as CellPoint},
+    term::cell::{Cell, Flags},
+    vte::ansi::{Color, CursorShape, NamedColor},
+};
+use gpui::{
+    App, Bounds, Font, FontFallbacks, Global, Hsla, Pixels, Point, StrikethroughStyle, TextAlign,
+    TextRun, UnderlineStyle, Window, fill, font, outline, point, px, size,
+};
+use gpui_component::ActiveTheme;
+
+use crate::{
+    colors::{Palette, Theme},
+    ime::Composition,
+    protocol::Size,
+    screen::{Snapshot, Viewport},
+};
+
+const FONT_SIZE: f32 = 13.0 * 0.9;
+const CELL_HEIGHT: f32 = 16.0;
+
+struct TerminalFont {
+    face: Font,
+    advance: Pixels,
+}
+impl Global for TerminalFont {}
+
+pub(super) fn register_fonts(cx: &mut App) {
+    if cx.has_global::<TerminalFont>() {
+        return;
+    }
+    macro_rules! bundled {
+        ($name:literal) => {
+            Cow::Borrowed(
+                include_bytes!(concat!(
+                    "../../../../ios/Codevisor/Resources/Fonts/",
+                    $name,
+                    ".ttf"
+                ))
+                .as_slice(),
+            )
+        };
+    }
+    let registered = cx.text_system().add_fonts(vec![
+        bundled!("JetBrainsMono-Regular"),
+        bundled!("JetBrainsMono-Bold"),
+        bundled!("JetBrainsMono-Italic"),
+        bundled!("JetBrainsMono-BoldItalic"),
+        bundled!("SymbolsNerdFontMono-Regular"),
+    ]);
+    let mut face = if registered.is_ok() {
+        font("JetBrains Mono")
+    } else {
+        font(cx.theme().mono_font_family.clone())
+    };
+    face.fallbacks = Some(FontFallbacks::from_fonts(vec![
+        "Symbols Nerd Font Mono".into(),
+    ]));
+    let system = cx.text_system();
+    let id = system.resolve_font(&face);
+    let advance = system
+        .advance(id, px(FONT_SIZE), 'M')
+        .map_or(px(7.), |s| s.width);
+    cx.set_global(TerminalFont { face, advance });
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Geometry {
+    pub bounds: Bounds<Pixels>,
+    pub width: Pixels,
+    pub height: Pixels,
+}
+
+impl Geometry {
+    pub fn measure(bounds: Bounds<Pixels>, window: &Window, cx: &App) -> Self {
+        let advance = cx.global::<TerminalFont>().advance;
+        let scale = window.scale_factor();
+        let width = (advance * scale).round() / scale;
+        Self {
+            bounds,
+            width: width.max(px(1.)),
+            height: px(CELL_HEIGHT),
+        }
+    }
+
+    pub fn viewport(self, theme: Theme) -> Option<Viewport> {
+        let cols = (self.bounds.size.width / self.width).floor() as usize;
+        let rows = (self.bounds.size.height / self.height).floor() as usize;
+        if cols < 2 || rows == 0 {
+            return None;
+        }
+        Some(Viewport {
+            size: Size { cols, rows },
+            cell_width: f32::from(self.width.round()) as u16,
+            cell_height: f32::from(self.height.round()) as u16,
+            theme,
+        })
+    }
+
+    pub fn rect(self, col: usize, row: usize, width: usize) -> Bounds<Pixels> {
+        let origin = self.bounds.origin + point(self.width * col as f32, self.height * row as f32);
+        Bounds::new(origin, size(self.width * width as f32, self.height))
+    }
+
+    pub fn cursor(self, screen: &Snapshot) -> Point<usize> {
+        let p = screen.cursor.point;
+        point(p.column.0, p.line.0.max(0) as usize + screen.offset)
+    }
+}
+
+pub(super) struct Grid<'a> {
+    pub screen: &'a Snapshot,
+    pub geometry: Geometry,
+    pub cursor: CursorShape,
+    pub ime: &'a Composition,
+}
+
+impl Grid<'_> {
+    pub fn paint(&self, window: &mut Window, cx: &mut App) {
+        let palette = Palette::new(Theme::current(cx), &self.screen.colors);
+        let selection = cx.theme().selection;
+        window.paint_quad(fill(self.geometry.bounds, palette.background()));
+        for (row, cells) in self
+            .screen
+            .cells
+            .chunks_exact(self.screen.size.cols)
+            .enumerate()
+        {
+            let mut col = 0;
+            while col < cells.len() {
+                let cell = &cells[col];
+                let style = self.style(cell, row, col, &palette, selection);
+                let wide = cell.flags.contains(Flags::WIDE_CHAR);
+                let mut end = (col + if wide { 2 } else { 1 }).min(cells.len());
+                if !wide && !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    while end < cells.len()
+                        && !cells[end]
+                            .flags
+                            .intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
+                        && self.style(&cells[end], row, end, &palette, selection) == style
+                    {
+                        end += 1;
+                    }
+                }
+                let rect = self.geometry.rect(col, row, end - col);
+                if style.background != palette.background() {
+                    window.paint_quad(fill(rect, style.background));
+                }
+                if !style.flags.contains(Flags::HIDDEN) {
+                    style.text(&cells[col..end], rect, self.geometry.width, window, cx);
+                }
+                style.draw_cursor(rect, window);
+                col = end;
+            }
+        }
+        self.overlay(&palette, window, cx);
+    }
+
+    fn style(
+        &self,
+        cell: &Cell,
+        row: usize,
+        col: usize,
+        palette: &Palette,
+        selection: Hsla,
+    ) -> Style {
+        let at = CellPoint::new(Line(row as i32 - self.screen.offset as i32), Column(col));
+        let mut foreground = palette.get(cell.fg);
+        let mut background = palette.get(cell.bg);
+        if cell.flags.contains(Flags::DIM) {
+            foreground = background.blend(foreground.opacity(0.66));
+        }
+        if cell.flags.contains(Flags::INVERSE) {
+            std::mem::swap(&mut foreground, &mut background);
+        }
+        if self.screen.selection.is_some_and(|range| {
+            range.contains(at)
+                || (cell.flags.contains(Flags::WIDE_CHAR)
+                    && range.contains(CellPoint::new(at.line, Column(col + 1))))
+        }) {
+            background = background.blend(selection);
+        }
+        let cursor = if at == self.screen.cursor.point {
+            self.cursor
+        } else {
+            CursorShape::Hidden
+        };
+        let color = if self.screen.colors[NamedColor::Cursor].is_some() {
+            palette.get(Color::Named(NamedColor::Cursor))
+        } else {
+            foreground
+        };
+        if cursor == CursorShape::Block {
+            foreground = background;
+            background = color;
+        }
+        Style {
+            foreground,
+            background,
+            cursor,
+            cursor_color: color,
+            flags: cell.flags
+                & (Flags::BOLD_ITALIC | Flags::ALL_UNDERLINES | Flags::STRIKEOUT | Flags::HIDDEN),
+            underline: cell.underline_color().map(|c| palette.get(c)),
+        }
+    }
+
+    fn overlay(&self, palette: &Palette, window: &mut Window, cx: &mut App) {
+        let composing = !self.ime.text.is_empty();
+        let (text, underlined, opacity) = if composing {
+            (self.ime.text.replace(['\r', '\n'], " "), true, 1.)
+        } else if let Some(prediction) = &self.screen.prediction {
+            (prediction.text.clone(), prediction.underlined, 0.7)
+        } else {
+            return;
+        };
+        let cursor = self.geometry.cursor(self.screen);
+        let area = self.geometry.rect(cursor.x, cursor.y, text.width().max(1));
+        let color = palette
+            .get(Color::Named(NamedColor::Foreground))
+            .opacity(opacity);
+        window.paint_quad(fill(area, palette.background()));
+        let run = TextRun {
+            len: text.len(),
+            font: cx.global::<TerminalFont>().face.clone(),
+            color,
+            background_color: None,
+            strikethrough: None,
+            underline: underlined.then_some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(color),
+                wavy: false,
+            }),
+        };
+        let line = window
+            .text_system()
+            .shape_line(text.into(), px(FONT_SIZE), &[run], None);
+        let _ = line.paint(
+            area.origin,
+            area.size.height,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+        if !composing {
+            return;
+        }
+        let mut caret = self.geometry.rect(
+            cursor.x + self.ime.columns(self.ime.selection.end),
+            cursor.y,
+            1,
+        );
+        caret.size.width = px(1.);
+        window.paint_quad(fill(caret, color));
+    }
+}
+
+#[derive(PartialEq)]
+struct Style {
+    foreground: Hsla,
+    background: Hsla,
+    cursor: CursorShape,
+    cursor_color: Hsla,
+    flags: Flags,
+    underline: Option<Hsla>,
+}
+
+impl Style {
+    fn text(
+        &self,
+        cells: &[Cell],
+        rect: Bounds<Pixels>,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.decorations(rect, window);
+        let Some(first) = cells
+            .iter()
+            .position(|c| c.c != ' ' || c.zerowidth().is_some())
+        else {
+            return;
+        };
+        let mut text = String::with_capacity(cells.len() - first);
+        for cell in &cells[first..] {
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            text.push(if cell.c.is_control() { ' ' } else { cell.c });
+            if let Some(combining) = cell.zerowidth() {
+                text.extend(combining);
+            }
+        }
+        text.truncate(text.trim_end_matches(' ').len());
+        if text.is_empty() {
+            return;
+        }
+        let mut font = cx.global::<TerminalFont>().face.clone();
+        if self.flags.contains(Flags::BOLD) {
+            font = font.bold();
+        }
+        if self.flags.contains(Flags::ITALIC) {
+            font = font.italic();
+        }
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: self.foreground,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let origin = rect.origin + point(width * first as f32, px(0.));
+        let line = window
+            .text_system()
+            .shape_line(text.into(), px(FONT_SIZE), &[run], Some(width));
+        let _ = line.paint(origin, rect.size.height, TextAlign::Left, None, window, cx);
+    }
+
+    fn decorations(&self, rect: Bounds<Pixels>, window: &mut Window) {
+        if self.flags.contains(Flags::STRIKEOUT) {
+            window.paint_strikethrough(
+                point(rect.left(), rect.center().y),
+                rect.size.width,
+                &StrikethroughStyle {
+                    color: Some(self.foreground),
+                    thickness: px(1.),
+                },
+            );
+        }
+        if !self.flags.intersects(Flags::ALL_UNDERLINES) {
+            return;
+        }
+        let style = UnderlineStyle {
+            color: Some(self.underline.unwrap_or(self.foreground)),
+            thickness: px(1.),
+            wavy: self.flags.contains(Flags::UNDERCURL),
+        };
+        let y = rect.bottom() - px(2.);
+        let dash = if self.flags.contains(Flags::DOTTED_UNDERLINE) {
+            px(1.)
+        } else if self.flags.contains(Flags::DASHED_UNDERLINE) {
+            px(4.)
+        } else {
+            rect.size.width
+        };
+        let mut x = rect.left();
+        while x < rect.right() {
+            window.paint_underline(point(x, y), dash.min(rect.right() - x), &style);
+            x += dash + px(2.);
+        }
+        if self.flags.contains(Flags::DOUBLE_UNDERLINE) {
+            window.paint_underline(point(rect.left(), y - px(2.)), rect.size.width, &style);
+        }
+    }
+
+    fn draw_cursor(&self, mut rect: Bounds<Pixels>, window: &mut Window) {
+        match self.cursor {
+            CursorShape::Beam => rect.size.width = px(1.5),
+            CursorShape::Underline => {
+                rect.origin.y = rect.bottom() - px(2.);
+                rect.size.height = px(2.);
+            }
+            CursorShape::HollowBlock => {
+                window.paint_quad(outline(rect, self.cursor_color, Default::default()));
+                return;
+            }
+            CursorShape::Block | CursorShape::Hidden => return,
+        }
+        window.paint_quad(fill(rect, self.cursor_color));
+    }
+}

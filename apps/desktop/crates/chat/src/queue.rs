@@ -1,0 +1,193 @@
+use desktop_ui::{icon, row};
+use gpui::{Context, Div, Render, Window, div, prelude::*, px};
+use gpui_component::{ActiveTheme, tooltip::Tooltip};
+use gpui_kit_assets::IconName;
+
+use crate::{
+    ChatPane,
+    action::Action,
+    controls::{self, tool},
+    outbox::{Outgoing, Status},
+    session::Queued,
+};
+
+#[derive(Clone)]
+struct Drag {
+    session: String,
+    id: String,
+    title: String,
+}
+impl Render for Drag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        controls::surface(cx)
+            .w(px(275.))
+            .p(px(8.))
+            .truncate()
+            .child(self.title.clone())
+    }
+}
+
+impl ChatPane {
+    pub(crate) fn queue_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let detail = self.detail.as_ref()?;
+        let remote = detail.queue().filter(|_| !self.is_bot);
+        if remote.clone().next().is_none() && self.outbox.read(cx).entries.is_empty() {
+            return None;
+        }
+        let rows = desktop_ui::column()
+            .id("queued")
+            .max_h(px(220.))
+            .overflow_y_scroll()
+            .children(remote.enumerate().map(|(i, q)| self.queued(i, q, cx)))
+            .children(
+                self.outbox
+                    .read(cx)
+                    .entries
+                    .iter()
+                    .filter(|entry| !detail.received(&entry.prompt.message_id))
+                    .enumerate()
+                    .map(|(i, q)| self.outgoing(i, q, cx)),
+            );
+        Some(
+            controls::surface(cx)
+                .p(px(6.))
+                .text_size(px(12.))
+                .child(rows),
+        )
+    }
+
+    fn queued(&self, index: usize, item: &Queued, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let editing = self.edit.queue_id() == Some(&item.id);
+        let hover = cx.theme().foreground.opacity(0.06);
+        let id = item.id.clone();
+        let delete = id.clone();
+        let send = id.clone();
+        let edit = item.clone();
+        let title = preview(&item.text);
+        let drag = Drag {
+            session: self.session_id.clone(),
+            id: id.clone(),
+            title: title.clone(),
+        };
+        let content = row()
+            .id(("edit", index))
+            .gap(px(8.))
+            .flex_1()
+            .min_w_0()
+            .cursor_pointer()
+            .child(icon(IconName::ListEnd, 14.))
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .on_click(cx.listener(move |this, _, w, cx| this.edit_queued(&edit, w, cx)));
+        row()
+            .id(("queue", index))
+            .w_full()
+            .h(px(32.))
+            .flex_none()
+            .pl(px(6.))
+            .pr(px(3.))
+            .rounded(px(12.))
+            .text_color(cx.theme().muted_foreground)
+            .hover(move |s| s.bg(hover))
+            .when(editing, |s| {
+                s.bg(cx.theme().accent)
+                    .text_color(cx.theme().accent_foreground)
+            })
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+            .drag_over::<Drag>(|s, _, _, cx| s.bg(cx.theme().primary.opacity(0.14)))
+            .on_drop(cx.listener(move |this, drag: &Drag, w, cx| {
+                if drag.session == this.session_id
+                    && let Some(ids) = this.detail.as_ref().and_then(|d| d.reorder(&drag.id, &id))
+                {
+                    this.execute(Action::Reorder(ids), w, cx);
+                }
+            }))
+            .child(content)
+            .when(!item.attachments.is_empty(), |s| {
+                s.child(count(item.attachments.len()))
+            })
+            .when(
+                self.configuration.steering
+                    && !editing
+                    && self
+                        .detail
+                        .as_ref()
+                        .is_some_and(|d| d.update_gate.is_none()),
+                |s| {
+                    s.child(
+                        tool(("now", index), IconName::CornerRightUp, "Send Now", cx).on_click(
+                            cx.listener(move |this, _, w, cx| {
+                                this.execute(Action::SendNow(send.clone()), w, cx)
+                            }),
+                        ),
+                    )
+                },
+            )
+            .child(
+                tool(("remove", index), IconName::Trash, "Remove", cx).on_click(cx.listener(
+                    move |this, _, w, cx| this.execute(Action::Remove(delete.clone()), w, cx),
+                )),
+            )
+    }
+
+    fn outgoing(
+        &self,
+        index: usize,
+        entry: &Outgoing,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let mut line = row()
+            .id(("pending", index))
+            .h(px(32.))
+            .flex_none()
+            .px(px(4.))
+            .gap(px(6.))
+            .text_color(cx.theme().muted_foreground)
+            .child(div().flex_1().truncate().child(preview(&entry.prompt.text)))
+            .when(!entry.files.is_empty(), |s| {
+                s.child(count(entry.files.len()))
+            });
+        match &entry.state {
+            Status::Waiting => line = line.child(icon(IconName::Clock, 14.)),
+            Status::Sending => line = line.child(controls::spinner()),
+            Status::Failed(error) => {
+                let error = error.clone();
+                let id = entry.prompt.message_id.clone();
+                line = line
+                    .tooltip(move |w, cx| Tooltip::new(error.clone()).build(w, cx))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(cx.theme().danger)
+                            .child("Not Delivered"),
+                    )
+                    .child(
+                        tool(("retry", index), IconName::RefreshCw, "Try Again", cx).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.outbox.update(cx, |outbox, cx| outbox.retry(cx))
+                            }),
+                        ),
+                    )
+                    .child(
+                        tool(("discard", index), IconName::Trash, "Delete", cx).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.outbox.update(cx, |outbox, cx| outbox.discard(&id, cx));
+                                cx.notify();
+                            }),
+                        ),
+                    );
+            }
+        }
+        line
+    }
+}
+
+fn count(n: usize) -> Div {
+    row()
+        .gap(px(2.))
+        .child(icon(IconName::Paperclip, 11.))
+        .child(n.to_string())
+}
+
+fn preview(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}

@@ -1,0 +1,119 @@
+use super::BotSidebar;
+use crate::{
+    conversation::Bot,
+    sheet::{self, Sheet},
+};
+use gpui::{
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
+    Window, prelude::*,
+};
+use gpui_component::{
+    WindowExt,
+    button::ButtonVariant,
+    input::{Input, InputState},
+};
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub(super) enum SectionPrompt {
+    Create { moving: Option<String> },
+    Rename(Uuid),
+}
+
+struct SectionName {
+    input: Entity<InputState>,
+    rename: bool,
+}
+
+struct Confirmed(String);
+
+impl EventEmitter<Confirmed> for SectionName {}
+impl EventEmitter<DismissEvent> for SectionName {}
+
+impl Sheet for SectionName {
+    const WIDTH: f32 = 340.;
+
+    fn focus(&self, cx: &App) -> Option<FocusHandle> {
+        Some(self.input.read(cx).focus_handle(cx))
+    }
+
+    fn submit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let value = self.input.read(cx).value();
+        if !value.trim().is_empty() {
+            cx.emit(Confirmed(value.trim().to_owned()));
+            cx.emit(DismissEvent);
+        }
+    }
+}
+
+impl Render for SectionName {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (title, label) = if self.rename {
+            ("Rename Section", "Rename")
+        } else {
+            ("New Section", "Create")
+        };
+        let enabled = !self.input.read(cx).value().trim().is_empty();
+        sheet::body()
+            .child(sheet::title(title))
+            .child(Input::new(&self.input).aria_label("Name"))
+            .child(sheet::buttons(label, enabled, false, cx))
+    }
+}
+
+impl BotSidebar {
+    pub(super) fn prompt(
+        &self,
+        prompt: SectionPrompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = match prompt {
+            SectionPrompt::Create { .. } => "",
+            SectionPrompt::Rename(id) => {
+                let Some(section) = self.roster.sections.get(id) else {
+                    return;
+                };
+                &section.name
+            }
+        };
+        let view = cx.new(|cx| SectionName {
+            input: sheet::input(name, "Name", window, cx),
+            rename: matches!(prompt, SectionPrompt::Rename(_)),
+        });
+        cx.subscribe(&view, move |sidebar, _, confirmed: &Confirmed, cx| {
+            let sections = &sidebar.roster.sections;
+            let changes = match &prompt {
+                SectionPrompt::Create { moving } => {
+                    sections.create(Uuid::new_v4(), &confirmed.0, moving.as_deref())
+                }
+                SectionPrompt::Rename(id) => sections.rename(*id, &confirmed.0),
+            };
+            sidebar.change_sections(changes, cx);
+        })
+        .detach();
+        sheet::present(&view, window, cx);
+    }
+
+    pub(super) fn confirm_delete(&self, bot: &Bot, window: &mut Window, cx: &mut Context<Self>) {
+        let title = format!("Delete {}?", bot.name);
+        let id = bot.id.clone();
+        let sidebar = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let id = id.clone();
+            let sidebar = sidebar.clone();
+            alert
+                .centered()
+                .confirm()
+                .title(title.clone())
+                .description("Its chat and worktrees will be removed. Unpushed work will be lost.")
+                .ok_text("Delete Bot")
+                .ok_variant(ButtonVariant::Danger)
+                .cancel_text("Cancel")
+                .on_ok(move |_, _, cx| {
+                    let _ = sidebar.update(cx, |view, cx| view.delete(&id, cx));
+                    true
+                })
+        });
+    }
+}
