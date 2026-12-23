@@ -5,7 +5,6 @@ use tokio_tungstenite::tungstenite::Message;
 
 fn setup() -> (Engine, Receiver<Update>) {
     let (updates, events) = async_channel::bounded(8);
-    // Feed decoded frames directly, without polling the network future.
     let client = Client::new("http://localhost", None).unwrap();
     let engine = Engine::new(
         Session::new(client, "terminal".into(), "/".into()),

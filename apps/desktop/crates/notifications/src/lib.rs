@@ -1,4 +1,3 @@
-//! Ordered native chat alerts. The host detects session transitions and owns navigation.
 use desktop_settings::SettingsPreferences;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -40,7 +39,6 @@ pub struct Activation {
     pub server_id: String,
 }
 
-/// Create once at launch. Clones share one FIFO so clearing cannot overtake posting.
 #[derive(Clone)]
 pub struct ChatNotificationManager {
     commands: mpsc::UnboundedSender<Command>,
@@ -54,7 +52,6 @@ impl ChatNotificationManager {
         (Self { commands }, activations)
     }
 
-    /// Call at launch and when the user enables system notifications.
     pub fn prepare_authorization_if_needed(&self, settings: &SettingsPreferences) {
         if settings.notifications_enabled && settings.system_notifications_enabled {
             let _ = self.commands.send(Command::Prepare);
@@ -85,7 +82,6 @@ impl ChatNotificationManager {
         let _ = self.commands.send(Command::Clear(session_id.into()));
     }
 
-    /// A user-initiated test ignores the delivery switches, but honors sound and OS permission.
     pub async fn send_test_notification(
         &self,
         kind: ChatAttentionKind,

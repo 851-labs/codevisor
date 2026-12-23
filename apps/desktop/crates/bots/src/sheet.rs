@@ -24,8 +24,6 @@ pub(crate) trait Sheet: Render + EventEmitter<DismissEvent> {
     }
 }
 
-/// Keep one entity per opening. A completion always dismisses its own sheet,
-/// even when a second sheet has appeared above it.
 pub(crate) fn present<T: Sheet>(sheet: &Entity<T>, window: &mut Window, cx: &mut App) {
     let first = Cell::new(true);
     let view = sheet.clone();

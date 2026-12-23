@@ -2,8 +2,6 @@ use crate::profile::ServerState;
 use desktop_core::navigation::{Navigation, Workspace};
 use std::collections::{HashMap, HashSet};
 
-// Keep this projection separate from server order. A fork becomes a root when
-// pinned on its own. Quiet agent jobs are revealed only while selected.
 #[derive(Default)]
 pub(super) struct Tree<'a> {
     pub roots: Vec<&'a Workspace>,
@@ -58,7 +56,6 @@ impl<'a> Tree<'a> {
                 hidden.insert(id);
             }
         }
-        // Discard the edges in a cycle, leaving unrelated descendants intact.
         for id in cyclic(&parents) {
             parents.remove(id);
             hidden.remove(id);

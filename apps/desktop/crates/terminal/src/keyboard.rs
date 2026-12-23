@@ -122,7 +122,6 @@ impl Keyboard {
             return None;
         }
         let mut data = String::new();
-        // GPUI supplies aggregate modifier state, so use Kitty's left-hand codes.
         for (mask, key) in [(1, 57441), (4, 57442), (2, 57443), (8, 57444), (64, 57358)] {
             if changed & mask == 0 {
                 continue;
@@ -182,7 +181,6 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Modifier changes can also reveal a link or bypass mouse capture.
         cx.notify();
         if !self.focused(window) || !self.ime.text.is_empty() {
             return;

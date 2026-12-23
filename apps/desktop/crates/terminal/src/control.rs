@@ -1,6 +1,3 @@
-//! VT controls handled by the host view that Alacritty doesn't expose.
-//! Use its streaming parser to avoid confusing fragmented or nested escapes
-//! with plain text. Stop at each control to get the exact emulator position.
 use alacritty_terminal::vte::{Params, Perform};
 use gpui::CursorStyle;
 

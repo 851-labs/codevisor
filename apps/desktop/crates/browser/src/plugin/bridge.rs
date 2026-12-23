@@ -65,8 +65,6 @@ impl Launch {
     }
 
     pub fn install_script(&self, pane_id: &str, dark: bool, handler: &str) -> String {
-        // No credentials in initialization scripts. The message handler also
-        // verifies the actual document URL before accepting a request.
         let state = state(pane_id, dark);
         let origin = json!(self.url.origin().ascii_serialization());
         let handler = json!(handler);

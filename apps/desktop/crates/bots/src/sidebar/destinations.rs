@@ -9,7 +9,6 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-/// An entry in the command palette's “Go to Bot” section.
 pub struct BotDestination<'a> {
     pub id: &'a str,
     pub name: &'a str,
@@ -17,7 +16,6 @@ pub struct BotDestination<'a> {
 }
 
 impl BotSidebar {
-    /// Includes active bots in collapsed sections, in conversation order.
     pub fn destinations(&self) -> impl Iterator<Item = BotDestination<'_>> {
         self.roster.active().map(|bot| BotDestination {
             id: &bot.id,

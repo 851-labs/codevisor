@@ -37,7 +37,6 @@ use zeroize::Zeroizing;
 
 pub(crate) const MAX_CLIENTS: usize = 64;
 
-/// A single-machine loopback capability. Never persist or log its credentials.
 pub struct Bridge {
     base: String,
     token: Arc<Zeroizing<String>>,
@@ -87,7 +86,6 @@ impl Drop for Bridge {
 }
 
 async fn serve(listener: TcpListener, access: Arc<Access>) {
-    // All TCP and upgraded connections belong to this task, including idle ones.
     let mut clients = FuturesUnordered::new();
     loop {
         tokio::select! {
@@ -207,7 +205,6 @@ async fn request_handler(
             empty(504)
         }
     };
-    // A blanket keep_alive(false) also advertises close on successful CONNECT.
     if upgrade.lock().unwrap().is_none() {
         response
             .headers_mut()

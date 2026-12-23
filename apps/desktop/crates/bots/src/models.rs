@@ -138,8 +138,6 @@ impl Catalog {
         self.harnesses.get(self.active)
     }
 
-    /// Draft parameters are local. Model changes and all existing session
-    /// updates keep the previous selection intact until the request completes.
     pub fn choose(&mut self, pick: Pick, session: Option<String>) -> Result<Option<Pending>> {
         let Some(index) = self
             .harnesses
@@ -234,7 +232,6 @@ impl Capability {
     async fn resolve(&mut self, client: &Client) {
         let Some(model) = self.model() else { return };
         let selections = Selections::from([(model.id.clone(), model.current_value.clone())]);
-        // A timed-out inspection can still use the advertised catalog and the user's pick.
         if let Ok(resolved) = Catalog::fetch(client, Some(&self.harness.id), &selections).await
             && let Some(updated) = resolved.harnesses.into_iter().next()
         {
@@ -316,7 +313,6 @@ impl Field {
 
 fn capability_path(harness: Option<&str>, selections: &Selections) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());
-    // An empty cwd asks the server to use its own temporary directory.
     query.append_pair("cwd", "");
     if let Some(harness) = harness {
         query.append_pair("harnessId", harness);

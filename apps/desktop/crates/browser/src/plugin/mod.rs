@@ -40,7 +40,6 @@ impl Failure {
 
 impl From<anyhow::Error> for Failure {
     fn from(error: anyhow::Error) -> Self {
-        // The server may include request context in error messages.
         match error
             .downcast_ref::<ServerError>()
             .map(|e| e.status.as_u16())
@@ -51,8 +50,6 @@ impl From<anyhow::Error> for Failure {
     }
 }
 
-/// Only the engine and the navigation policy ever see this URL. In particular,
-/// it must never be used as a tab label, fallback title or error detail.
 #[derive(Clone)]
 pub struct Launch {
     pub url: Url,
@@ -159,7 +156,6 @@ impl Plugin {
             return None;
         }
 
-        // Only advertise modes for which the pane can respond to the host.
         {
             let mut display = url.query_pairs_mut();
             display
@@ -211,8 +207,6 @@ impl Launch {
         if sensitive(text) {
             return true;
         }
-        // A nested URL in a redirect or mailto body may have been escaped
-        // by both the app and the containing page.
         text.split('&').filter(|s| s.contains('%')).any(|part| {
             let Some(decoded) = decode(part) else {
                 return true;

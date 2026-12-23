@@ -257,7 +257,6 @@ impl Enrollment {
         })
     }
 
-    // The server's installer can run for much longer than a normal API request.
     pub fn timeout(&self) -> Duration {
         Duration::from_secs(if self.desktop { 28 * 60 } else { 11 * 60 })
     }

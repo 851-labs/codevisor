@@ -23,7 +23,6 @@ pub(super) fn start(
     std::thread::Builder::new()
         .name("chat-notifications".into())
         .spawn(move || {
-            // SAFETY: this worker owns its apartment and releases WinRT objects before uninitializing.
             let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
             let mut backend = Windows {
                 activate,
@@ -52,7 +51,6 @@ impl Windows {
         if let Some(notifier) = &self.notifier {
             return Ok(notifier.clone());
         }
-        // Unpackaged desktop builds need their own identity in Notification Settings.
         windows_registry::CURRENT_USER
             .create(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))?
             .set_string("DisplayName", "Codevisor")?;
@@ -90,7 +88,6 @@ impl Windows {
         }
         notifier.Show(&toast)?;
         if let Some(session) = session {
-            // Retain the Activated handler even after the popup moves into history.
             self.active.push_back((session, toast));
             if self.active.len() > MAX_RETAINED_TOASTS {
                 self.active.pop_front();
@@ -100,7 +97,6 @@ impl Windows {
     }
 }
 
-// Both tag and group are limited to 16 characters. Preserve the full UUID.
 fn keys(session: &str) -> Option<(HSTRING, HSTRING)> {
     let id = Uuid::try_parse(session).ok()?.simple().to_string();
     Some((id[..16].into(), id[16..].into()))
@@ -126,7 +122,6 @@ impl Backend for Windows {
 
     fn play(&mut self, path: &str) {
         let file = Path::new(path);
-        // SAFETY: filename and alias are NUL-terminated, and no buffer playback is used.
         unsafe {
             if file.is_absolute()
                 && file.is_file()

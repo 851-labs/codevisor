@@ -87,7 +87,6 @@ impl Review {
             return;
         };
         let client = self.client.clone();
-        // Retain this pane until all queued changes have a server response.
         let review = cx.entity();
         let profile = self.profile.clone();
         cx.spawn(async move |_, cx| {

@@ -144,8 +144,6 @@ impl Peer {
     }
 
     async fn offer(&self) -> Result<String> {
-        // The binding exposes only current_local_description, which is empty
-        // until an answer arrives. Collect candidates for the pending offer.
         let (tx, mut ice) = mpsc::unbounded_channel();
         let candidates = tx.clone();
         self.connection.on_ice_candidate(Some(Box::new(move |c| {
@@ -212,7 +210,6 @@ mod tests {
 
     #[tokio::test]
     async fn device_free_offer_negotiates_duplex_audio_and_events() {
-        // No platform ADM, recording device, ICE servers or signaling client.
         let factory = PeerConnectionFactory::default();
         let source = NativeAudioSource::new(Default::default(), 48000, 1, 100);
         let track = factory.create_audio_track("microphone", source);

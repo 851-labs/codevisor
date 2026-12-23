@@ -1,4 +1,3 @@
-//! One voice line per desktop session. See [toolbar] and [banner] for hosting.
 mod audio;
 mod levels;
 mod peer;
@@ -21,7 +20,6 @@ pub struct CallTarget {
     pub is_archived: bool,
 }
 
-/// Saved panel origin in logical screen pixels, for the host profile.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PanelPosition {
     pub x: f32,

@@ -7,8 +7,6 @@ use std::{ops::Range, sync::OnceLock};
 const PAGE_BYTES: usize = 16 * 1024;
 const PAGE_LINES: usize = 180;
 
-/// Prepared on the feed task. Large terminal and diff outputs never present an
-/// unbounded code block to the layout or syntax highlighter.
 #[derive(Debug)]
 pub(crate) struct Output {
     pub label: String,

@@ -1,8 +1,6 @@
 use anyhow::{Context, Result};
 use std::{env, path::PathBuf};
 
-/// Use the same client-specific CA inputs as CloudTunnelEndpoint. Only the
-/// relay transport receives these roots. Normal HTTP requests keep their defaults.
 pub(super) async fn anchors() -> Result<Vec<String>> {
     configured(
         env::var("CODEVISOR_NET_CA_PEM").ok(),

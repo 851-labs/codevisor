@@ -34,8 +34,6 @@ impl Wheel {
         }
         let (dx, dy) = match e.delta {
             ScrollDelta::Pixels(delta) => {
-                // Swift doubles precise AppKit deltas before Ghostty divides by
-                // the cell size in backing pixels. GPUI geometry is in points.
                 let factor = mac_scale.map_or(1., |scale| 2. / scale);
                 (
                     delta.x / geometry.width * factor,
@@ -50,7 +48,6 @@ impl Wheel {
                 };
                 (delta.x.round(), dy)
             }
-            // GPUI's Linux and Windows backends already convert wheel ticks to lines.
             ScrollDelta::Lines(delta) => (delta.x, delta.y),
         };
         let lines = accumulate(&mut self.y, dy);

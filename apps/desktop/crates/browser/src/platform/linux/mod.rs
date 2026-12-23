@@ -1,4 +1,3 @@
-//! WebKitGTK 4.1 hosted as an X11 child of the GPUI window.
 mod cookies;
 mod download;
 mod policy;
@@ -29,8 +28,6 @@ unsafe extern "C" {
     ) -> *mut gdk::ffi::GdkWindow;
 }
 
-// X11 starts keyboard delivery at the child under the pointer when its
-// parent has focus. Stop selecting keys while typing into GPUI controls.
 fn page_input(host: &gtk::Window, enabled: bool) {
     let Some(child) = host.window() else {
         return;
@@ -121,8 +118,6 @@ impl Drop for WebView {
             context.disconnect(handler);
         }
         self.web.stop_loading();
-        // GTK queues close asynchronously. The last tab also owns the GTK
-        // pump, so unmap the X11 child before that pump can stop.
         self.host.hide();
         self.host.close();
         self.host.display().flush();
@@ -145,8 +140,6 @@ impl WebView {
             display.type_().name().contains("X11"),
             "Expected an X11 display"
         );
-        // SAFETY: GDK and GPUI use the same X server. The returned GDK
-        // wrapper is owned, while the underlying parent window belongs to GPUI.
         let parent: Option<gdk::Window> = unsafe {
             from_glib_full(gdk_x11_window_foreign_new_for_display(
                 display.to_glib_none().0,

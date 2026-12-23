@@ -92,7 +92,6 @@ fn kitty_sequence(
     let option_text = cfg!(target_os = "macos") && m.alt && text.is_some_and(|t| t != name);
     let produces_text = !m.control && (!m.alt || option_text);
     if !all && functional.is_none() && produces_text && phase != Phase::Release {
-        // The platform input handler commits plain text and IME compositions.
         return None;
     }
 

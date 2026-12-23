@@ -13,9 +13,6 @@ use tokio::{sync::mpsc, time::sleep};
 
 use crate::{Selection, paths};
 
-/// Resolve the first send's worktree name. The server keys setup by `id`,
-/// so retries with the same ID resume that checkout. A project-directory
-/// selection always returns immediately without contacting the server.
 pub async fn prepare(client: &Client, selection: &Selection, id: &str) -> Result<Option<String>> {
     Ok(prepare_worktree(client, selection, id)
         .await?

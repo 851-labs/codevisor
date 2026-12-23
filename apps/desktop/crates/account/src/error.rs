@@ -2,8 +2,6 @@ use serde::Deserialize;
 
 pub(crate) type Result<T> = std::result::Result<T, Problem>;
 
-/// Only local copy and numeric status codes can reach the view. Neither the
-/// server's descriptions nor a transport error (which can include a URL) can.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub(crate) enum Problem {
     #[error("Use an HTTPS Cloud address or a local development server.")]

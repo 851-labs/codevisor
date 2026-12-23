@@ -14,8 +14,6 @@ use tokio::{
 };
 use uuid::Uuid;
 
-// MessageStream::recv reads a length and then a body. Never cancel a partial
-// read when another channel, user input or a heartbeat becomes ready.
 pub(super) async fn run(
     channels: Channels,
     commands: &mut InputQueue,
@@ -130,7 +128,6 @@ pub(super) async fn run(
                     if let Ok(state) = serde_json::from_value::<crate::simulator::DeviceState>(
                         msg["state"]["_0"].clone(),
                     ) {
-                        // Rotation can arrive while the simulator display is idle.
                         if state.turns() != updates.borrow().device.turns() {
                             let count = updates
                                 .borrow()

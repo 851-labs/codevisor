@@ -3,7 +3,6 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use zeroize::Zeroizing;
 
 impl Identity {
-    /// Returns the credential for storage in the OS vault, never in the profile file.
     pub fn mint() -> anyhow::Result<(Self, Zeroizing<String>)> {
         let (identity, raw) = Self::generate()?;
         let mut encoded = Zeroizing::new(format!("v1.{}.", identity.device.device_id));
@@ -12,7 +11,6 @@ impl Identity {
         Ok((identity, encoded))
     }
 
-    /// Treat malformed data as an error so a failed read cannot rotate a trusted key.
     pub fn restore(credential: String) -> anyhow::Result<Self> {
         let encoded = Zeroizing::new(credential);
         let (id, body) = encoded

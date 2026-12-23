@@ -71,7 +71,6 @@ async fn connect_waits_for_credit_and_preserves_read_ahead_and_client_half_close
         let (tunnel, params) = Exchange::open(stream, "byte-stream").await?;
         assert_eq!(params, json!({"service":"codevisor-loopback","version":1}));
 
-        // While this stream has no credit, the next frame must be the HTTP open.
         issue(bridge, stream, PASSWORD).await?;
         tunnel.grant(0, connect(&auth).len() + 16).await?;
         tunnel.connect_head(&auth).await?;

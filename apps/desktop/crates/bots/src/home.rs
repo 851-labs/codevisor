@@ -17,7 +17,6 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 use std::sync::Arc;
 
-/// The detail pane shown in Bots mode when the shell has no selected session.
 pub struct BotsHome {
     client: Client,
     editor_options: BotEditorOptions,
@@ -58,7 +57,6 @@ impl BotsHome {
         ));
     }
 
-    /// Applies to subsequently opened sheets.
     pub fn set_editor_options(&mut self, options: BotEditorOptions) {
         self.editor_options = options;
     }
@@ -164,7 +162,6 @@ impl Render for BotsHome {
     }
 }
 
-// Use the app's original artwork, without a runtime dependency on the checkout.
 fn crew_images() -> [Arc<Image>; 3] {
     macro_rules! crew {
         ($member:literal) => {

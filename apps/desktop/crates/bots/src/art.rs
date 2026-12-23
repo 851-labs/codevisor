@@ -78,7 +78,6 @@ impl Artwork {
             Pose::from(motion)
         };
         self.0.update(cx, |cache, cx| {
-            // Stills are inexpensive, and keep the figure visible while a loop is rendered.
             let still = cache.lookup(mascot, Pose::Figure, cx);
             if pose == Pose::Figure {
                 still

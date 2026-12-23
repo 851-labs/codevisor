@@ -15,8 +15,6 @@ use std::{
 
 type OpenRemote = dyn Fn(&str, &str, &mut Window, &mut App);
 
-/// Optional shell integrations shared by the sidebar and the empty-state editor.
-/// A machine listing alone never grants a client access to a peer.
 #[derive(Clone, Default)]
 pub struct BotEditorOptions {
     clients: HashMap<String, Client>,
@@ -25,13 +23,11 @@ pub struct BotEditorOptions {
 }
 
 impl BotEditorOptions {
-    /// Supply an already connected client keyed by its Codevisor server ID.
     pub fn with_machine(mut self, machine_id: impl Into<String>, client: Client) -> Self {
         self.clients.insert(machine_id.into(), client);
         self
     }
 
-    /// The current machine's remembered new-workspace harness and model.
     pub fn with_preferred_model(
         mut self,
         harness: impl Into<String>,
@@ -41,8 +37,6 @@ impl BotEditorOptions {
         self
     }
 
-    /// Called with the destination machine ID and session ID after a remote save.
-    /// Without this integration the editor reports success on the current machine.
     pub fn on_remote_session(
         mut self,
         open: impl Fn(&str, &str, &mut Window, &mut App) + 'static,
@@ -69,8 +63,6 @@ struct Fleet {
 
 impl Fleet {
     fn peers(self, fork: bool, connected: impl Fn(&str) -> bool) -> Vec<Destination> {
-        // The fork route resolves the first match by ID *or* case-insensitive name.
-        // A different machine named after this ID must never receive bot history.
         let mut ids = HashSet::new();
         let mut ambiguous = HashSet::new();
         for machine in &self.machines {
@@ -116,7 +108,6 @@ async fn verify(client: &Client, id: &str) -> Result<()> {
     check_identity(id, &client.get::<Machine>("/v1/info").await?.id)
 }
 
-/// The source owns the history and agent handoff even for a cross-machine fork.
 pub(super) enum Delivery {
     Current,
     CreateOn(String, Client),
@@ -214,7 +205,6 @@ impl Editor {
             ),
         };
         self.catalog = None;
-        // Replacing the task cancels an older response when the user switches hosts.
         self.models = Some(desktop_ui::run(
             cx,
             async move {

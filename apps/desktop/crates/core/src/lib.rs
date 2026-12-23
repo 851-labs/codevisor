@@ -24,7 +24,6 @@ impl<T> Drop for CancelOnDrop<T> {
     }
 }
 
-/// Run I/O on Tokio and tie its lifetime to the calling task.
 pub async fn background<T: Send + 'static>(
     work: impl Future<Output = anyhow::Result<T>> + Send + 'static,
 ) -> anyhow::Result<T> {

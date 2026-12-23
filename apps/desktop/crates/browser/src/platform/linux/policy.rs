@@ -37,7 +37,6 @@ pub(super) fn proxy_auth(
             events.send(Event::Failed(Failure::Unauthorized));
             return true;
         }
-        // SAFETY: WebKit borrows both live objects only for this synchronous call.
         unsafe {
             webkit2gtk_sys::webkit_authentication_request_authenticate(
                 request.to_glib_none().0,
@@ -77,8 +76,6 @@ pub(super) fn install(web: &webkit2gtk::WebView, sender: &Events) {
                 .and_then(|action| action.request())
                 .and_then(|req| req.uri())
                 .unwrap_or_default();
-            // GTK does not tag navigation actions as main-frame. Keep the
-            // server's sandboxed frame loads separate from the shell policy.
             let frame = if kind == PolicyDecisionType::NewWindowAction {
                 Frame::Popup
             } else if plugin && is_embedded(&uri) {

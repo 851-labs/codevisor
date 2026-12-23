@@ -1,6 +1,3 @@
-//! Browser and plugin panes. Keep the entity when switching tabs to preserve
-//! page state. Subscribe to BrowserEvent before the next GPUI update.
-
 mod address;
 mod commands;
 mod cookies;
@@ -61,7 +58,6 @@ pub struct BrowserPane {
     covered: bool,
 }
 
-/// Space reserved by the window for its own controls, in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Titlebar {
     pub leading: f32,
@@ -107,8 +103,6 @@ impl Focusable for BrowserPane {
 }
 
 impl BrowserPane {
-    /// Open an ordinary browser tab. The machine's last published location
-    /// wins over the descriptor unless the user has already navigated.
     pub fn new(
         client: Client,
         pane_id: String,
@@ -120,7 +114,6 @@ impl BrowserPane {
         Self::browser(client, pane_id, url, profile, window, cx)
     }
 
-    /// Use a stable machine identity even if its direct server address changes.
     pub fn new_with_profile(
         client: Client,
         pane_id: String,
@@ -151,8 +144,6 @@ impl BrowserPane {
         pane
     }
 
-    /// Accepts the raw workspace record fields, including the "plugin:"
-    /// prefix. "plugin-app" records resolve their view from resource_id.
     pub fn plugin(
         client: Client,
         pane_id: String,
@@ -208,7 +199,6 @@ impl BrowserPane {
         }
     }
 
-    /// Focus the embedded document without stealing an address edit.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         if let Some(controls) = &self.controls
             && (controls
@@ -227,12 +217,10 @@ impl BrowserPane {
         self.focus_page(window, cx);
     }
 
-    /// The host can also route its workspace Find command here.
     pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.command(commands::Command::Find, window, cx);
     }
 
-    /// Focus and select the full location, including the path.
     pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.command(commands::Command::Location, window, cx);
     }

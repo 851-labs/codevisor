@@ -70,8 +70,6 @@ fn decode(decoder: &mut Decoder, mut data: &[u8], expected: (u32, u32)) -> Resul
         }
         data = tail;
     }
-    // The transport supplies access-unit boundaries, including for multi-slice
-    // pictures. Mark the boundary without ending the decoder's reference chain.
     if result.is_none() {
         let aud = parse_nal(&[0x46, 1, 0x50]).context("Invalid HEVC delimiter")?;
         result = decoder
@@ -228,8 +226,6 @@ pub async fn receive(media: &MediaSession, pictures: Pictures, updates: &Updates
                     let queue = lane
                         .sender
                         .get_or_insert_with(|| worker(next, id, send.clone()));
-                    // Let already accepted pictures finish even when decode falls behind.
-                    // Once a reference is dropped, resume only on an independent frame.
                     lane.waiting_for_keyframe = queue.try_send((frame, rotation)).is_err();
                     if lane.waiting_for_keyframe {
                         media.request_refresh(id, true);
@@ -244,8 +240,6 @@ pub async fn receive(media: &MediaSession, pictures: Pictures, updates: &Updates
                 _ => {}
             },
             Update::Tile(Completed { lane, id, result }) => {
-                // A cancelled worker may have been decoding the previous stream
-                // when a refresh, rotation or display switch superseded it.
                 if lane.strong_count() == 0 {
                     continue;
                 }
@@ -302,7 +296,6 @@ mod tests {
 
     #[test]
     fn decodes_length_prefixed_hevc_to_bgra() {
-        // Solid red 64x64 SDR IDR generated with x265 (VPS, SPS, PPS, IDR).
         let frame=hex::decode(concat!(
             "0000001840010c01ffff01600000030090000003000003001e928090",
             "0000002942010101600000030090000003000003001ea0208105964a924caf016808000003000800000300c840",

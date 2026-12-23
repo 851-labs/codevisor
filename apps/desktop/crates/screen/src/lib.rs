@@ -1,4 +1,3 @@
-//! Codevisor desktop screen sharing and Apple simulator viewer.
 #![forbid(unsafe_code)]
 mod api;
 mod clipboard;
@@ -119,8 +118,6 @@ impl ScreenPane {
         pane
     }
 
-    /// Call when a retained pane leaves or returns to the screen. Hiding
-    /// releases input, the media connection and polling, keeping the selection.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if visible == self.visible {
             return;
@@ -254,8 +251,6 @@ impl ScreenPane {
 
     fn send(&self, cmd: Command) {
         if let Some(link) = &self.link {
-            // Keep space for key/button releases even when a high-rate mouse
-            // produces more motion than the network can deliver.
             if link.tx.capacity() < 64
                 && (matches!(
                     &cmd,

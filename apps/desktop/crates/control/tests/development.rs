@@ -1,4 +1,3 @@
-//! Exercises the existing broker against an explicit Rust development window.
 #![cfg(target_os = "macos")]
 use anyhow::{Context, Result, ensure};
 use desktop_core::Client;

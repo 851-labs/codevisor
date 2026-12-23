@@ -1,4 +1,3 @@
-//! Codevisor Cloud account settings, authentication and machine approvals.
 mod actions;
 mod api;
 mod approval;
@@ -54,7 +53,6 @@ pub enum AccountEvent {
         origin: String,
         token: String,
     },
-    /// Both remote events use the authenticated Cloud deviceId.
     ConnectRemote {
         machine_id: String,
         client: desktop_core::Client,
@@ -131,7 +129,6 @@ struct Browser {
 }
 
 impl AccountPane {
-    /// Retain this entity while signed in. Tokens and device keys are in memory only.
     pub fn new(origin: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut pane = Self {
             origin: Origin::parse(&origin),
@@ -182,8 +179,6 @@ impl AccountPane {
         pane
     }
 
-    /// Supply a host-managed identity before the first sign-in or token restore.
-    /// Otherwise this pane generates a device identity for its own lifetime.
     pub fn set_device_identity(&mut self, identity: DeviceIdentity) -> bool {
         if self.identity.is_some() || self.committing {
             return false;
@@ -192,7 +187,6 @@ impl AccountPane {
         true
     }
 
-    /// Consult the credential store only after the user's token has been verified.
     pub fn set_device_loader<F, Fut>(&mut self, load: F)
     where
         F: Fn() -> Fut + Send + Sync + 'static,
@@ -201,7 +195,6 @@ impl AccountPane {
         self.load_identity = Some(Arc::new(move || Box::pin(load())));
     }
 
-    /// Set the exact registered scheme before starting browser authentication.
     pub fn set_callback_scheme(&mut self, scheme: &str) -> bool {
         if self.browser.is_some() || !links::valid_scheme(scheme) {
             return false;
@@ -209,7 +202,6 @@ impl AccountPane {
         self.scheme = scheme.to_owned();
         true
     }
-    /// Only supply an app-trusted local server, never an arbitrary forwarded connection.
     pub fn set_local_client(&mut self, client: desktop_core::Client) -> bool {
         if self.session.is_some() || self.committing {
             return false;
@@ -228,7 +220,6 @@ impl AccountPane {
         cx.notify();
     }
 
-    /// Returns true for a consumed handoff or device review. Never log the URL.
     pub fn handle_url(&mut self, raw: &str, cx: &mut Context<Self>) -> bool {
         let Ok(url) = Url::parse(raw) else {
             return false;
@@ -258,7 +249,6 @@ impl AccountPane {
         self.job.is_some() || self.browser.is_some()
     }
 
-    // Dropping the handle cancels both the GPUI callback and its Tokio work.
     fn run<T: Send + 'static>(
         &mut self,
         cx: &mut Context<Self>,

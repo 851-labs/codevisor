@@ -1,8 +1,3 @@
-//! Server-backed settings for a single Codevisor connection.
-//! Restore local choices with [SettingsPane::set_preferences] after construction.
-//! Save [SettingsPane::preferences] on [SettingsEvent::Changed]. The shell owns
-//! the outer dialog, confirmed local data deletion, notifications and terminals.
-
 mod account;
 mod action;
 mod controls;
@@ -271,7 +266,6 @@ impl SettingsPane {
         cx.notify();
     }
 
-    /// Route Escape or a click on the shell's scrim here so sign-in flows can be cancelled.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.saving {
             return;

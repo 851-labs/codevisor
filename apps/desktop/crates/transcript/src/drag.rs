@@ -3,9 +3,6 @@ use gpui::{App, Context, MouseButton, Pixels, Point, Window, canvas, point, prel
 use gpui_base::TextSelection;
 use std::{ops::Range, sync::Arc};
 
-// A GPUI text selection belongs to the mounted views. Once a drag crosses
-// the viewport, keep its two rendered endpoints, projecting intervening rows
-// only when asked to copy or quote them.
 #[derive(Clone, Debug)]
 pub(crate) struct Endpoint {
     id: String,
@@ -93,7 +90,6 @@ impl Extent {
             .find(|point| point.index == index)?;
         let range = self.range(index)?;
         let part = row.text.get(range.start..range.end.min(row.text.len()))?;
-        // GPUI's rendered text may include a final block terminator.
         Some(if range.end >= row.text.len() {
             part.trim_end_matches('\n')
         } else {
@@ -111,8 +107,6 @@ fn scroll_distance(overshoot: Pixels) -> Pixels {
 }
 
 impl TranscriptPane {
-    // Query only painted text. A gap between messages snaps to the closest
-    // end of the neighboring text, including when the pointer is outside.
     fn endpoint(&self, position: Point<Pixels>, anchor: bool, cx: &App) -> Option<Endpoint> {
         let viewport = self.list.viewport_bounds();
         let first = self.list.logical_scroll_top().item_ix;
@@ -204,8 +198,6 @@ impl TranscriptPane {
         }
     }
 
-    // Capture movement outside the list as well. This listener lives only for
-    // the duration of a press that started on a transcript text surface.
     fn drag_monitor(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         self.selection.anchor.as_ref()?;
         let pane = cx.weak_entity();

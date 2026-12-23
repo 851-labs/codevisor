@@ -92,7 +92,6 @@ impl Engine {
     }
 
     pub async fn run(mut self, commands: Receiver<Command>) {
-        // Apply commands queued before layout (notably FirstInput) before polling the socket.
         for _ in 0..commands.len() {
             if let Ok(command) = commands.try_recv()
                 && let Err(error) = self.command(command).await
@@ -220,8 +219,6 @@ impl Engine {
                 self.screen.set_accessible(active);
                 self.dirty = true;
             }
-            // Modifier and synthetic release reports must not reclaim the PTY
-            // or be replayed as typed text after an offline transition.
             Command::KeyReport(data) => self.send(Outbound::Reply(data)).await?,
             Command::ReadOnly(read_only) => {
                 self.read_only = read_only;
@@ -277,8 +274,6 @@ impl Engine {
                 self.input(data).await?;
             }
             Command::Paste { text, confirmed } => {
-                // The view may still show bracketed paste after an application
-                // has exited or reset the grid. Never downgrade it silently.
                 let bracketed = self.screen.mode().contains(TermMode::BRACKETED_PASTE);
                 if !confirmed && crate::clipboard::needs_confirmation(&text, bracketed) {
                     return Ok(());

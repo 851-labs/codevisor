@@ -77,8 +77,6 @@ pub enum Failure {
     Redirects,
 }
 
-/// Native callbacks run while the app may already be borrowed by GPUI.
-/// Never update the entity directly from a WebKit or WebView2 callback.
 #[derive(Clone)]
 pub struct Events {
     sender: Sender<Event>,

@@ -1,4 +1,3 @@
-//! Local protocol exchange over two loopback-only codevisor-net endpoints.
 use super::*;
 use aws_lc_rs::{
     aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey},

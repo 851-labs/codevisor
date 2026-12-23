@@ -111,7 +111,6 @@ impl Operation {
                 Ok(Done::Updated)
             }
             Self::Disconnect(id) => {
-                // Never let a stale picker remove the current machine or a sandbox.
                 let roster = client.get::<Roster>("/v1/machines").await?;
                 ensure!(
                     roster
@@ -302,8 +301,6 @@ impl Save {
         Ok(Done::Updated)
     }
 
-    // Never surface a provider's raw failure or response body. It may include
-    // credentials. Only a structured field name or follow-up picker is needed.
     fn refusal(status: StatusCode, mut body: Value) -> Result<Done> {
         if body.get("error").is_some_and(Value::is_object) {
             body = body["error"].take();

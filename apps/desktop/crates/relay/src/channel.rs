@@ -125,8 +125,6 @@ impl Session {
             &[],
         )?;
 
-        // Each client has at most one channel. Retain a queue slot for Drop
-        // so cancellation works even when uploads saturate the writer.
         let close = self
             .out
             .clone()
@@ -245,7 +243,6 @@ impl Route {
     }
 }
 
-// Keep stream reads and writes independent. Dropping recv mid-message loses framing.
 async fn run(
     stream: MessageStream,
     mut rx: mpsc::Receiver<Vec<u8>>,

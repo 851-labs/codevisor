@@ -17,7 +17,6 @@ impl Roster {
         let bot = &source.bot;
         match rows.get(target).copied() {
             Some(Row::Section(id)) if self.sections.membership(&bot.id) != Some(id) => {
-                // Dropping onto another section's header changes only membership.
                 return Ok(self.move_bot(&bot.id, Some(id)).map(|changes| Placement {
                     changes,
                     order: None,
@@ -34,8 +33,6 @@ impl Roster {
             _ => {}
         }
 
-        // Pick the slot in the visible list first. A collapsed header may be
-        // directly above a selected member with hidden siblings ahead of it.
         let boundary = target + usize::from(after);
         let above = rows[..boundary]
             .iter()
@@ -61,8 +58,6 @@ impl Roster {
         section: Option<Uuid>,
         previous: Option<&Bot>,
     ) -> Result<Option<Placement>> {
-        // Compute the new position among *all* active siblings. A hidden row
-        // may supply the upper bound even though it cannot be a drop target.
         let mut siblings: Vec<_> = self
             .conversations
             .iter()
@@ -100,7 +95,6 @@ impl Roster {
         }))
     }
 
-    /// Compare a drag against the full block of a section and its visible bots.
     pub fn section_index(
         &self,
         rows: &[Row],

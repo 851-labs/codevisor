@@ -73,8 +73,6 @@ fn native(cookie: Cookie) -> soup::Cookie {
     value
 }
 
-// WebKitGTK 2.42 returns the complete store. Reading "/" per domain would
-// misinterpret path-scoped cookies as deletions during synchronization.
 async fn all_cookies(manager: webkit2gtk::CookieManager) -> Result<Vec<soup::Cookie>> {
     use futures::channel::oneshot;
     use glib::translate::{FromGlibPtrContainer, ToGlibPtr, from_glib_full};
@@ -87,8 +85,6 @@ async fn all_cookies(manager: webkit2gtk::CookieManager) -> Result<Vec<soup::Coo
         result: *mut gtk::gio::ffi::GAsyncResult,
         sender: glib::ffi::gpointer,
     ) {
-        // SAFETY: GLib calls once on the initiating main context. The finish
-        // function transfers ownership of the list and all of its items.
         unsafe {
             let reply = Box::from_raw(sender.cast::<Reply>());
             let mut error = null_mut();
@@ -106,8 +102,6 @@ async fn all_cookies(manager: webkit2gtk::CookieManager) -> Result<Vec<soup::Coo
     }
     let (sender, receiver) = oneshot::channel();
     let sender: Box<Reply> = Box::new(sender);
-    // SAFETY: WebKit retains the source until completion. The callback owns
-    // the sender even if the receiving pane goes away.
     unsafe {
         wk::webkit_cookie_manager_get_all_cookies(
             manager.to_glib_none().0,

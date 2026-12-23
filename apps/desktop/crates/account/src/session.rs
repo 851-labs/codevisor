@@ -139,7 +139,6 @@ impl AccountPane {
         }
     }
 
-    /// Forward network transitions from the host while signed in.
     pub fn network_changed(&mut self, cx: &mut Context<Self>) {
         let Some((cloud, token)) = self.credentials() else {
             return;

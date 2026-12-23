@@ -143,8 +143,6 @@ impl Entry {
     }
 }
 
-// GPUI's global asset cache retains completed loads indefinitely. Keep private
-// thumbnails local to the pane, including the lifetime of outstanding requests.
 pub(crate) struct Thumbnails {
     client: Client,
     entries: VecDeque<Entry>,
@@ -184,8 +182,6 @@ impl Thumbnails {
     }
 
     pub fn begin_draw(&mut self, cx: &mut App) {
-        // The previous pass identifies the rows that remained mounted even
-        // when no new request arrived to trigger another eviction.
         self.trim(cx);
         self.draw += 1;
     }
@@ -242,8 +238,6 @@ impl Thumbnails {
     }
 }
 
-// Never cancel an in-flight thumbnail that the current pass just requested.
-// A large visible table can exceed the retention budget until it scrolls away.
 fn evict(entries: &mut VecDeque<Entry>, draw: u64, bytes: &mut usize) -> Option<Entry> {
     if (entries.len() <= MAX_PREVIEWS && *bytes <= CACHE_BYTES)
         || entries.front()?.last_draw == draw

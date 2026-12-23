@@ -1,5 +1,3 @@
-//! The server owns provider schemas. Keep form behavior independent of GPUI so the
-//! same validation, filtering and defaults apply to new and existing settings.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use url::Url;
@@ -134,7 +132,6 @@ impl Field {
     }
 
     pub fn secret(&self) -> bool {
-        // The Orchard guest password is a profile string, unlike account credentials.
         self.kind == Kind::Secret || self.key.eq_ignore_ascii_case("password")
     }
 
@@ -333,8 +330,6 @@ impl Invalid {
     }
 }
 
-/// Replaced controls still carry their settings when the replacement is cleared.
-/// Only visibleWhen removes values from the wire, as in the Swift draft.
 pub(crate) fn validated(
     fields: &[Field],
     draft: &Values,

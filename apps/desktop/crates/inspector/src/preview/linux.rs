@@ -78,7 +78,6 @@ impl Child {
             display.type_().name().contains("X11"),
             "Missing X11 display"
         );
-        // SAFETY: Only the returned GDK wrapper is owned. GPUI retains the X11 window.
         let parent: Option<gdk::Window> = unsafe {
             from_glib_full(gdk_x11_window_foreign_new_for_display(
                 display.to_glib_none().0,

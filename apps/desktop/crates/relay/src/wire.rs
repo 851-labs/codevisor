@@ -145,7 +145,6 @@ mod tests {
     #[test]
     fn limits_inflated_frames_even_if_the_wire_message_is_small() -> Result<()> {
         use std::io::Write;
-        // Both inputs are valid JSON. Only the second is over the decoded frame limit.
         for size in [MAX_MESSAGE_BYTES, MAX_MESSAGE_BYTES + 1] {
             let mut encoder =
                 flate2::write::DeflateEncoder::new(vec![1], flate2::Compression::fast());

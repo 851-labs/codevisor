@@ -11,7 +11,6 @@ pub(crate) struct OpenAtLogin;
 
 impl RenderOnce for OpenAtLogin {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Dropping the row when leaving General also stops its local status checks.
         window.use_state(cx, LoginItem::new)
     }
 }
@@ -42,7 +41,6 @@ impl LoginItem {
             return;
         }
         self.state = State::Changing(*enabled);
-        // Cancel the reader before applying a change so an earlier read cannot undo it.
         self.task = Self::observe(Request::Set(*enabled), cx);
         cx.notify();
     }
@@ -84,7 +82,6 @@ impl State {
         if request == Request::Refresh {
             match self {
                 Self::Changing(_) => return self,
-                // Keep the explanation until a retry or an external change.
                 Self::ChangeFailed(value) if result == Self::Current(Status::Registered(value)) => {
                     return self;
                 }

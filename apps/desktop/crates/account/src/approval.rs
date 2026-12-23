@@ -39,7 +39,6 @@ impl DeviceLink {
         if self.origin != cloud.origin {
             return Err(Problem::Origin);
         }
-        // Even the GET claims the code. Never issue it until the user decides.
         let claim: Claim = send(
             cloud
                 .get("/api/auth/device", &token)

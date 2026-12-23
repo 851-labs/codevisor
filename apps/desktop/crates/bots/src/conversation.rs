@@ -135,7 +135,6 @@ struct Preview {
 }
 
 impl Navigation {
-    /// Index a single navigation snapshot instead of making one request per bot.
     pub fn conversations(self, bots: Vec<Bot>) -> Vec<Conversation> {
         let mut agents = HashMap::<String, Agents>::new();
         let mut sessions = HashMap::new();

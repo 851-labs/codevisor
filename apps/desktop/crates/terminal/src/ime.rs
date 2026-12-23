@@ -34,8 +34,6 @@ impl Composition {
     }
 
     fn commit(&mut self, range: Option<Range<usize>>, text: &str) -> Option<String> {
-        // During composition a lone C0 key (especially Return) operates the
-        // candidate picker. The actual commit arrives separately.
         if !self.text.is_empty() && matches!(text.as_bytes(), [0..=0x1f]) {
             return None;
         }

@@ -28,8 +28,6 @@ struct Operation {
     action: Action,
 }
 
-/// Order reads, changes, and sign-outs as the user issued them. GPUI views
-/// may be dropped before the native password-store dialog is answered.
 #[derive(Clone)]
 pub struct Credentials(mpsc::UnboundedSender<Operation>);
 

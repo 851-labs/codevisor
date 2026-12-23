@@ -163,8 +163,6 @@ pub(crate) fn plain_text(text: &str) -> String {
     result
 }
 
-// Mirror SettledMarkdownView's text surfaces, including the cell boundaries
-// and list markers a user gets when copying an offscreen selection.
 fn append(node: &Node, depth: usize, result: &mut String) {
     match node {
         Node::Image(image) => result.push_str(&image.alt),

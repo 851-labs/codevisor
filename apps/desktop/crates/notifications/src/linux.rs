@@ -164,7 +164,6 @@ impl Bus {
         } else {
             banner.body
         };
-        // Hold across Notify so an immediate click can't race registration of the returned ID.
         let mut targets = self.targets.lock().await;
         let id: u32 = self
             .proxy

@@ -27,8 +27,6 @@ pub(super) struct Line {
 }
 
 impl Line {
-    // A POST already sent must finish even after cancellation. Dropping its
-    // eventual result still releases the server-side call by its own ID.
     pub async fn dial(
         client: Client,
         session: String,

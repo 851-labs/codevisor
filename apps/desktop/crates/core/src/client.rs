@@ -25,8 +25,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 #[derive(Clone)]
 pub struct Client(Arc<Connection>);
 
-/// Identifies a single live client, including clones. Reconnecting to an
-/// identical endpoint allocates a fresh identity without retaining its token.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ConnectionId(u64);
 
@@ -44,7 +42,6 @@ impl Client {
         Self::connect(Endpoint::new(base)?, token, false)
     }
 
-    /// The ephemeral HTTP bridge is local, but its server is on another machine.
     pub fn remote(base: &str, token: String) -> Result<Self> {
         let endpoint = Endpoint::new(base)?;
         anyhow::ensure!(

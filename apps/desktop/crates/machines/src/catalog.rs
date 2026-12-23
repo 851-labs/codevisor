@@ -173,8 +173,6 @@ impl Catalog {
         options
     }
 
-    /// Capabilities belong only to the server that returned the catalog. A Mac
-    /// appearing in the roster isn't evidence it can run a particular vendor.
     pub fn configure_hosts(
         &self,
         fields: &mut [Field],

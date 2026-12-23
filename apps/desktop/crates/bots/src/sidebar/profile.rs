@@ -119,8 +119,6 @@ async fn run(directory: PathBuf, mut commands: mpsc::UnboundedReceiver<Command>)
 
 impl Store {
     fn machines(&mut self) -> io::Result<&mut Machines> {
-        // Retrying a failed load keeps a transient read error from replacing
-        // every other machine's preferences with an empty document.
         match self.machines {
             Some(ref mut machines) => Ok(machines),
             None => Ok(self.machines.insert(load(&self.directory)?)),

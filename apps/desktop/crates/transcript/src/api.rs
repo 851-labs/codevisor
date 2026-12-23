@@ -224,7 +224,6 @@ impl Api {
                 Value::String(text)
             };
         }
-        // Text patches still need the resource key to match their next append.
         if payload["sessionUpdate"] != "agent_message_patch" {
             payload.as_object_mut().unwrap().remove("detailResource");
         }
@@ -281,8 +280,6 @@ impl Field {
         Ok(())
     }
 
-    // The last block may already contain the next append. Use the length at
-    // the snapshot's cursor so replaying that append can't duplicate text.
     fn finish(&self, mut text: String) -> Result<String> {
         if self.name == "text" && self.generation.is_some() {
             let mut remaining = self.size_bytes / 2;

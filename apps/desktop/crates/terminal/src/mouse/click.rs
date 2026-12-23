@@ -33,7 +33,6 @@ impl TerminalPane {
 }
 
 impl Snapshot {
-    // Only opt in when requested by the shell through OSC 133.
     fn prompt_motion(&self, at: usize) -> Option<String> {
         let (mode, start) = self.prompt_click?;
         if self.offset != 0
@@ -50,7 +49,6 @@ impl Snapshot {
         if cursor < start || at / cols < start / cols {
             return None;
         }
-        // Fish accepts one SGR left press and validates its own editable area.
         if mode != ClickMode::Line {
             if at < start || at >= self.cells.len() {
                 return None;
@@ -66,7 +64,6 @@ impl Snapshot {
                 at / cols - origin + 1
             ));
         }
-        // cl=line uses cursor-key navigation from the first cell after OSC 133 B.
         let mut end = (start / cols + 1) * cols;
         while end < self.cells.len() && self.cells[end - 1].flags.contains(Flags::WRAPLINE) {
             end += cols;

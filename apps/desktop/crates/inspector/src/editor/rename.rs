@@ -60,8 +60,6 @@ impl Source {
         };
         self.rename.running = true;
         self.backup_error = None;
-        // A host can replace the pane immediately after updating its descriptor.
-        // Keep the shared document alive through consecutive folder renames.
         let source = cx.entity();
         cx.spawn_in(window, async move |_, cx| {
             let destination = next.clone();

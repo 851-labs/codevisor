@@ -281,7 +281,6 @@ impl ChatPane {
     }
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A snapshot requested before the mutation can restore stale controls.
         self.refresh_task = None;
         self.reload = false;
         self.transcript.update(cx, |view, cx| view.refresh(cx));

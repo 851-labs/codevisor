@@ -59,3 +59,11 @@ For a local regression run with the default app features, use the commands below
 node apps/desktop/dev.mjs test --locked --workspace --exclude desktop-voice --exclude desktop-screen --exclude desktop-relay
 node apps/desktop/dev.mjs test --locked -p desktop-core --test development -- --ignored
 ```
+
+## Runtime and native integration
+
+GPUI owns the UI thread. Enter the Tokio runtime for I/O and only block on shutdown after GPUI returns. Running the event loop inside one Tokio task exhausts its cooperative polling budget and can leave the window spinning while it waits for ready events.
+
+The Linux browser uses a child X11 window. Unmap and flush it before dropping the last GTK event pump. On macOS, the native browser and download bridges return retained objects. Release each exactly once, including on cancellation. Copy borrowed strings during callbacks, keep UI objects on the main thread, and complete each native download decision once. On Windows the WebRTC archive uses the static MSVC runtime, so keep the client and its native dependencies on the same runtime.
+
+Use disposable profiles for sign-in tests. Keep credentials, signed URLs and response bodies out of diagnostic output. Approving a device can claim the code even on a GET request. Only initiate the request after an explicit user decision.

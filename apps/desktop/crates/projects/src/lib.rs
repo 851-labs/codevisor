@@ -1,8 +1,3 @@
-//! Project discovery and setup for a single Codevisor server.
-//!
-//! A run choice can update project defaults. Worktree creation waits until
-//! the first send calls [`prepare`] with an ID that stays stable across retries.
-
 mod browser;
 mod catalog;
 mod git;
@@ -75,10 +70,7 @@ impl From<&catalog::Project> for ProjectDirectory {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectEvent {
-    /// Dismiss without replacing the current selection.
     Close,
-    /// Commit the selection and dismiss. None means “No project”.
     Selected(Option<Selection>),
-    /// Refresh project data without dismissing the picker.
     Changed,
 }

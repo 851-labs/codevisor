@@ -7,8 +7,6 @@ pub(crate) enum Shortcut {
     Desktop(Keystroke),
 }
 
-/// Limit native webviews to the same non-text shortcuts as the desktop.
-/// A page keeps editing, IME, clipboard and all unmodified keystrokes.
 pub(crate) fn shortcut(
     key: &str,
     control: bool,

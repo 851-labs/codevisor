@@ -52,7 +52,6 @@ impl SearchMenu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // These must win over the desktop's Ctrl+N and Ctrl+K while typing here.
         if !cx.has_global::<Bindings>() {
             cx.bind_keys([
                 KeyBinding::new("ctrl-j", MoveDown, Some(KEY_CONTEXT)),

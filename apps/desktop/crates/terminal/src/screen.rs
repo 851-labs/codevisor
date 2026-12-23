@@ -218,7 +218,6 @@ impl Screen {
                 if matches!(marker, Marker::Clear) {
                     self.invalidate_document();
                 }
-                // During synchronized output the grid has not applied its cursor movements.
                 let marker = if self.sync_deadline().is_some() {
                     Marker::Output
                 } else {
@@ -240,7 +239,6 @@ impl Screen {
                 }
             }
             Control::ReportTheme(enabled) => {
-                // Keep earlier DECRQM answers ordered before the mode change.
                 effects.extend(self.effects(replayed));
                 self.report_theme = enabled;
             }
@@ -272,8 +270,6 @@ impl Screen {
                     Event::Title(title) => Effect::Title(title),
                     Event::ResetTitle => Effect::Title(String::new()),
                     _ if replayed => return None,
-                    // Alacritty considers host mode 2031 unsupported. Replace
-                    // its DECRQM answer so a query still gets exactly one reply.
                     Event::PtyWrite(text) if text == "\x1b[?2031;0$y" => {
                         let state = if self.report_theme { 1 } else { 2 };
                         Effect::Reply(format!("\x1b[?2031;{state}$y"))

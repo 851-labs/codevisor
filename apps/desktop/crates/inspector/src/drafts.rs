@@ -19,8 +19,6 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-/// Share one profile across panes connected to the same stable machine ID.
-/// Shut it down before replacing the connection or removing the client profile.
 #[derive(Clone)]
 pub struct InspectorProfile {
     store: Arc<Store>,
@@ -47,21 +45,17 @@ impl InspectorProfile {
         })
     }
 
-    /// Drain edits still waiting for debounce, including any failed backups.
     pub fn flush(&self) -> io::Result<()> {
         let _guard = self.store.io.lock().unwrap();
         self.store.flush()
     }
 
-    /// Stop new work and durably retain unsaved changes for the next connection.
     pub fn shutdown(&self) -> io::Result<()> {
         self.store.active.store(false, Ordering::Release);
         self.documents.borrow_mut().clear();
         self.flush()
     }
 
-    /// Invalidate all clones before removing only this machine's local drafts.
-    /// No workspace metadata or machine files are changed.
     pub fn reset_local(&self) -> io::Result<()> {
         self.store.active.store(false, Ordering::Release);
         self.documents.borrow_mut().clear();
@@ -122,7 +116,6 @@ struct Store {
     directory: PathBuf,
     active: AtomicBool,
     pending: Mutex<HashMap<PathBuf, Arc<Change>>>,
-    // Never hold the pending map lock across disk I/O on behalf of an editor.
     io: Mutex<()>,
 }
 
@@ -145,8 +138,6 @@ impl DraftFile {
         self.store.active.load(Ordering::Acquire)
     }
 
-    // The editor is read-only during this handoff. Drain the last staged edit
-    // before moving the durable backup, without replacing a destination draft.
     pub fn relocate(&self, next: &Self) -> io::Result<()> {
         if !Arc::ptr_eq(&self.store, &next.store) {
             return Err(io::Error::new(

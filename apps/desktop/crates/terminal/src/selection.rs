@@ -19,8 +19,6 @@ pub(super) enum Adjustment {
     End,
 }
 
-/// Alacritty normalizes its public range to top-left / bottom-right. Preserve
-/// which end the user dragged, even when output moves both ends into history.
 #[derive(Default)]
 pub(super) struct Direction {
     pub reversed: bool,
@@ -49,7 +47,6 @@ impl Direction {
         let Some(mut selection) = term.selection.take() else {
             return;
         };
-        // Include a single-cell mouse-down even before it becomes a nonempty range.
         let mut extent = selection.clone();
         extent.include_all();
         if let Some(range) = extent.to_range(term) {

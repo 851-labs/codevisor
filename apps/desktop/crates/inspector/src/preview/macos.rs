@@ -10,10 +10,7 @@ use std::{
 use tempfile::TempPath;
 
 pub(super) fn has_preview(extension: &str) -> bool {
-    CString::new(extension).is_ok_and(|name| {
-        // SAFETY: The extension is UTF-8 and NUL-terminated for this lookup.
-        unsafe { cv_inspector_has_preview(name.as_ptr()) }
-    })
+    CString::new(extension).is_ok_and(|name| unsafe { cv_inspector_has_preview(name.as_ptr()) })
 }
 
 pub(super) struct File {
@@ -23,13 +20,10 @@ pub(super) struct File {
 
 struct Pdf(NonNull<c_void>);
 
-// SAFETY: The loader transfers sole ownership of an unopened PDFKit document
-// to the main thread. Only that thread can install it in a view.
 unsafe impl Send for Pdf {}
 
 impl Drop for Pdf {
     fn drop(&mut self) {
-        // SAFETY: This releases exactly the retained reference from pdf_read.
         unsafe { cv_inspector_pdf_release(self.0.as_ptr()) };
     }
 }
@@ -38,7 +32,6 @@ impl File {
     pub fn prepare(path: TempPath, kind: Kind) -> Result<Self> {
         let pdf = if kind == Kind::Pdf {
             let name = CString::new(path.as_os_str().as_bytes())?;
-            // SAFETY: PDFKit consumes the file URL synchronously on the loader.
             let document = unsafe { cv_inspector_pdf_read(name.as_ptr()) };
             Some(Pdf(
                 NonNull::new(document).context("Couldn’t open this PDF.")?
@@ -60,7 +53,6 @@ struct Owner(NonNull<c_void>);
 
 impl Drop for Owner {
     fn drop(&mut self) {
-        // SAFETY: The GPUI thread releases the retained view once, before its file.
         unsafe { cv_inspector_close(self.0.as_ptr()) };
     }
 }
@@ -68,8 +60,6 @@ impl Drop for Owner {
 impl View {
     pub fn new(file: File, kind: Kind, window: &mut Window, cx: &mut App) -> Result<Self> {
         let path = CString::new(file.path.as_os_str().as_bytes())?;
-        // SAFETY: All views are created on the GPUI thread. They retain the
-        // document or copy its URL before the borrowed inputs leave this scope.
         let handle = unsafe {
             match kind {
                 Kind::Pdf => {
@@ -80,7 +70,6 @@ impl View {
             }
         };
         let owner = Owner(NonNull::new(handle).context("Could not create a preview.")?);
-        // SAFETY: The returned NSView is retained, unattached and belongs to this window.
         let native = unsafe { NativeView::new(owner.0, window, cx)? };
         native.reserve_action::<crate::keyboard::CloseMedia>();
         native.set_background(cx.theme().background, cx);

@@ -1,4 +1,3 @@
-//! Prompt anchors for the server's OSC 133 shell integrations.
 use std::{collections::BTreeSet, ops::Bound};
 
 use alacritty_terminal::{
@@ -24,8 +23,6 @@ pub(super) struct Prompts {
 
 impl Prompts {
     pub fn new(config: &mut Config) -> Self {
-        // A full ring buffer otherwise hides how many rows were evicted. Allow
-        // one batch of growth, then restore the normal limit before publishing.
         let history = config.scrolling_history;
         config.scrolling_history += 2 * BATCH;
         Self {
@@ -92,7 +89,6 @@ impl Prompts {
         if let Some(row) = start.line.checked_sub(top) {
             return Some((mode, row * term.columns() + start.column.0));
         }
-        // A long, wrapped input can continue onto a visible row after resizing.
         let first = start.line.checked_sub(self.origin)?;
         let continued = (first..term.history_size()).all(|row| {
             term.grid()[term.topmost_line() + row][term.last_column()]
@@ -108,8 +104,6 @@ impl Prompts {
         }
         let capacity = self.history + 2 * BATCH;
         if term.history_size() == capacity {
-            // A single large scroll command can exceed the spare rows. Drop
-            // ambiguous anchors instead of assigning them to unrelated output.
             self.rows.clear();
             self.input = None;
         }
@@ -143,7 +137,6 @@ impl Prompts {
         if term.columns() == size.cols || (self.rows.is_empty() && self.input.is_none()) {
             term.resize(size);
         } else if term.mode().contains(TermMode::ALT_SCREEN) {
-            // The primary grid is inaccessible while a TUI owns the screen.
             self.rows.clear();
             self.input = None;
             term.resize(size);
@@ -167,8 +160,6 @@ impl Prompts {
             self.input = input
                 .and_then(|p| grid_point(term, &after, p))
                 .map(|p| Point::new(self.origin + p.line, p.column));
-            // Alacritty reflows the cursor by column count alone. A wide prompt
-            // can gain or lose a spacer, shifting the cursor within the input.
             if self.input.is_some()
                 && term.history_size() < self.history + 2 * BATCH
                 && let Some(p) = cursor.and_then(|p| grid_point(term, &after, p))
@@ -223,8 +214,6 @@ fn grid_point<T>(term: &Term<T>, starts: &[usize], point: Point<usize>) -> Optio
     None
 }
 
-// A wide glyph that would straddle the right margin moves to the next row.
-// Its padding cell does not contribute to the input's logical column.
 fn row_width<T>(term: &Term<T>, row: usize) -> usize {
     let line = term.topmost_line() + row;
     let spacer = term.grid()[line][term.last_column()]

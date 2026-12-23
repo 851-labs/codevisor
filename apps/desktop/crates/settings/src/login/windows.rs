@@ -8,7 +8,6 @@ struct RunValue {
 
 impl RunValue {
     fn for_executable(path: &str) -> Option<Self> {
-        // Shell startup accepts a command of at most 260 UTF-16 units, including quotes.
         let path = path.strip_prefix(r"\\?\").unwrap_or(path);
         let [drive, b':', b'\\', ..] = path.as_bytes() else {
             return None;

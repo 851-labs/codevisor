@@ -108,7 +108,6 @@ impl Options {
         };
         let mut look = saved.clone();
         if self.color(&look).is_none() {
-            // The default color for a retired option in the bundled Swift catalog.
             look.color = self
                 .colors
                 .iter()

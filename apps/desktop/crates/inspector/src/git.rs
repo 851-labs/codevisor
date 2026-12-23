@@ -166,7 +166,6 @@ impl Change {
             self.status == "added",
         );
         let to = header("b", &self.path, self.status == "deleted");
-        // Supply full context so the viewer can expand unchanged sections locally.
         let patch = TextDiff::configure()
             .timeout(Duration::from_secs(2))
             .diff_lines(old, new)

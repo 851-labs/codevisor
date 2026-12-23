@@ -16,7 +16,6 @@ const HEIGHT: f32 = 24.;
 
 impl Render for SearchMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Wait until the popover has recorded the previous focus for Escape.
         if std::mem::take(&mut self.focus_on_mount) {
             let focus = self.input.focus_handle(cx);
             window.defer(cx, move |window, cx| focus.focus(window, cx));

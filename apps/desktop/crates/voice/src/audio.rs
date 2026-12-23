@@ -43,8 +43,6 @@ async fn permission() -> Result<()> {
         let completion = block2::RcBlock::new(move |granted: objc2::runtime::Bool| {
             let _ = tx.try_send(granted.as_bool());
         });
-        // AVFoundation accepts the audio constant and copies the completion
-        // block. Its callback may run on any queue, including after hangup.
         unsafe {
             let audio = AVMediaTypeAudio.expect("AVMediaTypeAudio on macOS");
             ensure!(

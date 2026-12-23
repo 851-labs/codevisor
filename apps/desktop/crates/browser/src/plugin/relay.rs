@@ -1,6 +1,3 @@
-//! Keep the authenticated machine bridge out of the page's origin. The server
-//! supports mounted plugin views, so no HTML rewriting or bearer token injection
-//! into WebKit/WebView2 is needed.
 mod access;
 #[cfg(test)]
 mod tests;

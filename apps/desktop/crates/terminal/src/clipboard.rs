@@ -10,8 +10,6 @@ use crate::{
     screen::Local,
 };
 
-// GPUI exposes the primary selection on Linux. Elsewhere keep Ghostty's
-// selection clipboard separate from normal copy/paste within the app.
 #[cfg(not(target_os = "linux"))]
 struct Selection(String);
 #[cfg(not(target_os = "linux"))]
@@ -201,7 +199,6 @@ fn quote_path(path: &str, windows: bool) -> String {
     if path.contains(['\r', '\n']) {
         return format!("'{}'", path.replace('\'', "'\\''"));
     }
-    // Match Ghostty.Shell.escape for text inserted into a live shell prompt.
     let mut escaped = String::with_capacity(path.len());
     for c in path.chars() {
         if "\\ ()[]{}<>\"'`!#$&;|*?\t".contains(c) {

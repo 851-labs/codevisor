@@ -54,8 +54,6 @@ impl Child {
                 }
                 Ok(())
             }));
-        // SAFETY: GPUI runs the Win32 message loop in a COM apartment. All COM
-        // interfaces and both completion handlers stay on this thread.
         unsafe {
             CreateCoreWebView2EnvironmentWithOptions(
                 PCWSTR::null(),
@@ -86,7 +84,6 @@ impl Child {
         if self.0.bounds.take().is_some()
             && let Some(browser) = self.0.browser.get()
         {
-            // SAFETY: The live controller belongs to this window's thread.
             unsafe {
                 let _ = browser
                     .web
@@ -104,8 +101,6 @@ fn connect(
     weak: Weak<State>,
 ) -> WinResult<()> {
     let env = env.cast::<ICoreWebView2Environment10>()?;
-    // SAFETY: The controller is created on the host UI thread. Never install
-    // it after the GPUI preview has been dropped.
     unsafe {
         let options = env.CreateCoreWebView2ControllerOptions()?;
         options.SetProfileName(&HSTRING::from("Media"))?;
@@ -139,8 +134,6 @@ impl Browser {
         let web = &self.web;
         let url = HSTRING::from(page.as_str());
         let mut token = 0;
-        // SAFETY: WebView2 retains the handlers for the controller's lifetime.
-        // Uri allocates the string transferred to take_pwstr.
         unsafe {
             let settings = web.Settings()?;
             settings.SetIsScriptEnabled(page.path().ends_with(".html"))?;
@@ -176,7 +169,6 @@ impl Browser {
     }
 
     fn show(&self, rect: RECT) {
-        // SAFETY: The controller stays on its creating thread.
         unsafe {
             let _ = self.controller.SetBounds(rect);
             let _ = self.controller.SetIsVisible(true);
@@ -186,7 +178,6 @@ impl Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        // SAFETY: The controller is closed once on its creating thread.
         unsafe {
             let _ = self.controller.Close();
         }

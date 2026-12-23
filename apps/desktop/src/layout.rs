@@ -194,8 +194,6 @@ impl Layout {
         }
     }
 
-    /// The original anchor may close while its split survives. If that pane
-    /// returns, the surviving tab keeps its ID and the new tab needs a fresh one.
     fn repair_tab_ids(&mut self, tabs: &[Tree]) {
         if self.tab_ids.is_empty() {
             return;

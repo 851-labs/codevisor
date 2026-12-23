@@ -160,8 +160,6 @@ impl MachinesPane {
         })
     }
 
-    /// The only entry to a mutation. A confirmation owns its exact operation
-    /// and is consumed before dispatch, so double-clicks cannot submit twice.
     pub(super) fn request(&mut self, operation: Operation, cx: &mut Context<Self>) {
         if self.write.is_some() || self.confirmation.is_some() {
             return;

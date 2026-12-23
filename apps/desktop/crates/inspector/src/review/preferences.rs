@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// Swift's ReviewPanePreferences plus opaque fields such as the desktop
-/// client's file target. A metadata PATCH replaces the entire JSON string.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Preferences {
@@ -45,8 +43,6 @@ impl Preferences {
         self.mode == other.mode && self.base == other.base
     }
 
-    // Keep only local intent on top of a newer server record. In particular,
-    // never copy all local marks back over marks from another client.
     fn merge(&mut self, previous: &Self, local: &Self) {
         if !local.same_comparison(previous) {
             self.mode = local.mode;
@@ -77,8 +73,6 @@ pub(super) struct Binding {
 struct Write {
     submitted: Preferences,
     revision: u64,
-    // Expected state after this write, rebased over each incoming revision.
-    // Anything different in the editor was changed after submission.
     expected: Preferences,
 }
 
@@ -110,7 +104,6 @@ impl Binding {
         let mut next = incoming.clone();
         match self.sending.as_mut() {
             Some(write) if write.submitted == incoming => {
-                // The navigation event may arrive before the HTTP response.
                 write.expected = incoming.clone();
                 next = local.clone();
             }

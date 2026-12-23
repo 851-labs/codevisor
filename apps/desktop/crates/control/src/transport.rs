@@ -45,7 +45,6 @@ pub(super) fn start(client: Client, id: Uuid, runs_on: Option<HostMachine>) -> O
     })
 }
 
-// Match ThisDevice's localized display name. NSHost is deprecated for DNS lookups.
 #[allow(deprecated)]
 fn device_name() -> String {
     use objc2_foundation::{NSHost, NSProcessInfo};
@@ -63,8 +62,6 @@ struct Endpoint {
 }
 
 impl Endpoint {
-    // Use core's authenticated request because Client::socket cannot set the
-    // Swift message limit before tungstenite buffers a fragmented message.
     fn new(client: &Client, id: &str) -> Option<Self> {
         let path = format!("/v1/clients/{id}/socket");
         let request = client.request(Method::GET, &path).ok()?.build().ok()?;
@@ -153,8 +150,6 @@ async fn exchange(socket: &mut Socket, hello: Message, tx: &mpsc::Sender<Request
     }
 }
 
-// Keep processing pings and disconnects while the UI is busy. Dispatch the
-// next command only after acknowledging the current one.
 async fn dispatch(
     socket: &mut Socket,
     tx: &mpsc::Sender<Request>,

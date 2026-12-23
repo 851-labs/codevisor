@@ -23,13 +23,11 @@ pub struct WebView {
 
 struct Owner {
     handle: NonNull<c_void>,
-    // WebKit borrows this stable address only until cvb_destroy detaches its delegates.
     _events: Box<Events>,
 }
 
 impl Drop for Owner {
     fn drop(&mut self) {
-        // SAFETY: The +1 reference returned by cvb_create is consumed exactly once.
         unsafe { cvb_destroy(self.handle.as_ptr()) };
     }
 }
@@ -60,8 +58,6 @@ impl WebView {
         };
         let script = CString::new(script)?;
         let events = Box::new(events);
-        // SAFETY: Creation is on GPUI's main thread. The configuration strings
-        // are copied synchronously. Owner keeps the callback context alive.
         let handle = unsafe {
             cvb_create(
                 ptr::from_ref(&*events).cast(),
@@ -74,8 +70,6 @@ impl WebView {
                 .context("WebKit requires macOS 14 for per-profile proxy routing")?,
             _events: events,
         };
-        // SAFETY: The newly allocated WKWebView is retained by the owner and
-        // is not attached to a hierarchy. GPUI exclusively manages its frame.
         let native = unsafe {
             let view =
                 NonNull::new(cvb_view(handle)).context("WebKit could not create a browser")?;
@@ -103,7 +97,6 @@ impl WebView {
 
     pub fn navigate(&self, url: &Url) {
         if let Ok(url) = CString::new(url.as_str()) {
-            // SAFETY: The native owner and string are live for the call.
             unsafe { cvb_load(self.handle(), url.as_ptr()) };
         }
     }
@@ -119,28 +112,23 @@ impl WebView {
             Action::Stop => (4, 0.0),
             Action::Zoom(factor) => (5, factor),
         };
-        // SAFETY: Only the live owner is used, on the GPUI thread.
         unsafe { cvb_action(self.handle(), command, factor) };
     }
 
     pub fn script(&self, script: &str) {
         if let Ok(script) = CString::new(script) {
-            // SAFETY: The script is copied before scheduling evaluation.
             unsafe { cvb_script(self.handle(), script.as_ptr()) };
         }
     }
 
     pub fn find(&self, revision: u64, script: &str) {
         if let Ok(script) = CString::new(script) {
-            // SAFETY: The completion block refers to the native owner weakly.
             unsafe { cvb_find(self.handle(), revision, script.as_ptr()) };
         }
     }
 
     pub async fn read_cookies(&self) -> Result<Vec<Cookie>> {
         let (tx, rx) = oneshot::channel::<String>();
-        // SAFETY: The completion callback consumes the independently owned
-        // sender even if the surrounding task is cancelled before it runs.
         unsafe { cvb_read_cookies(self.handle(), Box::into_raw(Box::new(tx)).cast(), reply) };
         let data = rx.await?;
         desktop_core::background(async move { Ok(serde_json::from_str(&data)?) }).await
@@ -153,7 +141,6 @@ impl WebView {
             )
             .await?;
         let (tx, rx) = oneshot::channel::<String>();
-        // SAFETY: The payload is copied synchronously and reply owns tx.
         unsafe {
             cvb_apply_cookies(
                 self.handle(),
@@ -168,7 +155,6 @@ impl WebView {
 }
 
 unsafe extern "C" fn reply(context: *mut c_void, json: *const c_char) {
-    // SAFETY: Each cookie operation provides a unique Box and calls reply once.
     let sender = unsafe { Box::from_raw(context.cast::<oneshot::Sender<String>>()) };
     let _ = sender.send(unsafe { string(json) });
 }
@@ -177,14 +163,11 @@ unsafe fn string(value: *const c_char) -> String {
     if value.is_null() {
         return String::new();
     }
-    // SAFETY: WebKit supplies NSString.UTF8String valid for the callback.
     unsafe { CStr::from_ptr(value) }
         .to_string_lossy()
         .into_owned()
 }
 
-// All delegate entry points borrow the context only on the main thread.
-// The native owner clears its pointer before releasing the boxed Events.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn cvb_allow(events: &Events, url: *const c_char, frame: u32) -> bool {
     let frame = match frame {

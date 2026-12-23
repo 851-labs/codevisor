@@ -4,8 +4,6 @@ use url::{Url, form_urlencoded};
 
 pub(super) const APP_TOKEN: &str = "x-codevisor-app-token";
 
-/// A private WebView origin for one issued launch. A plugin's session token
-/// differs from its launch token, and the server validates its scope on every call.
 pub(super) struct Access {
     pub host: String,
     pub prefix: String,

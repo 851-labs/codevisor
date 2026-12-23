@@ -123,8 +123,6 @@ fn output_text(value: &Value) -> Option<&str> {
     }
 }
 
-// Gateways can return serialized JSON inside a result. File references already
-// have a thumbnail, so omit their transport records from the readable output.
 fn clean(value: Value, depth: usize) -> Option<Value> {
     if depth >= 8 {
         return Some(value);

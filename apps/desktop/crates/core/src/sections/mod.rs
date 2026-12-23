@@ -170,7 +170,6 @@ impl Sections {
         Ok(changes)
     }
 
-    /// Each write must be later than every observed entry, including tombstones.
     pub fn stamp(&mut self, changes: &mut Changes, now: i64, device: Uuid) {
         for entry in &mut changes.entries {
             self.last = if now > self.last.wall_ms {
@@ -239,7 +238,6 @@ impl Changes {
         if self.is_empty() {
             return Ok(None);
         }
-        // PUT returns the merged document, including any concurrent peer updates.
         client.put(namespace.path(), self).await.map(Some)
     }
 }

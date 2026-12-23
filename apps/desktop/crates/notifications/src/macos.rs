@@ -38,7 +38,6 @@ pub(super) fn start(
 
 struct Mac {
     center: Option<Retained<Center>>,
-    // The center's delegate is weak.
     _delegate: Retained<Delegate>,
     playing: Option<Retained<NSSound>>,
 }
@@ -46,9 +45,7 @@ struct Mac {
 impl Mac {
     fn new(activate: mpsc::UnboundedSender<Activation>) -> Self {
         let object = Delegate::alloc().set_ivars(activate);
-        // SAFETY: NSObject's designated initializer.
         let delegate: Retained<Delegate> = unsafe { msg_send![super(object), init] };
-        // Accessing the center from an unbundled cargo binary aborts.
         let center = NSBundle::mainBundle().bundleIdentifier().map(|_| {
             let center = Center::currentNotificationCenter();
             center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -116,7 +113,6 @@ impl Backend for Mac {
 fn authorized(center: &Center, prompt: bool) -> bool {
     let (tx, rx) = channel();
     let status = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
-        // SAFETY: the center provides valid settings during this callback.
         let _ = tx.send(unsafe { settings.as_ref() }.authorizationStatus());
     });
     center.getNotificationSettingsWithCompletionHandler(&status);
@@ -189,7 +185,6 @@ fn request(banner: &Banner, sound: Option<&str>) -> Retained<UNNotificationReque
             &NSNumber::new_bool(banner.target.is_none()),
         ],
     );
-    // SAFETY: all keys are strings and values are immutable property-list objects.
     unsafe { content.setUserInfo(info.cast_unchecked()) };
     if let Some(path) = sound {
         let directory = Path::new(&NSHomeDirectory().to_string()).join("Library/Sounds");
@@ -245,7 +240,6 @@ fn prepare_sound(source: &Path, directory: &Path) -> io::Result<String> {
 }
 
 define_class!(
-    // SAFETY: NSObject has no subclass requirements. The sender is thread-safe.
     #[unsafe(super(NSObject))]
     #[ivars = mpsc::UnboundedSender<Activation>]
     struct Delegate;
@@ -254,7 +248,6 @@ define_class!(
     unsafe impl UNUserNotificationCenterDelegate for Delegate {
         #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
         fn present(&self, _: &Center, notification: &UNNotification, done: &DynBlock<dyn Fn(Presentation)>) {
-            // This delegate is called for foreground delivery only.
             let options = if notification.request().identifier().to_string().starts_with("codevisor.chat.test.") {
                 Presentation::Banner | Presentation::List | Presentation::Sound
             } else {

@@ -12,8 +12,6 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as I;
 
-/// A full-size editor, directory browser, or Git comparison. Subscribe to
-/// InspectorEvent on this entity too for navigation from links and the explorer.
 pub struct FilePane {
     client: Client,
     cwd: String,
@@ -55,7 +53,6 @@ impl FilePane {
         Self::new_with_profile(client, cwd, path, diff, None, window, cx)
     }
 
-    /// Pass the same profile to all file and review panes for this machine.
     pub fn new_with_profile(
         client: Client,
         cwd: String,
@@ -134,7 +131,6 @@ impl FilePane {
         }
     }
 
-    /// The tab label for a machine file or saved attachment.
     pub fn file_name(path: &str) -> String {
         let file = Location::new("", path);
         match file.name() {
@@ -143,8 +139,6 @@ impl FilePane {
         }
     }
 
-    /// Apply a confirmed FileRoute::Renamed before updating the host descriptor.
-    /// Returns the new absolute path for affected documents, including descendants.
     pub fn follow_rename(
         &mut self,
         from: &str,
@@ -173,7 +167,6 @@ impl FilePane {
         Some(path)
     }
 
-    /// Install the same listener as the inspector for preview, edit and link navigation.
     pub fn on_file_route(
         mut self,
         handler: impl Fn(&FileRoute, &mut Window, &mut App) + 'static,
@@ -208,15 +201,12 @@ impl FilePane {
         }
     }
 
-    /// A one-based line takes precedence over the rendered preview.
     pub fn reveal(&self, line: Option<u32>, rendered: bool, window: &mut Window, cx: &mut App) {
         if let Content::File(source) = &self.content {
             source.update(cx, |source, cx| source.reveal(line, rendered, window, cx));
         }
     }
 
-    /// Bind the initial server review pane, then forward newer navigation records
-    /// here without rebuilding the view. Local changes PATCH only its metadata.
     pub fn apply_review(&mut self, pane: &Pane, cx: &mut Context<Self>) {
         if let Content::Review(review) = &self.content {
             review.update(cx, |model, cx| model.apply(pane, cx));
@@ -375,7 +365,6 @@ impl Render for FilePane {
                         Self::file_menu(&owner, menu, cx)
                     })
                     .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                        // X11 and Win32 child windows sit above GPUI popups.
                         if cfg!(any(target_os = "linux", target_os = "windows"))
                             && let Content::File(source) = &this.content
                         {

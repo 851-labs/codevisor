@@ -1,4 +1,3 @@
-//! Signalling shared by the authenticated VNC bridge and the v2 media endpoint.
 use anyhow::{Result, ensure};
 use desktop_core::Client;
 use ed25519_dalek::{Signer, SigningKey};
@@ -172,7 +171,6 @@ impl Host {
         json!({"key": self.identity.public_key(), "name": name})
     }
 
-    // Canonical field order and the empty final line are part of ServerScreenSharingProof.
     pub fn start(
         &self,
         viewer: Uuid,
@@ -203,7 +201,6 @@ impl Host {
         request["app"] = self.app();
         request["intent"] = json!(intent);
         request["proof"] = json!({"nonce": nonce, "signature": hex::encode(signature.to_bytes())});
-        // This viewer dials the host. Bind only once we have its authenticated relay URL.
         request["media"] = json!({"endpointId": key, "directAddrs": []});
         if let Some(display) = display {
             request["displayId"] = json!(display);

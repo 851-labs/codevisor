@@ -75,7 +75,6 @@ impl Documents {
                 generation: None,
             }
         });
-        // Attachment metadata can arrive without a change in Markdown text.
         if !doc.turn.ptr_eq(&turn) {
             let source = markdown_source(row, text);
             doc.state
@@ -271,7 +270,6 @@ impl TranscriptPane {
             })
             .when(!user, |d| d.w_full().line_height(px(18.)))
             .child(view);
-        // Include the actions in the hover target without moving the next row.
         column()
             .id("text")
             .relative()

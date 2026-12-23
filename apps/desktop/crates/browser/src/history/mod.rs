@@ -15,7 +15,6 @@ use std::{
 const MAX_HISTORY: usize = 200;
 const MAX_URL_BYTES: usize = 16 * 1024;
 
-/// Identifies the desktop profile and the machine, independently of a pane or proxy session.
 #[derive(Clone, Hash, Eq, PartialEq)]
 pub struct BrowserProfile {
     root: Option<PathBuf>,
@@ -27,7 +26,6 @@ impl BrowserProfile {
         Self::scoped(Some(profile_directory.into()), "machine", machine_id)
     }
 
-    /// Use the same data directory as the desktop host.
     pub fn for_machine(machine_id: &str) -> Self {
         Self::scoped(default_directory(), "machine", machine_id)
     }
@@ -67,7 +65,6 @@ impl BrowserProfile {
         history
     }
 
-    /// Dismiss suggestions in every tab for this machine and remove its saved visits.
     pub fn clear_history(&self, cx: &mut App) -> Task<io::Result<()>> {
         if let Some(history) = cx.default_global::<Histories>().0.get(self).cloned() {
             history.update(cx, History::forget);
@@ -79,8 +76,6 @@ impl BrowserProfile {
         clear(root, cx, |reply| disk::Command::Clear(key, reply))
     }
 
-    /// Call after closing the profile's panes on Delete App Data. Includes machines
-    /// that haven't been opened since launch. Saved downloads remain on disk.
     pub fn reset_local(profile_directory: &Path, cx: &mut App) -> Task<io::Result<()>> {
         let active: Vec<_> = cx
             .default_global::<Histories>()

@@ -20,8 +20,6 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 pub(super) const MAX_CHUNK: usize = 64 * 1024;
 
-/// One encrypted codevisor-loopback channel. A sealed empty payload ends
-/// only the sender's half of the stream.
 pub(super) struct ByteStream {
     tx: Arc<Sender>,
     incoming: BoxStream<'static, Result<Bytes>>,

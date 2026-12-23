@@ -48,8 +48,6 @@ impl Selection {
     }
 }
 
-// The menu may receive a click outside the transcript. Resolve what it
-// acts on at menu-open time, before that click clears the live selection.
 #[derive(Clone)]
 pub(crate) enum Target {
     Rows(Extent),
@@ -180,8 +178,6 @@ impl TranscriptPane {
         cx.stop_propagation();
     }
 
-    // Include unmounted messages without creating views or parsing the entire
-    // transcript on the UI thread.
     fn use_extent(&self, mut extent: Extent, add: bool, cx: &mut Context<Self>) {
         if !extent.remap(&self.rows) {
             return;

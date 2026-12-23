@@ -14,8 +14,6 @@ impl Menu {
         Self(cx.weak_entity())
     }
 
-    // Native web views sit above GPUI overlays. An open submenu can
-    // extend out of the sidebar, even when its trigger is entirely inside.
     fn cover_browser(&self, cx: &mut Context<PopupMenu>) {
         let menu = cx.entity();
         let id = menu.entity_id();

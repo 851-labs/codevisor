@@ -56,7 +56,6 @@ pub async fn read(
     }
     let mut result = client.get::<Read>(&url).await.map_err(Issue::from);
     if matches!(result, Err(Issue::Missing)) && retry_missing {
-        // Editors often replace a file by deleting it and then renaming a temporary file.
         tokio::time::sleep(Duration::from_secs(1)).await;
         result = client.get(&url).await.map_err(Issue::from);
     }
@@ -124,7 +123,6 @@ impl Buffer {
     }
 
     pub fn conditional_version(&self) -> Option<String> {
-        // The server version hashes bytes only. Recheck permissions on recovery.
         if self.checking_draft || self.issue.is_some() || !self.editable() {
             return None;
         }
@@ -159,7 +157,6 @@ impl Buffer {
         !was_dirty && self.dirty
     }
 
-    /// Never let an older read clobber a successful save, or a concurrent edit.
     pub fn receive(
         &mut self,
         requested: Option<String>,

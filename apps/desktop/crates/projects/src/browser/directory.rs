@@ -86,8 +86,6 @@ pub(super) async fn mkdir(client: &Client, path: &str) -> Result<String> {
     Ok(created.path)
 }
 
-/// Reload only as far as the still-visible selection chain. Hiding an entry
-/// must also hide all of the columns reached through it.
 pub(super) async fn reload(
     client: &Client,
     paths: Vec<String>,

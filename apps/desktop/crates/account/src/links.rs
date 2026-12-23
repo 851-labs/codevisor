@@ -21,8 +21,6 @@ impl Origin {
 
     pub(crate) fn endpoint(&self, input: &str) -> Result<Self> {
         let endpoint = Self::parse(input)?;
-        // Discovery may split the API and realtime services. Do not let it
-        // downgrade HTTPS, or cross between a worktree and a remote account.
         if self.is_local() != endpoint.is_local()
             || (self.0.scheme() == "https" && endpoint.0.scheme() != "https")
         {
@@ -69,7 +67,6 @@ impl Origin {
         if let Some(token) = link_token {
             let mut url = self.url(&format!("/auth/connect/{social}"));
             url.query_pairs_mut().append_pair("app", scheme);
-            // Cloud consumes this once from location.hash, never from the query.
             let fragment = form_urlencoded::Serializer::new(String::new())
                 .append_pair("ott", token)
                 .finish();
@@ -93,7 +90,6 @@ fn clean_authority(url: &Url) -> bool {
         && url.fragment().is_none()
 }
 
-/// Must match nativeScheme in apps/cloud/src/pages/account.tsx.
 pub(crate) fn valid_scheme(scheme: &str) -> bool {
     matches!(scheme, "codevisor" | "codevisor-dev")
         || scheme.strip_prefix("codevisor-dev-").is_some_and(|hash| {

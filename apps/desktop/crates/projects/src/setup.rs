@@ -44,8 +44,6 @@ pub(crate) struct Draft {
     linked: Vec<Project>,
 }
 
-/// Only explicitly confirmed project settings go on the wire. In particular,
-/// an omitted key preserves the server value, whereas null would reset it.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Changes {

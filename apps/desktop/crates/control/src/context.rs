@@ -1,6 +1,5 @@
 use serde::Serialize;
 
-/// A snapshot scoped to the receiving machine, excluding archived workspaces.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientContext {
@@ -28,7 +27,6 @@ pub struct WorkspaceContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     pub tabs: Vec<TabContext>,
-    /// Overrides the window's actions, e.g. a bot conversation can take only splits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout_actions: Option<Vec<String>>,
 }
@@ -62,7 +60,6 @@ pub struct SplitContext {
     pub branch_path: Vec<usize>,
     pub orientation: String,
     pub fractions: Vec<f64>,
-    /// The ordered leaf IDs under each child of this branch.
     pub children: Vec<Vec<String>>,
 }
 

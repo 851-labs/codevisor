@@ -1,8 +1,6 @@
 use chrono::DateTime;
 use uuid::Uuid;
 
-// The same lexical positions are used for bot workspaces and custom sections.
-// See packages/api/src/workspace-position.ts.
 const MAX_EPOCH: i64 = 0xffff_ffff_ffff;
 
 pub fn valid(position: &str) -> bool {

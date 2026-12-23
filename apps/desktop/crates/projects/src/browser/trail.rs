@@ -37,8 +37,6 @@ impl Column {
 }
 
 impl Trail {
-    /// Only a successful listing can be chosen. A highlighted but unreadable
-    /// child never falls back to its parent.
     pub fn directory(&self) -> Option<&Directory> {
         self.columns
             .last()
@@ -82,7 +80,6 @@ impl Trail {
             self.columns.pop();
             self.columns.push(Column::new(parent, Some(&child.path)));
         } else {
-            // A newly created dot-folder need not appear in its parent's listing.
             self.columns.clear();
         }
         self.columns.push(Column::new(child, None));

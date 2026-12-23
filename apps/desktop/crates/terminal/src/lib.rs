@@ -1,6 +1,3 @@
-//! Server-owned terminal panes. Dropping a pane detaches its socket and preserves
-//! the shell. Use `will_delete` only when the workspace deletes the terminal.
-
 mod accessibility;
 mod clipboard;
 mod colors;
@@ -126,7 +123,6 @@ impl TerminalPane {
         }
     }
 
-    /// Pass tab or workspace visibility changes here when retaining a hidden pane.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.visible == visible {
             return;
@@ -151,7 +147,6 @@ impl TerminalPane {
         }
     }
 
-    /// Reset the local emulator without clearing the server shell or disconnecting other clients.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.reset_interaction();
         self.clipboard_prompt = None;
@@ -181,7 +176,6 @@ impl TerminalPane {
         }
     }
 
-    /// Queue the initial command before the first layout. Replay never triggers it.
     pub fn run_when_ready(&self, command: String) {
         self.command(Command::FirstInput(format!("{command}\r")));
     }
@@ -193,7 +187,6 @@ impl TerminalPane {
         self.blink = None;
     }
 
-    /// Detach immediately and delete the server shell, even if the pane is released.
     pub fn will_delete(&mut self) -> JoinHandle<anyhow::Result<()>> {
         self.reset_interaction();
         self.blink = None;

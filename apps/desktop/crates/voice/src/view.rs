@@ -296,8 +296,6 @@ fn configure_mac_panel(window: &Window) {
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
         return;
     };
-    // GPUI supplies a live NSView on the main thread for this window.
-    // Only borrow it during setup. The panel itself stays owned by GPUI.
     let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
     if let Some(panel) = view.window() {
         panel.setLevel(NSFloatingWindowLevel);

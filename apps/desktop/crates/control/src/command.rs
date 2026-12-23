@@ -1,7 +1,6 @@
 use serde::{Deserialize, Deserializer, de::Error};
 use uuid::Uuid;
 
-/// The entire set of actions a Codevisor server can request from a window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Context,
@@ -62,7 +61,6 @@ pub enum PageRequest {
 pub struct LayoutRequest {
     pub workspace_id: String,
     pub action: LayoutAction,
-    /// Preserve selection unless explicitly requested. This never foregrounds the window.
     #[serde(default)]
     pub focus: bool,
 }
@@ -93,7 +91,6 @@ pub enum LayoutAction {
         tab_id: String,
         branch_path: Vec<usize>,
         fractions: Vec<f64>,
-        /// Compare against the live split before changing its fractions.
         expected_children: Vec<Vec<String>>,
     },
     ReorderTabs {
@@ -133,7 +130,6 @@ pub enum WindowRequest {
     },
 }
 
-// Navigation uses the API's GUID schema. Page and layout IDs are opaque strings.
 fn native_id<'de, D: Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
     let mut id = String::deserialize(decoder)?;
     if id.len() != 36 || Uuid::try_parse(&id).is_err() {
@@ -143,7 +139,6 @@ fn native_id<'de, D: Deserializer<'de>>(decoder: D) -> Result<String, D::Error> 
     Ok(id)
 }
 
-// Internally tagged unit variants would otherwise ignore arbitrary fields.
 fn no_parameters<'de, D: Deserializer<'de>>(decoder: D) -> Result<(), D::Error> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -151,8 +146,6 @@ fn no_parameters<'de, D: Deserializer<'de>>(decoder: D) -> Result<(), D::Error> 
     Empty::deserialize(decoder).map(|_| ())
 }
 
-// Serde also accepts positional arrays for structs. Codevisor uses named
-// objects throughout, so require a map when a payload is present.
 pub(crate) fn object<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,

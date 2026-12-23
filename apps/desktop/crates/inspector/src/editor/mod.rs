@@ -250,10 +250,8 @@ impl Source {
         };
         let client = self.client.clone();
         let path = self.location.path.clone();
-        // A pre-save read can be stale even if a rejected save leaves the version unchanged.
         self.loading = None;
         self.backup(false, cx);
-        // Keep the document alive while saving, including any edits queued behind this one.
         let source = cx.entity();
         let generation = self.rename.generation;
         cx.spawn(async move |_, cx| {

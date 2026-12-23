@@ -177,7 +177,6 @@ fn history_refreshes_once_after_output_stops_and_resets_discard_stale_text_immed
     assert_eq!(text(&screen.snapshot_at(due)), "old\n1\n2\n3\nnew");
     assert_eq!(screen.accessibility_deadline(), None);
 
-    // Erase the display first since the emulator moves those rows into history.
     screen.write(b"\x1b[2J\x1b[3J\x1b[Hclean\r\n4\r\n5\r\n6", false, false);
     assert_eq!(text(&screen.snapshot_at(due)), "clean\n4\n5\n6");
     screen.write(b"replayed\r\na\r\nb\r\nc", true, true);

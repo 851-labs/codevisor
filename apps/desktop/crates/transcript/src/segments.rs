@@ -8,8 +8,6 @@ use std::{
     ops::Range,
 };
 
-// A chunk is a list item. Keep atomic Markdown blocks together even if one
-// block exceeds the target, and never split a document from its definitions.
 const CHUNK_BYTES: usize = 8192;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -22,14 +20,11 @@ pub(crate) enum Segment {
 #[derive(Default, Clone)]
 pub(crate) struct Projection {
     pub parts: Vec<Segment>,
-    // Attachment indices in reading order, including pictures inside Markdown.
     pub gallery: Vec<usize>,
     links: Vec<(Range<usize>, String)>,
 }
 
 impl Projection {
-    // GPUI sends link clicks for linked images. Add destinations to the display
-    // source only, preserving the original Markdown for copy and search.
     pub fn display(&self, range: &Range<usize>, text: &str) -> String {
         let mut result = String::with_capacity(text.len());
         let mut start = 0;
@@ -124,7 +119,6 @@ impl Layout<'_> {
         let target = match node {
             Node::Image(image) => &image.url,
             Node::Link(link) => {
-                // GFM also parses a bare URL in an unfinished link as an autolink.
                 let Some(pos) = node.position() else { return };
                 if !text[pos.start.offset..].starts_with('[')
                     || text[..pos.start.offset].ends_with("\\!")
@@ -166,7 +160,6 @@ impl Layout<'_> {
                 self.start = position.end.offset;
                 return;
             }
-            // A linked image belongs to the enclosing link.
             for child in node.children().into_iter().flatten() {
                 self.references(text, child, false, true);
             }

@@ -83,7 +83,6 @@ impl Browser {
         let hidden = self.hidden;
         let requested = path.clone();
         self.error = None;
-        // Replacing the task cancels the previous read and its GPUI update.
         self.loading = Some(run(
             cx,
             async move { Directory::list(&client, &path, hidden).await },

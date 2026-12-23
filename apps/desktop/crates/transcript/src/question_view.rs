@@ -22,8 +22,6 @@ pub(crate) struct Host {
 }
 
 impl TranscriptPane {
-    /// Opt a live chat into question editing and plugin setup. Standalone panes keep
-    /// the same history and disclosures without any mutation actions.
     pub fn with_interactions(
         mut self,
         focus: FocusHandle,

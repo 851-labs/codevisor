@@ -1,4 +1,3 @@
-//! Expose actual terminal output, independently of the IME and speculative local echo.
 mod document;
 
 use alacritty_terminal::{
@@ -129,7 +128,6 @@ impl Run {
         node.set_font_family(family);
         node.set_font_size(f32::from(geometry.font_size) * scale);
         if !visible {
-            // Keep offscreen text navigable without assigning it hit targets.
             return node;
         }
         let mut positions = Vec::with_capacity(self.widths.len());
@@ -197,7 +195,6 @@ fn text_runs<'a>(
             {
                 continue;
             }
-            // AccessKit encodes word starts as byte-sized indices into each run.
             if run.widths.len() == u8::MAX as usize {
                 runs.push(run);
                 run = Run {
@@ -287,7 +284,6 @@ impl Snapshot {
             }
         };
         if let Some(range) = self.selection {
-            // AccessKit can represent only a single contiguous range.
             if row(range.end) < 0
                 || row(range.start) >= height as i32
                 || (range.is_block && range.start.line != range.end.line)

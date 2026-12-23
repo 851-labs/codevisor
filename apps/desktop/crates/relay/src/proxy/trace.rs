@@ -1,7 +1,5 @@
 use std::{io::Write, sync::OnceLock};
 
-// Only fixed milestones may reach stderr, even when relay or HTTP errors
-// contain addresses, headers, credentials or body data.
 #[derive(Debug)]
 pub(crate) enum Event {
     BridgeReady,

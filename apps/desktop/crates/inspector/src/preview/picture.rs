@@ -111,7 +111,6 @@ pub(super) fn vector(data: &[u8], edge: u32) -> Result<Arc<RenderImage>> {
     if data.windows(5).any(|prefix| prefix == b"<text") {
         options.fontdb = FONTS.clone();
     }
-    // A remote SVG may embed data, but must never resolve paths on this device.
     options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     let tree = usvg::Tree::from_str(std::str::from_utf8(data)?, &options)?;
     let size = tree.size();
@@ -188,9 +187,9 @@ mod tests {
 
     #[test]
     fn vectors_fit_the_long_edge_and_preserve_color_and_transparency() {
-        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200000" height="100000" viewBox="0 0 2 1">
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200000" height="100000" viewBox="0 0 2 1">
           <path fill="#ff0000" opacity=".5" d="M0 0h1v1H0z"/>
-        </svg>"##;
+        </svg>"##.as_bytes();
         let frame = vector(svg, 8).unwrap();
         assert_eq!(frame.size(0).width.0, 8);
         assert_eq!(frame.size(0).height.0, 4);
@@ -204,7 +203,7 @@ mod tests {
     fn external_svg_references_do_not_read_a_client_file() {
         let temp = tempfile::tempdir().unwrap();
         let target = temp.path().join("private.svg");
-        std::fs::write(&target, br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>"#).unwrap();
+        std::fs::write(&target, r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>"#).unwrap();
         let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><image href="{}" width="1" height="1"/></svg>"#,
             target.display()

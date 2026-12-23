@@ -63,7 +63,6 @@ impl TerminalPane {
         screen.link_at(index)
     }
 
-    /// Selection drags clamp to the viewport. Clicks require an actual painted cell.
     fn screen_index(&self, position: Point<Pixels>) -> Option<(&Snapshot, usize)> {
         if !self.visible || !self.geometry.bounds.contains(&position) {
             return None;
@@ -121,7 +120,6 @@ impl TerminalPane {
                 false,
                 e.modifiers,
             )));
-            // The workspace also needs the left press to activate this split.
             if e.button != MouseButton::Left {
                 cx.stop_propagation();
             }
@@ -207,7 +205,6 @@ impl TerminalPane {
             )));
             self.pointer.reporting = None;
         } else if self.pointer.selecting && e.button == MouseButton::Left {
-            // Re-read the target on release. Output may have changed under the pointer.
             let target = self
                 .pointer
                 .press
@@ -286,7 +283,6 @@ impl TerminalPane {
 }
 
 fn link_modifiers(modifiers: Modifiers, mut shortcut: Modifiers, reporting: bool) -> bool {
-    // Shift bypasses application mouse capture, leaving the usual link modifier.
     shortcut.shift = reporting;
     modifiers == shortcut
 }
@@ -314,7 +310,6 @@ fn mouse_sequence(
         let action = if release { 'm' } else { 'M' };
         return format!("\x1b[<{};{x};{y}{action}", code + flags);
     }
-    // The wire accepts UTF-8 strings, so only encode representable X10 coordinates.
     let max = if mode.contains(TermMode::UTF8_MOUSE) {
         2015
     } else {

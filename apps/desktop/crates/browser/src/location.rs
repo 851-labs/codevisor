@@ -4,7 +4,6 @@ use url::{Host, Url, form_urlencoded};
 
 pub const HOME: &str = "https://www.google.com/";
 
-/// Parse an address, including the shorthand hosts accepted by BrowserLocation.
 pub fn navigation(input: &str) -> Option<Url> {
     let text = input.trim();
     if text.is_empty() || text.contains(['\\', '\0']) || text.chars().any(char::is_whitespace) {
@@ -86,8 +85,6 @@ fn canonicalize(url: &mut Url) -> Option<()> {
     Some(())
 }
 
-/// WebKit's loopback exemption must not send a remote machine's localhost to
-/// the desktop. These aliases are understood by the server's browser proxy.
 pub fn proxied(url: &Url) -> Url {
     let alias = match url.host() {
         Some(Host::Domain("localhost" | "localhost.")) => "proxy.localhost".to_owned(),
@@ -108,8 +105,6 @@ fn private_query(query: &str) -> bool {
         .any(|(key, _)| privacy::private_key(&key.to_ascii_lowercase()))
 }
 
-/// Gate every outbound navigation, including new tabs and history completions.
-/// Some plugin credentials are path segments, not query parameters.
 pub fn shareable(url: &Url) -> bool {
     if !is_web(url) || url.query().is_some_and(private_query) {
         return false;

@@ -47,7 +47,6 @@ impl Autostart {
     }
 }
 
-// Desktop entries decode string escapes before tokenizing the quoted Exec field.
 fn quoted_exec(path: &str) -> String {
     let mut command = String::from("\"");
     for ch in path.chars() {

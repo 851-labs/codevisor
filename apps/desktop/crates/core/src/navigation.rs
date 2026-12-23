@@ -204,7 +204,6 @@ impl Pane {
 
 impl Navigation {
     pub fn normalize(&mut self) {
-        // Legacy attachment records must never create a fresh shell on restore.
         self.panes.retain(|p| {
             p.provider_id != "codevisor"
                 || p.pane_type != "terminal"

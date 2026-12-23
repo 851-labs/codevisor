@@ -165,8 +165,6 @@ impl Desk {
         self.sections
             .data
             .stamp(&mut changes, now, self.sections.device);
-        // A response from a read started before this write must never replace
-        // the merged document. Coalesce any concurrent sync events into a reload.
         self.sections.pending |= self.sections.read.take().is_some();
         self.sections.writing = true;
         let client = self.client.clone();

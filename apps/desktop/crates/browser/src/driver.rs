@@ -357,7 +357,6 @@ impl BrowserPane {
         let profile = profile.clone();
         let pane_id = self.pane_id.clone();
         let prior = self.publication.take();
-        // Keep PUTs ordered even when an SPA changes its title several times.
         self.publication = Some(
             cx.spawn(async move |weak, cx| {
                 if let Some(prior) = prior {

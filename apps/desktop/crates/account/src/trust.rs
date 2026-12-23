@@ -7,7 +7,6 @@ const REVIEW_AGAIN: Problem =
     Problem::Message("The machine changed. Review its current key before trusting it.");
 
 impl AccountPane {
-    /// Enable direct network paths only after the user grants permission.
     pub fn set_direct_paths_allowed(&mut self, allowed: bool, cx: &mut Context<Self>) {
         if self.direct_paths == allowed {
             return;

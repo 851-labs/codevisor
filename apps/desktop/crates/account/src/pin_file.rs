@@ -25,7 +25,6 @@ impl PinFile {
     }
 }
 
-/// Called only on full local reset. Signing out retains approved machine keys.
 pub fn clear_machine_trust(dir: &Path) -> anyhow::Result<()> {
     let file = PinFile::lock(dir)?;
     match fs::remove_file(&file.path) {

@@ -250,8 +250,6 @@ impl Builder<'_> {
                     self.push(Kind::Fragment(key.clone(), range.clone()), &id, 0);
                 }
             }
-            // Swift applies trailing space to the previous segment. The list
-            // measures leading padding on the following row instead.
             if ordinal > 0
                 && let Some(row) = self.rows.last_mut()
             {

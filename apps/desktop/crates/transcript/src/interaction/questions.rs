@@ -16,7 +16,6 @@ enum State {
         request: Arc<Request>,
         card: Option<Arc<Interaction>>,
     },
-    // The answer POST can finish before the socket or a page already in flight.
     Completed(Arc<Request>),
 }
 

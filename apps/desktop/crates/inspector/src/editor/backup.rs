@@ -40,8 +40,6 @@ impl Source {
         ));
     }
 
-    // Stage cheap immutable snapshots immediately. Only serialize after typing
-    // pauses, on a save boundary, or when the host drains the profile.
     pub(super) fn backup(&mut self, delayed: bool, cx: &mut Context<Self>) {
         if !self.active() {
             return;

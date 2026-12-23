@@ -21,15 +21,11 @@ use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// A Cloud session. HTTP is allowed only for local development endpoints.
     Cloud,
-    /// A per-profile Cloud device identity. Never removed by ordinary sign-out.
     Device,
-    /// A direct server token. Remote connections require HTTPS.
     Direct,
 }
 
-/// Create once per profile. Clones share the same queue for saves and sign-outs.
 #[derive(Clone)]
 pub struct Store {
     profile: Profile,
@@ -37,7 +33,6 @@ pub struct Store {
 }
 
 impl Store {
-    /// Derives the profile scope without opening the system credential store.
     pub fn new(profile_dir: &Path) -> Self {
         Self {
             profile: Profile::new(profile_dir),
@@ -45,7 +40,6 @@ impl Store {
         }
     }
 
-    /// Returns `None` only for a missing entry. The caller owns the returned secret.
     pub async fn get(&self, kind: Kind, origin: &str) -> Result<Option<String>> {
         let key = self.profile.key(kind, origin)?;
         let Some(bytes) = self.execute(key, Operation::Get).await? else {
@@ -56,7 +50,6 @@ impl Store {
         Ok(Some(secret.to_owned()))
     }
 
-    /// Creates or replaces one credential, preserving its exact UTF-8 bytes.
     pub async fn set(&self, kind: Kind, origin: &str, secret: &str) -> Result<()> {
         let key = self.profile.key(kind, origin)?;
         #[cfg(windows)]
@@ -70,7 +63,6 @@ impl Store {
         Ok(())
     }
 
-    /// Succeeds if the credential is already absent.
     pub async fn delete(&self, kind: Kind, origin: &str) -> Result<()> {
         let key = self.profile.key(kind, origin)?;
         self.execute(key, Operation::Delete).await?;
@@ -84,8 +76,6 @@ impl Store {
             Operation::Delete => ("delete", true),
         };
 
-        // Take the FIFO lock before dispatch. An in-flight save must finish before sign-out,
-        // even if the caller drops its future while the native store is busy.
         let mut backend = self.backend.clone().lock_owned().await;
         let result = blocking::unblock(move || backend.execute(key, operation)).await;
 

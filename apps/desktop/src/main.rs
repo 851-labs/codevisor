@@ -24,9 +24,6 @@ fn main() -> Result<()> {
     with_io(run_app)
 }
 
-// GPUI owns this thread until the last window closes. Running it inside a
-// Tokio task would share one cooperative poll budget across every UI event.
-// Once exhausted, even ready receivers continually wake without progressing.
 fn with_io<F: Future<Output = ()>>(run: impl FnOnce() -> Result<F>) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(3)

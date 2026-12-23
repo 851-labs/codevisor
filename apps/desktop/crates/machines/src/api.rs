@@ -191,8 +191,6 @@ impl Api {
         Ok(projects)
     }
 
-    // Cloud-only profiles (for example macOS leases) require a person. Verify
-    // membership before using a shell-provided session for a server resource.
     pub async fn settings_request(
         &self,
         provider: &str,

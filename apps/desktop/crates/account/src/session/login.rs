@@ -23,8 +23,6 @@ struct Validated {
 }
 
 impl Snapshot {
-    /// A verified session can outlive a transient machine-list failure.
-    /// Keep every relay unavailable until a successful authenticated refresh.
     fn initial(result: Result<Self>) -> Result<(Self, Option<Problem>)> {
         match result {
             Ok(snapshot) => Ok((snapshot, None)),
@@ -82,10 +80,6 @@ impl Validated {
 }
 
 impl AccountPane {
-    /// Supply a token remembered for this pane's configured Cloud origin.
-    /// Returns true if queued during discovery or accepted for validation.
-    /// A verified session emits SignedIn. A rejected token emits SignedOut.
-    /// Discovery and transport failures leave the caller's saved token intact.
     pub fn restore_token(&mut self, token: String, cx: &mut Context<Self>) -> bool {
         let Ok(token) = Token::new(token) else {
             return false;

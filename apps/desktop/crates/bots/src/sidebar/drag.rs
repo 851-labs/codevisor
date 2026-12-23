@@ -63,7 +63,6 @@ impl BotSidebar {
             let Some(&row) = sidebar.rows.get(index) else {
                 return;
             };
-            // A refresh may have reused this list index during the drag.
             let same_target = match &item {
                 Item::Bot(id) => sidebar.roster.bot(row).is_some_and(|bot| &bot.id == id),
                 Item::Section(id) => row == super::roster::Row::Section(*id),

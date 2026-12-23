@@ -24,8 +24,6 @@ impl BrowserPane {
             }))
     }
 
-    /// A desktop host shares one toolbar across all its splits. Keep every
-    /// document mounted except when a dialog covers the native child surface.
     pub fn present(
         &mut self,
         titlebar: Option<crate::Titlebar>,
@@ -87,8 +85,6 @@ impl Render for BrowserPane {
             .w_full()
             .overflow_hidden();
         let overlays = self.overlays(cx).into_any_element();
-        // WebView2 is an HWND above the GPUI surface. Reserve room for
-        // controls on Windows so it cannot intercept their clicks.
         if !cfg!(target_os = "macos") {
             stage = stage.child(overlays);
             stage = stage.child(self.content(cx));

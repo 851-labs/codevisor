@@ -58,7 +58,6 @@ impl Roster {
         self.0.values().filter(|m| m.ephemeral.is_none())
     }
 
-    /// Pins cover the full authenticated roster, including temporary sandboxes.
     #[cfg(feature = "relay")]
     pub fn registrations(&self) -> impl Iterator<Item = &Machine> {
         self.0.values()

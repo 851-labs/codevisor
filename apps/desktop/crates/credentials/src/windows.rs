@@ -16,7 +16,6 @@ impl Backend {
             Operation::Set(bytes) => write(&key, bytes).map(|_| None),
             Operation::Delete => {
                 let target = target_name(&key);
-                // SAFETY: target is a live, NUL-terminated UTF-16 string.
                 check(unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) })?;
                 Ok(None)
             }
@@ -33,9 +32,7 @@ fn target_name(key: &Key) -> Vec<u16> {
 fn read(key: &Key) -> Result<Secret, Failure> {
     let target = target_name(key);
     let mut raw = ptr::null_mut();
-    // SAFETY: target is NUL-terminated and raw receives the single CredFree allocation.
     check(unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut raw) })?;
-    // SAFETY: on success the blob belongs to the returned credential until CredFree.
     unsafe {
         let credential = &*raw;
         let size = credential.CredentialBlobSize as usize;
@@ -66,7 +63,6 @@ fn write(key: &Key, mut bytes: Secret) -> Result<(), Failure> {
         CredentialBlobSize: bytes.len().try_into().map_err(|_| Failure::Unavailable)?,
         ..Default::default()
     };
-    // SAFETY: the NUL-terminated target and bounded blob live through this call.
     check(unsafe { CredWriteW(&credential, 0) })
 }
 
@@ -74,7 +70,6 @@ fn check(success: i32) -> Result<(), Failure> {
     if success != 0 {
         return Ok(());
     }
-    // SAFETY: read the calling thread's error immediately after the failed call.
     match unsafe { GetLastError() } {
         ERROR_NOT_FOUND => Err(Failure::Missing),
         _ => Err(Failure::Unavailable),

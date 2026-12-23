@@ -1,6 +1,3 @@
-//! Virtualized Codevisor conversation. The pane owns its session subscription.
-//! Composer, question handling and session actions belong to the chat host.
-
 mod api;
 mod attachment;
 mod attachment_group;
@@ -304,8 +301,6 @@ impl TranscriptPane {
         }
     }
 
-    // GPUI asks for visible and overscan rows. Do not hydrate hidden tool
-    // bodies, older detail pages or setup logs as a side effect of projection.
     fn load_visible(&mut self, line: &Line, cx: &mut Context<Self>) {
         let request = match line {
             Line::Setup(setup) => setup.request(self),
@@ -399,7 +394,6 @@ impl Row {
     }
 }
 
-// Preserve measured heights and GPUI's logical anchor across prepends and disclosures.
 fn common_ends(old: &[Line], new: &[Line]) -> (usize, usize) {
     let prefix = old
         .iter()

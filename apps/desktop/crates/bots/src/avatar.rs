@@ -3,7 +3,6 @@ use gpui::{Div, RenderImage, img, linear_color_stop, linear_gradient, prelude::*
 use gpui_kit_assets::IconName;
 use std::sync::Arc;
 
-/// Swift's circular avatar crops a 132% portrait, shifted down by 12%.
 pub(crate) fn avatar(symbol: IconName, portrait: Option<Arc<RenderImage>>, size: f32) -> Div {
     let slot = row()
         .relative()

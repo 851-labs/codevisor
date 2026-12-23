@@ -207,8 +207,6 @@ fn apply(saved: &mut Keys, registered: &Keys, update: Update) -> Result<bool> {
             Ok(true)
         }
         Update::Reconcile(previous) => {
-            // Another window may have confirmed a change since the last refresh.
-            // Prefer its durable pin. Restore missing pins from this session first.
             let before = saved.len();
             if let Some(previous) = previous {
                 pin_missing(saved, &previous.saved);

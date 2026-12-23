@@ -57,7 +57,6 @@ fn revalidation_fails_closed_for_a_missing_disconnected_or_replaced_peer() {
 
 #[test]
 fn only_a_create_uses_a_connected_peer_as_the_write_client() {
-    // Construct in-memory connections only. Nothing sends a request.
     let current = Client::new("http://127.0.0.1:10001", None).unwrap();
     let peer = Client::new("http://127.0.0.1:10002", None).unwrap();
     let options = BotEditorOptions::default().with_machine("peer", peer.clone());

@@ -101,7 +101,6 @@ impl Snapshot {
     }
 }
 
-/// The immutable stripes are shared across partially updated v2 frames. RFB supplies a single stripe.
 pub struct Picture {
     pub width: u32,
     pub height: u32,
@@ -199,8 +198,6 @@ pub async fn run(
     }
 }
 
-// Only this loop publishes frames, so a late decode from a cancelled attempt can never
-// replace the new desktop. A watch channel holds at most one unpresented picture.
 async fn attempt(
     host: &Host,
     preferred: Option<String>,

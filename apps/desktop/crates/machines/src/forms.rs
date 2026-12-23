@@ -8,8 +8,6 @@ use gpui::{Context, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 
 impl Editor {
-    /// Inputs live as long as their editor. Their subscriptions are dropped
-    /// along with the fields, including when a masked field is dismissed.
     pub(super) fn mount(&mut self, window: &mut Window, cx: &mut Context<MachinesPane>) {
         for field in self.fields.iter().filter(|f| f.text_input()) {
             if self.inputs.contains_key(&field.key) {

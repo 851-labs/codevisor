@@ -37,7 +37,6 @@ pub(crate) fn steps<'a>(turn: &Turn, work: &[&'a Key]) -> Vec<Step<'a>> {
     steps
 }
 
-// Swift keeps the three most recent commentary lines and all intervening tools visible.
 pub(crate) fn hidden_count(steps: &[Step<'_>]) -> usize {
     steps
         .iter()

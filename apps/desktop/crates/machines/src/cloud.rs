@@ -1,5 +1,3 @@
-//! Account-scoped calls are opt-in. Never derive the account origin or bearer
-//! from a server response, a machine invite, or the server's connection token.
 use crate::machine::{Machine, ServerInfo, is_local};
 use anyhow::{Result, ensure};
 use desktop_core::{checked, segment};
@@ -8,8 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use url::Url;
 
-/// A signed-in user's separate Codevisor Cloud session. Authentication and
-/// credential persistence stay with the shell.
 #[derive(Clone)]
 pub struct CloudSession {
     origin: String,

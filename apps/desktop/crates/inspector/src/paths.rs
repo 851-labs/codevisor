@@ -1,4 +1,3 @@
-//! Paths describe the server's filesystem, which can differ from the host's.
 use desktop_core::segment;
 
 pub fn workspace(id: &str, resource: &str) -> String {

@@ -37,7 +37,6 @@ pub(super) fn run(request: Request, executable: &Path) -> State {
             return State::Ineligible("Open at login requires macOS 13 or later.");
         }
 
-        // SAFETY: The main bundle is the installed Rust Alpha and SMAppService is available.
         let mut app = unsafe { SMAppService::mainAppService() };
         request.apply(&mut app)
     })
@@ -46,7 +45,6 @@ pub(super) fn run(request: Request, executable: &Path) -> State {
 #[cfg(target_os = "macos")]
 impl Service for objc2::rc::Retained<SMAppService> {
     fn status(&self) -> io::Result<Status> {
-        // SAFETY: The service stays in the worker's autorelease pool for this operation.
         match unsafe { SMAppService::status(self) } {
             SMAppServiceStatus::Enabled => Ok(Status::Registered(true)),
             SMAppServiceStatus::NotRegistered => Ok(Status::Registered(false)),
@@ -56,7 +54,6 @@ impl Service for objc2::rc::Retained<SMAppService> {
     }
 
     fn set(&mut self, enabled: bool) -> io::Result<()> {
-        // SAFETY: Only the main app service is used, after an explicit switch change.
         let result = unsafe {
             if enabled {
                 self.registerAndReturnError()
@@ -70,7 +67,6 @@ impl Service for objc2::rc::Retained<SMAppService> {
 
 #[cfg(target_os = "macos")]
 pub(super) fn open_login_items() {
-    // SAFETY: Called on the UI thread only in response to an Alpha approval request.
     unsafe { SMAppService::openSystemSettingsLoginItems() }
 }
 

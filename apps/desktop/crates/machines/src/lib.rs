@@ -1,5 +1,3 @@
-//! Machine and sandbox management for desktop Settings.
-
 mod api;
 mod catalog;
 mod cloud;
@@ -28,16 +26,12 @@ use machine::Invite;
 use sandbox::Log;
 use std::fmt;
 
-/// The shell owns navigation and persistence of verified direct connections.
 #[derive(Clone, PartialEq, Eq)]
 pub enum MachineEvent {
     Close,
     Changed,
-    /// Canonical server origin and the separately entered connection token.
     Connect(String, Option<String>),
-    /// Workspace ID from a ready sandbox.
     OpenWorkspace(String),
-    /// Codevisor server machine ID, never a provider's VM ID.
     Desktop(String),
 }
 
@@ -98,7 +92,6 @@ struct Lan {
 }
 
 impl MachinesPane {
-    /// Construct with 'false' for Machines or 'true' for Sandboxes.
     pub fn new(
         client: Client,
         sandboxes: bool,
@@ -138,8 +131,6 @@ impl MachinesPane {
         pane
     }
 
-    /// Set the signed-in Cloud session to enable account-only operations.
-    /// Changing accounts clears any open credentials, dialogs and pending work.
     pub fn set_cloud_session(&mut self, session: Option<CloudSession>, cx: &mut Context<Self>) {
         self.api.cloud = session;
         self.write = None;

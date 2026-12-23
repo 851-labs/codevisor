@@ -7,7 +7,6 @@ const PRESENCE: Duration = Duration::from_secs(10);
 const SETUP: Duration = Duration::from_secs(2);
 
 impl MachinesPane {
-    /// Reload the visible data without discarding a form or a confirmation.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.write.is_some() || self.confirmation.is_some() {
             return;
@@ -144,7 +143,6 @@ impl MachinesPane {
             return;
         }
         if matches!(self.page, Page::Main) && self.sandboxes && self.loaded {
-            // Availability probes can contact providers. Only poll live instances.
             let api = self.api.clone();
             self.read = Some(desktop_ui::run(
                 cx,

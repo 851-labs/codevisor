@@ -2,19 +2,15 @@ use crate::InspectorEvent;
 use gpui::{App, Context, EventEmitter, Window};
 use std::rc::Rc;
 
-/// Additional file navigation for a host with replaceable preview tabs.
-/// Explicit opens still use InspectorEvent::OpenFile and keep an existing tab.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FileRoute {
-    /// Select the file without taking focus away from the tree.
     Preview(String),
-    /// Replace the directory picker in the originating file pane.
     Navigate(String),
-    /// Keep the tab before a later preview can replace these edits.
     Pin(String),
-    /// Update open paths for the item and any descendants.
-    Renamed { from: String, to: String },
-    /// Open the resolved path, then call FilePane::reveal on the destination.
+    Renamed {
+        from: String,
+        to: String,
+    },
     Reveal {
         path: String,
         line: Option<u32>,
@@ -50,7 +46,6 @@ impl Routes {
         cx: &mut Context<T>,
     ) {
         if let Some(handler) = &self.0 {
-            // The host may immediately update the active file on this same entity.
             let handler = handler.clone();
             let route = route.clone();
             window.defer(cx, move |window, cx| handler(&route, window, cx));

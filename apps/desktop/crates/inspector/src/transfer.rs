@@ -49,7 +49,6 @@ pub(crate) fn suggested_name(name: &str) -> String {
 pub(crate) async fn save(client: Client, url: String, path: PathBuf) -> Result<PathBuf> {
     let parent = path.parent().context("Choose a directory")?.to_owned();
     let temp_path = stage(client, url, parent).await?;
-    // Only a location approved in the save panel can replace an existing file.
     tokio::task::spawn_blocking(move || {
         temp_path.persist(&path)?;
         Ok(path)

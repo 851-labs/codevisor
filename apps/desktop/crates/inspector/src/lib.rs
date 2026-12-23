@@ -1,6 +1,3 @@
-//! Workspace details, file exploration and review for the desktop shell.
-
-/// Navigation and composer actions handled by the host workspace.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum InspectorEvent {
     OpenFile(String),

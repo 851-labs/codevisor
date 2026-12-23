@@ -40,8 +40,6 @@ type Updates = mpsc::Sender<Update>;
 type Cancel = oneshot::Receiver<()>;
 
 impl Job {
-    /// Retain the cancellation receiver until the server acknowledges the
-    /// initial POST. Closing the modal early must still cancel that job by ID.
     pub fn start(self, client: Client) -> (oneshot::Sender<()>, mpsc::Receiver<Update>) {
         let (stop, mut cancel) = oneshot::channel();
         let (updates, receiver) = mpsc::channel(32);

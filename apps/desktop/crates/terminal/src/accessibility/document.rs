@@ -1,5 +1,3 @@
-//! Only an active screen reader needs scrollback. Cache full-screen text for
-//! the same interval as the Swift surface. Keep selection and geometry live.
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -35,7 +33,6 @@ impl Cache {
     ) -> Option<Arc<Document>> {
         let history = term.history_size();
         if history == 0 {
-            // The normal paint snapshot already contains the entire document.
             *self = Self::default();
             return None;
         }

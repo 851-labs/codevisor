@@ -1,4 +1,3 @@
-//! Login items belong to this installation, never to a profile or a server.
 mod view;
 pub(super) use view::OpenAtLogin;
 
@@ -95,7 +94,6 @@ impl Request {
     }
 }
 
-// The launcher also builds release binaries. A release profile alone doesn't imply an installation.
 fn can_install(executable: &Path, debug: bool, worktree: bool) -> bool {
     const STAGING: &[&str] = &[
         "target",

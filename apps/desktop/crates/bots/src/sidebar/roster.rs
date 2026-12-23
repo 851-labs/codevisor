@@ -61,8 +61,6 @@ impl Roster {
         Ok(navigation.conversations(bots))
     }
 
-    /// Section sync can fail independently of navigation. Keep the previous
-    /// membership and clock until a fresh document is available.
     pub fn apply(&mut self, snapshot: Snapshot) -> Result<()> {
         self.conversations = snapshot.conversations;
         self.sections = snapshot.sections?;

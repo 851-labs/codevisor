@@ -26,7 +26,6 @@ pub enum InspectorTab {
 }
 use InspectorTab as Tab;
 
-/// The workspace sidebar fills its host. The Swift layout targets a width of about 300 px.
 pub struct Inspector {
     client: Client,
     workspace_id: String,
@@ -111,7 +110,6 @@ impl Inspector {
         self.tab
     }
 
-    /// Install a host listener for replaceable previews and file renames.
     pub fn on_file_route(
         mut self,
         handler: impl Fn(&FileRoute, &mut Window, &mut App) + 'static,
@@ -173,7 +171,6 @@ impl Inspector {
         cx.notify();
     }
 
-    /// Refresh the visible tab. In-flight reads are coalesced by resource.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         match self.tab {
             Tab::Info => self.load_info(cx),

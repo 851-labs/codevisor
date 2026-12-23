@@ -189,7 +189,6 @@ impl Turn {
         if let Some(block) = old
             && block.revision >= revision
         {
-            // A reverse page may have supplied just the parent tool header.
             if block.revision > revision
                 || live
                 || !matches!(&block.content,Content::Tool(tool) if tool.parts.is_empty())

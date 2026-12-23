@@ -109,7 +109,6 @@ fn normalize(directory: &str, path: &str) -> Option<String> {
     let root = if absolute.starts_with("~/") {
         2
     } else if absolute.starts_with("//") {
-        // Keep a relative link on the same machine share as its parent file.
         absolute.match_indices('/').nth(3)?.0 + 1
     } else if absolute.starts_with('/') {
         1

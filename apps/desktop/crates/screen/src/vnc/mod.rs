@@ -97,8 +97,6 @@ pub async fn view(
         let mut relay = false;
         let mut transfer = None;
         let mut pending: Option<time::Instant> = None;
-        // A resize completes only after processing a response on this socket.
-        // Drive the request alongside frame reads, and cancel it on disconnect.
         let mut changes = FuturesUnordered::<BoxFuture<'_, Result<()>>>::new();
         let mut control = false;
         let mut refresh = time::interval(Duration::from_millis(33));

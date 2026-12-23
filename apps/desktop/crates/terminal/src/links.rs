@@ -32,7 +32,6 @@ impl Snapshot {
             return None;
         }
         let token = self.span(at, url_cell);
-        // Never open a truncated destination at the bottom of a scrolled viewport.
         if token.end == self.cells.len()
             && self.cells[token.end - 1].flags.contains(Flags::WRAPLINE)
         {
@@ -74,7 +73,6 @@ impl Snapshot {
         })
     }
 
-    // The VT grid stores soft wraps on the final cell, including a wide glyph's spacer.
     fn span(&self, at: usize, accepts: impl Fn(&Cell) -> bool) -> Range<usize> {
         let continues = |i: usize| {
             !i.is_multiple_of(self.size.cols) || self.cells[i - 1].flags.contains(Flags::WRAPLINE)
@@ -98,7 +96,6 @@ fn url_cell(cell: &Cell) -> bool {
     cell.flags
         .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
         || cell.c.is_alphanumeric()
-        // Keep backslashes in the token so validation rejects the entire URL.
         || "-._~:/?#@!$&*+,;=%()[]\\".contains(cell.c)
 }
 
@@ -112,7 +109,6 @@ fn starts_web_url(cells: &[Cell]) -> bool {
     })
 }
 
-// Preserve the client's web-only policy for both OSC 8 and plain terminal output.
 fn web_url(target: &str) -> bool {
     let Some((scheme, rest)) = target.split_once("://") else {
         return false;

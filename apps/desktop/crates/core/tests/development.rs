@@ -1,4 +1,3 @@
-//! Read-only smoke test against this checkout's running development server.
 use anyhow::{Context, Result, ensure};
 use desktop_core::{
     Client,

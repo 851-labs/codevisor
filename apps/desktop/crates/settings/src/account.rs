@@ -7,8 +7,6 @@ use reqwest::{
 use serde::de::DeserializeOwned;
 use url::Url;
 
-/// Separate user session supplied by the shell. It is never derived from a
-/// machine URL, machine token, or a server's reported Cloud connection.
 #[derive(Clone)]
 pub struct CloudSession {
     origin: String,
@@ -54,7 +52,6 @@ impl CloudSession {
 }
 
 impl SettingsPane {
-    /// Supply only the user's authenticated Cloud session. Pass None on sign-out.
     pub fn set_cloud_session(&mut self, session: Option<CloudSession>, cx: &mut Context<Self>) {
         self.cloud = session;
         if self.history.current == Page::Tab(SettingsTab::Account) {

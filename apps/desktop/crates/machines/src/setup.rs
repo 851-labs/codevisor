@@ -1,5 +1,3 @@
-//! Desktop setup targets the connected Linux server. A roster entry alone never
-//! authorizes sending a desktop change to the currently selected server.
 use anyhow::Result;
 use desktop_core::Client;
 use reqwest::Method;

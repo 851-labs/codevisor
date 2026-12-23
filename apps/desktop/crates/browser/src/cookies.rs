@@ -111,8 +111,6 @@ impl Profiles {
     }
 }
 
-/// All tabs backed by the same native cookie store share one revision cursor.
-/// Plugin views never receive a Profile.
 #[derive(Clone, Default)]
 pub struct Profile(Rc<Mutex<Arc<State>>>, Rc<Cell<Option<Instant>>>);
 
@@ -130,7 +128,6 @@ struct Plan {
 }
 
 impl Profile {
-    // Only one tab polls a shared native store during each interval.
     pub async fn poll(&self, view: &WebView, client: &Client, interval: Duration) {
         if self.1.get().is_some_and(|last| last.elapsed() < interval) || self.0.try_lock().is_none()
         {
@@ -152,8 +149,6 @@ impl Profile {
         })
         .await?;
 
-        // A page can change a cookie during the request. Never overwrite a
-        // later local write with the reply to an earlier one.
         let prior = current.clone();
         let pending = background(async move { Ok(prior.plan(local, snapshot)) }).await?;
         let Plan {
@@ -174,8 +169,6 @@ impl Profile {
                 })
                 .collect();
             view.apply_cookies(native).await?;
-            // Cookie engines normalize expiry, SameSite and domain spelling.
-            // Record what the engine accepted so it isn't echoed as an edit.
             let normalized = read(view).await?;
             for key in keys {
                 if let Some(value) = normalized.get(&key) {
@@ -252,7 +245,6 @@ impl State {
         }
         let mut baseline = local;
         if !self.initialized {
-            // A local-only cookie must be published on the next exchange.
             baseline.retain(|key, _| revisions.contains_key(key));
         }
         Plan {

@@ -36,8 +36,6 @@ pub(super) fn install(
 }
 
 fn begin(args: &ICoreWebView2DownloadStartingEventArgs, events: &Events) -> WinResult<()> {
-    // Hold WebView2's decision until the user has chosen a file. Keep the
-    // default canceled even if the pane goes away with the dialog open.
     unsafe {
         args.SetCancel(true)?;
         args.SetHandled(true)?;

@@ -139,7 +139,6 @@ fn search_text(text: &str) -> String {
         .to_lowercase()
         .replace("cmd", "command")
         .replace("ctrl", "control");
-    // Only separators following a modifier are interchangeable. + and - are also keys.
     for modifier in ["command", "control", "option", "alt", "shift"] {
         if normalized.contains(modifier) {
             let prefix = format!("{modifier} ");

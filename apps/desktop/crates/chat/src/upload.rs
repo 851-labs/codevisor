@@ -10,7 +10,6 @@ use crate::session::Attachment;
 const MAX_BYTES: u64 = 500 * 1024 * 1024;
 pub(crate) const MAX_FILES: usize = 10;
 
-/// Stream one local file to the connected server and return a prompt attachment reference.
 pub async fn upload(client: &Client, path: &Path) -> Result<serde_json::Value> {
     Ok(serde_json::to_value(upload_file(client, path).await?)?)
 }

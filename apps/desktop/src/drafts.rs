@@ -161,7 +161,6 @@ async fn persist(file: PathBuf, mut receiver: watch::Receiver<Pending>) {
         if !receiver.borrow().flush {
             let delay = tokio::time::sleep(Duration::from_millis(200));
             tokio::pin!(delay);
-            // Bound writes during typing and drain the last edit on shutdown.
             loop {
                 tokio::select! {
                     _ = &mut delay => break,

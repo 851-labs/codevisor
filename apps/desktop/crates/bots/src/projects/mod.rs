@@ -56,7 +56,6 @@ struct Home {
 
 impl Project {
     pub async fn list(client: &Client) -> Result<Vec<Self>> {
-        // Navigation has recency information, but only /projects probes Git eligibility.
         let (projects, activity) = tokio::try_join!(
             client.get::<Vec<Self>>("/v1/projects"),
             client.get::<Activity>("/v1/navigation")

@@ -194,7 +194,6 @@ impl Session {
 
     async fn publish(&mut self, tx: &Sender<Update>) -> Result<()> {
         if std::mem::take(&mut self.changed) {
-            // Parse attachment positions and long block boundaries off the UI thread.
             for turn in &self.history.turns {
                 if turn.item.role == "assistant" {
                     turn.segments();

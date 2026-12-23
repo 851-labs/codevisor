@@ -234,7 +234,6 @@ fn prompts(messages: &[Message]) -> Vec<String> {
             && m.text_resource
                 .as_ref()
                 .and_then(|resource| resource.fields.first())
-                // The server includes a resource even for fully inline UTF-16 text.
                 .is_none_or(|field| field.size_bytes <= m.text.encode_utf16().count() * 2)
     }) {
         let text = m.text.trim();

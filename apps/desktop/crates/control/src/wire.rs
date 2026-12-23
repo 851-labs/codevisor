@@ -9,8 +9,6 @@ pub(crate) struct Incoming {
     pub command: Result<Command, &'static str>,
 }
 
-/// As in Swift, unreadable headers end the connection. A readable request ID
-/// lets us refuse an invalid payload without losing other in-flight commands.
 pub(crate) fn decode(data: &[u8]) -> serde_json::Result<Incoming> {
     if let Ok(packet) = serde_json::from_slice::<Packet>(data) {
         return Ok(Incoming {
@@ -169,8 +167,6 @@ fn validate_layout(action: &LayoutAction) -> Result<(), &'static str> {
     Ok(())
 }
 
-// The broker disconnects the entire window for a malformed response. In
-// particular serde_json would silently turn non-finite coordinates into null.
 fn valid_context(context: &ClientContext) -> bool {
     if let Some(window) = &context.window
         && ![window.x, window.y, window.width, window.height]

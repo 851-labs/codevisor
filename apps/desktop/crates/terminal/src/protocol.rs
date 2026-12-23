@@ -50,8 +50,6 @@ impl Session {
             return timeout(CONNECT_TIMEOUT, self.client.post("/v1/terminals", &body)).await?;
         }
 
-        // An in-flight create can still start a shell after its pane is dropped.
-        // Serialize explicit deletion behind that request, including during restart.
         let guard = self.lifecycle.clone().lock_owned().await;
         let client = self.client.clone();
         desktop_core::spawn(async move {
@@ -232,8 +230,6 @@ impl Outbox {
         let negotiated = self.v2();
         self.protocol = Protocol::V2;
         if self.hidden {
-            // A resize can already be in flight when we first learn that the
-            // server supports hide. Subsequent attaches send hide directly.
             (!negotiated).then_some(Outbound::Hide)
         } else {
             self.claim.is_some().then_some(Outbound::Focus)

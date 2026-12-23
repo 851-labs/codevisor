@@ -187,8 +187,6 @@ pub(super) fn guidance(code: Option<&str>) -> &'static str {
     }
 }
 
-/// The clone routes attach a machine-readable failure code. Avoid showing
-/// raw Git diagnostics here, which can echo credentials from the URL.
 pub(super) async fn clone_response(request: RequestBuilder) -> Result<CloneResponse> {
     #[derive(Deserialize)]
     struct Failure {

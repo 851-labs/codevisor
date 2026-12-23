@@ -2,8 +2,6 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Network/Network.h>
 
-// Network.framework proxy configurations are per website data store. Never
-// change the default WebKit store or the system's proxy settings.
 static WKWebsiteDataStore *CVBBrowserStore(NSDictionary *proxy) API_AVAILABLE(macos(14.0)) {
     NSString *key = proxy[@"profile"];
     NSString *name = [@"codevisor-desktop:browser:" stringByAppendingString:key];

@@ -52,8 +52,6 @@ impl Drop for Visible {
 }
 
 impl WebView {
-    // GPUI calls OleInitialize on this thread. Keep COM objects here and
-    // complete both asynchronous creation steps through its message loop.
     pub fn new(config: &Config, events: Events, window: &mut Window, _: &mut App) -> Result<Self> {
         let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window)
             .map_err(|_| anyhow::anyhow!("Missing Win32 handle"))?

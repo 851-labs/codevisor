@@ -42,8 +42,6 @@ impl NewTab {
         }
     }
 
-    /// Local tabs have no server row until a choice is made. The server's first
-    /// matching row replaces the placeholder even when the sync stream wins the race.
     pub fn project(tabs: &mut Vec<Self>, nav: &mut Navigation) {
         nav.panes.retain(|pane| !Self::matches(pane));
         if tabs.is_empty() {

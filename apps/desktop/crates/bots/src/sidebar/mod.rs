@@ -25,7 +25,6 @@ use roster::{Display, Roster, Row, Snapshot};
 use std::{io, path::Path};
 use uuid::Uuid;
 
-/// Conversation list for the shell's Bots sidebar.
 pub struct BotSidebar {
     client: Client,
     editor_options: BotEditorOptions,
@@ -59,8 +58,6 @@ impl BotSidebar {
         Self::start(client, None, cx)
     }
 
-    /// Restores this machine's section disclosures and opens its last available bot
-    /// once the first roster arrives, unless the shell already navigated.
     pub fn new_with_profile(
         client: Client,
         profile_dir: &Path,
@@ -72,12 +69,10 @@ impl BotSidebar {
         Self::start(client, Some(profile), cx)
     }
 
-    /// Call after closing the profile's sidebars on Delete App Data.
     pub fn reset_local(profile_dir: &Path, cx: &mut App) -> Task<io::Result<()>> {
         Profile::reset(profile_dir, None, cx)
     }
 
-    /// Forget one disconnected machine without removing the others' preferences.
     pub fn reset_machine(
         profile_dir: &Path,
         machine_id: &str,
@@ -110,8 +105,6 @@ impl BotSidebar {
         sidebar
     }
 
-    /// Call on bot, navigation, and bot-section sync invalidations.
-    /// Coalesce bursts without losing an invalidation during an in-flight read.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.loading.is_some() || self.writing {
             self.queued = true;
@@ -147,7 +140,6 @@ impl BotSidebar {
         ));
     }
 
-    /// Reflect navigation initiated by the shell, without re-emitting an open request.
     pub fn set_selected_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
         if !self.display.select(session_id) {
             return;
@@ -156,12 +148,10 @@ impl BotSidebar {
         self.rebuild(true, cx);
     }
 
-    /// Applies to subsequently opened sheets.
     pub fn set_editor_options(&mut self, options: BotEditorOptions) {
         self.editor_options = options;
     }
 
-    /// Present the same New Bot sheet as discovery.
     pub fn new_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edit(Target::Create, window, cx);
     }
@@ -184,7 +174,6 @@ impl BotSidebar {
         }
     }
 
-    /// Step through visible conversations with the shell's previous/next commands.
     pub fn step(&mut self, offset: isize, cx: &mut Context<Self>) {
         if let Some(session) = self.roster.step(&self.rows, &self.display, offset) {
             self.open(Some(session), cx);
@@ -265,7 +254,6 @@ impl BotSidebar {
     }
 
     fn reload_after_write(&mut self, cx: &mut Context<Self>) {
-        // Drop the stale request before it can overwrite a completed edit.
         self.loading = None;
         self.refresh(cx);
     }

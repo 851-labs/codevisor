@@ -1,5 +1,3 @@
-//! Authenticated machine tunnels for an already signed-in Codevisor app.
-//! The account owner supplies the hub welcome, live presence and durable pin.
 mod bridge;
 mod byte_stream;
 mod channel;
@@ -22,7 +20,6 @@ use tokio::{sync::Mutex, time::timeout};
 use url::Url;
 use zeroize::Zeroizing;
 
-/// The tunnel fields of an authenticated protocol-v2 hub welcome.
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 pub struct Config {
     #[serde(default)]
@@ -39,8 +36,6 @@ impl Config {
     }
 }
 
-// Normalize once when the hub frame arrives. An invalid advertised URL
-// must never be interpreted as permission to fall back to a direct path.
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(from = "String")]
 struct RelayOrigin(Option<String>);
@@ -58,7 +53,6 @@ struct RelayInfo {
     quic_port: Option<u16>,
 }
 
-/// Current machine presence, including the address vouched for by the hub.
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Machine {
@@ -101,7 +95,6 @@ pub struct Relay {
 }
 
 impl Device {
-    /// Use the existing app device secret, never a login or session token.
     pub fn new(device_id: &str, name: &str, secret: &[u8]) -> Result<Self> {
         ensure!(
             !device_id.is_empty() && secret.len() == 32,
@@ -135,12 +128,10 @@ impl Device {
         codevisor_net::endpoint_id_for(&self.seed)
     }
 
-    /// Direct paths expose network addresses. Enable only with user consent.
     pub async fn bind(self, config: Config, allow_direct_paths: bool) -> Result<Arc<Relay>> {
         Arc::new(self).bind_shared(config, allow_direct_paths).await
     }
 
-    /// Reuse the identity advertised on the authenticated hub across endpoint changes.
     pub async fn bind_shared(
         self: &Arc<Self>,
         config: Config,
@@ -184,8 +175,6 @@ impl Device {
 }
 
 impl Relay {
-    /// Checks the account's saved pin before dialing. A sealed /v1/info round
-    /// trip must succeed before a local client can use the connection.
     pub async fn connect(
         self: &Arc<Self>,
         machine: Machine,
@@ -205,8 +194,6 @@ impl Relay {
         self.endpoint.network_change().await
     }
 
-    /// Shut down all paths for this account before rebinding its endpoint.
-    /// Close the per-machine bridges first to stop local acceptance.
     pub async fn shutdown(&self) {
         self.endpoint.close().await
     }
@@ -224,7 +211,6 @@ fn relay_url(value: &str) -> Result<String> {
             && url.path() == "/",
         "Invalid relay origin"
     );
-    // iroh serializes DNS names with a final root dot.
     if let Some(domain) = url
         .domain()
         .and_then(|s| s.strip_suffix('.'))
@@ -291,7 +277,6 @@ struct Target {
 }
 
 impl Target {
-    // Serialize redials. Never replay a partially transmitted API operation.
     async fn session(&self) -> Result<Arc<channel::Session>> {
         let mut slot = self.session.lock().await;
         if let Some(session) = slot.as_ref().filter(|s| s.alive()) {

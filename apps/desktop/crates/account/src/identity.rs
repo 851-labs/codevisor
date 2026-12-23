@@ -16,8 +16,6 @@ use serde::Serialize;
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// An app identity shared by the authenticated hub and every relay binding.
-/// The host owns secure storage of the device UUID and private key.
 pub struct Identity {
     pub(crate) device: Device,
     #[cfg(feature = "relay")]
@@ -56,7 +54,6 @@ impl Identity {
         Self::from_secret(id, name, secret).map_err(|_| Problem::Identity)
     }
 
-    /// Construct on a background executor using the app's raw 32-byte X25519 secret.
     pub fn from_secret(device_id: Uuid, name: String, secret: &[u8]) -> anyhow::Result<Self> {
         anyhow::ensure!(secret.len() == 32, Problem::Identity);
         #[cfg(feature = "relay")]
@@ -133,7 +130,6 @@ mod tests {
 
     #[test]
     fn device_advertises_the_channel_and_tunnel_public_keys_only() {
-        // Independent Node crypto fixture using X25519, HKDF-SHA256 and Ed25519.
         let secret: [u8; 32] = std::array::from_fn(|i| i as u8);
         let identity = Identity::from_secret(Uuid::nil(), "Host".into(), &secret).unwrap();
         let value = serde_json::to_value(identity.device).unwrap();

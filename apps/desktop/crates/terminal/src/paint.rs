@@ -98,8 +98,6 @@ impl Geometry {
     ) -> Self {
         let snapped = |px: Pixels| (px * (font_size / FONT_SIZE) * scale).round() / scale;
         Self {
-            // Ghostty applies two points on every edge. Fractional cells are
-            // left at the bottom and right, without shifting the grid origin.
             bounds: bounds.inset(px(2.)),
             width: snapped(metrics.width).max(px(1.)),
             height: snapped(metrics.height).max(px(1.)),

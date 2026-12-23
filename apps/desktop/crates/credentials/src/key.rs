@@ -97,7 +97,6 @@ fn valid_hostname(name: &str) -> bool {
     })
 }
 
-// URL parsing alone normalizes away empty userinfo, dot segments and backslashes.
 fn has_only_authority(input: &str, parsed_scheme: &str) -> bool {
     let Some((scheme, authority)) = input.split_once("://") else {
         return false;

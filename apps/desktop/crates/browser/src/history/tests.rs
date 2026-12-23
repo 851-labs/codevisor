@@ -119,7 +119,7 @@ async fn corrupt_or_private_saved_data_cannot_become_completions() {
     assert!(replay(&profile, []).await.0.is_empty());
     fs::write(
         &path,
-        br#"[
+        r#"[
         {"url":"https://site.test/?code=secret","title":"Login"},
         {"url":"file:///tmp/test","title":"file"},
         {"url":"not-an-address","title":"bad"},
