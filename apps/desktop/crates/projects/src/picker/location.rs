@@ -1,0 +1,292 @@
+mod branches;
+mod options;
+mod view;
+
+use desktop_core::Client;
+use desktop_ui::{run, run_in};
+use gpui::{
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Point, Task, Window,
+};
+use gpui_component::input::{InputEvent, InputState};
+
+use self::{
+    branches::Branches,
+    options::{Action, Options},
+};
+use crate::{
+    ManageProjects, ProjectEvent,
+    catalog::Project,
+    menu::{Command, MenuHost, Target},
+    setup::{Draft, Location},
+    widgets::{field, focus},
+};
+
+pub(super) struct RunLocation {
+    client: Client,
+    options: Options,
+    search: Entity<InputState>,
+    branch_search: Entity<InputState>,
+    panel: Panel,
+    error: Option<String>,
+    parked_pointer: Option<Point<Pixels>>,
+}
+
+enum Panel {
+    Options,
+    Branches {
+        choices: Branches,
+        loading: Option<Task<()>>,
+    },
+    Saving {
+        _task: Task<()>,
+    },
+}
+
+impl EventEmitter<ProjectEvent> for RunLocation {}
+impl EventEmitter<Project> for RunLocation {}
+impl EventEmitter<ManageProjects> for RunLocation {}
+
+impl RunLocation {
+    pub fn new(
+        client: Client,
+        draft: Draft,
+        direct: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = field("Search run locations", window, cx);
+        let branch_search = field("Search branches", window, cx);
+        cx.subscribe_in(&search, window, Self::on_input).detach();
+        cx.subscribe_in(&branch_search, window, Self::on_input)
+            .detach();
+        focus(&search, window, cx);
+        Self {
+            client,
+            options: Options::new(draft, direct),
+            search,
+            branch_search,
+            panel: Panel::Options,
+            error: None,
+            parked_pointer: None,
+        }
+    }
+
+    fn saving(&self) -> bool {
+        matches!(self.panel, Panel::Saving { .. })
+    }
+
+    pub(super) fn remembers_location(&self) -> bool {
+        self.options.draft.remember && self.options.draft.project.is_git()
+    }
+
+    fn select(&mut self, location: Location, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.panel, Panel::Options) {
+            return;
+        }
+        self.error = None;
+        focus(&self.search, window, cx);
+        if self.options.choose(location) == Action::Confirm {
+            self.confirm(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.panel, Panel::Options) {
+            return;
+        }
+        let draft = &self.options.draft;
+        let Some((target, changes)) = draft.next_update() else {
+            cx.emit(ProjectEvent::Selected(Some(draft.selection())));
+            return;
+        };
+
+        let client = self.client.clone();
+        let project = target.clone();
+        self.error = None;
+        let task = run_in(
+            window,
+            cx,
+            async move { changes.save(&client, &project).await },
+            move |this, result, window, cx| {
+                this.panel = Panel::Options;
+                match result {
+                    Ok(project) => {
+                        cx.emit(project.clone());
+                        if let Err(err) = this.options.record(project) {
+                            this.search
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                            this.error = Some(err.to_string());
+                        } else {
+                            this.confirm(window, cx);
+                            return;
+                        }
+                    }
+                    Err(err) => this.error = Some(err.to_string()),
+                }
+                focus(&this.search, window, cx);
+            },
+        );
+        self.panel = Panel::Saving { _task: task };
+        cx.notify();
+    }
+
+    fn manage(&self, cx: &mut Context<Self>) {
+        if matches!(self.panel, Panel::Options) {
+            cx.emit(ManageProjects {
+                project_id: Some(self.options.draft.project.id.clone()),
+            });
+        }
+    }
+
+    fn show_branches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.options.draft.new_worktree() || self.saving() {
+            return;
+        }
+        if matches!(self.panel, Panel::Options) {
+            self.branch_search
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        focus(&self.branch_search, window, cx);
+        let client = self.client.clone();
+        let ids = self.options.draft.branch_checkouts();
+        self.error = None;
+        let task = run(
+            cx,
+            async move { branches::Listing::load(&client, ids).await },
+            |this, result, cx| {
+                let Panel::Branches { choices, loading } = &mut this.panel else {
+                    return;
+                };
+                *loading = None;
+                let query = this.branch_search.read(cx).value();
+                *choices = match result {
+                    Ok(listing) => {
+                        this.error = listing.error;
+                        Branches::new(listing.branches, this.options.draft.base(), &query)
+                    }
+                    Err(err) => {
+                        this.error = Some(err.to_string());
+                        Branches::failed(&query)
+                    }
+                };
+            },
+        );
+        self.panel = Panel::Branches {
+            choices: Branches::default(),
+            loading: Some(task),
+        };
+        cx.notify();
+    }
+
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.panel {
+            Panel::Options => cx.emit(ProjectEvent::Close),
+            Panel::Saving { .. } => {}
+            Panel::Branches { .. } => {
+                self.panel = Panel::Options;
+                self.error = None;
+                focus(&self.search, window, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Panel::Branches { choices, .. } = &self.panel else {
+            return;
+        };
+        if let Some(branch) = choices.rows.get(index) {
+            self.options.draft.pick_base(branch.base.clone());
+            self.back(window, cx);
+        }
+    }
+
+    fn on_input(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        let query = input.read(cx).value();
+        match &mut self.panel {
+            Panel::Branches { choices, .. } if input == &self.branch_search => {
+                choices.matches.filter(&query)
+            }
+            Panel::Options if input == &self.search => self.options.matches.filter(&query),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn hover(&mut self, target: Target, inside: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.parked_pointer == Some(window.mouse_position()) {
+            return;
+        }
+        self.parked_pointer = None;
+        match &mut self.panel {
+            Panel::Branches { choices, .. } => choices.matches.hover(target, inside),
+            Panel::Options => self.options.matches.hover(target, inside),
+            Panel::Saving { .. } => return,
+        }
+        cx.notify();
+    }
+
+    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.panel {
+            Panel::Options => match self.options.accept() {
+                Action::Confirm => self.confirm(window, cx),
+                Action::Manage => self.manage(cx),
+                Action::Branches => self.show_branches(window, cx),
+                Action::Stay => {}
+            },
+            Panel::Branches { choices, .. } => match choices.matches.target() {
+                Some(Target::Row(index)) => self.pick(index, window, cx),
+                Some(Target::Footer) => self.show_branches(window, cx),
+                None => {}
+            },
+            Panel::Saving { .. } => {}
+        }
+    }
+
+    fn input(&self) -> &Entity<InputState> {
+        match self.panel {
+            Panel::Branches { .. } => &self.branch_search,
+            _ => &self.search,
+        }
+    }
+}
+
+impl MenuHost for RunLocation {
+    fn composing(&self, cx: &App) -> bool {
+        self.input().read(cx).is_composing()
+    }
+
+    fn command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if command != Command::Dismiss && !self.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        self.parked_pointer = Some(window.mouse_position());
+        match command {
+            Command::Dismiss => self.back(window, cx),
+            Command::Accept => self.accept(window, cx),
+            Command::Move(movement) => match &mut self.panel {
+                Panel::Branches { choices, .. } => choices.matches.navigate(movement),
+                Panel::Options => self.options.navigate(movement),
+                Panel::Saving { .. } => {}
+            },
+            _ => return false,
+        }
+        true
+    }
+}
+
+impl Focusable for RunLocation {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.input().focus_handle(cx)
+    }
+}

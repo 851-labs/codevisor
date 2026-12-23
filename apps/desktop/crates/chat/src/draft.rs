@@ -1,0 +1,370 @@
+use std::mem;
+
+use gpui::{Context, Entity, Window};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    ChatEvent, ChatPane, attachments::Chip, quotes, retention::Retained, session::Attachment,
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ComposerDraft {
+    prompt: String,
+    attachments: Vec<Attachment>,
+    goal: GoalMode,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum GoalMode {
+    #[default]
+    Off,
+    Armed,
+    Editing {
+        original: String,
+    },
+}
+
+impl ComposerDraft {
+    pub fn is_empty(&self) -> bool {
+        self.prompt.is_empty()
+            && self.attachments.is_empty()
+            && !matches!(self.goal, GoalMode::Editing { .. })
+    }
+}
+
+struct QueueEdit {
+    id: String,
+    original_files: Vec<Entity<Chip>>,
+}
+
+#[derive(Default)]
+pub(crate) struct DraftState {
+    saved: ComposerDraft,
+    queue: Option<QueueEdit>,
+}
+
+impl DraftState {
+    pub fn queue_id(&self) -> Option<&str> {
+        self.queue.as_ref().map(|edit| edit.id.as_str())
+    }
+
+    pub fn goal(&self) -> bool {
+        self.queue.is_none() && self.saved.goal != GoalMode::Off
+    }
+
+    pub fn revising(&self) -> bool {
+        self.queue.is_none() && matches!(self.saved.goal, GoalMode::Editing { .. })
+    }
+
+    fn begin_queue(&mut self, id: String, files: &mut Vec<Entity<Chip>>) {
+        if let Some(edit) = &mut self.queue {
+            edit.id = id;
+        } else {
+            self.queue = Some(QueueEdit {
+                id,
+                original_files: mem::take(files),
+            });
+        }
+    }
+
+    fn leave_queue(&mut self, files: &mut Vec<Entity<Chip>>) -> bool {
+        let Some(edit) = self.queue.take() else {
+            return false;
+        };
+        *files = edit.original_files;
+        true
+    }
+
+    fn change_text(&mut self, prompt: String) -> Option<ChatEvent> {
+        if self.queue.is_some() || self.saved.prompt == prompt {
+            return None;
+        }
+        self.saved.prompt = prompt;
+        Some(self.changed())
+    }
+
+    fn ready_files(&mut self, files: Vec<Attachment>) -> Option<ChatEvent> {
+        if self.saved.attachments == files {
+            return None;
+        }
+        self.saved.attachments = files;
+        Some(self.changed())
+    }
+
+    fn begin_goal(&mut self, objective: Option<String>) -> ChatEvent {
+        self.saved.goal = match objective {
+            Some(text) => GoalMode::Editing {
+                original: mem::replace(&mut self.saved.prompt, text),
+            },
+            None => GoalMode::Armed,
+        };
+        self.changed()
+    }
+
+    fn end_goal(&mut self, submitted: bool) -> ChatEvent {
+        match mem::take(&mut self.saved.goal) {
+            GoalMode::Editing { original } => self.saved.prompt = original,
+            GoalMode::Armed if submitted => self.saved.prompt.clear(),
+            _ => {}
+        }
+        self.changed()
+    }
+
+    fn sent(&mut self) -> ChatEvent {
+        self.saved = ComposerDraft::default();
+        self.changed()
+    }
+
+    fn changed(&self) -> ChatEvent {
+        ChatEvent::DraftChanged(self.saved.clone())
+    }
+}
+
+impl ChatPane {
+    pub fn restore_draft(
+        &mut self,
+        draft: ComposerDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !draft.is_empty() && self.draft.saved == draft {
+            return;
+        }
+        let files = draft
+            .attachments
+            .iter()
+            .map(|file| self.uploaded(file.clone(), cx))
+            .collect();
+        self.draft.saved = draft;
+        if let Some(edit) = &mut self.draft.queue {
+            edit.original_files = files;
+            return;
+        }
+        self.files = files;
+        self.show_draft(window, cx);
+    }
+
+    pub(crate) fn retain_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Retained { draft, files }) = self.retention.take() {
+            self.draft.saved = draft;
+            self.files = files;
+            for file in &self.files {
+                Self::observe_file(file, cx);
+            }
+            self.show_draft(window, cx);
+            let pane = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = pane.update(cx, |this, cx| this.attachments_changed(cx));
+            });
+        }
+        cx.on_release(|this, _| {
+            this.draft.leave_queue(&mut this.files);
+            this.retention
+                .save(mem::take(&mut this.draft.saved), mem::take(&mut this.files));
+        })
+        .detach();
+    }
+
+    pub(crate) fn editor_changed(&mut self, cx: &mut Context<Self>) {
+        self.recall_task = None;
+        self.history.reset_cursor();
+        if self.draft.queue_id().is_none()
+            && let Some(event) = self.draft.change_text(quotes::prompt(self.editor.read(cx)))
+        {
+            self.retention.emit(event, cx);
+        }
+        self.sync_slash(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn attachments_changed(&mut self, cx: &mut Context<Self>) {
+        let files = self
+            .draft
+            .queue
+            .as_ref()
+            .map_or(&self.files, |edit| &edit.original_files);
+        let ready = files
+            .iter()
+            .filter_map(|f| f.read(cx).attachment().cloned())
+            .collect();
+        if let Some(event) = self.draft.ready_files(ready) {
+            self.retention.emit(event, cx);
+        }
+        cx.notify();
+    }
+
+    fn show_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history.reset_cursor();
+        self.preview = None;
+        self.set_editor(self.draft.saved.prompt.clone(), false, window, cx);
+    }
+
+    pub(crate) fn set_editor(
+        &mut self,
+        text: String,
+        start: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.recall_task = None;
+        self.editor.update(cx, |editor, cx| {
+            editor.set_value(quotes::restore(text), window, cx);
+            let caret = if start { 0 } else { editor.text().len() };
+            editor.set_selected_range(caret..caret, cx);
+        });
+        self.sync_slash(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn edit_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        if self.draft.queue_id() != Some(id) {
+            let Some(item) = self
+                .detail
+                .as_ref()
+                .and_then(|d| d.queue().find(|item| item.id == id))
+            else {
+                return;
+            };
+            self.history.reset_cursor();
+            self.draft.begin_queue(item.id.clone(), &mut self.files);
+            self.files = item
+                .attachments
+                .iter()
+                .map(|a| self.uploaded(a.clone(), cx))
+                .collect();
+            self.set_editor(item.text.clone(), false, window, cx);
+        }
+        self.focus_editor(window, cx);
+    }
+
+    pub(crate) fn edit_goal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(goal) = self.detail.as_ref().and_then(|d| d.goal.as_ref()) else {
+            return;
+        };
+        if self.busy.is_some() || self.draft.revising() {
+            return;
+        }
+        self.draft.leave_queue(&mut self.files);
+        if !self.draft.revising() {
+            self.retention
+                .emit(self.draft.begin_goal(Some(goal.objective.clone())), cx);
+        }
+        self.show_draft(window, cx);
+        self.focus_editor(window, cx);
+    }
+
+    pub(crate) fn arm_goal(&mut self, cx: &mut Context<Self>) {
+        self.retention.emit(self.draft.begin_goal(None), cx);
+    }
+
+    pub(crate) fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving() {
+            return;
+        }
+        if self.draft.leave_queue(&mut self.files) {
+            self.show_draft(window, cx);
+        } else if self.draft.goal() {
+            let restore = self.draft.revising();
+            self.retention.emit(self.draft.end_goal(false), cx);
+            if restore {
+                self.show_draft(window, cx);
+            }
+        }
+        self.focus_editor(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn goal_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.retention.emit(self.draft.end_goal(true), cx);
+        self.show_draft(window, cx);
+        self.focus_editor(window, cx);
+    }
+
+    pub(crate) fn message_sent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.retention.emit(self.draft.sent(), cx);
+        self.show_draft(window, cx);
+        self.focus_editor(window, cx);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, to_value};
+
+    fn snapshot(event: ChatEvent) -> ComposerDraft {
+        let ChatEvent::DraftChanged(draft) = event else {
+            panic!("missing draft event")
+        };
+        draft
+    }
+
+    #[test]
+    fn switching_queue_items_preserves_the_ordinary_draft_until_send() {
+        let mut state = DraftState::default();
+        let mut files = Vec::new();
+        let prompt =
+            "  🐚 <codevisor-quote role=\"assistant\" message=\"42\">a\nb</codevisor-quote> ";
+        let original = snapshot(state.change_text(prompt.into()).unwrap());
+        assert_eq!(to_value(&original).unwrap()["prompt"], prompt);
+        state.begin_queue("first".into(), &mut files);
+        assert_eq!(state.change_text("queued edits".into()), None);
+        state.begin_queue("second".into(), &mut files);
+        assert_eq!(state.queue_id(), Some("second"));
+        assert_eq!(state.change_text(String::new()), None);
+        assert!(state.leave_queue(&mut files));
+        assert_eq!(state.saved, original);
+        assert!(snapshot(state.sent()).is_empty());
+    }
+
+    #[test]
+    fn attachment_only_draft_emits_on_upload_and_removal_but_not_preview() {
+        let file = json!({"fileId":"uploaded","name":"a.txt","sizeBytes":34,"mimeType":"text/plain","kind":"file"});
+        let ready = serde_json::from_value::<Attachment>(file.clone()).unwrap();
+        let mut state = DraftState::default();
+        let saved = snapshot(state.ready_files(vec![ready.clone()]).unwrap());
+        assert!(!saved.is_empty());
+        assert_eq!(to_value(saved).unwrap()["attachments"], json!([file]));
+        assert_eq!(state.ready_files(vec![ready]), None);
+        assert!(snapshot(state.ready_files(Vec::new()).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn restored_goal_revision_survives_queue_edits_and_restores_the_original_on_save_or_cancel() {
+        for submitted in [false, true] {
+            let mut state = DraftState::default();
+            state.change_text("unsent".into());
+            state.begin_goal(Some("old objective".into()));
+            let empty = snapshot(state.change_text(String::new()).unwrap());
+            assert!(!empty.is_empty());
+            let saved = snapshot(state.change_text("revised".into()).unwrap());
+            let mut restored = DraftState {
+                saved: serde_json::from_value(to_value(saved).unwrap()).unwrap(),
+                ..Default::default()
+            };
+            let mut files = Vec::new();
+            restored.begin_queue("first".into(), &mut files);
+            assert!(!restored.goal());
+            restored.leave_queue(&mut files);
+            assert!(restored.revising());
+            assert_eq!(restored.saved.prompt, "revised");
+            let result = snapshot(restored.end_goal(submitted));
+            assert_eq!(result.prompt, "unsent");
+            assert!(!restored.goal());
+        }
+    }
+
+    #[test]
+    fn new_goal_keeps_its_prompt_on_escape_and_clears_on_success() {
+        let mut state = DraftState::default();
+        assert!(snapshot(state.begin_goal(None)).is_empty());
+        state.change_text("new goal".into());
+        assert_eq!(snapshot(state.end_goal(false)).prompt, "new goal");
+        state.begin_goal(None);
+        assert!(snapshot(state.end_goal(true)).is_empty());
+    }
+}

@@ -1,0 +1,211 @@
+use crate::layout::{Layout, Tree};
+use desktop_core::navigation::{Navigation, Pane, Session, Workspace};
+use std::collections::HashMap;
+
+pub(super) struct TabIndex<'a> {
+    panes: HashMap<&'a str, &'a Pane>,
+    chats: HashMap<&'a str, &'a Pane>,
+    sessions: HashMap<&'a str, &'a Session>,
+}
+
+pub(super) struct SidebarTab<'a> {
+    pub pane: &'a Pane,
+    pub split: bool,
+    pub selected: bool,
+}
+
+pub(super) struct WorkspaceTabs<'a> {
+    pub main: Option<&'a Pane>,
+    pub side: Vec<SidebarTab<'a>>,
+}
+
+impl<'a> TabIndex<'a> {
+    pub fn new(nav: &'a Navigation) -> Self {
+        Self {
+            panes: nav.panes.iter().map(|p| (p.id.as_str(), p)).collect(),
+            chats: nav
+                .panes
+                .iter()
+                .filter_map(|p| Some((p.session_id()?, p)))
+                .collect(),
+            sessions: nav.sessions.iter().map(|s| (s.id.as_str(), s)).collect(),
+        }
+    }
+
+    fn agent_chat(&self, id: &str) -> bool {
+        self.panes
+            .get(id)
+            .and_then(|p| p.session_id())
+            .and_then(|id| self.sessions.get(id))
+            .is_some_and(|s| s.created_by_agent_id.is_some() && !s.is_detached)
+    }
+
+    pub fn tabs(&self, ws: &Workspace, layout: Option<&Layout>) -> WorkspaceTabs<'a> {
+        let mut result = WorkspaceTabs {
+            main: None,
+            side: Vec::new(),
+        };
+        let Some(layout) = layout else {
+            return result;
+        };
+        let main = ws
+            .main_session_id
+            .as_deref()
+            .and_then(|id| self.chats.get(id).copied())
+            .filter(|p| p.workspace_id == ws.id);
+        let mut leaves = Vec::new();
+        for (index, tab) in layout.tabs.iter().enumerate() {
+            if let Some(chat) = main {
+                if tab.contains(&chat.id) {
+                    result.main = Some(chat);
+                    continue;
+                }
+            } else if index == 0 {
+                result.main = self.panes.get(layout.tab_focus(tab)).copied();
+                continue;
+            }
+            let selected = tab.contains(&layout.focus);
+            if !selected {
+                leaves.clear();
+                tab.leaves(&mut leaves);
+                if leaves.iter().all(|id| self.agent_chat(id)) {
+                    continue;
+                }
+            }
+            if let Some(&pane) = self.panes.get(layout.tab_focus(tab)) {
+                result.side.push(SidebarTab {
+                    pane,
+                    selected,
+                    split: matches!(tab, Tree::Split { .. }),
+                });
+            }
+        }
+        result
+    }
+}
+
+pub(super) fn step(count: usize, from: Option<usize>, forward: bool) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let index = match (from, forward) {
+        (Some(index), true) => (index + 1) % count,
+        (Some(index), false) => (index + count - 1) % count,
+        (None, true) => 0,
+        (None, false) => count - 1,
+    };
+    (Some(index) != from).then_some(index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Direction;
+    use serde_json::json;
+
+    fn fixture() -> (Navigation, Layout) {
+        let mut nav = Navigation::default();
+        nav.workspaces.push(
+            serde_json::from_value(json!({
+                "id":"ws","serverId":"server","projectId":"p","name":"Renamed","handle":"test",
+                "mainSessionId":"main","isArchived":false,"createdAt":""
+            }))
+            .unwrap(),
+        );
+        for id in ["main", "side", "agent", "term", "file"] {
+            let chat = !matches!(id, "term" | "file");
+            if chat {
+                nav.sessions.push(
+                    serde_json::from_value(json!({
+                        "id":id,"projectId":"p","title":format!("Session {id}"),
+                        "harnessId":"h","createdAt":"",
+                        "createdByAgentId":(id=="agent").then_some("owner")
+                    }))
+                    .unwrap(),
+                );
+            }
+            nav.panes.push(
+                serde_json::from_value(json!({
+                    "id":id, "workspaceId":"ws", "providerId":"codevisor",
+                    "paneType":if chat {"chat"} else {id}, "title":"Old",
+                    "resourceKind":chat.then_some("session"),"resourceId":id,"revision":1,
+                    "liveTitle":format!("Live {id}"),"createdAt":""
+                }))
+                .unwrap(),
+            );
+        }
+        let mut layout = Layout::default();
+        layout.reconcile(nav.panes.iter().map(|p| p.id.as_str()));
+        (nav, layout)
+    }
+
+    #[test]
+    fn titles_follow_renames_of_the_workspace_or_chat_and_live_terminal_changes() {
+        let (nav, _) = fixture();
+        assert_eq!(nav.pane_title(nav.pane("main").unwrap()), "Renamed");
+        assert_eq!(nav.pane_title(nav.pane("side").unwrap()), "Session side");
+        assert_eq!(nav.pane_title(nav.pane("term").unwrap()), "Live term");
+    }
+
+    #[test]
+    fn a_split_with_the_main_chat_never_adds_a_row_and_side_splits_show_last_focus() {
+        let (nav, mut layout) = fixture();
+        layout.group("file", "side", Direction::Left);
+        layout.select("side");
+        layout.group("term", "main", Direction::Up);
+        let index = TabIndex::new(&nav);
+        let tabs = index.tabs(&nav.workspaces[0], Some(&layout));
+        assert_eq!(tabs.main.unwrap().id, "main");
+        assert_eq!(tabs.side.len(), 1);
+        let tab = &tabs.side[0];
+        assert!(tab.split && !tab.selected);
+        assert_eq!(tab.pane.id, "side");
+        layout.select("file");
+        let tabs = index.tabs(&nav.workspaces[0], Some(&layout));
+        assert!(tabs.side[0].selected);
+        assert_eq!(tabs.side[0].pane.id, "file");
+    }
+
+    #[test]
+    fn only_the_open_agent_tab_is_listed_until_detached() {
+        let (mut nav, mut layout) = fixture();
+        layout.reconcile(["agent", "main"]);
+        let index = TabIndex::new(&nav);
+        let workspace = &nav.workspaces[0];
+        layout.select("main");
+        assert!(index.tabs(workspace, Some(&layout)).side.is_empty());
+        layout.select("agent");
+        assert!(index.tabs(workspace, Some(&layout)).side[0].selected);
+        layout.select("main");
+        nav.sessions
+            .iter_mut()
+            .find(|s| s.id == "agent")
+            .unwrap()
+            .is_detached = true;
+        let tabs = TabIndex::new(&nav).tabs(workspace, Some(&layout));
+        assert_eq!(tabs.side[0].pane.id, "agent");
+        assert!(!tabs.side[0].selected);
+    }
+
+    #[test]
+    fn first_tab_represents_a_workspace_with_no_main_chat() {
+        let (mut nav, mut layout) = fixture();
+        layout.reconcile(["term", "file"]);
+        nav.workspaces[0].main_session_id = None;
+        let tabs = TabIndex::new(&nav).tabs(&nav.workspaces[0], Some(&layout));
+        assert_eq!(tabs.main.unwrap().id, "term");
+        assert_eq!(tabs.side.len(), 1);
+        assert_eq!(tabs.side[0].pane.id, "file");
+    }
+
+    #[test]
+    fn stepping_wraps_across_new_chat_and_skips_an_empty_list() {
+        assert_eq!(step(0, None, false), None);
+        assert_eq!(step(1, Some(0), true), None);
+        assert_eq!(step(4, None, true), Some(0));
+        assert_eq!(step(4, None, false), Some(3));
+        assert_eq!(step(4, Some(0), false), Some(3));
+        assert_eq!(step(4, Some(3), true), Some(0));
+        assert_eq!(step(4, Some(1), true), Some(2));
+    }
+}

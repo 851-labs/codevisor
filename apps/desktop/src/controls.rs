@@ -1,0 +1,66 @@
+use desktop_ui::{icon, row};
+use gpui::{App, Div, ElementId, Role, Stateful, prelude::*, px};
+use gpui_component::{ActiveTheme, tooltip::Tooltip};
+use gpui_kit_assets::IconName;
+
+pub fn tool(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    glyph: IconName,
+    cx: &App,
+) -> Stateful<Div> {
+    icon_button(id, label, cx)
+        .size(px(26.))
+        .text_color(cx.theme().muted_foreground)
+        .child(icon(glyph, 15.))
+}
+
+pub fn panel_toggle(
+    id: &'static str,
+    label: &'static str,
+    glyph: IconName,
+    cx: &App,
+) -> Stateful<Div> {
+    icon_button(id, label, cx)
+        .size(px(38.))
+        .border_1()
+        .border_color(cx.theme().border.opacity(0.55))
+        .bg(cx.theme().background.opacity(0.7))
+        .shadow_sm()
+        .child(icon(glyph, 19.))
+}
+
+fn icon_button(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Stateful<Div> {
+    let hover = cx.theme().foreground.opacity(0.07);
+    row()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .cursor_pointer()
+        .justify_center()
+        .flex_none()
+        .rounded_full()
+        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+        .hover(move |d| d.bg(hover))
+}
+
+pub fn pill(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Stateful<Div> {
+    let hover = cx.theme().muted;
+    row()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .cursor_pointer()
+        .justify_center()
+        .flex_none()
+        .h(px(30.))
+        .px(px(8.))
+        .gap(px(6.))
+        .rounded_full()
+        .text_size(px(12.))
+        .border_1()
+        .border_color(cx.theme().border)
+        .shadow_sm()
+        .bg(cx.theme().background.opacity(0.58))
+        .hover(move |d| d.bg(hover))
+}

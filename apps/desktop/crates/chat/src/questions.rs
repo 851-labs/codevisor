@@ -1,0 +1,277 @@
+use gpui::{Context, Focusable, KeyDownEvent, Window};
+use gpui_component::input::InputEvent;
+use std::time::Duration;
+
+use crate::{
+    ChatPane,
+    question::{Answers, Draft, Request},
+    question_keys::Command,
+    submission::Busy,
+};
+
+impl ChatPane {
+    pub(crate) fn invalidate_question(&self, reveal: bool, cx: &mut Context<Self>) {
+        self.transcript
+            .update(cx, |pane, cx| pane.invalidate_question(reveal, cx));
+    }
+
+    pub(crate) fn answer_event(
+        &mut self,
+        event: &InputEvent,
+        secret: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = &mut self.question else {
+            return;
+        };
+        if !draft.accepts_text()
+            || draft.current().is_secret != secret
+            || self.busy == Some(Busy::Answer)
+        {
+            return;
+        }
+        match event {
+            InputEvent::Change => {
+                let text = if secret {
+                    self.secret.read(cx).value()
+                } else {
+                    self.answer.read(cx).value()
+                };
+                draft.set_text(text.to_string());
+                self.invalidate_question(false, cx);
+            }
+            InputEvent::PressEnter { shift: false, .. } if !self.composing_answer(cx) => {
+                self.next_answer(window, cx)
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn composing_answer(&self, cx: &gpui::App) -> bool {
+        self.answer.read(cx).is_composing() || self.secret.read(cx).is_composing()
+    }
+
+    pub(crate) fn answering(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.answer.focus_handle(cx).is_focused(window)
+            || self.secret.focus_handle(cx).is_focused(window)
+    }
+
+    pub(crate) fn sync_question(
+        &mut self,
+        request: Option<Request>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !Draft::sync(&mut self.question, request) {
+            self.invalidate_question(false, cx);
+            cx.notify();
+            return;
+        }
+        let focused = self.question_focus.contains_focused(window, cx)
+            || self
+                .setup
+                .as_ref()
+                .is_some_and(|flow| flow.focused(window, cx))
+            || self.editor.focus_handle(cx).is_focused(window)
+            || self.menu.search.focus_handle(cx).is_focused(window);
+        self.advance = None;
+        self.option_scroll = gpui::ScrollHandle::new();
+        self.setup = self
+            .question
+            .as_ref()
+            .and_then(|q| q.request.setup())
+            .map(|kind| crate::setup::Flow::new(kind, self.api.client.clone(), cx));
+        if self.question.is_some() {
+            self.menu.close();
+        }
+        self.secret
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.answer
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        if focused {
+            self.focus(window, cx);
+        } else {
+            self.invalidate_question(false, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn update_answer(&self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = &self.question else {
+            return;
+        };
+        let placeholder = if draft.feedback() {
+            "What should change? (optional)"
+        } else {
+            "Type your answer"
+        };
+        let secret = draft.current().is_secret;
+        let secret_text = if secret { draft.text() } else { "" };
+        let answer_text = if secret { "" } else { draft.text() };
+        self.secret.update(cx, |input, cx| {
+            if input.value().as_ref() != secret_text {
+                input.set_value(secret_text.to_owned(), window, cx);
+            }
+        });
+        self.answer.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+            if input.value().as_ref() != answer_text {
+                input.set_value(answer_text.to_owned(), window, cx);
+                let end = input.text().len();
+                input.set_selected_range(end..end, cx);
+            }
+        });
+        self.invalidate_question(true, cx);
+        self.reveal_option.set(true);
+        if focus && draft.accepts_text() {
+            let handle = if secret {
+                self.secret.focus_handle(cx)
+            } else {
+                self.answer.focus_handle(cx)
+            };
+            handle.focus(window, cx);
+        } else {
+            self.question_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn page(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.advance = None;
+        if let Some(draft) = &mut self.question {
+            draft.navigate(forward);
+            self.option_scroll.scroll_to_item(draft.highlight);
+        }
+        self.update_answer(false, window, cx);
+    }
+
+    pub(crate) fn toggle(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let Some(draft) = &mut self.question else {
+            return;
+        };
+        self.advance = None;
+        if draft.choose(index, true) {
+            let page = draft.page;
+            self.advance = Some(cx.spawn_in(window, async move |weak, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let _ = weak.update_in(cx, |this, w, cx| {
+                    if this.question.as_ref().is_some_and(|draft| {
+                        draft.should_advance(page, this.question_focus.is_focused(w))
+                    }) {
+                        this.page(true, w, cx);
+                    }
+                });
+            }));
+        }
+        let focus = draft.feedback() || (draft.other() && index == draft.current().options.len());
+        self.update_answer(focus, window, cx);
+    }
+
+    pub(crate) fn next_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = &self.question else {
+            return;
+        };
+        if draft.other() && draft.text().trim().is_empty() {
+            self.update_answer(true, window, cx);
+        } else if !draft.last() {
+            self.page(true, window, cx);
+        } else if let Some(answers) = draft.answers() {
+            self.respond(Some(answers), window, cx);
+        }
+    }
+
+    pub(crate) fn respond(
+        &mut self,
+        answers: Option<Answers>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = &self.question else {
+            return;
+        };
+        self.advance = None;
+        let plan = if self.is_bot {
+            None
+        } else {
+            self.configuration.plan()
+        };
+        let action = crate::question::response(&draft.request, answers, plan);
+        self.execute(action, window, cx);
+    }
+
+    pub(crate) fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(answer) = self.question.as_ref().and_then(Draft::back_answer) {
+            self.respond(Some(answer), window, cx);
+        } else {
+            self.page(false, window, cx);
+        }
+    }
+
+    pub(crate) fn escape_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy == Some(Busy::Answer) {
+            return;
+        }
+        self.advance = None;
+        if self
+            .question
+            .as_mut()
+            .is_some_and(|d| d.info.take().is_some())
+            || self.answering(window, cx)
+        {
+            self.question_focus.focus(window, cx);
+        } else if self.question.as_ref().is_some_and(|d| d.request.inline()) {
+            self.focus_editor(window, cx);
+        } else {
+            self.respond(None, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn answer_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.question_focus.is_focused(window) || self.busy.is_some() {
+            return;
+        }
+        let Some(draft) = &mut self.question else {
+            return;
+        };
+        match draft.key(event) {
+            Some(Command::Highlight) => {
+                self.reveal_option.set(true);
+                self.option_scroll.scroll_to_item(draft.highlight);
+            }
+            Some(Command::Back) => self.back(window, cx),
+            Some(Command::Forward) => self.page(true, window, cx),
+            Some(Command::Escape) => self.escape_question(window, cx),
+            Some(Command::Toggle(index)) => self.toggle(index, window, cx),
+            Some(Command::Advance) => self.next_answer(window, cx),
+            Some(Command::Edit) => {
+                self.advance = None;
+                self.update_answer(true, window, cx);
+            }
+            Some(Command::Composer(text)) => {
+                self.advance = None;
+                self.insert(text.into(), window, cx);
+            }
+            Some(Command::Handled) => {}
+            None => return,
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+        cx.notify();
+    }
+}

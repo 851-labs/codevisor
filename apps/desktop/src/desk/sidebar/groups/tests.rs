@@ -1,0 +1,185 @@
+use super::*;
+use serde_json::json;
+
+const SECTION: Uuid = Uuid::from_u128(82);
+
+fn fixture(n: usize) -> (Navigation, ServerState, Sections, Machine) {
+    let machine = serde_json::from_value(
+        json!({"id":"host","name":"Server name","platform":"linux","version":"1"}),
+    )
+    .unwrap();
+    let mut nav = Navigation::default();
+    for p in ["p", "q", "bot"] {
+        nav.projects.push(
+            serde_json::from_value(json!({"id":p,"name":p,"isBot":p=="bot","locations":[]}))
+                .unwrap(),
+        );
+    }
+    for i in 0..n {
+        nav.workspaces.push(serde_json::from_value(json!({
+            "id":i.to_string(),"name":format!("Workspace {i}"),"projectId":if i%2==0{"p"}else{"q"},
+            "handle":format!("handle-{i}"),"serverId":"host","isArchived":false,"createdAt":"",
+            "sidebarPosition":format!("111111111111{i:03x}1"),"sidebarOrderRevision":i+9,"mainSessionId":format!("s{i}")
+        })).unwrap());
+        nav.sessions.push(serde_json::from_value(json!({
+            "id":format!("s{i}"),"title":"Chat","workspaceId":i.to_string(),"projectId":"p","createdAt":"","harnessId":"test"
+        })).unwrap());
+    }
+    let stamp = json!({"wallMs":1,"counter":0});
+    let sections=serde_json::from_value(json!({"entries":[
+        {"key":format!("section:{SECTION}"),"timestamp":stamp,"value":{"name":"Active","position":"1111111111111"}},
+        {"key":"member:1","timestamp":stamp,"value":{"section":SECTION}},
+        {"key":"member:2","timestamp":stamp,"value":{"section":SECTION}},
+    ]})).unwrap();
+    (nav, ServerState::default(), sections, machine)
+}
+
+fn ids(group: &Group<'_>) -> Vec<String> {
+    group.roots.iter().map(|w| w.id.clone()).collect()
+}
+
+#[test]
+fn pinning_takes_priority_over_sections_bots_are_excluded_and_empty_sections_keep_their_header() {
+    let (mut nav, mut state, sections, machine) = fixture(5);
+    state.pinned.insert("1".into());
+    nav.workspaces[2].project_id = "bot".into();
+    nav.workspaces[3].is_archived = true;
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    assert_eq!(
+        list.groups.iter().map(|g| g.id.clone()).collect::<Vec<_>>(),
+        [Id::Pinned, Id::Custom(SECTION), Id::List, Id::Archive]
+    );
+    assert_eq!(ids(&list.groups[0]), ["1"]);
+    assert!(list.groups[1].roots.is_empty());
+    assert_eq!(ids(&list.groups[2]), ["0", "4"]);
+    assert_eq!(ids(&list.groups[3]), ["3"]);
+    assert!(list.groups[3].closed);
+    state.pinned.clear();
+    assert_eq!(
+        ids(&Listing::new(&nav, &state, &sections, &machine, PAGE).groups[0]),
+        ["1"]
+    );
+}
+
+#[test]
+fn grouping_preserves_order_and_independent_collapsed_keys() {
+    let (nav, mut state, sections, machine) = fixture(6);
+    state.grouping = Grouping::Project;
+    state.group_order = vec!["project:q".into()];
+    state.collapsed.insert("project:p".into());
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    assert_eq!(list.groups[1].title, "Projects");
+    assert_eq!(ids(&list.groups[2]), ["3", "5"]);
+    assert!(list.groups[3].closed);
+    state.grouping = Grouping::Machine;
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    assert_eq!(list.groups[2].title, "Server name");
+    assert!(!list.groups[2].closed);
+    state.collapsed.insert("Workspaces".into());
+    assert_eq!(
+        Listing::new(&nav, &state, &sections, &machine, PAGE)
+            .groups
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn archived_page_includes_the_selected_workspace_even_if_it_is_older() {
+    let (mut nav, mut state, sections, machine) = fixture(15);
+    for w in &mut nav.workspaces {
+        w.is_archived = true;
+    }
+    nav.workspaces[11].archived_at = Some("2026-01-01".into());
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    let archive = list.groups.last().unwrap();
+    assert!(archive.more);
+    assert_eq!(archive.roots.len(), PAGE);
+    assert_eq!(archive.roots[0].id, "11");
+    state.selected = Some("14".into());
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    let archive = list.groups.last().unwrap();
+    assert!(!archive.more);
+    assert_eq!(archive.roots.last().unwrap().id, "14");
+}
+
+#[test]
+fn quiet_children_hide_forks_attach_to_shown_ancestor_and_detaching_removes_the_link() {
+    let (mut nav, mut state, _, _) = fixture(5);
+    nav.sessions[1].created_by_agent_id = Some("s0".into());
+    nav.sessions[1].created_by_agent_machine_id = Some("host".into());
+    for session in &mut nav.sessions[2..5] {
+        session.forked_from_agent_id = Some("s1".into());
+        session.forked_from_agent_machine_id = Some("host".into());
+    }
+    nav.sessions[3].is_detached = true;
+    nav.sessions[4].forked_from_agent_machine_id = Some("wrong".into());
+    let rows = |state: &ServerState| {
+        let tree = Tree::new(&nav, state);
+        tree.rows(&tree.roots)
+            .into_iter()
+            .map(|(w, d)| (w.id.as_str(), d))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&state), [("0", 0), ("2", 1), ("3", 0), ("4", 0)]);
+    state.selected = Some("1".into());
+    assert_eq!(
+        rows(&state),
+        [("0", 0), ("1", 1), ("2", 2), ("3", 0), ("4", 0)]
+    );
+    state.pinned.insert("2".into());
+    assert_eq!(rows(&state)[2], ("2", 0));
+    assert!(!Tree::new(&nav, &state).can_pin("1"));
+}
+
+#[test]
+fn invalid_parent_cycle_does_not_lose_rows_or_orphan_valid_descendants() {
+    let (mut nav, state, _, _) = fixture(3);
+    for (i, other) in [1, 0, 0].into_iter().enumerate() {
+        nav.sessions[i].forked_from_agent_id = Some(format!("s{other}"));
+        nav.sessions[i].forked_from_agent_machine_id = Some("host".into());
+    }
+    let tree = Tree::new(&nav, &state);
+    assert_eq!(tree.roots.len(), 2);
+    assert_eq!(
+        tree.rows(&tree.roots)
+            .iter()
+            .map(|(ws, d)| (ws.id.as_str(), *d))
+            .collect::<Vec<_>>(),
+        [("0", 0), ("2", 1), ("1", 0)]
+    );
+}
+
+#[test]
+fn cross_section_drag_uses_the_right_revision_and_only_the_destination_neighbours() {
+    let (nav, state, sections, machine) = fixture(5);
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    let target = &list.groups[0];
+    let moving = &nav.workspaces[4];
+    let change = order(moving, target, "1", true).unwrap().unwrap();
+    assert_eq!(change.body()["sidebarOrder"]["expectedRevision"], 13);
+    assert!(target.roots[0].sidebar_position.as_ref().unwrap() < &change.position);
+    assert!(target.roots[1].sidebar_position.as_ref().unwrap() > &change.position);
+    assert!(order(moving, target, "gone", true).is_err());
+    assert!(
+        order(target.roots[0], target, "2", false)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn subtitle_omits_project_heading_duplicate_branch_and_handle_matching_title() {
+    let (mut nav, mut state, _, _) = fixture(1);
+    let w = &mut nav.workspaces[0];
+    w.git = Some(serde_json::from_value(json!({"branch":"handle-0"})).unwrap());
+    state.row_details.insert(RowDetail::Branch);
+    assert_eq!(
+        subtitle(&state, w, None, "My project", false),
+        "My project · handle-0"
+    );
+    assert_eq!(subtitle(&state, w, None, "My project", true), "handle-0");
+    state.row_details.remove(&RowDetail::Branch);
+    w.name = w.handle.clone();
+    assert!(subtitle(&state, w, None, "Project", true).is_empty());
+}

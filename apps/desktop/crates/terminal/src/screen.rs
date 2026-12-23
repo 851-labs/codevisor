@@ -1,0 +1,375 @@
+use std::{
+    sync::{Arc, mpsc},
+    time::Instant,
+};
+
+use alacritty_terminal::{
+    Term,
+    event::{Event, EventListener, WindowSize},
+    grid::{Dimensions, Scroll},
+    index::{Column, Line, Point, Side},
+    selection::{Selection, SelectionRange, SelectionType},
+    term::{ClipboardType, Config, Osc52, RenderableCursor, TermMode, cell::Cell, color::Colors},
+    vte::{
+        Parser,
+        ansi::{CursorStyle, Processor},
+    },
+};
+
+use crate::{
+    accessibility::{Cache, Document},
+    colors::Theme,
+    control::Control,
+    echo::{Echo, Overlay},
+    prompts::{self, ClickMode, Marker, Prompts},
+    protocol::Size,
+    selection::{Adjustment, Direction},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Viewport {
+    pub size: Size,
+    pub cell_width: u16,
+    pub cell_height: u16,
+    pub theme: Theme,
+}
+
+impl Viewport {
+    fn window_size(self) -> WindowSize {
+        WindowSize {
+            num_lines: self.size.rows as u16,
+            num_cols: self.size.cols as u16,
+            cell_width: self.cell_width,
+            cell_height: self.cell_height,
+        }
+    }
+}
+
+pub(super) struct Snapshot {
+    pub document: Option<Arc<Document>>,
+    pub cells: Vec<Cell>,
+    pub prediction: Option<Overlay>,
+    pub size: Size,
+    pub selection: Option<SelectionRange>,
+    pub selection_reversed: bool,
+    pub prompt_click: Option<(ClickMode, usize)>,
+    pub cursor: RenderableCursor,
+    pub pointer: gpui::CursorStyle,
+    pub blink: bool,
+    pub offset: usize,
+    pub mode: TermMode,
+    pub colors: Colors,
+}
+
+pub(super) type ClipboardReply = std::sync::Arc<dyn Fn(&str) -> String + Send + Sync>;
+pub(super) enum Effect {
+    Reply(String),
+    Title(String),
+    Clipboard(ClipboardType, String),
+    ClipboardRead(ClipboardType, ClipboardReply),
+    Bell,
+}
+
+pub(super) enum Local {
+    Scroll(Scroll),
+    Prompt(Prompt),
+    Adjust(Adjustment),
+    ScrollToSelection,
+    Select(SelectionType, Point<usize>, Side),
+    Extend(Point<usize>, Side),
+    SelectAll,
+    Follow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Prompt {
+    Previous,
+    Next,
+}
+
+struct Events(mpsc::Sender<Event>);
+
+impl EventListener for Events {
+    fn send_event(&self, event: Event) {
+        if matches!(
+            event,
+            Event::MouseCursorDirty | Event::CursorBlinkingChange | Event::Wakeup
+        ) {
+            return;
+        }
+        let _ = self.0.send(event);
+    }
+}
+
+pub(super) struct Screen {
+    pub viewport: Viewport,
+    pub echo: Echo,
+    term: Term<Events>,
+    parser: Processor,
+    controls: Parser,
+    report_theme: bool,
+    pointer: gpui::CursorStyle,
+    prompts: Prompts,
+    direction: Direction,
+    events: mpsc::Receiver<Event>,
+    sync_replayed: bool,
+    accessibility: Option<Cache>,
+}
+
+impl Screen {
+    pub fn new(viewport: Viewport) -> Self {
+        let (tx, events) = mpsc::channel();
+        let mut config = Config {
+            kitty_keyboard: true,
+            osc52: Osc52::CopyPaste,
+            default_cursor_style: CursorStyle {
+                blinking: true,
+                ..Default::default()
+            },
+            ..Config::default()
+        };
+        Self {
+            prompts: Prompts::new(&mut config),
+            direction: Direction::default(),
+            term: Term::new(config, &viewport.size, Events(tx)),
+            parser: Processor::new(),
+            controls: Parser::new(),
+            report_theme: false,
+            pointer: gpui::CursorStyle::IBeam,
+            echo: Echo::default(),
+            viewport,
+            events,
+            sync_replayed: false,
+            accessibility: None,
+        }
+    }
+
+    pub fn mode(&self) -> TermMode {
+        *self.term.mode()
+    }
+
+    pub fn set_accessible(&mut self, active: bool) {
+        self.accessibility = active.then(Cache::default);
+    }
+
+    pub fn accessibility_deadline(&self) -> Option<Instant> {
+        self.accessibility.as_ref()?.deadline
+    }
+
+    fn invalidate_document(&mut self) {
+        if let Some(cache) = &mut self.accessibility {
+            *cache = Cache::default();
+        }
+    }
+
+    pub fn reset(&mut self) {
+        let active = self.accessibility.is_some();
+        *self = Self::new(self.viewport);
+        self.set_accessible(active);
+    }
+
+    pub fn resize(&mut self, viewport: Viewport) -> Option<String> {
+        if self.viewport.size != viewport.size {
+            self.invalidate_document();
+            self.prompts.resize(&mut self.term, viewport.size);
+        }
+        let changed = self.viewport.theme.dark != viewport.theme.dark;
+        self.viewport = viewport;
+        (changed && self.report_theme).then(|| viewport.theme.report())
+    }
+
+    pub fn write(&mut self, bytes: &[u8], replayed: bool, reset: bool) -> Vec<Effect> {
+        if reset {
+            self.reset();
+        }
+        if let Some(cache) = &mut self.accessibility {
+            cache.changed();
+        }
+        let mut effects = if !replayed && self.sync_replayed {
+            self.finish_sync()
+        } else {
+            Vec::new()
+        };
+        for mut chunk in bytes.chunks(prompts::BATCH) {
+            while !chunk.is_empty() {
+                let mut control = Control::None;
+                let n = self.controls.advance_until_terminated(&mut control, chunk);
+                self.parser.advance(&mut self.term, &chunk[..n]);
+                chunk = &chunk[n..];
+                self.control(control, replayed, &mut effects);
+            }
+            self.prompts.trim(&mut self.term);
+        }
+        self.sync_replayed = replayed && self.sync_deadline().is_some();
+        if replayed || self.mode().contains(TermMode::ALT_SCREEN) {
+            self.echo.clear();
+        } else {
+            self.echo.received(bytes);
+        }
+        effects.extend(self.effects(replayed));
+        effects
+    }
+
+    fn control(&mut self, control: Control, replayed: bool, effects: &mut Vec<Effect>) {
+        match control {
+            Control::None => {}
+            Control::Pointer(style) => self.pointer = style,
+            Control::Prompt(marker) => {
+                if matches!(marker, Marker::Clear) {
+                    self.invalidate_document();
+                }
+                let marker = if self.sync_deadline().is_some() {
+                    Marker::Output
+                } else {
+                    marker
+                };
+                self.prompts.mark(&mut self.term, marker);
+            }
+            Control::Reset => {
+                effects.extend(self.effects(replayed));
+                self.invalidate_document();
+                self.prompts.mark(&mut self.term, Marker::Clear);
+                self.pointer = gpui::CursorStyle::IBeam;
+                self.report_theme = false;
+            }
+            Control::QueryTheme => {
+                if !replayed {
+                    effects.extend(self.effects(false));
+                    effects.push(Effect::Reply(self.viewport.theme.report()));
+                }
+            }
+            Control::ReportTheme(enabled) => {
+                effects.extend(self.effects(replayed));
+                self.report_theme = enabled;
+            }
+        }
+    }
+
+    pub fn sync_deadline(&self) -> Option<Instant> {
+        self.parser.sync_timeout().sync_timeout()
+    }
+
+    pub fn finish_sync(&mut self) -> Vec<Effect> {
+        if self.sync_deadline().is_none() {
+            return vec![];
+        }
+        self.parser.stop_sync(&mut self.term);
+        if let Some(cache) = &mut self.accessibility {
+            cache.changed();
+        }
+        self.prompts.trim(&mut self.term);
+        let replayed = std::mem::take(&mut self.sync_replayed);
+        self.effects(replayed)
+    }
+
+    fn effects(&self, replayed: bool) -> Vec<Effect> {
+        self.events
+            .try_iter()
+            .filter_map(|event| {
+                Some(match event {
+                    Event::Title(title) => Effect::Title(title),
+                    Event::ResetTitle => Effect::Title(String::new()),
+                    _ if replayed => return None,
+                    Event::PtyWrite(text) if text == "\x1b[?2031;0$y" => {
+                        let state = if self.report_theme { 1 } else { 2 };
+                        Effect::Reply(format!("\x1b[?2031;{state}$y"))
+                    }
+                    Event::PtyWrite(text) => Effect::Reply(text),
+                    Event::TextAreaSizeRequest(format) => {
+                        Effect::Reply(format(self.viewport.window_size()))
+                    }
+                    Event::ColorRequest(index, format) => {
+                        let value = self.viewport.theme.indexed(index, self.term.colors());
+                        Effect::Reply(format(value))
+                    }
+                    Event::ClipboardLoad(target, format) => Effect::ClipboardRead(target, format),
+                    Event::ClipboardStore(target, text) => Effect::Clipboard(target, text),
+                    Event::Bell => Effect::Bell,
+                    _ => return None,
+                })
+            })
+            .collect()
+    }
+
+    fn point(&self, point: Point<usize>) -> Point {
+        let line = point.line.min(self.term.screen_lines() - 1) as i32
+            - self.term.grid().display_offset() as i32;
+        Point::new(Line(line), point.column.min(self.term.last_column()))
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.term.selection_to_string().filter(|s| !s.is_empty())
+    }
+
+    pub fn local(&mut self, action: Local) {
+        match action {
+            Local::Scroll(scroll) => self.term.scroll_display(scroll),
+            Local::Prompt(direction) => self.prompts.jump(&mut self.term, direction),
+            Local::Adjust(adjustment) => self.direction.adjust(&mut self.term, adjustment),
+            Local::ScrollToSelection => {
+                if let Some(range) = self
+                    .term
+                    .selection
+                    .as_ref()
+                    .and_then(|s| s.to_range(&self.term))
+                {
+                    let delta = -range.start.line.0 - self.term.grid().display_offset() as i32;
+                    self.term.scroll_display(Scroll::Delta(delta));
+                }
+            }
+            Local::Select(ty, point, side) => {
+                self.direction = Direction::default();
+                self.term.selection = Some(Selection::new(ty, self.point(point), side));
+            }
+            Local::Extend(point, side) => {
+                let point = self.point(point);
+                self.direction.extend(&mut self.term, point, side);
+            }
+            Local::SelectAll => {
+                self.direction = Direction::default();
+                let mut selection = Selection::new(
+                    SelectionType::Simple,
+                    Point::new(self.term.topmost_line(), Column(0)),
+                    Side::Left,
+                );
+                selection.update(
+                    Point::new(self.term.bottommost_line(), self.term.last_column()),
+                    Side::Right,
+                );
+                self.term.selection = Some(selection);
+            }
+            Local::Follow => {
+                self.term.selection = None;
+                self.term.scroll_display(Scroll::Bottom);
+            }
+        }
+    }
+
+    pub fn snapshot(&mut self) -> Snapshot {
+        self.snapshot_at(Instant::now())
+    }
+
+    pub fn snapshot_at(&mut self, now: Instant) -> Snapshot {
+        let content = self.term.renderable_content();
+        let mut cells = Vec::with_capacity(self.term.screen_lines() * self.term.columns());
+        cells.extend(content.display_iter.map(|cell| cell.cell.clone()));
+        Snapshot {
+            document: self
+                .accessibility
+                .as_mut()
+                .and_then(|cache| cache.read(&self.term, now)),
+            cells,
+            prediction: self.echo.overlay(tokio::time::Instant::now()),
+            size: self.viewport.size,
+            selection: content.selection,
+            selection_reversed: self.direction.reversed,
+            prompt_click: self.prompts.click_target(&self.term),
+            cursor: content.cursor,
+            pointer: self.pointer,
+            blink: self.term.cursor_style().blinking,
+            offset: content.display_offset,
+            mode: content.mode,
+            colors: *content.colors,
+        }
+    }
+}
