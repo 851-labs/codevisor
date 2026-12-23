@@ -176,6 +176,44 @@ it("only gives the joining runner its setup and keeps its identity across machin
   expect(await deps.services.store.secret(deps.userId, "runner-key", id)).toBeUndefined()
 })
 
+it("saves recovery copies during a live turn without allowing the machine to be destroyed", async () => {
+  const { world, manager, deps, request, signIn } = await environment()
+  await signIn()
+  const { id } = await manager.create(request)
+  await world.settled()
+  const unclaimed = await deps.records.existing(id)
+  await expect(manager.checkpoint(unclaimed.deviceId!)).rejects.toMatchObject({ status: 409 })
+  const ready = await manager.claimWorkspace(id, "workspace")
+  const store = deps.services.store
+  vi.spyOn(store, "runnerActivity").mockResolvedValue({
+    lastActive: deps.services.runtime.clock.now(),
+    lastChat: 0,
+    live: true
+  })
+  const exec = world.provider.exec
+  vi.spyOn(world.provider, "exec").mockImplementation(async (machine, command) => {
+    if (command.script.includes("--saved-work")) {
+      expect(JSON.parse(command.stdin!)).toMatchObject({
+        checkpoint: true,
+        workspaceId: "workspace"
+      })
+      await store.putArchive(deps.userId, id, "recovery copy")
+    }
+    return exec(machine, command)
+  })
+  await manager.checkpoint(ready.deviceId!)
+  expect(await deps.records.existing(id)).toMatchObject({
+    hasSavedWork: true,
+    hasSavedChats: true,
+    checkpointAt: expect.any(Number)
+  })
+  await manager.destroy(id)
+  await world.settled()
+  expect((await deps.records.existing(id)).error).toContain("running chat")
+  expect(world.provider.machines.has(ready.providerMachineId!)).toBe(true)
+  expect((await store.archive(deps.userId, id))?.sealed).toBe("recovery copy")
+})
+
 it("requires a confirmed archive before destroying a runner and restores its chat key and project", async () => {
   const { world, manager, deps, request, signIn } = await environment({ id: "e2b" })
   await signIn()

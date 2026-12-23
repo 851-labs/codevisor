@@ -226,15 +226,19 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       applyRunnerUpdate(deps, id, deviceId, channel, exclusively),
     checkpoint: async (deviceId) => {
       const sandbox = (await deps.records.list()).find(
-        (item) =>
-          item.createdOn === CLOUD_CREATOR &&
-          item.deviceId === deviceId &&
-          item.state === "ready" &&
-          !item.power &&
-          item.workspaceId &&
-          item.providerMachineId
+        (item) => item.createdOn === CLOUD_CREATOR && item.deviceId === deviceId
       )
-      if (!sandbox || busy.has(key(sandbox.id))) return
+      if (!sandbox) return
+      if (
+        sandbox.state !== "ready" ||
+        sandbox.power ||
+        !sandbox.workspaceId ||
+        !sandbox.providerMachineId ||
+        busy.has(key(sandbox.id))
+      ) {
+        if (sandbox.runner) throw new SandboxFailure(409, "The sandbox is busy. Try saving again.")
+        return
+      }
       busy.set(key(sandbox.id), "checking")
       try {
         const { provider } = await connectFor(deps, sandbox)
