@@ -23,10 +23,12 @@ public struct ServerPluginAccountSpec: Codable, Equatable, Sendable {
 
   public var providerName: String? {
     guard let provider = oauth?.provider, let first = provider.first else { return nil }
+    if provider == "github-plugin" { return "GitHub" }
     return first.uppercased() + provider.dropFirst()
   }
 
   public var addTitle: String {
+    if oauth?.provider == "github-plugin" { return "Add Account…" }
     if let guide { return "\(guide.title)…" }
     return providerName.map { "Sign in with \($0)" } ?? "Add \(accountNoun)"
   }

@@ -14,6 +14,7 @@ import type { ManagedOAuthClients } from "@codevisor/mcp"
 import type { SyncEntryRecord } from "@codevisor/sync"
 
 import { HttpFailure } from "../../server-context.js"
+import { existingGitHubAccount } from "./github-account-setup.js"
 import type { InstalledOAuthClients } from "./installed-oauth-clients.js"
 import { splitFieldValues } from "./plugin-account-fields.js"
 import { makePluginOAuthFlows } from "./plugin-account-flows.js"
@@ -115,9 +116,12 @@ export const makePluginAccounts = (deps: PluginAccountsDeps): PluginAccounts => 
   }
 
   const replace = async (record: PluginAccountRecord): Promise<PluginAccount> => {
-    const previous = await deps.store.get(record.id)
+    const previous =
+      (await deps.store.get(record.id)) ?? (await existingGitHubAccount(deps.store, record))
     const saved = await save(
-      previous === undefined ? record : { ...record, createdAt: previous.createdAt }
+      previous === undefined
+        ? record
+        : { ...record, id: previous.id, createdAt: previous.createdAt }
     )
     if (previous?.credential !== undefined)
       await deps.vault.revoke(previous.credential).catch(() => undefined)

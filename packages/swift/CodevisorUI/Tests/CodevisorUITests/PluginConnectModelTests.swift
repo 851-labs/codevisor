@@ -8,6 +8,22 @@ import Testing
 
 @MainActor
 struct PluginConnectModelTests {
+  @Test("GitHub setup uses the standard single account action")
+  func githubSetup() throws {
+    let client = Self.client(ConnectTransport())
+    let host = ConnectHost(client: client)
+    let accounts = """
+      {"label":"GitHub account","fields":[],"oauth":{"provider":"github-plugin","client":"managed",\
+      "scopes":[],"setupUrl":"https://github.com/apps/codevisor-agent/installations/new"}}
+      """
+    let model = PluginConnectModel(
+      entry: try Self.entry(Self.bundled(accounts: accounts)), client: client, host: host.host)
+
+    #expect(model.primaryTitle == "Add Account…")
+    #expect(model.skipTitle == nil)
+    #expect(model.entry.accounts?.providerName == "GitHub")
+  }
+
   @Test("The sheet's main button is whatever finishes setting that plugin up")
   func primaryButtonFollowsSetup() async throws {
     let transport = ConnectTransport()
