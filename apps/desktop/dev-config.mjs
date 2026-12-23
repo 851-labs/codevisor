@@ -6,9 +6,9 @@ export function developmentCloud(repo) {
     const file = join(repo, "tmp/.codevisor/data/cloud-endpoints.json")
     const { api } = JSON.parse(readFileSync(file, "utf8"))
     const url = new URL(api)
-    if (url.protocol !== "http:" || !url.port) return
-    if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return
-    if (api !== url.origin && api !== url.origin + "/") return
+    if (url.protocol !== "http:" || !url.port) return undefined
+    if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return undefined
+    if (api !== url.origin && api !== url.origin + "/") return undefined
     return url.origin
   } catch {
     return undefined

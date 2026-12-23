@@ -30,7 +30,7 @@
       }
     })
   }
-  const open = XMLHttpRequest.prototype.open
+  const open = Reflect.get(XMLHttpRequest.prototype, "open")
   XMLHttpRequest.prototype.open = function (...args) {
     if (args.length > 1) args[1] = route(args[1])
     return Reflect.apply(open, this, args)

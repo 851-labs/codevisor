@@ -35,10 +35,17 @@ test("routing leaves other origins alone and maps explicit loopback addresses", 
     URL,
     fetch: (url) => url,
     document: { baseURI: "https://preview.example/" },
-    XMLHttpRequest: { prototype: {} }
+    XMLHttpRequest: class {
+      open(method, url, async) {
+        this.request = [method, url, async]
+      }
+    }
   }
   runInNewContext(script("platform/routing.js"), context)
   assert.equal(context.fetch("https://example.com/foo"), "https://example.com/foo")
   assert.equal(context.fetch("http://localhost:4567/foo"), "http://proxy.localhost:4567/foo")
   assert.equal(context.fetch("/file"), "/file")
+  const xhr = new context.XMLHttpRequest()
+  xhr.open("GET", "http://localhost:4567/api", true)
+  assert.deepEqual(xhr.request, ["GET", "http://proxy.localhost:4567/api", true])
 })

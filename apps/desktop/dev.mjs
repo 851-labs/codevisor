@@ -108,11 +108,11 @@ function binaryPath(release) {
 
 function developmentServer() {
   const file = join(repo, "tmp/.codevisor/data/server-port.json")
-  if (!existsSync(file)) return
+  if (!existsSync(file)) return undefined
   try {
     const { port, pid } = JSON.parse(readFileSync(file, "utf8"))
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return
-    if (!Number.isSafeInteger(pid) || pid < 1) return
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined
+    if (!Number.isSafeInteger(pid) || pid < 1) return undefined
     process.kill(pid, 0)
     return "http://127.0.0.1:" + port
   } catch {
