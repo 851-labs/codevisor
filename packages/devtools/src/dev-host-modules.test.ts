@@ -20,7 +20,7 @@ import {
 } from "./dev-cloud.ts"
 import { createDevelopmentAppIcon, createDevelopmentBrowserExtensionIcons } from "./dev-icons.ts"
 import { developmentLayout } from "./dev-layout.ts"
-import { resolveDevelopmentSigningArguments } from "./dev-signing.ts"
+import { resolveDevelopmentSigning } from "./dev-signing.ts"
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -131,52 +131,59 @@ const certificate = (subject: string) =>
     }
   )
 
-const signing = (pem: string) =>
-  resolveDevelopmentSigningArguments(async (_command, args) =>
-    args[0] === "find-identity" ? identities : pem
+const noIdentities = "0 valid identities found"
+const revoked =
+  '  1) FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF "Apple Development: Gone Person (ZZZZZ99999)" (CSSMERR_TP_CERT_REVOKED)'
+
+describe("resolveDevelopmentSigning", () => {
+  it("prefers valid Apple Development signing over generating a local key", async () => {
+    const pem = certificate("/CN=Apple Development: Test Person (ABCDE12345)/OU=TEAM123456")
+    const signing = await resolveDevelopmentSigning(async (_command, args) => {
+      if (args[0] === "find-identity") return `${revoked}\n${identities}`
+      return pem
+    })
+
+    expect(signing).toEqual({
+      signLocally: false,
+      xcodeArguments: [
+        "CODE_SIGN_IDENTITY=0123456789ABCDEF0123456789ABCDEF01234567",
+        "DEVELOPMENT_TEAM=TEAM123456",
+        "CODE_SIGN_STYLE=Manual",
+        "PROVISIONING_PROFILE_SPECIFIER="
+      ]
+    })
+  })
+
+  it.each([noIdentities, revoked, identities])(
+    "uses a local identity when Apple signing is unavailable (%s)",
+    async (listing) => {
+      const signing = await resolveDevelopmentSigning(async (_command, args) => {
+        if (args[0] === "find-identity") return listing
+        return certificate("/CN=No team")
+      })
+      expect(signing).toEqual({ xcodeArguments: ["CODE_SIGN_IDENTITY=-"], signLocally: true })
+    }
   )
 
-describe("resolveDevelopmentSigningArguments", () => {
-  it("falls back to ad-hoc signing without an Apple Development identity", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {})
-    expect(
-      await resolveDevelopmentSigningArguments(async () => "0 valid identities found")
-    ).toEqual([])
-  })
-
-  it("skips a revoked or expired identity", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => {})
-    vi.spyOn(console, "warn").mockImplementation(() => {})
-    const revoked =
-      '  1) FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF "Apple Development: Gone Person (ZZZZZ99999)" (CSSMERR_TP_CERT_REVOKED)'
-    const pem = certificate("/CN=Apple Development: Test Person (ABCDE12345)/OU=TEAM123456")
-    const resolve = (listing: string) =>
-      resolveDevelopmentSigningArguments(async (_command, args) =>
-        args[0] === "find-identity" ? listing : pem
-      )
-
-    expect(await resolve(`${revoked}\n${identities}`)).toContain(
-      "CODE_SIGN_IDENTITY=0123456789ABCDEF0123456789ABCDEF01234567"
-    )
-    expect(await resolve(revoked)).toEqual([])
-  })
-
-  it("signs with the identity's team, or ad hoc when the certificate has none", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => {})
+  it("skips Apple identity discovery for explicit signing modes", async () => {
+    const capture = vi.fn(async () => identities)
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
 
-    expect(
-      await signing(certificate("/CN=Apple Development: Test Person (ABCDE12345)/OU=TEAM123456"))
-    ).toEqual([
-      "CODE_SIGN_IDENTITY=0123456789ABCDEF0123456789ABCDEF01234567",
-      "DEVELOPMENT_TEAM=TEAM123456",
-      "CODE_SIGN_STYLE=Manual",
-      "PROVISIONING_PROFILE_SPECIFIER="
-    ])
-    expect(await signing(certificate("/CN=Apple Development: Test Person (ABCDE12345)"))).toEqual(
-      []
+    expect((await resolveDevelopmentSigning(capture, "local")).signLocally).toBe(true)
+    expect(await resolveDevelopmentSigning(capture, "adhoc")).toEqual({
+      xcodeArguments: ["CODE_SIGN_IDENTITY=-"],
+      signLocally: false
+    })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Accessibility"))
+    expect(capture).not.toHaveBeenCalled()
+  })
+
+  it("rejects unknown signing modes before touching the keychain", async () => {
+    const capture = vi.fn(async () => identities)
+    await expect(resolveDevelopmentSigning(capture, "typo")).rejects.toThrow(
+      "CODEVISOR_DEV_SIGNING"
     )
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("no signing team identifier"))
+    expect(capture).not.toHaveBeenCalled()
   })
 })
 

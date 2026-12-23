@@ -46,7 +46,7 @@ import { launchDevRemoteServer, type RemoteServerHandle } from "./dev-remote-ser
 import { ensureDevServerArchive } from "./dev-server-archive.ts"
 import { claimedServerPort, shutdownDevServers, waitForHealth } from "./dev-servers.ts"
 import { offerDevelopmentSignIn, type SignInTicketApp } from "./dev-sign-in-ticket.ts"
-import { resolveDevelopmentSigningArguments } from "./dev-signing.ts"
+import { resolveDevelopmentSigning, signLocalDevelopmentApp } from "./dev-signing.ts"
 import { resolveDevVmHost } from "./dev-vm-host.ts"
 import { type IdentityLookup, requireIOSSimulator } from "./ios-simulator-state.ts"
 import { netArtifacts } from "./net-artifact.ts"
@@ -63,6 +63,7 @@ export async function runDevelopmentWorker(
   const includesLinux = target === "linux"
   let simulator
   if (includesIOS) simulator = await requireIOSSimulator(repoRoot, simulatorDependencies)
+  const signingMode = process.env.CODEVISOR_DEV_SIGNING
   sanitizeAmbientEnvironment(process.env)
   const instance = await resolveDevelopmentInstance(repoRoot, process.env)
   const {
@@ -192,8 +193,8 @@ export async function runDevelopmentWorker(
   })
 
   if (!reuseMacOSBuild) {
+    const signing = await resolveDevelopmentSigning(capture, signingMode)
     const generatedIconDirectory = await createDevelopmentAppIcon(repoRoot, developmentIconColor)
-    const developmentSigningArguments = await resolveDevelopmentSigningArguments(capture)
     try {
       await runXcodebuild(
         repoRoot,
@@ -209,11 +210,12 @@ export async function runDevelopmentWorker(
           "CODEVISOR_APP_ICON_NAME=AppIconDevGenerated",
           "INFOPLIST_KEY_CFBundleIconFile=AppIconDevGenerated",
           "INFOPLIST_KEY_CFBundleIconName=AppIconDevGenerated",
-          ...developmentSigningArguments,
+          ...signing.xcodeArguments,
           "build"
         ],
         { environment: process.env, layout, compilationCache: true }
       )
+      if (signing.signLocally) await signLocalDevelopmentApp({ capture, run }, appBundle)
     } finally {
       await rm(generatedIconDirectory, { recursive: true, force: true })
     }

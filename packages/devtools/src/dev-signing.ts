@@ -1,43 +1,85 @@
 import { X509Certificate } from "node:crypto"
 
 import type { CommandRunner } from "./commands.ts"
+import { localDevelopmentIdentity } from "./dev-local-identity.ts"
 
-const adHocWarning =
-  "This build will be ad-hoc signed, so macOS may require Accessibility permission again after a rebuild."
-
-export async function resolveDevelopmentSigningArguments(
-  capture: CommandRunner["capture"]
-): Promise<Array<string>> {
-  const identities = await capture("security", ["find-identity", "-v", "-p", "codesigning"])
-  const match = usableDevelopmentIdentity(identities)
-  if (match === undefined) {
-    console.warn(`\nNo Apple Development signing identity was found. ${adHocWarning}`)
-    return []
-  }
-
-  const [, hash, identity] = match
-  const certificate = await capture("security", ["find-certificate", "-c", identity ?? "", "-p"])
-  const team = new X509Certificate(certificate).toLegacyObject().subject.OU
-  if (typeof team !== "string" || team.length === 0) {
-    console.warn(`\nThe ${identity} certificate has no signing team identifier. ${adHocWarning}`)
-    return []
-  }
-
-  console.log(`Using stable development signing identity ${hash} (${team})`)
-  return [
-    `CODE_SIGN_IDENTITY=${hash}`,
-    `DEVELOPMENT_TEAM=${team}`,
-    "CODE_SIGN_STYLE=Manual",
-    "PROVISIONING_PROFILE_SPECIFIER="
-  ]
+export interface DevelopmentSigning {
+  readonly xcodeArguments: ReadonlyArray<string>
+  readonly signLocally: boolean
 }
 
-const developmentIdentity = /[0-9]+\)\s+([0-9A-F]+)\s+"(Apple Development:[^"]+)"(.*)$/
+export async function resolveDevelopmentSigning(
+  capture: CommandRunner["capture"],
+  mode = "auto"
+): Promise<DevelopmentSigning> {
+  switch (mode) {
+    case "auto":
+      return (await appleDevelopmentSigning(capture)) ?? localSigning
+    case "local":
+      return localSigning
+    case "adhoc":
+      console.warn(
+        "macOS dev signing: ad-hoc. macOS may require Accessibility permission again after a rebuild."
+      )
+      return { xcodeArguments: ["CODE_SIGN_IDENTITY=-"], signLocally: false }
+    default:
+      throw new Error("CODEVISOR_DEV_SIGNING must be auto, local or adhoc.")
+  }
+}
 
-const usableDevelopmentIdentity = (identities: string): RegExpMatchArray | undefined =>
-  identities
-    .split("\n")
-    .map((line) => line.match(developmentIdentity))
-    .find((match) => match !== null && !isRejected(match[3] ?? "")) ?? undefined
+export async function signLocalDevelopmentApp(
+  { capture, run }: CommandRunner,
+  appBundle: string,
+  directory?: string
+): Promise<void> {
+  const identity = await localDevelopmentIdentity(capture, directory)
+  await run("/usr/bin/codesign", [
+    "--force",
+    "--sign",
+    identity.hash,
+    "--keychain",
+    identity.keychain,
+    "--preserve-metadata=entitlements,flags",
+    "--timestamp=none",
+    appBundle
+  ])
+  console.log(`macOS dev signing: self-signed with Codevisor Local Development (${identity.hash})`)
+}
 
-const isRejected = (status: string): boolean => status.includes("CSSMERR_")
+async function appleDevelopmentSigning(
+  capture: CommandRunner["capture"]
+): Promise<DevelopmentSigning | undefined> {
+  const listing = await capture("security", ["find-identity", "-v", "-p", "codesigning"])
+  for (const line of listing.split("\n")) {
+    const match = line.match(developmentIdentity)
+    if (!match) continue
+    if (line.includes("CSSMERR_")) continue
+
+    const [, hash, name] = match
+    const pem = await capture("security", ["find-certificate", "-c", name ?? "", "-p"])
+    const team = new X509Certificate(pem).toLegacyObject().subject.OU
+    if (typeof team !== "string" || team.length === 0) {
+      console.warn(`The ${name} certificate has no signing team identifier.`)
+      continue
+    }
+
+    console.log(`macOS dev signing: Apple Development (${hash}, team ${team})`)
+    return {
+      signLocally: false,
+      xcodeArguments: [
+        `CODE_SIGN_IDENTITY=${hash}`,
+        `DEVELOPMENT_TEAM=${team}`,
+        "CODE_SIGN_STYLE=Manual",
+        "PROVISIONING_PROFILE_SPECIFIER="
+      ]
+    }
+  }
+  return undefined
+}
+
+const localSigning: DevelopmentSigning = {
+  xcodeArguments: ["CODE_SIGN_IDENTITY=-"],
+  signLocally: true
+}
+
+const developmentIdentity = /[0-9]+\)\s+([0-9A-F]+)\s+"(Apple Development:[^"]+)"/

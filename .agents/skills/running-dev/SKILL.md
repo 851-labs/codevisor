@@ -65,6 +65,7 @@ Then wait for a ready or failure line in a second background task:
 
 ```sh
 until grep -qE "Codevisor dev is ready|xcodebuild failed|exited with code|exited unexpectedly|already active" tmp/dev.log; do sleep 5; done
+grep -E "^macOS dev signing:|^Reusing the existing signed macOS app" tmp/dev.log
 grep -E "is listening on|Linux container|iOS is running|Codevisor dev is ready|error:|xcodebuild failed|exited" tmp/dev.log | tail
 ```
 
@@ -176,6 +177,32 @@ relaunches the existing signed Mac app without building it; see
 [Restart and stop](#restart-and-stop). The runners reject anything else,
 including `xcodebuild` arguments; only `build:macos` and `build:ios` forward
 those.
+
+## macOS development signing
+
+The dev runners use a valid Apple Development identity when available.
+Otherwise they create a self-signed identity once per macOS user and reuse
+it across worktrees. Xcode signs nested code ad hoc and the runner signs
+the outer Mac app with the local key. This leaves iOS signing unchanged.
+
+The local key lives in a separate, passwordless keychain under
+`~/.codevisor-development/signing/`, accessible only to your user. Setup
+doesn't add a trusted root or require an Apple account. If setup fails,
+the runner stops before launching the app with a different signature.
+
+For builds without an Apple team, Keychain can ask for a password on
+each rebuild. These Mac debug builds keep the localhost dev cloud session,
+device key, and machine pins in user-only files under
+`tmp/.codevisor/data/Client/LocalDevCloud/` by default. Treat them as
+secrets. Apple-signed, remote cloud, and iOS sessions stay in Keychain.
+An existing worktree may need "Use Development Account" once when
+switching stores. Each worktree has its own bundle identifier, so macOS
+can ask for privacy permissions in a new one.
+
+To force local signing, run `CODEVISOR_DEV_SIGNING=local bun run dev`.
+Use `CODEVISOR_DEV_SIGNING=adhoc bun run dev` to skip signing identities
+entirely. Ad hoc builds can prompt again after a rebuild.
+`--reuse-macos-build` keeps the existing signature in all modes.
 
 ## Signing in
 
