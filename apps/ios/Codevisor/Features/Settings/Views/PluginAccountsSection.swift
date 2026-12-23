@@ -25,8 +25,8 @@ struct PluginAccountsSection: View {
       } header: {
         Text(spec.accountsTitle)
       } footer: {
-        if let errorMessage = model.errorMessage, editing == nil {
-          Text(errorMessage).foregroundStyle(.red)
+        if let message = model.accountMessage, editing == nil {
+          Text(message).foregroundStyle(.red)
         } else if actions.needsFirstAccount, let guide = spec.guide {
           Text(guide.summary)
         }

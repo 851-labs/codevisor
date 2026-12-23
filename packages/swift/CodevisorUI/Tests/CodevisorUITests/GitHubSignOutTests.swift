@@ -8,7 +8,7 @@ import Testing
 struct GitHubSignOutTests {
   private let route = "/v1/plugins/agent/accounts"
 
-  @Test("Personal sign-out requests uninstall and warns after a partial or legacy response")
+  @Test("Personal sign-out requests uninstall and keeps the warning through account refresh")
   func personalSignOut() async throws {
     let transport = SetupTransport()
     let model = try makeModel(transport)
@@ -16,10 +16,11 @@ struct GitHubSignOutTests {
     let deletion = "DELETE \(route)/acct"
     transport.respond(deletion, with: #"{"removed":true,"personalGitHubInstallation":"unconfirmed"}"#)
     await model.remove(account)
+    await model.reload()
 
     #expect(transport.queries(sentTo: deletion) == ["uninstallPersonalGitHub=true"])
     #expect(model.accounts.isEmpty)
-    #expect(model.errorMessage?.contains("GitHub Settings") == true)
+    #expect(model.accountMessage?.contains("GitHub Settings") == true)
   }
 
   @Test("A login with only organization access signs out without an uninstall request")
@@ -32,7 +33,7 @@ struct GitHubSignOutTests {
     await model.remove(account)
 
     #expect(transport.queries(sentTo: deletion) == [""])
-    #expect(model.accounts.isEmpty && model.errorMessage == nil)
+    #expect(model.accounts.isEmpty && model.accountMessage == nil)
   }
 
   private func makeModel(_ transport: SetupTransport) throws -> PluginAccountsModel {
