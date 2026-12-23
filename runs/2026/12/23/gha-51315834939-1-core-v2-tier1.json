@@ -1,0 +1,8381 @@
+{
+  "calibration" : {
+
+  },
+  "comparisons" : [
+
+  ],
+  "environment" : {
+    "host" : {
+      "chip" : "Apple M6",
+      "display" : "1920x1080 1x, synthetic, committed",
+      "load1_at_start" : 1.73828125,
+      "name" : "tamales-Mini.localdomain",
+      "os" : "27.2",
+      "spotlight_busy" : false,
+      "thermal" : "nominal"
+    },
+    "link" : "in-process UDP relay"
+  },
+  "results" : [
+    {
+      "bitrate_mbps" : {
+        "max" : 0.043912,
+        "p50" : 0.043048,
+        "p95" : 0.043912,
+        "total_mb" : 0.102515
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 80,
+        "max" : 9.767626,
+        "p50" : 8.746668,
+        "p95" : 9.572376
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 80,
+        "max" : 9.767626,
+        "p50" : 8.746668,
+        "p95" : 9.572376
+      },
+      "first_picture_ms" : 86.879001,
+      "gap_ms" : {
+        "count" : 79,
+        "max" : 251.703833,
+        "p50" : 249.9665,
+        "p95" : 251.029209
+      },
+      "judder_ms" : 1.0292089999999803,
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 211385,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 473828,
+        "encoded_frames" : 601,
+        "encoded_key_frame_bytes" : 180090,
+        "estimate_min_mbps_per_second" : [
+          100,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4,
+          211.4
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 601,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.555,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 120934,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 1856,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 583643,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 1529,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "idle-cursor",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 80,
+          "max" : 0.003,
+          "p50" : 0.002,
+          "p95" : 0.002
+        },
+        "capture_queue" : {
+          "count" : 80,
+          "max" : 0.18,
+          "p50" : 0.076,
+          "p95" : 0.124
+        },
+        "decode" : {
+          "count" : 80,
+          "max" : 1.890667,
+          "p50" : 1.622709,
+          "p95" : 1.785708
+        },
+        "decode_queue" : {
+          "count" : 80,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 80,
+          "max" : 7.175,
+          "p50" : 6.547,
+          "p95" : 7.05
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 80,
+            "max" : 0.017208,
+            "p50" : 0.009791,
+            "p95" : 0.012958
+          },
+          "network" : {
+            "count" : 80,
+            "max" : 0.399083,
+            "p50" : 0.246083,
+            "p95" : 0.334709
+          },
+          "queue" : {
+            "count" : 80,
+            "max" : 0.051,
+            "p50" : 0.026,
+            "p95" : 0.036
+          },
+          "send" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 80,
+          "max" : 0.467291,
+          "p50" : 0.280958,
+          "p95" : 0.381959
+        },
+        "render_queue" : {
+          "count" : 80,
+          "max" : 0.412709,
+          "p50" : 0.169834,
+          "p95" : 0.338543
+        },
+        "send" : {
+          "count" : 80,
+          "max" : 0.467291,
+          "p50" : 0.280958,
+          "p95" : 0.381959
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 4,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.045536,
+        "p50" : 0.04328,
+        "p95" : 0.045536,
+        "total_mb" : 0.104099
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 80,
+        "max" : 14.839084,
+        "p50" : 9.707793,
+        "p95" : 10.217334
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 80,
+        "max" : 14.839084,
+        "p50" : 9.707793,
+        "p95" : 10.217334
+      },
+      "first_picture_ms" : 47.581209,
+      "gap_ms" : {
+        "count" : 79,
+        "max" : 254.960625,
+        "p50" : 249.981374,
+        "p95" : 250.855126
+      },
+      "judder_ms" : 0.8551259999999843,
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 552258,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 473828,
+        "encoded_frames" : 601,
+        "encoded_key_frame_bytes" : 180090,
+        "estimate_min_mbps_per_second" : [
+          100,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3,
+          552.3
+        ],
+        "fec_repairs" : 1,
+        "frames_lost" : 0,
+        "frames_sent" : 601,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 206,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.278,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 133147,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 24,
+          "packets" : 1895,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 648770,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 16,
+          "packets" : 1574,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "idle-cursor",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 80,
+          "max" : 0.004,
+          "p50" : 0.001,
+          "p95" : 0.002
+        },
+        "capture_queue" : {
+          "count" : 80,
+          "max" : 0.251,
+          "p50" : 0.077,
+          "p95" : 0.128
+        },
+        "decode" : {
+          "count" : 80,
+          "max" : 1.749333,
+          "p50" : 1.597167,
+          "p95" : 1.688208
+        },
+        "decode_queue" : {
+          "count" : 80,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 80,
+          "max" : 7.307,
+          "p50" : 6.545,
+          "p95" : 6.906
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 80,
+            "max" : 0.012833,
+            "p50" : 0.009083,
+            "p95" : 0.011833
+          },
+          "network" : {
+            "count" : 80,
+            "max" : 6.352583,
+            "p50" : 1.272333,
+            "p95" : 1.32325
+          },
+          "queue" : {
+            "count" : 80,
+            "max" : 0.13,
+            "p50" : 0.025,
+            "p95" : 0.03
+          },
+          "send" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 80,
+          "max" : 6.385875,
+          "p50" : 1.306583,
+          "p95" : 1.3635
+        },
+        "render_queue" : {
+          "count" : 80,
+          "max" : 0.237418,
+          "p50" : 0.155959,
+          "p95" : 0.176375
+        },
+        "send" : {
+          "count" : 80,
+          "max" : 6.385875,
+          "p50" : 1.306583,
+          "p95" : 1.3635
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 4,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.074768,
+        "p50" : 0.06696,
+        "p95" : 0.074768,
+        "total_mb" : 0.162802
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 300,
+        "max" : 9.155793,
+        "p50" : 7.869626,
+        "p95" : 8.13071
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 300,
+        "max" : 9.155793,
+        "p50" : 7.869626,
+        "p95" : 8.13071
+      },
+      "first_picture_ms" : 34.291417,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 299,
+        "max" : 101.616042,
+        "p50" : 33.868249,
+        "p95" : 100.380292
+      },
+      "judder_ms" : 0.3802919999999972,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 100000,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 126057,
+        "encoded_frames" : 901,
+        "encoded_key_frame_bytes" : 664,
+        "estimate_min_mbps_per_second" : [
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 901,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.746,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 173583,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 2726,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 265586,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 1845,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "typing",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 300,
+          "max" : 0.003,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 300,
+          "max" : 1.56,
+          "p50" : 0.071,
+          "p95" : 0.122
+        },
+        "decode" : {
+          "count" : 300,
+          "max" : 1.086958,
+          "p50" : 0.895125,
+          "p95" : 0.952042
+        },
+        "decode_queue" : {
+          "count" : 300,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 300,
+          "max" : 7.205,
+          "p50" : 6.483,
+          "p95" : 6.634
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 300,
+            "max" : 0.01625,
+            "p50" : 0.00875,
+            "p95" : 0.010791
+          },
+          "network" : {
+            "count" : 300,
+            "max" : 0.378209,
+            "p50" : 0.233625,
+            "p95" : 0.258583
+          },
+          "queue" : {
+            "count" : 300,
+            "max" : 0.043,
+            "p50" : 0.024,
+            "p95" : 0.027
+          },
+          "send" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 300,
+          "max" : 0.416625,
+          "p50" : 0.267125,
+          "p95" : 0.294792
+        },
+        "render_queue" : {
+          "count" : 300,
+          "max" : 0.231459,
+          "p50" : 0.149917,
+          "p95" : 0.175168
+        },
+        "send" : {
+          "count" : 300,
+          "max" : 0.416625,
+          "p50" : 0.267125,
+          "p95" : 0.294792
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 15,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.078936,
+        "p50" : 0.068408,
+        "p95" : 0.078936,
+        "total_mb" : 0.166206
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 300,
+        "max" : 19.680376,
+        "p50" : 8.869834,
+        "p95" : 9.360084
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 300,
+        "max" : 19.680376,
+        "p50" : 8.869834,
+        "p95" : 9.360084
+      },
+      "first_picture_ms" : 35.314001,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 299,
+        "max" : 105.026334,
+        "p50" : 38.979375,
+        "p95" : 100.361334
+      },
+      "judder_ms" : 0.3613339999999994,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 100000,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 126057,
+        "encoded_frames" : 901,
+        "encoded_key_frame_bytes" : 664,
+        "estimate_min_mbps_per_second" : [
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 901,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.595,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 177029,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 32,
+          "packets" : 2772,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 271725,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 22,
+          "packets" : 1918,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "typing",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 300,
+          "max" : 0.003,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 300,
+          "max" : 2.023,
+          "p50" : 0.072,
+          "p95" : 0.118
+        },
+        "decode" : {
+          "count" : 300,
+          "max" : 1.124,
+          "p50" : 0.888541,
+          "p95" : 0.952916
+        },
+        "decode_queue" : {
+          "count" : 300,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 300,
+          "max" : 7.18,
+          "p50" : 6.462,
+          "p95" : 6.688
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 300,
+            "max" : 0.015167,
+            "p50" : 0.008667,
+            "p95" : 0.010708
+          },
+          "network" : {
+            "count" : 300,
+            "max" : 11.411125,
+            "p50" : 1.2635,
+            "p95" : 1.313041
+          },
+          "queue" : {
+            "count" : 300,
+            "max" : 0.062,
+            "p50" : 0.024,
+            "p95" : 0.027
+          },
+          "send" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 300,
+          "max" : 11.447459,
+          "p50" : 1.296458,
+          "p95" : 1.351333
+        },
+        "render_queue" : {
+          "count" : 300,
+          "max" : 0.263751,
+          "p50" : 0.148626,
+          "p95" : 0.182417
+        },
+        "send" : {
+          "count" : 300,
+          "max" : 11.447459,
+          "p50" : 1.296458,
+          "p95" : 1.351333
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 15,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 2.64628,
+        "p50" : 1.38236,
+        "p95" : 2.64628,
+        "total_mb" : 3.745538
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 13.888584,
+        "p50" : 8.082584,
+        "p95" : 8.459501
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 13.888584,
+        "p50" : 8.082584,
+        "p95" : 8.459501
+      },
+      "first_picture_ms" : 53.934709,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 22.1875,
+        "p50" : 16.659542,
+        "p95" : 16.878
+      },
+      "judder_ms" : 0.21133333333333226,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 517983,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 5994697,
+        "encoded_frames" : 1804,
+        "encoded_key_frame_bytes" : 193511,
+        "estimate_min_mbps_per_second" : [
+          100,
+          517.3,
+          517.3,
+          517.3,
+          517.3,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          528.6,
+          515.7,
+          515.7,
+          515.7,
+          515.7,
+          515.7,
+          515.7,
+          518,
+          518,
+          518,
+          518
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 1804,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.725,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 339223,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 5475,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 6422332,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 7094,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "scroll",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.239,
+          "p50" : 0.065,
+          "p95" : 0.107
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.621042,
+          "p50" : 0.908791,
+          "p95" : 1.002458
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.593,
+          "p50" : 6.637,
+          "p95" : 6.849
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 1.482,
+            "p50" : 0,
+            "p95" : 0.065
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.02375,
+            "p50" : 0.008792,
+            "p95" : 0.011292
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 1.9465,
+            "p50" : 0.268083,
+            "p95" : 0.3415
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.136,
+            "p50" : 0.026,
+            "p95" : 0.031
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 2.418,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 4.427958,
+          "p50" : 0.30425,
+          "p95" : 0.380625
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.343292,
+          "p50" : 0.151417,
+          "p95" : 0.174584
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 4.427958,
+          "p50" : 0.30425,
+          "p95" : 0.380625
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 3.33224,
+        "p50" : 1.958272,
+        "p95" : 3.33224,
+        "total_mb" : 5.143257
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 17.866584,
+        "p50" : 9.127875,
+        "p95" : 9.819334
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 17.866584,
+        "p50" : 9.127875,
+        "p95" : 9.819334
+      },
+      "first_picture_ms" : 51.481251,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 25.320667,
+        "p50" : 16.665792,
+        "p95" : 16.928958
+      },
+      "judder_ms" : 0.26229133333333365,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 970125,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 5993635,
+        "encoded_frames" : 1804,
+        "encoded_key_frame_bytes" : 193511,
+        "estimate_min_mbps_per_second" : [
+          100,
+          886.2,
+          886.2,
+          886.2,
+          886.2,
+          962.8,
+          962.8,
+          962.8,
+          962.8,
+          962.8,
+          962.8,
+          962.8,
+          962.8,
+          962.8,
+          842.3,
+          842.3,
+          842.3,
+          842.3,
+          842.3,
+          842.3,
+          970.1,
+          970.1,
+          970.1,
+          970.1,
+          970.1,
+          970.1,
+          970.1,
+          970.1
+        ],
+        "fec_repairs" : 48,
+        "frames_lost" : 0,
+        "frames_sent" : 1804,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 1844,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.423,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 459986,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 72,
+          "packets" : 6849,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 8624880,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 91,
+          "packets" : 9125,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "scroll",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.263,
+          "p50" : 0.066,
+          "p95" : 0.109
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.573,
+          "p50" : 0.908833,
+          "p95" : 1.018833
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.351,
+          "p50" : 6.64,
+          "p95" : 6.892
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 1.47,
+            "p50" : 0,
+            "p95" : 0.079
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.019958,
+            "p50" : 0.008917,
+            "p95" : 0.011625
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 7.827,
+            "p50" : 1.301334,
+            "p95" : 1.392208
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.528,
+            "p50" : 0.033,
+            "p95" : 0.042
+          },
+          "recover" : {
+            "count" : 36,
+            "max" : 1.431,
+            "p50" : 0.058,
+            "p95" : 1.242
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 8.357291,
+          "p50" : 1.344375,
+          "p95" : 1.45325
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.552459,
+          "p50" : 0.151167,
+          "p95" : 0.192501
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 8.357291,
+          "p50" : 1.344375,
+          "p95" : 1.45325
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 1.154768,
+        "p50" : 1.053272,
+        "p95" : 1.154768,
+        "total_mb" : 2.502836
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 9.469334,
+        "p50" : 8.075543,
+        "p95" : 9.024168
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 9.469334,
+        "p50" : 8.075543,
+        "p95" : 9.024168
+      },
+      "first_picture_ms" : 35.363751,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 17.691125,
+        "p50" : 16.657,
+        "p95" : 16.907542
+      },
+      "judder_ms" : 0.24087533333333155,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 434347,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 3712820,
+        "encoded_frames" : 1804,
+        "encoded_key_frame_bytes" : 35476,
+        "estimate_min_mbps_per_second" : [
+          100,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3,
+          434.3
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 1804,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.621,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 337759,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 5442,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 4061579,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 5430,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "window-drag",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.004,
+          "p50" : 0.001,
+          "p95" : 0.002
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.243,
+          "p50" : 0.068,
+          "p95" : 0.111
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.23775,
+          "p50" : 0.912208,
+          "p95" : 1.158708
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.353,
+          "p50" : 6.644,
+          "p95" : 7.141
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 0.074,
+            "p50" : 0,
+            "p95" : 0.035
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.024958,
+            "p50" : 0.009125,
+            "p95" : 0.015667
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 0.749666,
+            "p50" : 0.258583,
+            "p95" : 0.388125
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.066,
+            "p50" : 0.026,
+            "p95" : 0.043
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 0.791083,
+          "p50" : 0.293583,
+          "p95" : 0.445625
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.665417,
+          "p50" : 0.15346,
+          "p95" : 0.213918
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 0.791083,
+          "p50" : 0.293583,
+          "p95" : 0.445625
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 1.688088,
+        "p50" : 1.593176,
+        "p95" : 1.688088,
+        "total_mb" : 3.808818
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 11.343084,
+        "p50" : 9.104,
+        "p95" : 9.440959
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 11.343084,
+        "p50" : 9.104,
+        "p95" : 9.440959
+      },
+      "first_picture_ms" : 41.279335,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 18.867499,
+        "p50" : 16.65975,
+        "p95" : 16.878542
+      },
+      "judder_ms" : 0.21187533333333164,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 871866,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 3726447,
+        "encoded_frames" : 1803,
+        "encoded_key_frame_bytes" : 35476,
+        "estimate_min_mbps_per_second" : [
+          100,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9,
+          871.9
+        ],
+        "fec_repairs" : 32,
+        "frames_lost" : 0,
+        "frames_sent" : 1803,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 1780,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.501,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 464227,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 75,
+          "packets" : 7045,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 6107841,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 69,
+          "packets" : 7389,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "window-drag",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.008,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.253,
+          "p50" : 0.068,
+          "p95" : 0.11
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.141417,
+          "p50" : 0.906,
+          "p95" : 0.971083
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.194,
+          "p50" : 6.649,
+          "p95" : 6.802
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 0.076,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.016417,
+            "p50" : 0.008958,
+            "p95" : 0.011334
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 3.325583,
+            "p50" : 1.282583,
+            "p95" : 1.35225
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.059,
+            "p50" : 0.031,
+            "p95" : 0.036
+          },
+          "recover" : {
+            "count" : 19,
+            "max" : 0.07,
+            "p50" : 0,
+            "p95" : 0.07
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 3.367542,
+          "p50" : 1.322292,
+          "p95" : 1.397375
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.328751,
+          "p50" : 0.150459,
+          "p95" : 0.182167
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 3.367542,
+          "p50" : 1.322292,
+          "p95" : 1.397375
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 31.01188,
+        "p50" : 25.599344,
+        "p95" : 31.01188,
+        "total_mb" : 61.073756
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 6,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 12.129418,
+        "p50" : 10.167459,
+        "p95" : 10.938376
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 12.129418,
+        "p50" : 10.167459,
+        "p95" : 10.938376
+      },
+      "first_picture_ms" : 68.396167,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 18.748,
+        "p50" : 16.6585,
+        "p95" : 16.903167
+      },
+      "judder_ms" : 0.23650033333333198,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 2,
+        "capacity_kbps" : 2328080,
+        "dropped_before_encode" : 2,
+        "encoded_bytes" : 89189975,
+        "encoded_frames" : 1802,
+        "encoded_key_frame_bytes" : 251919,
+        "estimate_min_mbps_per_second" : [
+          75.6,
+          131.1,
+          268.4,
+          561.8,
+          1163,
+          1809.4,
+          1809.4,
+          1829.1,
+          1829.1,
+          1829.1,
+          1829.1,
+          1829.1,
+          1829.1,
+          1829.1,
+          1829.1,
+          1829.1,
+          1728.4,
+          1728.4,
+          1728.4,
+          1728.4,
+          1728.4,
+          1892.1,
+          1892.1,
+          1892.1,
+          1892.1,
+          2328.1,
+          2328.1,
+          2328.1
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 1802,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.599,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 375293,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 6368,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 92293587,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 66684,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "video",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.008,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.251,
+          "p50" : 0.066,
+          "p95" : 0.108
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.701292,
+          "p50" : 1.213834,
+          "p95" : 1.376917
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.894,
+          "p50" : 7.229,
+          "p95" : 7.479
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 0.549,
+            "p50" : 0.369,
+            "p95" : 0.505
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.019459,
+            "p50" : 0.009,
+            "p95" : 0.011167
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 2.339,
+            "p50" : 1.440458,
+            "p95" : 1.8545
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.234,
+            "p50" : 0.049,
+            "p95" : 0.063
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 2.442459,
+          "p50" : 1.5005,
+          "p95" : 1.924167
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.337543,
+          "p50" : 0.153084,
+          "p95" : 0.172501
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 2.442459,
+          "p50" : 1.5005,
+          "p95" : 1.924167
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 33.586072,
+        "p50" : 27.762,
+        "p95" : 33.586072,
+        "total_mb" : 66.472264
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 6,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 30.206084,
+        "p50" : 11.570793,
+        "p95" : 14.306876
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 30.206084,
+        "p50" : 11.570793,
+        "p95" : 14.306876
+      },
+      "first_picture_ms" : 63.637292,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 35.373541,
+        "p50" : 16.657709,
+        "p95" : 19.41175
+      },
+      "judder_ms" : 2.7450833333333335,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 1,
+        "capacity_kbps" : 1054943,
+        "dropped_before_encode" : 2,
+        "encoded_bytes" : 89174673,
+        "encoded_frames" : 1802,
+        "encoded_key_frame_bytes" : 251919,
+        "estimate_min_mbps_per_second" : [
+          100,
+          974.4,
+          974.4,
+          974.4,
+          974.4,
+          974.4,
+          974.4,
+          974.4,
+          974.4,
+          974.4,
+          548.9,
+          546,
+          533,
+          533,
+          531.8,
+          531.8,
+          540.7,
+          540.7,
+          540.7,
+          540.7,
+          540.7,
+          540.7,
+          540.7,
+          540.7,
+          540.7,
+          528.6,
+          528.6,
+          528.6,
+          615.9
+        ],
+        "fec_repairs" : 625,
+        "frames_lost" : 0,
+        "frames_sent" : 1802,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 4,
+        "nacks_sent" : 7,
+        "packets_retransmitted" : 6,
+        "parity_packets" : 5962,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.372,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 568828,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 96,
+          "packets" : 9198,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 100491015,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 883,
+          "packets" : 85493,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "video",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.241,
+          "p50" : 0.067,
+          "p95" : 0.11
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.656875,
+          "p50" : 1.23575,
+          "p95" : 1.364791
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.826,
+          "p50" : 7.234,
+          "p95" : 7.423
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 5.785,
+            "p50" : 0.997,
+            "p95" : 1.101
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.016625,
+            "p50" : 0.009084,
+            "p95" : 0.011083
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 9.721958,
+            "p50" : 2.523291,
+            "p95" : 5.258167
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 19.833,
+            "p50" : 0.162,
+            "p95" : 0.207
+          },
+          "recover" : {
+            "count" : 431,
+            "max" : 5.785,
+            "p50" : 1.028,
+            "p95" : 1.125
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 21.603209,
+          "p50" : 2.726916,
+          "p95" : 5.478292
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.368251,
+          "p50" : 0.153876,
+          "p95" : 0.185543
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 21.603209,
+          "p50" : 2.726916,
+          "p95" : 5.478292
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 5.138416,
+        "p50" : 0,
+        "p95" : 5.138416,
+        "total_mb" : 1.595811
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 6,
+        "max" : 72.877834,
+        "p50" : 24.952043,
+        "p95" : 72.877834
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 6,
+        "max" : 72.877834,
+        "p50" : 24.952043,
+        "p95" : 72.877834
+      },
+      "first_picture_ms" : 39.130668,
+      "gap_ms" : {
+        "count" : 5,
+        "max" : 3059.446917,
+        "p50" : 2990.249667,
+        "p95" : 3059.446917
+      },
+      "judder_ms" : 59.44691700000021,
+      "media" : {
+        "admission_deferrals" : 3,
+        "capacity_kbps" : 224969,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 2620381,
+        "encoded_frames" : 52,
+        "encoded_key_frame_bytes" : 103147,
+        "estimate_min_mbps_per_second" : [
+          45.2,
+          -1,
+          -1,
+          51,
+          -1,
+          51,
+          -1,
+          51,
+          -1,
+          -1,
+          52.8,
+          -1,
+          64.6,
+          -1,
+          79.9,
+          -1,
+          -1,
+          104.1,
+          -1,
+          128,
+          -1
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 52,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 5,
+        "packets_retransmitted" : 25,
+        "parity_packets" : 104,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.219,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 27608,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 341,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 2897896,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 2134,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "test-cards",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 6,
+          "max" : 0.004,
+          "p50" : 0.003,
+          "p95" : 0.004
+        },
+        "capture_queue" : {
+          "count" : 6,
+          "max" : 0.258,
+          "p50" : 0.238,
+          "p95" : 0.258
+        },
+        "decode" : {
+          "count" : 6,
+          "max" : 5.412917,
+          "p50" : 3.00475,
+          "p95" : 5.412917
+        },
+        "decode_queue" : {
+          "count" : 6,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 6,
+          "max" : 10.484,
+          "p50" : 8.839,
+          "p95" : 10.484
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 6,
+            "max" : 55.057,
+            "p50" : 10.434,
+            "p95" : 55.057
+          },
+          "hand_off" : {
+            "count" : 6,
+            "max" : 0.01575,
+            "p50" : 0.014375,
+            "p95" : 0.01575
+          },
+          "network" : {
+            "count" : 6,
+            "max" : 0.694333,
+            "p50" : 0.444709,
+            "p95" : 0.694333
+          },
+          "queue" : {
+            "count" : 6,
+            "max" : 0.382,
+            "p50" : 0.151,
+            "p95" : 0.382
+          },
+          "send" : {
+            "count" : 6,
+            "max" : 55.17,
+            "p50" : 11.209,
+            "p95" : 55.17
+          }
+        },
+        "network_residual" : {
+          "count" : 6,
+          "max" : 56.227583,
+          "p50" : 12.026875,
+          "p95" : 56.227583
+        },
+        "render_queue" : {
+          "count" : 6,
+          "max" : 0.508334,
+          "p50" : 0.466125,
+          "p95" : 0.508334
+        },
+        "send" : {
+          "count" : 6,
+          "max" : 56.227583,
+          "p50" : 12.026875,
+          "p95" : 56.227583
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 0.3,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 5.475704,
+        "p50" : 0,
+        "p95" : 5.475704,
+        "total_mb" : 1.724417
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 6,
+        "max" : 36.508375,
+        "p50" : 22.782334,
+        "p95" : 36.508375
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 6,
+        "max" : 36.508375,
+        "p50" : 22.782334,
+        "p95" : 36.508375
+      },
+      "first_picture_ms" : 46.265292,
+      "gap_ms" : {
+        "count" : 5,
+        "max" : 3023.341208,
+        "p50" : 2996.569542,
+        "p95" : 3023.341208
+      },
+      "judder_ms" : 23.341207999999824,
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 654549,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 2620381,
+        "encoded_frames" : 52,
+        "encoded_key_frame_bytes" : 103147,
+        "estimate_min_mbps_per_second" : [
+          100,
+          -1,
+          -1,
+          494.8,
+          -1,
+          642.1,
+          -1,
+          642.1,
+          -1,
+          642.1,
+          -1,
+          642.1,
+          -1,
+          617.8,
+          -1,
+          617.8,
+          -1,
+          617.8,
+          -1
+        ],
+        "fec_repairs" : 8,
+        "frames_lost" : 0,
+        "frames_sent" : 52,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 185,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.963,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 28893,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244
+          ],
+          "lost" : 6,
+          "packets" : 283,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 2971266,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 22,
+          "packets" : 2217,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 1,
+      "resolution" : "R1",
+      "scene" : "test-cards",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 6,
+          "max" : 0.003,
+          "p50" : 0.003,
+          "p95" : 0.003
+        },
+        "capture_queue" : {
+          "count" : 6,
+          "max" : 0.241,
+          "p50" : 0.237,
+          "p95" : 0.241
+        },
+        "decode" : {
+          "count" : 6,
+          "max" : 4.750583,
+          "p50" : 2.786958,
+          "p95" : 4.750583
+        },
+        "decode_queue" : {
+          "count" : 6,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 6,
+          "max" : 10.542,
+          "p50" : 8.691,
+          "p95" : 10.542
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 6,
+            "max" : 9.096,
+            "p50" : 2.651,
+            "p95" : 9.096
+          },
+          "hand_off" : {
+            "count" : 6,
+            "max" : 0.0155,
+            "p50" : 0.015417,
+            "p95" : 0.0155
+          },
+          "network" : {
+            "count" : 6,
+            "max" : 7.804833,
+            "p50" : 6.769792,
+            "p95" : 7.804833
+          },
+          "queue" : {
+            "count" : 6,
+            "max" : 2.24,
+            "p50" : 0.734,
+            "p95" : 2.24
+          },
+          "recover" : {
+            "count" : 4,
+            "max" : 9.096,
+            "p50" : 2.651,
+            "p95" : 9.096
+          },
+          "send" : {
+            "count" : 6,
+            "max" : 11.636,
+            "p50" : 2.982,
+            "p95" : 11.636
+          }
+        },
+        "network_residual" : {
+          "count" : 6,
+          "max" : 20.66125,
+          "p50" : 10.881125,
+          "p95" : 20.66125
+        },
+        "render_queue" : {
+          "count" : 6,
+          "max" : 0.467501,
+          "p50" : 0.347251,
+          "p95" : 0.467501
+        },
+        "send" : {
+          "count" : 6,
+          "max" : 20.66125,
+          "p50" : 10.881125,
+          "p95" : 20.66125
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 0.3,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.043352,
+        "p50" : 0.043032,
+        "p95" : 0.043352,
+        "total_mb" : 0.102226
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 80,
+        "max" : 9.416126,
+        "p50" : 8.751042,
+        "p95" : 9.007918
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 80,
+        "max" : 9.416126,
+        "p50" : 8.751042,
+        "p95" : 9.007918
+      },
+      "first_picture_ms" : 54.772293,
+      "gap_ms" : {
+        "count" : 79,
+        "max" : 250.504792,
+        "p50" : 249.986459,
+        "p95" : 250.297666
+      },
+      "judder_ms" : 0.297665999999964,
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 164525,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 473828,
+        "encoded_frames" : 601,
+        "encoded_key_frame_bytes" : 180090,
+        "estimate_min_mbps_per_second" : [
+          100,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5,
+          164.5
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 601,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.932,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 120896,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 1849,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 583283,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 1518,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "idle-cursor",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 80,
+          "max" : 0.003,
+          "p50" : 0.001,
+          "p95" : 0.002
+        },
+        "capture_queue" : {
+          "count" : 80,
+          "max" : 0.246,
+          "p50" : 0.078,
+          "p95" : 0.203
+        },
+        "decode" : {
+          "count" : 80,
+          "max" : 1.76125,
+          "p50" : 1.611083,
+          "p95" : 1.70475
+        },
+        "decode_queue" : {
+          "count" : 80,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 80,
+          "max" : 6.966,
+          "p50" : 6.587,
+          "p95" : 6.798
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 80,
+            "max" : 0.013458,
+            "p50" : 0.009125,
+            "p95" : 0.011125
+          },
+          "network" : {
+            "count" : 80,
+            "max" : 0.315416,
+            "p50" : 0.242417,
+            "p95" : 0.276292
+          },
+          "queue" : {
+            "count" : 80,
+            "max" : 0.032,
+            "p50" : 0.024,
+            "p95" : 0.028
+          },
+          "send" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 80,
+          "max" : 0.359625,
+          "p50" : 0.2765,
+          "p95" : 0.314125
+        },
+        "render_queue" : {
+          "count" : 80,
+          "max" : 0.263168,
+          "p50" : 0.163,
+          "p95" : 0.188167
+        },
+        "send" : {
+          "count" : 80,
+          "max" : 0.359625,
+          "p50" : 0.2765,
+          "p95" : 0.314125
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 4,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.047336,
+        "p50" : 0.043296,
+        "p95" : 0.047336,
+        "total_mb" : 0.104323
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 80,
+        "max" : 17.255918,
+        "p50" : 9.716334,
+        "p95" : 10.650042
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 80,
+        "max" : 17.255918,
+        "p50" : 9.716334,
+        "p95" : 10.650042
+      },
+      "first_picture_ms" : 51.713334,
+      "gap_ms" : {
+        "count" : 79,
+        "max" : 257.5015,
+        "p50" : 249.972667,
+        "p95" : 250.576917
+      },
+      "judder_ms" : 0.5769169999999804,
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 486081,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 473828,
+        "encoded_frames" : 601,
+        "encoded_key_frame_bytes" : 180090,
+        "estimate_min_mbps_per_second" : [
+          100,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1,
+          486.1
+        ],
+        "fec_repairs" : 1,
+        "frames_lost" : 0,
+        "frames_sent" : 601,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 206,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.395,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 134279,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 24,
+          "packets" : 1901,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 647994,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 16,
+          "packets" : 1588,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "idle-cursor",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 80,
+          "max" : 0.004,
+          "p50" : 0.002,
+          "p95" : 0.002
+        },
+        "capture_queue" : {
+          "count" : 80,
+          "max" : 0.227,
+          "p50" : 0.077,
+          "p95" : 0.129
+        },
+        "decode" : {
+          "count" : 80,
+          "max" : 2.125583,
+          "p50" : 1.605208,
+          "p95" : 1.675125
+        },
+        "decode_queue" : {
+          "count" : 80,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 80,
+          "max" : 7.086,
+          "p50" : 6.537,
+          "p95" : 6.737
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 80,
+            "max" : 0.013792,
+            "p50" : 0.008792,
+            "p95" : 0.011084
+          },
+          "network" : {
+            "count" : 80,
+            "max" : 8.8465,
+            "p50" : 1.274708,
+            "p95" : 1.399083
+          },
+          "queue" : {
+            "count" : 80,
+            "max" : 0.041,
+            "p50" : 0.025,
+            "p95" : 0.03
+          },
+          "send" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 80,
+          "max" : 8.879292,
+          "p50" : 1.309666,
+          "p95" : 1.452875
+        },
+        "render_queue" : {
+          "count" : 80,
+          "max" : 0.233626,
+          "p50" : 0.154251,
+          "p95" : 0.1865
+        },
+        "send" : {
+          "count" : 80,
+          "max" : 8.879292,
+          "p50" : 1.309666,
+          "p95" : 1.452875
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 4,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.074808,
+        "p50" : 0.06704,
+        "p95" : 0.074808,
+        "total_mb" : 0.163022
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 300,
+        "max" : 8.680626,
+        "p50" : 7.865792,
+        "p95" : 8.233709
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 300,
+        "max" : 8.680626,
+        "p50" : 7.865792,
+        "p95" : 8.233709
+      },
+      "first_picture_ms" : 34.78021,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 299,
+        "max" : 101.09675,
+        "p50" : 34.375,
+        "p95" : 100.295542
+      },
+      "judder_ms" : 0.29554199999999753,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 100000,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 126175,
+        "encoded_frames" : 902,
+        "encoded_key_frame_bytes" : 664,
+        "estimate_min_mbps_per_second" : [
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 902,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.838,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 173544,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 2731,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 267014,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 1848,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "typing",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 300,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 300,
+          "max" : 1.318,
+          "p50" : 0.071,
+          "p95" : 0.116
+        },
+        "decode" : {
+          "count" : 300,
+          "max" : 1.064583,
+          "p50" : 0.900792,
+          "p95" : 0.980666
+        },
+        "decode_queue" : {
+          "count" : 300,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 300,
+          "max" : 7.096,
+          "p50" : 6.474,
+          "p95" : 6.757
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 300,
+            "max" : 0.013417,
+            "p50" : 0.008917,
+            "p95" : 0.011
+          },
+          "network" : {
+            "count" : 300,
+            "max" : 0.324916,
+            "p50" : 0.2325,
+            "p95" : 0.261291
+          },
+          "queue" : {
+            "count" : 300,
+            "max" : 0.034,
+            "p50" : 0.024,
+            "p95" : 0.028
+          },
+          "send" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 300,
+          "max" : 0.362041,
+          "p50" : 0.265709,
+          "p95" : 0.298042
+        },
+        "render_queue" : {
+          "count" : 300,
+          "max" : 0.393543,
+          "p50" : 0.154209,
+          "p95" : 0.177668
+        },
+        "send" : {
+          "count" : 300,
+          "max" : 0.362041,
+          "p50" : 0.265709,
+          "p95" : 0.298042
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 15,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.079208,
+        "p50" : 0.068144,
+        "p95" : 0.079208,
+        "total_mb" : 0.165998
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 300,
+        "max" : 19.505376,
+        "p50" : 8.918001,
+        "p95" : 9.327334
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 300,
+        "max" : 19.505376,
+        "p50" : 8.918001,
+        "p95" : 9.327334
+      },
+      "first_picture_ms" : 36.160959,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 299,
+        "max" : 105.087292,
+        "p50" : 39.606708,
+        "p95" : 100.284458
+      },
+      "judder_ms" : 0.28445800000000077,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 100000,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 126175,
+        "encoded_frames" : 902,
+        "encoded_key_frame_bytes" : 664,
+        "estimate_min_mbps_per_second" : [
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 902,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.365,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 178938,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 32,
+          "packets" : 2784,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 272439,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 22,
+          "packets" : 1917,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "typing",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 300,
+          "max" : 0.003,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 300,
+          "max" : 0.246,
+          "p50" : 0.073,
+          "p95" : 0.122
+        },
+        "decode" : {
+          "count" : 300,
+          "max" : 1.092583,
+          "p50" : 0.897792,
+          "p95" : 0.9695
+        },
+        "decode_queue" : {
+          "count" : 300,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 300,
+          "max" : 7.194,
+          "p50" : 6.475,
+          "p95" : 6.747
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 300,
+            "max" : 0.013875,
+            "p50" : 0.008791,
+            "p95" : 0.011
+          },
+          "network" : {
+            "count" : 300,
+            "max" : 11.68925,
+            "p50" : 1.263,
+            "p95" : 1.299041
+          },
+          "queue" : {
+            "count" : 300,
+            "max" : 0.043,
+            "p50" : 0.024,
+            "p95" : 0.028
+          },
+          "send" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 300,
+          "max" : 11.727709,
+          "p50" : 1.296125,
+          "p95" : 1.338458
+        },
+        "render_queue" : {
+          "count" : 300,
+          "max" : 0.260209,
+          "p50" : 0.154209,
+          "p95" : 0.192959
+        },
+        "send" : {
+          "count" : 300,
+          "max" : 11.727709,
+          "p50" : 1.296125,
+          "p95" : 1.338458
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 15,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 2.656496,
+        "p50" : 1.382288,
+        "p95" : 2.656496,
+        "total_mb" : 3.748086
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 13.506376,
+        "p50" : 8.102293,
+        "p95" : 8.461709
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 13.506376,
+        "p50" : 8.102293,
+        "p95" : 8.461709
+      },
+      "first_picture_ms" : 54.804209,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 22.1475,
+        "p50" : 16.664667,
+        "p95" : 16.905125
+      },
+      "judder_ms" : 0.23845833333333388,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 821046,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 5994697,
+        "encoded_frames" : 1804,
+        "encoded_key_frame_bytes" : 193511,
+        "estimate_min_mbps_per_second" : [
+          100,
+          1223.7,
+          1223.7,
+          1223.7,
+          1223.7,
+          1223.7,
+          1223.7,
+          1223.7,
+          1223.7,
+          1223.7,
+          1223.7,
+          1223.7,
+          912.9,
+          912.9,
+          912.9,
+          912.9,
+          912.9,
+          912.9,
+          912.9,
+          861.7,
+          861.7,
+          861.7,
+          861.7,
+          861.7,
+          861.7,
+          861.7,
+          821,
+          821,
+          821
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 1804,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.734,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 338648,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 5467,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 6424265,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 7092,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "scroll",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.246,
+          "p50" : 0.066,
+          "p95" : 0.11
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.5635,
+          "p50" : 0.9105,
+          "p95" : 0.995875
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.309,
+          "p50" : 6.651,
+          "p95" : 6.847
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 1.485,
+            "p50" : 0,
+            "p95" : 0.072
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.016417,
+            "p50" : 0.008917,
+            "p95" : 0.0115
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 4.304875,
+            "p50" : 0.267125,
+            "p95" : 0.34175
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.128,
+            "p50" : 0.026,
+            "p95" : 0.031
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 4.442875,
+          "p50" : 0.303875,
+          "p95" : 0.38225
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.436042,
+          "p50" : 0.152542,
+          "p95" : 0.176209
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 4.442875,
+          "p50" : 0.303875,
+          "p95" : 0.38225
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 3.310288,
+        "p50" : 1.958104,
+        "p95" : 3.310288,
+        "total_mb" : 5.128
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 17.918792,
+        "p50" : 9.162501,
+        "p95" : 9.53575
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 17.918792,
+        "p50" : 9.162501,
+        "p95" : 9.53575
+      },
+      "first_picture_ms" : 52.54121,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 25.081208,
+        "p50" : 16.664708,
+        "p95" : 16.976
+      },
+      "judder_ms" : 0.30933333333333124,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 854350,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 5994697,
+        "encoded_frames" : 1804,
+        "encoded_key_frame_bytes" : 193511,
+        "estimate_min_mbps_per_second" : [
+          100,
+          874,
+          874,
+          874,
+          874,
+          920.8,
+          920.8,
+          920.8,
+          920.8,
+          920.8,
+          920.8,
+          920.8,
+          920.8,
+          920.8,
+          920.8,
+          920.8,
+          920.8,
+          920.8,
+          854.4,
+          854.4,
+          854.4,
+          854.4,
+          854.4,
+          854.4,
+          854.4,
+          854.4,
+          854.4,
+          854.4,
+          854.4
+        ],
+        "fec_repairs" : 52,
+        "frames_lost" : 0,
+        "frames_sent" : 1804,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 1842,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.16,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 461406,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 74,
+          "packets" : 6882,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 8627822,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 90,
+          "packets" : 9105,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "scroll",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.003,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.253,
+          "p50" : 0.067,
+          "p95" : 0.109
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.722875,
+          "p50" : 0.912667,
+          "p95" : 0.982833
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.546,
+          "p50" : 6.662,
+          "p95" : 6.826
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 1.542,
+            "p50" : 0,
+            "p95" : 0.082
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.015083,
+            "p50" : 0.008959,
+            "p95" : 0.010958
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 8.237041,
+            "p50" : 1.304125,
+            "p95" : 1.392459
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.525,
+            "p50" : 0.034,
+            "p95" : 0.04
+          },
+          "recover" : {
+            "count" : 32,
+            "max" : 1.542,
+            "p50" : 0.057,
+            "p95" : 1.5
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 8.770708,
+          "p50" : 1.34775,
+          "p95" : 1.442167
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.318334,
+          "p50" : 0.152459,
+          "p95" : 0.185001
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 8.770708,
+          "p50" : 1.34775,
+          "p95" : 1.442167
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 1.14904,
+        "p50" : 1.06072,
+        "p95" : 1.14904,
+        "total_mb" : 2.510058
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 9.073626,
+        "p50" : 8.057584,
+        "p95" : 8.415667
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 9.073626,
+        "p50" : 8.057584,
+        "p95" : 8.415667
+      },
+      "first_picture_ms" : 38.856418,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 18.337958,
+        "p50" : 16.661125,
+        "p95" : 16.901167
+      },
+      "judder_ms" : 0.2345003333333331,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 1046240,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 3726447,
+        "encoded_frames" : 1803,
+        "encoded_key_frame_bytes" : 35476,
+        "estimate_min_mbps_per_second" : [
+          100,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2,
+          1046.2
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 1803,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.686,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 337532,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 5443,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 4075173,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 5434,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "window-drag",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.528,
+          "p50" : 0.067,
+          "p95" : 0.109
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.157125,
+          "p50" : 0.90975,
+          "p95" : 0.991917
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.275,
+          "p50" : 6.636,
+          "p95" : 6.842
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 0.079,
+            "p50" : 0,
+            "p95" : 0.033
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.016333,
+            "p50" : 0.009125,
+            "p95" : 0.0115
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 0.756208,
+            "p50" : 0.252625,
+            "p95" : 0.305959
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.102,
+            "p50" : 0.026,
+            "p95" : 0.03
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 0.78975,
+          "p50" : 0.287667,
+          "p95" : 0.344708
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.363293,
+          "p50" : 0.152043,
+          "p95" : 0.174834
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 0.78975,
+          "p50" : 0.287667,
+          "p95" : 0.344708
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 1.688072,
+        "p50" : 1.597992,
+        "p95" : 1.688072,
+        "total_mb" : 3.809745
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 11.241376,
+        "p50" : 9.068918,
+        "p95" : 9.441001
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 11.241376,
+        "p50" : 9.068918,
+        "p95" : 9.441001
+      },
+      "first_picture_ms" : 39.898375,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 18.917125,
+        "p50" : 16.659208,
+        "p95" : 16.965541
+      },
+      "judder_ms" : 0.2988743333333339,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 726555,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 3726447,
+        "encoded_frames" : 1803,
+        "encoded_key_frame_bytes" : 35476,
+        "estimate_min_mbps_per_second" : [
+          100,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6,
+          726.6
+        ],
+        "fec_repairs" : 39,
+        "frames_lost" : 0,
+        "frames_sent" : 1803,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 1768,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.314,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 463802,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 75,
+          "packets" : 7050,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 6099826,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 69,
+          "packets" : 7380,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "window-drag",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.242,
+          "p50" : 0.068,
+          "p95" : 0.109
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.138917,
+          "p50" : 0.902375,
+          "p95" : 0.982541
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.117,
+          "p50" : 6.618,
+          "p95" : 6.803
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 0.092,
+            "p50" : 0,
+            "p95" : 0.019
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.016792,
+            "p50" : 0.008625,
+            "p95" : 0.010917
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 3.307667,
+            "p50" : 1.28025,
+            "p95" : 1.35075
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.054,
+            "p50" : 0.031,
+            "p95" : 0.036
+          },
+          "recover" : {
+            "count" : 22,
+            "max" : 0.058,
+            "p50" : 0.016,
+            "p95" : 0.038
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 3.34925,
+          "p50" : 1.320333,
+          "p95" : 1.394375
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.399417,
+          "p50" : 0.150334,
+          "p95" : 0.180542
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 3.34925,
+          "p50" : 1.320333,
+          "p95" : 1.394375
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 31.0116,
+        "p50" : 25.599576,
+        "p95" : 31.0116,
+        "total_mb" : 61.073756
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 6,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 11.855376,
+        "p50" : 10.194126,
+        "p95" : 10.946875
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 11.855376,
+        "p50" : 10.194126,
+        "p95" : 10.946875
+      },
+      "first_picture_ms" : 67.473293,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 18.923125,
+        "p50" : 16.658958,
+        "p95" : 16.930083
+      },
+      "judder_ms" : 0.2634163333333319,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 2,
+        "capacity_kbps" : 2413786,
+        "dropped_before_encode" : 2,
+        "encoded_bytes" : 89189975,
+        "encoded_frames" : 1802,
+        "encoded_key_frame_bytes" : 251919,
+        "estimate_min_mbps_per_second" : [
+          100,
+          1408.2,
+          1526.5,
+          1526.5,
+          1526.5,
+          1526.5,
+          1526.5,
+          1526.5,
+          1526.5,
+          1526.5,
+          1526.5,
+          1525,
+          1525,
+          1435.5,
+          1435.5,
+          1435.5,
+          1435.5,
+          1435.5,
+          1435.5,
+          1435.5,
+          1332.2,
+          1332.2,
+          1407,
+          1407,
+          1407,
+          1407,
+          1407,
+          1407,
+          2413.8
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 1802,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.604,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 372355,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 6300,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 92298531,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 66685,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "video",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.003,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.263,
+          "p50" : 0.067,
+          "p95" : 0.111
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.646833,
+          "p50" : 1.227584,
+          "p95" : 1.387625
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.798,
+          "p50" : 7.243,
+          "p95" : 7.46
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 0.653,
+            "p50" : 0.368,
+            "p95" : 0.508
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.016291,
+            "p50" : 0.009041,
+            "p95" : 0.011291
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 2.137791,
+            "p50" : 1.449583,
+            "p95" : 1.862417
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.096,
+            "p50" : 0.049,
+            "p95" : 0.061
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 2.2025,
+          "p50" : 1.505333,
+          "p95" : 1.93275
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.348959,
+          "p50" : 0.153834,
+          "p95" : 0.174667
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 2.2025,
+          "p50" : 1.505333,
+          "p95" : 1.93275
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 33.614632,
+        "p50" : 27.885096,
+        "p95" : 33.614632,
+        "total_mb" : 66.480237
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 6,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 16.775542,
+        "p50" : 11.641376,
+        "p95" : 14.359043
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 16.775542,
+        "p50" : 11.641376,
+        "p95" : 14.359043
+      },
+      "first_picture_ms" : 65.408584,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 21.552083,
+        "p50" : 16.6555,
+        "p95" : 19.379541
+      },
+      "judder_ms" : 2.712874333333332,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 1,
+        "capacity_kbps" : 525813,
+        "dropped_before_encode" : 2,
+        "encoded_bytes" : 89174673,
+        "encoded_frames" : 1802,
+        "encoded_key_frame_bytes" : 251919,
+        "estimate_min_mbps_per_second" : [
+          100,
+          1045.1,
+          1045.1,
+          1045.1,
+          1045.1,
+          1045.1,
+          1045.1,
+          1045.1,
+          1045.1,
+          1045.1,
+          762.9,
+          762.9,
+          762.9,
+          762.9,
+          566.4,
+          566.4,
+          566.4,
+          540,
+          540,
+          540,
+          540,
+          540,
+          540,
+          540,
+          540,
+          525.8,
+          525.8,
+          525.8
+        ],
+        "fec_repairs" : 627,
+        "frames_lost" : 0,
+        "frames_sent" : 1802,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 3,
+        "nacks_sent" : 3,
+        "packets_retransmitted" : 3,
+        "parity_packets" : 5839,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.304,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 563428,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 96,
+          "packets" : 9107,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 100464997,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 852,
+          "packets" : 83011,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "video",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.254,
+          "p50" : 0.068,
+          "p95" : 0.111
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.720833,
+          "p50" : 1.250833,
+          "p95" : 1.389042
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.966,
+          "p50" : 7.251,
+          "p95" : 7.483
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 3.501,
+            "p50" : 0.991,
+            "p95" : 1.103
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.016125,
+            "p50" : 0.009333,
+            "p95" : 0.011417
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 7.711791,
+            "p50" : 2.535708,
+            "p95" : 5.256792
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.263,
+            "p50" : 0.164,
+            "p95" : 0.209
+          },
+          "recover" : {
+            "count" : 443,
+            "max" : 3.501,
+            "p50" : 1.023,
+            "p95" : 1.119
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 7.913583,
+          "p50" : 2.740708,
+          "p95" : 5.467708
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.513334,
+          "p50" : 0.156209,
+          "p95" : 0.184459
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 7.913583,
+          "p50" : 2.740708,
+          "p95" : 5.467708
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 5.13888,
+        "p50" : 0,
+        "p95" : 5.13888,
+        "total_mb" : 1.595968
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 6,
+        "max" : 148.631501,
+        "p50" : 59.466917,
+        "p95" : 148.631501
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 6,
+        "max" : 148.631501,
+        "p50" : 59.466917,
+        "p95" : 148.631501
+      },
+      "first_picture_ms" : 45.649543,
+      "gap_ms" : {
+        "count" : 5,
+        "max" : 3133.371917,
+        "p50" : 2987.710042,
+        "p95" : 3133.371917
+      },
+      "judder_ms" : 133.37191699999994,
+      "media" : {
+        "admission_deferrals" : 3,
+        "capacity_kbps" : 81942,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 2620002,
+        "encoded_frames" : 52,
+        "encoded_key_frame_bytes" : 103147,
+        "estimate_min_mbps_per_second" : [
+          44.5,
+          -1,
+          -1,
+          44.5,
+          -1,
+          44.1,
+          -1,
+          48,
+          -1,
+          -1,
+          48,
+          -1,
+          48,
+          -1,
+          48,
+          -1,
+          52.6,
+          -1,
+          54.5,
+          -1,
+          -1
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 52,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 5,
+        "packets_retransmitted" : 37,
+        "parity_packets" : 123,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 0.931,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 30462,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 384,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 2942671,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 2173,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "test-cards",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 6,
+          "max" : 0.006,
+          "p50" : 0.003,
+          "p95" : 0.006
+        },
+        "capture_queue" : {
+          "count" : 6,
+          "max" : 0.26,
+          "p50" : 0.245,
+          "p95" : 0.26
+        },
+        "decode" : {
+          "count" : 6,
+          "max" : 5.477916,
+          "p50" : 3.06275,
+          "p95" : 5.477916
+        },
+        "decode_queue" : {
+          "count" : 6,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 6,
+          "max" : 10.579,
+          "p50" : 8.653,
+          "p95" : 10.579
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 6,
+            "max" : 130.798,
+            "p50" : 46.16,
+            "p95" : 130.798
+          },
+          "hand_off" : {
+            "count" : 6,
+            "max" : 0.016125,
+            "p50" : 0.014417,
+            "p95" : 0.016125
+          },
+          "network" : {
+            "count" : 6,
+            "max" : 0.484334,
+            "p50" : 0.41075,
+            "p95" : 0.484334
+          },
+          "queue" : {
+            "count" : 6,
+            "max" : 0.394,
+            "p50" : 0.129,
+            "p95" : 0.394
+          },
+          "send" : {
+            "count" : 6,
+            "max" : 130.986,
+            "p50" : 46.327,
+            "p95" : 130.986
+          }
+        },
+        "network_residual" : {
+          "count" : 6,
+          "max" : 131.822959,
+          "p50" : 46.900833,
+          "p95" : 131.822959
+        },
+        "render_queue" : {
+          "count" : 6,
+          "max" : 0.521168,
+          "p50" : 0.491626,
+          "p95" : 0.521168
+        },
+        "send" : {
+          "count" : 6,
+          "max" : 131.822959,
+          "p50" : 46.900833,
+          "p95" : 131.822959
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 0.3,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 5.51036,
+        "p50" : 0,
+        "p95" : 5.51036,
+        "total_mb" : 1.728705
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 6,
+        "max" : 37.707125,
+        "p50" : 20.039751,
+        "p95" : 37.707125
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 6,
+        "max" : 37.707125,
+        "p50" : 20.039751,
+        "p95" : 37.707125
+      },
+      "first_picture_ms" : 44.340376,
+      "gap_ms" : {
+        "count" : 5,
+        "max" : 3024.175416,
+        "p50" : 2996.127458,
+        "p95" : 3024.175416
+      },
+      "judder_ms" : 24.17541600000004,
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 1078123,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 2620381,
+        "encoded_frames" : 52,
+        "encoded_key_frame_bytes" : 103147,
+        "estimate_min_mbps_per_second" : [
+          100,
+          -1,
+          -1,
+          460.3,
+          -1,
+          -1,
+          591,
+          -1,
+          591,
+          -1,
+          -1,
+          591,
+          -1,
+          655.6,
+          -1,
+          -1,
+          1190.6,
+          -1,
+          1190.6,
+          -1,
+          1190.6,
+          -1
+        ],
+        "fec_repairs" : 8,
+        "frames_lost" : 0,
+        "frames_sent" : 52,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 178,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 4.358,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 29156,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244
+          ],
+          "lost" : 6,
+          "packets" : 293,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 2963168,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 23,
+          "packets" : 2220,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 2,
+      "resolution" : "R1",
+      "scene" : "test-cards",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 6,
+          "max" : 0.003,
+          "p50" : 0.003,
+          "p95" : 0.003
+        },
+        "capture_queue" : {
+          "count" : 6,
+          "max" : 0.255,
+          "p50" : 0.24,
+          "p95" : 0.255
+        },
+        "decode" : {
+          "count" : 6,
+          "max" : 4.760375,
+          "p50" : 2.826542,
+          "p95" : 4.760375
+        },
+        "decode_queue" : {
+          "count" : 6,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 6,
+          "max" : 10.562,
+          "p50" : 8.701,
+          "p95" : 10.562
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 6,
+            "max" : 8.081,
+            "p50" : 1.71,
+            "p95" : 8.081
+          },
+          "hand_off" : {
+            "count" : 6,
+            "max" : 0.01575,
+            "p50" : 0.014125,
+            "p95" : 0.01575
+          },
+          "network" : {
+            "count" : 6,
+            "max" : 10.730292,
+            "p50" : 7.050792,
+            "p95" : 10.730292
+          },
+          "queue" : {
+            "count" : 6,
+            "max" : 2.105,
+            "p50" : 0.739,
+            "p95" : 2.105
+          },
+          "recover" : {
+            "count" : 4,
+            "max" : 8.081,
+            "p50" : 1.71,
+            "p95" : 8.081
+          },
+          "send" : {
+            "count" : 6,
+            "max" : 9.618,
+            "p50" : 0,
+            "p95" : 9.618
+          }
+        },
+        "network_residual" : {
+          "count" : 6,
+          "max" : 21.829041,
+          "p50" : 7.803917,
+          "p95" : 21.829041
+        },
+        "render_queue" : {
+          "count" : 6,
+          "max" : 0.480584,
+          "p50" : 0.344418,
+          "p95" : 0.480584
+        },
+        "send" : {
+          "count" : 6,
+          "max" : 21.829041,
+          "p50" : 7.803917,
+          "p95" : 21.829041
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 0.3,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.04332,
+        "p50" : 0.04304,
+        "p95" : 0.04332,
+        "total_mb" : 0.10226
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 80,
+        "max" : 9.740334,
+        "p50" : 8.766042,
+        "p95" : 9.194542
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 80,
+        "max" : 9.740334,
+        "p50" : 8.766042,
+        "p95" : 9.194542
+      },
+      "first_picture_ms" : 55.484584,
+      "gap_ms" : {
+        "count" : 79,
+        "max" : 251.468709,
+        "p50" : 249.963833,
+        "p95" : 250.671292
+      },
+      "judder_ms" : 0.6712919999999656,
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 591154,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 473828,
+        "encoded_frames" : 601,
+        "encoded_key_frame_bytes" : 180090,
+        "estimate_min_mbps_per_second" : [
+          100,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2,
+          591.2
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 601,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.713,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 121318,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 1854,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 583628,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 1523,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "idle-cursor",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 80,
+          "max" : 0.003,
+          "p50" : 0.001,
+          "p95" : 0.002
+        },
+        "capture_queue" : {
+          "count" : 80,
+          "max" : 0.218,
+          "p50" : 0.075,
+          "p95" : 0.126
+        },
+        "decode" : {
+          "count" : 80,
+          "max" : 1.831666,
+          "p50" : 1.644125,
+          "p95" : 1.744917
+        },
+        "decode_queue" : {
+          "count" : 80,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 80,
+          "max" : 7.057,
+          "p50" : 6.593,
+          "p95" : 6.94
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 80,
+            "max" : 0.016166,
+            "p50" : 0.0095,
+            "p95" : 0.011917
+          },
+          "network" : {
+            "count" : 80,
+            "max" : 0.404834,
+            "p50" : 0.242833,
+            "p95" : 0.284916
+          },
+          "queue" : {
+            "count" : 80,
+            "max" : 0.046,
+            "p50" : 0.025,
+            "p95" : 0.031
+          },
+          "send" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 80,
+          "max" : 0.467,
+          "p50" : 0.276625,
+          "p95" : 0.325417
+        },
+        "render_queue" : {
+          "count" : 80,
+          "max" : 0.313459,
+          "p50" : 0.161084,
+          "p95" : 0.196959
+        },
+        "send" : {
+          "count" : 80,
+          "max" : 0.467,
+          "p50" : 0.276625,
+          "p95" : 0.325417
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 4,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.047168,
+        "p50" : 0.043064,
+        "p95" : 0.047168,
+        "total_mb" : 0.104019
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 80,
+        "max" : 19.940834,
+        "p50" : 9.736542,
+        "p95" : 10.080209
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 80,
+        "max" : 19.940834,
+        "p50" : 9.736542,
+        "p95" : 10.080209
+      },
+      "first_picture_ms" : 53.230417,
+      "gap_ms" : {
+        "count" : 79,
+        "max" : 260.229708,
+        "p50" : 250.006792,
+        "p95" : 250.465042
+      },
+      "judder_ms" : 0.46504199999998264,
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 518689,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 473828,
+        "encoded_frames" : 601,
+        "encoded_key_frame_bytes" : 180090,
+        "estimate_min_mbps_per_second" : [
+          100,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7,
+          518.7
+        ],
+        "fec_repairs" : 1,
+        "frames_lost" : 0,
+        "frames_sent" : 601,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 206,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.739,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 134107,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 24,
+          "packets" : 1905,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 648990,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 16,
+          "packets" : 1584,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "idle-cursor",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 80,
+          "max" : 0.002,
+          "p50" : 0.002,
+          "p95" : 0.002
+        },
+        "capture_queue" : {
+          "count" : 80,
+          "max" : 0.241,
+          "p50" : 0.077,
+          "p95" : 0.128
+        },
+        "decode" : {
+          "count" : 80,
+          "max" : 1.74525,
+          "p50" : 1.624875,
+          "p95" : 1.682792
+        },
+        "decode_queue" : {
+          "count" : 80,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 80,
+          "max" : 6.946,
+          "p50" : 6.557,
+          "p95" : 6.737
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 80,
+            "max" : 0.012333,
+            "p50" : 0.009208,
+            "p95" : 0.01125
+          },
+          "network" : {
+            "count" : 80,
+            "max" : 11.385417,
+            "p50" : 1.272709,
+            "p95" : 1.316083
+          },
+          "queue" : {
+            "count" : 80,
+            "max" : 0.03,
+            "p50" : 0.025,
+            "p95" : 0.03
+          },
+          "send" : {
+            "count" : 80,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 80,
+          "max" : 11.418792,
+          "p50" : 1.305917,
+          "p95" : 1.356417
+        },
+        "render_queue" : {
+          "count" : 80,
+          "max" : 0.205709,
+          "p50" : 0.155084,
+          "p95" : 0.187792
+        },
+        "send" : {
+          "count" : 80,
+          "max" : 11.418792,
+          "p50" : 1.305917,
+          "p95" : 1.356417
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 4,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.0748,
+        "p50" : 0.067136,
+        "p95" : 0.0748,
+        "total_mb" : 0.163025
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 300,
+        "max" : 8.978376,
+        "p50" : 7.887543,
+        "p95" : 8.249751
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 300,
+        "max" : 8.978376,
+        "p50" : 7.887543,
+        "p95" : 8.249751
+      },
+      "first_picture_ms" : 35.420293,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 299,
+        "max" : 100.989958,
+        "p50" : 34.140292,
+        "p95" : 100.302875
+      },
+      "judder_ms" : 0.3028750000000002,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 100000,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 126175,
+        "encoded_frames" : 902,
+        "encoded_key_frame_bytes" : 664,
+        "estimate_min_mbps_per_second" : [
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 902,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.955,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 173578,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 2724,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 266713,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 1858,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "typing",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 300,
+          "max" : 0.003,
+          "p50" : 0.001,
+          "p95" : 0.002
+        },
+        "capture_queue" : {
+          "count" : 300,
+          "max" : 0.632,
+          "p50" : 0.072,
+          "p95" : 0.118
+        },
+        "decode" : {
+          "count" : 300,
+          "max" : 1.113125,
+          "p50" : 0.908208,
+          "p95" : 0.976958
+        },
+        "decode_queue" : {
+          "count" : 300,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 300,
+          "max" : 7.146,
+          "p50" : 6.488,
+          "p95" : 6.749
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 300,
+            "max" : 0.013417,
+            "p50" : 0.008584,
+            "p95" : 0.010459
+          },
+          "network" : {
+            "count" : 300,
+            "max" : 0.357333,
+            "p50" : 0.232583,
+            "p95" : 0.261167
+          },
+          "queue" : {
+            "count" : 300,
+            "max" : 0.043,
+            "p50" : 0.024,
+            "p95" : 0.028
+          },
+          "send" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 300,
+          "max" : 0.405209,
+          "p50" : 0.265333,
+          "p95" : 0.29825
+        },
+        "render_queue" : {
+          "count" : 300,
+          "max" : 0.298876,
+          "p50" : 0.153834,
+          "p95" : 0.175876
+        },
+        "send" : {
+          "count" : 300,
+          "max" : 0.405209,
+          "p50" : 0.265333,
+          "p95" : 0.29825
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 15,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 0.134864,
+        "p50" : 0.095752,
+        "p95" : 0.134864,
+        "total_mb" : 0.229857
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 300,
+        "max" : 14.984751,
+        "p50" : 9.045751,
+        "p95" : 10.59575
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 300,
+        "max" : 14.984751,
+        "p50" : 9.045751,
+        "p95" : 10.59575
+      },
+      "first_picture_ms" : 36.296084,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 299,
+        "max" : 106.478708,
+        "p50" : 38.6085,
+        "p95" : 101.782875
+      },
+      "judder_ms" : 1.7828750000000042,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 100000,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 120976,
+        "encoded_frames" : 858,
+        "encoded_key_frame_bytes" : 664,
+        "estimate_min_mbps_per_second" : [
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 858,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 2,
+        "nacks_sent" : 2,
+        "packets_retransmitted" : 2,
+        "parity_packets" : 309,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.369,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 176207,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 29,
+          "packets" : 2519,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 331489,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 18,
+          "packets" : 1824,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "typing",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 300,
+          "max" : 0.003,
+          "p50" : 0.001,
+          "p95" : 0.002
+        },
+        "capture_queue" : {
+          "count" : 300,
+          "max" : 2.867,
+          "p50" : 0.076,
+          "p95" : 2.055
+        },
+        "decode" : {
+          "count" : 300,
+          "max" : 1.07425,
+          "p50" : 0.901958,
+          "p95" : 0.967666
+        },
+        "decode_queue" : {
+          "count" : 300,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 300,
+          "max" : 6.917,
+          "p50" : 6.488,
+          "p95" : 6.712
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 300,
+            "max" : 0.015042,
+            "p50" : 0.008542,
+            "p95" : 0.010417
+          },
+          "network" : {
+            "count" : 300,
+            "max" : 6.507917,
+            "p50" : 1.26675,
+            "p95" : 1.311542
+          },
+          "queue" : {
+            "count" : 300,
+            "max" : 0.148,
+            "p50" : 0.027,
+            "p95" : 0.032
+          },
+          "send" : {
+            "count" : 300,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 300,
+          "max" : 6.545792,
+          "p50" : 1.303375,
+          "p95" : 1.351291
+        },
+        "render_queue" : {
+          "count" : 300,
+          "max" : 0.226001,
+          "p50" : 0.151793,
+          "p95" : 0.177501
+        },
+        "send" : {
+          "count" : 300,
+          "max" : 6.545792,
+          "p50" : 1.303375,
+          "p95" : 1.351291
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 15,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 2.66792,
+        "p50" : 1.392824,
+        "p95" : 2.66792,
+        "total_mb" : 3.760862
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 10,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 14.741167,
+        "p50" : 8.133918,
+        "p95" : 8.400542
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 14.741167,
+        "p50" : 8.133918,
+        "p95" : 8.400542
+      },
+      "first_picture_ms" : 58.057792,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 22.548166,
+        "p50" : 16.662125,
+        "p95" : 16.880167
+      },
+      "judder_ms" : 0.2135003333333323,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 7,
+        "capacity_kbps" : 480807,
+        "dropped_before_encode" : 6,
+        "encoded_bytes" : 5995897,
+        "encoded_frames" : 1798,
+        "encoded_key_frame_bytes" : 193511,
+        "estimate_min_mbps_per_second" : [
+          10.2,
+          14,
+          14,
+          27.6,
+          56.5,
+          115.7,
+          236.9,
+          251.7,
+          251.7,
+          251.7,
+          319,
+          319,
+          319,
+          319,
+          319,
+          557.8,
+          557.8,
+          557.8,
+          557.8,
+          557.8,
+          557.8,
+          557.8,
+          557.8,
+          557.8,
+          480.8,
+          480.8,
+          480.8,
+          480.8
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 1798,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 2,
+        "nacks_sent" : 14,
+        "packets_retransmitted" : 40,
+        "parity_packets" : 614,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.746,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 379265,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 5947,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 7198113,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 7746,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "scroll",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.251,
+          "p50" : 0.067,
+          "p95" : 0.109
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.662583,
+          "p50" : 0.913541,
+          "p95" : 0.99025
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.536,
+          "p50" : 6.677,
+          "p95" : 6.838
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 2.814,
+            "p50" : 0,
+            "p95" : 0.067
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.01575,
+            "p50" : 0.008959,
+            "p95" : 0.010833
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 2.818208,
+            "p50" : 0.268167,
+            "p95" : 0.33875
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.506,
+            "p50" : 0.027,
+            "p95" : 0.031
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 3.795,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 5.525375,
+          "p50" : 0.3055,
+          "p95" : 0.377292
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.427876,
+          "p50" : 0.150959,
+          "p95" : 0.171209
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 5.525375,
+          "p50" : 0.3055,
+          "p95" : 0.377292
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 3.330768,
+        "p50" : 1.95988,
+        "p95" : 3.330768,
+        "total_mb" : 5.13816
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 17.665792,
+        "p50" : 9.176918,
+        "p95" : 9.553459
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 17.665792,
+        "p50" : 9.176918,
+        "p95" : 9.553459
+      },
+      "first_picture_ms" : 52.758376,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 25.196583,
+        "p50" : 16.661333,
+        "p95" : 16.985999
+      },
+      "judder_ms" : 0.3193323333333318,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 795491,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 6003942,
+        "encoded_frames" : 1803,
+        "encoded_key_frame_bytes" : 193511,
+        "estimate_min_mbps_per_second" : [
+          100,
+          1043.3,
+          1043.3,
+          1043.3,
+          1043.3,
+          1043.3,
+          1043.3,
+          1043.3,
+          1043.3,
+          1043.3,
+          1043.3,
+          1043.3,
+          1043.3,
+          1043.3,
+          976.6,
+          976.6,
+          976.6,
+          976.6,
+          976.6,
+          976.6,
+          976.6,
+          976.6,
+          976.6,
+          976.6,
+          795.5,
+          795.5,
+          795.5,
+          795.5,
+          795.5
+        ],
+        "fec_repairs" : 51,
+        "frames_lost" : 0,
+        "frames_sent" : 1803,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 1842,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.58,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 458721,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 70,
+          "packets" : 6757,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 8636723,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 90,
+          "packets" : 9115,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "scroll",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.246,
+          "p50" : 0.068,
+          "p95" : 0.11
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.641041,
+          "p50" : 0.91675,
+          "p95" : 0.989542
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.505,
+          "p50" : 6.673,
+          "p95" : 6.835
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 1.51,
+            "p50" : 0,
+            "p95" : 0.078
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.015708,
+            "p50" : 0.008792,
+            "p95" : 0.010625
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 7.859,
+            "p50" : 1.30925,
+            "p95" : 1.386875
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.525,
+            "p50" : 0.034,
+            "p95" : 0.04
+          },
+          "recover" : {
+            "count" : 31,
+            "max" : 1.51,
+            "p50" : 0.033,
+            "p95" : 1.509
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 8.364458,
+          "p50" : 1.351875,
+          "p95" : 1.437292
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.448917,
+          "p50" : 0.151501,
+          "p95" : 0.186042
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 8.364458,
+          "p50" : 1.351875,
+          "p95" : 1.437292
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 1.149088,
+        "p50" : 1.060792,
+        "p95" : 1.149088,
+        "total_mb" : 2.510192
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 9.052584,
+        "p50" : 8.096834,
+        "p95" : 8.372126
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 9.052584,
+        "p50" : 8.096834,
+        "p95" : 8.372126
+      },
+      "first_picture_ms" : 39.840125,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 17.577583,
+        "p50" : 16.661125,
+        "p95" : 16.883292
+      },
+      "judder_ms" : 0.216625333333333,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 285561,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 3726447,
+        "encoded_frames" : 1803,
+        "encoded_key_frame_bytes" : 35476,
+        "estimate_min_mbps_per_second" : [
+          100,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6,
+          285.6
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 1803,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.67,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 338024,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 5444,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 4075030,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 5430,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "window-drag",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.244,
+          "p50" : 0.068,
+          "p95" : 0.11
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.174208,
+          "p50" : 0.917,
+          "p95" : 0.991875
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.165,
+          "p50" : 6.661,
+          "p95" : 6.832
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 0.069,
+            "p50" : 0,
+            "p95" : 0.032
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.0165,
+            "p50" : 0.008917,
+            "p95" : 0.011
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 0.424958,
+            "p50" : 0.254209,
+            "p95" : 0.302833
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.066,
+            "p50" : 0.026,
+            "p95" : 0.03
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 0.485333,
+          "p50" : 0.289041,
+          "p95" : 0.34075
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.320334,
+          "p50" : 0.153042,
+          "p95" : 0.172876
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 0.485333,
+          "p50" : 0.289041,
+          "p95" : 0.34075
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 1.698064,
+        "p50" : 1.600808,
+        "p95" : 1.698064,
+        "total_mb" : 3.80676
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 11.747084,
+        "p50" : 9.152584,
+        "p95" : 9.488459
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 11.747084,
+        "p50" : 9.152584,
+        "p95" : 9.488459
+      },
+      "first_picture_ms" : 40.871542,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 18.850375,
+        "p50" : 16.658749,
+        "p95" : 16.925125
+      },
+      "judder_ms" : 0.25845833333333346,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 747314,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 3726447,
+        "encoded_frames" : 1803,
+        "encoded_key_frame_bytes" : 35476,
+        "estimate_min_mbps_per_second" : [
+          100,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3,
+          747.3
+        ],
+        "fec_repairs" : 34,
+        "frames_lost" : 0,
+        "frames_sent" : 1803,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 1769,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.236,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 463918,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 75,
+          "packets" : 7057,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 6094757,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 69,
+          "packets" : 7355,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "window-drag",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.002,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.296,
+          "p50" : 0.068,
+          "p95" : 0.11
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.124292,
+          "p50" : 0.918417,
+          "p95" : 0.985875
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.038,
+          "p50" : 6.675,
+          "p95" : 6.843
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 0.079,
+            "p50" : 0,
+            "p95" : 0
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.0145,
+            "p50" : 0.008917,
+            "p95" : 0.01075
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 3.439083,
+            "p50" : 1.286125,
+            "p95" : 1.348667
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.101,
+            "p50" : 0.032,
+            "p95" : 0.037
+          },
+          "recover" : {
+            "count" : 20,
+            "max" : 0.065,
+            "p50" : 0,
+            "p95" : 0.035
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 3.487458,
+          "p50" : 1.327375,
+          "p95" : 1.393375
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.337209,
+          "p50" : 0.152959,
+          "p95" : 0.185959
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 3.487458,
+          "p50" : 1.327375,
+          "p95" : 1.393375
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 31.0114,
+        "p50" : 25.59996,
+        "p95" : 31.0114,
+        "total_mb" : 61.073783
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 6,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 12.309168,
+        "p50" : 10.244042,
+        "p95" : 10.928709
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 12.309168,
+        "p50" : 10.244042,
+        "p95" : 10.928709
+      },
+      "first_picture_ms" : 67.027876,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 18.498209,
+        "p50" : 16.656375,
+        "p95" : 16.948166
+      },
+      "judder_ms" : 0.28149933333333266,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 2,
+        "capacity_kbps" : 1418516,
+        "dropped_before_encode" : 2,
+        "encoded_bytes" : 89189975,
+        "encoded_frames" : 1802,
+        "encoded_key_frame_bytes" : 251919,
+        "estimate_min_mbps_per_second" : [
+          80.8,
+          138.6,
+          287.1,
+          594.1,
+          1201.8,
+          1517.2,
+          1517.2,
+          1517.2,
+          1517.2,
+          1517.2,
+          1517.2,
+          1486.4,
+          1486.4,
+          1442.9,
+          1442.9,
+          1442.9,
+          1983.9,
+          1983.9,
+          1983.9,
+          1983.9,
+          1983.9,
+          1983.9,
+          1983.9,
+          1983.9,
+          1983.9,
+          1561.7,
+          1561.7,
+          1418.5
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 1802,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 1.643,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 374054,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 6348,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 92293009,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 66672,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "video",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.003,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.263,
+          "p50" : 0.068,
+          "p95" : 0.11
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.735667,
+          "p50" : 1.225791,
+          "p95" : 1.374375
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 8.025,
+          "p50" : 7.273,
+          "p95" : 7.485
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 0.595,
+            "p50" : 0.359,
+            "p95" : 0.49
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.017958,
+            "p50" : 0.009167,
+            "p95" : 0.011542
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 2.444791,
+            "p50" : 1.458292,
+            "p95" : 1.848666
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.129,
+            "p50" : 0.05,
+            "p95" : 0.063
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 2.540625,
+          "p50" : 1.525084,
+          "p95" : 1.92025
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.365292,
+          "p50" : 0.153501,
+          "p95" : 0.177584
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 2.540625,
+          "p50" : 1.525084,
+          "p95" : 1.92025
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 33.63224,
+        "p50" : 27.956864,
+        "p95" : 33.63224,
+        "total_mb" : 66.312268
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 6,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 1200,
+        "max" : 15.388084,
+        "p50" : 11.361459,
+        "p95" : 14.248918
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 1200,
+        "max" : 15.388084,
+        "p50" : 11.361459,
+        "p95" : 14.248918
+      },
+      "first_picture_ms" : 65.497167,
+      "freezes" : {
+        "count" : 0,
+        "pauses" : 0,
+        "pauses_total_ms" : 0,
+        "per_minute" : 0,
+        "ratio" : 0,
+        "total_ms" : 0
+      },
+      "gap_ms" : {
+        "count" : 1199,
+        "max" : 20.480875,
+        "p50" : 16.662208,
+        "p95" : 19.493125
+      },
+      "judder_ms" : 2.8264583333333313,
+      "long_gaps" : {
+        "over250_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        },
+        "over500_ms" : {
+          "count" : 0,
+          "total_ms" : 0
+        }
+      },
+      "media" : {
+        "admission_deferrals" : 1,
+        "capacity_kbps" : 581539,
+        "dropped_before_encode" : 2,
+        "encoded_bytes" : 89174673,
+        "encoded_frames" : 1802,
+        "encoded_key_frame_bytes" : 251919,
+        "estimate_min_mbps_per_second" : [
+          100,
+          1009,
+          1072.2,
+          1072.2,
+          1072.2,
+          1072.2,
+          1072.2,
+          1072.2,
+          1072.2,
+          1072.2,
+          574.4,
+          574.4,
+          574.4,
+          574.3,
+          574.3,
+          574.3,
+          574.3,
+          572.2,
+          572.2,
+          572.2,
+          572.2,
+          572.2,
+          572.2,
+          572.2,
+          581.5,
+          581.5,
+          581.5,
+          581.5
+        ],
+        "fec_repairs" : 551,
+        "frames_lost" : 0,
+        "frames_sent" : 1802,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 3,
+        "nacks_sent" : 4,
+        "packets_retransmitted" : 5,
+        "parity_packets" : 5229,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 3.076,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 545756,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244,
+            413,
+            495,
+            499,
+            522,
+            571,
+            581,
+            600,
+            805,
+            864,
+            1004
+          ],
+          "lost" : 92,
+          "packets" : 8662,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 100253472,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 740,
+          "packets" : 72407,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "video",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 1200,
+          "max" : 0.007,
+          "p50" : 0.001,
+          "p95" : 0.001
+        },
+        "capture_queue" : {
+          "count" : 1200,
+          "max" : 0.253,
+          "p50" : 0.068,
+          "p95" : 0.111
+        },
+        "decode" : {
+          "count" : 1200,
+          "max" : 1.63175,
+          "p50" : 1.245458,
+          "p95" : 1.375291
+        },
+        "decode_queue" : {
+          "count" : 1200,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 1200,
+          "max" : 7.817,
+          "p50" : 7.272,
+          "p95" : 7.502
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 1200,
+            "max" : 3.009,
+            "p50" : 0.852,
+            "p95" : 1.091
+          },
+          "hand_off" : {
+            "count" : 1200,
+            "max" : 0.017041,
+            "p50" : 0.009333,
+            "p95" : 0.011542
+          },
+          "network" : {
+            "count" : 1200,
+            "max" : 6.662958,
+            "p50" : 2.299958,
+            "p95" : 5.177041
+          },
+          "queue" : {
+            "count" : 1200,
+            "max" : 0.266,
+            "p50" : 0.164,
+            "p95" : 0.205
+          },
+          "recover" : {
+            "count" : 373,
+            "max" : 3.009,
+            "p50" : 0.91,
+            "p95" : 1.114
+          },
+          "send" : {
+            "count" : 1200,
+            "max" : 0,
+            "p50" : 0,
+            "p95" : 0
+          }
+        },
+        "network_residual" : {
+          "count" : 1200,
+          "max" : 6.792416,
+          "p50" : 2.491375,
+          "p95" : 5.382792
+        },
+        "render_queue" : {
+          "count" : 1200,
+          "max" : 0.439209,
+          "p50" : 0.156084,
+          "p95" : 0.182376
+        },
+        "send" : {
+          "count" : 1200,
+          "max" : 6.792416,
+          "p50" : 2.491375,
+          "p95" : 5.382792
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 60,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 5.138904,
+        "p50" : 0,
+        "p95" : 5.138904,
+        "total_mb" : 1.59724
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 6,
+        "max" : 29.088126,
+        "p50" : 18.258542,
+        "p95" : 29.088126
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 6,
+        "max" : 29.088126,
+        "p50" : 18.258542,
+        "p95" : 29.088126
+      },
+      "first_picture_ms" : 40.648876,
+      "gap_ms" : {
+        "count" : 5,
+        "max" : 3016.649125,
+        "p50" : 2998.890667,
+        "p95" : 3016.649125
+      },
+      "judder_ms" : 16.649124999999913,
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 666799,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 2620381,
+        "encoded_frames" : 52,
+        "encoded_key_frame_bytes" : 103147,
+        "estimate_min_mbps_per_second" : [
+          100,
+          -1,
+          -1,
+          132.8,
+          -1,
+          137.3,
+          -1,
+          137.3,
+          -1,
+          214.8,
+          -1,
+          349.9,
+          -1,
+          357.8,
+          -1,
+          357.8,
+          -1,
+          -1,
+          432.3,
+          -1
+        ],
+        "fec_repairs" : 0,
+        "frames_lost" : 0,
+        "frames_sent" : 52,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 0,
+        "nacks_sent" : 0,
+        "packets_retransmitted" : 0,
+        "parity_packets" : 0,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 2.047,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N0",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 22576,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 242,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 2723587,
+          "first_losses" : [
+
+          ],
+          "lost" : 0,
+          "packets" : 2007,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "test-cards",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 6,
+          "max" : 0.004,
+          "p50" : 0.003,
+          "p95" : 0.004
+        },
+        "capture_queue" : {
+          "count" : 6,
+          "max" : 0.251,
+          "p50" : 0.241,
+          "p95" : 0.251
+        },
+        "decode" : {
+          "count" : 6,
+          "max" : 4.943833,
+          "p50" : 2.917083,
+          "p95" : 4.943833
+        },
+        "decode_queue" : {
+          "count" : 6,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 6,
+          "max" : 10.511,
+          "p50" : 8.805,
+          "p95" : 10.511
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 6,
+            "max" : 9.962,
+            "p50" : 3.25,
+            "p95" : 9.962
+          },
+          "hand_off" : {
+            "count" : 6,
+            "max" : 0.016083,
+            "p50" : 0.014833,
+            "p95" : 0.016083
+          },
+          "network" : {
+            "count" : 6,
+            "max" : 3.322083,
+            "p50" : 0.9865,
+            "p95" : 3.322083
+          },
+          "queue" : {
+            "count" : 6,
+            "max" : 0.408,
+            "p50" : 0.15,
+            "p95" : 0.408
+          },
+          "send" : {
+            "count" : 6,
+            "max" : 11.287,
+            "p50" : 4.776,
+            "p95" : 11.287
+          }
+        },
+        "network_residual" : {
+          "count" : 6,
+          "max" : 13.008917,
+          "p50" : 5.983083,
+          "p95" : 13.008917
+        },
+        "render_queue" : {
+          "count" : 6,
+          "max" : 0.439209,
+          "p50" : 0.426918,
+          "p95" : 0.439209
+        },
+        "send" : {
+          "count" : 6,
+          "max" : 13.008917,
+          "p50" : 5.983083,
+          "p95" : 13.008917
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 0.3,
+      "valid" : true
+    },
+    {
+      "bitrate_mbps" : {
+        "max" : 5.890736,
+        "p50" : 0,
+        "p95" : 5.890736,
+        "total_mb" : 1.77502
+      },
+      "codec_errors" : 0,
+      "drops" : {
+        "capture" : 0,
+        "encoder" : 4,
+        "jitter" : 0,
+        "network" : 0
+      },
+      "e2e_endpoint" : "committed",
+      "e2e_ms" : {
+        "count" : 6,
+        "max" : 37.107251,
+        "p50" : 23.193875,
+        "p95" : 37.107251
+      },
+      "e2e_outside_jitter_buffer_ms" : {
+        "count" : 6,
+        "max" : 37.107251,
+        "p50" : 23.193875,
+        "p95" : 37.107251
+      },
+      "first_picture_ms" : 45.134917,
+      "gap_ms" : {
+        "count" : 5,
+        "max" : 3023.604542,
+        "p50" : 2995.425667,
+        "p95" : 3023.604542
+      },
+      "judder_ms" : 23.604542000000038,
+      "media" : {
+        "admission_deferrals" : 0,
+        "capacity_kbps" : 622291,
+        "dropped_before_encode" : 0,
+        "encoded_bytes" : 2620381,
+        "encoded_frames" : 52,
+        "encoded_key_frame_bytes" : 103147,
+        "estimate_min_mbps_per_second" : [
+          100,
+          -1,
+          -1,
+          480,
+          -1,
+          564.9,
+          -1,
+          564.9,
+          -1,
+          -1,
+          564.9,
+          -1,
+          654.4,
+          -1,
+          654.4,
+          -1,
+          654.4,
+          -1,
+          654.4,
+          -1
+        ],
+        "fec_repairs" : 6,
+        "frames_lost" : 0,
+        "frames_sent" : 52,
+        "keyframes" : 1,
+        "ltr_refresh_keyframes" : 0,
+        "ltr_refreshes" : 0,
+        "nack_repairs" : 1,
+        "nacks_sent" : 1,
+        "packets_retransmitted" : 1,
+        "parity_packets" : 172,
+        "requested_keyframes" : 0,
+        "requested_refreshes" : 0,
+        "round_trip_ms" : 4.196,
+        "stale_ltr_acknowledgements" : 0,
+        "stalled_tiles" : 0,
+        "tiles_skipped" : 0
+      },
+      "network" : "N3",
+      "relay" : {
+        "feedback" : {
+          "bytes" : 28192,
+          "first_losses" : [
+            28,
+            56,
+            61,
+            106,
+            117,
+            244
+          ],
+          "lost" : 6,
+          "packets" : 283,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        },
+        "media" : {
+          "bytes" : 2954250,
+          "first_losses" : [
+            172,
+            212,
+            398,
+            740,
+            752,
+            763,
+            798,
+            1022,
+            1109,
+            1113,
+            1150,
+            1215,
+            1277,
+            1280,
+            1296,
+            1416
+          ],
+          "lost" : 22,
+          "packets" : 2177,
+          "queue_overflow" : 0,
+          "send_failures" : 0
+        }
+      },
+      "repetition" : 3,
+      "resolution" : "R1",
+      "scene" : "test-cards",
+      "seed" : 7,
+      "shown_ratio" : 1,
+      "skipped_versions" : 0,
+      "stages_ms" : {
+        "capture" : {
+          "count" : 6,
+          "max" : 0.004,
+          "p50" : 0.003,
+          "p95" : 0.004
+        },
+        "capture_queue" : {
+          "count" : 6,
+          "max" : 0.242,
+          "p50" : 0.237,
+          "p95" : 0.242
+        },
+        "decode" : {
+          "count" : 6,
+          "max" : 4.761459,
+          "p50" : 2.828667,
+          "p95" : 4.761459
+        },
+        "decode_queue" : {
+          "count" : 6,
+          "max" : 0,
+          "p50" : 0,
+          "p95" : 0
+        },
+        "encode" : {
+          "count" : 6,
+          "max" : 10.661,
+          "p50" : 8.864,
+          "p95" : 10.661
+        },
+        "media" : {
+          "assemble" : {
+            "count" : 6,
+            "max" : 9.523,
+            "p50" : 2.306,
+            "p95" : 9.523
+          },
+          "hand_off" : {
+            "count" : 6,
+            "max" : 0.01675,
+            "p50" : 0.0155,
+            "p95" : 0.01675
+          },
+          "network" : {
+            "count" : 6,
+            "max" : 7.620875,
+            "p50" : 6.954875,
+            "p95" : 7.620875
+          },
+          "queue" : {
+            "count" : 6,
+            "max" : 2.209,
+            "p50" : 0.707,
+            "p95" : 2.209
+          },
+          "recover" : {
+            "count" : 4,
+            "max" : 9.523,
+            "p50" : 2.641,
+            "p95" : 9.523
+          },
+          "send" : {
+            "count" : 6,
+            "max" : 11.936,
+            "p50" : 2.912,
+            "p95" : 11.936
+          }
+        },
+        "network_residual" : {
+          "count" : 6,
+          "max" : 21.116083,
+          "p50" : 10.65325,
+          "p95" : 21.116083
+        },
+        "render_queue" : {
+          "count" : 6,
+          "max" : 0.479376,
+          "p50" : 0.338209,
+          "p95" : 0.479376
+        },
+        "send" : {
+          "count" : 6,
+          "max" : 21.116083,
+          "p50" : 10.65325,
+          "p95" : 21.116083
+        }
+      },
+      "system" : "codevisor-v2",
+      "unreadable_fraction" : 0,
+      "updates_per_s" : 0.3,
+      "valid" : true
+    }
+  ],
+  "run" : {
+    "git_sha" : "aa674c0c1901a8006066dfe9f4a6510a1f476507",
+    "id" : "gha-51315834939-1-core-v2",
+    "method" : {
+      "duration_s" : 30,
+      "plan" : "core-v2",
+      "repetitions" : 3,
+      "warm_up_s" : 10
+    },
+    "started_at" : "2026-12-23T11:05:14Z",
+    "tier" : 1,
+    "trigger" : "nightly"
+  },
+  "schema" : "codevisor.screen-sharing.bench/v1"
+}
