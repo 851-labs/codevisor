@@ -121,7 +121,11 @@ impl Drop for WebView {
             context.disconnect(handler);
         }
         self.web.stop_loading();
+        // GTK queues close asynchronously. The last tab also owns the GTK
+        // pump, so unmap the X11 child before that pump can stop.
+        self.host.hide();
         self.host.close();
+        self.host.display().flush();
     }
 }
 
