@@ -11,10 +11,11 @@ const lostAfterTurn = async () => {
   await world.manager.checkpoint("mac-1")
   expect(world.calls.some((call) => call.path === "/v1/sandbox-archive")).toBe(false)
   await world.manager.checkpoint("sandbox-device")
-  expect(world.calls.find((call) => call.path === "/v1/sandbox-archive")?.body).toMatchObject({
+  const request = world.calls.find((call) => call.path === "/v1/sandbox-archive")?.body
+  expect(request).not.toHaveProperty("remoteProjectId")
+  expect(request).toMatchObject({
     checkpoint: true,
     workspaceId: original.workspaceId,
-    remoteProjectId: original.remoteProjectId,
     recipients: [{ deviceId: "mac-1" }]
   })
   world.presences.splice(1)

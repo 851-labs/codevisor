@@ -1,8 +1,13 @@
 import { TranscriptPage, type OpenSessionRequest, type SessionSummary } from "@codevisor/api"
 import { chatAddress, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
-import { cloudChat, cloudChatEvent } from "@codevisor/cloud-db/schema"
-import { and, asc, eq, gt } from "drizzle-orm"
+import {
+  cloudChat,
+  cloudChatEvent,
+  runnerWorkspace,
+  sandboxRecord
+} from "@codevisor/cloud-db/schema"
+import { and, asc, eq, gt, sql } from "drizzle-orm"
 import { Schema } from "effect"
 
 import type { AuthenticatedMachine } from "../machine-auth.js"
@@ -15,6 +20,23 @@ import { decodeChatValues, initialChatValues } from "./postgres-chat-rows.js"
 export interface SessionAccess extends AuthenticatedMachine {
   readonly chatId: string
   readonly cipher: ChatCipher
+}
+
+const workspaceForMachine = async (tx: CloudQueries, userId: string, deviceId: string) => {
+  const [workspace] = await tx
+    .select({ id: runnerWorkspace.id })
+    .from(runnerWorkspace)
+    .innerJoin(
+      sandboxRecord,
+      and(eq(sandboxRecord.userId, userId), eq(runnerWorkspace.sandboxId, sandboxRecord.id))
+    )
+    .where(
+      and(
+        eq(runnerWorkspace.userId, userId),
+        sql`${sandboxRecord.record}::jsonb->>'deviceId' = ${deviceId}`
+      )
+    )
+  return workspace?.id
 }
 
 const createIfMissing = async (
@@ -59,6 +81,7 @@ const createIfMissing = async (
       userId,
       deviceId,
       harnessId: session.harnessId,
+      workspaceId: await workspaceForMachine(tx, userId, deviceId),
       updatedAt: now,
       sealedValues
     })

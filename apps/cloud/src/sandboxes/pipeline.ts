@@ -28,6 +28,7 @@ import { sandboxReach } from "./sandbox-reach.js"
 import { SETUP_HEARTBEAT_MS } from "./setup-lease.js"
 import { stepper } from "./setup-steps.js"
 import { cleanFailedProvision } from "./teardown.js"
+import { workspaceFor } from "./workspace-recovery.js"
 import { startRequestedAgent } from "./workspace.js"
 
 const JOIN_TIMEOUT_MS = 3 * 60 * 1000
@@ -231,7 +232,7 @@ const finishSetup = async (
     await record.replace({ ...withAgent, ...started })
   }
   const restoring = record.current()
-  if (restoring.restoreFrom !== undefined) {
+  if (restoring.restoreFrom !== undefined && !(restoring.runner && restoring.cloudRecovery)) {
     if (restoring.setupAction !== "restored") {
       await restoreFromPackage(
         deps,
@@ -248,7 +249,7 @@ const finishSetup = async (
     if (restoring.restoreFrom === restoring.id) {
       if (restoring.deviceId)
         await deps.services.store.releaseArchive(deps.userId, restoring.id, restoring.deviceId)
-    } else {
+    } else if (!restoring.runner) {
       await deps.services.store.removeArchive(deps.userId, restoring.restoreFrom)
       await deps.records.remove(restoring.restoreFrom)
     }
@@ -269,11 +270,21 @@ const finishSetup = async (
     ...(replacingDevice
       ? { previousDeviceIds: [...(ready.previousDeviceIds ?? []), replacingDevice] }
       : {}),
-    ...(restoreFrom === ready.id ? { checkpointAt: deps.services.runtime.clock.now() } : {}),
+    ...(ready.runner && restoreFrom ? { cloudRecovery: true, hasSavedWork: false } : {}),
+    ...(restoreFrom && !ready.runner && restoreFrom === ready.id
+      ? { checkpointAt: deps.services.runtime.clock.now() }
+      : {}),
     ...(restoreFrom && restoreFrom !== ready.id ? { restoreFrom } : {}),
     state: "ready",
     lastActiveAt: isoNow(deps)
   })
+  if (ready.runner && ready.workspaceId && ready.deviceId && (replacingDevice || restoreFrom)) {
+    const workspace = await workspaceFor(deps, record.current())
+    if (workspace)
+      await deps.account
+        .reconnect?.(ready.workspaceId, ready.deviceId, workspace.chatKey)
+        .catch(() => say("A chat will reconnect when it is opened"))
+  }
   if (sandbox.platform === "linux" && !sandbox.runner) {
     deps.services.runtime.detach(
       pushPreferences(reach, deps.environment).catch((cause: unknown) =>

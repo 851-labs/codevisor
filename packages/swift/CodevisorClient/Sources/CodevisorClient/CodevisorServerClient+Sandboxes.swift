@@ -33,6 +33,7 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
   public var projectId: String?
   public var workspaceName: String?
   public var keptInCloud: Bool?
+  public var cloudRecovery: Bool?
   public var destroyWaitsForDevice: Bool?
   public struct Runner: Decodable, Equatable, Sendable {
     public let projectId: String
@@ -51,7 +52,7 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
     case id, name, state, profileId, profileName, accountId, deviceId, remoteProjectId, workspaceId, plan, steps
     case cloneProgress, power, error, restoresWorkspace, projectId, workspaceName, keptInCloud, destroyWaitsForDevice
     case createdOn, archiveMigration, createdAt, archivedAt
-    case harnessId, runner
+    case harnessId, runner, cloudRecovery
     case vendor = "provider"
   }
 

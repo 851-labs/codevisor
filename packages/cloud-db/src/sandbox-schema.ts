@@ -1,4 +1,4 @@
-import { bigint, index, integer, pgTable, primaryKey, text } from "drizzle-orm/pg-core"
+import { bigint, index, integer, pgTable, primaryKey, text, uniqueIndex } from "drizzle-orm/pg-core"
 
 import { user } from "./schema.js"
 
@@ -87,5 +87,20 @@ export const sandboxSetupLog = pgTable(
   (table) => [
     primaryKey({ columns: [table.userId, table.sandboxId, table.seq] }),
     index("sandbox_setup_log_at").on(table.at)
+  ]
+)
+
+export const runnerWorkspace = pgTable(
+  "runner_workspace",
+  {
+    userId: owner(),
+    id: text("id").notNull(),
+    sandboxId: text("sandbox_id").notNull(),
+    keyVersion: integer("key_version").notNull(),
+    sealed: text("sealed").notNull()
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.id] }),
+    uniqueIndex("runner_workspace_placement").on(table.userId, table.sandboxId)
   ]
 )

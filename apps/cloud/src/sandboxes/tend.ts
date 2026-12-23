@@ -31,15 +31,22 @@ export const lostSandbox = async (
     return undefined
   const { providerMachineId: _gone, restoreFrom: _old, power: _paused, ...lost } = sandbox
   if (
-    (sandbox.runner || sandbox.checkpointAt !== undefined) &&
+    !sandbox.runner &&
+    sandbox.checkpointAt !== undefined &&
     sandbox.workspaceId &&
     deviceId &&
     (await deps.services.store.archiveInfo(deps.userId, sandbox.id))
   ) {
     return { ...lost, power: "paused", restoreFrom: sandbox.id, replacingDevice: deviceId }
   }
-  if (sandbox.runner && deviceId && !sandbox.hasSavedWork)
-    return { ...lost, power: "paused", replacingDevice: deviceId }
+  if (sandbox.runner && deviceId)
+    return {
+      ...lost,
+      power: "paused",
+      replacingDevice: deviceId,
+      hasSavedWork: false,
+      cloudRecovery: true
+    }
   return {
     ...lost,
     ...(deviceId ? { replacingDevice: deviceId } : {}),
@@ -48,21 +55,29 @@ export const lostSandbox = async (
   }
 }
 
-export const tendSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
-  if (sandbox.state !== "ready") return
-  if (sandbox.power !== undefined) return
+export const tendSandbox = async (
+  deps: ManagerDeps,
+  sandbox: StoredSandbox
+): Promise<StoredSandbox | undefined> => {
+  if (sandbox.state !== "ready") return undefined
+  if (sandbox.power !== undefined) return undefined
   const providerMachineId = sandbox.providerMachineId
-  if (providerMachineId === undefined) return
+  if (providerMachineId === undefined) return undefined
   const { provider, options } = await connectFor(deps, sandbox)
   const status = await provider.status(providerMachineId)
   if (status.state === "gone") {
     const lost = await lostSandbox(deps, sandbox)
-    if (lost) await deps.records.put(lost)
-    return
+    if (!lost) return undefined
+    if (lost.runner && lost.workspaceId && lost.replacingDevice && lost.profileId) {
+      const activity = await deps.services.store.runnerActivity(deps.userId, lost.replacingDevice)
+      if (activity.live) return lost
+    }
+    await deps.records.put(lost)
+    return undefined
   }
   if (status.state === "stopped") {
     await deps.records.put({ ...sandbox, power: "paused" })
-    return
+    return undefined
   }
   const reach = sandboxReach(provider, sandbox)
   const archived =
@@ -73,7 +88,7 @@ export const tendSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): Pr
     }))
   if (archived) {
     await destroySandbox(deps, sandbox, "workspace")
-    return
+    return undefined
   }
   const now = deps.services.runtime.clock.now()
   const busy = await provider.pausing?.busy?.(providerMachineId)
@@ -92,7 +107,7 @@ export const tendSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): Pr
       ? { ...sandbox, lastActiveAt: new Date(lastActive).toISOString() }
       : sandbox
   if (noted !== sandbox) await deps.records.put(noted)
-  if (activity.lastChat > (noted.checkpointAt ?? 0)) {
+  if (!sandbox.runner && activity.lastChat > (noted.checkpointAt ?? 0)) {
     try {
       noted = await checkpointSandbox(deps, noted, reach)
     } catch (cause) {
@@ -102,18 +117,19 @@ export const tendSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): Pr
   const limit = pauseAfterMs(options)
   if (limit !== undefined && now - lastActive >= limit) {
     await stopSandbox(deps, noted)
-    return
+    return undefined
   }
   const keepAlive = provider.pausing?.keepAlive
   const expiresAt = timeOf(noted.expiresAt)
   if (keepAlive === undefined) {
     if (expiresAt !== 0 && expiresAt - now < CYCLE_MARGIN_MS) await cycle(deps, noted)
-    return
+    return undefined
   }
   const idleDeadline =
     limit === undefined ? Number.POSITIVE_INFINITY : lastActive + limit + BACKSTOP_SLACK_MS
   const extended = await extendActiveLease(provider, noted, now, idleDeadline)
   if (extended !== undefined) await deps.records.put({ ...noted, expiresAt: extended })
+  return undefined
 }
 
 export const extendActiveLease = async (

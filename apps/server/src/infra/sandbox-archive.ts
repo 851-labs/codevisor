@@ -57,7 +57,7 @@ export const storeSandboxArchive = async (
   if (identity === undefined) throw new Error("this sandbox isn't connected to Codevisor Cloud")
   if (request.recipients.length === 0) throw new Error("there's no machine to seal it for")
   let work: unknown
-  if (request.remoteProjectId !== undefined) {
+  if (!request.checkpoint && request.remoteProjectId !== undefined) {
     work = await deps.local.request("POST", `/v1/projects/${request.remoteProjectId}/saved-work`)
   }
   const folder = await mkdtemp(join(tmpdir(), "codevisor-sandbox-archive-"))

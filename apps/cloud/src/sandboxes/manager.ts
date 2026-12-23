@@ -35,6 +35,7 @@ import {
   resumeDestroy
 } from "./teardown.js"
 import { lostSandbox, tendSandbox } from "./tend.js"
+import { archivedOrigin, workspaceFor } from "./workspace-recovery.js"
 
 export const CLOUD_CREATOR = "codevisor-cloud"
 
@@ -96,13 +97,21 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
   const exclusively = async (
     id: string,
     work: () => Promise<unknown>,
-    queued?: Sandbox
+    queued?: StoredSandbox
   ): Promise<void> => {
     if (busy.has(key(id)))
       throw new SandboxFailure(409, "That sandbox is busy; try again in a moment")
     busy.set(key(id), queued ? "setup" : "exclusive")
     try {
-      if (queued !== undefined) await deps.records.put(queued)
+      if (queued?.runner && queued.replacingDevice) {
+        await deps.services.store.workspaces.beginReplacement(
+          deps.userId,
+          queued,
+          runtime.clock.now()
+        )
+      } else if (queued?.runner && queued.restoreFrom) {
+        await deps.services.store.workspaces.beginRestore(deps.userId, queued, runtime.clock.now())
+      } else if (queued !== undefined) await deps.records.put(queued)
     } catch (cause) {
       busy.delete(key(id))
       throw cause
@@ -126,13 +135,13 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     let request = asked
     let previousDeviceIds = failed?.previousDeviceIds
     let runner = failed?.runner
+    let cloudRecovery = failed?.cloudRecovery
     if (!replacing && asked.restoreFrom) {
       const saved = await deps.records.existing(asked.restoreFrom)
-      request = await withArchivedOrigin(deps, asked, saved)
+      request = await archivedOrigin(deps, asked, saved)
       previousDeviceIds = saved.previousDeviceIds
       runner = saved.runner
-      if (runner && (request.profileId !== saved.profileId || request.agent))
-        throw new SandboxFailure(409, "Restore this project on its original sandbox profile")
+      cloudRecovery = saved.cloudRecovery
     }
     const profile = await deps.catalog.profile(request.profileId)
     if (profile === undefined)
@@ -177,6 +186,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       ...(request.agent === undefined || replacing ? {} : { agent: request.agent }),
       ...(replacing ? { replacingDevice: replacing } : {}),
       ...(runner ? { runner } : {}),
+      ...(cloudRecovery ? { cloudRecovery: true } : {}),
       ...(previousDeviceIds ? { previousDeviceIds } : {}),
       ...(replacing && failed?.agentId ? { agentId: failed.agentId } : {}),
       ...((replacing && request.restoreFrom === id) || request.restoresWorkspace === true
@@ -228,7 +238,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       const sandbox = (await deps.records.list()).find(
         (item) => item.createdOn === CLOUD_CREATOR && item.deviceId === deviceId
       )
-      if (!sandbox) return
+      if (!sandbox || sandbox.runner) return
       if (
         sandbox.state !== "ready" ||
         sandbox.power ||
@@ -236,7 +246,6 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         !sandbox.providerMachineId ||
         busy.has(key(sandbox.id))
       ) {
-        if (sandbox.runner) throw new SandboxFailure(409, "The sandbox is busy. Try saving again.")
         return
       }
       busy.set(key(sandbox.id), "checking")
@@ -366,11 +375,15 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     claimWorkspace: async (id, workspaceId) => {
       const sandbox = await standing(id)
       const wanted = workspaceId.toLowerCase()
-      if (sandbox.workspaceId === wanted) return sandbox
+      if (sandbox.workspaceId === wanted) {
+        await workspaceFor(deps, sandbox)
+        return sandbox
+      }
       if (sandbox.state !== "ready" || sandbox.workspaceId !== undefined) {
         throw new SandboxFailure(409, `${sandbox.name} can't move to another workspace`)
       }
       const claimed = { ...sandbox, workspaceId: wanted }
+      await workspaceFor(deps, claimed)
       await deps.records.put(claimed)
       return claimed
     },
@@ -420,11 +433,22 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         }
         busy.set(key(sandbox.id), "checking")
         const tended = sandbox.destroyWaitsForDevice === true ? finishWaitingDestroy : tendSandbox
-        await tended(deps, sandbox)
+        const lost = await tended(deps, sandbox)
           .catch((cause: unknown) =>
             deps.log(sandbox.id, [`Checking on it failed: ${messageOf(cause)}`])
           )
           .finally(() => finish(sandbox.id))
+        if (lost?.profileId && !busy.has(key(sandbox.id))) {
+          const current = await deps.records.get(sandbox.id)
+          if (
+            current?.state === "ready" &&
+            !current.power &&
+            current.deviceId === lost.replacingDevice
+          )
+            await create({ ...lost, profileId: lost.profileId }, lost).catch((cause: unknown) =>
+              deps.log(sandbox.id, [messageOf(cause)])
+            )
+        }
       }
     }
   }
@@ -440,32 +464,4 @@ const syncedChannel = async (deps: ManagerDeps): Promise<"stable" | "alpha"> => 
   const settings = await deps.environment.entries("settings")
   const channel = settings.find((entry) => entry.key === "updateChannel" && entry.deleted !== true)
   return channel?.value === "alpha" ? "alpha" : "stable"
-}
-
-const withArchivedOrigin = async (
-  deps: ManagerDeps,
-  request: CreateSandboxRequest,
-  archived: StoredSandbox
-): Promise<CreateSandboxRequest> => {
-  if (archived.state !== "archived" || archived.workspaceId === undefined) {
-    throw new SandboxFailure(409, `${archived.name} isn't archived with a workspace to restore`)
-  }
-  if ((await deps.services.store.archive(deps.userId, archived.id)) === undefined) {
-    throw new SandboxFailure(
-      409,
-      `${archived.name}'s chats and work are on one of your Macs; restore it from there`
-    )
-  }
-  return {
-    ...request,
-    projectId: archived.projectId,
-    name: archived.name,
-    workspaceId: archived.workspaceId,
-    restoresWorkspace: true,
-    ...(archived.projectName === undefined ? {} : { projectName: archived.projectName }),
-    ...(archived.repoUrl === undefined ? {} : { repoUrl: archived.repoUrl }),
-    ...(archived.harnessId === undefined ? {} : { harnessId: archived.harnessId }),
-    ...(archived.hasSavedWork === true ? { hasSavedWork: true } : {}),
-    ...(archived.hasSavedChats === true ? { hasSavedChats: true } : {})
-  }
 }

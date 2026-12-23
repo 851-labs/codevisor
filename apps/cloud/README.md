@@ -153,10 +153,22 @@ Tart and Apple containers over its realtime connection.
   `{id, cloud: true}`, and the sandbox asks
   `POST /api/machine/sandbox-credentials/:id/token` for the current token. The
   cloud refreshes it under the same hub lease machines use.
-- **Destroy** saves first: the sandbox packages its chats and git work sealed to
-  the user's machines, uploads it, and only once Codevisor Cloud has it stored
-  is the sandbox destroyed. If the package can't be stored, nothing is
-  destroyed and the sandbox says why.
+- **Managed Codex workspaces** have an account-scoped ID and a replaceable
+  sandbox assignment. Cloud encrypts project metadata, the last reported
+  Git branch and the chat key in its sandbox secret store. Managed runners
+  can read legacy archives with a device handoff. Cloud rejects new runner
+  archive uploads. Full-server background saves include only chat data.
+  Transcripts and tool output can contain code.
+- **Recovery** waits for the provider to report the sandbox gone and the
+  previous device to go offline. Maintenance replaces a live workspace.
+  Idle workspaces wait for wake. A fresh machine clones the repository,
+  checks out the pushed branch when available and reconnects the chats.
+  Moving an archived workspace to another profile updates the assignment
+  and retires the source in a single transaction after setup succeeds.
+- **Destroy** releases a managed runner after checking for active chats.
+  Unpushed changes stay on the disk and are lost when it is destroyed.
+  Explicitly archiving a full-server sandbox still saves an encrypted
+  archive of chats and Git work to Cloud before releasing the machine.
 - **Tending** runs every two minutes under an advisory lock. It pauses idle
   sandboxes, renews providers with time limits and recovers interrupted setup.
   A worker renews its setup lease every 15 seconds. After a minute without a

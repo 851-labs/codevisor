@@ -31,6 +31,7 @@ const StoredSandbox = Schema.Struct({
   cancelled: Schema.optional(Schema.Boolean)
 })
 export type StoredSandbox = typeof StoredSandbox.Type
+export const parseStoredSandbox = Schema.decodeUnknownSync(Schema.fromJsonString(StoredSandbox))
 const decodeSandbox = Schema.decodeUnknownOption(StoredSandbox)
 
 export interface SandboxRecords {

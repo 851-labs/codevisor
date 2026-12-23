@@ -82,11 +82,24 @@ export const installRunnerRequest = (archiveBase: string): ExecRequest => ({
   ].join("\n")
 })
 
+const checkoutPushedBranch = (branches: ReadonlyArray<string>) => [
+  'repo="$home/.codevisor/project"',
+  "for branch in " + branches.map(shellQuote).join(" ") + "; do",
+  '  as_runner git check-ref-format --branch "$branch" >/dev/null || exit 1',
+  '  remote="refs/remotes/origin/$branch"',
+  '  if as_runner git -C "$repo" show-ref --verify --quiet "$remote"; then',
+  '    as_runner git -C "$repo" checkout -q -B "$branch" --track "$remote"',
+  "    break",
+  "  fi",
+  "done"
+]
+
 export const joinRunnerRequest = (
   inviteCode: string,
   sandboxId: string,
   name: string,
-  env?: Readonly<Record<string, string>>
+  env?: Readonly<Record<string, string>>,
+  branches: ReadonlyArray<string> = []
 ): ExecRequest => ({
   timeoutMs: 10 * 60_000,
   stdin: JSON.stringify({ inviteCode, sandboxId, name }),
@@ -94,6 +107,7 @@ export const joinRunnerRequest = (
     "set -eu",
     ...runnerHome,
     `as_runner ${environmentAssignments(env)}"$runner/bin/codevisor-runner" --data-dir "$data" --provision`,
+    ...(branches.length ? checkoutPushedBranch(branches) : []),
     ...startLines(env),
     ""
   ].join("\n")

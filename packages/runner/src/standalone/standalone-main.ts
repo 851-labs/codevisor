@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs"
 
-import { managedWork } from "./managed-work.js"
+import { restoreLegacyWork } from "./managed-work.js"
 import { provisionRunner } from "./provision-runner.js"
 import { activateRunner, listenForUpdate } from "./runner-update.js"
 import { readStandaloneConfig } from "./standalone-config.js"
@@ -13,7 +13,7 @@ if (dataDir === undefined) throw new Error("The standalone runner needs --data-d
 
 process.title = "codevisor-runner"
 if (process.argv.includes("--saved-work")) {
-  await managedWork(dataDir, readFileSync(0, "utf8"))
+  await restoreLegacyWork(dataDir, readFileSync(0, "utf8"))
   process.exit(0)
 }
 if (process.argv.includes("--provision")) {

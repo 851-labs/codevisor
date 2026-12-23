@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process"
-import { realpath } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { promisify } from "node:util"
 
-import { expect, it } from "vitest"
+import { expect, it, onTestFinished } from "vitest"
 
 import {
   installRunnerRequest,
@@ -42,3 +43,54 @@ it.each([
     expect(new Set(stdout.trim().split("\n"))).toEqual(new Set([home]))
   }
 )
+
+it("checks out the pushed branch of a fresh replacement before launching the runner", async () => {
+  const home = await mkdtemp(join(tmpdir(), "join-runner-"))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  const project = join(home, ".codevisor/project")
+  const bin = join(home, ".codevisor/runner/bin")
+  await mkdir(bin, { recursive: true })
+  await mkdir(project, { recursive: true })
+  const exec = promisify(execFile)
+  const git = (...args: string[]) => exec("git", args, { cwd: project })
+  await git("init", "-b", "codevisor/project")
+  await git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "base"
+  )
+  await git("remote", "add", "origin", "https://github.com/example/test.git")
+  const branch = "feature/that's-pushed"
+  await git("update-ref", "refs/remotes/origin/" + branch, "HEAD")
+  await git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "unpublished"
+  )
+  await writeFile(join(bin, "codevisor-runner"), "#!/bin/sh\nexit 0\n", { mode: 0o700 })
+  const request = joinRunnerRequest("invite", "sandbox", "test", {}, [
+    "deleted",
+    branch,
+    "codevisor/project"
+  ])
+  const data = join(home, ".codevisor/runner-data")
+  await mkdir(data)
+  await writeFile(join(data, "runner.json"), "{}")
+  await writeFile(join(bin, "flock"), "#!/bin/sh\nexit 0\n", { mode: 0o700 })
+  const script = request.script
+  await exec("sh", ["-ec", "id() { echo 1; }\n" + script], {
+    env: { ...process.env, HOME: home, PATH: bin + ":" + process.env.PATH }
+  })
+  expect((await git("branch", "--show-current")).stdout.trim()).toBe(branch)
+  expect((await git("log", "-1", "--format=%s")).stdout.trim()).toBe("base")
+})

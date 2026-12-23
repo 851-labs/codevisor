@@ -92,7 +92,7 @@ export const saveTurnState = async (
 
 export const afterCommit = async (
   env: CloudEnv,
-  request: Request,
+  request: Request | undefined,
   chat: Pick<ChatRecordRow, "chatId" | "userId" | "deviceId">,
   cipher: ChatCipher,
   revision: number,

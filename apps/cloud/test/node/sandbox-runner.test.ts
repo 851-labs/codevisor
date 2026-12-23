@@ -176,45 +176,30 @@ it("only gives the joining runner its setup and keeps its identity across machin
   expect(await deps.services.store.secret(deps.userId, "runner-key", id)).toBeUndefined()
 })
 
-it("saves recovery copies during a live turn without allowing the machine to be destroyed", async () => {
+it("ignores old runner checkpoint requests and never asks a runner to package files", async () => {
   const { world, manager, deps, request, signIn } = await environment()
   await signIn()
   const { id } = await manager.create(request)
   await world.settled()
-  const unclaimed = await deps.records.existing(id)
-  await expect(manager.checkpoint(unclaimed.deviceId!)).rejects.toMatchObject({ status: 409 })
   const ready = await manager.claimWorkspace(id, "workspace")
   const store = deps.services.store
-  vi.spyOn(store, "runnerActivity").mockResolvedValue({
-    lastActive: deps.services.runtime.clock.now(),
-    lastChat: 0,
-    live: true
-  })
-  const exec = world.provider.exec
-  vi.spyOn(world.provider, "exec").mockImplementation(async (machine, command) => {
-    if (command.script.includes("--saved-work")) {
-      expect(JSON.parse(command.stdin!)).toMatchObject({
-        checkpoint: true,
-        workspaceId: "workspace"
-      })
-      await store.putArchive(deps.userId, id, "recovery copy")
-    }
-    return exec(machine, command)
-  })
+  const now = deps.services.runtime.clock.now()
+  const activity = vi
+    .spyOn(store, "runnerActivity")
+    .mockResolvedValue({ lastActive: now, lastChat: now, live: false })
+  const exec = vi.spyOn(world.provider, "exec")
   await manager.checkpoint(ready.deviceId!)
-  expect(await deps.records.existing(id)).toMatchObject({
-    hasSavedWork: true,
-    hasSavedChats: true,
-    checkpointAt: expect.any(Number)
-  })
+  await manager.tend()
+  activity.mockResolvedValue({ lastActive: now, lastChat: 0, live: true })
   await manager.destroy(id)
   await world.settled()
   expect((await deps.records.existing(id)).error).toContain("running chat")
   expect(world.provider.machines.has(ready.providerMachineId!)).toBe(true)
-  expect((await store.archive(deps.userId, id))?.sealed).toBe("recovery copy")
+  expect(exec.mock.calls.some(([, command]) => command.script.includes("--saved-work"))).toBe(false)
+  expect(await store.archiveInfo(deps.userId, id)).toBeUndefined()
 })
 
-it("requires a confirmed archive before destroying a runner and restores its chat key and project", async () => {
+it("moves an archived runner and its chat key to another profile without a file archive", async () => {
   const { world, manager, deps, request, signIn } = await environment({ id: "e2b" })
   await signIn()
   const { id } = await manager.create(request)
@@ -222,31 +207,61 @@ it("requires a confirmed archive before destroying a runner and restores its cha
   const ready = await manager.claimWorkspace(id, "workspace")
   const store = deps.services.store
   const key = await store.secret(deps.userId, "runner-key", id)
-  expect(key).toMatch(/^[\w-]{43}$/)
-  await manager.destroy(id)
-  await world.settled()
-  expect(world.provider.machines.has(ready.providerMachineId!)).toBe(true)
-  expect((await deps.records.existing(id)).error).toContain("never reached")
+  const profile = await deps.catalog.createProfile({
+    name: "New placement",
+    provider: "e2b",
+    accountId: ready.accountId!,
+    values: {}
+  })
+  const restore = { projectId: request.projectId, profileId: profile.id, restoreFrom: id }
   const exec = world.provider.exec
-  let restored = false
-  vi.spyOn(world.provider, "exec").mockImplementation(async (machine, command) => {
-    if (command.script.includes("--saved-work")) {
-      if (command.stdin?.includes("archivedId")) restored = true
-      else {
-        const archive = sealForDevices(
-          generateDeviceKeyPair().secretKey,
-          [{ deviceId: "replacement", publicKey: generateDeviceKeyPair().publicKey }],
-          new Uint8Array([1])
-        )
-        await store.putArchive(deps.userId, id, JSON.stringify(archive))
-      }
-    }
+  const calls = vi.spyOn(world.provider, "exec").mockImplementation(async (machine, command) => {
+    if (command.script.includes("--provision"))
+      await expect(manager.create(restore)).rejects.toMatchObject({ status: 409 })
     return exec(machine, command)
   })
   await manager.destroy(id)
   await world.settled()
-  expect((await deps.records.existing(id)).state).toBe("archived")
+  expect(await deps.records.existing(id)).toMatchObject({
+    state: "archived",
+    cloudRecovery: true,
+    hasSavedWork: false
+  })
   world.joiningDevice = "replacement"
+  const fresh = await manager.create(restore)
+  await world.settled()
+  expect(await deps.records.existing(fresh.id)).toMatchObject({
+    state: "ready",
+    remoteProjectId: ready.remoteProjectId,
+    previousDeviceIds: [ready.deviceId]
+  })
+  expect(calls.mock.calls.some(([, command]) => command.script.includes("--saved-work"))).toBe(
+    false
+  )
+  expect(await store.workspaces.get(deps.userId, "workspace", fresh.id)).toMatchObject({
+    remoteProjectId: ready.remoteProjectId,
+    chatKey: key
+  })
+  expect(await store.archiveInfo(deps.userId, fresh.id)).toBeUndefined()
+  expect(await store.secret(deps.userId, "runner-key", fresh.id)).toBe(key)
+  expect(await store.secret(deps.userId, "runner-key", id)).toBeUndefined()
+})
+
+it("restores existing device-sealed archives once without making another file backup", async () => {
+  const { world, manager, deps, request, signIn } = await environment()
+  await signIn()
+  const { id } = await manager.create(request)
+  await world.settled()
+  const ready = await deps.records.existing(id)
+  await deps.records.put({ ...ready, workspaceId: "legacy", state: "archived", hasSavedWork: true })
+  const archive = sealForDevices(
+    generateDeviceKeyPair().secretKey,
+    [{ deviceId: "replacement", publicKey: generateDeviceKeyPair().publicKey }],
+    new Uint8Array([1])
+  )
+  await deps.services.store.putArchive(deps.userId, id, JSON.stringify(archive))
+  world.joiningDevice = "replacement"
+  const exec = vi.spyOn(world.provider, "exec")
   const fresh = await manager.create({
     projectId: request.projectId,
     profileId: request.profileId,
@@ -255,12 +270,13 @@ it("requires a confirmed archive before destroying a runner and restores its cha
   await world.settled()
   expect(await deps.records.existing(fresh.id)).toMatchObject({
     state: "ready",
-    remoteProjectId: ready.remoteProjectId,
-    previousDeviceIds: [ready.deviceId]
+    hasSavedWork: false,
+    cloudRecovery: true
   })
-  expect(restored).toBe(true)
-  expect(await store.secret(deps.userId, "runner-key", fresh.id)).toBe(key)
-  expect(await store.secret(deps.userId, "runner-key", id)).toBeUndefined()
+  const transfers = exec.mock.calls.filter(([, command]) => command.script.includes("--saved-work"))
+  expect(transfers).toHaveLength(1)
+  expect(JSON.parse(transfers[0]![1].stdin!)).toMatchObject({ archivedId: id })
+  expect(await deps.services.store.archiveInfo(deps.userId, fresh.id)).toBeUndefined()
 })
 
 it("keeps the same runner when waking a snapshot on a new machine", async () => {
@@ -408,4 +424,41 @@ it("updates a running runner in place, pins recovery to the verified release and
   await deps.records.put({ ...before, power: "paused" })
   await expect(manager.updateRunner(id, device, "alpha")).rejects.toMatchObject({ status: 409 })
   expect(exec).toHaveBeenCalledTimes(2)
+})
+
+it("recovers an active workspace during maintenance without an app or a trusted device", async () => {
+  const { world, manager, deps, request, signIn } = await environment()
+  await signIn()
+  const { id } = await manager.create(request)
+  await world.settled()
+  const ready = await manager.claimWorkspace(id, "durable")
+  const store = deps.services.store
+  const current = await deps.records.existing(id)
+  await store.workspaces.rememberBranch(deps.userId, current, "feature/pushed")
+  world.presences.splice(0)
+  vi.spyOn(store, "runnerActivity").mockResolvedValue({
+    lastActive: deps.services.runtime.clock.now(),
+    lastChat: 0,
+    live: true
+  })
+  const calls = vi.spyOn(world.provider, "exec")
+  await world.provider.destroy(ready.providerMachineId!)
+  world.joiningDevice = "replacement"
+  await manager.tend()
+  await world.settled()
+  expect(calls.mock.calls.some(([, command]) => command.script.includes("--saved-work"))).toBe(
+    false
+  )
+  expect(
+    calls.mock.calls.find(([, command]) => command.script.includes("--provision"))?.[1].script
+  ).toContain("feature/pushed")
+  await expect(
+    store.workspaces.rememberBranch(deps.userId, current, "stale")
+  ).rejects.toMatchObject({ status: 409 })
+  expect(await deps.records.existing(id)).toMatchObject({
+    state: "ready",
+    workspaceId: "durable",
+    remoteProjectId: ready.remoteProjectId,
+    deviceId: "replacement"
+  })
 })

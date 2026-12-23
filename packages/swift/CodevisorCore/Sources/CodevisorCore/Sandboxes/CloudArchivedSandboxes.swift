@@ -64,7 +64,7 @@ public final class CloudArchivedSandboxes {
       for sandbox in all
       where sandbox.createdOn == "codevisor-cloud"
         && [.bootstrapping, .syncing, .cloning].contains(sandbox.resolvedState)
-        && sandbox.keptInCloud == true && sandbox.restoresWorkspace == true
+        && sandbox.keptInCloud == true && sandbox.restoresWorkspace == true && sandbox.cloudRecovery != true
       {
         await shareCheckpoint(sandbox, cloud: cloud, identity: identity, client: client)
       }
@@ -72,9 +72,10 @@ public final class CloudArchivedSandboxes {
     let waiting = all.filter { $0.resolvedState == .archived && $0.keptInCloud == true }
     keep(waiting)
     await migration?.run(all, client: client)
-    guard let identity = cloud.appDeviceIdentity, !waiting.isEmpty else { return }
+    let sharing = waiting.filter { $0.cloudRecovery != true }
+    guard let identity = cloud.appDeviceIdentity, !sharing.isEmpty else { return }
     let devices = await accountDevices(cloud: cloud, client: client)
-    for sandbox in waiting {
+    for sandbox in sharing {
       await catchUp(on: sandbox, devices: devices, identity: identity, client: client)
     }
     publishKept()
@@ -85,12 +86,18 @@ public final class CloudArchivedSandboxes {
   }
 
   public func restore(_ sandbox: ServerSandbox) async {
-    guard let cloud = provider(), let client = cloud.sandboxClient, let identity = cloud.appDeviceIdentity,
-      !restoring.contains(sandbox.id)
+    guard let cloud = provider(), let client = cloud.sandboxClient, !restoring.contains(sandbox.id)
     else { return }
     restoring.insert(sandbox.id)
     publishKept()
     do {
+      if sandbox.cloudRecovery == true {
+        _ = try await client.restoreSandbox(sandbox)
+        return
+      }
+      guard let identity = cloud.appDeviceIdentity else {
+        throw CloudArchiveRestoreError("Sign in on a device that can open this archive.")
+      }
       let sealed = try SealedPackage.parse(try await client.sandboxArchive(id: sandbox.id))
       let created = try await client.restoreSandbox(sandbox)
       let joined = try await untilJoined(created.id, client: client, cloud: cloud)

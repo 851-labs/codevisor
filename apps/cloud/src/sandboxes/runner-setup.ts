@@ -75,6 +75,15 @@ export const selectRunner = async (
   return true
 }
 
+const workspaceSource = async (deps: ManagerDeps, sandbox: StoredSandbox) => {
+  if (!sandbox.workspaceId) return undefined
+  return deps.services.store.workspaces.get(
+    deps.userId,
+    sandbox.workspaceId,
+    sandbox.restoreFrom ?? sandbox.id
+  )
+}
+
 export const setupForRunner = async (
   deps: ManagerDeps,
   id: string,
@@ -90,12 +99,17 @@ export const setupForRunner = async (
     (await deps.account.redeemedDevices([id], Date.parse(sandbox.createdAt))).get(id) !== deviceId
   )
     throw new SandboxFailure(403, "Only the joining sandbox can request setup")
-  const account = await codexAccount(deps.environment, sandbox.runner.accountId)
+  const workspace = await workspaceSource(deps, sandbox)
+  const account = await codexAccount(
+    deps.environment,
+    workspace?.accountId ?? sandbox.runner.accountId
+  )
   if (!account) throw new SandboxFailure(409, "Reconnect Codex to start this sandbox")
-  const chatKey = await deps.services.store.secret(deps.userId, "runner-key", id)
+  const chatKey =
+    workspace?.chatKey ?? (await deps.services.store.secret(deps.userId, "runner-key", id))
   if (typeof chatKey !== "string")
     throw new SandboxFailure(409, "The sandbox has no saved chat key")
-  const { repoUrl } = sandbox
+  const { repoUrl } = workspace ?? sandbox
   if (repoUrl && !githubRepo.test(repoUrl))
     throw new SandboxFailure(400, "Unsupported runner repository")
   let gitToken: string | undefined
@@ -107,9 +121,9 @@ export const setupForRunner = async (
     accountId: account.accountId,
     credentialId: account.credential.id,
     chatKey,
-    projectId: sandbox.runner.projectId,
-    projectName: sandbox.projectName || sandbox.name,
-    createdAt: sandbox.createdAt,
+    projectId: workspace?.remoteProjectId ?? sandbox.runner.projectId,
+    projectName: workspace?.projectName ?? (sandbox.projectName || sandbox.name),
+    createdAt: workspace?.createdAt ?? sandbox.createdAt,
     ...(repoUrl ? { repoUrl } : {}),
     ...(gitToken ? { gitToken } : {})
   }
@@ -133,10 +147,11 @@ export const installRunner = async (
       throw new Error("Could not install the Codevisor runner and Codex")
     await steps.end("install")
   }
+  const workspace = await workspaceSource(deps, sandbox)
   const stored = await deps.services.store.secret(deps.userId, "runner-key", sandbox.id)
   if (!stored) {
-    let key: unknown
-    if (sandbox.restoreFrom)
+    let key: unknown = workspace?.chatKey
+    if (!key && sandbox.restoreFrom)
       key = await deps.services.store.secret(deps.userId, "runner-key", sandbox.restoreFrom)
     if ((sandbox.replacingDevice || sandbox.restoreFrom) && typeof key !== "string")
       throw new Error("The previous sandbox's chat key is unavailable")
@@ -152,9 +167,18 @@ export const installRunner = async (
   await steps.begin("clone")
   await say("Connecting to Codevisor Cloud and preparing the project")
   const invite = await deps.account.invite(provider.definition.id, sandbox.id)
+  const branches: string[] = []
+  if (
+    sandbox.repoUrl &&
+    (sandbox.replacingDevice || (sandbox.restoreFrom && sandbox.cloudRecovery))
+  ) {
+    const fallback = "codevisor/" + sandbox.runner.projectId
+    if (workspace?.branch && workspace.branch !== fallback) branches.push(workspace.branch)
+    branches.push(fallback)
+  }
   const result = await provider.exec(
     id,
-    joinRunnerRequest(invite, sandbox.id, sandbox.name, deps.bootstrap.serverEnvironment)
+    joinRunnerRequest(invite, sandbox.id, sandbox.name, deps.bootstrap.serverEnvironment, branches)
   )
   if (result.exitCode !== 0)
     throw new Error(

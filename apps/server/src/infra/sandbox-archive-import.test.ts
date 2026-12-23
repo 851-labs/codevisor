@@ -85,6 +85,21 @@ const machine = async (packaged: string, projects = ["project-1"]) => {
 }
 
 describe("turning a destroyed sandbox's sealed package into an archived workspace", () => {
+  it("leaves checkpoints that Cloud can recover alone", async () => {
+    const mac = await machine("")
+    const request = mac.deps.cloud.request
+    const cloud = {
+      ...mac.deps.cloud,
+      request: async (method: string, path: string) => {
+        const result = await request(method, path)
+        if (path === "/api/sandboxes") return [{ ...archived, cloudRecovery: true }]
+        return result
+      }
+    }
+    expect(await importSandboxArchives({ ...mac.deps, cloud })).toBe(0)
+    expect(mac.calls).toEqual(["GET /api/sandboxes"])
+  })
+
   it("hands a checkpoint only to the new cloud sandbox without importing or deleting it", async () => {
     const target = generateDeviceKeyPair()
     const packaged = sealed({ format: 1, sandboxId: archived.id, workspaceId: "ws", chatFiles: [] })
