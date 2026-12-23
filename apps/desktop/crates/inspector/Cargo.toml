@@ -15,10 +15,20 @@ dirs = "6"
 gpui.workspace = true
 gpui-component = { workspace = true, features = ["syntect"] }
 gpui-kit-assets.workspace = true
-image = { version = "0.25", default-features = false, features = ["gif", "webp", "png", "jpeg", "pnm"] }
+image = { version = "0.25", default-features = false, features = [
+  "gif",
+  "webp",
+  "png",
+  "jpeg",
+  "pnm"
+] }
 percent-encoding = "2"
 reqwest.workspace = true
-resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+resvg = { version = "0.49", default-features = false, features = [
+  "text",
+  "system-fonts",
+  "raster-images"
+] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
