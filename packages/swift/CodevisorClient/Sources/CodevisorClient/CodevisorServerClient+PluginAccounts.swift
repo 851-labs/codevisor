@@ -37,8 +37,12 @@ extension CodevisorServerClient {
     return try await send(pluginAccountPath(serverId, accountId), method: "PUT", body: draft)
   }
 
-  public func removePluginAccount(serverId: String, accountId: String) async throws {
-    try await sendNoResponse(pluginAccountPath(serverId, accountId), method: "DELETE")
+  public func removePluginAccount(
+    serverId: String, accountId: String, uninstallPersonalGitHub: Bool
+  ) async throws -> ServerPluginAccountRemoval {
+    var path = pluginAccountPath(serverId, accountId)
+    if uninstallPersonalGitHub { path += "?uninstallPersonalGitHub=true" }
+    return try await send(path, method: "DELETE", body: Optional<EmptyBody>.none)
   }
 
   public func startPluginAccountOAuth(

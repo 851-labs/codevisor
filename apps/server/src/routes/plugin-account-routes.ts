@@ -158,8 +158,9 @@ const routeMember = async (
   accountId: string
 ): Promise<boolean> => {
   if (route.request.method === "DELETE") {
-    await accounts.remove(serverId, accountId)
-    return respond(route, { removed: true })
+    const uninstall = route.url.searchParams.get("uninstallPersonalGitHub") === "true"
+    const personalGitHubInstallation = await accounts.remove(serverId, accountId, uninstall)
+    return respond(route, { removed: true, personalGitHubInstallation })
   }
   if (route.request.method !== "PUT") return false
   const body = await readSchema(route.request, SavePluginAccountRequest)

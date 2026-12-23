@@ -25,6 +25,7 @@ struct PluginAccountRow: View {
       Button(actions.revisitTitle(for: account), action: onEdit)
       Button(actions.rowRemoveTitle, role: .destructive, action: onRemove)
     }
+    GitHubInstallationRows(account: account)
     ForEach(ingress) { PluginIngressRow(ingress: $0) }
   }
 }

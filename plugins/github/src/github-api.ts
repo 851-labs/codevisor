@@ -19,12 +19,12 @@ const maxLogBytes = 64000
 const maxDownload = 2 * 1024 * 1024
 const timeoutMs = 25000
 const redirects = new Set([301, 302, 303, 307, 308])
-export const githubApi = (fetcher: Fetch, token: string): GitHubApi => {
+export const githubApi = (fetcher: Fetch, token: string, signal?: AbortSignal): GitHubApi => {
   const request = async (path: string, method = "GET", body?: unknown) => {
     const response = await fetcher("https://api.github.com" + path, {
       method,
       redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ?? AbortSignal.timeout(timeoutMs),
       headers: {
         authorization: "Bearer " + token,
         accept: "application/vnd.github+json",

@@ -11,6 +11,8 @@ public final class PluginAccountsModel {
   public private(set) var hasLoaded = false
   public private(set) var isWorking = false
   public var errorMessage: String?
+  public var accountMessage: String? { errorMessage ?? signOutWarning }
+  private var signOutWarning: String?
 
   @ObservationIgnored public let serverId: String
   @ObservationIgnored private let catalogId: String?
@@ -123,7 +125,14 @@ public final class PluginAccountsModel {
   }
 
   public func remove(_ account: ServerPluginAccount) async {
-    _ = await perform { try await client.removePluginAccount(serverId: serverId, accountId: account.id) }
+    let uninstall = account.shouldUninstallPersonalGitHub
+    let result = await perform {
+      try await client.removePluginAccount(
+        serverId: serverId, accountId: account.id, uninstallPersonalGitHub: uninstall)
+    }
+    guard uninstall, let result, result.removed, !result.personalGitHubRemovalConfirmed else { return }
+    signOutWarning =
+      "Signed out. Couldn’t confirm removal of Codevisor Agent from your personal account. Check GitHub Settings → Applications → Installed GitHub Apps."
   }
 
   private func closeSignInIfAccountsChanged() {
@@ -132,6 +141,7 @@ public final class PluginAccountsModel {
   }
 
   private func perform<Result>(_ operation: () async throws -> Result) async -> Result? {
+    signOutWarning = nil
     isWorking = true
     defer { isWorking = false }
     let result = await report(operation)

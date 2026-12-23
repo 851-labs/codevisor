@@ -148,6 +148,7 @@ const stringRecord = (value: unknown): Readonly<Record<string, string>> =>
     : {}
 
 export interface MachineApiCall {
+  readonly signal?: AbortSignal | undefined
   readonly method: string
   readonly path: string
   readonly body?: unknown
@@ -160,6 +161,7 @@ export const machineApiRequest = async (
 ): Promise<unknown> => {
   const response = await fetchImpl(`${credentials.serverUrl.replace(/\/+$/, "")}${call.path}`, {
     method: call.method,
+    ...(call.signal === undefined ? {} : { signal: call.signal }),
     headers: {
       "x-api-key": credentials.apiKey,
       ...(call.body === undefined ? {} : { "content-type": "application/json" })

@@ -16,7 +16,7 @@ struct PluginAccountsSection: View {
         title: spec.accountsTitle,
         isSignedOut: actions.needsFirstAccount,
         signedOutText: spec.guide?.summary ?? "Not signed in",
-        message: editing == nil ? model.errorMessage : nil
+        message: editing == nil ? model.accountMessage : nil
       ) {
         ForEach(model.accounts) { account in
           PluginAccountRow(
@@ -44,6 +44,8 @@ struct PluginAccountsSection: View {
       ) { account in
         Button(actions.removeTitle, role: .destructive) { remove(account) }
         Button("Cancel", role: .cancel) {}
+      } message: { account in
+        if let message = actions.removalMessage(for: account) { Text(message) }
       }
     }
   }

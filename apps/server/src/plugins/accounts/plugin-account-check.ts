@@ -1,3 +1,6 @@
+import { GitHubInstallation } from "@codevisor/api"
+import { Schema } from "effect"
+
 import { HttpFailure } from "../../server-context.js"
 import { field } from "../../unknown-values.js"
 import type { AccountCheck, AccountContext } from "./plugin-accounts.js"
@@ -72,7 +75,8 @@ const reasonOf = (cause: unknown): string =>
 const accountCheckOf = (reply: Record<string, unknown>): AccountCheck => ({
   ...textField(reply, "identity"),
   ...textField(reply, "label"),
-  ...routeKeysField(reply)
+  ...routeKeysField(reply),
+  ...installationsField(reply)
 })
 
 const textField = (reply: Record<string, unknown>, key: "identity" | "label") => {
@@ -85,4 +89,12 @@ const routeKeysField = (reply: Record<string, unknown>): Pick<AccountCheck, "rou
   if (!Array.isArray(keys)) return {}
 
   return { routeKeys: keys.filter((key): key is string => typeof key === "string" && key !== "") }
+}
+
+const decodeInstallations = Schema.decodeUnknownOption(Schema.Array(GitHubInstallation))
+
+const installationsField = (reply: Record<string, unknown>) => {
+  if (reply.githubInstallations === undefined) return {}
+  const decoded = decodeInstallations(reply.githubInstallations)
+  return decoded._tag === "Some" ? { githubInstallations: decoded.value } : {}
 }

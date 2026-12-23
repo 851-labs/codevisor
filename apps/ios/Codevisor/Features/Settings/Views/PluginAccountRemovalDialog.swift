@@ -14,6 +14,8 @@ struct PluginAccountRemovalDialog: ViewModifier {
     ) {
       Button(actions.removeTitle, role: .destructive, action: onRemove)
       Button("Cancel", role: .cancel) {}
+    } message: {
+      if let message = actions.removalMessage(for: account) { Text(message) }
     }
   }
 }

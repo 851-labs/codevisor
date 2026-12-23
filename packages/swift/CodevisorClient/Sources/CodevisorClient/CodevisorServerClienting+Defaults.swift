@@ -154,7 +154,9 @@ public extension CodevisorServerClienting {
     throw CodevisorServerClientError.invalidResponse
   }
 
-  func removePluginAccount(serverId: String, accountId: String) async throws {
+  func removePluginAccount(
+    serverId: String, accountId: String, uninstallPersonalGitHub: Bool
+  ) async throws -> ServerPluginAccountRemoval {
     throw CodevisorServerClientError.invalidResponse
   }
 

@@ -16,6 +16,7 @@ import { EDGE_TRUSTED_HEADER, EDGE_VIA_HEADER } from "./edge-trust.js"
 import { hasEmailAuth } from "./email-auth.js"
 import { advertisedEndpoints } from "./endpoints.js"
 import { DEV_USER, isDevAuthEnabled, type CloudEnv } from "./env.js"
+import { githubPersonalUninstall } from "./github-personal-uninstall.js"
 import { inboxRoutes } from "./inbox-routes.js"
 import { machineInviteRoutes } from "./machine-invites.js"
 import { verifyMachineKey } from "./machine-keys.js"
@@ -59,6 +60,7 @@ app.route("/", realtimeTickets)
 app.route("/", machineInviteRoutes)
 app.route("/", inboxRoutes)
 app.route("/", pluginOAuthCallback)
+app.route("/", githubPersonalUninstall)
 app.route("/", oauthClientRoutes)
 app.route("/", oauthRelayRoutes)
 app.route("/", oauthServerRoutes)
