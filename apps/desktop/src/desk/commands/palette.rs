@@ -34,9 +34,10 @@ impl Target {
     fn supported_on_runner(&self) -> bool {
         match self {
             Self::Command(command) => command.supported_on_runner(),
-            Self::Rename(_) | Self::RenameChat(_) | Self::Pane(..) => false,
+            Self::Rename(_) | Self::Pane(..) => false,
             Self::Inspector(tab) => tab.supported_on_runner(),
-            Self::Document(_)
+            Self::RenameChat(_)
+            | Self::Document(_)
             | Self::Workspace(_)
             | Self::Pending { .. }
             | Self::Bot { .. }
@@ -304,19 +305,22 @@ mod tests {
             })],
         );
 
-        assert_eq!(catalog.sections[0].title, "Workspace");
-        assert_eq!(catalog.sections[1].choices.len(), 2);
+        assert_eq!(catalog.sections[0].title, "Chat");
+        assert_eq!(catalog.sections[1].title, "Workspace");
+        assert_eq!(catalog.sections[2].choices.len(), 2);
         let pick = |index| Target::selected(&catalog.targets, &Pick::Selected(index), true);
-        assert!(matches!(pick(0), Some(Target::Command(Command::Pin))));
-        assert!(matches!(pick(1), Some(Target::Command(Command::NewChat))));
-        assert!(matches!(pick(2), Some(Target::Command(Command::Settings))));
+        assert!(matches!(pick(0), Some(Target::RenameChat(id)) if id=="chat"));
+        assert!(Target::selected(&catalog.targets, &Pick::Selected(0), false).is_none());
+        assert!(matches!(pick(1), Some(Target::Command(Command::Pin))));
+        assert!(matches!(pick(2), Some(Target::Command(Command::NewChat))));
+        assert!(matches!(pick(3), Some(Target::Command(Command::Settings))));
         assert!(matches!(
-            Target::selected(&catalog.targets, &Pick::Selected(3), false),
+            Target::selected(&catalog.targets, &Pick::Selected(4), false),
             Some(Target::Pending { owner, id }) if *owner == connection && *id == launch
         ));
-        assert!(matches!(pick(4), Some(Target::Peer(peer)) if peer.connection == connection));
-        assert!(matches!(pick(5), Some(Target::Bot { session, .. }) if session == "bot"));
-        assert!(pick(6).is_none());
+        assert!(matches!(pick(5), Some(Target::Peer(peer)) if peer.connection == connection));
+        assert!(matches!(pick(6), Some(Target::Bot { session, .. }) if session == "bot"));
+        assert!(pick(7).is_none());
     }
 
     #[test]

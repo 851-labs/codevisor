@@ -49,7 +49,7 @@ impl ModelChange {
     }
 
     async fn restore_parameters(&self, api: &SessionApi, options: &mut Vec<Setting>) -> Result<()> {
-        let defaults = if self.needs_defaults(options) {
+        let mut defaults = if self.needs_defaults(options) {
             self.model
                 .resolve_settings(
                     &api.client,
@@ -64,6 +64,9 @@ impl ModelChange {
         } else {
             Vec::new()
         };
+        if api.client.is_runner() {
+            crate::session::Runner::settings(&mut defaults);
+        }
         let deferred = options.is_empty();
         if deferred {
             options.clone_from(&defaults);

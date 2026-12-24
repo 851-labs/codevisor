@@ -271,6 +271,8 @@ impl ChatPane {
                     mode("Exit goal mode", IconName::Target, cx)
                         .on_click(cx.listener(|this, _, w, cx| this.cancel_edit(w, cx))),
                 );
+            } else if self.draft.queue_id().is_none() {
+                bar = bar.children(self.settings(cx));
             }
         } else {
             bar = bar.child(

@@ -132,6 +132,9 @@ impl Configuration {
                     .harness
                     .matches_session(detail.session.harness_account_id.as_deref())
         });
+        if detail.runner {
+            return crate::session::Runner::configuration(detail, capability);
+        }
         let mut options = Self::session_options(detail, capability);
         let model = options.iter_mut().find(|setting| setting.model());
         let field = model.as_ref().map_or("model", |option| option.id.as_str());
