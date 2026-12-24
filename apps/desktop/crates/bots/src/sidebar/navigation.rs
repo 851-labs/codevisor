@@ -3,6 +3,7 @@ use crate::conversation::Navigation;
 use desktop_core::{
     ConnectionId,
     navigation::{Machine, Navigation as Snapshot},
+    sync::Delta,
 };
 use gpui::Context;
 
@@ -31,6 +32,24 @@ impl BotNavigation {
         })
     }
 
+    pub fn advance_if_unchanged(
+        &mut self,
+        connection: ConnectionId,
+        machine: &Machine,
+        nav: &Snapshot,
+        delta: &Delta,
+    ) -> bool {
+        if !self.applies_to(machine, connection)
+            || self.cursor != nav.event_cursor
+            || delta.cursor() <= self.cursor
+            || (delta.affects_bot_navigation() && !unchanged_session(nav, delta))
+        {
+            return false;
+        }
+        self.cursor = delta.cursor();
+        true
+    }
+
     pub(super) fn projection(&self) -> &Navigation {
         &self.data
     }
@@ -54,6 +73,32 @@ impl BotNavigation {
         *previous = Some(self.clone());
         true
     }
+}
+
+fn unchanged_session(nav: &Snapshot, delta: &Delta) -> bool {
+    let Some(next) = delta.single_session_update() else {
+        return false;
+    };
+    let mut matches = nav
+        .sessions
+        .iter()
+        .filter(|row| row.id.eq_ignore_ascii_case(&next.id));
+    let Some(old) = matches.next() else {
+        return false;
+    };
+    matches.next().is_none()
+        && old.id == next.id
+        && old.server_id == next.server_id
+        && old.workspace_id == next.workspace_id
+        && old.project_id == next.project_id
+        && old.latest_bot_message.is_none()
+        && next.latest_bot_message.is_none()
+        && old.created_by_agent_id.is_none()
+        && next.created_by_agent_id.is_none()
+        && !nav
+            .projects
+            .iter()
+            .any(|project| project.is_bot && project.id.eq_ignore_ascii_case(&next.project_id))
 }
 
 impl BotSidebar {
@@ -94,6 +139,7 @@ impl BotSidebar {
 
 #[cfg(test)]
 mod tests {
+    mod changes;
     use super::*;
     use desktop_core::Client;
     use serde_json::json;
