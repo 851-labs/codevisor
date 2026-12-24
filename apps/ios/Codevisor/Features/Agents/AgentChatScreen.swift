@@ -7,6 +7,7 @@ struct AgentChatScreen: View {
   @Environment(\.windowID) private var windowID
   let serverId: String
   let sessionId: UUID
+  var workspaceId: UUID?
   var setsTitle = true
   @State private var controller: SessionController?
 
@@ -23,7 +24,7 @@ struct AgentChatScreen: View {
   @ViewBuilder
   private var titled: some View {
     if setsTitle {
-      content
+      ZStack { content }
         .navigationTitle(session?.title ?? "Agent")
         .navigationBarTitleDisplayMode(.inline)
     } else {
@@ -64,8 +65,8 @@ struct AgentChatScreen: View {
       })
     else { return }
     let controller = ChatControllerCache.shared.controller(
-      for: session, project: project, workspaceId: nil, environment: environment)
-    controller.isGuestInHostWorkspace = true
+      for: session, project: project, workspaceId: workspaceId, environment: environment)
+    controller.isGuestInHostWorkspace = workspaceId == nil
     self.controller = controller
     IOSNavigationDiagnostics.record("agentChat.controller", "model=\(controller.model != nil)")
     guard controller.model == nil || controller.showsCachedTranscript, !controller.isConnecting else { return }

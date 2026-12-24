@@ -52,9 +52,20 @@ public struct HomeNavigationState: Equatable, Sendable {
 
   public mutating func open(_ route: HomeRoute, mode: HomeLayoutMode) {
     switch mode {
-    case .stack: path.append(route)
+    case .stack: path.append(stackDestination(for: route))
     case .split: path = [route]
     }
+  }
+
+  private func stackDestination(for route: HomeRoute) -> HomeRoute {
+    guard case let .workspace(serverId, workspaceId, _, chatId?, nil, nil) = route else { return route }
+    let alreadyPresented = path.contains { entry in
+      if case .workspace(serverId, workspaceId, _, _, _, _) = entry { return true }
+      return false
+    }
+    guard alreadyPresented else { return route }
+
+    return .agent(serverId: serverId, sessionId: chatId, workspaceId: workspaceId)
   }
 
   public mutating func select(_ route: HomeRoute?) {
@@ -105,7 +116,7 @@ public struct HomeNavigationState: Equatable, Sendable {
       return .workspace(workspaceId)
     case let .bot(_, botId):
       return .bot(botId)
-    case let .agent(_, sessionId):
+    case let .agent(_, sessionId, _):
       return .agent(sessionId)
     }
   }

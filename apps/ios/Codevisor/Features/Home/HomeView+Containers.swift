@@ -98,8 +98,8 @@ extension HomeView {
       BotConversationScreen(
         serverId: serverId, botId: botId, showsHeader: false,
         onOpenDetails: { inspectedBot = $0 })
-    case let .agent(serverId, sessionId):
-      AgentChatScreen(serverId: serverId, sessionId: sessionId)
+    case let .agent(serverId, sessionId, workspaceId):
+      AgentChatScreen(serverId: serverId, sessionId: sessionId, workspaceId: workspaceId)
     }
   }
 }

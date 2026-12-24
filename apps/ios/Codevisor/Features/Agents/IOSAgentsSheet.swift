@@ -7,6 +7,7 @@ struct IOSAgentsSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.sidebarGitLookups) private var gitLookups
   @ClientPreference(SidebarPreferenceKey.pinnedWorkspaces, default: []) private var pinnedWorkspaceIDs: [String]
+  @State private var selectedChat: ChatSession?
   @State private var renamingWorkspace: Workspace?
   @State private var workspaceRenameTitle = ""
   @State private var renamingAgent: ChatSession?
@@ -38,6 +39,10 @@ struct IOSAgentsSheet: View {
     }
     .presentationDetents([.medium, .large])
     .presentationDragIndicator(.visible)
+    .onDisappear {
+      guard let selectedChat else { return }
+      open(selectedChat)
+    }
     .modifier(
       HomeSidebarAlerts(
         renamingWorkspace: $renamingWorkspace, workspaceRenameTitle: $workspaceRenameTitle,
@@ -63,8 +68,8 @@ struct IOSAgentsSheet: View {
   }
 
   private func show(_ chat: ChatSession) {
+    selectedChat = chat
     dismiss()
-    open(chat)
   }
 
   private func setUnread(_ chat: ChatSession, _ isUnread: Bool) {

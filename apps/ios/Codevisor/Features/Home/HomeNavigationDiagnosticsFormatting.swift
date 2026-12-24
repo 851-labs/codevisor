@@ -24,7 +24,7 @@ func navigationPathSummary(_ routes: [HomeRoute]) -> String {
         return "workspace(\(serverId)/\(workspace)/\(anchor)/\(preferred)/\(pane)/\(leaf))"
       case let .bot(serverId, botId):
         return "bot(\(serverId)/\(navigationShortID(botId)))"
-      case let .agent(serverId, sessionId):
+      case let .agent(serverId, sessionId, _):
         return "agent(\(serverId)/\(navigationShortID(sessionId)))"
       }
     }.joined(separator: ",") + "]"
