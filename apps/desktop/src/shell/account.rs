@@ -220,6 +220,7 @@ impl Shell {
             }
             AccountEvent::SignedOut => {
                 desktop_transcript::clear_transcript_previews(cx);
+                desktop_chat::model_picker::Catalog::expire(None, cx);
                 self.profile.update(cx, |profile, _| {
                     profile.preferences.sidebar.signed_out();
                     profile.save();

@@ -29,8 +29,10 @@ impl Catalog {
 
     pub fn stale(&self) -> bool {
         const FRESHNESS: Duration = Duration::from_secs(5 * 60);
-        self.validated_at
-            .is_none_or(|time| time.elapsed() >= FRESHNESS)
+        !self.current()
+            || self
+                .validated_at
+                .is_none_or(|time| time.elapsed() >= FRESHNESS)
     }
 
     pub fn invalidate(&mut self) {
@@ -48,7 +50,7 @@ impl Catalog {
                 next.config_options.clone_from(&prior.config_options);
             }
         }
-        catalog.validated_at = Some(Instant::now());
+        catalog.validated_at.get_or_insert_with(Instant::now);
         *self = catalog;
     }
 

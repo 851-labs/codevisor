@@ -85,6 +85,7 @@ impl Launcher {
             .detach();
         self.menu = Some(Menu::Model(picker));
         if kind == PickerKind::Models && self.catalog.stale() && self.loading.is_none() {
+            super::Catalog::forget_directory(&self.client, self.cwd(), cx);
             self.load_models(cx);
         }
         cx.notify();

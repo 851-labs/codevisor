@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Harness {
     pub id: String,
@@ -11,19 +11,19 @@ pub(crate) struct Harness {
     auth: Option<Auth>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 struct Readiness {
     state: String,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Auth {
     active_account_id: Option<String>,
     accounts: Vec<Account>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Account {
     id: String,
@@ -53,7 +53,7 @@ impl Harness {
             .is_none_or(|(pinned, active)| pinned == active)
     }
 
-    fn active_id(&self) -> Option<&str> {
+    pub(super) fn active_id(&self) -> Option<&str> {
         let auth = self.auth.as_ref()?;
         auth.active_account_id.as_deref().or_else(|| {
             auth.accounts

@@ -8,6 +8,7 @@ mod parameters;
 mod picker;
 mod preferences;
 mod results;
+mod shared;
 #[cfg(test)]
 mod tests;
 mod view;

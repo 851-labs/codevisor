@@ -173,7 +173,7 @@ impl Launcher {
                                 Notice::Unavailable => this.refresh_machines(cx),
                                 Notice::Promotion => this.retry_promotion(cx),
                                 Notice::Send | Notice::Resume => this.submit(window, cx),
-                                Notice::Setup => this.reload(cx),
+                                Notice::Setup => this.retry_models(cx),
                                 _ => {}
                             },
                         )),

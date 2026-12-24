@@ -248,6 +248,7 @@ impl Launcher {
     }
 
     pub fn retry_models(&mut self, cx: &mut Context<Self>) {
+        Catalog::forget_directory(&self.client, self.cwd(), cx);
         self.reload(cx);
     }
 

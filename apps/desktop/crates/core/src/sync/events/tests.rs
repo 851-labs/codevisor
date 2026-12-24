@@ -3,6 +3,41 @@ use crate::navigation::Navigation;
 use serde_json::json;
 
 #[test]
+fn account_changes_expire_model_choices_once_per_feed_event() {
+    let mut events = Events::new("server", 0);
+    for (index, kind) in [
+        "harness.auth.updated",
+        "harness.account.updated",
+        "harness.lifecycle.updated",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let frame = serde_json::to_vec(&json!({
+            "id":index+1, "previousEventId":index, "kind":kind,
+            "serverId":"server", "subjectId":"codex", "payload":{}
+        }))
+        .unwrap();
+        assert!(
+            matches!(events.decode(&frame).unwrap(), Some(Update::Catalog)),
+            "{kind}"
+        );
+        assert!(events.decode(&frame).unwrap().is_none());
+    }
+}
+
+#[test]
+fn synced_harness_preferences_invalidate_models_without_losing_settings_refresh() {
+    let mut events = Events::new("server", 0);
+    let frame = br#"{"serverId":"server","id":1,"kind":"sync.changed","payload":{"namespace":"harnesses"}}"#;
+    assert!(matches!(
+        events.decode(frame).unwrap(),
+        Some(Update::HarnessSettings)
+    ));
+    assert!(events.decode(frame).unwrap().is_none());
+}
+
+#[test]
 fn sharing_changes_invalidate_the_machine_once_on_its_own_feed() {
     let mut events = Events::new("server", 6);
     let frame = br#"{"id":7,"previousEventId":6,"serverId":"server","kind":"server.features.updated","payload":{}}"#;

@@ -88,7 +88,7 @@ pub(crate) struct Modes {
     pub available_modes: Vec<Mode>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Capability {
     pub harness: Harness,
@@ -101,11 +101,13 @@ pub(crate) struct Capability {
     pub unapplied_config_selections: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct Catalog {
     pub(crate) harnesses: Vec<Capability>,
     #[serde(skip)]
     pub(crate) validated_at: Option<std::time::Instant>,
+    #[serde(skip)]
+    pub(crate) generation: Option<std::sync::Weak<()>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -343,8 +345,8 @@ impl Configuration {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Scope {
     pub harness: String,
-    account: Option<String>,
-    cwd: String,
+    pub account: Option<String>,
+    pub cwd: String,
     pub selections: BTreeMap<String, String>,
     pub fresh: bool,
 }

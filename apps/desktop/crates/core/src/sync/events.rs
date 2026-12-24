@@ -56,7 +56,9 @@ impl<'a> Events<'a> {
         let update = match event.kind {
             "navigation.changed" => Some(navigation(bytes, event.id)?),
             "bot.updated" => Some(Update::Bots),
-            "harness.auth.updated" | "harness.lifecycle.updated" => Some(Update::Catalog),
+            "harness.auth.updated" | "harness.account.updated" | "harness.lifecycle.updated" => {
+                Some(Update::Catalog)
+            }
             "harness.notice" => payload(bytes).ok().map(Update::HarnessNotice),
             "server.features.updated" => {
                 self.features_changed = true;
@@ -174,6 +176,7 @@ fn settings(bytes: &[u8]) -> Update {
         .map(|change| change.namespace)
     {
         Some("feature-flags") => Update::FeatureFlags,
+        Some("harnesses") => Update::HarnessSettings,
         Some("sandbox-accounts" | "sandbox-profiles") => Update::SandboxProfiles,
         Some("client-preferences") => Update::Preferences,
         Some("workspace-sections") => Update::WorkspaceSections,

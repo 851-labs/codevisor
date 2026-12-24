@@ -18,6 +18,7 @@ pub enum Update {
     HarnessNotice(HarnessNotice),
     Delta(Box<Delta>),
     Catalog,
+    HarnessSettings,
     UpdateRun,
     FirstRun,
     FeatureFlags,
