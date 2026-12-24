@@ -236,7 +236,7 @@ fn stream_motion(streaming: bool) -> rich::TextViewMotion {
         .with_stream_fade_easing(gpui_base::Easing::EaseOut)
 }
 
-fn markdown_source(row: &Row, text: &str) -> String {
+pub(crate) fn markdown_source(row: &Row, text: &str) -> String {
     match &row.kind {
         Kind::User => crate::quote::prompt(text),
         Kind::Fragment(_, range) => row.turn.projection().display(range, text),

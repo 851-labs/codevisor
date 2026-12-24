@@ -1,13 +1,15 @@
-use super::{Disclosure, Kind, Line, Row, project};
+mod stream;
+use super::{Disclosure, Kind, Line, Row, project_from};
 use crate::model::History;
 use std::{collections::HashSet, sync::Arc};
+pub(crate) use stream::RowUpdate;
 
 pub(crate) fn timeline(history: &History, disclosure: &Disclosure) -> Vec<Line> {
-    build(history, disclosure, Mode::Chat)
+    build(history, disclosure, Mode::Chat, 0)
 }
 
 pub(crate) fn archive(history: &History, disclosure: &Disclosure) -> Vec<Line> {
-    build(history, disclosure, Mode::Archive)
+    build(history, disclosure, Mode::Archive, 0)
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -16,16 +18,18 @@ enum Mode {
     Archive,
 }
 
-fn build(history: &History, disclosure: &Disclosure, mode: Mode) -> Vec<Line> {
+fn build(history: &History, disclosure: &Disclosure, mode: Mode, start: usize) -> Vec<Line> {
     let mut lines = Vec::new();
-    if history.before.is_none() {
+    if start == 0 && history.before.is_none() {
         append_setups(&mut lines, history, None);
     }
-    let mut rows = project(history, disclosure).into_iter().peekable();
+    let mut rows = project_from(history, disclosure, start)
+        .into_iter()
+        .peekable();
     let pending = history.questions.card();
     let owner = history.pending_owner();
     let mut seen = HashSet::new();
-    for (index, turn) in history.turns.iter().enumerate() {
+    for (index, turn) in history.turns.iter().enumerate().skip(start) {
         let mut error = None;
         while let Some(row) = rows.next_if(|row| Arc::ptr_eq(&row.turn, turn)) {
             if row.kind == Kind::Error {

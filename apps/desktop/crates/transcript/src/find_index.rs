@@ -1,6 +1,8 @@
+mod refresh;
+mod visible;
+
 use crate::{
     model::Turn,
-    quote,
     rows::{Kind, Line, Row},
 };
 use icu_normalizer::DecomposingNormalizer;
@@ -27,6 +29,7 @@ pub(crate) struct Results {
 
 #[derive(Debug)]
 pub(crate) struct Matches {
+    line: usize,
     pub id: String,
     pub indices: Range<usize>,
 }
@@ -95,11 +98,7 @@ impl Index {
             let Some(text) = row.text() else { continue };
             let entry = self.cache.entry(row.id.clone()).or_default();
             if !entry.0.ptr_eq(&Arc::downgrade(&row.turn)) {
-                let plain = if row.kind == Kind::User {
-                    plain_text(&quote::prompt(text))
-                } else {
-                    plain_text(text)
-                };
+                let plain = visible::row_text(row, text);
                 *entry = (Arc::downgrade(&row.turn), fold(&plain).into());
             }
             let count = entry.1.matches(&result.query).count();
@@ -111,6 +110,7 @@ impl Index {
             }
             let indices = result.count..result.count + count;
             result.rows.push(Matches {
+                line: i,
                 id: row.id.clone(),
                 indices,
             });
@@ -128,12 +128,15 @@ impl Results {
             .get(self.rows.partition_point(|r| r.indices.end <= self.active))
     }
 
+    fn preserved_index(&self, old: &Self) -> Option<usize> {
+        let previous = old.current()?;
+        let next = self.rows.iter().find(|row| row.id == previous.id)?;
+        let ordinal = old.active - previous.indices.start;
+        (ordinal < next.indices.len()).then_some(next.indices.start + ordinal)
+    }
+
     pub fn preserve(&mut self, old: &Self) -> bool {
-        let preserved = old.current().and_then(|previous| {
-            let next = self.rows.iter().find(|row| row.id == previous.id)?;
-            let ordinal = old.active - previous.indices.start;
-            (ordinal < next.indices.len()).then_some(next.indices.start + ordinal)
-        });
+        let preserved = self.preserved_index(old);
         self.active = preserved.unwrap_or_else(|| old.active.min(self.count.saturating_sub(1)));
         preserved.is_some()
     }
@@ -270,6 +273,7 @@ fn append(node: &Node, depth: usize, result: &mut String) {
 
 #[cfg(test)]
 mod tests {
+    mod refresh;
     use super::*;
     use crate::{
         model::History,

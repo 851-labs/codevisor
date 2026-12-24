@@ -40,7 +40,7 @@ pub(crate) struct Search {
     pub results: Results,
     index: Index,
     navigation: Navigation,
-    dirty: bool,
+    dirty_from: Option<usize>,
     task: Option<Task<()>>,
     pub generation: u64,
 }
@@ -53,7 +53,7 @@ impl Search {
                 return;
             }
             match event {
-                InputEvent::Change => pane.search_rows(true, cx),
+                InputEvent::Change => pane.query_changed(cx),
                 InputEvent::PressEnter { shift, .. } => pane.find_next(!*shift, window, cx),
                 _ => {}
             }
@@ -65,7 +65,7 @@ impl Search {
             results: Results::default(),
             index: Index::default(),
             navigation: Navigation::Idle,
-            dirty: false,
+            dirty_from: None,
             task: None,
             generation: 0,
         }
@@ -79,9 +79,31 @@ impl Search {
         self.navigation = Navigation::Idle;
     }
 
+    fn invalidate(&mut self, keep: usize) {
+        self.dirty_from = Some(self.dirty_from.map_or(keep, |from| from.min(keep)));
+    }
+
+    fn publish(&mut self, keep: usize, index: Index, mut results: Results) -> bool {
+        if keep > 0 && results.query != self.results.query {
+            self.invalidate(0);
+            return false;
+        }
+        self.generation += 1;
+        if keep > 0 {
+            if !self.results.replace_suffix(keep, results) {
+                self.cancel_reveal();
+            }
+            return false;
+        }
+        let reveal = self.navigation.publish(&mut results, &self.results);
+        self.index = index;
+        self.results = results;
+        reveal
+    }
+
     fn clear_results(&mut self) {
         self.task = None;
-        self.dirty = false;
+        self.dirty_from = None;
         self.results = Results::default();
         self.cancel_reveal();
         self.generation += 1;
@@ -102,7 +124,7 @@ impl TranscriptPane {
         self.clear_transcript_selection(window, cx);
         if !self.search.open {
             self.search.open = true;
-            self.search_rows(true, cx);
+            self.query_changed(cx);
         }
         self.search.input.update(cx, |input, cx| {
             input.focus(window, cx);
@@ -133,52 +155,56 @@ impl TranscriptPane {
         self.search.open && self.search.input.focus_handle(cx).is_focused(window)
     }
 
-    pub(crate) fn search_rows(&mut self, reset: bool, cx: &mut Context<Self>) {
-        if !reset && self.search.task.is_some() {
-            self.search.dirty = true;
+    pub(crate) fn refresh_search(&mut self, keep: usize, cx: &mut Context<Self>) {
+        if !self.search.open {
             return;
         }
-        let query = self.search.input.read(cx).value();
+        if self.search.task.is_some() {
+            self.search.invalidate(keep);
+            return;
+        }
+        self.search_rows(keep, 0, cx);
+    }
+
+    fn query_changed(&mut self, cx: &mut Context<Self>) {
         let start = self
             .search
             .results
             .current()
-            .and_then(|r| self.rows.iter().position(|line| line.id() == r.id))
+            .and_then(|hit| hit.locate(&self.rows))
             .unwrap_or_else(|| self.list.logical_scroll_top().item_ix);
-        if reset {
-            self.cancel_target_reveals();
-            self.search.clear_results();
-            cx.notify();
+        self.cancel_target_reveals();
+        self.search.clear_results();
+        cx.notify();
+        if self.search.input.read(cx).value().is_empty() {
+            return;
         }
+        self.search.navigation = Navigation::Searching(0);
+        self.search_rows(0, start, cx);
+    }
+
+    fn search_rows(&mut self, keep: usize, start: usize, cx: &mut Context<Self>) {
+        let query = self.search.input.read(cx).value();
         if query.is_empty() {
             return;
         }
-        if reset {
-            self.search.navigation = Navigation::Searching(0);
-        }
-        let rows = self.rows.clone();
-        let index = self.search.index.clone();
+        let rows = self.rows[keep..].to_vec();
+        let index = self.search.index.for_refresh(keep);
         self.search.task = Some(desktop_ui::run(
             cx,
             async move { Ok(index.search(&rows, &query, start)) },
             move |pane, result, cx| {
                 pane.search.task = None;
-                let Ok((index, mut results)) = result else {
-                    pane.search.navigation = Navigation::Idle;
+                let Ok((index, results)) = result else {
+                    pane.search.cancel_reveal();
+                    pane.search.dirty_from = None;
                     return;
                 };
-                let reveal = pane
-                    .search
-                    .navigation
-                    .publish(&mut results, &pane.search.results);
-                pane.search.index = index;
-                pane.search.results = results;
-                pane.search.generation += 1;
-                if reveal {
+                if pane.search.publish(keep, index, results) {
                     pane.reveal_hit(cx);
                 }
-                if std::mem::take(&mut pane.search.dirty) {
-                    pane.search_rows(false, cx);
+                if let Some(from) = pane.search.dirty_from.take() {
+                    pane.refresh_search(from, cx);
                 }
             },
         ));
@@ -186,7 +212,7 @@ impl TranscriptPane {
 
     fn reveal_hit(&mut self, cx: &mut Context<Self>) {
         if let Some(hit) = self.search.results.current()
-            && let Some(item_ix) = self.rows.iter().position(|r| r.id() == hit.id)
+            && let Some(item_ix) = hit.locate(&self.rows)
         {
             self.cancel_target_reveals();
             if let Some(offset_in_item) = match_offset(
