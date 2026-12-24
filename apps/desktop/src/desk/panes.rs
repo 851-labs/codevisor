@@ -147,7 +147,7 @@ impl Desk {
             return;
         }
         if focus {
-            self.sections.reveal.set(true);
+            self.sections.reveal.request();
         }
         self.release_unfocused_mark();
         self.prune_previews();

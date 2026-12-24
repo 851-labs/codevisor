@@ -5,6 +5,7 @@ mod headings;
 mod menu;
 mod navigation;
 pub(super) mod order;
+mod reveal;
 mod rows;
 mod sources;
 pub(crate) use navigation::Request;
@@ -41,6 +42,8 @@ impl Desk {
                 .child(b.sidebar.clone())
                 .children(self.footer(cx));
         }
+        let worktree = std::env::var("CODEVISOR_DESKTOP_WORKTREE").ok();
+        let new_chat_index = usize::from(worktree.is_some());
         column()
             .flex_none()
             .w(px(width))
@@ -57,33 +60,30 @@ impl Desk {
                     .overflow_y_scroll()
                     .px(px(10.))
                     .pt(px(8.))
-                    .when_some(
-                        std::env::var("CODEVISOR_DESKTOP_WORKTREE").ok(),
-                        |d, name| {
-                            d.child(
-                                row()
-                                    .id("dev-instance")
-                                    .role(Role::Button)
-                                    .aria_label("Switch server")
-                                    .w_full()
-                                    .h(px(30.))
-                                    .flex_none()
-                                    .px(px(12.))
-                                    .rounded(px(9.))
-                                    .cursor_pointer()
-                                    .bg(rgb(0xd7b529))
-                                    .text_color(rgb(0x101010))
-                                    .gap(px(10.))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.perform(Command::Connect, window, cx)
-                                    }))
-                                    .child(icon(IconName::Bug, 15.))
-                                    .child(div().truncate().child(name)),
-                            )
-                        },
-                    )
+                    .when_some(worktree, |d, name| {
+                        d.child(
+                            row()
+                                .id("dev-instance")
+                                .role(Role::Button)
+                                .aria_label("Switch server")
+                                .w_full()
+                                .h(px(30.))
+                                .flex_none()
+                                .px(px(12.))
+                                .rounded(px(9.))
+                                .cursor_pointer()
+                                .bg(rgb(0xd7b529))
+                                .text_color(rgb(0x101010))
+                                .gap(px(10.))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.perform(Command::Connect, window, cx)
+                                }))
+                                .child(icon(IconName::Bug, 15.))
+                                .child(div().truncate().child(name)),
+                        )
+                    })
                     .child(self.new_chat(cx))
-                    .children(self.groups(cx))
+                    .children(self.groups(new_chat_index, cx))
                     .context_menu(move |m, w, cx| menu.sidebar(m, w, cx)),
             )
             .children(self.footer(cx))

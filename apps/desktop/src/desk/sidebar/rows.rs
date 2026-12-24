@@ -155,17 +155,18 @@ fn starting(cx: &App) -> gpui::AnyElement {
 }
 
 impl Desk {
-    pub(super) fn groups(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
+    pub(super) fn groups(
+        &self,
+        new_chat_index: usize,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
         let mut elements = Vec::new();
         let listing = self.listing(cx);
         let indices = self.sidebar_indices(cx);
         let state = &self.sidebar_host(cx).state;
         let mut git_rows = self.git_rows(state);
-        let reveal = self.sections.reveal.take();
-        let offset = 1 + usize::from(std::env::var_os("CODEVISOR_DESKTOP_WORKTREE").is_some());
-        if reveal && listing.new_chat_selected {
-            self.sections.scroll.scroll_to_item(offset - 1);
-        }
+        let offset = new_chat_index + 1;
+        let mut target_index = listing.new_chat_selected.then_some(new_chat_index);
         for group in &listing.groups {
             let closed = group.closed;
             let show_machine =
@@ -181,8 +182,8 @@ impl Desk {
                 };
                 let workspace = match item.entry {
                     groups::Entry::Pending(pending) => {
-                        if reveal && focused {
-                            self.sections.scroll.scroll_to_item(offset + elements.len());
+                        if focused {
+                            target_index = Some(offset + elements.len());
                         }
                         let machine = show_machine.then(|| indices[pending.server.as_str()].0);
                         let line = pending_row(pending, &group.id, state, machine, cx);
@@ -196,8 +197,8 @@ impl Desk {
                 let mut tabs = index.tabs(workspace, desk.state.layouts.get(&workspace.id));
                 tabs.apply_visibility(closed, focused);
                 let selected = tabs.main_selected(focused);
-                if reveal && selected {
-                    self.sections.scroll.scroll_to_item(offset + elements.len());
+                if selected {
+                    target_index = Some(offset + elements.len());
                 }
                 let target = Row::new(connection, workspace, None);
                 let git = git_rows.get(desk, workspace);
@@ -231,8 +232,8 @@ impl Desk {
                         .into_any_element(),
                 );
                 for tab in tabs.side {
-                    if reveal && focused && tab.selected {
-                        self.sections.scroll.scroll_to_item(offset + elements.len());
+                    if focused && tab.selected {
+                        target_index = Some(offset + elements.len());
                     }
                     let row = Row::new(connection, workspace, Some(tab.pane));
                     let glyph = desk.pane_icon_with(tab.pane, 14., cx, |server, connection, id| {
@@ -294,6 +295,9 @@ impl Desk {
                 );
             }
         }
+        self.sections
+            .reveal
+            .update(&self.sections.scroll, target_index);
         git_rows.finish(cx);
         elements
     }
