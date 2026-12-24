@@ -1,7 +1,7 @@
 use crate::{
     action::{Delivery, Placement, Prompt, Receipt},
     attachments::Chip,
-    session::{Attachment, Detail, Queued},
+    session::{Attachment, Detail, Queued, same_message_id},
 };
 use desktop_transcript::AppAttribution;
 use gpui::Entity;
@@ -9,6 +9,7 @@ use std::{collections::VecDeque, time::Instant};
 
 #[derive(Default)]
 pub(crate) struct Deliveries {
+    runner: bool,
     sending: VecDeque<Outgoing>,
     pending: Vec<Pending>,
 }
@@ -62,6 +63,12 @@ pub(crate) struct Message<'a> {
     pub notice: Notice<'a>,
 }
 
+impl Message<'_> {
+    pub fn can_retry(&self, runner: bool) -> bool {
+        !runner || self.file_count == 0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Notice<'a> {
     Waiting,
@@ -72,6 +79,13 @@ pub(crate) enum Notice<'a> {
 }
 
 impl Deliveries {
+    pub(super) fn new(runner: bool) -> Self {
+        Self {
+            runner,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn undelivered(&self) -> impl Iterator<Item = &Outgoing> {
         self.sending
             .iter()
@@ -80,6 +94,10 @@ impl Deliveries {
 
     pub(super) fn needs_retention(&self) -> bool {
         !self.pending.is_empty() || self.undelivered().next().is_some()
+    }
+
+    pub(super) fn forget_confirmations(&mut self) {
+        self.pending.clear();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -97,7 +115,8 @@ impl Deliveries {
         self.pending
             .iter()
             .find(|item| {
-                item.id.eq_ignore_ascii_case(id) && item.state == Confirmation::WaitingOnTool
+                same_message_id(&item.id, id, self.runner)
+                    && item.state == Confirmation::WaitingOnTool
             })
             .map(|item| item.id.as_str())
     }
@@ -105,7 +124,7 @@ impl Deliveries {
     pub fn shows_in_transcript(&self, item: &Queued) -> bool {
         self.pending
             .iter()
-            .any(|entry| entry.matches(item) && entry.delivery() == Delivery::Steer)
+            .any(|entry| entry.matches(item, self.runner) && entry.delivery() == Delivery::Steer)
     }
 
     pub(super) fn push(&mut self, prompt: Prompt, files: Vec<Entity<Chip>>) {
@@ -119,13 +138,11 @@ impl Deliveries {
         restored: Option<String>,
     ) {
         if self.sending.iter().any(|entry| {
-            entry
-                .prompt
-                .message_id
-                .eq_ignore_ascii_case(&prompt.message_id)
-                || entry.prompt.client_action_id == prompt.client_action_id
+            same_message_id(&entry.prompt.message_id, &prompt.message_id, self.runner)
+                || (!self.runner && entry.prompt.client_action_id == prompt.client_action_id)
         }) || self.pending.iter().any(|entry| {
-            entry.attribution.is_none() && entry.id.eq_ignore_ascii_case(&prompt.message_id)
+            entry.attribution.is_none()
+                && same_message_id(&entry.id, &prompt.message_id, self.runner)
         }) {
             return;
         }
@@ -190,9 +207,10 @@ impl Deliveries {
     }
 
     pub(super) fn retry(&mut self, id: &str) -> Option<&mut Outgoing> {
+        let runner = self.runner;
         let entry = self
             .request(id)
-            .filter(|e| matches!(e.state, Attempt::Failed(_)))?;
+            .filter(|e| matches!(e.state, Attempt::Failed(_)) && e.message().can_retry(runner))?;
         entry.attempted_at = Instant::now();
         entry.state = Attempt::Checking(entry.attempted_at);
         Some(entry)
@@ -230,12 +248,15 @@ impl Deliveries {
             Err(error) => entry.state = Attempt::Failed(error),
             Ok(detail)
                 if detail.echoed(id, None)
-                    || (entry.delivery().is_bot() && detail.received(id)) =>
+                    || ((detail.runner || entry.delivery().is_bot()) && detail.received(id)) =>
             {
                 self.remove_request(id);
             }
             Ok(detail) if detail.received(id) => {
-                if let Some(item) = detail.steers().find(|q| q.matches_message(id, None)) {
+                if let Some(item) = detail
+                    .steers()
+                    .find(|q| q.matches_message(id, None, detail.runner))
+                {
                     self.remember(item);
                     self.remove_request(id);
                 } else {
@@ -277,7 +298,7 @@ impl Deliveries {
 
     pub(super) fn withdraw(&mut self, id: &str) {
         self.pending.retain(|entry| {
-            !entry.id.eq_ignore_ascii_case(id)
+            !same_message_id(&entry.id, id, self.runner)
                 || !matches!(
                     entry.state,
                     Confirmation::WaitingOnTool | Confirmation::Absorbed
@@ -288,11 +309,13 @@ impl Deliveries {
     pub(super) fn reconcile(&mut self, detail: &Detail, snapshot: QueueSnapshot) {
         self.pending
             .retain_mut(|item| item.still_pending(detail, snapshot));
-        self.observe_queued_send(detail);
-        let mut steers: Vec<_> = detail.steers().collect();
-        steers.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-        for steer in steers {
-            self.remember(steer);
+        if !detail.runner {
+            self.observe_queued_send(detail);
+            let mut steers: Vec<_> = detail.steers().collect();
+            steers.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+            for steer in steers {
+                self.remember(steer);
+            }
         }
         self.sending
             .retain(|e| !detail.received(&e.prompt.message_id));
@@ -307,7 +330,7 @@ impl Deliveries {
             && entry.prompt.delivery == Delivery::Steer
             && detail
                 .queue()
-                .any(|q| q.matches_message(&entry.prompt.message_id, None))
+                .any(|q| q.matches_message(&entry.prompt.message_id, None, self.runner))
         {
             let id = entry.prompt.message_id.clone();
             self.accept(&id, Confirmation::AwaitingReceipt);
@@ -315,7 +338,11 @@ impl Deliveries {
     }
 
     fn remember(&mut self, steer: &Queued) {
-        if let Some(pending) = self.pending.iter_mut().find(|item| item.matches(steer)) {
+        if let Some(pending) = self
+            .pending
+            .iter_mut()
+            .find(|item| item.matches(steer, self.runner))
+        {
             pending.id.clone_from(&steer.id);
             pending.state = Confirmation::WaitingOnTool;
             return;
@@ -323,7 +350,7 @@ impl Deliveries {
         let local = self
             .sending
             .iter()
-            .find(|entry| steer.matches_message(&entry.prompt.message_id, None));
+            .find(|entry| steer.matches_message(&entry.prompt.message_id, None, self.runner));
         let mut pending = Pending {
             id: steer.id.clone(),
             text: steer.text.clone(),
@@ -350,13 +377,17 @@ impl Pending {
         }
     }
 
-    fn matches(&self, item: &Queued) -> bool {
-        item.matches_message(&self.id, self.attribution.as_ref())
+    fn matches(&self, item: &Queued, runner: bool) -> bool {
+        item.matches_message(&self.id, self.attribution.as_ref(), runner)
     }
 
     fn still_pending(&mut self, detail: &Detail, snapshot: QueueSnapshot) -> bool {
         if detail.echoed(&self.id, self.attribution.as_ref()) {
             return false;
+        }
+        if detail.runner {
+            return self.state != Confirmation::Accepted(Placement::Queued)
+                && !detail.queue().any(|item| self.matches(item, true));
         }
         if matches!(
             self.state,
@@ -366,7 +397,7 @@ impl Pending {
         {
             return true;
         }
-        if detail.queue().any(|q| self.matches(q)) {
+        if detail.queue().any(|q| self.matches(q, false)) {
             return false;
         }
         if snapshot == QueueSnapshot::Visible && self.state == Confirmation::WaitingOnTool {

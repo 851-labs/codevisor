@@ -1,15 +1,17 @@
-use super::{LaunchEvent, Launcher, Promotion};
+use super::{LaunchEvent, Launcher, ModelSelection, Promotion};
 use crate::controls::{pill, tool};
 use desktop_chat::{
     composer,
-    model_picker::{PickerChip, parameter_summary},
+    model_picker::{PickerChip, PickerEvent, parameter_summary},
 };
 use desktop_ui::{column, row};
 use gpui::{
-    Context, Div, ExternalPaths, FontWeight, KeyDownEvent, Render, Window, div, prelude::*, px,
+    Context, Div, ExternalPaths, FontWeight, KeyDownEvent, Render, Role, Window, div, prelude::*,
+    px,
 };
 use gpui_component::{ActiveTheme, Sizable, spinner::Spinner};
 use gpui_kit_assets::IconName;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 enum Notice {
@@ -19,6 +21,63 @@ enum Notice {
     Attachment,
     Send,
     Setup,
+}
+
+struct ModelControls<'a> {
+    selected: Option<(&'a str, &'a str)>,
+    parameters: Option<String>,
+    mode: Option<&'a str>,
+    exit_plan: Option<PickerEvent>,
+}
+
+impl ModelSelection {
+    fn staged_controls<'a>(&'a self, saved: &'a BTreeMap<String, String>) -> ModelControls<'a> {
+        let value = saved.get("model").map(String::as_str).unwrap_or_default();
+        let model = self
+            .model()
+            .filter(|m| m.harness == "codex" && m.value == value);
+        let name = model.map_or(value, |m| m.name.as_str());
+        let parameters = ["effort", "speed"]
+            .into_iter()
+            .filter_map(|id| {
+                let value = saved.get(id)?;
+                if id == "speed" && value == "standard" {
+                    return None;
+                }
+                let choice = model
+                    .and_then(|_| self.options().iter().find(|setting| setting.id == id))
+                    .and_then(|setting| {
+                        setting.options.iter().find(|choice| choice.value == *value)
+                    });
+                Some(choice.map_or(value.as_str(), |choice| choice.name.as_str()))
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        ModelControls {
+            selected: Some(("codex", if name.is_empty() { "Codex" } else { name })),
+            parameters: (!parameters.is_empty()).then_some(parameters),
+            mode: None,
+            exit_plan: None,
+        }
+    }
+
+    fn controls(&self, runner: bool) -> ModelControls<'_> {
+        let modes = self.config().filter(|_| !runner);
+        ModelControls {
+            selected: self
+                .model()
+                .map(|model| (model.harness.as_str(), model.name.as_str())),
+            parameters: if runner && self.model().is_some_and(|model| model.harness != "codex") {
+                None
+            } else {
+                parameter_summary(self.options())
+            },
+            mode: modes.and_then(|config| config.mode_title()),
+            exit_plan: modes
+                .and_then(|config| config.plan())
+                .and_then(|(on, exit)| on.then_some(exit)),
+        }
+    }
 }
 
 impl Render for Launcher {
@@ -41,6 +100,7 @@ impl Render for Launcher {
                     .child("What should we build?"),
             )
             .when_some(self.notice(cx), |d, notice| d.child(notice))
+            .when_some(self.runner_help(cx), |d, help| d.child(help))
             .child(self.composer(cx))
             .when(self.draft.target.pane().is_none(), |d| {
                 d.child(self.project_bar(cx))
@@ -54,10 +114,14 @@ impl Render for Launcher {
             .relative()
             .size_full()
             .items_center()
-            .on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| {
-                this.add_files(files.paths().to_vec(), window, cx)
-            }))
-            .drag_over::<ExternalPaths>(|d, _, _, cx| d.border_2().border_color(cx.theme().primary))
+            .when(!self.runner_destination(), |d| {
+                d.on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| {
+                    this.add_files(files.paths().to_vec(), window, cx)
+                }))
+                .drag_over::<ExternalPaths>(|d, _, _, cx| {
+                    d.border_2().border_color(cx.theme().primary)
+                })
+            })
             .child(
                 column()
                     .w_full()
@@ -97,6 +161,61 @@ impl Render for Launcher {
 }
 
 impl Launcher {
+    fn runner_help(&self, cx: &Context<Self>) -> Option<Div> {
+        let restart = self.can_restart_runner();
+        let message = match self.runner_blocker() {
+            Some(reason) if !self.draft.identity.runner_staged() => {
+                format!("{reason} You can also choose another machine.")
+            }
+            Some(reason) => reason.to_owned(),
+            None if restart => {
+                "Retry with the original Codex settings or start over with this text.".into()
+            }
+            None => return None,
+        };
+        let mode = self.draft.mode.as_ref().filter(|_| !self.readonly());
+        Some(
+            row()
+                .min_w_0()
+                .gap_2()
+                .px_2()
+                .child(
+                    div()
+                        .id("runner-blocker")
+                        .role(Role::Status)
+                        .aria_label(message.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(message),
+                )
+                .when_some(mode, |help, mode| {
+                    help.child(
+                        pill("clear-mode", "Clear mode", cx)
+                            .aria_description(mode.clone())
+                            .child("Clear mode")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.runner_destination() && !this.readonly() {
+                                    this.draft.mode = None;
+                                    this.save_draft(cx);
+                                    this.focus(window, cx);
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                })
+                .when(restart, |help| {
+                    help.child(
+                        pill("restart-runner", "Start over", cx)
+                            .child("Start over")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.restart_runner(window, cx)),
+                            ),
+                    )
+                }),
+        )
+    }
+
     fn notice(&self, cx: &Context<Self>) -> Option<Div> {
         let (error, kind) = match &self.promotion {
             Promotion::Failed(message) => (message.as_str(), Notice::Promotion),
@@ -111,12 +230,21 @@ impl Launcher {
             _ if self.sandbox_unavailable().is_some() => {
                 (self.sandbox_unavailable()?, Notice::Info)
             }
-            _ if self.unsupported_goal() => (
+            _ if !self.runner_destination() && self.unsupported_goal() => (
                 "Choose a model that supports goals or turn off Goal.",
                 Notice::Info,
             ),
-            _ if self.send_error.is_some() => (self.send_error.as_deref()?, Notice::Send),
+            _ if self.send_error.is_some() && self.runner_blocker().is_none() => {
+                (self.send_error.as_deref()?, Notice::Send)
+            }
+            _ if self.draft.identity.runner_staged()
+                && self.runner_ready()
+                && !self.draft.target.pending() =>
+            {
+                return None;
+            }
             _ if self.error.is_some() => (self.error.as_deref()?, Notice::Setup),
+            _ if self.runner_destination() => return None,
             _ if self
                 .draft
                 .target
@@ -137,7 +265,9 @@ impl Launcher {
         let retry = match kind {
             Notice::Promotion => Some("Retry preparing chat"),
             Notice::Send if self.can_submit(cx) => Some("Retry send"),
-            Notice::Setup if self.draft.target.pending() => Some("Retry loading project"),
+            Notice::Setup if self.draft.target.pending() || !self.runner_ready() => {
+                Some("Retry loading project")
+            }
             Notice::Setup => Some("Refresh models"),
             _ => None,
         };
@@ -221,40 +351,36 @@ impl Launcher {
     }
 
     fn toolbar(&self, cx: &Context<Self>) -> Div {
+        let runner = self.runner_destination();
         let interactive = self.can_submit(cx);
-        let selected = self
-            .selection
-            .model()
-            .map(|model| (model.harness.as_str(), model.name.as_str()));
-        let options = self.selection.options();
-        let parameters = parameter_summary(options);
-        let mode = self
-            .selection
-            .config()
-            .and_then(|config| config.mode_title());
-        let initial = !self.models_ready() && self.model_picker().is_none() && selected.is_none();
+        let controls = match self.draft.identity.runner_config() {
+            Some(saved) => self.selection.staged_controls(saved),
+            None => self.selection.controls(runner),
+        };
+        let initial =
+            !self.models_ready() && self.model_picker().is_none() && controls.selected.is_none();
         row()
             .h(px(26.))
             .text_size(px(12.))
             .min_w_0()
             .gap(px(10.))
-            .child(self.attach_button(cx))
+            .when(!runner, |d| d.child(self.attach_button(cx)))
             .when(!initial, |d| {
-                d.child(self.model_chip(PickerChip::Model(selected), cx))
+                d.child(self.model_chip(PickerChip::Model(controls.selected), cx))
             })
-            .when_some(parameters, |d, summary| {
+            .when_some(controls.parameters, |d, summary| {
                 d.child(self.model_chip(PickerChip::Parameters(&summary), cx))
             })
-            .when_some(mode, |d, setting| {
+            .when_some(controls.mode, |d, setting| {
                 d.child(self.model_chip(PickerChip::Mode(setting), cx))
             })
             .when(
-                self.loading.is_some()
-                    || self.selection.pending()
-                    || self.draft.target.pending() && self.resolving.is_some(),
+                (!self.draft.identity.runner_staged()
+                    && (self.loading.is_some() || self.selection.pending()))
+                    || (runner || self.draft.target.pending()) && self.resolving.is_some(),
                 |d| d.child(Spinner::new().xsmall()),
             )
-            .when_some(self.plan().filter(|(on, _)| *on), |d, (_, exit)| {
+            .when_some(controls.exit_plan, |d, exit| {
                 d.child(
                     composer::mode("Plan", IconName::Map, cx).on_click(cx.listener(
                         move |this, _, w, cx| {
@@ -266,12 +392,14 @@ impl Launcher {
             })
             .when(self.draft.goal, |d| {
                 d.child(
-                    composer::mode("Goal", IconName::Target, cx).on_click(cx.listener(
-                        |this, _, w, cx| {
+                    composer::mode("Goal", IconName::Target, cx)
+                        .when(runner, |chip| {
+                            chip.role(Role::Button).aria_label("Turn off Goal")
+                        })
+                        .on_click(cx.listener(|this, _, w, cx| {
                             this.toggle_goal(cx);
                             this.focus(w, cx);
-                        },
-                    )),
+                        })),
                 )
             })
             .child(div().flex_1())
@@ -290,7 +418,7 @@ impl Launcher {
 
     fn project_bar(&self, cx: &Context<Self>) -> Div {
         row().min_w_0().gap_2().child(self.run_controls(cx)).when(
-            self.models_ready() && !self.catalog.has_models(),
+            !self.runner_destination() && self.models_ready() && !self.catalog.has_models(),
             |d| {
                 d.child(
                     pill("manage", "Manage harnesses", cx)
@@ -302,5 +430,74 @@ impl Launcher {
                 )
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use desktop_chat::model_picker::Catalog;
+    use serde_json::json;
+
+    #[test]
+    fn runner_keeps_model_and_parameters_even_when_codex_advertises_plan_mode() {
+        let catalog: Catalog = serde_json::from_value(json!({"harnesses":[{
+            "harness":{"id":"codex","readiness":{"state":"ready"}},
+            "configOptions":[
+                {"id":"model","name":"Model","currentValue":"m",
+                 "options":[{"value":"m","name":"Model M"}]},
+                {"id":"effort","category":"thought_level","name":"Reasoning","currentValue":"high",
+                 "options":[{"value":"high","name":"High"},{"value":"low","name":"Low"}]}
+            ],
+            "modes":{"currentModeId":"plan","availableModes":[
+                {"id":"plan","name":"Plan","canonicalId":"plan"},
+                {"id":"agent-full-access","name":"Agent","canonicalId":"fullAccess"}
+            ]}
+        }]}))
+        .unwrap();
+        let model = catalog.find(&("codex".into(), "m".into())).unwrap();
+        let config =
+            composer::ComposerConfig::resolve(&catalog, &model, &mut Default::default()).unwrap();
+        let selection = ModelSelection::Ready {
+            model,
+            config,
+            scoped: None,
+        };
+        let runner = selection.controls(true);
+        assert_eq!(runner.selected, Some(("codex", "Model M")));
+        assert_eq!(runner.parameters.as_deref(), Some("High"));
+        assert!(runner.mode.is_none());
+        assert!(runner.exit_plan.is_none());
+
+        let saved = BTreeMap::from([
+            ("model".into(), "m".into()),
+            ("effort".into(), "low".into()),
+            ("speed".into(), "standard".into()),
+        ]);
+        let staged = selection.staged_controls(&saved);
+        assert_eq!(staged.selected, Some(("codex", "Model M")));
+        assert_eq!(staged.parameters.as_deref(), Some("Low"));
+        assert!(staged.mode.is_none() && staged.exit_plan.is_none());
+
+        let server = selection.controls(false);
+        assert_eq!(server.mode, Some("Plan"));
+        assert_eq!(
+            server.exit_plan,
+            Some(PickerEvent::Mode("agent-full-access".into()))
+        );
+    }
+
+    #[test]
+    fn a_restored_runner_shows_its_locked_settings_before_the_catalog_loads() {
+        let saved = BTreeMap::from([
+            ("model".into(), "chosen".into()),
+            ("effort".into(), "low".into()),
+            ("speed".into(), "fast".into()),
+        ]);
+        let selection = ModelSelection::Empty;
+        let controls = selection.staged_controls(&saved);
+        assert_eq!(controls.selected, Some(("codex", "chosen")));
+        assert_eq!(controls.parameters.as_deref(), Some("low · fast"));
+        assert!(controls.mode.is_none() && controls.exit_plan.is_none());
     }
 }

@@ -30,7 +30,7 @@ struct Account {
 }
 
 #[derive(Default, Deserialize)]
-struct Accounts {
+pub(super) struct Accounts {
     accounts: Vec<Account>,
 }
 
@@ -53,12 +53,19 @@ pub(super) struct Key {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+pub(super) struct RunnerIdentity {
+    pub project: String,
+    pub provider_machine: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Sandbox {
     pub key: Key,
     title: String,
     owner: Option<String>,
     record: Option<String>,
     device: Option<String>,
+    runner: Option<RunnerIdentity>,
 }
 
 pub(super) struct Group {
@@ -142,24 +149,14 @@ impl Catalog {
         }
 
         let account = record.and_then(|r| r.account_id.clone());
-        let mut title = provider_name(provider).to_owned();
-        if let Some(account) = &account {
-            let name = self
-                .accounts
-                .iter()
-                .find(|a| a.id == *account && a.provider == *provider)
-                .and_then(|a| a.identity.as_ref().or(a.label.as_ref()))
-                .filter(|s| !s.trim().is_empty());
-            if let Some(name) = name {
-                title.push_str(&format!(" · {name}"));
-            }
-        }
+        let title = account_title(provider, account.as_deref(), &self.accounts);
         Ok(Some(Sandbox {
             key: Key {
                 provider: provider.clone(),
                 account,
             },
             title,
+            runner: None,
             owner: origin.map(|o| o.owner_device_id.clone()),
             record: record.map(|r| r.id.clone()),
             device: record
@@ -167,6 +164,20 @@ impl Catalog {
                 .or_else(|| device.map(str::to_owned)),
         }))
     }
+}
+
+fn account_title(provider: &str, account: Option<&str>, accounts: &[Account]) -> String {
+    let mut title = provider_name(provider).to_owned();
+    if let Some(account) = account
+        && let Some(name) = accounts
+            .iter()
+            .find(|a| a.id == account && a.provider == provider)
+            .and_then(|a| a.identity.as_ref().or(a.label.as_ref()))
+            .filter(|s| !s.trim().is_empty())
+    {
+        title.push_str(&format!(" · {name}"));
+    }
+    title
 }
 
 fn provider_name(provider: &str) -> &str {
@@ -185,6 +196,27 @@ fn provider_name(provider: &str) -> &str {
 }
 
 impl Sandbox {
+    pub fn runner(
+        provider: &str,
+        account: Option<String>,
+        accounts: &Accounts,
+        id: &str,
+        device: &str,
+        identity: RunnerIdentity,
+    ) -> Self {
+        Self {
+            title: account_title(provider, account.as_deref(), &accounts.accounts),
+            key: Key {
+                provider: provider.to_owned(),
+                account,
+            },
+            owner: Some("codevisor-cloud".into()),
+            record: Some(id.to_owned()),
+            device: Some(device.to_owned()),
+            runner: Some(identity),
+        }
+    }
+
     pub fn matches_device(&self, actual: Option<&str>) -> bool {
         self.device
             .as_deref()

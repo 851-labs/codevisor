@@ -14,7 +14,7 @@ pub(crate) use routes::Route;
 #[derive(Default)]
 pub(super) struct Fleet {
     routes: Vec<Route>,
-    cloud: Option<CloudSession>,
+    pub(super) cloud: Option<CloudSession>,
     pub catalog: ChatMachines,
     loading: Option<Task<()>>,
     switching: Option<Task<()>>,
@@ -32,6 +32,12 @@ struct Pending {
 impl Fleet {
     pub fn can_connect(&self) -> bool {
         self.cloud.is_some()
+    }
+
+    pub(super) fn has_runner(&self, sandbox: &str) -> bool {
+        self.routes
+            .iter()
+            .any(|route| route.client.runner_sandbox_id() == Some(sandbox))
     }
 
     fn fallback(&self, owner: &str) -> ChatMachines {
@@ -78,7 +84,7 @@ impl Fleet {
     pub fn projects(&self) -> Vec<(String, String, Client)> {
         self.routes
             .iter()
-            .filter(|r| self.route(&r.machine.id).is_some())
+            .filter(|r| !r.client.is_runner() && self.route(&r.machine.id).is_some())
             .map(Route::choice)
             .collect()
     }
@@ -177,7 +183,7 @@ impl Launcher {
         }
     }
 
-    fn clear_destination_state(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear_destination_state(&mut self, cx: &mut Context<Self>) {
         self.loading = None;
         self.resolving = None;
         if !self.draft.identity.created()
@@ -301,7 +307,8 @@ impl Launcher {
         if self.readonly() || self.draft.target.pane().is_some() {
             return;
         }
-        if self.draft.identity.created() && (self.routed() || id != self.draft.machine) {
+        if self.draft.identity.configuration_bound() && (self.routed() || id != self.draft.machine)
+        {
             self.fleet.notice =
                 Some("Reconnect the original machine to finish sending this draft.".into());
             return;
@@ -341,7 +348,7 @@ impl Launcher {
                 return;
             }
         }
-        if self.draft.identity.created() {
+        if self.draft.identity.configuration_bound() {
             self.fleet.notice = Some("The connected machine doesn’t match the saved draft.".into());
             return;
         }

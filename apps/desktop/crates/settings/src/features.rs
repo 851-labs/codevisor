@@ -56,6 +56,9 @@ impl FeatureFlags {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.client.is_runner() {
+            return;
+        }
         let client = self.client.clone();
         self.loading = Some(desktop_ui::run(
             cx,
@@ -78,6 +81,7 @@ impl FeatureFlags {
 
 impl SettingsPane {
     pub(super) fn features<'a>(&'a self, cx: &'a App) -> Option<&'a FeatureFlags> {
+        self.client()?;
         Some(self.machine.as_ref()?.features.read(cx))
     }
 

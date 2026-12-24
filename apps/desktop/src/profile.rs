@@ -60,6 +60,7 @@ pub struct ServerState {
     pub selected: Option<String>,
     #[serde(alias = "new_tabs")]
     pub local_tabs: Vec<crate::layout::LocalTab>,
+    pub(crate) runner_tabs: crate::layout::runner::RunnerTabs,
     pub previews: BTreeMap<String, Preview>,
     pub plugin_owners: BTreeMap<String, String>,
     pub layouts: BTreeMap<String, Layout>,
@@ -93,6 +94,7 @@ impl Default for ServerState {
             collapsed: ["Archived".to_owned()].into(),
             selected: None,
             local_tabs: Vec::new(),
+            runner_tabs: Default::default(),
             previews: BTreeMap::new(),
             plugin_owners: Default::default(),
             layouts: Default::default(),

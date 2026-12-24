@@ -2,6 +2,7 @@ mod actions;
 mod api;
 mod harness;
 mod routes;
+mod runner;
 mod sandboxes;
 mod status;
 mod view;
@@ -19,6 +20,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Default)]
 pub(super) struct UpdateRoutes {
     peers: Arc<Mutex<BTreeMap<String, Arc<routes::Grant>>>>,
+    cloud: runner::Access,
     last_failures: Vec<String>,
 }
 
@@ -28,9 +30,18 @@ impl SettingsPane {
             return;
         }
 
+        self.invalidate_updates(cx);
+    }
+
+    pub fn set_update_cloud(&mut self, cloud: Option<CloudSession>, cx: &mut Context<Self>) {
+        self.update_routes.cloud.replace(cloud);
+        self.invalidate_updates(cx);
+    }
+
+    fn invalidate_updates(&mut self, cx: &mut Context<Self>) {
         self.update_routes.last_failures.clear();
         self.updates = 0;
-        if self.current_tab() == SettingsTab::Updates {
+        if self.machine.is_some() && self.current_tab() == SettingsTab::Updates {
             self.confirmation = None;
             self.screen = None;
             self.poll = None;
@@ -62,7 +73,10 @@ pub struct UpdateSummary {
 
 impl UpdateSummary {
     pub async fn fetch(client: &Client, alpha: bool) -> Result<Self> {
-        anyhow::ensure!(routes::trusted(client), "Unverified update connection");
+        anyhow::ensure!(
+            !client.is_runner() && routes::trusted(client),
+            "Unverified update connection"
+        );
         let state = api::summary(client, Channel::from(alpha)).await?;
         Ok(state.summary())
     }
@@ -105,20 +119,52 @@ pub(super) async fn load_with_routes(
     force: bool,
     routes: &UpdateRoutes,
 ) -> Result<Box<dyn Screen>> {
-    let scope = match routes.scope(client) {
+    let mut scope = match routes.scope(client) {
         Ok(scope) => scope,
         Err(issue) => return Ok(Box::new(issue)),
     };
 
     let channel = Channel::from(alpha);
+    let (runners, servers) = scope.peers.into_iter().partition(routes::Peer::is_runner);
+    scope.peers = servers;
+    let source = scope.source.clone();
+    let (regular, hosted) = tokio::join!(
+        load_servers(scope, channel, force),
+        routes.cloud.load(&source, runners, channel)
+    );
+    let (running, warnings) = hosted?;
+    let regular = regular?;
+    if regular.is_none() && running.is_empty() && warnings.is_empty() {
+        return Ok(Box::new(AccessIssue::Unverified));
+    }
+    let (mut machines, mut notices) =
+        regular.unwrap_or_else(|| (vec![], vec!["Couldn’t verify the connected server.".into()]));
+    machines.extend(running);
+    notices.extend(warnings);
+    notices.sort();
+    if !force {
+        notices.extend_from_slice(&routes.last_failures);
+    }
+    Ok(Box::new(Updates::group(machines, notices)))
+}
+
+async fn load_servers(
+    scope: routes::Scope,
+    channel: Channel,
+    force: bool,
+) -> Result<Option<(Vec<Machine>, Vec<String>)>> {
+    if scope.source.is_runner() {
+        return Ok(Some(Default::default()));
+    }
     let directory = match scope.directory().await {
         Ok(directory) => directory,
         Err(error) => {
-            let machine = api::unavailable(scope.source, routes::booting(&error)).await;
-            if machine.state.server.is_none() {
-                return Ok(Box::new(AccessIssue::Unverified));
-            }
-            return Ok(Box::new(Updates::group(vec![machine], vec![])));
+            let machine = api::unavailable(scope.source.clone(), routes::booting(&error)).await;
+            return Ok(machine
+                .state
+                .server
+                .is_some()
+                .then_some((vec![machine], vec![])));
         }
     };
 
@@ -146,11 +192,7 @@ pub(super) async fn load_with_routes(
             Err(message) => notices.push(message),
         }
     }
-    notices.sort();
-    if !force {
-        notices.extend_from_slice(&routes.last_failures);
-    }
-    Ok(Box::new(Updates::group(machines, notices)))
+    Ok(Some((machines, notices)))
 }
 
 pub(super) fn install(id: &str, title: &str) -> Action {

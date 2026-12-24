@@ -14,13 +14,20 @@ pub(super) enum Menu {
 }
 
 impl Launcher {
+    fn picker_disabled(&self, kind: PickerKind) -> bool {
+        self.configuration_locked()
+            || !self.routed()
+            || self.draft.target.pending()
+            || !self.runner_ready()
+            || (kind == PickerKind::Modes && self.runner_destination())
+    }
+
     pub(super) fn model_chip(&self, chip: PickerChip<'_>, cx: &Context<Self>) -> Popover {
         let kind = chip.kind();
         let picker = self.model_picker();
-        let disabled = self.configuration_locked() || !self.routed() || self.draft.target.pending();
         chip.popover(
             picker,
-            disabled,
+            self.picker_disabled(kind),
             cx,
             cx.listener(move |this, open, w, cx| {
                 if *open {
@@ -46,7 +53,14 @@ impl Launcher {
 
     fn contents(&self, kind: PickerKind) -> PickerMenu {
         match kind {
-            PickerKind::Models => self.catalog.model_menu(self.selection.model()),
+            PickerKind::Models => {
+                let menu = self.catalog.model_menu(self.selection.model());
+                if self.runner_destination() {
+                    menu.for_managed_harness("codex")
+                } else {
+                    menu
+                }
+            }
             PickerKind::Modes => self.selection.config().map_or_else(
                 || PickerMenu::settings(kind, &[]),
                 |config| config.mode_menu(),
@@ -61,7 +75,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.configuration_locked() || !self.routed() || self.draft.target.pending() {
+        if self.picker_disabled(kind) {
             return;
         }
         self.dismiss_commands(cx);
@@ -100,7 +114,9 @@ impl Launcher {
         }
         self.dismiss(window, cx);
         match event {
+            PickerEvent::Model(model) if self.runner_destination() && model.harness != "codex" => {}
             PickerEvent::Model(model) => self.resolve_model(model.clone(), true, cx),
+            PickerEvent::Mode(_) | PickerEvent::Manage(_) if self.runner_destination() => {}
             PickerEvent::Setting { .. } | PickerEvent::Mode(_) => self.configure(event, cx),
             PickerEvent::Manage(harness_id) => {
                 self.catalog.invalidate();

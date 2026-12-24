@@ -214,6 +214,10 @@ impl Desk {
         else {
             return;
         };
+        if self.client.is_runner() {
+            cx.open_url(&link.into_address());
+            return;
+        }
         let placement = placement(destination, id, self.state.layouts.get(&ws.id));
         self.upsert(
             ws.id.clone(),

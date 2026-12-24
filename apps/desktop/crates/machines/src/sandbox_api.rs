@@ -129,7 +129,7 @@ impl Source {
         Ok((sandbox?, log))
     }
 
-    async fn list(self, api: &Api) -> Result<Vec<Sandbox>> {
+    pub(super) async fn list(self, api: &Api) -> Result<Vec<Sandbox>> {
         let mut list: Vec<Sandbox> = self.get(api, "sandboxes").await?;
         for sandbox in &mut list {
             sandbox.source = self;
@@ -142,6 +142,19 @@ impl Source {
 pub(super) enum Scope {
     Profiles,
     Settings,
+}
+
+fn unsupported(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<desktop_core::ServerError>()
+        .is_some_and(|error| error.status == StatusCode::NOT_IMPLEMENTED)
+}
+
+fn supplement<T>(local: Result<T>, resource: &str, warnings: &mut Vec<String>) -> Option<T> {
+    match local {
+        Err(error) if unsupported(&error) => None,
+        other => optional(other, resource, warnings),
+    }
 }
 
 struct Snapshot {
@@ -175,30 +188,39 @@ impl Snapshot {
         }
     }
 
+    fn with_cloud_sources(mut self) -> Self {
+        if let Ok(accounts) = &mut self.accounts {
+            for account in &mut accounts.accounts {
+                account.source = Source::Cloud;
+            }
+        }
+        if let Ok(profiles) = &mut self.profiles {
+            for profile in &mut profiles.profiles {
+                profile.source = Source::Cloud;
+            }
+        }
+        self
+    }
+
     fn merge(mut self, cloud: Self, warnings: &mut Vec<String>) -> Self {
+        let cloud = cloud.with_cloud_sources();
         if let Some(hosted) = optional(cloud.vendors, "Cloud sandbox vendors", warnings) {
             let mut vendors =
-                optional(self.vendors, "local sandbox vendors", warnings).unwrap_or_default();
+                supplement(self.vendors, "local sandbox vendors", warnings).unwrap_or_default();
             vendors.providers.retain(|v| !cloud_hosted(&v.id));
             vendors.providers.extend(hosted.providers);
             self.vendors = Ok(vendors);
         }
-        if let Some(mut cloud) = optional(cloud.accounts, "Cloud providers", warnings) {
-            for account in &mut cloud.accounts {
-                account.source = Source::Cloud;
-            }
-            let local = optional(self.accounts, "local providers", warnings)
+        if let Some(cloud) = optional(cloud.accounts, "Cloud providers", warnings) {
+            let local = supplement(self.accounts, "local providers", warnings)
                 .map(|r| r.accounts)
                 .unwrap_or_default();
             self.accounts = Ok(Accounts {
                 accounts: merged(cloud.accounts, local, |a| &a.id),
             });
         }
-        if let Some(mut cloud) = optional(cloud.profiles, "Cloud profiles", warnings) {
-            for profile in &mut cloud.profiles {
-                profile.source = Source::Cloud;
-            }
-            let local = optional(self.profiles, "local profiles", warnings)
+        if let Some(cloud) = optional(cloud.profiles, "Cloud profiles", warnings) {
+            let local = supplement(self.profiles, "local profiles", warnings)
                 .map(|r| r.profiles)
                 .unwrap_or_default();
             self.profiles = Ok(Profiles {
@@ -206,7 +228,7 @@ impl Snapshot {
             });
         }
         if let Some(cloud) = optional(cloud.availability, "Cloud profile availability", warnings) {
-            let local = optional(self.availability, "local profile availability", warnings)
+            let local = supplement(self.availability, "local profile availability", warnings)
                 .map(|r| r.profiles)
                 .unwrap_or_default();
             self.availability = Ok(Availability {
@@ -214,7 +236,7 @@ impl Snapshot {
             });
         }
         if let Some(hosted) = optional(cloud.sandboxes, "Cloud sandboxes", warnings) {
-            let local = optional(self.sandboxes, "local sandboxes", warnings).unwrap_or_default();
+            let local = supplement(self.sandboxes, "local sandboxes", warnings).unwrap_or_default();
             self.sandboxes = Ok(merged(hosted, local, |s| &s.id));
         }
         self
@@ -265,6 +287,14 @@ impl Api {
     }
 
     pub(super) async fn sandbox_data(&self, scope: Scope) -> Result<Data> {
+        if self.server.is_runner() {
+            let (mut data, hosted) = self.cloud_settings(scope).await;
+            let hosted = hosted
+                .ok_or_else(|| anyhow::anyhow!("Couldn’t verify this sandbox’s Cloud account."))?;
+            data.set_roster(Vec::new());
+            hosted.with_cloud_sources().apply(&mut data)?;
+            return Ok(data);
+        }
         let (mut settings, roster, (mut data, hosted)) = tokio::join!(
             Snapshot::load(self, Source::Server, scope),
             self.server.get::<Roster>("/v1/machines"),
@@ -282,6 +312,10 @@ impl Api {
     }
 
     pub async fn list(&self, cloud: bool) -> Result<SandboxUpdate> {
+        if self.server.is_runner() {
+            ensure!(cloud, "Couldn’t verify this sandbox’s Cloud account.");
+            return Source::Cloud.list(self).await.map(SandboxUpdate::All);
+        }
         if !cloud {
             return Source::Server.list(self).await.map(SandboxUpdate::All);
         }
@@ -301,6 +335,7 @@ impl SandboxUpdate {
         match (local, hosted) {
             (Ok(local), Ok(hosted)) => Ok(Self::All(merged(hosted, local, |s| &s.id))),
             (Ok(local), Err(_)) => Ok(Self::ServerOnly(local)),
+            (Err(error), Ok(hosted)) if unsupported(&error) => Ok(Self::All(hosted)),
             (Err(_), Ok(hosted)) => Ok(Self::CloudOnly(hosted)),
             (Err(error), Err(_)) => Err(error),
         }

@@ -11,7 +11,7 @@ use crate::{
     action::{Effect, Prompt, SessionApi, SteerAction},
     attachments::Chip,
     retention::SessionKey,
-    session::{Detail, Echoes, Queued},
+    session::{Detail, Echoes, Queued, RunnerRead, SessionReads},
 };
 use delivery::{Attempt, Deliveries, QueueSnapshot};
 pub(crate) use delivery::{Message, Notice};
@@ -64,7 +64,7 @@ pub(crate) struct Outbox {
     pub scroll: ScrollHandle,
     pub steer_task: Option<Task<()>>,
     paused: bool,
-    cursor: Option<u64>,
+    pub(super) reads: SessionReads,
     next_sequence: u64,
     queue_task: Option<Task<()>>,
     requests: HashMap<String, Task<()>>,
@@ -79,6 +79,7 @@ impl EventEmitter<Finished> for Outbox {}
 
 struct VisibleQueue {
     cursor: u64,
+    read: Option<RunnerRead>,
     items: Option<Vec<Queued>>,
     earlier: Option<Echoes>,
 }
@@ -86,14 +87,15 @@ impl EventEmitter<VisibleQueue> for Outbox {}
 
 impl Outbox {
     fn new(api: SessionApi) -> Self {
+        let runner = api.client.is_runner();
         Self {
+            entries: Deliveries::new(runner),
+            reads: SessionReads::new(runner.then(|| api.client.connection_id())),
             api,
             bot: BotState::Loading,
-            entries: Deliveries::default(),
             scroll: ScrollHandle::new(),
             steer_task: None,
             paused: false,
-            cursor: None,
             next_sequence: 0,
             queue_task: None,
             requests: HashMap::new(),
@@ -122,14 +124,14 @@ impl Outbox {
         });
         cx.subscribe(&outbox, |pane, outbox, queue: &VisibleQueue, cx| {
             if outbox.read(cx).bot != BotState::Ordinary
-                || outbox.read(cx).cursor != Some(queue.cursor)
+                || !outbox.read(cx).reads.current(queue.read, queue.cursor)
             {
                 return;
             }
             let Some(detail) = pane
                 .detail
                 .as_mut()
-                .filter(|d| d.event_cursor == queue.cursor)
+                .filter(|d| d.event_cursor == queue.cursor && d.read == queue.read)
             else {
                 return;
             };
@@ -223,15 +225,29 @@ impl Outbox {
         }
     }
 
-    pub fn reconcile(&mut self, detail: &Detail, cx: &mut Context<Self>) {
+    fn install(&mut self, detail: &Detail) -> bool {
+        let rollback = self.reads.cursor().is_some_and(|c| c > detail.event_cursor);
         if !self.active()
-            || !self.api.session.eq_ignore_ascii_case(&detail.session.id)
-            || self.cursor.is_some_and(|c| c > detail.event_cursor)
+            || detail.runner != self.api.client.is_runner()
+            || !detail.belongs_to(&self.api.session)
+            || !self.reads.install(detail.read, detail.event_cursor)
         {
+            return false;
+        }
+        if rollback {
+            self.queue_task = None;
+            self.next_sequence = 0;
+            self.entries.forget_confirmations();
+            self.persistence.rewind();
+        }
+        self.paused = detail.update_gate.is_some();
+        true
+    }
+
+    pub fn reconcile(&mut self, detail: &Detail, cx: &mut Context<Self>) {
+        if !self.install(detail) {
             return;
         }
-        self.cursor = Some(detail.event_cursor);
-        self.paused = detail.update_gate.is_some();
         if self.bot == BotState::Ordinary {
             self.reconcile_queue(detail, cx);
         } else {
@@ -240,7 +256,7 @@ impl Outbox {
     }
 
     pub fn reconcile_queue(&mut self, detail: &Detail, cx: &mut Context<Self>) {
-        if self.active() && self.cursor == Some(detail.event_cursor) {
+        if self.active() && self.reads.current(detail.read, detail.event_cursor) {
             self.entries.reconcile(detail, QueueSnapshot::Ordinary);
             self.load_queue(detail, cx);
             self.drain(cx);
@@ -250,6 +266,7 @@ impl Outbox {
     fn load_queue(&mut self, detail: &Detail, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let cursor = detail.event_cursor;
+        let read = detail.read;
         let gap = if self.entries.is_empty() {
             Ok(None)
         } else {
@@ -258,21 +275,34 @@ impl Outbox {
         if matches!(gap, Ok(None)) {
             self.next_sequence = detail.next_sequence();
         }
+        let fetch_queue = !detail.runner;
+        if !fetch_queue && !matches!(gap, Ok(Some(_))) {
+            self.queue_task = None;
+            return;
+        }
         self.queue_task = Some(run(
             cx,
             async move {
-                let items = api.visible_queue().await.ok();
+                let items = if fetch_queue {
+                    api.visible_queue().await.ok()
+                } else {
+                    None
+                };
                 let earlier = match gap {
                     Ok(Some(gap)) => gap.read(&api).await.ok(),
                     _ => None,
                 };
                 Ok(VisibleQueue {
                     cursor,
+                    read,
                     items,
                     earlier,
                 })
             },
             move |this, result, cx| {
+                if read.is_some() && !this.reads.current(read, cursor) {
+                    return;
+                }
                 this.queue_task = None;
                 if this.active()
                     && let Ok(queue) = result

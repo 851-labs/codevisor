@@ -76,7 +76,9 @@ impl Markup {
                 Entry::Loaded(result) => Some(result.clone()),
             };
         }
-        let Some(file) = links::image(&self.location, target) else {
+        let Some(file) =
+            links::image(&self.location, target).filter(|file| file.available_on(&self.client))
+        else {
             return Some(Err(ImageCacheError::Asset("Unsupported image".into())));
         };
         if self.images.len() >= MAX_IMAGES || self.remaining == 0 {
@@ -132,6 +134,11 @@ impl Render for Markup {
             })
             .on_link_click(move |href, _, _, cx| {
                 let _ = owner.update(cx, |source, cx| {
+                    if href.starts_with(desktop_media::attachment::ORIGIN)
+                        && source.client.is_runner()
+                    {
+                        return;
+                    }
                     if let Some(route) = links::route(&source.location, href) {
                         cx.emit(route);
                     } else if paths::web_url(href) {

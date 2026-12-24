@@ -63,6 +63,24 @@ impl ChatMachines {
         cloud: Option<CloudSession>,
         peers: Vec<(String, Client)>,
     ) -> Result<Self> {
+        if client.is_runner() {
+            let info = ServerInfo::load(&client).await?;
+            return Ok(Self {
+                machines: vec![ChatMachine {
+                    id: info.id,
+                    name: info.name,
+                    is_current: true,
+                    online: true,
+                    device_id: info.cloud_device_id,
+                    icon: info.icon,
+                    connection_id: Some(client.connection_id()),
+                    features: info.features,
+                    capabilities: Vec::new(),
+                    availability: ChatAvailability::Available,
+                }],
+                ..Self::default()
+            });
+        }
         let expected = machines::composer_id(&client, &peers)?;
         let mut api = Api::new(client);
         api.cloud = cloud;

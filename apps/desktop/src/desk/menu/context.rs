@@ -8,6 +8,7 @@ use crate::{
     layout::Tree,
 };
 use desktop_browser::BrowserCommand as Page;
+use desktop_core::navigation::Navigation;
 use desktop_inspector::Document;
 use gpui::{Div, Global, Window, div, prelude::*, px};
 use gpui_component::{ActiveTheme, GlobalState, menu::AppMenuBar};
@@ -50,11 +51,31 @@ pub(super) struct Layout {
     pub split_vertical: bool,
 }
 
+impl Layout {
+    fn protect_runner_chats(&mut self, layout: &crate::layout::Layout, nav: &Navigation) {
+        let Some(active) = layout.active() else {
+            return;
+        };
+        for pane in nav.panes.iter().filter(|pane| pane.session_id().is_some()) {
+            if pane.id == layout.focus {
+                self.protected_pane = true;
+                self.protected_tab = true;
+                self.can_float = false;
+                return;
+            }
+            if active.contains(&pane.id) {
+                self.protected_tab = true;
+            }
+        }
+    }
+}
+
 #[derive(Default, PartialEq)]
 pub(crate) struct State {
     pub(super) surface: Surface,
     pub(super) pane: Pane,
     pub(super) layout: Option<Layout>,
+    pub(super) runner: bool,
     pub(super) bots: bool,
     pub(super) sidebar: bool,
     pub(super) inspector: bool,
@@ -77,11 +98,12 @@ impl Desk {
         if self.modal_open() || !self.visible {
             return State::default();
         }
+        let runner = self.client.is_runner();
         let layout = self.layout().filter(|_| !self.archived()).map(|layout| {
             let primary = self.main_pane();
             let is_main = primary.is_some_and(|p| p.id == layout.focus);
             let size = self.pane_size(&layout.focus);
-            Layout {
+            let mut state = Layout {
                 protected_pane: is_main
                     && self.presented_agent().is_none()
                     && (layout.tabs.len() > 1
@@ -98,7 +120,11 @@ impl Desk {
                 can_float: !is_main && layout.can_float(&layout.focus),
                 split: matches!(layout.docked().as_deref(), Some(Tree::Split { .. })),
                 can_reopen: self.closed_index().is_some(),
+            };
+            if runner {
+                state.protect_runner_chats(layout, &self.nav);
             }
+            state
         });
         let pane = if self.archived_chat.is_some() {
             Pane::Chat
@@ -116,11 +142,13 @@ impl Desk {
                         save: file.can_dispatch_document(Document::Save, cx),
                     }
                 }
-                Some(Content::Browser(pane, view)) if pane.provider_id == "codevisor" => {
+                Some(Content::Browser(pane, view))
+                    if !runner && pane.provider_id == "codevisor" =>
+                {
                     Pane::Browser(unavailable(|cmd| view.read(cx).can_execute(cmd)))
                 }
                 #[cfg(feature = "screen")]
-                Some(Content::Screen(kind, view)) if kind == "simulator" => {
+                Some(Content::Screen(kind, view)) if !runner && kind == "simulator" => {
                     Pane::Simulator(view.read(cx).simulator_commands())
                 }
                 _ => Pane::Other,
@@ -130,6 +158,7 @@ impl Desk {
             surface: Surface::Desk,
             pane,
             layout,
+            runner,
             bots: self.bots.is_some(),
             debug: self.debug_visible,
             sidebar: self.panels.visible(Side::Sidebar, &self.state),
@@ -190,10 +219,13 @@ impl State {
     }
 
     pub(in crate::desk) fn key_context(&self) -> &'static str {
-        match self.pane {
-            Pane::Chat => "Desktop ChatSearch",
-            Pane::File { text: true, .. } => "Desktop ActiveFile",
-            _ => "Desktop",
+        match (&self.pane, self.runner) {
+            (Pane::Chat, true) => "Desktop Runner ChatSearch",
+            (Pane::Chat, false) => "Desktop ChatSearch",
+            (Pane::File { text: true, .. }, true) => "Desktop Runner ActiveFile",
+            (Pane::File { text: true, .. }, false) => "Desktop ActiveFile",
+            (_, true) => "Desktop Runner",
+            (_, false) => "Desktop",
         }
     }
 
@@ -208,6 +240,9 @@ impl State {
             return matches!(action, Close | Settings | Account | Updates)
                 || matches!(self.pane, Pane::Browser(_) | Pane::Chat) && action == Find
                 || self.pane == Pane::Chat && matches!(action, FindPrevious | FindNext);
+        }
+        if self.runner && !action.supported_on_runner() {
+            return false;
         }
         if self.bots && action.tab_only() {
             return false;
@@ -237,7 +272,7 @@ impl State {
                     }
             }),
             Reopen => layout.is_some_and(|l| l.can_reopen),
-            Dock => layout.is_some_and(|l| l.floating),
+            Dock => layout.is_some_and(|l| l.floating && !(self.runner && l.protected_pane)),
             Float => layout.is_some_and(|l| l.can_float),
             ToggleInspector | Archive | NewTab => layout.is_some(),
             Back => self.back,
@@ -313,6 +348,69 @@ mod tests {
             .menus()
             .iter()
             .any(|menu| available(&menu.items, action))
+    }
+
+    #[test]
+    fn runner_chat_tabs_stay_fixed_while_their_local_splits_can_close_or_move() {
+        let mut nav = Navigation::default();
+        for (id, provider, kind, resource) in [
+            ("main", "codevisor", "chat", "session"),
+            ("chat", "codevisor", "chat", "session"),
+            ("terminal", "codevisor", "terminal", "terminal"),
+            ("agent", "desktop-local", "subagent", "tool"),
+        ] {
+            nav.panes.push(serde_json::from_value(serde_json::json!({
+                "id":id, "workspaceId":"ws", "providerId":provider, "paneType":kind,
+                "title":id, "resourceKind":resource, "resourceId":id, "revision":1, "createdAt":""
+            })).unwrap());
+        }
+        let menu = |tabs: &crate::layout::Layout| {
+            let mut layout = Layout {
+                tabs: tabs.tabs.len(),
+                split: matches!(tabs.active(), Some(Tree::Split { .. })),
+                can_float: tabs.can_float(&tabs.focus),
+                split_horizontal: true,
+                ..Layout::default()
+            };
+            layout.protect_runner_chats(tabs, &nav);
+            State {
+                surface: Surface::Desk,
+                runner: true,
+                layout: Some(layout),
+                ..State::default()
+            }
+        };
+        let mut tabs = crate::layout::Layout::default();
+        tabs.reconcile(["main"]);
+        let chat = menu(&tabs);
+        assert!(!offers(&chat, &Close));
+        assert!(!offers(&chat, &CloseTab));
+        assert!(offers(&chat, &Split(Direction::Right)));
+        assert!(offers(&chat, &NewChat));
+        assert!(offers(&chat, &NewTab));
+        assert!(offers(&chat, &Connect));
+        assert!(offers(&chat, &Settings));
+        assert!(offers(&chat, &ToggleInspector));
+        for action in [Archive, NewProject, NewBot] {
+            assert!(!offers(&chat, &action));
+        }
+
+        tabs.reconcile(["main", "chat", "terminal", "agent"]);
+        tabs.group("terminal", "chat", Direction::Right);
+        let tool = menu(&tabs);
+        assert!(offers(&tool, &Close));
+        assert!(offers(&tool, &DetachSplit));
+        assert!(offers(&tool, &Float));
+        assert!(!offers(&tool, &CloseTab));
+
+        tabs.select("chat");
+        let chat = menu(&tabs);
+        assert!(offers(&chat, &NextSplit));
+        for action in [Close, CloseTab, DetachSplit, Float] {
+            assert!(!offers(&chat, &action));
+        }
+        tabs.group("terminal", "agent", Direction::Right);
+        assert!(offers(&menu(&tabs), &CloseTab));
     }
 
     #[test]

@@ -103,6 +103,7 @@ impl Desk {
     pub(super) fn project_routes(&self) -> Vec<(String, String, desktop_core::Client)> {
         self.launch_routes()
             .iter()
+            .filter(|route| !route.client.is_runner())
             .map(crate::launch::Route::choice)
             .collect()
     }
@@ -116,10 +117,12 @@ impl Desk {
         view.update(cx, |pane, cx| {
             pane.set_remote_access(routes.access.clone(), cx);
             pane.set_local_client(
-                if self.client.is_remote() {
+                if !self.client.is_remote() {
+                    Some(self.client.clone())
+                } else if routes.approved(self.machine_id(), &self.client) {
                     routes.local.clone()
                 } else {
-                    Some(self.client.clone())
+                    None
                 },
                 cx,
             );
@@ -130,13 +133,15 @@ impl Desk {
         if routes.access.is_none() || routes.peers.is_empty() {
             return;
         }
-        let id = self.machine_id().to_owned();
+        let current = view.read(cx).settings_connection();
         let weak = view.downgrade();
         self.host_fetch = Some(desktop_ui::run(
             cx,
-            async move { Ok(routes.hosts(&id).await) },
+            async move { Ok(routes.hosts(current).await) },
             move |_, result, cx| {
-                if let (Some(view), Ok(hosts)) = (weak.upgrade(), result) {
+                if let (Some(view), Ok(hosts)) = (weak.upgrade(), result)
+                    && view.read(cx).settings_connection() == current
+                {
                     view.update(cx, |pane, cx| pane.set_sandbox_hosts(hosts, cx));
                 }
             },
@@ -159,6 +164,9 @@ impl Desk {
         }
         self.dismiss(w, cx);
         match destination {
+            RemoteDestination::Machine if self.client.is_runner() => {
+                self.open_runner_home(w, cx);
+            }
             RemoteDestination::Machine => {}
             RemoteDestination::DesktopSetup => self.desktop_setup(w, cx),
             RemoteDestination::Desktop | RemoteDestination::SandboxDesktop { .. } => {
@@ -171,6 +179,8 @@ impl Desk {
                     .is_some_and(|ws| !ws.is_archived)
                 {
                     self.pick_workspace(&workspace_id, w, cx);
+                } else if self.client.is_runner() && self.nav.workspaces.is_empty() {
+                    self.open_runner_home(w, cx);
                 } else {
                     self.notice =
                         Some("The requested workspace isn’t available on this machine.".into());
@@ -183,6 +193,20 @@ impl Desk {
             }
         }
         cx.notify();
+    }
+
+    fn open_runner_home(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let [ws] = self.nav.workspaces.as_slice()
+            && !ws.is_archived
+            && ws.server_id == self.machine.id
+        {
+            let id = ws.id.clone();
+            self.pick_workspace(&id, w, cx);
+        } else if self.nav.workspaces.is_empty() {
+            self.get_started(w, cx);
+        } else {
+            self.notice = Some("Choose a workspace on this sandbox.".into());
+        }
     }
 
     pub(super) fn new_project_chat(
@@ -199,16 +223,17 @@ impl Desk {
         let selection = desktop_projects::Selection {
             id: project.id.clone(),
             name: project.name.clone(),
-            new_worktree: self
-                .profile
-                .read(cx)
-                .preferences
-                .project_choices
-                .saved_worktree(
-                    &self.machine.id,
-                    &project.id,
-                    project.default_run_location.as_deref(),
-                ),
+            new_worktree: !self.client.is_runner()
+                && self
+                    .profile
+                    .read(cx)
+                    .preferences
+                    .project_choices
+                    .saved_worktree(
+                        &self.machine.id,
+                        &project.id,
+                        project.default_run_location.as_deref(),
+                    ),
         };
         self.get_started(w, cx);
         self.home.update(cx, |home, cx| {

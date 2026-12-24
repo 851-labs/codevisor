@@ -24,15 +24,23 @@ impl View<'_, '_> {
                 .and_then(|info| info.cloud_device_id.as_deref())
                 == Some(device_id)
         {
-            let label = if access.changed_keys.contains(device_id) {
+            let changed = access.changed_keys.contains(device_id);
+            let runner = self.pane.api.server.is_runner();
+            let label = if changed {
                 "Review Key…"
+            } else if runner {
+                "Back to Machines"
             } else {
                 "Reconnect"
             };
             let device_id = device_id.to_owned();
             actions = actions.child(self.button("review-server-key", label, move |pane, cx| {
                 if let Some(access) = &pane.remote {
-                    cx.emit(access.request(&device_id, RemoteDestination::Machine));
+                    if runner && !access.changed_keys.contains(&device_id) {
+                        pane.home(cx);
+                    } else {
+                        cx.emit(access.request(&device_id, RemoteDestination::Machine));
+                    }
                 }
             }));
         }
@@ -49,11 +57,26 @@ impl View<'_, '_> {
             })
             .map(|m| self.machine_row(m))
             .collect();
-        if rows.is_empty() {
+        let runners: Vec<_> = data
+            .sandboxes
+            .iter()
+            .filter(|s| s.runner.is_some())
+            .map(|s| self.runner_row(s))
+            .collect();
+        if rows.is_empty() && runners.is_empty() {
             rows.push(self.note("No machines connected"));
         }
-        let section = self.section("Machines", rows)
-            .child(self.note("To add a machine, install Codevisor on it and run codevisor auth login to sign in to your Codevisor Cloud account."));
+        let mut body = self.stack();
+        if !rows.is_empty() {
+            body = body.child(self.section("Machines", rows)
+                .child(self.note("To add a machine, install Codevisor on it and run codevisor auth login to sign in to your Codevisor Cloud account.")));
+        }
+        if !runners.is_empty() {
+            body = body.child(self.section("Sandbox Runners", runners));
+        }
+        if self.pane.api.server.is_runner() {
+            return body;
+        }
         let cloud = data
             .link
             .as_ref()
@@ -77,13 +100,9 @@ impl View<'_, '_> {
             },
         ));
         settings.push(self.line("Codevisor Cloud", cloud.to_owned()));
-        self.stack()
-            .child(section)
-            .child(self.section("", settings).child(
-                self.note(
-                    "Connect to your machines directly over the local network when available.",
-                ),
-            ))
+        body.child(self.section("", settings).child(
+            self.note("Connect to your machines directly over the local network when available."),
+        ))
     }
 
     pub(super) fn machine_menu(&self) -> AnyElement {

@@ -30,6 +30,9 @@ impl View<'_, '_> {
         if let Some(name) = &s.profile_name {
             rows.push(self.line("Profile", name.clone()));
         }
+        if s.runner.is_some() {
+            rows.push(self.line("Runtime", "Standalone runner"));
+        }
         if let Some(platform) = &s.platform {
             let os = match platform.as_str() {
                 "win32" => "Windows",
@@ -158,6 +161,14 @@ impl View<'_, '_> {
         if !sandbox.active() {
             return row;
         }
+        if sandbox.runner.is_some() {
+            return match self.runner_button(sandbox) {
+                Some(button) => row.child(button.primary()),
+                None => row.child(self.note(
+                    "The sandbox runner isn’t available. Refresh Machines to check its connection.",
+                )),
+            };
+        }
         let data = &self.pane.data;
         if let Some(info) = &data.info
             && sandbox.machine_id.as_ref() == Some(&info.id)
@@ -228,6 +239,39 @@ impl View<'_, '_> {
             );
         }
         row
+    }
+
+    pub(super) fn runner_button(&self, sandbox: &Sandbox) -> Option<Button> {
+        let data = &self.pane.data;
+        let access = self.pane.remote.as_ref()?;
+        let destination = sandbox.project_destination()?;
+        let device = sandbox.verified_device(data.info.as_ref()?, &data.presence)?;
+        if !data.runner_access() || access.local_device_id.as_ref() == Some(&device.device_id) {
+            return None;
+        }
+        let id = sandbox.id.clone();
+        if access.changed_keys.contains(&device.device_id) {
+            let device_id = device.device_id.clone();
+            return Some(self.button(
+                format!("review-runner-{id}"),
+                "Review Changed Key…",
+                move |_, cx| {
+                    cx.emit(crate::MachineRequest::ReviewKey {
+                        device_id: device_id.clone(),
+                    })
+                },
+            ));
+        }
+        let label = match &destination {
+            RemoteDestination::Workspace { .. } => "Open Workspace",
+            _ => "Open Project",
+        };
+        Some(
+            self.button(format!("open-runner-{id}"), label, move |pane, cx| {
+                pane.open_sandbox_remote(&id, destination.clone(), cx)
+            })
+            .accessibility_label(format!("{label} on {}", sandbox.name)),
+        )
     }
 
     fn log(&self, expanded: bool, log: Option<&Log>) -> Div {

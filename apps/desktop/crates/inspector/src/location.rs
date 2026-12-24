@@ -36,6 +36,10 @@ impl Location {
         self.attachment.is_some()
     }
 
+    pub fn available_on(&self, client: &Client) -> bool {
+        !self.saved() || !client.is_runner()
+    }
+
     pub fn name(&self) -> &str {
         self.attachment
             .as_ref()

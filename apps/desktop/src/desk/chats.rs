@@ -76,7 +76,14 @@ impl Desk {
         let client = self.session_client(pane.resource_server_id.as_deref())?;
         let connection = client.connection_id();
         let owner = self.machine_for(connection)?;
-        let machine = owner.id.clone();
+        let storage = if connection == self.client.connection_id() {
+            self.owner.draft_key()
+        } else if client.is_runner() {
+            self.peer(connection)?.read(cx).owner.draft_key()
+        } else {
+            owner.id.clone()
+        };
+        let instance = client.machine_scope(owner);
         let desk = cx.weak_entity();
         let source = pane.id.clone();
         let chat = cx.new(|cx| {
@@ -94,14 +101,14 @@ impl Desk {
         let state = self.bot_state_on(connection, session, cx);
         chat.update(cx, |pane, cx| pane.set_bot_state(state, window, cx));
         let drafts = self.profile.read(cx).drafts.clone();
-        if let Some(instance) = owner.machine_id.clone() {
-            let pending = drafts.outbox(&machine, &instance, session);
+        if let Some(instance) = instance {
+            let pending = drafts.outbox(&storage, &instance, session);
             let store = drafts.clone();
-            let host = machine.clone();
+            let host = storage.clone();
             let id = session.to_owned();
             chat.update(cx, |chat, cx| {
                 chat.bind_outbox(
-                    &machine,
+                    &storage,
                     pending,
                     move |saved| store.save_outbox(&host, &instance, &id, saved),
                     cx,
@@ -109,7 +116,7 @@ impl Desk {
             });
         }
         let session_key = session.to_owned();
-        if let Some(saved) = drafts.chat(&machine, session) {
+        if let Some(saved) = drafts.chat(&storage, session) {
             chat.update(cx, |view, cx| view.restore_draft(saved, window, cx));
         }
         Self::connect_harness_settings(&chat, |pane| Some(pane.connection_id()), window, cx);
@@ -133,7 +140,7 @@ impl Desk {
                 return;
             }
             if let ChatEvent::DraftChanged(saved) = event {
-                drafts.save_chat(&machine, &session_key, saved);
+                drafts.save_chat(&storage, &session_key, saved);
                 return;
             }
             if this.bot_pages.pane(&source).is_some() {
@@ -185,7 +192,8 @@ impl Desk {
     }
 
     pub(super) fn is_new_chat(&self, pane: &Pane, workspace: &Workspace, cx: &App) -> bool {
-        if pane.provider_id != "codevisor"
+        if self.client.is_runner()
+            || pane.provider_id != "codevisor"
             || pane.pane_type != "chat"
             || pane
                 .resource_server_id
@@ -235,7 +243,7 @@ impl Desk {
         };
         let launcher = Self::launcher(
             self.client.clone(),
-            &self.machine.id,
+            &self.owner,
             &self.profile,
             &self.state,
             Some(existing),

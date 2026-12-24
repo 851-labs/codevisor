@@ -20,28 +20,30 @@ pub(super) struct TabStrip {
     pressed: bool,
 }
 
-pub(super) struct Available(&'static [Tab]);
+#[derive(Clone, Copy)]
+pub(super) struct Available {
+    harness: bool,
+    runner: bool,
+}
 
 impl Available {
-    pub fn new(harness: bool) -> Self {
-        use Tab::*;
-        if harness {
-            Self(&[Info, Harness, Machine, Media, Links, Files])
-        } else {
-            Self(&[Info, Machine, Media, Links, Files])
-        }
+    pub fn new(harness: bool, runner: bool) -> Self {
+        Self { harness, runner }
     }
 
     pub fn contains(&self, tab: &Tab) -> bool {
-        self.0.contains(tab)
+        (self.harness || *tab != Tab::Harness) && (!self.runner || tab.supported_on_runner())
     }
 
     pub fn resolve(&self, tab: Tab) -> Tab {
         if self.contains(&tab) { tab } else { Tab::Info }
     }
 
-    fn iter(&self) -> impl Iterator<Item = Tab> + use<> {
-        self.0.iter().copied()
+    fn iter(self) -> impl Iterator<Item = Tab> {
+        use Tab::*;
+        [Info, Harness, Machine, Media, Links, Files]
+            .into_iter()
+            .filter(move |tab| self.contains(tab))
     }
 
     fn index(&self, selected: Tab) -> Option<usize> {
@@ -55,11 +57,15 @@ impl Available {
             "right" => index + 1,
             _ => return None,
         };
-        self.0.get(next).copied()
+        self.iter().nth(next)
     }
 }
 
 impl Tab {
+    pub fn supported_on_runner(self) -> bool {
+        matches!(self, Tab::Info | Tab::Harness | Tab::Files)
+    }
+
     pub(super) fn label(self) -> (&'static str, I) {
         match self {
             Tab::Info => ("Info", I::Info),
@@ -347,16 +353,30 @@ mod tests {
 
     #[test]
     fn arrow_keys_follow_the_visible_tabs_and_stop_at_each_end() {
-        let tabs = Available::new(false);
+        let tabs = Available::new(false, false);
         assert_eq!(tabs.resolve(Tab::Harness), Tab::Info);
         assert_eq!(tabs.step(Tab::Info, "left"), None);
         assert_eq!(tabs.step(Tab::Info, "right"), Some(Tab::Machine));
         assert_eq!(tabs.step(Tab::Machine, "left"), Some(Tab::Info));
         assert_eq!(tabs.step(Tab::Files, "right"), None);
 
-        let chat = Available::new(true);
+        let chat = Available::new(true, false);
         assert_eq!(chat.resolve(Tab::Harness), Tab::Harness);
         assert_eq!(chat.step(Tab::Machine, "left"), Some(Tab::Harness));
         assert_eq!(chat.step(Tab::Harness, "right"), Some(Tab::Machine));
+    }
+
+    #[test]
+    fn runner_navigation_skips_server_tabs_even_when_restoring_a_saved_selection() {
+        let chat = Available::new(true, true);
+        for saved in [Tab::Machine, Tab::Media, Tab::Links] {
+            assert_eq!(chat.resolve(saved), Tab::Info);
+        }
+        assert_eq!(chat.step(Tab::Files, "left"), Some(Tab::Harness));
+        assert_eq!(chat.step(Tab::Harness, "right"), Some(Tab::Files));
+        let files = Available::new(false, true);
+        assert_eq!(files.resolve(Tab::Harness), Tab::Info);
+        assert_eq!(files.step(Tab::Info, "right"), Some(Tab::Files));
+        assert_eq!(files.resolve(Tab::Files), Tab::Files);
     }
 }

@@ -4,7 +4,14 @@ use desktop_core::{Client, segment};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub(super) enum Destination {
+    Server,
+    Runner(String),
+    Received,
+}
+
 pub(super) struct Delivery {
+    pub destination: Destination,
     pub session: String,
     pub action: String,
     pub mode_action: uuid::Uuid,
@@ -21,12 +28,48 @@ struct Receipt {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunnerReceipt {
+    accepted: bool,
+    session_id: String,
+    delivered: String,
+    queue_item_id: Option<String>,
+}
+
+impl RunnerReceipt {
+    fn validate(self, session: &str, message: &str) -> Result<()> {
+        let received = match self.delivered.as_str() {
+            "sent" => self.queue_item_id.is_none(),
+            "queued" => self.queue_item_id.as_deref() == Some(message),
+            _ => false,
+        };
+        ensure!(
+            self.accepted && self.session_id == session && received,
+            "The runner didn’t confirm this message. Retry to check delivery."
+        );
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
 struct Goal {
     objective: String,
 }
 
+pub(super) fn prompt(text: &str, action: &str, message: &str, files: &[Value]) -> Value {
+    json!({"text": text, "clientActionId": action, "messageId": message, "attachments": files})
+}
+
 impl Delivery {
     pub async fn send(self, client: Client) -> Result<Option<ComposerDraft>> {
+        match &self.destination {
+            Destination::Received => return Ok(None),
+            Destination::Runner(device) => {
+                self.send_to_runner(&client, device).await?;
+                return Ok(None);
+            }
+            Destination::Server => ensure!(!client.is_runner(), "The chat destination changed."),
+        }
         let follow_up = self.follow_up()?;
         let base = format!("/v1/sessions/{}", segment(&self.session));
         if let Some(mode) = &self.mode {
@@ -50,11 +93,28 @@ impl Delivery {
         Ok(follow_up)
     }
 
+    async fn send_to_runner(&self, client: &Client, device: &str) -> Result<()> {
+        ensure!(
+            client.runner_device() == Some(device),
+            "Reconnect the original runner to send this chat."
+        );
+        ensure!(
+            !self.goal && self.mode.is_none() && self.files.is_empty(),
+            "The runner only supports text prompts."
+        );
+        client.verify_runner().await?;
+        let path = format!("/v1/sessions/{}/prompt", segment(&self.session));
+        client
+            .post_prompt::<RunnerReceipt>(&path, &self.body())
+            .await?
+            .validate(&self.session, &self.message)
+    }
+
     fn body(&self) -> Value {
         if self.goal {
             json!({"objective": self.text, "clientActionId": self.action})
         } else {
-            json!({"text": self.text, "clientActionId": self.action, "messageId": self.message, "attachments": self.files})
+            prompt(&self.text, &self.action, &self.message, &self.files)
         }
     }
 
@@ -74,6 +134,7 @@ mod tests {
 
     fn delivery(goal: bool) -> Delivery {
         Delivery {
+            destination: Destination::Server,
             session: "side".into(),
             message: "message".into(),
             action: "attempt".into(),
@@ -110,5 +171,26 @@ mod tests {
             json!({"text":"Ship this change","clientActionId":"attempt","messageId":"message","attachments":prompt.files})
         );
         assert!(prompt.follow_up().unwrap().is_none());
+    }
+
+    #[test]
+    fn runner_receipts_must_confirm_this_session_and_queued_message() {
+        let validate =
+            |value| serde_json::from_value::<RunnerReceipt>(value)?.validate("chat", "message");
+        let sent = json!({"accepted":true,"sessionId":"chat","delivered":"sent"});
+        let queued = json!({"accepted":true,"sessionId":"chat","delivered":"queued","queueItemId":"message"});
+        assert!(validate(sent).is_ok());
+        assert!(validate(queued.clone()).is_ok());
+        for (field, wrong) in [
+            ("accepted", json!(false)),
+            ("sessionId", json!("CHAT")),
+            ("delivered", json!("steered")),
+            ("queueItemId", json!("other")),
+            ("queueItemId", Value::Null),
+        ] {
+            let mut receipt = queued.clone();
+            receipt[field] = wrong;
+            assert!(validate(receipt).is_err(), "{field}");
+        }
     }
 }

@@ -16,6 +16,8 @@ pub(crate) struct Owner {
     pub server: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     instance: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runner: Option<String>,
     route: Route,
 }
 
@@ -32,7 +34,15 @@ impl Owner {
         Self {
             server: machine.id.clone(),
             instance: machine.machine_id.clone(),
+            runner: None,
             route,
+        }
+    }
+
+    pub fn for_connection(machine: &Machine, client: &desktop_core::Client, route: Route) -> Self {
+        Self {
+            runner: client.runner_sandbox_id().map(str::to_owned),
+            ..Self::new(machine, route)
         }
     }
 
@@ -49,6 +59,15 @@ impl Owner {
             Some(origin)
         } else {
             None
+        }
+    }
+
+    pub fn draft_key(&self) -> String {
+        match (&self.route, &self.runner) {
+            (Route::Relay { account, .. }, Some(sandbox)) => {
+                format!("\0runner\0{account}\0{sandbox}")
+            }
+            _ => self.server.clone(),
         }
     }
 

@@ -1,9 +1,10 @@
-use super::{IdentityMismatch, Update, events::Events, valid_id};
+use super::{IdentityMismatch, Update, events::Events};
+use crate::client::identity::Identity;
 use crate::{
     Client, Socket,
     navigation::{Machine, Navigation},
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use futures_util::{Stream, StreamExt};
 use serde_json::Value;
 use std::time::Duration;
@@ -25,12 +26,14 @@ pub struct Feed {
 pub fn subscribe(client: Client, expected: &Machine) -> Feed {
     let (tx, updates) = mpsc::channel(32);
     let (reload, reloads) = mpsc::channel(1);
-    crate::spawn(run(client, Identity::pin(expected), tx, reloads));
+    let identity = client.identity_for(expected);
+    crate::spawn(run(client, identity, tx, reloads));
     Feed { updates, reload }
 }
 
 pub async fn verify_machine(mut client: Client, expected: &Machine) -> Result<()> {
-    Identity::pin(expected)
+    client
+        .identity_for(expected)
         .context(IdentityMismatch)?
         .verify(&mut client)
         .await?;
@@ -38,35 +41,15 @@ pub async fn verify_machine(mut client: Client, expected: &Machine) -> Result<()
 }
 
 pub async fn verified_navigation(mut client: Client, expected: &Machine) -> Result<Navigation> {
-    let identity = Identity::pin(expected).context(IdentityMismatch)?;
+    let identity = client.identity_for(expected).context(IdentityMismatch)?;
     let nav = read_navigation(&mut client, &identity).await?;
     identity.verify(&mut client).await?;
     Ok(nav)
 }
 
-struct Identity {
-    id: String,
-    instance: String,
-}
-
 impl Identity {
-    fn pin(expected: &Machine) -> Option<Self> {
-        let instance = expected.machine_id.as_deref()?;
-        if !valid_id(&expected.id) || !valid_id(instance) {
-            return None;
-        }
-        Some(Self {
-            id: expected.id.clone(),
-            instance: instance.to_owned(),
-        })
-    }
-
     async fn verify(&self, source: &mut impl Source) -> Result<Machine> {
-        let info = source.info().await?;
-        let matches = info["id"].as_str() == Some(self.id.as_str())
-            && info["machineId"].as_str() == Some(self.instance.as_str());
-        ensure!(matches, IdentityMismatch);
-        serde_json::from_value(info).context("Invalid server information")
+        self.decode(source.info().await?)
     }
 }
 
@@ -134,7 +117,13 @@ async fn follow(
                 events.decode(&message.into_data())?
             }
         };
-        if let Some(update) = update {
+        if let Some(mut update) = update {
+            if expected.is_runner()
+                && let Update::Delta(delta) = &mut update
+            {
+                delta.changes.validate_runner(&expected.id)?;
+                delta.complete = true;
+            }
             tx.send(update).await?;
         }
     }
@@ -143,6 +132,9 @@ async fn follow(
 async fn read_navigation(source: &mut impl Source, expected: &Identity) -> Result<Navigation> {
     expected.verify(source).await?;
     let mut nav = source.navigation().await?;
+    if expected.is_runner() {
+        nav.validate_runner(&expected.id)?;
+    }
     nav.normalize();
     Ok(nav)
 }
@@ -159,6 +151,9 @@ async fn publish_snapshot(
         Update::Mcp { id: None },
         Update::PluginSubscriptions { session_id: None },
     ];
+    let refreshes = refreshes
+        .into_iter()
+        .take(if expected.is_runner() { 0 } else { 2 });
     let permits = tx.reserve_many(1 + refreshes.len()).await?;
     let machine = expected.verify(source).await?;
     let update = Update::Snapshot(machine, Box::new(snapshot));

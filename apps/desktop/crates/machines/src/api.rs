@@ -148,8 +148,7 @@ impl Api {
 
     pub async fn cloud_identity(&self) -> Result<(ServerInfo, Presence)> {
         let cloud = self.session()?;
-        let (info, presence) =
-            tokio::try_join!(self.server.get::<ServerInfo>("/v1/info"), cloud.machines())?;
+        let (info, presence) = tokio::try_join!(ServerInfo::load(&self.server), cloud.machines())?;
         ensure!(
             presence.matches(&info),
             "The server and Cloud account don’t match."
@@ -158,7 +157,7 @@ impl Api {
     }
 
     pub(super) async fn machine_context(&self) -> Data {
-        let (info, presence) = tokio::join!(self.server.get::<ServerInfo>("/v1/info"), async {
+        let (info, presence) = tokio::join!(ServerInfo::load(&self.server), async {
             match &self.cloud {
                 Some(session) => session.machines().await,
                 None => Ok(Presence::default()),
@@ -185,6 +184,18 @@ impl Api {
         if sandboxes {
             return self.load_sandboxes().await;
         }
+        let mut data = if self.server.is_runner() {
+            let mut data = self.machine_context().await;
+            data.set_roster(Vec::new());
+            data
+        } else {
+            self.load_machines().await?
+        };
+        self.load_runners(&mut data).await;
+        Ok(data)
+    }
+
+    async fn load_machines(&self) -> Result<Data> {
         let (mut data, roster, link, roles) = tokio::join!(
             self.machine_context(),
             self.server.get::<Roster>("/v1/machines"),

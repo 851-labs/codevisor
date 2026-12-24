@@ -95,6 +95,7 @@ impl Operation {
     }
 
     pub async fn run(self, api: Api, source: Source) -> Result<Done> {
+        api.server.verify_development_server().await?;
         if source == Source::Cloud
             || (api.cloud.is_some() && matches!(self, Self::Invite | Self::Add(_)))
         {

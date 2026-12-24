@@ -1,15 +1,16 @@
 use desktop_transcript::AppAttribution;
 use desktop_ui::run_in;
-use gpui::{App, Context, Entity, Window};
+use gpui::{App, Context, Window};
 
 use crate::{
     ChatEvent, ChatPane,
     action::{Action, Delivery, Effect, Prompt},
-    attachments::{Chip, Transfer},
+    attachments::Transfer,
     config::Pick,
     model_change::AppliedModel,
     model_picker::{Model, ModelPreferences},
     session::{Attachment, Detail},
+    upload::RUNNER_ATTACHMENTS_UNAVAILABLE,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,28 @@ pub(crate) enum Busy {
     Uploading,
     Configure,
     Other,
+}
+
+pub(crate) enum PromptSource {
+    Draft,
+    Command,
+}
+
+pub fn validate_runner_message(text: &str, has_files: bool) -> Result<(), &'static str> {
+    const MAX_UNITS: usize = 1_000_000;
+    if has_files {
+        return Err(RUNNER_ATTACHMENTS_UNAVAILABLE);
+    }
+    if text
+        .trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
+        .is_empty()
+    {
+        return Err("Enter a message to send.");
+    }
+    if text.len() > MAX_UNITS && text.encode_utf16().count() > MAX_UNITS {
+        return Err("This runner accepts up to 1,000,000 characters per message.");
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,7 +62,9 @@ impl QueueSave {
         files: impl Iterator<Item = &'a Transfer>,
     ) -> Self {
         let item = detail.queue().find(|item| item.id == id);
-        if source != item.and_then(|item| item.attribution.as_ref()) {
+        if (detail.runner && item.is_none())
+            || source != item.and_then(|item| item.attribution.as_ref())
+        {
             return Self::SourceChanged;
         }
         let mut ready = Vec::new();
@@ -79,6 +104,7 @@ impl ChatPane {
         if !self.can_compose(cx)
             || self.busy.is_some()
             || self.scope.is_none()
+            || self.draft_notice().is_some()
             || !self.has_draft(cx)
         {
             return false;
@@ -93,19 +119,36 @@ impl ChatPane {
             && (self.draft.goal() || self.files.iter().all(|f| f.read(cx).error().is_none()))
     }
 
-    pub(crate) fn save_queue_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_compose(cx) || self.bot.conversation() {
-            return;
+    fn draft_text(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let text = crate::quotes::prompt(self.editor.read(cx))
+            .trim()
+            .to_owned();
+        if self.api.client.is_runner()
+            && let Err(message) = validate_runner_message(&text, !self.files.is_empty())
+        {
+            self.error = Some(message.into());
+            cx.notify();
+            return None;
         }
-        let (Some(id), Some(detail)) = (self.draft.queue_id(), self.detail.as_ref()) else {
-            return;
-        };
-        if !matches!(self.busy, None | Some(Busy::Uploading))
+        Some(text)
+    }
+
+    pub(crate) fn save_queue_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_compose(cx)
+            || self.bot.conversation()
+            || !matches!(self.busy, None | Some(Busy::Uploading))
+            || self.draft_notice().is_some()
             || !self.has_draft(cx)
             || self.editor.read(cx).is_composing()
         {
             return;
         }
+        let Some(text) = self.draft_text(cx) else {
+            return;
+        };
+        let (Some(id), Some(detail)) = (self.draft.queue_id(), self.detail.as_ref()) else {
+            return;
+        };
         self.menu.close();
         let files = self.files.iter().map(|file| &file.read(cx).state);
         let save = QueueSave::prepare(id, self.draft.queue_attribution(), detail, files);
@@ -121,9 +164,6 @@ impl ChatPane {
                 )
             }
             QueueSave::Update(attachments) => {
-                let text = crate::quotes::prompt(self.editor.read(cx))
-                    .trim()
-                    .to_owned();
                 self.execute(
                     Action::Update {
                         id: id.to_owned(),
@@ -135,12 +175,9 @@ impl ChatPane {
                 );
             }
             QueueSave::Requeue => {
-                let text = crate::quotes::prompt(self.editor.read(cx))
-                    .trim()
-                    .to_owned();
-                let files = std::mem::take(&mut self.files);
-                self.enqueue(text, files, Delivery::Queue, cx);
-                self.cancel_edit(window, cx);
+                if self.enqueue(text, PromptSource::Draft, Delivery::Queue, cx) {
+                    self.cancel_edit(window, cx);
+                }
             }
         }
         cx.notify();
@@ -157,37 +194,50 @@ impl ChatPane {
             self.save_queue_edit(window, cx);
             return;
         }
-        let text = crate::quotes::prompt(self.editor.read(cx))
-            .trim()
-            .to_owned();
+        let Some(text) = self.draft_text(cx) else {
+            return;
+        };
         if self.draft.goal() {
             self.execute(Action::Goal(text), window, cx);
             return;
         }
-        let delivery = Delivery::resolve(self.running(), self.configuration.steering, queue);
-        let files = std::mem::take(&mut self.files);
-        self.enqueue(text, files, delivery, cx);
-        self.message_sent(window, cx);
+        let steering = self.configuration.steering && !self.api.client.is_runner();
+        let delivery = Delivery::resolve(self.running(), steering, queue);
+        if self.enqueue(text, PromptSource::Draft, delivery, cx) {
+            self.message_sent(window, cx);
+        }
     }
 
     pub(crate) fn enqueue(
         &mut self,
         text: String,
-        files: Vec<Entity<Chip>>,
+        source: PromptSource,
         delivery: Delivery,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if !self.can_compose(cx) {
-            return;
+            return false;
         }
         let anchor = self.transcript.read(cx).latest_bot_sequence();
         let Some(delivery) = self.bot.delivery(delivery, anchor) else {
-            return;
+            return false;
         };
+        if self.api.client.is_runner()
+            && (delivery.is_bot()
+                || matches!(source, PromptSource::Command)
+                || self.draft_notice().is_some())
+        {
+            return false;
+        }
         let prompt = Prompt::new(text, Vec::new(), delivery);
+        let files = match source {
+            PromptSource::Draft => std::mem::take(&mut self.files),
+            PromptSource::Command => Vec::new(),
+        };
         self.outbox
             .update(cx, |outbox, cx| outbox.push(prompt, files, cx));
         cx.notify();
+        true
     }
 
     pub(crate) fn execute(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
@@ -233,7 +283,17 @@ impl ChatPane {
             cx,
             async move { api.execute(action).await },
             move |this, result, window, cx| {
-                this.busy = None;
+                let result = if this.api.client.is_runner()
+                    && let Some(request) = &answering
+                {
+                    if !this.awaiting_answer(request) {
+                        return;
+                    }
+                    crate::questions::runner_answer_receipt(request, &mut this.busy, result)
+                } else {
+                    this.busy = None;
+                    result
+                };
                 this.pending_model = None;
                 match result {
                     Ok(effect) => {
@@ -262,7 +322,12 @@ impl ChatPane {
                                         .update(cx, |pane, cx| pane.complete_question(request, cx));
                                 }
                                 if let Some(text) = prompt {
-                                    this.enqueue(text, Vec::new(), Delivery::Steer, cx);
+                                    this.enqueue(text, PromptSource::Command, Delivery::Steer, cx);
+                                }
+                            }
+                            Effect::AnswerQueued(_) => {
+                                if let Some(request) = answering {
+                                    this.wait_for_runner_answer(request, window, cx);
                                 }
                             }
                             Effect::Configured(pick, options) => this.configured(pick, options, cx),
@@ -354,6 +419,26 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn runner_messages_are_limited_to_one_million_utf16_units() {
+        let mut text = "a".repeat(999_998);
+        text.push('🐚');
+        assert!(validate_runner_message(&text, false).is_ok());
+        text.push('a');
+        assert!(validate_runner_message(&text, false).is_err());
+    }
+
+    #[test]
+    fn runner_messages_require_text_and_never_ignore_attachments() {
+        for blank in ["", " \t\n", "\u{feff} "] {
+            assert!(validate_runner_message(blank, false).is_err());
+        }
+        assert_eq!(
+            validate_runner_message("keep my file", true),
+            Err(RUNNER_ATTACHMENTS_UNAVAILABLE)
+        );
+    }
+
+    #[test]
     fn queued_save_never_submits_a_partial_upload_or_overwrites_a_consumed_item() {
         let detail = serde_json::from_value(json!({
             "eventCursor":1,"session":{},"promptQueue":[
@@ -399,6 +484,23 @@ mod tests {
                 QueueSave::Requeue
             );
         }
+    }
+
+    #[test]
+    fn editing_a_consumed_runner_item_never_creates_a_second_prompt() {
+        let mut detail: Detail = serde_json::from_value(json!({
+            "eventCursor":1,"session":{"id":"chat"},
+            "promptQueue":[{"id":"queued","sessionId":"chat","text":"edit me"}]
+        }))
+        .unwrap();
+        detail.runner = true;
+        let prepare =
+            |detail: &Detail| QueueSave::prepare("queued", None, detail, std::iter::empty());
+        assert_eq!(prepare(&detail), QueueSave::Update(Vec::new()));
+        detail.prompt_queue.clear();
+        assert_eq!(prepare(&detail), QueueSave::SourceChanged);
+        detail.runner = false;
+        assert_eq!(prepare(&detail), QueueSave::Requeue);
     }
 
     #[test]

@@ -47,6 +47,9 @@ impl Default for SectionState {
 
 impl Desk {
     pub(in crate::desk) fn refresh_sections(&mut self, cx: &mut Context<Self>) {
+        if self.client.is_runner() {
+            return;
+        }
         self.sections.refresh_pending = true;
         self.sections.check_archives = true;
         self.resume_sections(cx);

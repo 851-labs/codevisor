@@ -30,14 +30,17 @@ pub(crate) struct Sandbox {
 
 #[cfg(feature = "relay")]
 impl Sandbox {
+    pub(crate) fn cloud_owned(&self) -> bool {
+        self.owner_device_id == "codevisor-cloud"
+    }
+
     fn valid(&self, roster: &Roster) -> bool {
         (1..=32).contains(&self.provider.len())
             && self
                 .provider
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && (self.owner_device_id == "codevisor-cloud"
-                || roster.get(&self.owner_device_id).is_some())
+            && (self.cloud_owned() || roster.get(&self.owner_device_id).is_some())
     }
 }
 

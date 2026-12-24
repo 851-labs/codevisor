@@ -109,12 +109,12 @@ impl TranscriptPane {
         if !self.retry_enabled || self.connection.is_some() || self.bot_archived() {
             return None;
         }
-        self.history.retry_prompt(turn)
+        self.history.retry_prompt(turn, self.client.is_runner())
     }
 }
 
 impl History {
-    fn retry_prompt(&self, turn: &Arc<Turn>) -> Option<&Arc<Turn>> {
+    fn retry_prompt(&self, turn: &Arc<Turn>, runner: bool) -> Option<&Arc<Turn>> {
         let mut turns = self.turns.iter().rev().filter(|turn| !turn.is_marker());
         let last = turns.next()?;
         if !Arc::ptr_eq(last, turn) || !last.item.retryable_failure() {
@@ -143,6 +143,7 @@ impl History {
         if user.session_id.is_empty()
             || !user.session_id.eq_ignore_ascii_case(&last.item.session_id)
             || user.sequence >= last.item.sequence
+            || (runner && !user.attachments.is_empty())
             || !user.resendable()
         {
             return None;

@@ -1,5 +1,5 @@
-use super::{ReadySandbox, Route, Start};
-use crate::launch::{Catalog, Target};
+use super::{Plan, ReadySandbox, Route, Start};
+use crate::launch::{Catalog, Target, runner};
 use anyhow::{Context, Result, ensure};
 use desktop_core::navigation::Project;
 use desktop_projects::{ProjectDirectory, Selection};
@@ -10,12 +10,46 @@ pub(in crate::launch) struct Guest {
     pub model: Option<(String, String)>,
 }
 
+impl Plan {
+    pub(in crate::launch) fn sandbox_id(&self) -> Option<&str> {
+        self.reservation
+            .as_ref()
+            .map(|reservation| reservation.id.as_str())
+    }
+}
+
 impl Guest {
     pub(super) fn bind(self, mut request: Start, route: &Route) -> Result<Start> {
         ensure!(
             route.device.as_ref() == Some(&self.ready.device_id) && route.client.is_relayed(),
             "The sandbox connection changed."
         );
+        if let Some(sandbox) = route.client.runner_sandbox_id() {
+            ensure!(
+                sandbox == self.ready.sandbox_id
+                    && route.client.runner_device() == Some(self.ready.device_id.as_str()),
+                "The sandbox runner changed. Reconnect to the original sandbox."
+            );
+            let harness =
+                (!request.chat.ids.runner_staged()).then_some(request.chat.harness.as_str());
+            ensure!(
+                runner::blocked(
+                    !request.files.is_empty(),
+                    request.goal,
+                    request.mode.is_some(),
+                    harness
+                )
+                .is_none(),
+                "This sandbox supports text-only Codex chats. Review your draft and retry."
+            );
+            desktop_chat::validate_runner_message(&request.chat.text, !request.files.is_empty())
+                .map_err(anyhow::Error::msg)?;
+        } else {
+            ensure!(
+                !request.chat.ids.runner_staged(),
+                "Reconnect to the original sandbox runner or start over."
+            );
+        }
         request.client = route.client.clone();
         request.machine.clone_from(&route.machine.id);
         request.guest = Some(self);
@@ -30,24 +64,34 @@ impl Guest {
             "The sandbox device changed."
         );
         let projects: Vec<Project> = request.client.get("/v1/projects").await?;
+        if request.client.is_runner() {
+            Project::runner_checkout(&projects, &request.machine)?;
+            request.client.verify_runner().await?;
+        }
         let (selection, directory) =
             remote_project(&projects, &request.machine, &self.ready.remote_project_id)?;
-        if !request.chat.ids.created() {
+        if !request.chat.ids.configuration_bound() {
             let model = self
                 .model
                 .as_ref()
                 .context("Choose a model before starting the sandbox.")?;
             let catalog = Catalog::load(&request.client, Some(&directory.path)).await?;
-            ensure!(
-                catalog.find(model).is_some(),
-                "The selected model isn’t ready in the sandbox. Check the harness sign-in and retry."
-            );
+            if catalog.find(model).is_none() {
+                if request.client.is_runner() && catalog.has_models() {
+                    anyhow::bail!(
+                        "This sandbox doesn’t offer the selected model. Choose another Codex model or a different machine."
+                    );
+                }
+                anyhow::bail!(
+                    "The selected model isn’t ready in the sandbox. Check the harness sign-in and retry."
+                );
+            }
         }
         Ok(Target::Project(selection, directory))
     }
 }
 
-fn remote_project(
+pub(in crate::launch) fn remote_project(
     projects: &[Project],
     machine: &str,
     id: &str,

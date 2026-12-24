@@ -5,8 +5,36 @@ fn owner() -> Owner {
     Owner {
         server: "server".into(),
         instance: Some("installation".into()),
+        runner: None,
         route: Route::Development,
     }
+}
+
+#[test]
+fn runner_drafts_follow_the_verified_account_and_sandbox_across_device_replacements() {
+    let runner = |account: &str, sandbox: &str, device: &str| Owner {
+        server: device.into(),
+        instance: None,
+        runner: Some(sandbox.into()),
+        route: Route::Relay {
+            account: account.into(),
+            device: device.into(),
+        },
+    };
+    let original = runner("alice", "box", "old");
+    let replacement = runner("alice", "box", "new");
+    assert_eq!(original.draft_key(), replacement.draft_key());
+    assert_ne!(original.state_key(), replacement.state_key());
+    assert_ne!(
+        original.draft_key(),
+        runner("bob", "box", "old").draft_key()
+    );
+    assert_ne!(
+        original.draft_key(),
+        runner("alice", "other", "old").draft_key()
+    );
+    assert_ne!(original.draft_key(), "old");
+    assert_eq!(owner().draft_key(), "server");
 }
 
 fn bot() -> Bot {

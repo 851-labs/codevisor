@@ -2,7 +2,7 @@ use super::{
     ChatPane,
     action::{Delivery, Prompt},
     session::Detail,
-    submission::Busy,
+    submission::{Busy, validate_runner_message},
 };
 use desktop_transcript::{RetryTurn, TranscriptPane};
 use gpui::{App, Context, Entity, Window};
@@ -49,7 +49,14 @@ impl ChatPane {
             cx.notify();
             return;
         }
-        let prompt = Prompt::retry(turn);
+        let prompt = match Prompt::retry(turn, self.api.client.is_runner()) {
+            Ok(prompt) => prompt,
+            Err(message) => {
+                self.error = Some(message.into());
+                cx.notify();
+                return;
+            }
+        };
         let assistant = turn.assistant_id.clone();
         let api = self.api.clone();
         self.busy = Some(Busy::Other);
@@ -91,11 +98,15 @@ impl Detail {
 }
 
 impl Prompt {
-    fn retry(turn: &RetryTurn) -> Self {
+    fn retry(turn: &RetryTurn, runner: bool) -> Result<Self, &'static str> {
+        if runner {
+            validate_runner_message(&turn.text, !turn.attachments.is_empty())?;
+            return Ok(Self::new(turn.text.clone(), Vec::new(), Delivery::Queue));
+        }
         let attachments = turn.attachments.iter().cloned().map(Into::into).collect();
         let mut prompt = Self::new(turn.text.clone(), attachments, Delivery::Steer);
         prompt.message_id.clone_from(&turn.message_id);
-        prompt
+        Ok(prompt)
     }
 }
 
@@ -118,13 +129,30 @@ mod tests {
                 kind: "image".into(),
             }],
         };
-        let one = serde_json::to_value(Prompt::retry(&turn)).unwrap();
-        let two = serde_json::to_value(Prompt::retry(&turn)).unwrap();
+        let one = serde_json::to_value(Prompt::retry(&turn, false).unwrap()).unwrap();
+        let two = serde_json::to_value(Prompt::retry(&turn, false).unwrap()).unwrap();
         assert_ne!(one["clientActionId"], two["clientActionId"]);
         assert_eq!(one["messageId"], "original");
         assert_eq!(one["text"], "my prompt");
         assert_eq!(one["attachments"][0]["fileId"], "file");
         assert_eq!(one["attachments"][0]["sizeBytes"], 42);
+        assert!(Prompt::retry(&turn, true).is_err());
+    }
+
+    #[test]
+    fn a_runner_retries_the_exact_text_under_a_new_message_id_without_steering() {
+        let turn = RetryTurn {
+            assistant_id: "failure".into(),
+            message_id: "already-delivered".into(),
+            text: "  Keep this\n🐚  ".into(),
+            attachments: Vec::new(),
+        };
+        let retry = Prompt::retry(&turn, true).unwrap();
+        assert_ne!(retry.message_id, turn.message_id);
+        let body = serde_json::to_value(retry).unwrap();
+        assert_eq!(body["text"], "  Keep this\n🐚  ");
+        assert_eq!(body["delivery"], "queue");
+        assert!(body.get("attachments").is_none());
     }
 
     #[test]

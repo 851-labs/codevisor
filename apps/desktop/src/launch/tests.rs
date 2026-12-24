@@ -139,6 +139,7 @@ fn preferences() -> ProjectPreferences {
 fn restore(store: &Drafts, machine: &str, pane: Option<Existing>) -> (ActiveDraft, String) {
     ActiveDraft::restore(
         machine.into(),
+        machine.into(),
         store.clone(),
         &ServerState::default(),
         pane,
@@ -410,6 +411,7 @@ async fn changing_the_run_machine_does_not_replace_its_existing_draft_even_after
     home.destination = Some(draft::Destination {
         server: "other".into(),
         instance: "key".into(),
+        runner: false,
         name: "Linux".into(),
     });
     home.machine = "other".into();

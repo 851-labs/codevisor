@@ -33,7 +33,7 @@ fn load(page: Page) -> History {
 
 fn candidate(history: &History) -> Option<RetryTurn> {
     let last = history.turns.last()?;
-    let prompt = history.retry_prompt(last)?;
+    let prompt = history.retry_prompt(last, false)?;
     RetryTurn::from_prompt(&last.item, &prompt.item)
 }
 
@@ -54,6 +54,28 @@ fn resends_the_unmodified_user_message_and_ordered_attachments_even_without_text
             })
         );
     }
+}
+
+#[test]
+fn runner_retries_only_complete_text_prompts_without_attachments() {
+    for text in ["Review this", ""] {
+        let mut prompt = user();
+        prompt["text"] = text.into();
+        let history = load(page(vec![prompt, failure()], 1, None));
+        let failed = &history.turns[1];
+        assert!(history.retry_prompt(failed, true).is_none());
+        assert!(history.retry_prompt(failed, false).is_some());
+    }
+    let mut prompt = user();
+    prompt["attachments"] = json!([]);
+    prompt["text"] = "Review this".into();
+    let history = load(page(vec![prompt.clone(), failure()], 2, None));
+    let retry = history.retry_prompt(&history.turns[1], true).unwrap();
+    assert_eq!(retry.item.text, "Review this");
+    prompt["textResource"] = json!({"itemId":"row","entryKey":"message::original",
+        "fields":[{"encoding":"text","name":"text","revision":2,"sizeBytes":50000}]});
+    let clipped = load(page(vec![prompt, failure()], 3, None).inline_only());
+    assert!(clipped.retry_prompt(&clipped.turns[1], true).is_none());
 }
 
 #[test]
@@ -87,9 +109,9 @@ fn markers_never_become_prompts_or_displace_the_latest_failed_turn() {
         after["id"] = "after".into();
         after["sequence"] = 4.into();
         let history = load(page(vec![user(), marker, failed, after], 1, None));
-        let prompt = history.retry_prompt(&history.turns[2]).unwrap();
+        let prompt = history.retry_prompt(&history.turns[2], false).unwrap();
         assert_eq!(prompt.item.message_id.as_deref(), Some("original"));
-        assert!(history.retry_prompt(&history.turns[3]).is_none());
+        assert!(history.retry_prompt(&history.turns[3], false).is_none());
     }
 }
 
@@ -166,7 +188,7 @@ fn never_crosses_an_unrelated_turn_and_exposes_only_the_last_failure() {
     next["id"] = "retry".into();
     next["sequence"] = 3.into();
     let history = load(page(vec![user(), failure(), next.clone()], 1, None));
-    assert!(history.retry_prompt(&history.turns[1]).is_none());
+    assert!(history.retry_prompt(&history.turns[1], false).is_none());
     assert_eq!(candidate(&history).unwrap().assistant_id, "retry");
     let rows = rows::project(&history, &Disclosure::default());
     let errors: Vec<_> = rows.iter().filter(|row| row.kind == Kind::Error).collect();
@@ -209,6 +231,6 @@ fn snapshot_revalidates_gates_and_changed_prompts_even_at_the_same_revision() {
     let mut turn = failure();
     turn.as_object_mut().unwrap().remove("retryable");
     history.snapshot(page(vec![user(), turn], 3, None));
-    assert!(history.retry_prompt(&old_failed).is_none());
+    assert!(history.retry_prompt(&old_failed, false).is_none());
     assert_eq!(candidate(&history), None);
 }

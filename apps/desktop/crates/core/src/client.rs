@@ -1,4 +1,6 @@
 mod development;
+pub(crate) mod identity;
+mod requests;
 
 use crate::endpoint::Endpoint;
 use anyhow::{Context, Result};
@@ -33,6 +35,8 @@ pub struct ConnectionId(u64);
 struct Connection {
     id: ConnectionId,
     window_id: OnceLock<String>,
+    sandbox: Option<identity::CloudSandbox>,
+    verified: OnceLock<identity::Identity>,
     endpoint: Endpoint,
     relayed: bool,
     http: reqwest::Client,
@@ -89,6 +93,8 @@ impl Client {
         Ok(Self(Arc::new(Connection {
             id: ConnectionId(NEXT_ID.fetch_add(1, Ordering::Relaxed)),
             window_id: OnceLock::new(),
+            sandbox: None,
+            verified: OnceLock::new(),
             endpoint,
             relayed,
             http,
@@ -148,7 +154,7 @@ impl Client {
         path: &str,
         body: &(impl Serialize + ?Sized),
     ) -> Result<T> {
-        json(self.request(Method::POST, path)?.json(body)).await
+        json(self.json_request(Method::POST, path, body)?).await
     }
 
     pub async fn put<T: DeserializeOwned>(
@@ -156,7 +162,7 @@ impl Client {
         path: &str,
         body: &(impl Serialize + ?Sized),
     ) -> Result<T> {
-        json(self.request(Method::PUT, path)?.json(body)).await
+        json(self.json_request(Method::PUT, path, body)?).await
     }
 
     pub async fn patch<T: DeserializeOwned>(
@@ -164,7 +170,7 @@ impl Client {
         path: &str,
         body: &(impl Serialize + ?Sized),
     ) -> Result<T> {
-        json(self.request(Method::PATCH, path)?.json(body)).await
+        json(self.json_request(Method::PATCH, path, body)?).await
     }
 
     pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T> {

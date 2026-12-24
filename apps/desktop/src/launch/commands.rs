@@ -75,6 +75,9 @@ impl Launcher {
     }
 
     pub(super) fn sync_commands(&mut self, cx: &mut Context<Self>) {
+        if self.runner_destination() {
+            return;
+        }
         let active = self.commands.suggestions.active();
         if !self.commands.suggestions.track(self.editor.read(cx)) {
             return;
@@ -93,7 +96,8 @@ impl Launcher {
     }
 
     pub(super) fn loading_commands(&self) -> bool {
-        self.commands.suggestions.active()
+        !self.runner_destination()
+            && self.commands.suggestions.active()
             && !self.commands.dismissed
             && (self.loading.is_some()
                 || self.selection.pending()
@@ -102,7 +106,8 @@ impl Launcher {
     }
 
     pub(super) fn show_commands(&self) -> bool {
-        self.menu.is_none()
+        !self.runner_destination()
+            && self.menu.is_none()
             && !self.readonly()
             && !self.commands.dismissed
             && (self.loading_commands() || !self.commands.suggestions.is_empty())
@@ -149,7 +154,9 @@ impl Launcher {
             return;
         }
         if !self.draft.goal {
-            if !self.selection.config().is_some_and(|c| c.supports_goals()) {
+            if self.runner_destination()
+                || !self.selection.config().is_some_and(|c| c.supports_goals())
+            {
                 return;
             }
             if let Some((true, exit)) = self.plan() {

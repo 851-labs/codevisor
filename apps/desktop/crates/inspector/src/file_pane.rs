@@ -42,6 +42,7 @@ enum Content {
     File(Entity<Source>),
     Review(Entity<Review>),
     Directory(Entity<Tree>),
+    UnavailableAttachment,
 }
 
 impl Content {
@@ -64,14 +65,22 @@ impl Content {
             }
             Self::Review(review) => vec![forward(review, cx)],
             Self::Directory(tree) => vec![routes(tree, window, cx), forward(tree, cx)],
+            Self::UnavailableAttachment => Vec::new(),
         }
     }
 
-    fn view(&self) -> AnyView {
+    fn view(&self, cx: &App) -> AnyElement {
         match self {
-            Self::File(source) => source.clone().into(),
-            Self::Review(review) => review.clone().into(),
-            Self::Directory(tree) => tree.clone().into(),
+            Self::File(source) => source.clone().into_any_element(),
+            Self::Review(review) => review.clone().into_any_element(),
+            Self::Directory(tree) => tree.clone().into_any_element(),
+            Self::UnavailableAttachment => hint(
+                "Attachment unavailable",
+                "Saved chat attachments aren’t available on this runner.",
+                I::File,
+                cx,
+            )
+            .into_any_element(),
         }
     }
 }
@@ -104,7 +113,9 @@ impl FilePane {
         let location = Location::new(&cwd, &path);
         let directory = path.is_empty() || path == cwd || path.ends_with(['/', '\\']);
         let mut sessions = Sessions::default();
-        let content = if diff && !location.saved() {
+        let content = if !location.available_on(&client) {
+            Content::UnavailableAttachment
+        } else if diff && !location.saved() {
             let review = cx.new(|cx| {
                 Review::new(
                     client.clone(),
@@ -154,6 +165,9 @@ impl FilePane {
             return false;
         };
         let location = Location::new(&self.cwd, path);
+        if !location.available_on(&self.client) {
+            return false;
+        }
         if !location.saved() && (path.is_empty() || path == self.cwd || path.ends_with(['/', '\\']))
         {
             return false;
@@ -383,7 +397,7 @@ fn forward<T: EventEmitter<InspectorEvent> + 'static>(
 impl FilePane {
     pub fn title(&self) -> String {
         match &self.content {
-            Content::File(_) => self.location.name().to_owned(),
+            Content::File(_) | Content::UnavailableAttachment => self.location.name().to_owned(),
             Content::Directory(_) => "Open File".into(),
             Content::Review(_) if self.location.path == self.cwd => "Changes".into(),
             Content::Review(_) => paths::relative(&self.cwd, &self.location.path),
@@ -485,7 +499,13 @@ impl Render for FilePane {
                             )
                         })
                     })
-                    .child(div().min_w_0().h_full().flex_1().child(self.content.view())),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .h_full()
+                            .flex_1()
+                            .child(self.content.view(cx)),
+                    ),
             )
     }
 }

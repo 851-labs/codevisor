@@ -154,12 +154,16 @@ impl Render for ChatPane {
             .child(dock)
             .children(self.setup_sheet(cx))
             .children(self.plugin.clone())
-            .drag_over::<ExternalPaths>(|style, _, _, cx| {
-                style.border_2().border_color(cx.theme().primary)
+            .when(!self.api.client.is_runner(), |pane| {
+                pane.drag_over::<ExternalPaths>(|style, _, _, cx| {
+                    style.border_2().border_color(cx.theme().primary)
+                })
+                .on_drop(cx.listener(
+                    |this, paths: &ExternalPaths, window, cx| {
+                        this.dropped(paths.paths(), window, cx)
+                    },
+                ))
             })
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                this.dropped(paths.paths(), window, cx)
-            }))
     }
 }
 
@@ -194,7 +198,11 @@ impl ChatPane {
                         .text_size(px(11.))
                         .text_color(cx.theme().muted_foreground)
                         .child(icon(IconName::Target, 12.))
-                        .child("Edit goal"),
+                        .child(if self.api.client.is_runner() {
+                            "Restored goal edit"
+                        } else {
+                            "Edit goal"
+                        }),
                 )
             })
             .when(!self.files.is_empty(), |s| s.child(self.thumbnails(cx)))
@@ -245,6 +253,13 @@ impl ChatPane {
                     .text_size(px(10.))
                     .child("esc to cancel"),
             );
+        } else if self.api.client.is_runner() {
+            if self.draft.goal() {
+                bar = bar.child(
+                    mode("Exit goal mode", IconName::Target, cx)
+                        .on_click(cx.listener(|this, _, w, cx| this.cancel_edit(w, cx))),
+                );
+            }
         } else {
             bar = bar.child(
                 tool("attach", IconName::Plus, "Attach", cx)
@@ -321,10 +336,16 @@ impl ChatPane {
     fn actions(&self, cx: &mut Context<Self>) -> Div {
         let mut controls = row().gap(px(4.)).flex_none();
         let queue = self.draft.queue_id().is_some();
-        let goal = self.draft.revising();
-        if queue || goal {
+        let editing = queue || self.draft.revising();
+        let runner = self.api.client.is_runner();
+        if editing {
             let (symbol, help) = if queue {
                 (IconName::X, "Cancel editing (esc)")
+            } else if runner {
+                (
+                    IconName::ArrowLeft,
+                    "Cancel goal edit and restore draft (esc)",
+                )
             } else {
                 (IconName::ArrowLeft, "Back — keep the current goal (esc)")
             };
@@ -332,7 +353,8 @@ impl ChatPane {
                 tool("cancel-edit", symbol, help, cx)
                     .on_click(cx.listener(|this, _, w, cx| this.cancel_edit(w, cx))),
             );
-        } else if self.running() {
+        }
+        if self.running() && (!editing || runner) {
             if self.busy == Some(Busy::Stop) {
                 controls = controls.child(controls::spinner());
             } else {

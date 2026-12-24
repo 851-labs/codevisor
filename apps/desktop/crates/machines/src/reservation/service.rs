@@ -78,7 +78,18 @@ impl Service for Creator {
     }
 
     async fn registered(&self, record: &Sandbox) -> Result<bool> {
-        let presence = self.verify_account().await?;
+        let presence = if record.is_cloud_runner() {
+            ensure!(
+                self.source == Source::Cloud && self.profile.runs_in_cloud,
+                "The sandbox host changed."
+            );
+            let cloud = self.cloud.as_ref().context("Sign in to Codevisor Cloud.")?;
+            let (presence, consent) = tokio::try_join!(self.verify_context(), cloud.consent(None))?;
+            ensure!(consent.agreed, "Enable Sandboxes in Settings.");
+            presence
+        } else {
+            self.verify_account().await?
+        };
         Ok(self.registration(record, presence.as_ref()).await? == Registration::Online)
     }
 

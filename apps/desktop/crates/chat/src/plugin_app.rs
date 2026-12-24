@@ -97,7 +97,7 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_compose(cx) {
+        if self.api.client.is_runner() || !self.can_compose(cx) {
             return;
         }
         let Some(prompt) = AppPrompt::new(resource, &text) else {

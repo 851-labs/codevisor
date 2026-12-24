@@ -71,6 +71,18 @@ impl ChatPane {
         let delete = id.clone();
         let send = id.clone();
         let edit = id.clone();
+        let runner = self.api.client.is_runner();
+        let send_label = if runner
+            && (self.question.is_some()
+                || self
+                    .detail
+                    .as_ref()
+                    .is_some_and(|d| d.running() || d.waiting_for_user()))
+        {
+            "Send Next"
+        } else {
+            "Send Now"
+        };
         let title = preview(&item.text);
         let drag = Drag {
             session: SessionKey::new(&self.api),
@@ -131,7 +143,7 @@ impl ChatPane {
             }))
             .child(content)
             .when(
-                self.configuration.steering
+                item.can_prioritize(runner, self.configuration.steering)
                     && !editing
                     && self
                         .detail
@@ -139,7 +151,7 @@ impl ChatPane {
                         .is_some_and(|d| d.update_gate.is_none()),
                 |s| {
                     s.child(
-                        tool(("now", index), IconName::CornerRightUp, "Send Now", cx).on_click(
+                        tool(("now", index), IconName::CornerRightUp, send_label, cx).on_click(
                             cx.listener(move |this, _, w, cx| {
                                 this.execute(Action::SendNow(send.clone()), w, cx)
                             }),
@@ -175,7 +187,13 @@ impl ChatPane {
             }
             Notice::Sending(_) => line = line.child(controls::spinner()),
             Notice::Failed(error) => {
-                let error = error.to_owned();
+                let blocked = !entry.can_retry(self.api.client.is_runner());
+                let error = if blocked {
+                    crate::upload::RUNNER_ATTACHMENTS_UNAVAILABLE
+                } else {
+                    error
+                }
+                .to_owned();
                 let id = entry.id.to_owned();
                 let retry = id.clone();
                 line = line
@@ -186,11 +204,13 @@ impl ChatPane {
                             .text_color(cx.theme().danger)
                             .child("Not Delivered"),
                     )
-                    .child(
-                        tool(("retry", index), IconName::RefreshCw, "Try Again", cx).on_click(
-                            cx.listener(move |this, _, _, cx| this.retry_message(&retry, cx)),
-                        ),
-                    )
+                    .when(!blocked, |line| {
+                        line.child(
+                            tool(("retry", index), IconName::RefreshCw, "Try Again", cx).on_click(
+                                cx.listener(move |this, _, _, cx| this.retry_message(&retry, cx)),
+                            ),
+                        )
+                    })
                     .child(
                         tool(("discard", index), IconName::Trash, "Delete", cx).on_click(
                             cx.listener(move |this, _, _, cx| {
@@ -221,4 +241,38 @@ fn count(n: usize) -> Div {
 
 fn preview(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::Detail;
+    use serde_json::json;
+
+    #[test]
+    fn a_runner_prioritizes_only_the_exact_text_item_even_without_steering() {
+        let mut detail: Detail = serde_json::from_value(json!({
+            "session":{"id":"chat"}, "eventCursor":5,
+            "promptQueue":[
+                {"sessionId":"chat", "id":"a", "text":"text"},
+                {"sessionId":"chat", "id":"A", "text":"file", "attachments":[
+                    {"fileId":"f", "name":"a.txt", "mimeType":"text/plain", "kind":"file", "sizeBytes":1}
+                ]}
+            ]
+        })).unwrap();
+        detail.runner = true;
+        let items = &detail.prompt_queue;
+        Queued::validate(items, "chat", true).unwrap();
+        assert!(items[0].can_prioritize(true, false));
+        assert!(!items[1].can_prioritize(true, true));
+        assert!(!items[0].can_prioritize(false, false));
+        assert!(items[1].can_prioritize(false, true));
+        assert!(Queued::runner_priority(items, "a").is_ok());
+        assert!(Queued::runner_priority(items, "A").is_err());
+        assert!(Queued::runner_priority(&items[1..], "a").is_err());
+        assert_eq!(detail.reorder("A", "a").unwrap(), ["A", "a"]);
+        let duplicate = [items[0].clone(), items[0].clone()];
+        assert!(Queued::validate(&duplicate, "chat", true).is_err());
+        assert!(Queued::validate(&duplicate, "chat", false).is_ok());
+    }
 }

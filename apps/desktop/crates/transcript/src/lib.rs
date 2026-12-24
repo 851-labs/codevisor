@@ -260,6 +260,12 @@ impl TranscriptPane {
                     self.install_history(history, cx);
                 }
             }
+            Update::ResetHistory(history) => {
+                self.pending.clear();
+                self.errors.clear();
+                self.history = History::default();
+                self.install_history(history, cx);
+            }
             Update::History(history) => self.install_history(history, cx),
         }
         cx.notify();

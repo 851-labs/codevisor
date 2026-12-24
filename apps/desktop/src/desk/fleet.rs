@@ -9,6 +9,7 @@ use gpui::{App, Context, Entity, WeakEntity, Window};
 #[derive(Clone)]
 pub(crate) enum PeerAction {
     Workspace(String),
+    RunnerChat(String),
     Sidebar(Box<super::sidebar::Request>),
     History(usize, super::history::Selection),
     Session(String),
@@ -47,6 +48,7 @@ impl PeerAction {
                         .workspace(id)
                         .is_some_and(|ws| !ws.is_archived && ws.server_id == desk.machine.id)
             }
+            Self::RunnerChat(project) => desk.runner_project() == Some(project),
             Self::History(_, entry) => entry.available(desk),
             _ => true,
         }
@@ -226,6 +228,19 @@ impl Desk {
         self.session_on(client.connection_id(), id, cx)
     }
 
+    pub(super) fn runner_project(&self) -> Option<&str> {
+        if self.loading
+            || self.offline.is_some()
+            || !self.routes.approved(&self.machine.id, &self.client)
+        {
+            return None;
+        }
+        let device = self.client.runner_device()?;
+        let project =
+            desktop_core::navigation::Project::runner_checkout(&self.nav.projects, device).ok()?;
+        Some(&project.id)
+    }
+
     pub(super) fn send_to_peer(&self, target: PeerTarget, cx: &mut Context<Self>) {
         if self.peer(target.connection).is_some() {
             cx.emit(DeskEvent::Peer(target));
@@ -257,6 +272,14 @@ impl Desk {
             PeerAction::Workspace(_) => {
                 self.notice = Some("This workspace is no longer available.".into());
                 cx.notify();
+            }
+            PeerAction::RunnerChat(id) => {
+                if self.runner_project() == Some(id)
+                    && let Err(message) = self.new_project_chat(id, window, cx)
+                {
+                    self.notice = Some(message.into());
+                    cx.notify();
+                }
             }
             PeerAction::BotPage { source, session } => {
                 if !self.route_bot_page(*source, session, window, cx) {

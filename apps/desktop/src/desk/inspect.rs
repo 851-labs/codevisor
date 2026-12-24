@@ -329,7 +329,7 @@ impl Desk {
             InspectorEvent::OpenDiff(path) => self.open_file(path.clone(), true, w, cx),
             InspectorEvent::OpenUrl(url) => {
                 if let Some(link) = desktop_browser::BrowserLink::parse(url) {
-                    if self.bots.is_some() {
+                    if self.bots.is_some() || self.client.is_runner() {
                         cx.open_url(&link.into_address());
                     } else {
                         self.create(Tab::browser(Some(link)), None, w, cx)

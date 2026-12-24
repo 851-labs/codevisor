@@ -4,6 +4,7 @@ use super::{
 };
 use desktop_chat::{ComposerDraft, composer, model_picker::PickerKind};
 use desktop_core::navigation::Pane;
+use desktop_machines::CloudSession;
 use desktop_ui::run_in;
 use gpui::{Context, Window};
 
@@ -37,6 +38,7 @@ impl Launcher {
             return true;
         }
         if self.attachments.staging()
+            || self.runner_blocker().is_some()
             || self.unsupported_goal()
             || self.sandbox_unavailable().is_some()
             || matches!(
@@ -50,7 +52,7 @@ impl Launcher {
         if !has_text && (self.draft.goal || self.draft.files.is_empty()) {
             return false;
         }
-        if self.draft.identity.created() {
+        if self.draft.identity.configuration_bound() {
             return true;
         }
         self.models_ready() && !self.selection.pending()
@@ -63,7 +65,7 @@ impl Launcher {
         if self.accept_command(window, cx) || !self.can_submit(cx) {
             return;
         }
-        if !self.draft.identity.created() && self.selection.config().is_none() {
+        if !self.draft.identity.configuration_bound() && self.selection.config().is_none() {
             self.show_picker(PickerKind::Models, window, cx);
             return;
         }
@@ -78,6 +80,16 @@ impl Launcher {
         self.save_draft(cx);
         let text = composer::prompt(self.editor.read(cx)).trim().to_owned();
         let model = self.selection.model();
+        let (harness, settings) = if let Some(saved) = self.draft.identity.runner_config() {
+            ("codex".to_owned(), saved.clone())
+        } else if let Some(model) = model {
+            (
+                model.harness.clone(),
+                model.selections(&self.draft.parameters),
+            )
+        } else {
+            Default::default()
+        };
         let request = Start {
             guest: None,
             client: self.client.clone(),
@@ -90,10 +102,8 @@ impl Launcher {
             model_field: model.and_then(|model| model.field.clone()),
             chat: Chat {
                 ids: self.draft.identity.clone(),
-                harness: model.map(|m| m.harness.clone()).unwrap_or_default(),
-                settings: model
-                    .map(|m| m.selections(&self.draft.parameters))
-                    .unwrap_or_default(),
+                harness,
+                settings,
                 text,
             },
         };
@@ -108,6 +118,57 @@ impl Launcher {
     }
 
     pub(super) fn send_on(&mut self, request: Start, window: &mut Window, cx: &mut Context<Self>) {
+        if !request.client.is_runner() {
+            self.prepare_send(request, None, window, cx);
+            return;
+        }
+        let Some(cloud) = self.fleet.cloud.clone().filter(|_| {
+            self.fleet
+                .route(&request.machine)
+                .is_some_and(|route| route.client.connection_id() == request.client.connection_id())
+        }) else {
+            self.failed(
+                anyhow::anyhow!("Reconnect to the sandbox to send this chat."),
+                window,
+                cx,
+            );
+            return;
+        };
+        self.sending = Some(run_in(
+            window,
+            cx,
+            async move {
+                let staged = request.stage_runner(&cloud).await?;
+                Ok((staged, cloud))
+            },
+            |this, result, window, cx| match result {
+                Ok((staged, cloud))
+                    if this
+                        .fleet
+                        .cloud
+                        .as_ref()
+                        .is_some_and(|current| current.same_session(&cloud)) =>
+                {
+                    this.prepare_send(staged, Some(cloud), window, cx);
+                }
+                Ok(_) => this.failed(
+                    anyhow::anyhow!("The Cloud account changed. Reopen this sandbox."),
+                    window,
+                    cx,
+                ),
+                Err(error) => this.failed(error, window, cx),
+            },
+        ));
+        cx.notify();
+    }
+
+    fn prepare_send(
+        &mut self,
+        request: Start,
+        cloud: Option<CloudSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let client = request.client.clone();
         let machine = request.machine.clone();
         let route = self.fleet.route(&machine).cloned();
@@ -116,9 +177,16 @@ impl Launcher {
                 .as_ref()
                 .is_none_or(|r| r.client.connection_id() != client.connection_id())
         {
-            self.send_error = Some("This machine disconnected before the chat could start.".into());
-            cx.notify();
+            self.failed(
+                anyhow::anyhow!("This machine disconnected before the chat could start."),
+                window,
+                cx,
+            );
             return;
+        }
+        if request.chat.ids != self.draft.identity {
+            self.draft.identity = request.chat.ids.clone();
+            self.save_draft(cx);
         }
         let checkpoint = self.draft.store.checkpoint();
         self.sending = Some(run_in(
@@ -129,7 +197,7 @@ impl Launcher {
                 if let Some(route) = route {
                     route.verify().await?;
                 }
-                request.prepare().await
+                request.prepare(cloud).await
             },
             move |this, result, window, cx| match result {
                 Ok(prepared) => this.deliver(prepared, client, machine, window, cx),
@@ -214,7 +282,7 @@ impl Launcher {
         if let Some(id) = self.draft.target.pane() {
             self.draft
                 .store
-                .save_launcher(&self.draft.machine, Some(id), None);
+                .save_launcher(&self.draft.storage, Some(id), None);
             self.lock_pane(cx);
         } else {
             self.save_draft(cx);

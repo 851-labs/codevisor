@@ -16,7 +16,7 @@ use crate::{
     ChatPane,
     session::Attachment,
     submission::Busy,
-    upload::{MAX_FILES, upload_file, upload_image},
+    upload::{MAX_FILES, RUNNER_ATTACHMENTS_UNAVAILABLE, upload_file, upload_image},
 };
 
 impl From<desktop_transcript::Attachment> for Attachment {
@@ -35,6 +35,31 @@ impl From<desktop_transcript::Attachment> for Attachment {
 enum Source {
     Path(PathBuf),
     Image(Arc<Image>, String),
+}
+
+fn paste_attachments(
+    item: &ClipboardItem,
+    runner: bool,
+    mut add: impl FnMut(Source),
+) -> Result<bool, &'static str> {
+    let mut consumed = false;
+    for entry in item.entries() {
+        match entry {
+            ClipboardEntry::String(_) => continue,
+            _ if runner => return Err(RUNNER_ATTACHMENTS_UNAVAILABLE),
+            ClipboardEntry::Image(image) => {
+                let name = format!("Pasted Image.{}", image.format.extension());
+                add(Source::Image(Arc::new(image.clone()), name));
+            }
+            ClipboardEntry::ExternalPaths(paths) => {
+                for path in paths.paths() {
+                    add(Source::Path(path.clone()));
+                }
+            }
+        }
+        consumed = true;
+    }
+    Ok(consumed)
 }
 
 pub(crate) enum Transfer {
@@ -141,6 +166,11 @@ impl Chip {
         let Some(source) = self.source.clone() else {
             return;
         };
+        if client.is_runner() {
+            self.state = Transfer::Failed(RUNNER_ATTACHMENTS_UNAVAILABLE.into());
+            cx.notify();
+            return;
+        }
         crate::outbox::track_upload(client.connection_id(), cx);
         self.state = Transfer::Uploading;
         self.load_thumbnail(client.clone(), cx);
@@ -201,7 +231,9 @@ impl ChatPane {
     pub(crate) fn uploaded(&self, file: Attachment, cx: &mut Context<Self>) -> Entity<Chip> {
         let entity = cx.new(|cx| {
             let mut chip = Chip::uploaded(file);
-            chip.load_thumbnail(self.api.client.clone(), cx);
+            if !self.api.client.is_runner() {
+                chip.load_thumbnail(self.api.client.clone(), cx);
+            }
             chip
         });
         Self::observe_file(&entity, cx);
@@ -209,7 +241,7 @@ impl ChatPane {
     }
 
     pub(crate) fn browse(&mut self, photos: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_compose(cx) {
+        if self.api.client.is_runner() || !self.can_compose(cx) {
             return;
         }
         let dialog = cx.prompt_for_paths(PathPromptOptions {
@@ -281,27 +313,21 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut consumed = false;
-        for entry in item.entries() {
-            match entry {
-                ClipboardEntry::Image(image) => {
-                    let name = format!("Pasted Image.{}", image.format.extension());
-                    self.add(Source::Image(Arc::new(image.clone()), name), window, cx)
-                }
-                ClipboardEntry::ExternalPaths(paths) => {
-                    for path in paths.paths() {
-                        self.add(Source::Path(path.clone()), window, cx);
-                    }
-                }
-                _ => continue,
+        match paste_attachments(item, self.api.client.is_runner(), |source| {
+            self.add(source, window, cx)
+        }) {
+            Ok(consumed) => consumed,
+            Err(message) => {
+                self.error = Some(message.into());
+                cx.notify();
+                true
             }
-            consumed = true;
         }
-        consumed
     }
 
     fn attachment_available(&self, cx: &gpui::App) -> anyhow::Result<()> {
         anyhow::ensure!(self.can_compose(cx), "This chat is read-only.");
+        anyhow::ensure!(!self.api.client.is_runner(), RUNNER_ATTACHMENTS_UNAVAILABLE);
         anyhow::ensure!(
             !self.saving(),
             "Finish saving the message before adding an attachment."
@@ -384,6 +410,31 @@ impl ChatPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_paste_falls_through_but_runner_attachments_never_start_uploads() {
+        let mut clipboard = ClipboardItem::new_string("keep typing".into());
+        let mut added = Vec::new();
+        let mut paste = |item: &ClipboardItem, runner| {
+            paste_attachments(item, runner, |source| added.push(source))
+        };
+        assert_eq!(paste(&clipboard, true), Ok(false));
+        clipboard
+            .entries
+            .push(ClipboardEntry::Image(Image::empty()));
+        assert!(paste(&clipboard, true).is_err());
+        let path = PathBuf::from("example.txt");
+        clipboard.entries.insert(
+            0,
+            ClipboardEntry::ExternalPaths(gpui::ExternalPaths(vec![path.clone()].into())),
+        );
+        assert!(paste(&clipboard, true).is_err());
+        assert_eq!(paste(&clipboard, false), Ok(true));
+        assert!(matches!(
+            added.as_slice(),
+            [Source::Path(file), Source::Image(..)] if file == &path
+        ));
+    }
 
     #[test]
     fn a_cancelled_upload_cannot_become_sendable_after_a_late_success() {

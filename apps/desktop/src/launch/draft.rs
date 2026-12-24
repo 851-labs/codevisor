@@ -31,11 +31,14 @@ impl LaunchDraft {
 pub(super) struct Destination {
     pub server: String,
     pub instance: String,
+    #[serde(default)]
+    pub runner: bool,
     pub name: String,
 }
 
 pub(super) struct ActiveDraft {
     pub owner: String,
+    pub storage: String,
     pub machine: String,
     pub destination: Option<Destination>,
     pub sandbox: Option<super::sandbox::Plan>,
@@ -53,13 +56,14 @@ pub(super) struct ActiveDraft {
 impl ActiveDraft {
     pub fn restore(
         machine: String,
+        storage: String,
         store: Drafts,
         state: &ServerState,
         existing: Option<Existing>,
         preferences: Option<&ProjectPreferences>,
     ) -> (Self, String) {
         let pane = existing.as_ref().map(|tab| tab.pane.as_str());
-        let mut saved = store.launcher(&machine, pane);
+        let mut saved = store.launcher(&storage, pane);
         let target = match (existing, saved.as_mut()) {
             (Some(tab), _) => Target::Pane(tab),
             (None, Some(draft)) => draft
@@ -80,6 +84,7 @@ impl ActiveDraft {
                 .as_ref()
                 .map_or_else(|| machine.clone(), |dest| dest.server.clone()),
             owner: machine,
+            storage,
             destination,
             sandbox: saved.sandbox.filter(|_| home),
             store,
@@ -124,7 +129,7 @@ impl ActiveDraft {
 
     pub fn save(&mut self, text: &str) {
         if self.identity.created()
-            && let Some(saved) = self.store.launcher(&self.owner, self.target.pane())
+            && let Some(saved) = self.store.launcher(&self.storage, self.target.pane())
             && (saved.goal != self.goal
                 || saved.text.trim() != text.trim()
                 || (!self.goal && saved.files != self.files))
@@ -156,6 +161,6 @@ impl ActiveDraft {
             efforts: self.efforts.clone(),
         });
         self.store
-            .save_launcher(&self.owner, self.target.pane(), draft);
+            .save_launcher(&self.storage, self.target.pane(), draft);
     }
 }

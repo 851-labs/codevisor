@@ -3,7 +3,7 @@ use crate::{
     ChatPane,
     action::{Delivery, Prompt},
     attachments::Chip,
-    session::Attachment,
+    session::{Attachment, Runner},
     upload::MAX_FILES,
 };
 use gpui::{App, AppContext, Context, Entity};
@@ -122,7 +122,7 @@ impl Outbox {
                 ..Default::default()
             });
         for message in &snapshot.messages {
-            if let Some(restored) = message.restore() {
+            if let Some(restored) = message.restore(self.api.client.is_runner()) {
                 let files = restored.files.into_iter().map(&mut make_file).collect();
                 self.entries
                     .insert(restored.prompt, files, Some(restored.reason));
@@ -140,7 +140,7 @@ impl Outbox {
             || self.bound_to(machine, &self.api.session)
     }
 
-    pub(super) fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         !matches!(self.persistence, Persistence::Revoked)
     }
 
@@ -164,6 +164,16 @@ impl Outbox {
 }
 
 impl Persistence {
+    pub(super) fn rewind(&mut self) {
+        if let Self::Bound { snapshot, save } = self
+            && !snapshot.is_empty()
+            && snapshot.from_sequence != 0
+        {
+            snapshot.from_sequence = 0;
+            save(snapshot);
+        }
+    }
+
     fn publish(
         &mut self,
         entries: &Deliveries,
@@ -212,8 +222,13 @@ impl SavedPrompt {
         }
     }
 
-    fn restore(&self) -> Option<Restored> {
-        if self.message_id.trim().is_empty()
+    fn restore(&self, runner: bool) -> Option<Restored> {
+        let valid_id = if runner {
+            Runner::valid_message_id(&self.message_id)
+        } else {
+            !self.message_id.trim().is_empty()
+        };
+        if !valid_id
             || self.client_action_id.is_nil()
             || self.uploads.len() > MAX_FILES
             || (self.text.trim().is_empty() && self.uploads.is_empty())

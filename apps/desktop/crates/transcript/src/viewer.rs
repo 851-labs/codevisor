@@ -30,6 +30,7 @@ enum Phase {
     Loading { _task: Task<()> },
     Media(Entity<preview::Viewer>),
     Text(Document),
+    AttachmentUnavailable,
     Failed(String),
 }
 
@@ -151,6 +152,9 @@ impl TranscriptPane {
         cx: &mut Context<Self>,
     ) -> Phase {
         let file = group.current();
+        if self.client.is_runner() && matches!(file.source, Source::File(_)) {
+            return Phase::AttachmentUnavailable;
+        }
         match file.preview {
             Preview::Media(kind) if kind != preview::Kind::Svg || !show_source => self
                 .load_media(group, kind, window, cx)

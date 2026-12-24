@@ -2,6 +2,7 @@
 mod bot_tests;
 mod conversation;
 mod requests;
+mod runner;
 mod source;
 pub(crate) use source::{Source, Subscription};
 #[cfg(test)]
@@ -36,6 +37,7 @@ pub(crate) enum Request {
 
 pub(crate) enum Update {
     History(History),
+    ResetHistory(History),
     Conversation(History, Box<bot_history::Log>),
     Thread(Option<Arc<crate::bot_thread::Details>>),
     Subagent(subagent::Update),
@@ -75,29 +77,6 @@ struct Session {
 }
 
 impl Session {
-    fn missing_prefix(&self, payload: &Value) -> bool {
-        self.mirror.is_some()
-            && payload["parentToolCallId"].is_string()
-            && payload["offset"].as_u64().is_some_and(|n| n > 0)
-            && self
-                .history
-                .turns
-                .iter()
-                .rev()
-                .find(|turn| payload["chatItemId"] == turn.item.id.as_str())
-                .is_some_and(|turn| !turn.has_prefix(payload))
-    }
-
-    fn install(&mut self, page: Page) {
-        self.cursor = self.cursor.max(page.event_cursor);
-        if let Some(mirror) = &mut self.mirror {
-            mirror.snapshot();
-        }
-        self.history.snapshot(page);
-        self.snapshot = false;
-        self.changed = true;
-    }
-
     fn apply(&mut self, event: Event) -> Result<()> {
         if event.kind == "snapshot_required"
             || (event.kind == "keepalive" && event.id != self.cursor)
@@ -233,22 +212,31 @@ async fn run(
     tx: Sender<Update>,
     mut session: Session,
 ) -> Result<()> {
+    const FLUSH_INTERVAL: Duration = Duration::from_millis(32);
     let mut jobs = FuturesUnordered::<Job>::new();
     let mut failures = 0;
     let mut offline = false;
+    let is_runner = api.client.is_runner() && session.bot.is_none();
     loop {
-        match session.reload(&api).await {
-            Ok(()) => {}
+        let page = match session.latest(&api).await {
+            Ok(page) => page,
             Err(error) => {
                 tx.send(Update::Connection(Some(format!(
                     "Couldn’t load conversation · {error}"
                 ))))
                 .await?;
                 offline = true;
+                session.refresh |= is_runner;
                 sleep(backoff(&mut failures)).await;
                 continue;
             }
-        }
+        };
+        let mut replay = if is_runner {
+            Some(runner::Replay::start(&mut session, page, &mut jobs, &tx).await?)
+        } else {
+            session.install(page);
+            None
+        };
         session.publish(&tx).await?;
         let mut connection = connect(api.clone(), session.cursor, Duration::ZERO);
         let mut flush = Instant::now();
@@ -256,6 +244,9 @@ async fn run(
             if let Some(request) = session.mirror.as_mut().and_then(Mirror::take_request) {
                 jobs.push(session.request(api.clone(), request));
             }
+            let pending = session.changed
+                || session.refresh
+                || replay.as_ref().is_some_and(runner::Replay::pending);
             tokio::select! {
                 command=rx.recv()=>{
                     let Ok(request)=command else {return Ok(())};
@@ -270,15 +261,16 @@ async fn run(
                     }
                 }
                 result=&mut connection=>{
-                    let (socket,mut event)=match result {
+                    let (socket,event)=match result {
                         Ok(pair)=>pair,
                         Err(_)=>{
                             if !offline {
                                 tx.send(Update::Connection(Some("Reconnecting…".into()))).await?;
                                 offline=true;
+                                session.refresh |= is_runner;
                             }
-                            if session.bot.is_some() {
-                                session.refresh = true;
+                            if session.bot.is_some() || is_runner {
+                                session.refresh |= session.bot.is_some();
                                 sleep(backoff(&mut failures)).await;
                                 break;
                             }
@@ -290,35 +282,45 @@ async fn run(
                         connection=receive(socket);
                         continue
                     }
+                    if is_runner && !pending {
+                        flush = Instant::now() + FLUSH_INTERVAL;
+                    }
                     if offline {
                         tx.send(Update::Connection(None)).await?;
                         offline=false;
-                        session.refresh=true;
+                        session.refresh |= !is_runner;
                     }
                     failures=0;
-                    if session.bot.is_none() && event.payload["sessionUpdate"]=="agent_message_patch" {
-                        let missing = session.missing_prefix(&event.payload);
-                        if api.complete_patch(&mut event.payload, missing).await.is_err() {
-                            session.refresh=true;
-                            break
-                        }
-                    }
-                    if session.apply(event).is_err() {
+                    let applied = match &mut replay {
+                        Some(replay) => replay.apply(&mut session, event),
+                        None => session.apply_server(&api, event).await,
+                    };
+                    if applied.is_err() {
                         session.refresh=true;
                         break
                     }
                     if session.snapshot {
                         session.refresh=true;
-                        if session.changed {
+                        if session.changed && !is_runner {
                             session.publish(&tx).await?;
                         }
                         break
                     }
                     connection=receive(socket);
                 }
-                _=sleep_until(flush),if session.changed||session.refresh=>{
+                _=sleep_until(flush),if pending=>{
+                    if let Some(replay) = replay.as_mut().filter(|replay| replay.pending()) {
+                        let Ok(page) = api.page(None).await else {
+                            session.refresh=true;
+                            break
+                        };
+                        let reset = replay.catch_up(&mut session, page, &mut jobs, &tx).await?;
+                        if reset {
+                            connection = connect(api.clone(), session.cursor, Duration::ZERO);
+                        }
+                    }
                     session.publish(&tx).await?;
-                    flush=Instant::now()+Duration::from_millis(32);
+                    flush=Instant::now()+FLUSH_INTERVAL;
                 }
             }
         }

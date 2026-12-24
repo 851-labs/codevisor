@@ -124,7 +124,7 @@ impl Server {
                 self.channel
                     .version(self.latest_version, self.latest_build_number),
             ),
-            update_available: self.update_available,
+            update_available: self.channel != Channel::Development && self.update_available,
             notes: None,
         };
         state.server = Some(server_row(self.channel, version, phase));
@@ -194,7 +194,10 @@ pub(super) fn waiting(pending: Pending, channel: Channel) -> Machine {
 
 pub(super) async fn unavailable_host(host: Host, booting: bool) -> Machine {
     let mut state = State::default();
-    let health = if booting && let Ok(client) = host.client() {
+    let health = if booting
+        && let Ok(client) = host.client()
+        && !client.is_runner()
+    {
         client.get::<Health>("/v1/health").await.ok()
     } else {
         None
@@ -226,6 +229,9 @@ pub(super) async fn read(
     host: Option<&Host>,
     force: bool,
 ) -> State {
+    if client.is_runner() {
+        return State::default();
+    }
     let sandbox = host.is_some_and(|h| h.sandbox.is_some());
     let pending = host.and_then(|h| h.peer.pending());
     let (health, run, harnesses) = tokio::join!(

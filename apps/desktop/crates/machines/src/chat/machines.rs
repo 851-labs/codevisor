@@ -52,7 +52,7 @@ pub(super) async fn load_peers(data: &Data, peers: &[(String, Client)]) -> Peers
         else {
             continue;
         };
-        let Some(client) = approved(peers, &machine.id) else {
+        let Some(client) = approved(peers, &machine.id).filter(|client| !client.is_runner()) else {
             continue;
         };
         let id = machine.id.clone();

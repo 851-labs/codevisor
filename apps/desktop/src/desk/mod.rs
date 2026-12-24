@@ -187,13 +187,14 @@ impl Desk {
             machine,
             route,
         } = connection;
-        let owner = crate::profile::sidebar::Owner::new(&machine, route);
+        let owner = crate::profile::sidebar::Owner::for_connection(&machine, &client, route);
         let dir = &profile.read(cx).dir;
         let directory = profile.read(cx).directory.clone();
-        let files = desktop_inspector::InspectorProfile::guarded(dir, &machine.id, move || {
-            directory.checked().is_ok()
-        })
-        .ok();
+        let files =
+            desktop_inspector::InspectorProfile::guarded(dir, &owner.draft_key(), move || {
+                directory.checked().is_ok()
+            })
+            .ok();
         let browser = desktop_browser::BrowserProfile::new(dir, &machine.id);
         cx.on_release(|desk, _| {
             if let Some(files) = &desk.files
@@ -247,22 +248,14 @@ impl Desk {
         .detach();
         let bot_sidebar = Self::bot_sidebar(&client, &machine, &profile, window, cx);
         Self {
-            owner,
             notifications,
             #[cfg(feature = "voice")]
             calls,
             features,
             debug_visible: false,
             project_picker: None,
-            home: Self::launcher(
-                client.clone(),
-                &machine.id,
-                &profile,
-                &state,
-                None,
-                window,
-                cx,
-            ),
+            home: Self::launcher(client.clone(), &owner, &profile, &state, None, window, cx),
+            owner,
             replica: preferences::Replica::start(&client, &state, &profile, cx),
             client,
             profile,
@@ -325,7 +318,7 @@ impl Desk {
 
     fn launcher(
         client: Client,
-        machine: &str,
+        owner: &crate::profile::sidebar::Owner,
         profile: &Entity<Profile>,
         state: &ServerState,
         existing: Option<Existing>,
@@ -333,17 +326,8 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> Entity<Launcher> {
         let drafts = profile.read(cx).drafts.clone();
-        let launcher = cx.new(|cx| {
-            Launcher::new(
-                client,
-                machine.to_owned(),
-                drafts,
-                state,
-                existing,
-                window,
-                cx,
-            )
-        });
+        let launcher =
+            cx.new(|cx| Launcher::new(client, owner, drafts, state, existing, window, cx));
         Self::connect_harness_settings(&launcher, Launcher::connection, window, cx);
         cx.subscribe(
             &launcher,
@@ -662,6 +646,7 @@ impl Desk {
     fn reconcile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.transcripts.retain(&self.machine.id, &self.nav);
         self.sync_agent_pages(cx);
+        self.state.runner_tabs.project(&self.client, &mut self.nav);
         crate::layout::LocalTab::project(&mut self.state.local_tabs, &mut self.nav);
         if let Some(id) = self.state.selected.as_ref()
             && self.nav.workspace(id).is_none()

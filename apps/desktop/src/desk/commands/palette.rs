@@ -25,6 +25,15 @@ pub(super) enum Target {
 }
 
 impl Target {
+    fn supported_on_runner(&self) -> bool {
+        match self {
+            Self::Command(command) => command.supported_on_runner(),
+            Self::Rename(_) | Self::RenameChat(_) | Self::Pane(..) => false,
+            Self::Inspector(tab) => tab.supported_on_runner(),
+            Self::Document(_) | Self::Workspace(_) | Self::Bot { .. } | Self::Peer(_) => true,
+        }
+    }
+
     fn selected<'a>(targets: &'a [Self], event: &Pick, same_pane: bool) -> Option<&'a Self> {
         let Pick::Selected(index) = event else {
             return None;
@@ -48,13 +57,21 @@ impl Target {
 
 pub(super) type Entry = (Choice, Target);
 
-#[derive(Default)]
 pub(super) struct Catalog {
+    runner: bool,
     sections: Vec<Section>,
     targets: Vec<Target>,
 }
 
 impl Catalog {
+    pub(super) fn new(runner: bool) -> Self {
+        Self {
+            runner,
+            sections: Vec::new(),
+            targets: Vec::new(),
+        }
+    }
+
     pub(super) fn section(
         &mut self,
         title: impl Into<String>,
@@ -62,6 +79,7 @@ impl Catalog {
     ) {
         let choices: Vec<_> = entries
             .into_iter()
+            .filter(|(_, target)| !self.runner || target.supported_on_runner())
             .map(|(choice, target)| {
                 self.targets.push(target);
                 choice
@@ -107,7 +125,9 @@ impl Desk {
         let focus = window.focused(cx);
         let workspace = self.state.selected.clone();
         let pane = self.layout().map(|layout| layout.focus.clone());
-        let Catalog { sections, targets } = self.palette_catalog(window, cx);
+        let Catalog {
+            sections, targets, ..
+        } = self.palette_catalog(window, cx);
         let picker = cx.new(|cx| Palette::new(sections, window, cx));
         cx.subscribe_in(
             &picker,
@@ -139,6 +159,9 @@ impl Desk {
     }
 
     fn run_palette_target(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
+        if self.client.is_runner() && !target.supported_on_runner() {
+            return;
+        }
         match target {
             Target::Command(command) => self.perform(*command, window, cx),
             Target::RenameChat(id) => self.rename_chat(id, window, cx),
@@ -192,6 +215,59 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runner_palette_keeps_local_and_peer_choices_aligned_after_removing_server_actions() {
+        use crate::desk::fleet::{PeerAction, PeerTarget};
+        let connection = desktop_core::Client::new("http://127.0.0.1", None)
+            .unwrap()
+            .connection_id();
+        let item = |target| (Choice::new("item", IconName::Search), target);
+        let mut catalog = Catalog::new(true);
+        catalog.section("Chat", [item(Target::RenameChat("chat".into()))]);
+        catalog.section(
+            "Workspace",
+            [
+                item(Target::Rename("ws".into())),
+                item(Target::Command(Command::Pin)),
+                item(Target::Command(Command::Archive)),
+            ],
+        );
+        catalog.section(
+            "General",
+            [
+                item(Target::Command(Command::NewBot)),
+                item(Target::Command(Command::NewChat)),
+                item(Target::Command(Command::NewProject)),
+                item(Target::Command(Command::Settings)),
+            ],
+        );
+        catalog.section(
+            "Go to Workspace",
+            [item(Target::Peer(PeerTarget {
+                connection,
+                action: PeerAction::Workspace("docs".into()),
+            }))],
+        );
+        catalog.section(
+            "Go to Bot",
+            [item(Target::Bot {
+                machine: "server".into(),
+                connection,
+                session: "bot".into(),
+            })],
+        );
+
+        assert_eq!(catalog.sections[0].title, "Workspace");
+        assert_eq!(catalog.sections[1].choices.len(), 2);
+        let pick = |index| Target::selected(&catalog.targets, &Pick::Selected(index), true);
+        assert!(matches!(pick(0), Some(Target::Command(Command::Pin))));
+        assert!(matches!(pick(1), Some(Target::Command(Command::NewChat))));
+        assert!(matches!(pick(2), Some(Target::Command(Command::Settings))));
+        assert!(matches!(pick(3), Some(Target::Peer(peer)) if peer.connection == connection));
+        assert!(matches!(pick(4), Some(Target::Bot { session, .. }) if session == "bot"));
+        assert!(pick(5).is_none());
+    }
 
     #[test]
     fn stale_pane_actions_cannot_close_or_archive_a_different_workspace() {

@@ -66,6 +66,15 @@ impl AccountPane {
         false
     }
 
+    pub fn reject_relay_identity(
+        &mut self,
+        _: &str,
+        _: desktop_core::ConnectionId,
+        _: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
+
     pub fn reconnect_candidates(&self) -> Vec<String> {
         Vec::new()
     }

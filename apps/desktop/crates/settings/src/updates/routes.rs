@@ -114,6 +114,7 @@ impl UpdateRoutes {
         for (id, client) in peers {
             if !valid_id(&id)
                 || !trusted(&client)
+                || client.runner_device().is_some_and(|device| device != id)
                 || ids.contains(&id.to_lowercase())
                 || connections.contains(&client.connection_id())
                 || origins.contains(client.base_url())
@@ -161,6 +162,12 @@ impl UpdateRoutes {
 }
 
 impl Peer {
+    pub fn is_runner(&self) -> bool {
+        self.grant
+            .upgrade()
+            .is_some_and(|grant| grant.client.is_runner())
+    }
+
     pub fn connected(&self) -> bool {
         self.grant.strong_count() != 0
     }
@@ -193,7 +200,9 @@ impl Peer {
     }
 
     pub async fn info(&self) -> Result<Info> {
-        let info = self.client()?.get::<Info>("/v1/info").await?;
+        let client = self.client()?;
+        ensure!(!client.is_runner(), "Expected a server");
+        let info = client.get::<Info>("/v1/info").await?;
         ensure!(self.identifies(&info), "Machine changed");
         Ok(info)
     }
@@ -354,6 +363,7 @@ impl Host {
     }
 
     pub async fn recheck(&self) -> Result<Client> {
+        ensure!(!self.client()?.is_runner(), "Expected a server");
         let scope = Scope {
             source: self.source.clone(),
             peers: vec![self.source.clone(), self.peer.clone()],

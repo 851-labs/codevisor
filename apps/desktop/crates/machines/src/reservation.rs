@@ -4,10 +4,16 @@ mod registration;
 mod service;
 mod workspace;
 
-use crate::{ChatMachines, SandboxProfile, chat::Creator, operation::failure};
+use crate::{
+    ChatMachines, SandboxProfile,
+    chat::Creator,
+    operation::failure,
+    sandbox::{Sandbox, valid_id},
+};
 use anyhow::{Result, anyhow, bail, ensure};
 use desktop_core::ServerError;
-use identity::{Confirmed, unclaimed, valid_id};
+use identity::Confirmed;
+pub(crate) use identity::unclaimed;
 use service::Service;
 use std::sync::{
     Arc,
@@ -157,6 +163,7 @@ enum Phase {
     Creating(Creation),
     Reserved(Confirmed, Workspace),
     Claimed(String, ReadySandbox),
+    ClaimedRunner(Box<Sandbox>),
     Closed,
 }
 
@@ -232,10 +239,18 @@ impl<S: Service> Reservation<S> {
                 );
                 return Ok(());
             }
+            Phase::ClaimedRunner(record) => {
+                self.refresh_runner(record, Some(workspace)).await?;
+                return Ok(());
+            }
             Phase::Creating(_) | Phase::Closed => bail!("This reservation can’t be resumed."),
         }
         let proof = self.service.resume(&self.request, workspace).await?;
         self.check_active()?;
+        if let Some(record) = proof.claimed_runner() {
+            progress.phase = Phase::ClaimedRunner(record);
+            return Ok(());
+        }
         let mut assignment = Workspace::Deferred;
         assignment.begin(Some(workspace), Instant::now())?;
         progress.phase = Phase::Reserved(proof, assignment);
@@ -341,7 +356,7 @@ impl Progress {
     }
 }
 
-fn workspace_id(id: &str) -> Result<String> {
+pub(super) fn workspace_id(id: &str) -> Result<String> {
     ensure!(valid_id(id), "Invalid workspace identifier.");
     Ok(id.to_ascii_lowercase())
 }
@@ -352,7 +367,7 @@ fn missing(error: &anyhow::Error) -> bool {
         .is_some_and(|e| e.status == reqwest::StatusCode::NOT_FOUND)
 }
 
-fn public_error(error: anyhow::Error) -> anyhow::Error {
+pub(super) fn public_error(error: anyhow::Error) -> anyhow::Error {
     if error.is::<ServerError>() || error.is::<reqwest::Error>() {
         return anyhow!(failure(&error, "Couldn’t update the sandbox."));
     }

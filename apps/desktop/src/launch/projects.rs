@@ -31,7 +31,9 @@ impl Launcher {
         if self.sending.is_some() || !self.routed() {
             return;
         }
-        if let Target::Pending(project) = &self.draft.target
+        if self.client.is_runner() && !self.runner_ready() {
+            self.load_runner_project(cx);
+        } else if let Target::Pending(project) = &self.draft.target
             && !self.draft.identity.created()
         {
             self.resolve_directory(project.clone(), cx);
@@ -108,6 +110,15 @@ impl Launcher {
         if self.configuration_locked() || !self.routed() || self.draft.target.pane().is_some() {
             return;
         }
+        if self.client.is_runner() && project.is_none() {
+            return;
+        }
+        let mut project = project;
+        if self.client.is_runner()
+            && let Some(project) = &mut project
+        {
+            project.new_worktree = false;
+        }
         self.menu = None;
         self.apply_target(self.draft.target.activated(project), cx);
         cx.notify();
@@ -154,7 +165,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.configuration_locked() || !self.routed() {
+        if self.configuration_locked() || !self.routed() || self.client.is_runner() {
             return;
         }
         let missing = self.draft.target.missing();
@@ -259,7 +270,8 @@ impl Launcher {
 
     pub(super) fn observe_pickers(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.on_focus_in(&self.focus, window, |this, _, cx| {
-            if this.menu.is_none()
+            if !this.client.is_runner()
+                && this.menu.is_none()
                 && this.loading.is_none()
                 && this.resolving.is_none()
                 && !this.configuration_locked()

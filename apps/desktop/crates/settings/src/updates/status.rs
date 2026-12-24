@@ -1,11 +1,13 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Channel {
     Stable,
     Alpha,
+    #[serde(skip_serializing)]
+    Development,
 }
 
 impl From<bool> for Channel {
@@ -19,6 +21,7 @@ impl Channel {
         match self {
             Self::Stable => "stable",
             Self::Alpha => "alpha",
+            Self::Development => "development",
         }
     }
 
@@ -160,6 +163,13 @@ impl Component {
         self.version.update_available
     }
 
+    pub fn matches_review(&self, selected: &Self) -> bool {
+        self.available()
+            && self.subject == selected.subject
+            && self.title == selected.title
+            && self.version == selected.version
+    }
+
     pub fn visible(&self) -> bool {
         self.available() || self.phase != Phase::Idle
     }
@@ -279,6 +289,7 @@ impl Pending {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub runner: Option<runner::Route>,
     pub server: Option<Component>,
     pub harnesses: Vec<Component>,
     pub run: Option<Run>,
@@ -307,7 +318,7 @@ impl State {
     }
 
     pub fn can_install(&self) -> bool {
-        self.run.is_some() && !self.in_progress()
+        (self.run.is_some() || self.runner.is_some()) && !self.in_progress()
     }
 
     pub fn activity(&self) -> (String, Option<f32>) {

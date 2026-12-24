@@ -17,19 +17,17 @@ impl Route {
     pub(super) fn identity(&self) -> Option<Destination> {
         Some(Destination {
             server: self.machine.id.clone(),
-            instance: self
-                .machine
-                .machine_id
-                .clone()
-                .filter(|id| !id.trim().is_empty())?,
+            instance: self.client.machine_scope(&self.machine)?,
+            runner: self.client.is_runner(),
             name: self.machine.name.clone(),
         })
     }
 
     pub(super) fn matches(&self, destination: &Destination) -> bool {
         self.machine.id == destination.server
+            && self.client.is_runner() == destination.runner
             && !destination.instance.trim().is_empty()
-            && self.machine.machine_id.as_deref() == Some(&destination.instance)
+            && self.client.machine_scope(&self.machine).as_ref() == Some(&destination.instance)
     }
 
     pub async fn verify(&self) -> Result<()> {
@@ -87,6 +85,10 @@ pub(super) async fn retarget(from: Option<Route>, to: Route, target: Target) -> 
         Target::Missing(missing) => missing,
         Target::Project(selection, _) | Target::Pending(selection) => {
             let Some(from) = from else {
+                ensure!(
+                    !to.client.is_runner(),
+                    "Reconnect the original project before choosing a sandbox."
+                );
                 to.verify().await?;
                 return Ok(Target::Missing(MissingCheckout {
                     machine_id: to.machine.id,
@@ -118,7 +120,15 @@ pub(super) async fn retarget(from: Option<Route>, to: Route, target: Target) -> 
         .navigation()
         .await
         .context("Couldn’t load projects on the destination machine.")?;
-    destination(missing, &to.machine.id, &nav)
+    let target = destination(missing, &to.machine.id, &nav)?;
+    if to.client.is_runner() {
+        ensure!(
+            matches!(target, Target::Pending(_)),
+            "This sandbox has a different project. Choose its workspace or a different machine."
+        );
+        return crate::launch::runner::project(&nav.projects, &to.machine.id);
+    }
+    Ok(target)
 }
 
 pub(super) fn same(a: &[Route], b: &[Route]) -> bool {

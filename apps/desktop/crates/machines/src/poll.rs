@@ -1,5 +1,6 @@
 use crate::{
     MachinesPane, Page, invite::Invite, machine::ServerInfo, operation::failure, sandbox::Sandbox,
+    sandbox_api::Source,
 };
 use chrono::Utc;
 use gpui::{ClipboardItem, Context};
@@ -13,6 +14,7 @@ const PAUSE_UNCONFIRMED: &str =
 impl MachinesPane {
     pub fn show_connected_machine(&mut self, cx: &mut Context<Self>) {
         if self.sandboxes
+            || self.api.server.is_runner()
             || self.write.is_some()
             || self.confirmation.is_some()
             || matches!(self.page, Page::KeyReview(_))
@@ -143,11 +145,20 @@ impl MachinesPane {
         };
         self.read = Some(desktop_ui::run(
             cx,
-            async move { source.details(&api, &id, expanded).await },
+            async move {
+                let (sandbox, log) = source.details(&api, &id, expanded).await?;
+                let presence =
+                    if source == Source::Cloud && sandbox.runner.is_some() && sandbox.active() {
+                        Some(api.session()?.machines().await)
+                    } else {
+                        None
+                    };
+                Ok((sandbox, log, presence))
+            },
             |pane, result, cx| {
                 pane.read = None;
                 match result {
-                    Ok((mut sandbox, lines)) => {
+                    Ok((mut sandbox, lines, presence)) => {
                         if let Page::Sandbox { log, .. } = &mut pane.page {
                             *log = lines;
                         }
@@ -159,7 +170,17 @@ impl MachinesPane {
                             }
                             *previous = sandbox;
                         }
-                        pane.read_error = None;
+                        pane.read_error = match presence {
+                            Some(Ok(presence)) => {
+                                pane.data.presence = presence;
+                                (!pane.data.cloud_connected())
+                                    .then(|| "Couldn’t verify this sandbox’s Cloud account.".into())
+                            }
+                            Some(Err(_)) => {
+                                Some("Couldn’t refresh the runner’s connection.".into())
+                            }
+                            None => None,
+                        };
                     }
                     Err(error)
                         if error

@@ -131,6 +131,28 @@ fn cloud_precedes_forwarded_copies_and_preserves_local_capabilities_and_limits()
 }
 
 #[test]
+fn a_cloud_only_catalog_on_a_runner_keeps_writes_on_the_cloud_origin() {
+    let mut data = Data::default();
+    snapshot(Source::Cloud)
+        .with_cloud_sources()
+        .apply(&mut data)
+        .unwrap();
+    for operation in [
+        Operation::DeleteProvider("daytona".into()),
+        Operation::DeleteProfile("daytona".into()),
+        Operation::Lifecycle {
+            id: "daytona".into(),
+            action: Lifecycle::Wake,
+        },
+    ] {
+        assert_eq!(
+            Source::for_operation(&operation, &data, true),
+            Some(Source::Cloud)
+        );
+    }
+}
+
+#[test]
 fn refresh_updates_available_sandboxes_without_losing_unreachable_ones() {
     let local = snapshot(Source::Server).sandboxes.unwrap();
     let hosted = snapshot(Source::Cloud).sandboxes.unwrap();
@@ -202,4 +224,36 @@ fn partial_outages_keep_usable_settings_and_report_the_missing_source() {
             "Couldn’t load Cloud sandboxes."
         ]
     );
+}
+
+#[test]
+fn cloud_only_machine_has_no_local_outage_and_drops_cached_local_sandboxes() {
+    let unavailable = || {
+        anyhow::Error::new(desktop_core::ServerError {
+            status: StatusCode::NOT_IMPLEMENTED,
+            message: "Sandboxes are unavailable here".into(),
+        })
+    };
+    let local = Snapshot {
+        vendors: Err(unavailable()),
+        accounts: Err(unavailable()),
+        profiles: Err(unavailable()),
+        availability: Err(unavailable()),
+        sandboxes: Err(unavailable()),
+    };
+    let mut data = Data::default();
+    local
+        .merge(snapshot(Source::Cloud), &mut data.warnings)
+        .apply(&mut data)
+        .unwrap();
+    assert!(data.warnings.is_empty());
+    assert_eq!(data.catalog.profiles.len(), 1);
+    assert_eq!(data.catalog.profiles[0].source, Source::Cloud);
+    let stale = snapshot(Source::Server).sandboxes.unwrap();
+    let refresh = SandboxUpdate::combine(Err(unavailable()), Ok(data.sandboxes)).unwrap();
+    let (items, warning) = refresh.apply(&stale);
+    assert!(warning.is_none());
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].source, Source::Cloud);
+    assert!(SandboxUpdate::combine(Err(unavailable()), Err(anyhow::anyhow!("offline"))).is_err());
 }

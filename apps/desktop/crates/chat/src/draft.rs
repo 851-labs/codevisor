@@ -64,6 +64,22 @@ impl DraftState {
         self.queue.is_none() && matches!(self.saved.goal, GoalMode::Editing { .. })
     }
 
+    fn runner_notice(&self, has_files: bool) -> Option<&'static str> {
+        if self.revising() {
+            return Some(
+                "This runner can’t edit goals. Cancel the edit to restore your previous draft.",
+            );
+        }
+        if self.goal() {
+            return Some(
+                "This runner can’t set goals. Exit goal mode to keep this text as a message.",
+            );
+        }
+        let saved_files = self.queue.is_none() && !self.saved.attachments.is_empty();
+        (has_files || saved_files)
+            .then_some("This runner can’t send attachments. Remove them to send this message.")
+    }
+
     fn begin_queue(
         &mut self,
         id: String,
@@ -135,6 +151,13 @@ impl DraftState {
 }
 
 impl ChatPane {
+    pub(crate) fn draft_notice(&self) -> Option<&'static str> {
+        if !self.api.client.is_runner() {
+            return None;
+        }
+        self.draft.runner_notice(!self.files.is_empty())
+    }
+
     pub fn restore_draft(
         &mut self,
         draft: ComposerDraft,
@@ -273,6 +296,7 @@ impl ChatPane {
             return;
         };
         if !self.can_compose(cx)
+            || self.api.client.is_runner()
             || self.bot.conversation()
             || self.busy.is_some()
             || self.draft.revising()
@@ -289,7 +313,9 @@ impl ChatPane {
     }
 
     pub(crate) fn arm_goal(&mut self, cx: &mut Context<Self>) {
-        self.retention.emit(self.draft.begin_goal(None), cx);
+        if !self.api.client.is_runner() {
+            self.retention.emit(self.draft.begin_goal(None), cx);
+        }
     }
 
     pub(crate) fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -369,6 +395,32 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_file_blocks_its_own_runner_draft_until_explicitly_removed() {
+        let mut state = DraftState {
+            saved: serde_json::from_value(json!({
+                "prompt": "keep this",
+                "attachments": [{
+                    "fileId":"prior","name":"photo.png","sizeBytes":42,
+                    "mimeType":"image/png","kind":"image"
+                }]
+            }))
+            .unwrap(),
+            ..Default::default()
+        };
+        let mut files = Vec::new();
+        assert!(state.runner_notice(false).is_some());
+        state.begin_queue("queued".into(), None, &mut files);
+        assert!(state.runner_notice(false).is_none());
+        assert!(state.runner_notice(true).is_some());
+        assert!(state.leave_queue(&mut files));
+        assert!(state.runner_notice(false).is_some());
+        assert_eq!(state.saved.attachments[0].file_id, "prior");
+        let draft = snapshot(state.ready_files(Vec::new()).unwrap());
+        assert_eq!(draft.prompt, "keep this");
+        assert!(state.runner_notice(false).is_none());
+    }
+
+    #[test]
     fn restored_goal_revision_survives_queue_edits_and_restores_the_original_on_save_or_cancel() {
         for submitted in [false, true] {
             let mut state = DraftState::default();
@@ -381,6 +433,7 @@ mod tests {
                 saved: serde_json::from_value(to_value(saved).unwrap()).unwrap(),
                 ..Default::default()
             };
+            assert!(restored.runner_notice(false).is_some());
             let mut files = Vec::new();
             restored.begin_queue("first".into(), None, &mut files);
             assert!(!restored.goal());
@@ -390,6 +443,7 @@ mod tests {
             let result = snapshot(restored.end_goal(submitted));
             assert_eq!(result.prompt, "unsent");
             assert!(!restored.goal());
+            assert!(restored.runner_notice(false).is_none());
         }
     }
 
@@ -398,7 +452,9 @@ mod tests {
         let mut state = DraftState::default();
         assert!(snapshot(state.begin_goal(None)).is_empty());
         state.change_text("new goal".into());
+        assert!(state.runner_notice(false).is_some());
         assert_eq!(snapshot(state.end_goal(false)).prompt, "new goal");
+        assert!(state.runner_notice(false).is_none());
         state.begin_goal(None);
         assert!(snapshot(state.end_goal(true)).is_empty());
     }

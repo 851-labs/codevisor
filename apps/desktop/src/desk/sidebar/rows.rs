@@ -45,7 +45,7 @@ impl Desk {
                     .workspace_row(workspace, selected, &tabs, &group.id, state, cx)
                     .when(row_index > 0, |row| row.mt(px(1.)))
                     .ml(px(indent));
-                let line = if workspace.is_archived || depth != 0 {
+                let line = if workspace.is_archived || depth != 0 || desk.client.is_runner() {
                     line
                 } else {
                     self.draggable(
@@ -298,20 +298,22 @@ impl Desk {
             .when(tab.split, |d| {
                 d.child(icon(IconName::PanelRight, 12.).text_color(cx.theme().muted_foreground))
             })
-            .when(!target.archived, |d| {
-                d.child(
-                    div()
-                        .opacity(0.)
-                        .group_hover("sidebar-tab", |style| style.opacity(1.))
-                        .child(
-                            tool(format!("close-tab-{id}"), "Close tab", IconName::X, cx).on_click(
-                                cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    close.perform(Action::Close, this, window, cx);
-                                }),
+            .when(
+                !target.archived && !(self.client.is_runner() && pane.session_id().is_some()),
+                |d| {
+                    d.child(
+                        div()
+                            .opacity(0.)
+                            .group_hover("sidebar-tab", |style| style.opacity(1.))
+                            .child(
+                                tool(format!("close-tab-{id}"), "Close tab", IconName::X, cx)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        close.perform(Action::Close, this, window, cx);
+                                    })),
                             ),
-                        ),
-                )
-            })
+                    )
+                },
+            )
     }
 }

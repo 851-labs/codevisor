@@ -14,7 +14,7 @@ use gpui_kit_assets::IconName as I;
 
 impl Desk {
     pub(super) fn palette_catalog(&self, window: &mut Window, cx: &mut App) -> Catalog {
-        let mut catalog = Catalog::default();
+        let mut catalog = Catalog::new(self.client.is_runner());
         let state = self.menu_state(cx);
         let workspace = self.workspace().filter(|ws| !ws.is_archived);
         if let Some(ws) = workspace.filter(|_| self.bots.is_none()) {

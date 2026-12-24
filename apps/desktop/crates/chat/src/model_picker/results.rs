@@ -6,7 +6,7 @@ use icu_properties::{CodePointSetData, props::Diacritic};
 use crate::navigation::{Cursor, Move, Navigation};
 
 use super::{
-    PickerEvent, PickerKind, PickerMenu,
+    PickerEvent, PickerMenu,
     choices::Row,
     preferences::{ModelKey, Saved},
 };
@@ -62,7 +62,7 @@ impl Results {
             .count();
         self.filter();
 
-        if footer {
+        if footer && self.has_footer() {
             self.cursor.index = Some(self.visible.len());
         } else if let Some(selected) = selected {
             let previous = &old_menu.as_ref().unwrap_or(&self.menu).rows[selected.index];
@@ -142,7 +142,7 @@ impl Results {
     }
 
     pub fn has_footer(&self) -> bool {
-        self.menu.kind == PickerKind::Models
+        self.menu.manage_harnesses
     }
 
     pub fn active(&self) -> Option<&Row> {

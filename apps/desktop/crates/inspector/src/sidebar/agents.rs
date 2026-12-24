@@ -71,7 +71,7 @@ enum Mark {
 
 #[derive(Clone, PartialEq, Debug)]
 enum Target {
-    Bot,
+    Unmanaged,
     Workspace(String),
     Chat { can_archive: bool },
 }
@@ -214,7 +214,7 @@ impl Agent {
         let home = workspace.filter(|w| main_chat(nav, w, session));
         let project = nav.project(home.map_or(&session.project_id, |w| &w.project_id));
         let (target, title) = match home {
-            _ if project.is_some_and(|p| p.is_bot) => (Target::Bot, &session.title),
+            _ if project.is_some_and(|p| p.is_bot) => (Target::Unmanaged, &session.title),
             Some(ws) => (Target::Workspace(ws.id.clone()), &ws.name),
             None => {
                 let can_archive = session.workspace_id.is_none()
@@ -223,6 +223,10 @@ impl Agent {
             }
         };
         let quiet = sources::creator(session).is_some();
+        let runner = client.is_runner();
+        let attention = session
+            .attention()
+            .filter(|attention| !quiet && (!runner || attention.unread));
         let title = title.as_str();
         let project_name = project.filter(|p| !p.is_bot).map(|p| p.name.as_str());
         let handle = home
@@ -238,14 +242,14 @@ impl Agent {
                 owner,
                 id: session.id.clone(),
                 workspace: workspace.map(|ws| ws.id.clone()),
-                target,
+                target: if runner { Target::Unmanaged } else { target },
             }),
             title: title.to_owned(),
             subtitle: subtitle(session, project_name, handle),
             harness: session.harness_id.clone(),
             working: session.sidebar_state == "inProgress",
             mark: Mark::for_chat(session, quiet),
-            attention: if quiet { None } else { session.attention() },
+            attention,
             pull_request: pull_request.map(|pr| Badge {
                 number: pr.number,
                 state: pr.state.clone(),

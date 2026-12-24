@@ -15,6 +15,7 @@ use crate::{
 impl ChatPane {
     pub(crate) fn panels(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut panels = Vec::new();
+        let runner = self.api.client.is_runner();
         if let Some(messages) = self.pending_messages(cx) {
             panels.push(messages);
         }
@@ -27,6 +28,7 @@ impl ChatPane {
                 panels.push(self.todos(plan, cx).into_any_element());
             }
             if let Some(goal) = &detail.goal
+                && !runner
                 && !self.bot.conversation()
                 && !self.draft.revising()
             {
@@ -46,7 +48,9 @@ impl ChatPane {
                     .into_any_element(),
                 );
             }
-            if let Some(resume) = &detail.auto_resume {
+            if let Some(resume) = &detail.auto_resume
+                && !runner
+            {
                 let message = match resume.state.as_deref() {
                     Some("failed") => "Couldn’t resume automatically.".to_string(),
                     Some("resuming") => "Resuming…".into(),
@@ -88,6 +92,7 @@ impl ChatPane {
             );
         }
         if let Some(model) = &self.configuration.unavailable
+            && !runner
             && self.dismissed_model.as_ref() != Some(model)
         {
             panels.push(
@@ -119,6 +124,9 @@ impl ChatPane {
                     )
                     .into_any_element(),
             );
+        }
+        if let Some(message) = self.draft_notice() {
+            panels.push(notice(message.into(), cx).into_any_element());
         }
         panels
     }

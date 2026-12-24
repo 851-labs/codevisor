@@ -2,6 +2,7 @@ use super::*;
 impl Review {
     fn scope_picker(&self, cx: &App, weak: WeakEntity<Self>) -> impl IntoElement + use<> {
         let current = self.preferences.mode;
+        let runner = self.client.is_runner();
         Button::new("scope")
             .small()
             .ghost()
@@ -10,6 +11,9 @@ impl Review {
             .text_color(cx.theme().foreground)
             .dropdown_menu(move |mut menu, _, _| {
                 for scope in Scope::ALL {
+                    if runner && scope == Scope::LastTurn {
+                        continue;
+                    }
                     let weak = weak.clone();
                     menu = menu.item(
                         PopupMenuItem::new(scope.title())

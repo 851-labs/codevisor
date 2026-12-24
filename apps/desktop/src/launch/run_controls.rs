@@ -1,17 +1,20 @@
 use super::{Control, Launcher, Menu};
 use desktop_chat::model_picker::PickerTrigger;
 use desktop_ui::{icon, row};
-use gpui::{Anchor, Context, Div, Focusable, SharedString, StyleRefinement, div, prelude::*, px};
+use gpui::{
+    Anchor, App, Context, Div, Focusable, Role, SharedString, StyleRefinement, div, prelude::*, px,
+};
 use gpui_component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     popover::Popover,
+    tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
 
 impl Launcher {
     pub(super) fn run_controls(&self, cx: &Context<Self>) -> Div {
-        row()
+        let group = row()
             .group("project-choices")
             .min_w_0()
             .gap(px(4.))
@@ -29,29 +32,45 @@ impl Launcher {
                 group
                     .child(picker)
                     .child(div().flex_none().w(px(1.)).h(px(14.)).bg(cx.theme().border))
-            })
-            .child(self.run_picker(Control::Project, cx))
-            .when(
-                self.draft.sandbox.is_none()
-                    && (self.draft.target.location().is_some()
-                        || self
-                            .draft
-                            .target
-                            .missing()
-                            .is_some_and(|m| !m.repo_key.is_empty())),
-                |group| {
-                    group
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(1.))
-                                .h(px(14.))
-                                .bg(cx.theme().border)
-                                .group_hover("project-choices", |divider| divider.opacity(0.)),
-                        )
-                        .child(self.run_picker(Control::Location, cx))
-                },
-            )
+            });
+        if self.runner_destination() {
+            let name = match self.draft.target.selection() {
+                Some(project) if self.runner_ready() => project.name.as_str(),
+                _ if self.resolving.is_some() => "Loading project…",
+                _ => "Sandbox project",
+            };
+            let value: SharedString = name.to_owned().into();
+            return group.child(
+                run_label(IconName::Folder, value.clone(), cx)
+                    .id("managed-project")
+                    .role(Role::Label)
+                    .aria_label(format!("Project, {name}"))
+                    .h(px(26.))
+                    .px(px(8.))
+                    .tooltip(move |w, cx| Tooltip::new(value.clone()).build(w, cx)),
+            );
+        }
+        group.child(self.run_picker(Control::Project, cx)).when(
+            self.draft.sandbox.is_none()
+                && (self.draft.target.location().is_some()
+                    || self
+                        .draft
+                        .target
+                        .missing()
+                        .is_some_and(|m| !m.repo_key.is_empty())),
+            |group| {
+                group
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(1.))
+                            .h(px(14.))
+                            .bg(cx.theme().border)
+                            .group_hover("project-choices", |divider| divider.opacity(0.)),
+                    )
+                    .child(self.run_picker(Control::Location, cx))
+            },
+        )
     }
 
     fn run_picker(&self, control: Control, cx: &Context<Self>) -> Popover {
@@ -124,14 +143,7 @@ impl Launcher {
             .accessibility_id(id)
             .accessibility_label(label)
             .tooltip(help)
-            .child(
-                row()
-                    .min_w_0()
-                    .gap(px(5.))
-                    .text_size(px(12.))
-                    .child(icon(image, 12.).text_color(cx.theme().muted_foreground))
-                    .child(div().min_w_0().truncate().child(value.clone())),
-            );
+            .child(run_label(image, value.clone(), cx));
         PickerTrigger::new(
             button,
             value,
@@ -145,4 +157,13 @@ impl Launcher {
             }),
         )
     }
+}
+
+fn run_label(image: IconName, value: SharedString, cx: &App) -> Div {
+    row()
+        .min_w_0()
+        .gap(px(5.))
+        .text_size(px(12.))
+        .child(icon(image, 12.).text_color(cx.theme().muted_foreground))
+        .child(div().min_w_0().truncate().child(value))
 }

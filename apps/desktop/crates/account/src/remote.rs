@@ -170,7 +170,7 @@ impl Remotes {
         let Some(link) = self.links.get(device) else {
             return false;
         };
-        matches!(&link.state, State::Ready(ready) if ready.client.connection_id() == connection)
+        link.has_connection(connection)
             && self
                 .endpoint
                 .as_ref()
@@ -178,6 +178,23 @@ impl Remotes {
             && roster
                 .registration(device)
                 .is_some_and(|machine| link.attempt.matches(machine, &self.pins))
+    }
+
+    pub fn reject_identity(
+        &mut self,
+        device: &str,
+        connection: desktop_core::ConnectionId,
+    ) -> bool {
+        if !self
+            .links
+            .get(device)
+            .is_some_and(|link| link.has_connection(connection))
+        {
+            return false;
+        }
+        self.approved_keys.remove(device);
+        self.links.remove(device);
+        true
     }
 
     pub fn destination_pending(&self, roster: &Roster, device: &str) -> bool {
@@ -340,10 +357,19 @@ impl Remotes {
 
 impl Attempt {
     pub async fn connect(&self) -> anyhow::Result<Connection> {
-        self.endpoint
+        let mut connection = self
+            .endpoint
             .clone()
             .connect(self.target.clone(), &self.pin)
-            .await
+            .await?;
+        if let Some(id) = self.sandbox_id.as_deref()
+            && self.origin.as_ref().is_some_and(Sandbox::cloud_owned)
+        {
+            connection
+                .client
+                .bind_cloud_sandbox(&self.target.device_id, id)?;
+        }
+        Ok(connection)
     }
 
     fn matches(&self, machine: &Machine, pins: &Result<Arc<Pins>>) -> bool {
@@ -356,6 +382,10 @@ impl Attempt {
 }
 
 impl Link {
+    fn has_connection(&self, connection: desktop_core::ConnectionId) -> bool {
+        matches!(&self.state, State::Ready(ready) if ready.client.connection_id() == connection)
+    }
+
     fn event(&self) -> Option<AccountEvent> {
         let State::Ready(connection) = &self.state else {
             return None;

@@ -6,7 +6,7 @@ use desktop_core::navigation::Project;
 use desktop_machines::{ReadySandbox, SandboxProfile, SandboxRequest, SandboxReservation};
 use desktop_ui::{run, run_in};
 use gpui::{Context, Task, Window};
-pub(super) use guest::Guest;
+pub(super) use guest::{Guest, remote_project};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

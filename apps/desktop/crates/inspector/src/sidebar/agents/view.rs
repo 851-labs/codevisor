@@ -123,7 +123,7 @@ impl Agent {
                 ))
             })
             .tooltip(move |win, cx| Tooltip::new(tip.clone()).build(win, cx));
-        if self.route.target == Target::Bot && self.attention.is_none() {
+        if self.route.target == Target::Unmanaged && self.attention.is_none() {
             return row.into_any_element();
         }
         let agent = self.clone();
