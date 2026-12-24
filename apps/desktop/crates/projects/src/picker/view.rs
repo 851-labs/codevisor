@@ -19,7 +19,7 @@ impl Render for ProjectPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match &self.page {
             Page::Projects => self.projects(cx).into_any_element(),
-            Page::Opening => self.opening(cx).into_any_element(),
+            Page::Opening | Page::Preparing(_) => self.opening(cx).into_any_element(),
             Page::Add(add) => add.clone().into_any_element(),
             Page::Checkout(sheet) => sheet.clone().into_any_element(),
             Page::Location(location) => location.clone().into_any_element(),
@@ -66,11 +66,17 @@ impl ProjectPicker {
     }
 
     fn opening(&self, cx: &Context<Self>) -> impl IntoElement {
-        menu::bindings(sheet(), cx)
+        let panel = if matches!(self.entry, Entry::Menu(_) | Entry::PendingLocation(_)) {
+            menu_sheet()
+        } else {
+            sheet()
+        };
+        menu::bindings(panel, cx)
             .track_focus(&self.opening_focus)
             .child(heading(match self.entry {
                 Entry::Checkout(_) => "Set Up Project",
                 Entry::AddProject { .. } => "Add Project",
+                Entry::Menu(crate::PickerTarget::Projects(_)) => "Projects",
                 _ => "Run location",
             }))
             .when(self.busy(), |view| {

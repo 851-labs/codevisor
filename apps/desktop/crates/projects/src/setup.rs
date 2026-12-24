@@ -1,3 +1,5 @@
+mod save;
+
 use anyhow::{Result, ensure};
 use desktop_core::{Client, segment};
 use serde::{Deserialize, Serialize};
@@ -6,7 +8,6 @@ use std::sync::LazyLock;
 use crate::{
     Selection,
     catalog::{Catalog, Project},
-    paths,
 };
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -36,6 +37,7 @@ pub(crate) struct Branch {
     pub is_default: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Draft {
     pub project: Box<Project>,
     pub location: Location,
@@ -68,13 +70,18 @@ impl Draft {
             project.is_git(),
             "This project is no longer a Git repository."
         );
+        Ok(Self::restore(project, selection.new_worktree, catalog))
+    }
+
+    pub fn restore(project: &Project, new_worktree: bool, catalog: &Catalog) -> Self {
         let mut draft = Self::new(project.clone());
-        draft.choose_location(if selection.new_worktree {
+        draft.link(catalog);
+        draft.choose_location(if new_worktree {
             Location::NewWorktree
         } else {
             Location::ProjectDirectory
         });
-        Ok(draft)
+        draft
     }
 
     pub fn new(project: Project) -> Self {
@@ -96,19 +103,20 @@ impl Draft {
         self.linked = catalog.linked(&self.project);
     }
 
-    pub fn branch_checkouts(&self) -> Vec<String> {
-        let mut projects: Vec<_> = std::iter::once(self.project.as_ref())
-            .chain(&self.linked)
-            .filter(|p| p.is_git())
-            .collect();
-        projects.sort_by(|a, b| a.member_order(b));
-        projects.into_iter().map(|p| p.id.clone()).collect()
+    pub fn members(&self) -> impl Iterator<Item = &Project> {
+        std::iter::once(self.project.as_ref()).chain(&self.linked)
+    }
+
+    pub fn branch_checkouts(&self) -> Vec<Project> {
+        let mut projects: Vec<_> = self.members().filter(|p| p.is_git()).cloned().collect();
+        projects.sort_by(Project::member_order);
+        projects
     }
 
     pub fn record(&mut self, updated: Project) {
         if let Some(entry) = std::iter::once(self.project.as_mut())
             .chain(&mut self.linked)
-            .find(|entry| entry.id.eq_ignore_ascii_case(&updated.id))
+            .find(|entry| entry.same_checkout(&updated))
         {
             *entry = updated;
         }
@@ -128,13 +136,22 @@ impl Draft {
 
     pub fn location_changed(&self) -> bool {
         self.project.is_git()
-            && self.location != self.project.default_run_location.unwrap_or_default()
+            && self
+                .members()
+                .any(|project| project.default_run_location != Some(self.location))
+    }
+
+    fn shared_base(&self) -> Option<&Base> {
+        self.members()
+            .filter(|project| project.is_git() && project.worktree_base.is_some())
+            .min_by(|a, b| a.member_order(b))
+            .and_then(|project| project.worktree_base.as_ref())
     }
 
     pub fn base(&self) -> &Base {
         self.base
             .as_ref()
-            .or(self.project.worktree_base.as_ref())
+            .or_else(|| self.shared_base())
             .unwrap_or(&LEGACY_BASE)
     }
 
@@ -144,8 +161,7 @@ impl Draft {
 
     pub fn pick_base(&mut self, base: Base) {
         if self.new_worktree() {
-            let saved = self.project.worktree_base.as_ref().unwrap_or(&LEGACY_BASE);
-            self.base = (&base != saved).then_some(base);
+            self.base = Some(base);
         }
     }
 
@@ -161,9 +177,16 @@ impl Draft {
         self.next_update().map(|(_, changes)| changes)
     }
 
+    pub fn changes_base(&self) -> bool {
+        self.new_worktree()
+            && self.base.as_ref().is_some_and(|base| {
+                self.members()
+                    .any(|project| project.worktree_base.as_ref() != Some(base))
+            })
+    }
+
     pub fn next_update(&self) -> Option<(&Project, Changes)> {
-        std::iter::once(self.project.as_ref())
-            .chain(&self.linked)
+        self.members()
             .find_map(|project| self.changes_for(project).map(|changes| (project, changes)))
     }
 
@@ -191,41 +214,6 @@ pub(crate) async fn branches(client: &Client, id: &str) -> Result<Vec<Branch>> {
     client
         .get(&format!("/v1/projects/{}/git/branches", segment(id)))
         .await
-}
-
-impl Changes {
-    pub fn changes_base(&self) -> bool {
-        self.worktree_base.is_some()
-    }
-
-    pub async fn save(&self, client: &Client, original: &Project) -> Result<Project> {
-        let project = client
-            .patch::<Project>(&format!("/v1/projects/{}", segment(&original.id)), self)
-            .await?;
-        self.validate(original, project)
-    }
-
-    fn validate(&self, original: &Project, mut project: Project) -> Result<Project> {
-        if let Some(machine) = original.machine() {
-            project.on_machine(machine);
-        }
-        let project = project.selectable()?;
-        ensure!(
-            project.id.eq_ignore_ascii_case(&original.id)
-                && paths::same_folder(project.path(), original.path()),
-            "The server returned a different project."
-        );
-        ensure!(
-            self.worktree_base.is_none() || self.worktree_base == project.worktree_base,
-            "The base branch was not saved."
-        );
-        ensure!(
-            self.default_run_location.is_none()
-                || self.default_run_location == project.default_run_location,
-            "The run location was not saved."
-        );
-        Ok(project)
-    }
 }
 
 #[cfg(test)]

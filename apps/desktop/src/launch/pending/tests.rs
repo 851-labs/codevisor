@@ -101,9 +101,17 @@ fn execution_is_pinned_to_the_original_checkout_and_owner() {
     };
     let mut draft = LaunchDraft::default();
     draft.identity.begin();
+    assert_eq!(
+        draft.identity.worktree_attempt(),
+        desktop_projects::WorktreeAttempt::New
+    );
     assert!(draft.identity.bind_execution(execution("guest", "repo")));
     let restored = serde_json::to_value(&draft).unwrap();
     let mut draft: LaunchDraft = serde_json::from_value(restored).unwrap();
+    assert_eq!(
+        draft.identity.worktree_attempt(),
+        desktop_projects::WorktreeAttempt::Resume
+    );
     assert!(!draft.identity.bind_execution(execution("guest", "other")));
     assert!(
         !draft
@@ -115,6 +123,15 @@ fn execution_is_pinned_to_the_original_checkout_and_owner() {
     assert_eq!(info.project.as_deref(), Some("repo"));
     assert_eq!(info.scope.as_deref(), Some("guest"));
     assert!(info.session.is_some());
+    assert_eq!(info.status, "Resume draft");
+    draft.project = Some(desktop_projects::Selection {
+        id: "repo".into(),
+        name: "Test project".into(),
+        new_worktree: true,
+    });
+    assert_eq!(draft.pending_snapshot().status, "Resume setup");
+    draft.project.as_mut().unwrap().new_worktree = false;
+    assert_eq!(draft.pending_snapshot().status, "Resume draft");
 }
 
 #[test]

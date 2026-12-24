@@ -15,7 +15,10 @@ pub use git::{SandboxGit, SandboxSignIn, SandboxSignInEvent};
 pub use picker::ProjectPicker;
 pub use preferences::ProjectPreferences;
 pub use session_import::offer_session_import;
-pub use worktree::{PreparedWorktree, prepare, prepare_worktree};
+pub use worktree::{
+    PreparedWorktree, WorktreeAttempt, WorktreeLog, WorktreeSetupFailure, prepare,
+    prepare_worktree, prepare_worktree_with_log,
+};
 
 const LIVE_EVENTS: &str = "/v1/events/socket?since=9007199254740991&sync=1";
 

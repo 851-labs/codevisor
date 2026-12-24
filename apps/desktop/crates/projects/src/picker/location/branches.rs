@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
-use anyhow::Result;
-use desktop_core::Client;
+use anyhow::{Context as _, Result, ensure};
 use futures_util::{StreamExt, stream};
 
 use crate::{
+    catalog::Project,
     menu::Matches,
+    routes::ProjectRoutes,
     setup::{self, Base, Branch},
 };
 
@@ -15,9 +16,16 @@ pub(super) struct Listing {
 }
 
 impl Listing {
-    pub async fn load(client: &Client, ids: Vec<String>) -> Result<Self> {
-        let results = stream::iter(ids)
-            .map(|id| async move { setup::branches(client, &id).await })
+    pub async fn load(routes: &ProjectRoutes, projects: Vec<Project>) -> Result<Self> {
+        let results = stream::iter(projects)
+            .map(|project| async move {
+                ensure!(project.verified_checkout(), "The checkout is unavailable.");
+                let machine = project.machine().context("Missing checkout machine.")?;
+                let client = routes.verified(machine).await?;
+                let branches = setup::branches(client, &project.id).await?;
+                routes.checked(machine)?;
+                Ok(branches)
+            })
             .buffered(4)
             .collect::<Vec<_>>()
             .await;

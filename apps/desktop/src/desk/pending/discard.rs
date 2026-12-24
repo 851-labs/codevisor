@@ -10,7 +10,7 @@ impl Launches {
             !entry.data.busy
                 && entry.view.as_ref().is_none_or(|view| {
                     view.read(cx)
-                        .pending_snapshot()
+                        .pending_snapshot(cx)
                         .is_some_and(|fresh| !fresh.busy)
                 })
         })

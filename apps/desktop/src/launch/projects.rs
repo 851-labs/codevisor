@@ -126,6 +126,10 @@ impl Launcher {
         if self.draft.target == next && (!next.pending() || self.resolving.is_some()) {
             return;
         }
+        if !self.draft.target.same_destination(&next) {
+            self.worktree = None;
+            self.send_error = None;
+        }
         self.resolving = None;
         let refresh =
             self.draft.target.pending() || next.pending() || self.draft.target.cwd() != next.cwd();

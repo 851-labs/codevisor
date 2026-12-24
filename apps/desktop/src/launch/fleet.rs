@@ -228,6 +228,7 @@ impl Launcher {
             self.draft.target = Target::Pending(project.clone());
         }
         self.sending = None;
+        self.worktree = None;
         self.menu = None;
         self.catalog = Catalog::default();
         self.selection = Default::default();

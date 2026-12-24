@@ -28,6 +28,12 @@ fn checkout(machine: &str, id: &str, name: &str, created: &str) -> Project {
     })).unwrap()
 }
 
+fn remembered_worktree(prefs: &mut ProjectPreferences, machine: &str, id: &str) {
+    let mut project = checkout(machine, id, "Site", "2026-01-01");
+    project.default_run_location = Some(Location::NewWorktree);
+    prefs.remember_default(&project);
+}
+
 #[test]
 fn a_group_uses_the_oldest_name_but_selects_the_destination_checkout_and_directory() {
     let mut catalog = Catalog::default();
@@ -51,7 +57,10 @@ fn a_group_uses_the_oldest_name_but_selects_the_destination_checkout_and_directo
     assert_eq!(draft.project.path(), "/src/Desktop");
     assert!(catalog.project("source").is_none());
     assert!(catalog.at_path("/src/Website").is_none());
-    assert!(catalog.linked(&draft.project).is_empty());
+    let linked = catalog.linked(&draft.project);
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0].machine(), Some("linux"));
+    assert_eq!(linked[0].id, "source");
 }
 
 #[test]
@@ -65,15 +74,7 @@ fn a_peer_id_collision_never_marks_or_selects_the_wrong_checkout_or_scratch() {
     catalog.include_peer("windows", second);
     let current = Draft::new(catalog.project("AAA").unwrap().clone()).selection();
     let mut prefs = ProjectPreferences::default();
-    prefs.remember(
-        "windows",
-        Some(&Selection {
-            id: "alias".into(),
-            name: "Mirror".into(),
-            new_worktree: true,
-        }),
-        true,
-    );
+    remembered_worktree(&mut prefs, "windows", "alias");
     let mut choices = Choices::new(&catalog, "mac", Some(&current), &prefs, "site");
     let index = choices.matches.active().unwrap();
     assert!(!choices.rows[index].selected);
@@ -136,9 +137,10 @@ fn the_project_menu_uses_the_open_draft_even_when_last_selection_points_elsewher
     use crate::{PickerTarget, picker::Entry};
     let mut prefs = ProjectPreferences::default();
     let catalog = projects();
-    let previous = Draft::new(catalog.project("aaa").unwrap().clone()).selection();
+    let mut previous = Draft::new(catalog.project("aaa").unwrap().clone()).selection();
+    previous.new_worktree = true;
     let current = Draft::new(catalog.project("bbb").unwrap().clone()).selection();
-    prefs.remember("mac", Some(&previous), true);
+    prefs.remember_selection("mac", Some(&previous), &catalog);
     assert_eq!(Entry::Combined.current("mac", &prefs), Some(&previous));
     let menu = Entry::Menu(PickerTarget::Projects(Some(current.clone())));
     assert_eq!(menu.current("mac", &prefs), Some(&current));
@@ -249,7 +251,8 @@ fn memory_is_per_machine_and_no_project_never_inherits_the_previous_worktree() {
         name: "Café".into(),
         new_worktree: true,
     };
-    prefs.remember("mac", Some(&selected), true);
+    remembered_worktree(&mut prefs, "mac", "aaa");
+    prefs.remember_selection("mac", Some(&selected), &catalog);
     let primary = catalog.project("AAA").unwrap();
     assert_eq!(prefs.last_selection("mac"), Some(&selected));
     assert!(prefs.prefers_worktree("mac", primary));
@@ -257,24 +260,74 @@ fn memory_is_per_machine_and_no_project_never_inherits_the_previous_worktree() {
     let mut shared = primary.clone();
     shared.default_run_location = Some(Location::ProjectDirectory);
     assert!(!prefs.prefers_worktree("mac", &shared));
-    prefs.remember("mac", None, false);
+    prefs.remember_selection("mac", None, &catalog);
     assert!(prefs.last_selection("mac").is_none());
     assert!(prefs.prefers_worktree("mac", primary));
 }
 
 #[test]
 fn an_unremembered_one_time_location_preserves_the_per_machine_preference() {
-    let catalog = projects();
-    let primary = catalog.project("AAA").unwrap();
+    let mut catalog = Catalog::default();
+    let primary = checkout("mac", "AAA", "App", "2026-01-01");
+    catalog.adopt(&primary);
     let mut prefs = ProjectPreferences::default();
-    let mut selected = Draft::new(primary.clone()).selection();
-    selected.new_worktree = true;
-    prefs.remember("mac", Some(&selected), true);
-    selected.new_worktree = false;
-    prefs.remember("mac", Some(&selected), false);
+    remembered_worktree(&mut prefs, "mac", "AAA");
+    let selected = Draft::new(primary.clone()).selection();
+    prefs.remember_selection("mac", Some(&selected), &catalog);
     let saved = serde_json::to_vec(&prefs).unwrap();
     let restored: ProjectPreferences = serde_json::from_slice(&saved).unwrap();
-    assert_eq!(restored.last_selection("mac"), Some(&selected));
-    assert!(restored.prefers_worktree("mac", primary));
-    assert!(!restored.prefers_worktree("linux", primary));
+    assert!(!selected.new_worktree);
+    assert!(restored.last_selection("mac").unwrap().new_worktree);
+    assert!(restored.prefers_worktree("mac", &primary));
+    assert!(!restored.prefers_worktree("linux", &primary));
+}
+
+#[test]
+fn the_live_group_default_wins_over_stale_local_memory_on_a_fresh_selection() {
+    let mut catalog = Catalog::default();
+    let mut local = checkout("mac", "app", "App", "2026-03-01");
+    local.default_run_location = Some(Location::NewWorktree);
+    catalog.adopt(&local);
+    let mut prefs = ProjectPreferences::default();
+    remembered_worktree(&mut prefs, "mac", "app");
+    let mut selected = Draft::new(local.clone()).selection();
+    selected.new_worktree = true;
+    prefs.remember_selection("mac", Some(&selected), &catalog);
+    assert!(prefs.last_selection("mac").unwrap().new_worktree);
+
+    let mut peer = Catalog::default();
+    let mut shared = checkout("linux", "app", "App", "2026-01-01");
+    shared.default_run_location = Some(Location::ProjectDirectory);
+    peer.adopt(&shared);
+    catalog.include_peer("linux", peer);
+    prefs.remember_selection("mac", Some(&selected), &catalog);
+    assert!(selected.new_worktree);
+    assert!(!prefs.last_selection("mac").unwrap().new_worktree);
+    assert!(prefs.last_selection("linux").is_none());
+    assert!(!prefs.prefers_worktree("linux", &local));
+}
+
+#[test]
+fn a_confirmed_peer_default_updates_its_next_chat_without_switching_any_other_selection() {
+    let mut prefs: ProjectPreferences = serde_json::from_value(json!({
+        "last":{
+            "mac":{"id":"APP","name":"App","new_worktree":false},
+            "linux":{"id":"app","name":"Other","new_worktree":false},
+            "windows":{"id":"unrelated","name":"Notes","new_worktree":false}
+        },
+        "worktrees":{"project|mac|APP":false}
+    }))
+    .unwrap();
+    remembered_worktree(&mut prefs, "mac", "app");
+    remembered_worktree(&mut prefs, "windows", "app");
+    remembered_worktree(&mut prefs, "empty", "app");
+    assert!(prefs.last_selection("mac").unwrap().new_worktree);
+    assert!(prefs.saved_worktree("mac", "app", None));
+    assert!(!prefs.last_selection("linux").unwrap().new_worktree);
+    assert!(!prefs.saved_worktree("linux", "app", None));
+    let unrelated = prefs.last_selection("windows").unwrap();
+    assert_eq!(unrelated.id, "unrelated");
+    assert!(!unrelated.new_worktree);
+    assert!(prefs.saved_worktree("windows", "app", None));
+    assert!(prefs.last_selection("empty").is_none());
 }

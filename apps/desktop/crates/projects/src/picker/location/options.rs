@@ -1,6 +1,6 @@
 use crate::{
     MissingCheckout,
-    catalog::Project,
+    catalog::{Catalog, Project},
     menu::{Matches, Move, Target},
     setup::{Draft, Location},
 };
@@ -13,7 +13,7 @@ pub(in crate::picker) struct Options {
 
 pub(super) enum Subject {
     Project(Draft),
-    Pending(MissingCheckout),
+    Pending(MissingCheckout, Option<Draft>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -45,9 +45,18 @@ impl Options {
         }
     }
 
-    pub fn pending(missing: MissingCheckout) -> Self {
+    pub fn pending(missing: MissingCheckout, catalog: &Catalog) -> Self {
+        let restore = |project| Draft::restore(project, missing.new_worktree, catalog);
+        if let Some(project) = catalog.checkout(&missing.machine_id, &missing.repo_key) {
+            return Self::new(restore(project), true);
+        }
+        let draft = catalog
+            .members(Some(&missing.machine_id), &missing.repo_key)
+            .into_iter()
+            .next()
+            .map(restore);
         Self {
-            subject: Subject::Pending(missing),
+            subject: Subject::Pending(missing, draft),
             direct: true,
             matches: Self::choices(None, true),
         }
@@ -56,15 +65,15 @@ impl Options {
     pub(super) fn draft(&self) -> Option<&Draft> {
         match &self.subject {
             Subject::Project(draft) => Some(draft),
-            Subject::Pending(_) => None,
+            Subject::Pending(_, draft) => draft.as_ref(),
         }
     }
 
     pub(super) fn location(&self) -> Location {
         match &self.subject {
             Subject::Project(draft) => draft.location,
-            Subject::Pending(missing) if missing.new_worktree => Location::NewWorktree,
-            Subject::Pending(_) => Location::ProjectDirectory,
+            Subject::Pending(missing, _) if missing.new_worktree => Location::NewWorktree,
+            Subject::Pending(..) => Location::ProjectDirectory,
         }
     }
 
@@ -85,7 +94,7 @@ impl Options {
     }
 
     pub(super) fn record(&mut self, project: Project) -> anyhow::Result<()> {
-        let Subject::Project(draft) = &mut self.subject else {
+        let (Subject::Project(draft) | Subject::Pending(_, Some(draft))) = &mut self.subject else {
             anyhow::bail!("This checkout has not been created yet.");
         };
         let requested_worktree = draft.new_worktree();
@@ -129,9 +138,12 @@ impl Options {
 
     pub(super) fn choose(&mut self, location: Location) -> Action {
         let draft = match &mut self.subject {
-            Subject::Pending(missing) => {
+            Subject::Pending(missing, draft) => {
                 missing.new_worktree = location == Location::NewWorktree;
-                return Action::Confirm;
+                let Some(draft) = draft else {
+                    return Action::Confirm;
+                };
+                draft
             }
             Subject::Project(draft) => draft,
         };
@@ -174,11 +186,11 @@ mod tests {
             name: "Site".into(),
             new_worktree: false,
         };
-        let mut options = Options::pending(missing.clone());
+        let mut options = Options::pending(missing.clone(), &Catalog::default());
         options.matches.filter("worktree");
         assert_eq!(options.location(), Location::ProjectDirectory);
         assert_eq!(options.accept(), Action::Confirm);
-        let Subject::Pending(updated) = options.subject else {
+        let Subject::Pending(updated, None) = options.subject else {
             panic!("A pending group must not become a project selection");
         };
         assert_eq!(
@@ -188,6 +200,84 @@ mod tests {
                 ..missing
             }
         );
+    }
+
+    fn checkout(machine: &str, key: &str) -> Project {
+        serde_json::from_value(json!({
+            "id":"app", "name":"Site", "createdAt":"2026-01-01", "repoKey":key,
+            "locations":[{"id":"location", "projectId":"app", "serverId":machine,
+                          "folderPath":format!("/{machine}/site"), "isGitRepository":true}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_pending_choice_remembers_only_existing_copies_and_retries_the_unconfirmed_one() {
+        let missing = MissingCheckout {
+            machine_id: "destination".into(),
+            repo_key: "git.example/team/site".into(),
+            name: "Site".into(),
+            new_worktree: false,
+        };
+        let mut catalog = Catalog::default();
+        catalog.adopt(&checkout("destination", "unrelated"));
+        for machine in ["second", "first"] {
+            let mut peer = Catalog::default();
+            peer.adopt(&checkout(machine, &missing.repo_key));
+            catalog.include_peer(machine, peer);
+        }
+        let mut options = Options::pending(missing.clone(), &catalog);
+        options.navigate(Move::First);
+        assert!(options.draft().unwrap().changes().is_none());
+        assert_eq!(options.choose(Location::NewWorktree), Action::Confirm);
+        for machine in ["first", "second"] {
+            let (target, changes) = options.draft().unwrap().next_update().unwrap();
+            assert_eq!(target.machine(), Some(machine));
+            assert_eq!(json!(changes), json!({"defaultRunLocation":"newWorktree"}));
+            let mut saved = target.clone();
+            saved.default_run_location = Some(Location::NewWorktree);
+            options.record(saved).unwrap();
+            if machine == "first" {
+                assert_eq!(options.choose(Location::NewWorktree), Action::Confirm);
+            }
+        }
+        assert!(options.draft().unwrap().changes().is_none());
+        let Subject::Pending(updated, _) = options.subject else {
+            panic!("A source project must never replace the pending destination");
+        };
+        assert_eq!(
+            updated,
+            MissingCheckout {
+                new_worktree: true,
+                ..missing
+            }
+        );
+    }
+
+    #[test]
+    fn a_checkout_created_while_pending_becomes_the_destination_and_keeps_the_current_choice() {
+        let mut catalog = Catalog::default();
+        let local = checkout("destination", "git.example/team/site");
+        catalog.adopt(&local);
+        let mut peer = Catalog::default();
+        peer.adopt(&checkout("other", "git.example/team/site"));
+        catalog.include_peer("other", peer);
+        let missing = MissingCheckout {
+            machine_id: "destination".into(),
+            repo_key: "git.example/team/site".into(),
+            name: "Site".into(),
+            new_worktree: true,
+        };
+        let mut options = Options::pending(missing, &catalog);
+        assert_eq!(options.location(), Location::NewWorktree);
+        assert!(options.draft().unwrap().changes().is_none());
+        assert_eq!(options.choose(Location::NewWorktree), Action::Confirm);
+        let Subject::Project(draft) = options.subject else {
+            panic!("The checkout is now on the selected machine");
+        };
+        assert!(draft.project.same_checkout(&local));
+        assert_eq!(draft.members().count(), 2);
+        assert!(draft.changes().is_some());
     }
 
     #[test]

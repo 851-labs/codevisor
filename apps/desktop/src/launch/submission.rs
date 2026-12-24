@@ -92,6 +92,7 @@ impl Launcher {
             Default::default()
         };
         let request = Start {
+            worktree_attempt: self.draft.identity.worktree_attempt(),
             guest: None,
             client: self.client.clone(),
             files: self.draft.files.clone(),
@@ -109,6 +110,7 @@ impl Launcher {
             },
         };
         self.resolving = None;
+        self.worktree = None;
         self.send_error = None;
         self.error = None;
         if self.draft.sandbox.is_some() {
@@ -213,6 +215,20 @@ impl Launcher {
             self.draft.identity = request.chat.ids.clone();
             self.save_draft(cx);
         }
+        let progress = request.new_worktree().then(|| {
+            let (view, progress) = desktop_transcript::LiveWorktree::observe(cx);
+            cx.subscribe(
+                &view,
+                |this, view, _: &desktop_transcript::WorktreeChanged, cx| {
+                    if this.worktree.as_ref() == Some(&view) {
+                        cx.notify();
+                    }
+                },
+            )
+            .detach();
+            self.worktree = Some(view);
+            progress
+        });
         let checkpoint = self.draft.store.checkpoint();
         self.sending = Some(run_in(
             window,
@@ -222,7 +238,7 @@ impl Launcher {
                 if let Some(route) = route {
                     route.verify().await?;
                 }
-                request.prepare(cloud).await
+                request.prepare(cloud, progress).await
             },
             move |this, result, window, cx| match result {
                 Ok(prepared) => this.deliver(prepared, client, machine, window, cx),
@@ -296,6 +312,11 @@ impl Launcher {
         if error.is::<super::promotion::Started>() && self.open_existing(cx) {
             return;
         }
+        if error.is::<desktop_projects::WorktreeSetupFailure>()
+            && self.draft.identity.retry_failed_worktree()
+        {
+            self.save_draft(cx);
+        }
         self.send_error = Some(error.to_string());
         self.refresh_commands(cx);
         self.dismiss_commands(cx);
@@ -332,6 +353,7 @@ impl Launcher {
         self.attachments = Default::default();
         self.clear_sandbox(cx);
         self.draft.identity = Identity::default();
+        self.worktree = None;
         self.draft.goal = false;
         let files = std::mem::take(&mut self.draft.files);
         if self.draft.slot.is_some() {

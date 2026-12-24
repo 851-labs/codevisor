@@ -10,8 +10,7 @@ use super::{
     location::{Options, RunLocation},
 };
 use crate::{
-    AddProjectTarget, ManageProjects, MissingCheckout, PickerTarget, ProjectEvent,
-    ProjectPreferences, Selection,
+    AddProjectTarget, ManageProjects, MissingCheckout, ProjectEvent, ProjectPreferences, Selection,
     catalog::Project,
     menu::{Command, MenuHost, Target},
     setup::Draft,
@@ -81,12 +80,10 @@ impl ProjectPicker {
         if !self.routes.current.live() {
             return;
         }
-        let remember_location =
-            matches!(&self.page, Page::Location(menu) if menu.read(cx).remembers_location());
-        cx.global_mut::<ProjectPreferences>().remember(
+        cx.global_mut::<ProjectPreferences>().remember_selection(
             self.machine_id(),
             selection.as_ref(),
-            remember_location,
+            &self.catalog,
         );
         cx.emit(ProjectEvent::Selected(selection));
     }
@@ -97,18 +94,28 @@ impl ProjectPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !draft.project.is_git()
-            || matches!(
-                self.entry,
-                Entry::Menu(PickerTarget::Projects(_)) | Entry::AddProject { .. }
-            )
-        {
+        if draft.project.is_git() && draft.project.repository().is_some() {
+            if self.entry.shows_projects()
+                && self.error.is_none()
+                && !matches!(self.peers, Peers::Loaded { .. })
+                && self.routes.projects().has_peers()
+            {
+                self.page = Page::Preparing(Box::new(draft));
+                window.focus(&self.opening_focus, cx);
+                self.load_peers(window, cx);
+                cx.notify();
+                return;
+            }
+            if let Some(shared) = self.catalog.shared_location(&draft.project) {
+                draft.choose_location(shared);
+            }
+        }
+        if !draft.project.is_git() || !self.combined() {
             self.selected(Some(draft.selection()), cx);
             return;
         }
         draft.link(&self.catalog);
-        let direct = matches!(self.entry, Entry::Menu(PickerTarget::RunLocation(_)));
-        self.show_location(Options::new(draft, direct), window, cx);
+        self.show_location(Options::new(draft, false), window, cx);
     }
 
     pub(super) fn show_location(
@@ -117,8 +124,7 @@ impl ProjectPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let location =
-            cx.new(|cx| RunLocation::new(self.routes.current.clone(), options, window, cx));
+        let location = cx.new(|cx| RunLocation::new(self.routes.projects(), options, window, cx));
         cx.subscribe(&location, |this, sender, missing: &MissingCheckout, cx| {
             if matches!(&this.page, Page::Location(page) if page == &sender)
                 && this.routes.current.live()
@@ -266,12 +272,9 @@ impl MenuHost for ProjectPicker {
     }
 
     fn command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if matches!(self.page, Page::Opening) && command != Command::Dismiss {
-            return false;
-        }
-        if !matches!(self.page, Page::Opening)
-            && !self.search.focus_handle(cx).is_focused(window)
-            && command != Command::Dismiss
+        if command != Command::Dismiss
+            && (!matches!(self.page, Page::Projects)
+                || !self.search.focus_handle(cx).is_focused(window))
         {
             return false;
         }

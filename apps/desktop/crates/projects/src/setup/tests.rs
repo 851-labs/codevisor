@@ -96,22 +96,26 @@ fn explicitly_remembering_the_directory_overrides_a_local_worktree_choice() {
 }
 
 #[test]
-fn selecting_the_effective_legacy_base_does_not_write_project_settings() {
+fn the_legacy_base_is_only_saved_when_explicitly_selected() {
     let mut project = draft(Some(true), Some(Location::NewWorktree));
     project.project.worktree_base = None;
-    project.pick_base(release());
+    assert_eq!(project.base_label(), "origin/main");
+    assert!(project.changes().is_none());
     project.pick_base(Base {
         remote: "origin".into(),
         branch: "main".into(),
     });
-    assert_eq!(project.base_label(), "origin/main");
-    assert!(project.changes().is_none());
+    assert_eq!(
+        json!(project.changes().unwrap()),
+        json!({"worktreeBase":{"remote":"origin","branch":"main"}})
+    );
 }
 
 fn checkout(id: &str, server: &str, repo: &str, git: bool) -> Project {
     serde_json::from_value(json!({
         "id": id, "name": id, "createdAt": "2026-02-01", "repoKey": repo,
-        "locations":[{"serverId":server,"folderPath":format!("D:/src/{id}"),"isGitRepository":git}]
+        "locations":[{"id":format!("folder-{id}"),"projectId":id,"serverId":server,
+                      "folderPath":format!("D:/src/{id}"),"isGitRepository":git}]
     }))
     .unwrap()
 }
@@ -159,7 +163,11 @@ fn confirmed_settings_update_only_different_fields_on_linked_git_checkouts() {
 
     let mut draft = Draft::new(project.clone());
     draft.link(&catalog);
-    assert_eq!(draft.branch_checkouts(), ["app", "other", "ready"]);
+    let branches = draft.branch_checkouts();
+    assert_eq!(
+        branches.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        ["app", "other", "ready"]
+    );
     draft.choose_location(Location::NewWorktree);
     assert!(draft.next_update().is_none());
     draft.remember = true;
@@ -204,22 +212,24 @@ fn a_run_location_save_checks_the_machine_path_id_and_requested_default() {
     assert!(patch.validate(target, target.clone()).is_err());
     let response = |machine: &str, id: &str, path: &str| {
         serde_json::from_value(json!({
-            "id": id, "name":"App", "createdAt":"2026-02-01", "repoKey":"org/app",
+            "id": id, "name":"app", "createdAt":"2026-02-01", "repoKey":"org/app",
             "defaultRunLocation":"projectDirectory",
-            "locations":[{"serverId":machine,"folderPath":path,"isGitRepository":true}]
+            "locations":[{"id":"folder-app","projectId":"app","serverId":machine,
+                          "folderPath":path,"isGitRepository":true}]
         }))
         .unwrap()
     };
-    let path = r"d:\SRC\App";
+    let path = "D:/src/app";
     for invalid in [
         response("windows", "other", path),
+        response("windows", "APP", path),
         response("linux", "app", path),
         response("windows", "app", "D:/src/elsewhere"),
     ] {
         assert!(patch.validate(target, invalid).is_err());
     }
     let saved = patch
-        .validate(target, response("windows", "APP", path))
+        .validate(target, response("windows", "app", path))
         .unwrap();
     assert_eq!(saved.path(), path);
 }
@@ -240,4 +250,102 @@ fn an_explicit_choice_reconciles_a_linked_default_even_if_the_current_one_matche
         serde_json::to_value(&patch).unwrap(),
         json!({"defaultRunLocation":"projectDirectory"})
     );
+}
+
+#[test]
+fn a_shared_file_remote_can_receive_settings_without_becoming_a_clone_source() {
+    let project = |machine: &str| -> Project {
+        serde_json::from_value(json!({
+            "id":"app", "name":"App", "createdAt":"2026-02-01",
+            "repoKey":"127.0.0.1/tmp/team/app", "repoUrl":"file://127.0.0.1/tmp/team/app.git",
+            "locations":[{"id":"folder","projectId":"app","serverId":machine,
+                          "folderPath":format!("/{machine}/app"),"isGitRepository":true}]
+        }))
+        .unwrap()
+    };
+    let local = project("desktop");
+    let remote = project("laptop");
+    assert!(remote.remote().is_none());
+    let mut catalog = Catalog::default();
+    catalog.adopt(&local);
+    let mut peer = Catalog::default();
+    peer.adopt(&remote);
+    catalog.include_peer("laptop", peer);
+
+    let mut draft = Draft::for_selection(
+        &catalog,
+        &Selection {
+            id: "app".into(),
+            name: "App".into(),
+            new_worktree: true,
+        },
+    )
+    .unwrap();
+    assert!(draft.changes().is_none());
+    draft.remember = true;
+    for machine in ["desktop", "laptop"] {
+        let (target, changes) = draft.next_update().unwrap();
+        assert_eq!(target.machine(), Some(machine));
+        assert_eq!(json!(changes), json!({"defaultRunLocation":"newWorktree"}));
+        let mut reply = project(machine);
+        reply.default_run_location = Some(Location::NewWorktree);
+        let saved = changes.validate(target, reply).unwrap();
+        catalog.update(&saved);
+        draft.record(saved);
+    }
+    assert!(draft.next_update().is_none());
+    assert_eq!(catalog.project("app").unwrap().path(), "/desktop/app");
+    assert!(
+        catalog
+            .for_picker()
+            .iter()
+            .all(|p| p.default_run_location == Some(Location::NewWorktree))
+    );
+}
+
+#[test]
+fn explicitly_choosing_the_current_base_aligns_peers_without_remembering_a_temporary_location() {
+    let mut local = checkout("app", "mac", "org/app", true);
+    local.worktree_base = Some(release());
+    let mut catalog = Catalog::default();
+    catalog.adopt(&local);
+    for (machine, repo, git) in [
+        ("linux", "org/app", true),
+        ("other", "org/different", true),
+        ("plain", "org/app", false),
+    ] {
+        let mut peer = Catalog::default();
+        peer.adopt(&checkout("app", machine, repo, git));
+        catalog.include_peer(machine, peer);
+    }
+
+    let mut draft = Draft::new(local);
+    draft.link(&catalog);
+    draft.choose_location(Location::NewWorktree);
+    assert_eq!(draft.base_label(), "upstream/release/v2");
+    assert!(draft.changes().is_none());
+    let branches = draft.branch_checkouts();
+    assert_eq!(
+        branches
+            .iter()
+            .map(|p| (p.machine(), p.id.as_str()))
+            .collect::<Vec<_>>(),
+        [(Some("linux"), "app"), (Some("mac"), "app")]
+    );
+    draft.pick_base(release());
+    assert!(draft.changes_base());
+    let (target, changes) = draft.next_update().unwrap();
+    assert_eq!(target.machine(), Some("linux"));
+    assert_eq!(
+        json!(changes),
+        json!({"worktreeBase":{"remote":"upstream","branch":"release/v2"}})
+    );
+    let mut reply = target.clone();
+    reply.worktree_base = Some(release());
+    let saved = changes.validate(target, reply).unwrap();
+    draft.record(saved);
+    assert!(draft.next_update().is_none());
+    assert!(!draft.changes_base());
+    assert_eq!(draft.project.machine(), Some("mac"));
+    assert!(draft.members().all(|p| p.default_run_location.is_none()));
 }

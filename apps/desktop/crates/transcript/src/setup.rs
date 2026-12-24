@@ -1,3 +1,5 @@
+pub(super) mod live;
+
 use crate::{TranscriptPane, api::Resource, feed::Request, output::Output, rows::Line};
 use chrono::{DateTime, Utc};
 use desktop_ui::{column, icon, row};
@@ -42,41 +44,13 @@ impl Setup {
     }
 
     fn title(&self, now: DateTime<Utc>) -> String {
-        let (active, completed, failed) = match self.kind.as_str() {
-            "project.setup" => (
-                "Setting up project",
-                "Set up project",
-                "Could not set up project",
-            ),
-            "sandbox.restore" => (
-                "Restoring sandbox",
-                "Restored sandbox",
-                "Could not restore sandbox",
-            ),
-            _ => (
-                "Setting up worktree",
-                "Set up worktree",
-                "Could not set up worktree",
-            ),
-        };
-        if self.state == "failed" {
-            return failed.into();
-        }
-        if self.running() {
+        let millis = if self.running() {
             let start = self.created_at.parse::<DateTime<Utc>>().unwrap_or(now);
-            return format!(
-                "{active}…  {}",
-                duration((now - start).num_seconds().max(0))
-            );
-        }
-        let millis = self.duration_ms.unwrap_or_default();
-        if millis < 1000. {
-            return format!("{completed} in a moment");
-        }
-        format!(
-            "{completed} in {}",
-            duration((millis / 1000.).round() as i64)
-        )
+            (now - start).num_milliseconds() as f64
+        } else {
+            self.duration_ms.unwrap_or_default()
+        };
+        title(&self.kind, &self.state, millis)
     }
 
     pub fn expanded(&self, pane: &TranscriptPane) -> bool {
@@ -93,6 +67,39 @@ impl Setup {
         }
         self.resource.clone().map(Request::Log)
     }
+}
+
+fn title(kind: &str, state: &str, millis: f64) -> String {
+    let (active, completed, failed) = match kind {
+        "project.setup" => (
+            "Setting up project",
+            "Set up project",
+            "Could not set up project",
+        ),
+        "sandbox.restore" => (
+            "Restoring sandbox",
+            "Restored sandbox",
+            "Could not restore sandbox",
+        ),
+        _ => (
+            "Setting up worktree",
+            "Set up worktree",
+            "Could not set up worktree",
+        ),
+    };
+    if state == "failed" {
+        return failed.into();
+    }
+    if state != "completed" {
+        return format!("{active}…  {}", duration(millis.max(0.) as i64 / 1000));
+    }
+    if millis < 1000. {
+        return format!("{completed} in a moment");
+    }
+    format!(
+        "{completed} in {}",
+        duration((millis / 1000.).round() as i64)
+    )
 }
 
 fn duration(seconds: i64) -> String {

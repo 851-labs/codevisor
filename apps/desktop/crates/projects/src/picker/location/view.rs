@@ -31,40 +31,65 @@ impl RunLocation {
     fn direct_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let active = self.options.matches.target() == Some(Target::Footer);
         let busy = self.saving();
-        menu::bindings(menu_sheet(), cx)
+        let menu = menu::bindings(menu_sheet(), cx)
             .child(
                 search(&self.search, cx)
                     .aria_label("Search run locations")
                     .disabled(busy),
             )
-            .child(self.locations(cx))
-            .when(busy, |view| view.child(spinner("Saving…", cx)))
-            .when_some(self.error.as_ref(), |view, message| {
-                view.child(error(message, cx))
-            })
-            .child(
+            .child(self.locations(cx));
+        if busy {
+            return menu.child(spinner("Saving…", cx));
+        }
+        if let Some(message) = &self.error {
+            return menu.child(
                 row()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .pt(px(5.))
+                    .gap_1()
                     .child(
-                        menu_action(
-                            "manage-project",
-                            if self.options.draft().is_some() {
-                                "Manage Project…"
-                            } else {
-                                "Manage projects…"
-                            },
-                            IconName::Settings,
-                            active,
-                            cx,
-                        )
-                        .on_hover(cx.listener(|this, inside, w, cx| {
-                            this.hover(Target::Footer, *inside, w, cx)
-                        }))
-                        .on_click(cx.listener(|this, _, _, cx| this.manage(cx))),
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .id("location-error")
+                            .role(Role::Alert)
+                            .max_h(px(32.))
+                            .overflow_y_scroll()
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(cx.theme().danger)
+                            .child(message.clone()),
+                    )
+                    .child(
+                        tool("retry-location", IconName::RefreshCw, "Retry save")
+                            .when(active, |button| button.bg(cx.theme().list_active))
+                            .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
                     ),
-            )
+            );
+        }
+        menu.child(
+            row()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .pt(px(5.))
+                .child(
+                    menu_action(
+                        "manage-project",
+                        if self.options.draft().is_some() {
+                            "Manage Project…"
+                        } else {
+                            "Manage projects…"
+                        },
+                        IconName::Settings,
+                        active,
+                        cx,
+                    )
+                    .on_hover(
+                        cx.listener(|this, inside, w, cx| {
+                            this.hover(Target::Footer, *inside, w, cx)
+                        }),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.manage(cx))),
+                ),
+        )
     }
 
     fn locations(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -170,10 +195,7 @@ impl RunLocation {
 
     fn base_controls(&self, draft: &Draft, cx: &Context<Self>) -> impl IntoElement {
         let active = self.options.matches.target() == Some(Target::Footer);
-        let help = if draft
-            .changes()
-            .is_some_and(|changes| changes.changes_base())
-        {
+        let help = if draft.changes_base() {
             "Saving changes the base branch for future worktrees in this project."
         } else {
             "The worktree will be created when you send your first message."

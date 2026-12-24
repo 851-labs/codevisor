@@ -50,6 +50,32 @@ fn another_machines_checkout_cannot_restore_a_missing_project() {
 }
 
 #[test]
+fn a_case_alias_cannot_disambiguate_a_project_or_its_server_for_a_write() {
+    let mut original = multi_machine();
+    let mut alias = original.clone();
+    alias.id = "APP".into();
+    let mut unrelated = original.clone();
+    unrelated.id = "different".into();
+    let mut rows = vec![original.clone(), alias, unrelated];
+    exclude_ambiguous_ids(&mut rows);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "different");
+
+    original.on_machine("mac");
+    assert!(original.selectable().is_ok());
+    let mut ambiguous: Project = serde_json::from_value(json!({
+        "id":"app", "name":"App", "createdAt":"2026-01-01",
+        "locations":[
+            {"id":"a", "projectId":"app", "serverId":"mac", "folderPath":"/app", "isGitRepository":true},
+            {"id":"b", "projectId":"app", "serverId":"MAC", "folderPath":"/other", "isGitRepository":true}
+        ]
+    })).unwrap();
+    ambiguous.on_machine("mac");
+    assert!(!ambiguous.verified_checkout());
+    assert!(ambiguous.selectable().is_err());
+}
+
+#[test]
 fn choosing_an_existing_directory_reuses_its_project_and_preserves_the_server_path() {
     let mut project = multi_machine();
     project.on_machine("windows");

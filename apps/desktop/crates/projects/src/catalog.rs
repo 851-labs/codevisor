@@ -14,7 +14,7 @@ use desktop_core::Client;
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
 
-use crate::{paths, routes::Route};
+use crate::{paths, routes::Route, setup::Location};
 
 #[cfg(test)]
 mod tests;
@@ -53,9 +53,12 @@ const OPTIONAL_DATA_TIMEOUT: Duration = Duration::from_secs(3);
 impl Catalog {
     pub async fn load_route(route: &Route, ordered: bool) -> Result<Self> {
         let client = route.verified().await?;
-        let machine = route.id.as_deref();
-        if let (Some(id), false) = (machine, ordered) {
-            return Self::load_projects(client, id).await;
+        Self::load_on(client, route.server_id(), ordered).await
+    }
+
+    pub async fn load_on(client: &Client, machine: Option<&str>, ordered: bool) -> Result<Self> {
+        if let (Some(machine), false) = (machine, ordered) {
+            return Self::load_projects(client, machine).await;
         }
         Self::load(client, machine).await
     }
@@ -159,23 +162,37 @@ impl Catalog {
         let Some(repo) = project.repository().filter(|_| project.is_git()) else {
             return Vec::new();
         };
-        self.projects
-            .iter()
-            .filter(|other| {
-                other.is_git()
-                    && other.repository() == Some(repo)
-                    && other.machine() == project.machine()
-                    && !other.id.eq_ignore_ascii_case(&project.id)
-            })
+        self.members(project.machine(), repo)
+            .into_iter()
+            .filter(|other| !other.same_checkout(project))
             .cloned()
             .collect()
+    }
+
+    pub fn shared_location(&self, project: &Project) -> Option<Location> {
+        self.members(project.machine(), project.repository()?)
+            .into_iter()
+            .find_map(|member| member.default_run_location)
+    }
+
+    pub fn members(&self, machine: Option<&str>, repo: &str) -> Vec<&Project> {
+        let mut members: Vec<_> = self
+            .projects
+            .iter()
+            .filter(|project| project.machine() == machine)
+            .chain(self.peers.iter().filter(|_| machine.is_some()))
+            .filter(|other| other.is_git() && other.repository() == Some(repo))
+            .collect();
+        members.sort_by(|a, b| a.member_order(b));
+        members
     }
 
     pub fn update(&mut self, project: &Project) {
         if let Some(entry) = self
             .projects
             .iter_mut()
-            .find(|p| p.id.eq_ignore_ascii_case(&project.id))
+            .chain(&mut self.peers)
+            .find(|p| p.same_checkout(project))
         {
             let last_workspace = entry.last_workspace;
             entry.clone_from(project);
@@ -236,6 +253,7 @@ pub(crate) async fn add_folder(
 
 async fn active_projects(client: &Client, machine: Option<&str>) -> Result<Vec<Project>> {
     let mut projects = client.get::<Vec<Project>>("/v1/projects").await?;
+    exclude_ambiguous_ids(&mut projects);
     if let Some(machine) = machine {
         for project in &mut projects {
             project.on_machine(machine);
@@ -257,6 +275,18 @@ async fn active_projects(client: &Client, machine: Option<&str>) -> Result<Vec<P
         filter_imports(&mut projects, sessions);
     }
     Ok(projects)
+}
+
+fn exclude_ambiguous_ids(projects: &mut Vec<Project>) {
+    let mut seen = HashSet::new();
+    let mut duplicates = HashSet::new();
+    for project in projects.iter() {
+        let id = project.id.to_ascii_lowercase();
+        if !seen.insert(id.clone()) {
+            duplicates.insert(id);
+        }
+    }
+    projects.retain(|project| !duplicates.contains(&project.id.to_ascii_lowercase()));
 }
 
 fn belongs_to(machine: Option<&str>, server: Option<&str>) -> bool {

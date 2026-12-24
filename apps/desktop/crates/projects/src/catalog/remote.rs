@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer};
 use url::Url;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Remote {
     pub key: String,
     pub url: String,

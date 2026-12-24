@@ -32,6 +32,7 @@ mod search;
 mod segments;
 mod selection;
 mod setup;
+pub use setup::live::{LiveWorktree, WorktreeChanged, WorktreeProgress};
 mod subagent;
 mod tool;
 mod viewer;
