@@ -44,7 +44,7 @@ impl Snapshot {
             let start = (search..=at).find(|&i| {
                 (i == token.start
                     || matches!(self.cells[i - 1].c, '(' | '[' | '=' | ':' | ',' | ';'))
-                    && starts_supported_url(&self.cells[i..token.end])
+                    && starts_supported_url(self.cells.range(i..token.end))
             })?;
             let link = self.parse_link(start, token.end);
             if link.cells.contains(&at) {
@@ -59,7 +59,7 @@ impl Snapshot {
         let mut target = String::new();
         let mut depth = 0;
         let mut end = start;
-        for (index, cell) in self.cells[start..limit].iter().enumerate() {
+        for (index, cell) in self.cells.range(start..limit).enumerate() {
             if cell
                 .flags
                 .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
@@ -68,7 +68,7 @@ impl Snapshot {
                 continue;
             }
             if matches!(cell.c, ',' | ';')
-                && starts_supported_url(&self.cells[start + index + 1..limit])
+                && starts_supported_url(self.cells.range(start + index + 1..limit))
             {
                 break;
             }
@@ -119,14 +119,14 @@ fn url_cell(cell: &Cell) -> bool {
         || "-._~:/?#@!$&*+,;=%()[]\\".contains(cell.c)
 }
 
-fn starts_supported_url(cells: &[Cell]) -> bool {
+fn starts_supported_url<'a>(cells: impl ExactSizeIterator<Item = &'a Cell> + Clone) -> bool {
     ["http://", "https://", "ftp://", "ftps://", "mailto:"]
         .iter()
         .any(|scheme| {
             cells.len() >= scheme.len()
                 && scheme
                     .chars()
-                    .zip(cells)
+                    .zip(cells.clone())
                     .all(|(c, cell)| c.eq_ignore_ascii_case(&cell.c))
         })
 }

@@ -120,11 +120,15 @@ impl Prompts {
         term.grid_mut().update_history(capacity);
     }
 
+    pub fn display_origin<T>(&self, term: &Term<T>) -> usize {
+        self.origin + term.history_size() - term.grid().display_offset()
+    }
+
     pub fn jump<T: EventListener>(&self, term: &mut Term<T>, direction: Prompt) {
         if term.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
-        let top = self.origin + term.history_size() - term.grid().display_offset();
+        let top = self.display_origin(term);
         let row = match direction {
             Prompt::Previous => self.rows.range(..top).next_back(),
             Prompt::Next => self

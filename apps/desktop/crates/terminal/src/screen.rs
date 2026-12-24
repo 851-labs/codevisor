@@ -1,3 +1,6 @@
+mod frames;
+
+use frames::{Cells, Frames};
 use std::{
     sync::{Arc, OnceLock, mpsc},
     time::Instant,
@@ -9,7 +12,7 @@ use alacritty_terminal::{
     grid::{Dimensions, Scroll},
     index::{Line, Point, Side},
     selection::{Selection, SelectionRange, SelectionType},
-    term::{ClipboardType, RenderableCursor, TermMode, cell::Cell, color::Colors},
+    term::{ClipboardType, RenderableCursor, TermMode, color::Colors},
     vte::{Parser, ansi::Processor},
 };
 
@@ -46,7 +49,7 @@ impl Viewport {
 pub(super) struct Snapshot {
     pub settings: Arc<Settings>,
     pub document: Option<Arc<Document>>,
-    pub cells: Vec<Cell>,
+    pub cells: Cells,
     pub prediction: Option<Overlay>,
     pub size: Size,
     pub selection: Option<SelectionRange>,
@@ -108,6 +111,7 @@ pub(super) struct Screen {
     pub viewport: Viewport,
     pub echo: Echo,
     term: Term<Events>,
+    frames: Frames,
     parser: Processor,
     controls: Parser,
     report_theme: bool,
@@ -131,6 +135,7 @@ impl Screen {
             settings,
             prompts: Prompts::new(&mut config),
             direction: Direction::default(),
+            frames: Frames::default(),
             term: Term::new(config, &viewport.size, Events(tx)),
             parser: Processor::new(),
             controls: Parser::new(),
@@ -369,13 +374,13 @@ impl Screen {
     }
 
     pub fn snapshot_at(&mut self, now: Instant) -> Snapshot {
+        let top = self.prompts.display_origin(&self.term);
+        let cells = self.frames.capture(&mut self.term, top);
         let content = self.term.renderable_content();
         let mut caret = content.cursor.point;
         if self.term.grid().cursor.input_needs_wrap {
             caret.column.0 = self.viewport.size.cols;
         }
-        let mut cells = Vec::with_capacity(self.term.screen_lines() * self.term.columns());
-        cells.extend(content.display_iter.map(|cell| cell.cell.clone()));
         Snapshot {
             settings: self.settings.clone(),
             document: self

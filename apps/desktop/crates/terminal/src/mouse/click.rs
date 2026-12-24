@@ -72,8 +72,9 @@ impl Snapshot {
         if self.cursor.point.line.0 as usize * cols >= end || at >= end || end > self.cells.len() {
             return None;
         }
-        let length = self.cells[start..end]
-            .iter()
+        let length = self
+            .cells
+            .range(start..end)
             .rposition(|cell| cell.c != ' ' || cell.flags.contains(Flags::WIDE_CHAR_SPACER))
             .map_or(start, |i| start + i + 1);
         let mut target = at.clamp(start, length.max(cursor));
@@ -81,8 +82,9 @@ impl Snapshot {
             target -= 1;
         }
         let range = cursor.min(target)..cursor.max(target);
-        let count = self.cells[range]
-            .iter()
+        let count = self
+            .cells
+            .range(range)
             .filter(|cell| {
                 !cell
                     .flags
