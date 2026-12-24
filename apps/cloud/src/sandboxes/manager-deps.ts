@@ -14,7 +14,7 @@ import type { SandboxServices } from "./services.js"
 
 export interface SandboxAccountLink {
   readonly reconnect?: (workspaceId: string, deviceId: string, chatKey: string) => Promise<void>
-  readonly presences: () => Promise<ReadonlyArray<CloudMachinePresence>>
+  readonly presences: (mode?: "connected") => Promise<ReadonlyArray<CloudMachinePresence>>
   readonly invite: (provider: string, sandboxId: string) => Promise<string>
   readonly redeemedDevices: (
     sandboxIds: ReadonlyArray<string>,

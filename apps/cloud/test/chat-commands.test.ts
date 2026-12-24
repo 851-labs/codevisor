@@ -4,9 +4,7 @@ import {
   OpenSessionResponse,
   PromptAcceptedResponse,
   TranscriptPage,
-  RunnerChatCommand,
-  RunnerChatRecovery,
-  SealedChatCommand
+  RunnerChatRecovery
 } from "@codevisor/api"
 import { chatAddress, chatCipher, toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import { openForDevice, parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
@@ -16,17 +14,16 @@ import { eq } from "drizzle-orm"
 import { Schema } from "effect"
 import { describe, expect, it } from "vitest"
 
+import {
+  rawKey,
+  chatKey,
+  finishTurn,
+  nextCommand,
+  sessionClient
+} from "./chat-command-test-support.js"
 import { BASE, authed, connectMachine, devLogin, type MachineSetup } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
-import {
-  connectInboxMachine,
-  machineIdentity,
-  openInboxItem,
-  signUpUser
-} from "./inbox-test-support.js"
-
-const rawKey = new Uint8Array(32).fill(3)
-const chatKey = toBase64Url(rawKey)
+import { connectInboxMachine, machineIdentity, signUpUser } from "./inbox-test-support.js"
 
 const post = (token: string, path: string, body: unknown, key = chatKey) =>
   SELF.fetch(`${BASE}${path}`, {
@@ -35,55 +32,9 @@ const post = (token: string, path: string, body: unknown, key = chatKey) =>
     body: JSON.stringify(body)
   })
 
-const nextCommand = async (machine: MachineSetup) => {
-  for (;;) {
-    const frame = await machine.reader.next()
-    if (frame.t !== "inbox-item" || frame.kind !== "chat-command") continue
-    const envelope = Schema.decodeUnknownSync(SealedChatCommand)(openInboxItem(machine, frame))
-    const opened = await (
-      await chatCipher(rawKey)
-    ).open(chatAddress(envelope.chatId, "command"), envelope.sealed)
-    return {
-      chatId: envelope.chatId,
-      sealedKey: envelope.sealedKey,
-      command: Schema.decodeUnknownSync(RunnerChatCommand)(JSON.parse(opened))
-    }
-  }
-}
-
 const recovery = (machine: MachineSetup, chatId: string, promptId: string, key = chatKey) =>
   SELF.fetch(`${BASE}/api/machine/chats/${chatId}/recovery/${promptId}`, {
     headers: { "x-api-key": machine.apiKey, [CHAT_KEY_HEADER]: key }
-  })
-
-const finishTurn = (machine: MachineSetup, chatId: string) =>
-  SELF.fetch(`${BASE}/api/machine/chats/${chatId}/events`, {
-    method: "POST",
-    headers: {
-      "x-api-key": machine.apiKey,
-      [CHAT_KEY_HEADER]: chatKey,
-      "content-type": "application/json"
-    },
-    body: JSON.stringify({
-      journal: "first",
-      after: 0,
-      events: [
-        { seq: 1, kind: "session.updated", payload: { turnState: "started", turnId: "one" } },
-        {
-          seq: 2,
-          kind: "session.output",
-          payload: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "Saved the code" }
-          }
-        },
-        {
-          seq: 3,
-          kind: "session.updated",
-          payload: { turnState: "ended", turnId: "one", stopReason: "end_turn" }
-        }
-      ]
-    })
   })
 
 describe("commands for a chat a runner runs", () => {
@@ -288,44 +239,6 @@ describe("commands for a chat a runner runs", () => {
     expect((await post(token, "/api/chats", start)).status).toBe(201)
   })
 })
-
-const sessionClient = (machine: MachineSetup, id = crypto.randomUUID().toUpperCase()) => {
-  const projectId = crypto.randomUUID()
-  const path = `/api/machine/sessions/${id}/`
-  const request = (route: string, body?: unknown, key = chatKey) =>
-    SELF.fetch(BASE + path + route, {
-      method: body === undefined ? "GET" : "POST",
-      headers: {
-        "x-api-key": machine.apiKey,
-        [CHAT_KEY_HEADER]: key,
-        "content-type": "application/json"
-      },
-      body: JSON.stringify(body)
-    })
-  const call = async (route: string, body?: unknown): Promise<unknown> => {
-    const response = await request(route, body)
-    expect(response.status).toBe(200)
-    expect(response.headers.get("cache-control")).toBe("no-store")
-    const { sealed } = Schema.decodeUnknownSync(Schema.Struct({ sealed: Schema.String }))(
-      await response.json()
-    )
-    const cipher = await chatCipher(rawKey)
-    return JSON.parse(
-      await cipher.open(chatAddress(id, "session", path + route.split("?")[0]), sealed)
-    )
-  }
-  const session = {
-    id,
-    projectId,
-    harnessId: "codex",
-    title: "Private chat",
-    origin: "codevisor",
-    workspaceId: crypto.randomUUID(),
-    deferAgentSession: true
-  }
-  const project = { id: projectId, folderPath: "/work", name: "Example" }
-  return { id, request, call, session, project }
-}
 
 describe("native chat on a standalone runner", () => {
   it("reconnects only the verified replacement and runs the queued message once", async () => {

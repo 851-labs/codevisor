@@ -1,0 +1,105 @@
+import { EventEnvelope } from "@codevisor/api"
+import { toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
+import { cloudChat, runnerWorkspace, sandboxRecord } from "@codevisor/cloud-db/schema"
+import { eq } from "drizzle-orm"
+import { Schema } from "effect"
+import { it, expect } from "vitest"
+
+import { finishTurn, nextCommand, sessionClient } from "./chat-command-test-support.js"
+import { devLogin, connectMachine } from "./cloud-test-support.js"
+import { testDb } from "./database-test-support.js"
+
+it("lists only chats attached to the current runner workspace with its durable identity", async () => {
+  const token = await devLogin()
+  const machine = await connectMachine(token, "managed")
+  const other = await connectMachine(token, "other")
+  const { id, call, project, session } = sessionClient(machine)
+  const navigation = sessionClient(machine, project.id)
+  await call("open", { session, project })
+  expect(await navigation.call("navigation")).toEqual([])
+  const [chat] = await testDb().select().from(cloudChat).where(eq(cloudChat.chatId, id))
+  const userId = chat!.userId
+  const sandboxId = crypto.randomUUID()
+  const workspaceId = crypto.randomUUID()
+  await testDb()
+    .insert(sandboxRecord)
+    .values({
+      userId,
+      id: sandboxId,
+      updatedAt: Date.now(),
+      record: JSON.stringify({ deviceId: machine.deviceId })
+    })
+  await testDb().insert(runnerWorkspace).values({
+    userId,
+    id: workspaceId,
+    sandboxId,
+    keyVersion: 1,
+    sealed: "unused"
+  })
+  await testDb().update(cloudChat).set({ workspaceId }).where(eq(cloudChat.chatId, id))
+  expect(await navigation.call("navigation")).toMatchObject([
+    {
+      id,
+      workspaceId,
+      projectId: project.id,
+      serverId: machine.deviceId,
+      title: "Private chat",
+      harnessId: "codex"
+    }
+  ])
+  expect(await sessionClient(other, project.id).call("navigation")).toEqual([])
+  expect(await sessionClient(machine).call("navigation")).toEqual([])
+  expect(
+    (await navigation.request("navigation", undefined, toBase64Url(new Uint8Array(32)))).status
+  ).toBe(403)
+})
+
+it("keeps queue edits, delivery and event replay consistent while a turn runs", async () => {
+  const machine = await connectMachine(await devLogin(), "queue")
+  const { id, call, request, session, project } = sessionClient(machine)
+  await call("open", { session, project })
+  expect(await call("queue")).toEqual([])
+  const stranger = sessionClient(await connectMachine(await devLogin(), "unassigned"), id)
+  expect((await stranger.request("queue")).status).toBe(404)
+  expect((await request("queue", undefined, toBase64Url(new Uint8Array(32)))).status).toBe(403)
+  const send = (messageId: string) => call("prompt", { messageId, text: messageId })
+  await send("running")
+  expect((await nextCommand(machine)).command).toMatchObject({ text: "running" })
+  await send("a")
+  expect((await stranger.request("queue", { action: "delete", id: "a" })).status).toBe(404)
+  expect((await request("queue", { action: "edit", id: "a", text: " " })).status).toBe(400)
+  expect(
+    (await request("queue", { action: "edit", id: "a", text: "invalid", attachments: [{}] })).status
+  ).toBe(422)
+  await send("b")
+  await send("c")
+  expect(await call("queue")).toMatchObject([{ id: "a", sessionId: id }, { id: "b" }, { id: "c" }])
+  expect((await request("queue", { action: "delete", id: "running" })).status).toBe(409)
+  expect(
+    (await request("queue", { action: "reorder", queueItemIds: ["a", "a", "b"] })).status
+  ).toBe(409)
+  expect(await call("queue", { action: "edit", id: "a", text: "edited" })).toMatchObject({
+    id: "a",
+    text: "edited"
+  })
+  await call("queue", { action: "delete", id: "b" })
+  expect(await call("queue", { action: "reorder", queueItemIds: ["c", "a"] })).toMatchObject([
+    { id: "c" },
+    { id: "a" }
+  ])
+  expect(await call("queue", { action: "send-now", id: "a" })).toMatchObject({
+    delivered: "queued",
+    steerDeclined: true,
+    queueItemId: "a"
+  })
+  expect((await finishTurn(machine, id)).status).toBe(200)
+  expect((await nextCommand(machine)).command).toMatchObject({ text: "edited", promptId: "a" })
+  const queue = await call("queue")
+  expect(queue).toMatchObject([{ id: "c" }])
+  const page = Schema.decodeUnknownSync(Schema.Struct({ events: Schema.Array(EventEnvelope) }))(
+    await call("events")
+  )
+  const changes = page.events.filter((event) => event.kind === "session.queue.updated")
+  expect(changes[0]?.payload).toMatchObject({ queue: [{ id: "a" }] })
+  expect(changes.at(-1)?.payload).toEqual({ queue })
+})

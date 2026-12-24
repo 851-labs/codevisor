@@ -1,14 +1,22 @@
 import { SANDBOX_STATEMENT_VERSION, type Sandbox } from "@codevisor/api"
-import { sandboxConsent, sandboxRecord } from "@codevisor/cloud-db/schema"
-import { and, eq, sql } from "drizzle-orm"
+import type { CloudDatabase } from "@codevisor/cloud-db"
+import {
+  cloudChat,
+  runnerWorkspace,
+  sandboxConsent,
+  sandboxRecord
+} from "@codevisor/cloud-db/schema"
+import { and, eq, isNotNull, or, sql } from "drizzle-orm"
 
 import type { CloudEnv } from "../env.js"
 import { messageOf } from "./errors.js"
-import { managerContext } from "./manager-context.js"
+import { managerContext, type ManagerContext } from "./manager-context.js"
 import { sandboxServices } from "./services.js"
 
 export const SANDBOX_TEND_INTERVAL_MS = 2 * 60 * 1000
 
+export const RUNNER_RECOVERY_INTERVAL_MS = 10_000
+const RECOVERY_LOCK_ID = 4_542_002
 const TEND_LOCK_ID = 4_542_001
 const STALLED_AFTER_MS = 30 * 60 * 1000
 const IN_PROGRESS: ReadonlySet<Sandbox["state"]> = new Set([
@@ -17,6 +25,82 @@ const IN_PROGRESS: ReadonlySet<Sandbox["state"]> = new Set([
   "syncing",
   "cloning"
 ])
+
+export const recoverLiveRunners = async (
+  db: CloudDatabase,
+  context: (userId: string) => ManagerContext
+) => {
+  await db.transaction(async (tx) => {
+    const lock = await tx.execute<{ locked: boolean }>(
+      sql`select pg_try_advisory_xact_lock(${RECOVERY_LOCK_ID}) as locked`
+    )
+    if (!lock.rows[0]?.locked) return
+    const record = sql`${sandboxRecord.record}::jsonb`
+    const active = await tx
+      .selectDistinct({
+        userId: cloudChat.userId,
+        deviceId: cloudChat.deviceId,
+        id: runnerWorkspace.sandboxId
+      })
+      .from(cloudChat)
+      .innerJoin(
+        runnerWorkspace,
+        and(
+          eq(cloudChat.userId, runnerWorkspace.userId),
+          eq(cloudChat.workspaceId, runnerWorkspace.id)
+        )
+      )
+      .innerJoin(
+        sandboxConsent,
+        and(
+          eq(sandboxConsent.userId, cloudChat.userId),
+          eq(sandboxConsent.statementVersion, SANDBOX_STATEMENT_VERSION)
+        )
+      )
+      .innerJoin(
+        sandboxRecord,
+        and(
+          eq(sandboxRecord.userId, cloudChat.userId),
+          eq(sandboxRecord.id, runnerWorkspace.sandboxId)
+        )
+      )
+      .where(
+        and(
+          or(eq(cloudChat.turnLive, true), isNotNull(cloudChat.livePromptId)),
+          sql`${record}->>'deviceId' = ${cloudChat.deviceId} and ${record}->>'state' = 'ready' and ${record}->>'power' is null and ${record} ? 'runner'`
+        )
+      )
+    const byUser = new Map<string, typeof active>()
+    for (const runner of active) {
+      const runners = byUser.get(runner.userId) ?? []
+      runners.push(runner)
+      byUser.set(runner.userId, runners)
+    }
+    for (const [userId, runners] of byUser) {
+      const { deps, manager } = context(userId)
+      try {
+        const machines = await deps.account.presences("connected")
+        for (const runner of runners) {
+          if (machines.some((machine) => machine.deviceId === runner.deviceId && machine.online))
+            continue
+          await manager
+            .recoverRunner(runner.id, runner.deviceId)
+            .catch((cause: unknown) =>
+              deps.log(runner.id, [`Checking the disconnected runner failed: ${messageOf(cause)}`])
+            )
+        }
+      } catch (cause) {
+        console.error(`checking runner connections failed: ${messageOf(cause)}`)
+      }
+    }
+  })
+}
+
+export const recoverDisconnectedRunners = async (env: CloudEnv) => {
+  if (!env.sandboxRuntime) return
+  const services = sandboxServices(env)
+  await recoverLiveRunners(env.DB, (userId) => managerContext(env, services, userId))
+}
 
 export const tendAllSandboxes = async (env: CloudEnv): Promise<void> => {
   if (env.sandboxRuntime === undefined) return

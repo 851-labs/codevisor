@@ -61,6 +61,7 @@ export interface SandboxManager {
     machineId: string,
     started: RecordSandboxAgentRequest
   ) => Promise<Sandbox>
+  readonly recoverRunner: (id: string, deviceId: string) => Promise<void>
   readonly tend: () => Promise<void>
 }
 
@@ -230,6 +231,16 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     return queued
   }
 
+  const replaceLost = async (lost: StoredSandbox) => {
+    if (!lost.profileId || busy.has(key(lost.id))) return
+    const current = await deps.records.get(lost.id)
+    if (current?.state !== "ready" || current.power || current.deviceId !== lost.replacingDevice)
+      return
+    await create({ ...lost, profileId: lost.profileId }, lost).catch((cause: unknown) =>
+      deps.log(lost.id, [messageOf(cause)])
+    )
+  }
+
   return {
     create,
     updateRunner: (id, deviceId, channel) =>
@@ -387,6 +398,30 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       await deps.records.put(claimed)
       return claimed
     },
+    recoverRunner: async (id, deviceId) => {
+      if (busy.has(key(id))) return
+      const sandbox = await standing(id)
+      if (
+        !sandbox.runner ||
+        !sandbox.workspaceId ||
+        sandbox.deviceId !== deviceId ||
+        sandbox.state !== "ready" ||
+        sandbox.power ||
+        sandbox.setupOwner ||
+        sandbox.destroyWaitsForDevice ||
+        !sandbox.providerMachineId
+      )
+        return
+      const { provider } = await connectFor(deps, sandbox)
+      if ((await provider.status(sandbox.providerMachineId)).state !== "gone") return
+      const lost = await lostSandbox(deps, sandbox)
+      if (
+        !lost?.replacingDevice ||
+        !(await deps.services.store.runnerActivity(deps.userId, deviceId)).live
+      )
+        return
+      await replaceLost(lost)
+    },
     tend: async () => {
       for (const listed of await deps.records.list()) {
         let sandbox = listed
@@ -438,17 +473,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
             deps.log(sandbox.id, [`Checking on it failed: ${messageOf(cause)}`])
           )
           .finally(() => finish(sandbox.id))
-        if (lost?.profileId && !busy.has(key(sandbox.id))) {
-          const current = await deps.records.get(sandbox.id)
-          if (
-            current?.state === "ready" &&
-            !current.power &&
-            current.deviceId === lost.replacingDevice
-          )
-            await create({ ...lost, profileId: lost.profileId }, lost).catch((cause: unknown) =>
-              deps.log(sandbox.id, [messageOf(cause)])
-            )
-        }
+        if (lost) await replaceLost(lost)
       }
     }
   }

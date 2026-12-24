@@ -131,17 +131,24 @@ export const loadSession = async (
   return decodeSession(access, chat)
 }
 
+const savedSession = async (cipher: ChatCipher, chat: typeof cloudChat.$inferSelect) => {
+  if (!chat.sealedValues) return undefined
+  const values = decodeChatValues(
+    await cipher.open(chatAddress(chat.chatId, "values"), chat.sealedValues)
+  )
+  const { session, runnerStart } = values
+  if (!session || !runnerStart) return undefined
+  return { chat, values, session, runnerStart, cipher }
+}
+
 const decodeSession = async (
-  { chatId, cipher }: SessionAccess,
+  { cipher }: SessionAccess,
   chat: typeof cloudChat.$inferSelect | undefined
 ) => {
   if (!chat?.sealedValues) throw new SandboxFailure(404, "No such chat on this machine")
-  const values = decodeChatValues(
-    await cipher.open(chatAddress(chatId, "values"), chat.sealedValues)
-  )
-  const { session, runnerStart } = values
-  if (!session || !runnerStart) throw new SandboxFailure(409, "This chat has no saved project")
-  return { chat, values, session, runnerStart, cipher }
+  const loaded = await savedSession(cipher, chat)
+  if (!loaded) throw new SandboxFailure(409, "This chat has no saved project")
+  return loaded
 }
 
 type LoadedSession = Awaited<ReturnType<typeof loadSession>>
@@ -164,6 +171,7 @@ export const sessionSummary = ({
   return {
     ...session,
     serverId: chat.deviceId,
+    workspaceId: chat.workspaceId ?? session.workspaceId,
     cwd: runnerStart.cwd,
     configSelections: runnerStart.configSelections,
     updatedAt: new Date(chat.updatedAt).toISOString(),
@@ -176,6 +184,30 @@ export const sessionSummary = ({
     lastTurnFailure: attention.lastTurnFailure,
     sidebarState: sidebarState()
   }
+}
+
+export const machineNavigation = async (tx: CloudQueries, access: SessionAccess) => {
+  const { userId, deviceId, chatId: projectId } = access
+  const workspaceId = await workspaceForMachine(tx, userId, deviceId)
+  if (!workspaceId) return []
+  const chats = await tx
+    .select()
+    .from(cloudChat)
+    .where(
+      and(
+        eq(cloudChat.userId, userId),
+        eq(cloudChat.workspaceId, workspaceId),
+        eq(cloudChat.deviceId, deviceId)
+      )
+    )
+    .orderBy(asc(cloudChat.chatId))
+  const sessions: SessionSummary[] = []
+  for (const chat of chats) {
+    const loaded = await savedSession(access.cipher, chat)
+    if (!loaded || loaded.session.projectId.toLowerCase() !== projectId.toLowerCase()) continue
+    sessions.push({ ...sessionSummary(loaded), projectId })
+  }
+  return sessions.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
 const transcriptPage = Schema.decodeUnknownSync(TranscriptPage)

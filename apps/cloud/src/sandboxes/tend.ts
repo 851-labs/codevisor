@@ -24,7 +24,7 @@ export const lostSandbox = async (
   const { deviceId } = sandbox
   if (
     deviceId &&
-    (await deps.account.presences()).some(
+    (await deps.account.presences(sandbox.runner ? "connected" : undefined)).some(
       (machine) => machine.deviceId === deviceId && machine.online
     )
   )

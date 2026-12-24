@@ -66,8 +66,9 @@ export const updateHubMachine = (
   return true
 }
 
-export const listHubMachines = (hub: HubNoticesPort) => {
-  const online = hub.resume.machineDeviceIdsInGrace(Date.now())
+export const listHubMachines = (hub: HubNoticesPort, mode?: "connected") => {
+  const online =
+    mode === "connected" ? new Set<string>() : hub.resume.machineDeviceIdsInGrace(Date.now())
   const rows = machineRows(hub.sql)
   for (const row of rows) {
     if (hasRoutableMachineSocket(hub.net, row.device_id, row.active_generation)) {

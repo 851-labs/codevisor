@@ -6,7 +6,12 @@ import type { CloudEnv } from "../env.js"
 import { notifyPluginReports } from "../plugin-reports.js"
 import { forgetEndedWindows } from "../postgres-rate-limit.js"
 import { accountRealtime } from "../realtime.js"
-import { SANDBOX_TEND_INTERVAL_MS, tendAllSandboxes } from "../sandboxes/schedule.js"
+import {
+  SANDBOX_TEND_INTERVAL_MS,
+  tendAllSandboxes,
+  RUNNER_RECOVERY_INTERVAL_MS,
+  recoverDisconnectedRunners
+} from "../sandboxes/schedule.js"
 
 export interface Schedule {
   readonly stop: () => Promise<void>
@@ -34,12 +39,21 @@ export const startSchedule = (env: CloudEnv, intervalMs = REPORT_INTERVAL_MS): S
   }
   const sandboxTimer = setInterval(tend, SANDBOX_TEND_INTERVAL_MS)
   sandboxTimer.unref()
+  let recovering: Promise<void> | undefined
+  const recoveryTimer = setInterval(() => {
+    recovering ??= recoverDisconnectedRunners(env)
+      .catch(logFailure)
+      .finally(() => {
+        recovering = undefined
+      })
+  }, RUNNER_RECOVERY_INTERVAL_MS)
+  recoveryTimer.unref()
   return {
     stop: async () => {
+      clearInterval(recoveryTimer)
       clearInterval(timer)
       clearInterval(sandboxTimer)
-      await running
-      await tending
+      await Promise.all([running, tending, recovering])
     }
   }
 }

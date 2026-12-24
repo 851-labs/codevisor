@@ -45,7 +45,7 @@ export const managerContext = (
     account: {
       reconnect: (workspaceId, deviceId, chatKey) =>
         reconnectWorkspace(env, userId, workspaceId, deviceId, chatKey),
-      presences: () => realtime.listMachines(),
+      presences: (mode) => realtime.listMachines(mode),
       invite: (provider, sandboxId) =>
         mintSandboxInvite(env, userId, provider, sandboxId, services.runtime.clock.now()),
       redeemedDevices: (sandboxIds, since) =>

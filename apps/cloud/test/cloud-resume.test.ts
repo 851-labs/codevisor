@@ -7,6 +7,7 @@ import {
   devLogin,
   authed,
   expireResumeGrace,
+  hubStub,
   disconnect,
   sendRelay,
   connectMachine,
@@ -60,7 +61,13 @@ describe("session resume", () => {
     const machine = await connectMachine(token, "resume-machine")
     const app = await connectApp(token)
 
+    const hub = await hubStub(token)
+    const connected = async () =>
+      (await hub.listMachines("connected")).find((item) => item.deviceId === machine.deviceId)
+        ?.online
+    expect(await connected()).toBe(true)
     await disconnect(token, machine.socket, "worker deploy")
+    expect(await connected()).toBe(false)
     const listed = await SELF.fetch(`${BASE}/api/machines`, { headers: authed(token) })
     const machines = (await readJson(listed, MachinesBody)).machines
     expect(machines.find((m) => m.deviceId === machine.deviceId)?.online).toBe(true)
@@ -77,6 +84,7 @@ describe("session resume", () => {
     })
     expect(revived.welcome.resumed).toBe(true)
     expect(revived.welcome.connectionId).toBe(machine.welcome.connectionId)
+    expect(await connected()).toBe(true)
     const replayed = await revived.reader.nextEnvelope()
     expect([...replayed.payload]).toEqual([9, 9])
     expect(machineRelayHeader(replayed).peerId).toBe(app.welcome.connectionId)

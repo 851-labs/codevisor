@@ -14,6 +14,7 @@ import { SandboxFailure } from "../sandboxes/errors.js"
 import {
   dispatchNextPrompt,
   enqueuePrompt,
+  publishQueue,
   type ChatPrompt,
   type PromptCommand
 } from "./chat-prompts.js"
@@ -51,7 +52,8 @@ export const sendChatPrompt = (
     yield* Effect.promise(() => enqueuePrompt(tx, cipher, chat.chatId, promptId, prompt))
     const rows = postgresChatRows(tx, cipher, chat)
     const state = { turnLive: chat.turnLive, livePromptId: chat.livePromptId }
-    const command = yield* dispatchNextPrompt(tx, cipher, rows, state, "cloud")
+    const command = yield* dispatchNextPrompt(tx, cipher, rows, state, "cloud", promptId)
+    if (!command) yield* Effect.promise(() => publishQueue(tx, cipher, rows, state, "cloud"))
     yield* Effect.promise(() => saveTurnState(tx, chat.chatId, state))
     yield* renderTouchedItems(tx, cipher, rows)
     chat.turnLive = state.turnLive

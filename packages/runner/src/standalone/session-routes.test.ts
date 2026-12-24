@@ -1,11 +1,13 @@
-import { CHAT_KEY_HEADER } from "@codevisor/api"
+import { CHAT_KEY_HEADER, NavigationSnapshot, NavigationDelta } from "@codevisor/api"
 import { chatAddress, chatCipher, toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import { makeLocalFiles } from "@codevisor/files"
 import { serveMachineRoutes } from "@codevisor/machine-routes"
 import { makeTerminalManager } from "@codevisor/terminal"
 import { makeLocalCheckouts } from "@codevisor/worktrees"
+import { Schema } from "effect"
 import { expect, it, onTestFinished } from "vitest"
 
+import type { ProjectRoutes } from "./managed-project.js"
 import { sessionRoutes } from "./session-routes.js"
 
 const chatId = crypto.randomUUID().toUpperCase()
@@ -23,32 +25,35 @@ const event = (id: number) => ({
   payload: { text: String(id) }
 })
 
-const serve = async (answer: (url: URL) => unknown) => {
+const serve = async (answer: (url: URL) => unknown, managed?: ProjectRoutes) => {
   const cipher = await chatCipher(key)
   const calls: Request[] = []
-  const routes = sessionRoutes({
-    api: () => "https://cloud.example",
-    apiKey: "machine",
-    keyFor: (id) => {
-      expect(id).toBe(chatId)
-      return toBase64Url(key)
+  const routes = sessionRoutes(
+    {
+      api: () => "https://cloud.example",
+      apiKey: "machine",
+      keyFor: (id) => {
+        expect([chatId, managed?.project.id]).toContain(id)
+        return toBase64Url(key)
+      },
+      fetch: async (url, init) => {
+        const request = new Request(url, init)
+        calls.push(request)
+        const path = new URL(request.url)
+        if (path.pathname === "/api/machine/chats/" + chatId + "/events")
+          return Response.json({ through: 1 })
+        const result = answer(path)
+        if (result instanceof Response) return result
+        return Response.json({
+          sealed: await cipher.seal(
+            chatAddress(path.pathname.split("/")[4]!, "session", path.pathname),
+            JSON.stringify(result)
+          )
+        })
+      }
     },
-    fetch: async (url, init) => {
-      const request = new Request(url, init)
-      calls.push(request)
-      const path = new URL(request.url)
-      if (path.pathname === "/api/machine/chats/" + chatId + "/events")
-        return Response.json({ through: 1 })
-      const result = answer(path)
-      if (result instanceof Response) return result
-      return Response.json({
-        sealed: await cipher.seal(
-          chatAddress(chatId, "session", path.pathname),
-          JSON.stringify(result)
-        )
-      })
-    }
-  })
+    managed
+  )
   const server = await serveMachineRoutes(
     {
       files: makeLocalFiles({ previewCache: "unused" }),
@@ -63,10 +68,10 @@ const serve = async (answer: (url: URL) => unknown) => {
     routes
   )
   onTestFinished(server.close)
-  const socketAt = (since: number) => {
+  const socketAt = (since: number, path = root) => {
     const socket = new WebSocket(
       server.baseUrl.replace("http:", "ws:") +
-        root +
+        path +
         "/events/socket?since=" +
         String(since) +
         "&sync=1"
@@ -86,7 +91,7 @@ const serve = async (answer: (url: URL) => unknown) => {
     }).getReader()
     return async () => (await messages.read()).value
   }
-  return { calls, socketAt, url: server.baseUrl + root, post: routes.post }
+  return { calls, socketAt, baseUrl: server.baseUrl, url: server.baseUrl + root, post: routes.post }
 }
 
 it("forwards only session operations using the runner's credentials and preserves Cloud failures", async () => {
@@ -139,4 +144,117 @@ it("catches up from the last seen revision, streams committed uploads and reques
   expect(await receive()).toMatchObject({ id: 4, kind: "keepalive" })
   expect(await socketAt(0)()).toMatchObject({ kind: "snapshot_required" })
   expect(await socketAt(5)()).toMatchObject({ kind: "snapshot_required" })
+})
+
+it("projects the recovered chat into navigation and broadcasts later sidebar changes", async () => {
+  const projectId = crypto.randomUUID()
+  const workspaceId = crypto.randomUUID()
+  const createdAt = new Date().toISOString()
+  const location = {
+    id: projectId,
+    projectId,
+    serverId: "replacement",
+    folderPath: "/repo",
+    createdAt
+  }
+  const project = {
+    id: projectId,
+    name: "Repo",
+    origin: "codevisor" as const,
+    locations: [location],
+    createdAt
+  }
+  const session = {
+    id: chatId,
+    projectId,
+    workspaceId,
+    serverId: "replacement",
+    title: "Remember",
+    harnessId: "codex",
+    origin: "codevisor",
+    createdAt
+  }
+  let attached = true
+  const { baseUrl, url, socketAt } = await serve(
+    (path) => {
+      if (path.pathname.endsWith("/navigation")) return attached ? [session] : []
+      return { accepted: true }
+    },
+    { project, discover: async () => undefined, validateOpen: () => undefined }
+  )
+  const snapshot = Schema.decodeUnknownSync(NavigationSnapshot)(
+    await (await fetch(baseUrl + "/v1/navigation")).json()
+  )
+  expect(snapshot.workspaces).toMatchObject([
+    {
+      id: workspaceId,
+      projectId,
+      mainSessionId: chatId,
+      name: session.title,
+      rootDirectory: "/repo"
+    }
+  ])
+  expect(snapshot.panes).toMatchObject([
+    { workspaceId, resourceId: chatId, resourceKind: "session" }
+  ])
+  expect(snapshot.sessions).toEqual([session])
+  expect(await (await fetch(baseUrl + "/v1/workspaces")).json()).toEqual(snapshot.workspaces)
+  const read = socketAt(snapshot.eventCursor, "/v1")
+  expect(await read()).toMatchObject({ kind: "keepalive" })
+  session.title = "Renamed"
+  await fetch(url + "/read", { method: "POST", body: "{}" })
+  const delta = await read()
+  expect(delta).toMatchObject({
+    kind: "navigation.changed",
+    payload: { sessions: [{ id: chatId, title: "Renamed" }] }
+  })
+  const change = Schema.decodeUnknownSync(Schema.Struct({ payload: NavigationDelta }))(delta)
+  expect(change.payload.eventCursor).toBeGreaterThan(snapshot.eventCursor)
+  expect(await read()).toMatchObject({ kind: "keepalive", id: change.payload.eventCursor })
+  expect(await socketAt(snapshot.eventCursor, "/v1")()).toMatchObject({ kind: "snapshot_required" })
+  expect(await (await fetch(baseUrl + "/v1/events/cursor")).json()).toEqual({
+    cursor: change.payload.eventCursor
+  })
+  attached = false
+  expect(await (await fetch(baseUrl + "/v1/sessions")).json()).toEqual([])
+  expect(await read()).toMatchObject({
+    kind: "navigation.changed",
+    payload: {
+      sessions: [],
+      workspaces: [],
+      panes: [],
+      deleted: [
+        { table: "sessions", id: chatId },
+        { table: "workspace_panes", id: chatId },
+        { table: "workspaces", id: workspaceId }
+      ]
+    }
+  })
+  attached = true
+  expect(await (await fetch(baseUrl + "/v1/workspace-panes")).json()).toMatchObject([
+    { resourceId: chatId, title: session.title }
+  ])
+  expect(await read()).toMatchObject({
+    kind: "navigation.changed",
+    payload: { sessions: [{ id: chatId }] }
+  })
+})
+
+it("forwards native queue operations without letting the body override the route", async () => {
+  const { calls, url } = await serve(() => [])
+  const queue = url + "/queue"
+  expect(await (await fetch(queue)).json()).toEqual([])
+  await fetch(queue + "/x", {
+    method: "PATCH",
+    body: JSON.stringify({ text: "edit", id: "y", action: "delete" })
+  })
+  await fetch(queue, { method: "PATCH", body: JSON.stringify({ queueItemIds: ["x"] }) })
+  await fetch(queue + "/x/send-now", { method: "POST", body: "{}" })
+  await fetch(queue + "/x", { method: "DELETE" })
+  expect(await Promise.all(calls.slice(1).map((c) => c.json()))).toEqual([
+    { action: "edit", id: "x", text: "edit" },
+    { action: "reorder", queueItemIds: ["x"] },
+    { action: "send-now", id: "x" },
+    { action: "delete", id: "x" }
+  ])
 })
