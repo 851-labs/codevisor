@@ -2,6 +2,33 @@ import Foundation
 
 @MainActor
 public enum SandboxSessionRelocation {
+  public enum Replacement: Equatable, Sendable {
+    case waiting
+    case moved(String)
+    case removed
+  }
+
+  public static func replacement(
+    for workspaceId: UUID, from serverId: String, in sandboxes: [ServerSandbox]
+  ) -> Replacement {
+    for sandbox in sandboxes
+    where sandbox.createdOn == CloudSandboxClient.ownerDeviceId
+      && sandbox.workspaceId.flatMap(UUID.init(uuidString:)) == workspaceId
+    {
+      switch sandbox.resolvedState {
+      case .creating, .bootstrapping, .syncing, .cloning:
+        return .waiting
+      case .ready:
+        guard let deviceId = sandbox.deviceId else { return .waiting }
+        let destination = CodevisorMachine.cloudIdPrefix + deviceId
+        if destination != serverId { return .moved(destination) }
+      default:
+        continue
+      }
+    }
+    return .removed
+  }
+
   public static func relocate(
     _ previous: ChatSession,
     to relocated: ChatSession,

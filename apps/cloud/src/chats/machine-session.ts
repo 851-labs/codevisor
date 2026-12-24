@@ -1,4 +1,9 @@
-import { TranscriptPage, type OpenSessionRequest, type SessionSummary } from "@codevisor/api"
+import {
+  TranscriptPage,
+  type OpenSessionRequest,
+  type SessionSummary,
+  type UpdateSessionRequest
+} from "@codevisor/api"
 import { chatAddress, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import {
@@ -14,6 +19,7 @@ import type { AuthenticatedMachine } from "../machine-auth.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
 import { attentionSummary } from "./chat-attention.js"
 import { chatPage } from "./chat-read-routes.js"
+import type { ChatValues } from "./chat-unit.js"
 import { followSandbox } from "./follow-sandbox.js"
 import { decodeChatValues, initialChatValues } from "./postgres-chat-rows.js"
 
@@ -153,6 +159,48 @@ const decodeSession = async (
 
 type LoadedSession = Awaited<ReturnType<typeof loadSession>>
 
+export const saveSessionValues = async (
+  tx: CloudQueries,
+  { chatId, cipher }: SessionAccess,
+  values: ChatValues
+) => {
+  const sealedValues = await cipher.seal(chatAddress(chatId, "values"), JSON.stringify(values))
+  await tx.update(cloudChat).set({ sealedValues }).where(eq(cloudChat.chatId, chatId))
+}
+
+export const updateMachineSession = async (
+  tx: CloudQueries,
+  access: SessionAccess,
+  update: UpdateSessionRequest
+) => {
+  const loaded = await loadSession(tx, access, "update")
+  const { values, session } = loaded
+  const workspaceId = loaded.chat.workspaceId ?? session.workspaceId
+  if (
+    (update.workspaceId !== undefined &&
+      update.workspaceId.toLowerCase() !== workspaceId?.toLowerCase()) ||
+    (update.projectId !== undefined &&
+      update.projectId.toLowerCase() !== session.projectId.toLowerCase()) ||
+    (update.harnessId !== undefined && update.harnessId !== session.harnessId)
+  )
+    throw new SandboxFailure(409, "This session is bound to its sandbox workspace and harness")
+  const fallback = update.titleIntent === "fallback"
+  const placeholder = !values.titleIsUserSet && ["New Chat", "New Session"].includes(session.title)
+  const title = fallback && !placeholder ? session.title : (update.title ?? session.title)
+  const renamed =
+    update.title !== undefined &&
+    !fallback &&
+    (update.titleIntent === "rename" || title !== session.title)
+  if (!renamed && title === session.title && !update.labels) return sessionSummary(loaded)
+  const updated = { ...session, title, labels: update.labels ?? session.labels }
+  await saveSessionValues(tx, access, {
+    ...values,
+    session: updated,
+    titleIsUserSet: renamed || !!values.titleIsUserSet
+  })
+  return sessionSummary({ ...loaded, session: updated })
+}
+
 export const sessionSummary = ({
   chat,
   values,
@@ -170,6 +218,7 @@ export const sessionSummary = ({
   }
   return {
     ...session,
+    ...(chat.nextPosition > 0 && { agentSessionId: session.agentSessionId ?? chat.chatId }),
     serverId: chat.deviceId,
     workspaceId: chat.workspaceId ?? session.workspaceId,
     cwd: runnerStart.cwd,

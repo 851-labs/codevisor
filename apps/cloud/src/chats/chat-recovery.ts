@@ -9,7 +9,7 @@ import { Effect, Schema } from "effect"
 
 import type { AuthenticatedMachine } from "../machine-auth.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
-import { dispatchNextPrompt } from "./chat-prompts.js"
+import { dispatchNextPrompt, openPrompt, type PromptCommand } from "./chat-prompts.js"
 import { renderTouchedItems } from "./chat-render.js"
 import { cloudChatStore } from "./cloud-chat-store.js"
 import { decodeChatValues, postgresChatRows } from "./postgres-chat-rows.js"
@@ -92,6 +92,61 @@ interface Transfer {
   readonly deviceId: string
   readonly cwd?: string | undefined
   readonly sourceRemoved: boolean
+  readonly resumePrompt?: boolean
+}
+
+const continuation = async (
+  tx: CloudQueries,
+  cipher: ChatCipher,
+  chat: Chat,
+  assignmentId: string
+): Promise<PromptCommand | undefined> => {
+  const { chatId, livePromptId: promptId } = chat
+  if (!promptId) return undefined
+  const table = schema.cloudChatPrompt
+  const [prompt] = await tx
+    .select()
+    .from(table)
+    .where(and(eq(table.chatId, chatId), eq(table.promptId, promptId), eq(table.state, "sent")))
+  if (!prompt) throw new SandboxFailure(409, "The active prompt is missing")
+  const original = await openPrompt(cipher, prompt)
+  const progress = await interruptedProgress(tx, cipher, chat)
+  const text = [
+    "The sandbox disappeared during this task. Continue the interrupted turn on the replacement machine. Check the current checkout and any external effects before acting. Do not repeat completed actions. Ask if an irreversible step is uncertain.",
+    progress,
+    "Original request:",
+    original.text
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+  return {
+    type: "prompt",
+    promptId,
+    assignmentId,
+    text,
+    ...(original.attachments && { attachments: original.attachments })
+  }
+}
+
+const interruptedProgress = async (tx: CloudQueries, cipher: ChatCipher, chat: Chat) => {
+  if (!chat.currentItemId) return ""
+  const item = schema.cloudChatItem
+  const [row] = await tx
+    .select({ rendered: item.rendered })
+    .from(item)
+    .where(
+      and(
+        eq(item.chatId, chat.chatId),
+        eq(item.itemId, chat.currentItemId),
+        eq(item.role, "assistant")
+      )
+    )
+  if (!row?.rendered) return ""
+  const raw = await cipher.open(
+    chatAddress(chat.chatId, "rendered", chat.currentItemId),
+    row.rendered
+  )
+  return conversationRecap([decodeMessage(JSON.parse(raw))])
 }
 
 export const transferChat = async (tx: CloudQueries, cipher: ChatCipher, move: Transfer) => {
@@ -124,7 +179,11 @@ export const transferChat = async (tx: CloudQueries, cipher: ChatCipher, move: T
     .set({ deviceId, sealedValues, updatedAt: Date.now() })
     .where(eq(schema.cloudChat.chatId, chatId))
   const rows = postgresChatRows(tx, cipher, { ...chat, sealedValues })
+  let resume: PromptCommand | undefined
+  if (move.resumePrompt && move.sourceRemoved)
+    resume = await continuation(tx, cipher, chat, runnerStart.commandId)
   if (interrupted) {
+    if (resume) state.livePromptId = null
     await applyRuntimeEvent(
       {
         store: cloudChatStore(tx, rows, state, chat.deviceId),
@@ -139,7 +198,9 @@ export const transferChat = async (tx: CloudQueries, cipher: ChatCipher, move: T
       }
     )
   }
-  const command = await Effect.runPromise(dispatchNextPrompt(tx, cipher, rows, state, deviceId))
+  if (resume) state.livePromptId = resume.promptId
+  const command =
+    resume ?? (await Effect.runPromise(dispatchNextPrompt(tx, cipher, rows, state, deviceId)))
   await Effect.runPromise(renderTouchedItems(tx, cipher, rows))
   await tx.update(schema.cloudChat).set(state).where(eq(schema.cloudChat.chatId, chatId))
   const revision = rows.revision()

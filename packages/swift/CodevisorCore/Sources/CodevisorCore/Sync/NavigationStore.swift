@@ -191,6 +191,12 @@ public final class NavigationStore {
     executor.resume(machineId: machineId)
   }
 
+  func archiveSandboxWorkspace(_ workspace: Workspace, onAccepted: @escaping @MainActor () -> Void) {
+    outbox.enqueueArchive(workspaceId: workspace.id, machineId: workspace.serverId, onAccepted: onAccepted)
+    rebuild()
+    executor.resume(machineId: workspace.serverId)
+  }
+
   public var pendingIntents: [NavigationOutboxEntry] { outbox.entries }
 
   func withdrawExpectedSession(_ sessionId: UUID, machineId: String) {

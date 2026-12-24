@@ -79,7 +79,7 @@ export const startStandaloneRunner = async (
     sink: delivery.sinkFor,
     log
   })
-  const sessions = sessionRoutes(cloud, managed)
+  const sessions = sessionRoutes(cloud, commands.configure, managed)
   const uploads = uploadChatEvents({
     journal,
     post: sessions.post,

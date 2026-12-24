@@ -6,6 +6,7 @@ import { type HealthResponse, type Project, repoIdentityKey, type ServerInfo } f
 import { HttpFailure, stringField } from "@codevisor/machine-routes"
 import { Effect, Schema } from "effect"
 
+import { archiveBranch, rememberBranch } from "./branch-sync.js"
 import type { ChatBinding } from "./chat-bindings.js"
 import type { UploadClientOptions } from "./chat-upload-client.js"
 import type { ManagedProject } from "./standalone-config.js"
@@ -139,10 +140,21 @@ export const managedProject = (
       ]
     }
   }
-  return { account, project: record, discover, validateOpen }
+  const prepareArchive = async () => {
+    const branch = await archiveBranch(project.folderPath, !!project.repoUrl)
+    if (branch) await rememberBranch(project, cloud, branch)
+  }
+  return {
+    account,
+    project: record,
+    sandboxId: project.sandboxId,
+    prepareArchive,
+    discover,
+    validateOpen
+  }
 }
 
 export type ProjectRoutes = Pick<
   ReturnType<typeof managedProject>,
-  "discover" | "validateOpen" | "project"
+  "discover" | "validateOpen" | "project" | "sandboxId" | "prepareArchive"
 >

@@ -6,6 +6,22 @@ import Testing
 
 @MainActor
 struct NavigationOutboxTests {
+  @Test("Only an accepted sandbox archive changes the sidebar, and only once")
+  func deferredArchive() throws {
+    let outbox = NavigationOutbox(store: InMemoryStore())
+    var moves = 0
+    outbox.enqueueArchive(workspaceId: workspaceId, machineId: "m") { moves += 1 }
+    let request = try #require(outbox.entries.first)
+    outbox.inFlight.insert(request.id)
+    outbox.enqueueArchive(workspaceId: workspaceId, machineId: "m") { moves += 1 }
+    #expect(outbox.entries.count == 1)
+    #expect(outbox.entries(for: "m").isEmpty)
+    #expect(moves == 0)
+    outbox.markAccepted(request.id, cursor: 1, at: Date())
+    #expect(outbox.entries(for: "m").count == 1)
+    #expect(moves == 1)
+  }
+
   let workspaceId = UUID()
 
   @Test("An unsent change replaces the older one with the same key, keeping the order of different changes")
@@ -135,6 +151,28 @@ struct NavigationOutboxTests {
 
 @MainActor
 struct NavigationOutboxExecutorTests {
+  @Test("A refused archive leaves the workspace open and shows the reason")
+  func refusedArchive() async {
+    let workspace = Workspace(
+      name: "W", rootDirectory: "/w", serverId: "m", projectId: UUID(), centerTree: .leaf(PaneGroupState()),
+      isServerSynced: true)
+    let server = NavigationJournalServer(.fixture(cursor: 10))
+    server.onRequest { _ in throw CodevisorServerClientError.httpStatus(409, "Push your local commits.") }
+    let fixture = NavigationFixture()
+    await fixture.install(machineId: "m", workspaces: [workspace])
+    let reporter = ErrorReporter()
+    fixture.store.executor.reporter = reporter
+    fixture.store.executor.isMachineReady = { _ in true }
+    fixture.store.executor.clientProvider = { _ in server }
+    var moved = false
+    fixture.store.archiveSandboxWorkspace(workspace) { moved = true }
+    #expect(fixture.workspaces.workspace(id: workspace.id)?.isArchived == false)
+    await fixture.store.executor.idle(machineId: "m")
+    #expect(!moved)
+    #expect(fixture.workspaces.workspace(id: workspace.id)?.isArchived == false)
+    #expect(reporter.entries.first?.message == "Push your local commits.")
+  }
+
   @Test("Requests reach the machine in the order they were made, and only once it is ready")
   func fifoAndReadiness() async {
     let workspace = Workspace(

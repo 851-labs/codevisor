@@ -28,6 +28,7 @@ final class NavigationOutbox {
 
   private(set) var entries: [NavigationOutboxEntry]
   var inFlight: Set<UUID> = []
+  private var deferredArchives: [UUID: @MainActor () -> Void] = [:]
   private let store: any PersistenceStore
   private let persistenceOwner = UUID()
 
@@ -39,7 +40,16 @@ final class NavigationOutbox {
   }
 
   func entries(for machineId: String) -> [NavigationOutboxEntry] {
-    entries.filter { $0.machineId == machineId }
+    entries.filter { $0.machineId == machineId && deferredArchives[$0.id] == nil }
+  }
+
+  func enqueueArchive(workspaceId: UUID, machineId: String, onAccepted: @escaping @MainActor () -> Void) {
+    let intent = NavigationIntent.setWorkspaceArchived(workspaceId: workspaceId, isArchived: true)
+    guard !entries.contains(where: { $0.machineId == machineId && $0.intent == intent }) else { return }
+    let entry = NavigationOutboxEntry(machineId: machineId, intent: intent)
+    deferredArchives[entry.id] = onAccepted
+    entries.append(entry)
+    persist()
   }
 
   func enqueue(_ intent: NavigationIntent, machineId: String) {
@@ -53,6 +63,7 @@ final class NavigationOutbox {
         persist()
         return
       }
+      deferredArchives.removeValue(forKey: entries[index].id)
       entries[index].intent = intent
       entries[index].attempts = 0
     } else {
@@ -64,7 +75,9 @@ final class NavigationOutbox {
   func markAccepted(_ id: UUID, cursor: Int, at date: Date) {
     guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
     entries[index].state = .awaiting(cursor: cursor, acceptedAt: date)
+    let accepted = deferredArchives.removeValue(forKey: id)
     persist()
+    accepted?()
   }
 
   @discardableResult
@@ -133,6 +146,10 @@ final class NavigationOutbox {
   }
 
   private func persist() {
+    if !deferredArchives.isEmpty {
+      let retained = Set(entries.map(\.id))
+      deferredArchives = deferredArchives.filter { retained.contains($0.key) }
+    }
     let snapshot = entries
     let store = store
     PersistenceEncoding.enqueueLatest(owner: persistenceOwner, key: Self.storageKey, delay: 0) {

@@ -20,6 +20,7 @@ export const splitKey = (key: string): [string, string] => {
 
 export interface ChatValues {
   readonly session?: SessionSummary
+  readonly titleIsUserSet?: boolean
   readonly runnerStart?: typeof RunnerChatStartCommand.Type
   readonly values: Readonly<Record<string, string | null>>
   readonly usage: ChatUsage

@@ -26,6 +26,30 @@ interface SavedSandbox {
   readonly answer: unknown
 }
 
+export const finishWaitingDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  if ((await recipientsFor(deps, sandbox)).length === 0) return
+  const { destroyWaitsForDevice: _waiting, ...rest } = sandbox
+  await destroySandbox(deps, rest)
+}
+
+export const checkRunnerArchive = async (
+  deps: ManagerDeps,
+  sandbox: StoredSandbox,
+  deviceId: string,
+  workspaceId: string
+) => {
+  if (
+    !sandbox.runner ||
+    sandbox.state !== "ready" ||
+    sandbox.deviceId !== deviceId ||
+    sandbox.workspaceId !== workspaceId.toLowerCase()
+  )
+    throw new SandboxFailure(403, "Only the active runner can archive its workspace")
+  const activity = await deps.services.store.runnerActivity(deps.userId, deviceId)
+  if (activity.live)
+    throw new SandboxFailure(409, "Wait for the chat to finish before archiving its workspace")
+}
+
 export const destroySandbox = async (
   deps: ManagerDeps,
   sandbox: StoredSandbox,

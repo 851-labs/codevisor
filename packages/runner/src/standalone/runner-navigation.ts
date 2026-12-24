@@ -5,6 +5,7 @@ import {
   type Project
 } from "@codevisor/api"
 import type { MachineSessionRoutes } from "@codevisor/machine-routes"
+import { productionFoodWorktreeNames } from "@codevisor/worktrees"
 import { Schema } from "effect"
 
 const decode = Schema.decodeUnknownSync(Schema.Array(SessionSummary))
@@ -13,6 +14,11 @@ type ShellSocket = Parameters<ShellEvents>[1]
 
 const refreshInterval = 20_000
 const changeDelay = 750
+
+const workspaceHandle = (workspaceId: string) => {
+  const suffix = Number.parseInt(workspaceId.slice(-8), 16)
+  return productionFoodWorktreeNames[suffix % productionFoodWorktreeNames.length] ?? workspaceId
+}
 
 const snapshotFor = (
   project: Project,
@@ -40,7 +46,7 @@ const snapshotFor = (
         serverId: location.serverId,
         projectId: project.id,
         name: main.title || project.name,
-        handle: main.worktreeName || workspaceId,
+        handle: main.worktreeName || workspaceHandle(workspaceId),
         hasCustomName: false,
         rootDirectory: location.folderPath,
         isArchived: false,

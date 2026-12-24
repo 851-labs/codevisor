@@ -47,11 +47,37 @@ it("lists only chats attached to the current runner workspace with its durable i
       harnessId: "codex"
     }
   ])
+  await call("prompt", { text: "Hello" })
+  await nextCommand(machine)
+  await finishTurn(machine, id)
+  expect(await navigation.call("navigation")).toMatchObject([{ id, agentSessionId: id }])
   expect(await sessionClient(other, project.id).call("navigation")).toEqual([])
   expect(await sessionClient(machine).call("navigation")).toEqual([])
   expect(
     (await navigation.request("navigation", undefined, toBase64Url(new Uint8Array(32)))).status
   ).toBe(403)
+})
+
+it("accepts a first title and keeps explicit renames through stale native sync", async () => {
+  const token = await devLogin()
+  const machine = await connectMachine(token, "sync")
+  const { id, call, request, project, session } = sessionClient(machine)
+  await call("open", { session: { ...session, title: "New Chat" }, project })
+  const fallback = {
+    title: "First prompt",
+    titleIntent: "fallback",
+    workspaceId: session.workspaceId
+  }
+  expect(await call("update", fallback)).toMatchObject({ id, title: fallback.title })
+  const rename = { title: "New Chat", titleIntent: "rename" }
+  const other = sessionClient(await connectMachine(token, "other"), id)
+  expect((await other.request("update", rename)).status).toBe(404)
+  expect((await request("update", { ...rename, workspaceId: crypto.randomUUID() })).status).toBe(
+    409
+  )
+  await call("update", rename)
+  expect(await call("update", fallback)).toMatchObject({ id, title: rename.title })
+  expect(await call("open", { session })).toMatchObject({ session: { title: rename.title } })
 })
 
 it("keeps queue edits, delivery and event replay consistent while a turn runs", async () => {
@@ -102,4 +128,20 @@ it("keeps queue edits, delivery and event replay consistent while a turn runs", 
   const changes = page.events.filter((event) => event.kind === "session.queue.updated")
   expect(changes[0]?.payload).toMatchObject({ queue: [{ id: "a" }] })
   expect(changes.at(-1)?.payload).toEqual({ queue })
+})
+
+it("persists Codex settings for the same session and rejects other devices", async () => {
+  const token = await devLogin()
+  const machine = await connectMachine(token, "configured")
+  const { id, call, request, session, project } = sessionClient(machine)
+  await call("open", { session, project })
+  const model = { configId: "model", value: "gpt-test" }
+  const other = sessionClient(await connectMachine(token, "other"), id)
+  expect((await other.request("config", model)).status).toBe(404)
+  expect((await request("config", { ...model, configId: "unknown" })).status).toBe(400)
+  expect(await call("config", model)).toMatchObject({ configId: "model" })
+  await call("config", { configId: "effort", value: "high" })
+  expect(await call("open", { session })).toMatchObject({
+    session: { configSelections: { model: "gpt-test", effort: "high" } }
+  })
 })

@@ -55,6 +55,11 @@ const recordingRuntime = () => {
         )
         return true
       }),
+    setConfigOption: (id, key, value) =>
+      Effect.sync(() => {
+        calls.push(`config ${id} ${key} ${value}`)
+        return []
+      }),
     cancel: (sessionId) =>
       Effect.sync(() => {
         calls.push(`cancel ${sessionId}`)
@@ -100,6 +105,31 @@ const commandsFor = (
 const start = { type: "start", commandId: "s1", harnessId: "claude", cwd: "/work" } as const
 
 describe("chat commands", () => {
+  it("uses saved Codex settings before prompting and keeps later edits across restarts", async () => {
+    const dir = dataDir()
+    const { runtime, calls } = recordingRuntime()
+    const configSelections = { speed: "fast", effort: "high", model: "gpt-5.5" }
+    const first = commandsFor(dir, runtime, async () => ({
+      start: { ...start, harnessId: "codex", configSelections },
+      recap: ""
+    }))
+    const prompt = { type: "prompt", promptId: "first", text: "start" } as const
+    await first.commands.run("chat", prompt)
+    expect(calls).toEqual([
+      "create codex /work",
+      "config agent-1 model gpt-5.5",
+      "config agent-1 effort high",
+      "config agent-1 speed fast",
+      "prompt agent-1 start"
+    ])
+    const updated = { ...configSelections, effort: "low" }
+    await first.commands.configure("chat", "effort", async () => updated)
+    expect(calls.at(-1)).toBe("config agent-1 effort low")
+    const next = recordingRuntime()
+    await commandsFor(dir, next.runtime).commands.run("chat", { ...prompt, promptId: "second" })
+    expect(next.calls).toContain("config agent-1 effort low")
+  })
+
   it("recovers a chat on an empty disk once and continues in its new session", async () => {
     const directory = dataDir()
     const agent = recordingRuntime()

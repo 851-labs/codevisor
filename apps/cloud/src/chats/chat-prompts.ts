@@ -54,7 +54,10 @@ export const enqueuePrompt = async (
   })
 }
 
-const openPrompt = async (cipher: ChatCipher, row: typeof schema.cloudChatPrompt.$inferSelect) =>
+export const openPrompt = async (
+  cipher: ChatCipher,
+  row: typeof schema.cloudChatPrompt.$inferSelect
+) =>
   Schema.decodeUnknownSync(StoredPrompt)(
     JSON.parse(await cipher.open(promptAddress(row.chatId, row.promptId), row.sealed))
   )
