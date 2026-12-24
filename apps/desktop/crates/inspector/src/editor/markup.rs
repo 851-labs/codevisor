@@ -1,6 +1,6 @@
 mod links_menu;
 use super::{Source, links};
-use crate::{location::Location, paths, preview};
+use crate::{location::Location, preview};
 use desktop_core::Client;
 use desktop_ui::{column, muted, row};
 use gpui::{prelude::*, *};
@@ -26,7 +26,6 @@ pub(super) struct Markup {
     client: Client,
     location: Location,
     text: SharedString,
-    html: bool,
     scroll: ScrollHandle,
     menu: Option<links_menu::Menu>,
     images: HashMap<String, Entry>,
@@ -38,12 +37,8 @@ impl Markup {
     pub fn new(source: &Source, cx: &mut Context<Source>) -> Entity<Self> {
         let owner = cx.weak_entity();
         let text = source.editor.read(cx).value();
-        let html = matches!(
-            paths::extension(source.location.name()).as_str(),
-            "html" | "htm"
-        );
         let body = desktop_media::document::markdown_body(&text);
-        let text = if html || body.len() == text.len() {
+        let text = if body.len() == text.len() {
             text
         } else {
             body.to_owned().into()
@@ -62,7 +57,6 @@ impl Markup {
                 client: source.client.clone(),
                 location: source.location.clone(),
                 text,
-                html,
                 scroll: source.markup_scroll.clone(),
                 menu: None,
                 images: HashMap::new(),
@@ -116,14 +110,9 @@ impl Markup {
 
 impl Render for Markup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = if self.html {
-            TextView::html("html", self.text.clone())
-        } else {
-            markdown(self.text.clone())
-        };
         let images = cx.weak_entity();
         let owner = cx.weak_entity();
-        let view = view
+        let view = markdown(self.text.clone())
             .selectable(true)
             .image_source(move |uri| {
                 let images = images.clone();

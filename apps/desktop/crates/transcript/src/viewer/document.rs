@@ -44,6 +44,7 @@ pub(super) struct Document {
     text: SharedString,
     editor: Entity<EditorState>,
     scroll: ScrollHandle,
+    pub(super) html: Option<Entity<desktop_browser::HtmlPreview>>,
 }
 
 impl Document {
@@ -86,7 +87,10 @@ impl Document {
             }
             state
         });
+        let html = (format(file) == Some(Format::Html) && !text.is_empty())
+            .then(|| cx.new(|cx| desktop_browser::HtmlPreview::new(text.clone(), cx)));
         Self {
+            html,
             text,
             editor,
             scroll: ScrollHandle::new(),
@@ -126,6 +130,10 @@ fn line_offset(text: &str, line: u32) -> usize {
 }
 
 impl Viewer {
+    pub(super) fn html_file(&self) -> bool {
+        format(self.group.current()) == Some(Format::Html)
+    }
+
     pub(super) fn source_toggle(&self, cx: &App) -> Option<(&'static str, I)> {
         let show_source = if let Some(page) = self.page() {
             let state = page.read(cx).state;
@@ -198,7 +206,12 @@ impl TranscriptPane {
         };
         let id = ("rendered-document", viewer.group.index());
         let view = match rendered {
-            Some(Format::Html) => TextView::html(id, document.text.clone()),
+            Some(Format::Html) => {
+                return document.html.as_ref().map_or_else(
+                    || muted("HTML preview unavailable.", cx).into_any_element(),
+                    |html| html.clone().into_any_element(),
+                );
+            }
             Some(Format::Markdown) => {
                 let body = desktop_media::document::markdown_body(&document.text);
                 let body = if body.len() == document.text.len() {

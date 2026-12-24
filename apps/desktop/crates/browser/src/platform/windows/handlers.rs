@@ -2,11 +2,11 @@ use super::*;
 use crate::platform::keys;
 use ::windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 
-pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResult<()> {
+fn controls(b: &Browser, sender: &Events) -> WinResult<()> {
     let web = &b.web;
     let plugin = sender.plugin.is_some();
+    let browsing = !plugin && !sender.is_preview();
     let mut token = 0;
-    let loading = Rc::new(Loading::default());
     unsafe {
         let events = sender.clone();
         b.controller.add_AcceleratorKeyPressed(
@@ -20,7 +20,10 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
                         kind,
                         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
                             | COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
-                    ) && let Some(command) = shortcut(key, plugin)
+                    ) && !pressed(91)
+                        && !pressed(92)
+                        && let Some(command) =
+                            shortcut(key, &events, pressed(17), pressed(18), pressed(16))
                     {
                         args.SetHandled(true)?;
                         events.send(Event::Key(command));
@@ -33,14 +36,21 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
         let settings = web.Settings()?;
         settings.SetIsWebMessageEnabled(plugin)?;
         settings.SetAreHostObjectsAllowed(false)?;
-        settings.SetAreDevToolsEnabled(!plugin)?;
-        settings.SetAreDefaultContextMenusEnabled(!plugin)?;
-        settings.SetAreDefaultScriptDialogsEnabled(!plugin)?;
-        settings.SetIsStatusBarEnabled(!plugin)?;
+        settings.SetAreDevToolsEnabled(browsing)?;
+        settings.SetAreDefaultContextMenusEnabled(browsing)?;
+        settings.SetAreDefaultScriptDialogsEnabled(browsing)?;
+        settings.SetIsStatusBarEnabled(browsing)?;
         settings.SetIsZoomControlEnabled(false)?;
-        if !plugin {
-            links::install(web, sender.clone())?;
-        }
+    }
+    Ok(())
+}
+
+fn navigation(b: &Browser, sender: &Events) -> WinResult<Rc<Loading>> {
+    let web = &b.web;
+    let plugin = sender.plugin.is_some();
+    let loading = Rc::new(Loading::default());
+    let mut token = 0;
+    unsafe {
         let events = sender.clone();
         let pending = loading.clone();
         web.add_NavigationStarting(
@@ -182,12 +192,23 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
             })),
             &mut token,
         )?;
+    }
+    Ok(loading)
+}
+
+pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResult<()> {
+    controls(b, sender)?;
+    let web = &b.web;
+    let mut token = 0;
+    unsafe {
         match config {
+            Config::HtmlPreview => preview::install(b, sender)?,
             Config::Plugin {
                 launch,
                 pane_id,
                 dark,
             } => {
+                navigation(b, sender)?;
                 web.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
                     &DownloadStartingEventHandler::create(Box::new(|_, args| {
                         if let Some(args) = args {
@@ -226,6 +247,8 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
                 )?;
             }
             Config::Browser(proxy) => {
+                links::install(web, sender.clone())?;
+                let loading = navigation(b, sender)?;
                 download::install(web, sender, loading)?;
                 let proxy = proxy.clone();
                 web.cast::<ICoreWebView2_10>()?
@@ -282,11 +305,15 @@ pub(super) fn pressed(vk: i32) -> bool {
     unsafe { GetKeyState(vk) < 0 }
 }
 
-fn shortcut(key: u32, plugin: bool) -> Option<keys::Shortcut> {
-    if pressed(91) || pressed(92) {
-        return None;
-    }
+fn shortcut(
+    key: u32,
+    events: &Events,
+    control: bool,
+    alt: bool,
+    shift: bool,
+) -> Option<keys::Shortcut> {
     let name = match key {
+        27 => "escape",
         37 => "left",
         38 => "up",
         39 => "right",
@@ -304,5 +331,37 @@ fn shortcut(key: u32, plugin: bool) -> Option<keys::Shortcut> {
         48..=57 | 65..=90 => &char::from_u32(key)?.to_ascii_lowercase().to_string(),
         _ => return None,
     };
-    keys::shortcut(name, pressed(17), pressed(18), pressed(16), plugin)
+    if events.is_preview() {
+        keys::preview_shortcut(name, control, alt, shift)
+    } else {
+        keys::shortcut(name, control, alt, shift, events.plugin.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F, VK_F12, VK_M, VK_S};
+
+    #[test]
+    fn windows_preview_keys_reach_the_desktop_instead_of_browser_controls() {
+        let (sender, _receiver) = async_channel::unbounded();
+        let events = Events::new(sender, &Config::HtmlPreview);
+        for (vk, control, shift, key) in [
+            (VK_M, true, true, "m"),
+            (VK_F, true, false, "f"),
+            (VK_S, true, false, "s"),
+            (VK_ESCAPE, false, false, "escape"),
+        ] {
+            let Some(keys::Shortcut::Desktop(stroke)) =
+                shortcut(vk.0.into(), &events, control, false, shift)
+            else {
+                panic!("missing preview shortcut for {key}");
+            };
+            assert_eq!(stroke.key, key);
+            assert_eq!(stroke.modifiers.control, control);
+            assert_eq!(stroke.modifiers.shift, shift);
+        }
+        assert!(shortcut(VK_F12.0.into(), &events, false, false, false).is_none());
+    }
 }

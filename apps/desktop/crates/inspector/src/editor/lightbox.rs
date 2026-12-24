@@ -109,6 +109,9 @@ impl InspectorProfile {
             )
             .detach();
             source.reveal(file.line, file.line.is_none(), window, cx);
+            if media::Preview::document(source.location.name()) == Some(media::Preview::Html) {
+                source.focus(window, cx);
+            }
         });
         Some(page)
     }
@@ -173,6 +176,10 @@ impl Source {
             return;
         };
         match action {
+            PageAction::Cover(covered) => {
+                self.cover_media(covered, cx);
+                return;
+            }
             PageAction::StartEditing if state.can_edit && !state.editing && (page.current)(cx) => {
                 page.editing = true;
                 self.show_source();

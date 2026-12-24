@@ -110,12 +110,19 @@ impl TranscriptPane {
                 actions.build(menu, None, &file)
             })
             .on_open_change(cx.listener(|pane, open: &bool, _, cx| {
-                if let Some(Viewer {
-                    phase: Phase::Media(media),
-                    ..
-                }) = &pane.media.viewer
-                {
-                    media.update(cx, |viewer, cx| viewer.cover(*open, cx));
+                match pane.media.viewer.as_ref().map(|viewer| &viewer.phase) {
+                    Some(Phase::Media(media)) => {
+                        media.update(cx, |viewer, cx| viewer.cover(*open, cx))
+                    }
+                    Some(Phase::Workspace(page)) => page.update(cx, |_, cx| {
+                        cx.emit(desktop_media::document::PageAction::Cover(*open))
+                    }),
+                    Some(Phase::Text(document)) => {
+                        if let Some(html) = &document.html {
+                            html.update(cx, |view, cx| view.cover(*open, cx));
+                        }
+                    }
+                    _ => {}
                 }
             }));
         title_bar(&viewer.group.current().name, cx)

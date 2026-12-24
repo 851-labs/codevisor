@@ -1,10 +1,10 @@
-use super::super::cvb_page_closed;
-use super::{cvb_allow_popup, cvb_redirect_form, string};
+use super::super::{cvb_error, cvb_page_closed};
+use super::{cvb_allow, cvb_allow_popup, cvb_redirect_form, string};
 use crate::{
     BrowserLinkDestination, BrowserRoute,
     cookies::Profiles,
     navigation::Proxy,
-    platform::{Config, Event, Events},
+    platform::{Config, Event, Events, Failure},
 };
 use std::{
     ffi::{CStr, c_char, c_void},
@@ -27,6 +27,51 @@ fn browser() -> (Profiles, Events, async_channel::Receiver<Event>) {
     let mut events = Events::new(sender, &Config::Browser(proxy.clone()));
     events.enable_popups(Rc::new(proxy), profile);
     (profiles, events, receiver)
+}
+
+#[test]
+fn webkit_preview_allows_only_about_blank_main_frame_actions_and_responses() {
+    let (sender, inbox) = async_channel::unbounded();
+    let events = Events::new(sender, &Config::HtmlPreview);
+    let allow =
+        |url: &CStr, frame| unsafe { cvb_allow(&events, url.as_ptr(), frame, false, false, false) };
+    for frame in [0, 3] {
+        assert!(allow(c"about:blank", frame));
+        assert!(allow(c"about:blank#section", frame));
+        assert!(!allow(c"about:srcdoc", frame));
+        assert!(!allow(c"about:srcdoc#section", frame));
+        assert!(!allow(c"https://example.test/", frame));
+    }
+    for frame in [1, 2, u32::MAX] {
+        assert!(!allow(c"about:blank", frame));
+        assert!(!allow(c"about:blank#section", frame));
+        assert!(!allow(c"about:srcdoc", frame));
+    }
+    assert!(!unsafe { cvb_allow(&events, ptr::null(), 0, false, false, false) });
+    assert!(inbox.is_empty());
+}
+
+#[test]
+fn webkit_preview_failures_do_not_misreport_a_network_error() {
+    let (sender, inbox) = async_channel::unbounded();
+    let events = Events::new(sender, &Config::HtmlPreview);
+    cvb_error(&events, -1);
+    assert!(matches!(
+        inbox.try_recv(),
+        Ok(Event::Failed(Failure::Unavailable))
+    ));
+    cvb_error(&events, -2);
+    assert!(matches!(
+        inbox.try_recv(),
+        Ok(Event::Failed(Failure::Terminated))
+    ));
+
+    let (_profiles, browser, inbox) = browser();
+    cvb_error(&browser, -1);
+    assert!(matches!(
+        inbox.try_recv(),
+        Ok(Event::Failed(Failure::Network))
+    ));
 }
 
 #[test]

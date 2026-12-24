@@ -50,7 +50,25 @@ pub(crate) fn shortcut(
         | (true, true, false, "b" | "[" | "]" | "up" | "down" | "left" | "right") => {}
         _ => return None,
     }
-    Some(Shortcut::Desktop(Keystroke {
+    Some(desktop(key, control, alt, shift))
+}
+
+pub(crate) fn preview_shortcut(
+    key: &str,
+    control: bool,
+    alt: bool,
+    shift: bool,
+) -> Option<Shortcut> {
+    match (control, alt, shift, key) {
+        (false, false, false, "escape")
+        | (true, false, false, "s" | "f" | "g")
+        | (true, false, true, "m" | "g") => Some(desktop(key, control, alt, shift)),
+        _ => shortcut(key, control, alt, shift, true),
+    }
+}
+
+fn desktop(key: &str, control: bool, alt: bool, shift: bool) -> Shortcut {
+    Shortcut::Desktop(Keystroke {
         key: key.into(),
         key_char: None,
         modifiers: Modifiers {
@@ -59,12 +77,31 @@ pub(crate) fn shortcut(
             shift,
             ..Default::default()
         },
-    }))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_yield_to_file_and_shell_controls_but_leave_copy_to_the_page() {
+        for (key, ctrl, shift) in [
+            ("m", true, true),
+            ("f", true, false),
+            ("escape", false, false),
+            ("w", true, false),
+        ] {
+            assert!(matches!(
+                preview_shortcut(key, ctrl, false, shift),
+                Some(Shortcut::Desktop(_))
+            ));
+        }
+        for key in ["r", "l", "c"] {
+            assert!(preview_shortcut(key, true, false, false).is_none());
+        }
+        assert!(preview_shortcut("f12", false, false, false).is_none());
+    }
 
     #[test]
     fn web_content_keeps_text_editing_keys() {

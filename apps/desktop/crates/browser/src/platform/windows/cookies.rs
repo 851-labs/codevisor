@@ -4,7 +4,7 @@ use futures::channel::oneshot;
 
 impl WebView {
     fn manager(&self) -> Result<ICoreWebView2CookieManager> {
-        let b = self.inner.get().context("WebView2 unavailable")?;
+        let b = self.browsing().context("WebView2 unavailable")?;
         Ok(unsafe { b.web.cast::<ICoreWebView2_2>()?.CookieManager()? })
     }
 

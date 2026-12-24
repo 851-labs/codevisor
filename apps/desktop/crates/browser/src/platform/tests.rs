@@ -8,6 +8,7 @@ fn normalized_plugin_paths_are_rejected_at_each_ordinary_browser_entry_point() {
         plugin: None,
         password: None,
         popup: None,
+        preview: false,
     };
     for url in [
         "https://site.test/v1/a/../plugins/apps/view",
@@ -35,6 +36,7 @@ fn sign_in_return_only_signals_a_plain_top_level_callback() {
         plugin: None,
         password: None,
         popup: None,
+        preview: false,
     };
     for frame in [Frame::Child, Frame::Response] {
         assert!(!events.allow("codevisor://signed-in", frame));
@@ -66,6 +68,7 @@ fn native_downloads_cannot_import_plugin_content_or_display_credentials() {
         plugin: None,
         password: Some(Rc::from("synthetic-password")),
         popup: None,
+        preview: false,
     };
     for source in [
         "file:///tmp/test",
@@ -105,6 +108,7 @@ fn document_results_do_not_admit_other_queries_or_reflected_proxy_credentials() 
         plugin: None,
         password: Some(Rc::from("fake-credential")),
         popup: None,
+        preview: false,
     };
     let result = |page: &str| {
         serde_json::json!({
@@ -141,6 +145,7 @@ fn session_links_are_only_routed_from_top_level_navigation() {
         plugin: None,
         password: None,
         popup: None,
+        preview: false,
     };
     let target = "e90e88f6-a448-4b20-a9f3-205089c3eec5";
     let url = format!("codevisor://session/{target}");
@@ -178,6 +183,7 @@ fn popup_destinations_are_filtered_before_a_workspace_event_is_created() {
         plugin: None,
         password: Some(Rc::from("synthetic-credential")),
         popup: None,
+        preview: false,
     };
     for address in [
         "https://host/path/%73ynthetic-credential",
@@ -229,4 +235,45 @@ fn popup_destinations_are_filtered_before_a_workspace_event_is_created() {
     assert!(
         matches!(receiver.try_recv(), Ok(Event::Emit(BrowserEvent::OpenSession(id))) if id == "e90e88f6-a448-4b20-a9f3-205089c3eec5")
     );
+}
+
+#[test]
+fn previews_only_accept_in_memory_documents_and_cannot_issue_browser_actions() {
+    let (sender, receiver) = async_channel::unbounded();
+    let events = Events::new(sender, &Config::HtmlPreview);
+    let popup = Frame::popup(false, false, false);
+    for allowed in ["about:blank", "about:blank#part"] {
+        assert!(events.allow(allowed, Frame::Main));
+        assert!(events.allow(allowed, Frame::Response));
+        assert!(!events.allow(allowed, Frame::Child));
+        assert!(!events.allow(allowed, popup));
+        assert!(!events.allow_popup(allowed));
+    }
+    for url in [
+        "",
+        "file:///tmp/test",
+        "http://localhost:3000",
+        "https://example.test/v1/sessions/other",
+        "codevisor://open",
+        "about:blank?go=away",
+        "about:srcdoc",
+        "data:text/html,example",
+        "blob:https://example.test/token",
+    ] {
+        for frame in [Frame::Main, Frame::Child, Frame::Response, popup] {
+            assert!(!events.allow(url, frame), "{url}");
+        }
+        assert!(!events.allow_popup(url));
+        assert!(events.link(url).is_none());
+    }
+    events.closed_by_page();
+    events.message("about:blank", "{}");
+    events.evaluated(Query::Activity, 0, "[true]");
+    events.send(Event::Route(BrowserRoute::SignInReturn));
+    events.send(Event::CopyLink("https://example.test".into()));
+    assert!(receiver.is_empty());
+    events.send(Event::Ready);
+    assert!(matches!(receiver.try_recv(), Ok(Event::Ready)));
+    drop(receiver);
+    assert!(!events.allow("about:blank", Frame::Main));
 }

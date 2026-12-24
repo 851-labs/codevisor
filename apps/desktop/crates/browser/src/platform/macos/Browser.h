@@ -15,7 +15,21 @@ extern void cvb_error(const void *context, int code);
 extern void cvb_message(const void *context, const char *source, const char *json);
 extern void cvb_evaluated(const void *context, uint8_t query, uint64_t revision, const char *json);
 
-@interface CVBWebView : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
+typedef struct {
+    bool tab;
+    bool shift;
+    bool alt;
+} CVBModifiers;
+
+extern CVBModifiers CVBLinkModifiers(WKNavigationAction *action);
+extern BOOL CVBNavigationCancelled(NSError *error);
+
+@protocol CVBViewOwner <NSObject>
+@property(nonatomic, readonly) WKWebView *web;
+- (void)detach;
+@end
+
+@interface CVBWebView : NSObject <CVBViewOwner, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property(nonatomic, readonly) WKWebView *web;
 @property(nonatomic) const void *context;
 @property(nonatomic) BOOL plugin;
@@ -24,7 +38,6 @@ extern void cvb_evaluated(const void *context, uint8_t query, uint64_t revision,
 @property(nonatomic) BOOL observing;
 @property(nonatomic, copy) NSArray<NSString *> *linkCommands;
 - (instancetype)initWithConfiguration:(WKWebViewConfiguration *)configuration;
-- (void)detach;
 @end
 
 @interface CVBWebView (Downloads) <WKDownloadDelegate>

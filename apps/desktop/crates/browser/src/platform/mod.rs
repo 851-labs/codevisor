@@ -17,7 +17,7 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::WebView;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::reset;
+pub(crate) use linux::{inline_previews, reset};
 
 #[cfg(any(test, not(target_os = "macos")))]
 pub(crate) mod keys;
@@ -38,6 +38,7 @@ use url::Url;
 
 #[derive(Clone)]
 pub enum Config {
+    HtmlPreview,
     Browser(Proxy),
     Plugin {
         launch: Launch,
@@ -105,17 +106,34 @@ pub enum Failure {
     Redirects,
 }
 
+impl Event {
+    fn for_preview(&self) -> bool {
+        match self {
+            Self::Ready | Self::Failed(_) => true,
+            #[cfg(target_os = "windows")]
+            Self::Cancelled => true,
+            #[cfg(target_os = "linux")]
+            Self::PageFocused => true,
+            #[cfg(not(target_os = "macos"))]
+            Self::Key(keys::Shortcut::Desktop(_)) => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Events {
     sender: Sender<Event>,
     plugin: Option<Launch>,
     password: Option<Rc<str>>,
+    preview: bool,
     popup: Option<Rc<popup::PopupScope>>,
 }
 
 impl Events {
     pub fn new(sender: Sender<Event>, config: &Config) -> Self {
         let (plugin, password) = match config {
+            Config::HtmlPreview => (None, None),
             Config::Browser(proxy) => (None, Some(Rc::from(proxy.password.as_str()))),
             Config::Plugin { launch, .. } => (Some(launch.clone()), None),
         };
@@ -123,11 +141,19 @@ impl Events {
             sender,
             plugin,
             password,
+            preview: matches!(config, Config::HtmlPreview),
             popup: None,
         }
     }
 
+    pub fn is_preview(&self) -> bool {
+        self.preview
+    }
+
     pub fn send(&self, event: Event) {
+        if self.is_preview() && !event.for_preview() {
+            return;
+        }
         if self
             .popup
             .as_ref()
@@ -159,7 +185,7 @@ impl Events {
         name: String,
         transfer: Box<dyn crate::downloads::Transfer>,
     ) {
-        if self.plugin.is_some() {
+        if self.is_preview() || self.plugin.is_some() {
             return;
         }
         let Some(name) = self.download_name(source, name) else {
@@ -214,7 +240,7 @@ impl Events {
     }
 
     pub fn evaluated(&self, query: Query, revision: u64, data: &str) {
-        if self.plugin.is_some() || data.len() > 160 * 1024 {
+        if self.is_preview() || self.plugin.is_some() || data.len() > 160 * 1024 {
             return;
         }
         match query {
@@ -243,7 +269,8 @@ impl Events {
     }
 
     fn accepts_navigation(&self, text: &str) -> bool {
-        !self.reflects_password(text)
+        !self.is_preview()
+            && !self.reflects_password(text)
             && self
                 .popup
                 .as_ref()
@@ -251,6 +278,11 @@ impl Events {
     }
 
     pub fn allow(&self, text: &str, frame: Frame) -> bool {
+        if self.is_preview() {
+            return !self.sender.is_closed()
+                && matches!(frame, Frame::Main | Frame::Response)
+                && (text == "about:blank" || text.starts_with("about:blank#"));
+        }
         if !self.accepts_navigation(text) {
             return false;
         }

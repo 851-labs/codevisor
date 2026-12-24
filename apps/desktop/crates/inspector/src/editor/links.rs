@@ -1,12 +1,6 @@
+use super::media::Preview;
 use crate::{FileRoute, location::Location, paths};
 use percent_encoding::percent_decode_str;
-
-pub(super) fn has_markup(name: &str) -> bool {
-    matches!(
-        paths::extension(name).as_str(),
-        "md" | "mdx" | "markdown" | "html" | "htm"
-    )
-}
 
 pub(super) fn route(source: &Location, target: &str) -> Option<FileRoute> {
     let (file, line) = resolve(source, target)?;
@@ -32,7 +26,7 @@ impl FileRoute {
 }
 
 fn reveal(file: Location, line: Option<u32>) -> FileRoute {
-    let rendered = line.is_none() && has_markup(file.name());
+    let rendered = line.is_none() && Preview::document(file.name()).is_some();
     FileRoute::Reveal {
         path: file.path,
         line,
@@ -240,6 +234,14 @@ mod tests {
                 true,
             ),
             ("/repo", "index.md", Some(14), "/repo/index.md", false),
+            (
+                "/repo",
+                "site/Index.HTM",
+                None,
+                "/repo/site/Index.HTM",
+                true,
+            ),
+            ("/repo", "page.html", Some(7), "/repo/page.html", false),
             ("/repo", "a#L23", None, "/repo/a#L23", false),
             ("/repo", "name:45", None, "/repo/name:45", false),
             ("/repo", "a%25.md", None, "/repo/a%25.md", true),

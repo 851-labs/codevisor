@@ -93,6 +93,7 @@ impl Events {
             sender,
             plugin: None,
             password: self.password.clone(),
+            preview: false,
             popup: Some(Rc::new(PopupScope {
                 proxy: opener.proxy.clone(),
                 profile: opener.profile.clone(),

@@ -21,7 +21,11 @@ pub(super) struct Link(String);
 
 impl Events {
     pub(super) fn link(&self, text: &str) -> Option<Link> {
-        if self.plugin.is_some() || text.len() > 16 * 1024 || self.reflects_password(text) {
+        if self.is_preview()
+            || self.plugin.is_some()
+            || text.len() > 16 * 1024
+            || self.reflects_password(text)
+        {
             return None;
         }
         let url = location::document(text).filter(location::shareable)?;
@@ -63,6 +67,7 @@ mod tests {
             plugin: None,
             password: Some(Rc::from("test-key")),
             popup: None,
+            preview: false,
         };
         for private in [
             "javascript:alert(1)",

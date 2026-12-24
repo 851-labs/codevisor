@@ -4,6 +4,8 @@ mod embedded;
 mod keyboard;
 mod policy;
 mod popup;
+mod preview;
+mod sandbox;
 mod stores;
 mod wayland;
 
@@ -39,6 +41,22 @@ struct Page {
 
 struct Visible(Rc<gtk::Window>, Weak<gpui::AnyWindowHandle>);
 
+pub(crate) fn inline_previews() -> bool {
+    if !sandbox::available() {
+        return false;
+    }
+    if gtk::is_initialized() {
+        return gtk::is_initialized_main_thread()
+            && gtk::gdk::Display::default().is_some_and(|display| {
+                !display.is_closed() && display.type_().name().contains("X11")
+            });
+    }
+    let gpui::WindowingRequest::Windowed(environment) = x11::windowing() else {
+        return false;
+    };
+    environment.guess_compositor() == "X11"
+}
+
 fn attached(attachment: &Weak<gpui::AnyWindowHandle>, window: &Window) -> bool {
     attachment
         .upgrade()
@@ -73,6 +91,16 @@ impl Drop for Page {
 
 impl WebView {
     pub fn new(config: &Config, events: Events, window: &mut Window, cx: &mut App) -> Result<Self> {
+        anyhow::ensure!(
+            events.is_preview() == matches!(config, Config::HtmlPreview),
+            "Mismatched WebKit preview configuration"
+        );
+        if events.is_preview() {
+            anyhow::ensure!(
+                inline_previews(),
+                "Sandboxed inline HTML previews are unavailable"
+            );
+        }
         let pump = x11::pump(cx)?;
         let context = stores::context(config, cx)?;
         let page = web_view(config, &context, events, None, &pump)?;
@@ -116,10 +144,23 @@ impl WebView {
     }
 
     pub fn navigate(&self, url: &Url) {
+        if self.page.events.is_preview() {
+            return;
+        }
         self.page.web.load_uri(url.as_str());
     }
 
+    pub fn load_preview(&self, document: &str) -> Result<()> {
+        anyhow::ensure!(self.page.events.is_preview(), "Expected an HTML preview");
+        anyhow::ensure!(!document.contains('\0'), "Invalid HTML preview document");
+        self.page.web.load_html(document, None);
+        Ok(())
+    }
+
     pub fn perform(&self, action: Action) {
+        if self.page.events.is_preview() {
+            return;
+        }
         let web = &self.page.web;
         match action {
             Action::Back => web.go_back(),
@@ -139,6 +180,9 @@ impl WebView {
     }
 
     pub fn script(&self, script: &str) {
+        if self.page.events.is_preview() {
+            return;
+        }
         self.page.web.evaluate_javascript(
             script,
             None,
@@ -150,6 +194,9 @@ impl WebView {
 
     pub fn evaluate(&self, query: super::Query, revision: u64, script: &str) {
         use javascriptcore::ValueExt;
+        if self.page.events.is_preview() {
+            return;
+        }
         let events = self.page.events.clone();
         self.page.web.evaluate_javascript(
             script,
@@ -177,11 +224,16 @@ fn web_view(
     let manager = UserContentManager::new();
     let builder = webkit2gtk::WebView::builder().user_content_manager(&manager);
     let (builder, initial) = match popup {
+        Some(_) if events.is_preview() => anyhow::bail!("HTML previews cannot open popups"),
         Some((parent, navigation)) => (builder.related_view(parent), Some(navigation)),
         None => (builder.web_context(context), None),
     };
-    let web = builder.build();
-    let private = matches!(config, Config::Plugin { .. });
+    let web = if events.is_preview() {
+        preview::build(builder, context)?
+    } else {
+        builder.build()
+    };
+    let private = !matches!(config, Config::Browser(_));
     let storage = web
         .website_data_manager()
         .context("Missing WebKit storage")?;
@@ -219,6 +271,7 @@ fn install_script(
     events: &Events,
 ) -> Result<()> {
     let (source, frames) = match config {
+        Config::HtmlPreview => return Ok(()),
         Config::Browser(_) => (
             include_str!("../routing.js").to_string(),
             UserContentInjectedFrames::AllFrames,
@@ -265,6 +318,9 @@ impl Page {
             .map_err(|_| anyhow::anyhow!("Missing window handle"))?;
         anyhow::ensure!(self.web.parent().is_none(), "WebKit view already mounted");
         let surface = match handle.as_raw() {
+            RawWindowHandle::Wayland(_) if self.events.is_preview() => {
+                anyhow::bail!("HTML previews require X11 embedding")
+            }
             RawWindowHandle::Wayland(_) => Surface::Companion(wayland::Companion::new(
                 &self.web,
                 &self.events,

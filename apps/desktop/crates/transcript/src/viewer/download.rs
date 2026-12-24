@@ -7,8 +7,9 @@ use gpui_kit_assets::IconName as I;
 
 impl Viewer {
     fn inline_status(&self) -> bool {
-        cfg!(any(target_os = "windows", target_os = "linux"))
-            && matches!(self.group.current().preview, Preview::Media(kind) if !kind.is_picture())
+        self.html_file()
+            || cfg!(any(target_os = "windows", target_os = "linux"))
+                && matches!(self.group.current().preview, Preview::Media(kind) if !kind.is_picture())
     }
 }
 
