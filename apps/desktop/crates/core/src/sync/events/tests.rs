@@ -104,6 +104,25 @@ fn update_status_preserves_the_channel_and_does_not_mask_future_events() {
 }
 
 #[test]
+fn changes_to_hosts_and_profiles_invalidate_sandbox_choices_only_once_per_frame() {
+    let mut events = Events::new("server", 0);
+    for (index, namespace) in ["sandbox-accounts", "sandbox-profiles"]
+        .into_iter()
+        .enumerate()
+    {
+        let message = serde_json::to_vec(&serde_json::json!({
+            "serverId":"server","id":index+1,"kind":"sync.changed","payload":{"namespace":namespace}
+        }))
+        .unwrap();
+        assert!(matches!(
+            events.decode(&message).unwrap(),
+            Some(Update::SandboxProfiles)
+        ));
+        assert!(events.decode(&message).unwrap().is_none());
+    }
+}
+
+#[test]
 fn voice_gating_follows_feature_flag_changes_without_reloading_on_every_sync() {
     let mut events = Events::new("server", 0);
     let prefs = br#"{"serverId":"server","id":1,"kind":"sync.changed","payload":{"namespace":"client-preferences"}}"#;

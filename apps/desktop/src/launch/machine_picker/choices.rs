@@ -36,7 +36,7 @@ impl Choice {
                     (m.name.as_str(), machine_icon(m))
                 }),
             Self::Sandbox(id) => catalog.profile(id).map_or(("Sandbox", IconName::Box), |p| {
-                (p.name.as_str(), vendor_icon(p))
+                (p.name.as_str(), sandbox_icon(&p.provider))
             }),
         }
     }
@@ -77,7 +77,7 @@ impl Item {
 
     fn sandbox(profile: SandboxProfile) -> Self {
         Self {
-            icon: vendor_icon(&profile),
+            icon: sandbox_icon(&profile.provider),
             choice: Choice::Sandbox(profile.id),
             search: format!(
                 "sandboxes {} {}",
@@ -144,8 +144,8 @@ fn machine_icon(machine: &ChatMachine) -> IconName {
     }
 }
 
-fn vendor_icon(profile: &SandboxProfile) -> IconName {
-    match profile.provider.as_str() {
+pub(crate) fn sandbox_icon(provider: &str) -> IconName {
+    match provider {
         "tart" => IconName::Laptop,
         "apple-container" => IconName::Container,
         "tart-orchard" => IconName::Server,

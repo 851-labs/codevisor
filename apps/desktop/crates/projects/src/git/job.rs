@@ -67,17 +67,44 @@ impl Job {
         }
         match self {
             Self::Clone(request) => clone(target, &request, updates, cancel).await,
-            Self::SignIn(host) => sign_in(target, &host, updates, cancel).await,
+            Self::SignIn(host) => sign_in(target, &host, updates, &mut cancel).await,
         }
     }
 }
 
-async fn sign_in(
-    target: &Destination,
+pub(super) trait JobTarget {
+    fn checked(&self) -> Result<&Client>;
+    async fn for_cancel(&self) -> Result<&Client>;
+
+    async fn for_poll(&self) -> Result<&Client> {
+        self.checked()
+    }
+
+    fn validate_flow(&self, _: &Flow) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl JobTarget for Destination {
+    fn checked(&self) -> Result<&Client> {
+        Destination::checked(self)
+    }
+
+    async fn for_cancel(&self) -> Result<&Client> {
+        self.route.verified().await?;
+        self.checked()
+    }
+}
+
+pub(super) async fn sign_in(
+    target: &impl JobTarget,
     host: &str,
     updates: &Updates,
-    mut cancel: Cancel,
+    cancel: &mut Cancel,
 ) -> Result<Outcome> {
+    if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+        return Ok(Outcome::Cancelled);
+    }
     let mut flow: Flow = target
         .checked()?
         .post("/v1/git/auth/login", &json!({ "host": host }))
@@ -92,6 +119,7 @@ async fn sign_in(
                 && flow.host.eq_ignore_ascii_case(host),
             "Unexpected Git sign-in response."
         );
+        target.validate_flow(&flow)?;
         let update = match flow.state {
             Login::Starting { installing } => Update::Installing(installing),
             Login::Waiting {
@@ -113,23 +141,22 @@ async fn sign_in(
         let _ = updates.send(update).await;
         flow = tokio::select! {
             biased;
-            signal = &mut cancel => return cancel_job(target, &path, signal).await,
+            signal = &mut *cancel => return cancel_job(target, &path, signal).await,
             next = async {
                 sleep(Duration::from_secs(1)).await;
-                target.checked()?.get(&path).await
+                target.for_poll().await?.get(&path).await
             } => next?,
         };
     }
 }
 
 async fn cancel_job(
-    target: &Destination,
+    target: &impl JobTarget,
     path: &str,
     signal: Result<(), oneshot::error::RecvError>,
 ) -> Result<Outcome> {
     if signal.is_ok() && target.checked().is_ok() {
-        target.route.verified().await?;
-        target.checked()?.delete::<()>(path).await?;
+        target.for_cancel().await?.delete::<()>(path).await?;
     }
     Ok(Outcome::Cancelled)
 }

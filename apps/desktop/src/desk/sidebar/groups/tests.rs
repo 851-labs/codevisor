@@ -4,12 +4,16 @@ use serde_json::json;
 
 const SECTION: Uuid = Uuid::from_u128(82);
 
+pub(in crate::desk::sidebar) fn connection() -> desktop_core::ConnectionId {
+    desktop_core::Client::new("http://127.0.0.1:3000", None)
+        .unwrap()
+        .connection_id()
+}
+
 pub(in crate::desk::sidebar) fn pending(server: &str, id: u128) -> PendingRow {
     PendingRow {
         id: Uuid::from_u128(id),
-        owner: desktop_core::Client::new("http://127.0.0.1:3000", None)
-            .unwrap()
-            .connection_id(),
+        owner: connection(),
         server: server.into(),
         workspace: None,
         project: Some("p".into()),

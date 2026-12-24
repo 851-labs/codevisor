@@ -15,7 +15,7 @@ pub(crate) struct Route {
 }
 
 impl Route {
-    pub(super) fn identity(&self) -> Option<Destination> {
+    pub(in crate::launch) fn identity(&self) -> Option<Destination> {
         Some(Destination {
             server: self.machine.id.clone(),
             scope: Some(self.scope.clone()),

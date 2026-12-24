@@ -32,6 +32,12 @@ impl Desk {
     pub(super) fn group_header(&self, group: &Group<'_>, cx: &Context<Self>) -> AnyElement {
         let (title, glyph) = match &group.id {
             Id::Project(_) => (group.title.as_str(), IconName::Folder),
+            Id::SandboxProfile(_) => (
+                group.title.as_str(),
+                group.sandbox.map_or(IconName::Box, |profile| {
+                    crate::launch::sandbox_icon(&profile.provider)
+                }),
+            ),
             Id::Machine(id) if *id == self.machine.id => (group.title.as_str(), IconName::Monitor),
             Id::Machine(id) => self
                 .peers
@@ -97,6 +103,20 @@ impl Desk {
         if self.loading || self.offline.is_some() {
             return None;
         }
+        if let Id::SandboxProfile(id) = &group.id {
+            let profile = group.sandbox.filter(|profile| &profile.profile_id == id)?;
+            let connection = profile.owner?;
+            let owner = self.sidebar_desk(connection, cx)?;
+            if !owner.sandbox_owner(profile) {
+                return None;
+            }
+            return Some(NewChatTarget {
+                connection,
+                machine: owner.machine.id.clone(),
+                project: None,
+                sandbox: Some(Box::new(profile.clone())),
+            });
+        }
         let preferred = self
             .home
             .read(cx)
@@ -149,6 +169,20 @@ impl Desk {
             return;
         };
         let connection = chat.connection;
+        if let Some(group) = chat.sandbox {
+            if connection == self.client.connection_id() {
+                self.open_sandbox_chat(&group, w, cx);
+            } else {
+                self.send_to_peer(
+                    PeerTarget {
+                        connection,
+                        action: PeerAction::SandboxChat(group),
+                    },
+                    cx,
+                );
+            }
+            return;
+        }
         if let Some(peer) = self.peer(connection)
             && peer.read(cx).client.is_runner()
         {
@@ -295,6 +329,7 @@ struct NewChatTarget {
     connection: ConnectionId,
     machine: String,
     project: Option<Selection>,
+    sandbox: Option<Box<desktop_machines::SandboxGroup>>,
 }
 
 impl NewChatTarget {
@@ -361,6 +396,7 @@ impl NewChatTarget {
         Self {
             connection,
             machine: machine.into(),
+            sandbox: None,
             project: project.map(|project| Selection {
                 id: project.id.clone(),
                 name: project.name.clone(),
@@ -377,6 +413,7 @@ impl NewChatTarget {
         current.filter(|next| {
             self.connection == next.connection
                 && self.machine == next.machine
+                && self.sandbox == next.sandbox
                 && self.project.as_ref().map(|p| &p.id) == next.project.as_ref().map(|p| &p.id)
         })
     }

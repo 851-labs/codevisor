@@ -6,7 +6,7 @@ use gpui_component::popover::Popover;
 impl Launcher {
     fn machine_choice(&self) -> Choice {
         match &self.draft.sandbox {
-            Some(plan) => Choice::Sandbox(plan.profile.clone()),
+            Some(plan) => Choice::Sandbox(plan.choice.profile.clone()),
             None => Choice::Machine(self.draft.machine.clone()),
         }
     }

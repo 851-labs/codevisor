@@ -112,7 +112,7 @@ impl Launcher {
         self.send_error = None;
         self.error = None;
         if self.draft.sandbox.is_some() {
-            self.submit_sandbox(request, window, cx);
+            self.review_sandbox(request, window, cx);
         } else {
             self.send_on(request, window, cx);
         }

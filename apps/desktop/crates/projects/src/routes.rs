@@ -1,7 +1,7 @@
 use std::sync::{Arc, OnceLock, Weak};
 
-use anyhow::{Result, ensure};
-use desktop_core::{Client, ConnectionId};
+use anyhow::{Context as _, Result, ensure};
+use desktop_core::{Client, ConnectionId, navigation, sync};
 use serde::Deserialize;
 
 #[cfg(test)]
@@ -25,6 +25,7 @@ pub(crate) struct Route {
     pub name: Option<String>,
     pub client: Client,
     instance: Arc<Instance>,
+    expected: Option<Arc<navigation::Machine>>,
     grant: Weak<()>,
 }
 
@@ -41,6 +42,53 @@ struct Host {
 }
 
 impl Routes {
+    pub fn pinned_pair(
+        (composer, source): (navigation::Machine, Client),
+        (host, target): (navigation::Machine, Client),
+    ) -> Result<(Self, Route)> {
+        let home = source.connection_id();
+        let destination = target.connection_id();
+        let shared = home == destination;
+        let mut choices = vec![(composer.id.clone(), composer.name.clone(), source)];
+        if shared {
+            ensure!(
+                composer.id == host.id
+                    && composer.machine_id == host.machine_id
+                    && composer.name == host.name,
+                "{CHANGED}"
+            );
+        } else {
+            let first = composer.machine_id.as_deref().context(CHANGED)?;
+            let second = host.machine_id.as_deref().context(CHANGED)?;
+            ensure!(!first.eq_ignore_ascii_case(second), "{CHANGED}");
+            choices.push((host.id.clone(), host.name.clone(), target));
+        }
+
+        let mut hosts = verified_hosts(&choices, &[]);
+        let mut pin = |id, machine| -> Result<Route> {
+            let host = hosts
+                .iter_mut()
+                .find(|host| host.route.client.connection_id() == id)
+                .context(CHANGED)?;
+            host.route.pin(machine)?;
+            Ok(host.route.clone())
+        };
+        let current = pin(home, composer)?;
+        let target = if shared {
+            current.clone()
+        } else {
+            pin(destination, host)?
+        };
+        Ok((
+            Self {
+                home,
+                current,
+                hosts,
+            },
+            target,
+        ))
+    }
+
     pub fn new(client: Client, machine: Option<String>) -> Self {
         let home = client.connection_id();
         let host = Host::new(client, machine, None);
@@ -122,6 +170,7 @@ impl Host {
             id,
             name,
             instance: Arc::new(Instance::new()),
+            expected: None,
             grant: Arc::downgrade(&grant),
         };
         Self { route, grant }
@@ -129,6 +178,19 @@ impl Host {
 }
 
 impl Route {
+    fn pin(&mut self, expected: navigation::Machine) -> Result<()> {
+        let client = self.checked()?;
+        ensure!(
+            self.id.as_ref() == Some(&expected.id)
+                && expected.machine_id.as_deref().is_some_and(valid_id)
+                && !client.is_runner()
+                && client.machine_scope(&expected).is_some(),
+            "{CHANGED}"
+        );
+        self.expected = Some(Arc::new(expected));
+        Ok(())
+    }
+
     pub fn same(&self, other: &Self) -> bool {
         self.grant.ptr_eq(&other.grant)
     }
@@ -143,7 +205,9 @@ impl Route {
     }
 
     pub async fn verified(&self) -> Result<&Client> {
-        if self.name.is_some() {
+        if let Some(expected) = &self.expected {
+            sync::verify_machine(self.checked()?.clone(), expected).await?;
+        } else if self.name.is_some() {
             let identity = self.checked()?.get::<Identity>("/v1/info").await?;
             self.identify(identity)?;
         }
@@ -191,6 +255,7 @@ fn verified_hosts(routes: &[Machine], existing: &[Host]) -> Vec<Host> {
         let mut host = Host::new(client.clone(), Some(id.clone()), Some(label));
         if let Some(known) = known {
             host.route.instance = known.route.instance.clone();
+            host.route.expected = known.route.expected.clone();
         }
         hosts.push(host);
     }

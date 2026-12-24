@@ -37,6 +37,7 @@ impl Desk {
                 nav: &desk.nav,
                 state: &desk.state,
                 machine: &desk.machine,
+                sandbox: desk.sandbox_group(),
                 sections: &desk.sections.data,
             })
             .collect()

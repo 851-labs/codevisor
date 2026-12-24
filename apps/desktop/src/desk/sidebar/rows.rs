@@ -65,6 +65,7 @@ fn pending_row(
     pending: &PendingRow,
     group: &Id,
     settings: &ServerState,
+    machine: Option<&Desk>,
     cx: &Context<Desk>,
 ) -> Stateful<Div> {
     let (owner, id) = (pending.owner, pending.id);
@@ -97,6 +98,9 @@ fn pending_row(
     .group("pending-draft")
     .aria_description(pending.status)
     .on_click(cx.listener(move |desk, _, w, cx| desk.open_pending(owner, id, w, cx)))
+    .when_some(machine, |line, desk| {
+        line.child(desk.machine_detail(id, cx))
+    })
     .when(!pending.busy, |line| {
         line.child(
             row()
@@ -163,6 +167,8 @@ impl Desk {
         }
         for group in &listing.groups {
             let closed = group.closed;
+            let show_machine =
+                state.row_details.contains(&RowDetail::Machine) && !listing.names_machine(group);
             elements.push(self.section_header(group, cx));
             for (row_index, item) in listing.visible_rows(group).enumerate() {
                 let focused = item.selected;
@@ -177,7 +183,8 @@ impl Desk {
                         if reveal && focused {
                             self.sections.scroll.scroll_to_item(offset + elements.len());
                         }
-                        let line = pending_row(pending, &group.id, state, cx);
+                        let machine = show_machine.then(|| indices[pending.server.as_str()].0);
+                        let line = pending_row(pending, &group.id, state, machine, cx);
                         elements.push(position(line).into_any_element());
                         continue;
                     }
@@ -192,8 +199,12 @@ impl Desk {
                     self.sections.scroll.scroll_to_item(offset + elements.len());
                 }
                 let target = Row::new(connection, workspace, None);
-                let line =
-                    position(desk.workspace_row(workspace, selected, &tabs, &group.id, state, cx));
+                let line = desk
+                    .workspace_row(workspace, selected, &tabs, &group.id, state, cx)
+                    .when(show_machine, |line| {
+                        line.child(desk.machine_detail(&workspace.id, cx))
+                    });
+                let line = position(line);
                 let line = if workspace.is_archived || depth != 0 || desk.client.is_runner() {
                     line
                 } else {
@@ -252,9 +263,12 @@ impl Desk {
                         .cursor_pointer()
                         .child(muted("Show More", cx))
                         .on_click(cx.listener(|desk, _, _, cx| {
-                            let visible =
-                                desk.listing(cx).groups.last().map_or(0, |g| g.roots.len());
-                            desk.sections.limit = visible + groups::PAGE;
+                            let Some(archive) = desk.listing(cx).groups.into_iter().find(|group| {
+                                group.id == Id::Archive && group.more && !group.closed
+                            }) else {
+                                return;
+                            };
+                            desk.sections.limit = archive.roots.len() + groups::PAGE;
                             cx.notify();
                         }))
                         .into_any_element(),
@@ -338,20 +352,16 @@ impl Desk {
                     })),
             )
         })
-        .when(
-            settings.row_details.contains(&RowDetail::Machine) && !matches!(group, Id::Machine(_)),
-            |d| {
-                let name = self.machine.name.clone();
-                d.child(
-                    div()
-                        .id(format!("machine-{id}"))
-                        .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
-                        .child(
-                            icon(IconName::HardDrive, 14.).text_color(cx.theme().muted_foreground),
-                        ),
-                )
-            },
-        )
+    }
+
+    fn machine_detail(&self, id: impl std::fmt::Display, cx: &App) -> Stateful<Div> {
+        let name = self.machine.name.clone();
+        div()
+            .id(format!("machine-{}-{id}", self.machine.id))
+            .role(Role::Label)
+            .aria_label(format!("On {name}"))
+            .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
+            .child(icon(IconName::HardDrive, 14.).text_color(cx.theme().muted_foreground))
     }
 
     fn tab_row(

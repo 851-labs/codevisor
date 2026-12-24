@@ -15,6 +15,7 @@ pub enum Update {
     UpdateRun,
     FirstRun,
     FeatureFlags,
+    SandboxProfiles,
     Availability { channel: String, available: bool },
     Mcp { id: Option<String> },
     PluginSubscriptions { session_id: Option<String> },

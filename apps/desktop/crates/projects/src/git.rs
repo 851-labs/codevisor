@@ -2,6 +2,7 @@ mod api;
 mod checkout;
 mod job;
 mod progress;
+mod sandbox;
 mod view;
 
 use std::collections::VecDeque;
@@ -29,6 +30,7 @@ use crate::{
 };
 
 pub(crate) use checkout::Checkout;
+pub use sandbox::{SandboxGit, SandboxSignIn, SandboxSignInEvent};
 
 pub(crate) struct CloneSheet {
     target: Destination,

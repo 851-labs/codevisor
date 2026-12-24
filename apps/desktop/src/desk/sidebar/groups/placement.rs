@@ -1,12 +1,13 @@
-use super::{Group, Id, PendingRow, Source, repo};
+use super::{Group, Id, Listing, PendingRow, SandboxGroup, Source, repo};
 use crate::profile::{Grouping, ServerState};
-use desktop_core::navigation::{Machine, Project};
+use desktop_core::navigation::Project;
 use std::collections::HashMap;
 
 pub(super) struct MainGroups<'a> {
     state: &'a ServerState,
     grouping: Grouping,
     single_machine: bool,
+    profiles: HashMap<&'a str, Option<&'a SandboxGroup>>,
     projects: HashMap<(&'a str, &'a str), &'a Project>,
     primary: HashMap<&'a str, (&'a str, &'a Project)>,
     list: Group<'a>,
@@ -31,18 +32,37 @@ impl<'a> MainGroups<'a> {
                 grouping
             },
             single_machine: sources.len() == 1,
+            profiles: HashMap::new(),
             projects: HashMap::new(),
             primary: HashMap::new(),
             list,
             nested: Vec::new(),
             index: HashMap::new(),
         };
-        if groups.grouping == Grouping::Project {
-            for source in sources {
-                groups.index_projects(source);
+        match groups.grouping {
+            Grouping::Machine => {
+                for profile in sources.iter().filter_map(|source| source.sandbox) {
+                    groups.index_profile(profile);
+                }
             }
+            Grouping::Project => {
+                for source in sources {
+                    groups.index_projects(source);
+                }
+            }
+            Grouping::Flat => {}
         }
         groups
+    }
+
+    fn index_profile(&mut self, profile: &'a SandboxGroup) {
+        let known = self
+            .profiles
+            .entry(&profile.profile_id)
+            .or_insert(Some(profile));
+        if *known != Some(profile) {
+            *known = None;
+        }
     }
 
     fn index_projects(&mut self, source: &Source<'a>) {
@@ -74,19 +94,32 @@ impl<'a> MainGroups<'a> {
                 .project(id)
                 .map_or(id, |project| project.id.as_str())
         });
-        self.group(source.machine, project, row.project_name.as_deref())
+        self.group(source, project, row.project_name.as_deref())
             .id
             .clone()
     }
 
     pub fn group(
         &mut self,
-        machine: &Machine,
+        source: &Source<'a>,
         project_id: Option<&str>,
         project_name: Option<&str>,
     ) -> &mut Group<'a> {
+        let machine = source.machine;
+        let sandbox = source.sandbox.and_then(|profile| {
+            self.profiles
+                .get(profile.profile_id.as_str())
+                .copied()
+                .flatten()
+        });
         let (id, title) = match (self.grouping, project_id) {
-            (Grouping::Machine, _) => (Id::Machine(machine.id.clone()), machine.name.as_str()),
+            (Grouping::Machine, _) => match sandbox {
+                Some(profile) => (
+                    Id::SandboxProfile(profile.profile_id.clone()),
+                    profile.name.as_str(),
+                ),
+                None => (Id::Machine(machine.id.clone()), machine.name.as_str()),
+            },
             (Grouping::Project, Some(id)) => {
                 let project = self.projects.get(&(machine.id.as_str(), id)).copied();
                 if let Some(key) = project.and_then(repo) {
@@ -106,6 +139,7 @@ impl<'a> MainGroups<'a> {
         };
         let i = *self.index.entry(id.clone()).or_insert_with(|| {
             let mut group = Group::new(id, title, self.state);
+            group.sandbox = sandbox;
             if self.single_machine && self.state.collapsed.contains(&group.id.order_key()) {
                 group.closed = true;
             }
@@ -129,11 +163,30 @@ impl<'a> MainGroups<'a> {
                 .collect();
             self.nested.sort_by_cached_key(|g| {
                 rank.get(&g.id.key())
-                    .or_else(|| rank.get(&g.id.order_key()))
+                    .or_else(|| rank.get(&g.id.previous_order_key()))
                     .copied()
                     .unwrap_or(usize::MAX)
             });
         }
         groups.extend(self.nested);
+    }
+}
+
+impl Listing<'_> {
+    pub(in crate::desk::sidebar) fn names_machine(&self, group: &Group<'_>) -> bool {
+        match group.id {
+            Id::Machine(_) => return true,
+            Id::SandboxProfile(_) => {}
+            _ => return false,
+        }
+        let pending = self.pending.get(&group.id).into_iter().flatten();
+        let mut servers = group
+            .roots
+            .iter()
+            .map(|ws| &ws.server_id)
+            .chain(pending.map(|row| &row.server));
+        servers
+            .next()
+            .is_some_and(|first| servers.all(|id| id == first))
     }
 }

@@ -11,6 +11,7 @@ pub(crate) enum PeerAction {
     Workspace(String),
     Pending(uuid::Uuid),
     RunnerChat(String),
+    SandboxChat(Box<desktop_machines::SandboxGroup>),
     Sidebar(Box<super::sidebar::Request>),
     History(usize, super::history::Selection),
     Session(String),
@@ -51,6 +52,7 @@ impl PeerAction {
                         .is_some_and(|ws| !ws.is_archived && ws.server_id == desk.machine.id)
             }
             Self::RunnerChat(project) => desk.runner_project() == Some(project),
+            Self::SandboxChat(profile) => desk.sandbox_owner(profile),
             Self::History(_, entry) => entry.available(desk),
             _ => true,
         }
@@ -278,6 +280,7 @@ impl Desk {
                 self.notice = Some("This workspace is no longer available.".into());
                 cx.notify();
             }
+            PeerAction::SandboxChat(profile) => self.open_sandbox_chat(profile, window, cx),
             PeerAction::RunnerChat(id) => {
                 if self.runner_project() == Some(id)
                     && let Err(message) = self.new_project_chat(id, window, cx)

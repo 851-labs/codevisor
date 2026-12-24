@@ -1,6 +1,6 @@
 use crate::{
     api::{Api, Data, optional, path_id},
-    catalog::{Accounts, Availability, Catalog, Profiles, Vendors, cloud_hosted},
+    catalog::{Accounts, Availability, Catalog, Profile, Profiles, Vendors, cloud_hosted},
     fields::Options,
     machine::Roster,
     operation::Operation,
@@ -135,6 +135,14 @@ impl Source {
             sandbox.source = self;
         }
         Ok(list)
+    }
+
+    pub(super) async fn profiles(self, api: &Api) -> Result<Vec<Profile>> {
+        let mut list: Profiles = self.get(api, "sandbox-profiles").await?;
+        for profile in &mut list.profiles {
+            profile.source = self;
+        }
+        Ok(list.profiles)
     }
 }
 

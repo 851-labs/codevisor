@@ -40,6 +40,30 @@ fn sync_keeps_local_project_order_without_publishing_machine_specific_keys() {
 }
 
 #[test]
+fn sandbox_profiles_and_persistent_machines_share_one_order_without_duplicate_groups() {
+    let order = vec![
+        "machine:local".into(),
+        "sandbox-profile:hosted".into(),
+        "machine:peer".into(),
+    ];
+    let mut state = ServerState {
+        group_order: order.clone(),
+        ..Default::default()
+    };
+    let expected = json!(["local", "sandbox-profile:hosted", "peer"]);
+    assert_eq!(capture(&state).0["sidebar.machineOrder"], expected);
+    merge(&mut state, json!({"sidebar.machineOrder":expected}));
+    assert_eq!(state.group_order, order);
+    merge(
+        &mut state,
+        json!({"sidebar.machineOrder":["sandbox-profile:other","peer","sandbox-profile:other"]}),
+    );
+    assert_eq!(state.group_order, ["sandbox-profile:other", "machine:peer"]);
+    merge(&mut state, json!({"sidebar.machineOrder":null}));
+    assert!(state.group_order.is_empty());
+}
+
+#[test]
 fn swift_workspace_and_project_ids_round_trip_without_changing_machine_ids() {
     let workspace = "FF0F08D5-C9D9-4C82-A79D-DC93036801AC";
     let project = "EF11ADA6-72E3-4F47-AE4D-93D145A86D93";

@@ -53,6 +53,7 @@ use tokio::sync::mpsc;
 pub enum DeskEvent {
     Account,
     FeaturesChanged,
+    SandboxProfilesChanged,
     ToggleDebug,
     OtherServer,
     CloseWindow,
@@ -122,6 +123,7 @@ pub struct Desk {
     control_task: Option<Task<()>>,
     _feed: Task<()>,
     routes: crate::shell::Routes,
+    sandbox_group: Option<desktop_machines::SandboxGroup>,
     pending_destination: Option<desktop_machines::RemoteDestination>,
     peers: Vec<fleet::Peer>,
     host_fetch: Option<Task<()>>,
@@ -294,6 +296,7 @@ impl Desk {
             floats: Default::default(),
             _feed: feed,
             routes: Default::default(),
+            sandbox_group: None,
             pending_destination: None,
             peers: Vec::new(),
             host_fetch: None,
@@ -391,6 +394,7 @@ impl Desk {
                     self.refresh_features(cx);
                 }
                 if self.offline.take().is_some() {
+                    cx.emit(DeskEvent::SandboxProfilesChanged);
                     self.configure_bots(cx);
                     cx.emit(fleet::PeerUpdate::Bots);
                     if !self.client.is_remote() {
@@ -495,6 +499,10 @@ impl Desk {
                 for launcher in self.launchers() {
                     launcher.update(cx, |view, cx| view.reload(cx));
                 }
+                return;
+            }
+            Update::SandboxProfiles => {
+                cx.emit(DeskEvent::SandboxProfilesChanged);
                 return;
             }
             Update::FeatureFlags => {

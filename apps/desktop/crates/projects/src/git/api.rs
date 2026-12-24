@@ -65,10 +65,12 @@ pub(super) struct Access {
 #[serde(rename_all = "camelCase")]
 pub(super) struct AuthStatus {
     pub host: String,
+    pub provider: Option<String>,
     pub cli: Option<String>,
     pub supported: bool,
     pub cli_installed: bool,
     pub signed_in: bool,
+    pub copies_to_sandboxes: Option<bool>,
     pub account: Option<String>,
 }
 
@@ -81,6 +83,7 @@ pub(super) struct Check {
 pub(super) struct Flow {
     pub id: String,
     pub host: String,
+    pub provider: Option<String>,
     #[serde(flatten)]
     pub state: Login,
 }
@@ -161,12 +164,17 @@ pub(super) async fn check(client: &Client, url: &str) -> Result<Check> {
             status: None,
         });
     };
-    let status = client
-        .get::<AuthStatus>(&format!("/v1/git/auth/status?host={}", segment(&host)))
+    let status = auth_status(client, &host)
         .await
         .ok()
         .filter(|s| s.host.eq_ignore_ascii_case(&host));
     Ok(Check { access, status })
+}
+
+pub(super) async fn auth_status(client: &Client, host: &str) -> Result<AuthStatus> {
+    client
+        .get(&format!("/v1/git/auth/status?host={}", segment(host)))
+        .await
 }
 
 pub(super) fn verification_link(host: &str, raw: &str) -> Result<String> {

@@ -13,6 +13,7 @@ use desktop_core::{
     navigation::{Machine, Navigation, Session, Workspace},
     sections::{Order, Sections, position},
 };
+use desktop_machines::SandboxGroup;
 use gpui::App;
 use placement::MainGroups;
 use std::collections::{HashMap, HashSet};
@@ -27,6 +28,7 @@ pub(super) enum Id {
     List,
     Project(String),
     Machine(String),
+    SandboxProfile(String),
     Archive,
 }
 
@@ -38,9 +40,11 @@ impl Id {
             Self::List => "Workspaces".into(),
             Self::Project(id) => format!("project:{id}"),
             Self::Machine(id) => format!("machine:{id}"),
+            Self::SandboxProfile(id) => format!("sandbox-profile:{id}"),
             Self::Archive => "Archived".into(),
         }
     }
+
     pub(super) fn order_key(&self) -> String {
         match self {
             Self::Project(id) => format!("project:{}", super::order::project_id(id)),
@@ -48,9 +52,21 @@ impl Id {
         }
     }
 
-    pub fn nested(&self) -> bool {
-        matches!(self, Self::Project(_) | Self::Machine(_))
+    pub(super) fn previous_order_key(&self) -> String {
+        match self {
+            Self::SandboxProfile(_) => format!("machine:{}", self.key()),
+            _ => self.order_key(),
+        }
     }
+
+    pub fn nested(&self) -> bool {
+        matches!(self, Self::Project(_)) || self.machine_group()
+    }
+
+    pub(super) fn machine_group(&self) -> bool {
+        matches!(self, Self::Machine(_) | Self::SandboxProfile(_))
+    }
+
     pub fn section(&self) -> Option<Uuid> {
         match self {
             Self::Custom(id) => Some(*id),
@@ -62,6 +78,7 @@ impl Id {
 pub(super) struct Group<'a> {
     pub id: Id,
     pub title: String,
+    pub sandbox: Option<&'a SandboxGroup>,
     pub roots: Vec<&'a Workspace>,
     pub closed: bool,
     pub more: bool,
@@ -73,6 +90,7 @@ impl<'a> Group<'a> {
         Self {
             id,
             title: title.into(),
+            sandbox: None,
             roots: Vec::new(),
             closed,
             more: false,
@@ -102,6 +120,7 @@ pub(super) struct VisibleRow<'a, 'p> {
 
 pub(super) struct Source<'a> {
     pub machine: &'a Machine,
+    pub sandbox: Option<&'a SandboxGroup>,
     pub state: &'a ServerState,
     pub nav: &'a Navigation,
     pub sections: &'a Sections,
@@ -196,6 +215,7 @@ impl<'a> Listing<'a> {
                 state,
                 sections,
                 machine,
+                sandbox: None,
             }],
             state,
             archive_limit,
@@ -279,7 +299,7 @@ impl<'a> Listing<'a> {
             {
                 custom[*i].roots.push(ws);
             } else {
-                main.group(source.machine, Some(&ws.project_id), None)
+                main.group(source, Some(&ws.project_id), None)
                     .roots
                     .push(ws);
             }

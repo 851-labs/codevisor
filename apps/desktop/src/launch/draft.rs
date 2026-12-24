@@ -40,6 +40,7 @@ pub(super) struct Destination {
 
 pub(super) struct ActiveDraft {
     pub owner: String,
+    pub initial: Option<super::RememberedDestination>,
     pub slot: Option<Slot>,
     pub storage: String,
     pub machine: String,
@@ -85,6 +86,11 @@ impl ActiveDraft {
                     .cloned(),
             ),
         };
+        let initial = if saved.is_none() && target.pane().is_none() {
+            state.new_chat_destination.clone()
+        } else {
+            None
+        };
         let saved = saved.unwrap_or_default();
         let home = target.pane().is_none();
         let destination = saved.destination.filter(|_| home);
@@ -93,6 +99,7 @@ impl ActiveDraft {
                 .as_ref()
                 .map_or_else(|| machine.clone(), |dest| dest.server.clone()),
             owner: machine,
+            initial,
             slot,
             storage,
             destination,
@@ -138,6 +145,7 @@ impl ActiveDraft {
     }
 
     pub fn save(&mut self, text: &str) {
+        self.initial = None;
         if self.identity.created()
             && let Some(saved) = self.saved()
             && (saved.goal != self.goal
