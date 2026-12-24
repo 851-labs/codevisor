@@ -1,10 +1,13 @@
+import { SANDBOX_STATEMENT_VERSION } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
+import { cloudChat } from "@codevisor/cloud-db/schema"
 import type { FakeProviderOptions } from "@codevisor/sandboxes/core"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { runnerCredential, setupForRunner } from "../../src/sandboxes/runner-setup.ts"
 import { runnerUpdateInfo } from "../../src/sandboxes/runner-update.ts"
+import { recoverLiveRunners } from "../../src/sandboxes/schedule.ts"
 import { fakeSandboxWorld } from "./sandbox-test-support.ts"
 
 afterEach(() => vi.unstubAllGlobals())
@@ -426,39 +429,63 @@ it("updates a running runner in place, pins recovery to the verified release and
   expect(exec).toHaveBeenCalledTimes(2)
 })
 
-it("recovers an active workspace during maintenance without an app or a trusted device", async () => {
-  const { world, manager, deps, request, signIn } = await environment()
-  await signIn()
-  const { id } = await manager.create(request)
-  await world.settled()
-  const ready = await manager.claimWorkspace(id, "durable")
-  const store = deps.services.store
-  const current = await deps.records.existing(id)
-  await store.workspaces.rememberBranch(deps.userId, current, "feature/pushed")
-  world.presences.splice(0)
-  vi.spyOn(store, "runnerActivity").mockResolvedValue({
-    lastActive: deps.services.runtime.clock.now(),
-    lastChat: 0,
-    live: true
-  })
-  const calls = vi.spyOn(world.provider, "exec")
-  await world.provider.destroy(ready.providerMachineId!)
-  world.joiningDevice = "replacement"
-  await manager.tend()
-  await world.settled()
-  expect(calls.mock.calls.some(([, command]) => command.script.includes("--saved-work"))).toBe(
-    false
-  )
-  expect(
-    calls.mock.calls.find(([, command]) => command.script.includes("--provision"))?.[1].script
-  ).toContain("feature/pushed")
-  await expect(
-    store.workspaces.rememberBranch(deps.userId, current, "stale")
-  ).rejects.toMatchObject({ status: 409 })
-  expect(await deps.records.existing(id)).toMatchObject({
-    state: "ready",
-    workspaceId: "durable",
-    remoteProjectId: ready.remoteProjectId,
-    deviceId: "replacement"
-  })
-})
+it.each(["maintenance", "fast recovery"])(
+  "recovers an active workspace during %s without an app or a trusted device",
+  async (mode) => {
+    const { world, manager, deps, request, signIn } = await environment()
+    await signIn()
+    const { id } = await manager.create(request)
+    await world.settled()
+    const ready = await manager.claimWorkspace(id, "durable")
+    const store = deps.services.store
+    const current = await deps.records.existing(id)
+    await store.workspaces.rememberBranch(deps.userId, current, "feature/pushed")
+    const check = () => recoverLiveRunners(world.db, () => ({ deps, manager }))
+    const status = vi.spyOn(world.provider, "status")
+    const online = vi.spyOn(deps.account, "presences")
+    await world.db.insert(cloudChat).values({
+      userId: deps.userId,
+      workspaceId: "durable",
+      deviceId: ready.deviceId!,
+      chatId: crypto.randomUUID(),
+      livePromptId: "running",
+      updatedAt: Date.now()
+    })
+    await check()
+    expect(online).not.toHaveBeenCalled()
+    await store.agree(deps.userId, SANDBOX_STATEMENT_VERSION)
+    await check()
+    expect(online).toHaveBeenCalledWith("connected")
+    expect(status).not.toHaveBeenCalled()
+    world.presences.splice(0)
+    await check()
+    expect(status).toHaveBeenCalledOnce()
+    expect((await deps.records.existing(id)).deviceId).toBe(ready.deviceId)
+    await deps.records.put({ ...current, power: "paused" })
+    await check()
+    expect(status).toHaveBeenCalledOnce()
+    await deps.records.put(current)
+    const calls = vi.spyOn(world.provider, "exec")
+    await world.provider.destroy(ready.providerMachineId!)
+    world.joiningDevice = "replacement"
+    if (mode === "maintenance") await manager.tend()
+    else await Promise.all([check(), check()])
+    expect(status).toHaveBeenCalledTimes(2)
+    await world.settled()
+    expect(calls.mock.calls.some(([, command]) => command.script.includes("--saved-work"))).toBe(
+      false
+    )
+    expect(
+      calls.mock.calls.find(([, command]) => command.script.includes("--provision"))?.[1].script
+    ).toContain("feature/pushed")
+    await expect(
+      store.workspaces.rememberBranch(deps.userId, current, "stale")
+    ).rejects.toMatchObject({ status: 409 })
+    expect(await deps.records.existing(id)).toMatchObject({
+      state: "ready",
+      workspaceId: "durable",
+      remoteProjectId: ready.remoteProjectId,
+      deviceId: "replacement"
+    })
+  }
+)

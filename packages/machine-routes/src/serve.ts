@@ -15,6 +15,7 @@ export interface MachineSessionRoutes {
     response: ServerResponse,
     url: URL
   ) => Promise<boolean>
+  readonly shellEvents?: (since: number, socket: WebSocket) => void
   readonly events: (sessionId: string, since: number, socket: WebSocket) => void
 }
 
@@ -83,12 +84,17 @@ export const serveMachineRoutes = async (
     const url = new URL(request.url ?? "/", "http://127.0.0.1")
     const terminalId = terminalSocketId(url.pathname)
     const sessionId = /^\/v1\/sessions\/([a-f0-9-]+)\/events\/socket$/i.exec(url.pathname)?.[1]
-    if (request.method !== "GET" || (terminalId === undefined && (!sessions || !sessionId))) {
+    const shell = url.pathname === "/v1/events/socket" ? sessions?.shellEvents : undefined
+    if (
+      request.method !== "GET" ||
+      (terminalId === undefined && !shell && (!sessions || !sessionId))
+    ) {
       socket.destroy()
       return
     }
     sockets.handleUpgrade(request, socket, head, (webSocket) => {
       webSocket.on("error", () => undefined)
+      if (shell) return shell(numberParam(url, "since"), webSocket)
       if (terminalId === undefined) {
         sessions?.events(sessionId!, numberParam(url, "since"), webSocket)
         return

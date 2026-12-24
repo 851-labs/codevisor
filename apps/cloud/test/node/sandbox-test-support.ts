@@ -1,4 +1,5 @@
 import type { CloudMachinePresence, SandboxAgentStart } from "@codevisor/api"
+import type { CloudDatabase } from "@codevisor/cloud-db"
 import { user } from "@codevisor/cloud-db/schema"
 import {
   makeFakeSandboxProvider,
@@ -28,6 +29,7 @@ export interface SandboxServerCall {
 }
 
 export interface FakeSandboxWorld {
+  readonly db: CloudDatabase
   readonly deps: ManagerDeps
   readonly manager: SandboxManager
   readonly provider: FakeSandboxProvider
@@ -222,6 +224,7 @@ export const fakeSandboxWorld = async (
   }
   manager = sandboxManager(deps)
   return Object.assign(world, {
+    db: connection.db,
     deps,
     manager,
     provider,

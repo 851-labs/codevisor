@@ -2,7 +2,7 @@ import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import type { AgentRuntimeService, HarnessAccountContext } from "@codevisor/agent-runtime"
-import { type HealthResponse, repoIdentityKey, type ServerInfo } from "@codevisor/api"
+import { type HealthResponse, type Project, repoIdentityKey, type ServerInfo } from "@codevisor/api"
 import { HttpFailure, stringField } from "@codevisor/machine-routes"
 import { Effect, Schema } from "effect"
 
@@ -84,28 +84,19 @@ export const managedProject = (
     )
       throw new HttpFailure(400, "Choose Codex and the project on this sandbox")
   }
+  const record: Project = {
+    id,
+    name,
+    createdAt,
+    origin: "codevisor",
+    repoUrl,
+    repoKey: repoUrl ? repoIdentityKey(repoUrl) : undefined,
+    locations: [
+      { id, projectId: id, folderPath, serverId: deviceId, createdAt, isGitRepository: true }
+    ]
+  }
   const discover = async (url: URL) => {
-    if (url.pathname === "/v1/projects")
-      return [
-        {
-          id,
-          name,
-          createdAt,
-          origin: "codevisor",
-          repoUrl,
-          repoKey: repoUrl ? repoIdentityKey(repoUrl) : undefined,
-          locations: [
-            {
-              id,
-              projectId: id,
-              folderPath,
-              serverId: deviceId,
-              createdAt,
-              isGitRepository: true
-            }
-          ]
-        }
-      ]
+    if (url.pathname === "/v1/projects") return [record]
     if (url.pathname === "/v1/info" || url.pathname === "/v1/health") {
       const version = (await readFile(join(dataDir, "../runner/VERSION"), "utf8")).trim()
       if (url.pathname === "/v1/health")
@@ -148,7 +139,10 @@ export const managedProject = (
       ]
     }
   }
-  return { account, discover, validateOpen }
+  return { account, project: record, discover, validateOpen }
 }
 
-export type ProjectRoutes = Pick<ReturnType<typeof managedProject>, "discover" | "validateOpen">
+export type ProjectRoutes = Pick<
+  ReturnType<typeof managedProject>,
+  "discover" | "validateOpen" | "project"
+>

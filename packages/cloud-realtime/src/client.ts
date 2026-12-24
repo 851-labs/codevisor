@@ -33,7 +33,7 @@ export interface ForwardedRequest {
 }
 
 export interface RealtimeAccount {
-  readonly listMachines: () => Promise<CloudMachinePresence[]>
+  readonly listMachines: (mode?: "connected") => Promise<CloudMachinePresence[]>
   readonly updateMachine: (deviceId: string, update: MachineUpdate) => Promise<boolean>
   readonly removeMachine: (deviceId: string) => Promise<boolean>
   readonly recordMachineOrigin: (deviceId: string, origin: MachineOrigin) => Promise<void>
@@ -67,8 +67,9 @@ export class RealtimeClient {
     const json = async <T>(path: string, request: ForwardedRequest, schema: z.ZodType<T>) =>
       schema.parse(await expectOk(path, await call(path, request)).json())
     return {
-      listMachines: async () => {
-        const body = await json("/machines", { method: "GET" }, MachinesBody)
+      listMachines: async (mode) => {
+        const query = mode === "connected" ? "?connected=1" : ""
+        const body = await json("/machines", { method: "GET", query }, MachinesBody)
         return body.machines.map((machine) => decode(CloudMachinePresence)(machine))
       },
       updateMachine: async (deviceId, update) =>

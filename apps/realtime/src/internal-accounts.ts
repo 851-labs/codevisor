@@ -23,7 +23,9 @@ import { recordSentryInstallation } from "./sentry-installations.js"
 export const internalAccounts = new Hono<{ Bindings: RealtimeBindings }>()
 
 internalAccounts.get("/accounts/:userId/machines", async (c) =>
-  c.json({ machines: await hub(c).listMachines() })
+  c.json({
+    machines: await hub(c).listMachines(c.req.query("connected") === "1" ? "connected" : undefined)
+  })
 )
 
 internalAccounts.patch("/accounts/:userId/machines/:deviceId", async (c) => {

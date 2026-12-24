@@ -1,8 +1,14 @@
-import { CHAT_KEY_HEADER, EventEnvelope } from "@codevisor/api"
+import {
+  CHAT_KEY_HEADER,
+  EventEnvelope,
+  ReorderQueuedPromptsRequest,
+  UpdateQueuedPromptRequest
+} from "@codevisor/api"
 import { chatAddress, chatCipher, fromBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import {
   HttpFailure,
   readJson,
+  readSchema,
   stringField,
   writeJson,
   type MachineSessionRoutes
@@ -12,6 +18,7 @@ import { Schema } from "effect"
 import { chatUploadClient, type UploadClientOptions } from "./chat-upload-client.js"
 import type { PostChatBatch } from "./chat-uploads.js"
 import type { ProjectRoutes } from "./managed-project.js"
+import { runnerNavigation } from "./runner-navigation.js"
 
 const eventPage = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -123,19 +130,25 @@ interface SessionRoutes extends MachineSessionRoutes {
 
 const postRoute =
   /^\/v1\/sessions\/([a-f0-9-]+)\/(open|prompt|cancel|read|questions\/[^/]+\/answer)$/i
-const getRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/(transcript)$/i
+const getRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/(transcript|queue)$/i
+const queueRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/queue(?:\/([^/]+)(\/send-now)?)?$/i
 
 export const sessionRoutes = (
   options: UploadClientOptions,
   managed?: ProjectRoutes
 ): SessionRoutes => {
   const request = sessionRequest(options)
+  const navigation =
+    managed &&
+    runnerNavigation(managed.project, () => request(managed.project.id, "navigation", ""))
   const post = chatUploadClient(options)
   const watchers: Watchers = new Map()
   const changed = (id: string) => {
+    navigation?.changed()
     for (const wake of watchers.get(id) ?? []) wake()
   }
   return {
+    ...(navigation && { shellEvents: navigation.shellEvents }),
     async post(id, batch) {
       const result = await post(id, batch)
       if (result.kind === "committed") changed(id)
@@ -143,12 +156,32 @@ export const sessionRoutes = (
     },
     async request(req, response, url) {
       if (managed && req.method === "GET") {
-        const result = await managed.discover(url)
+        const result = (await navigation?.discover(url)) ?? (await managed.discover(url))
         if (result !== undefined) {
           response.setHeader("Cache-Control", "no-store")
           writeJson(response, 200, result)
           return true
         }
+      }
+      const queue = queueRoute.exec(url.pathname)
+      if (queue && req.method !== "GET") {
+        const [, session, item, now] = queue
+        const id = item && decodeURIComponent(item)
+        let change
+        if (now && req.method === "POST") change = { action: "send-now", id }
+        else if (!now && id && req.method === "DELETE") change = { action: "delete", id }
+        else if (!now && req.method === "PATCH" && id) {
+          const edit = await readSchema(req, UpdateQueuedPromptRequest)
+          change = { ...edit, action: "edit", id }
+        } else if (!id && req.method === "PATCH") {
+          const reorder = await readSchema(req, ReorderQueuedPromptsRequest)
+          change = { ...reorder, action: "reorder" }
+        } else return false
+        const result = await request(session!, "queue", "", change)
+        changed(session!)
+        response.setHeader("Cache-Control", "no-store")
+        writeJson(response, req.method === "DELETE" ? 204 : 200, result)
+        return true
       }
       const route = req.method === "POST" ? postRoute : getRoute
       const match = route.exec(url.pathname)
@@ -159,6 +192,7 @@ export const sessionRoutes = (
       if (action === "open") managed?.validateOpen(body)
       const result = await request(id!, action!, url.search, body)
       if (action === "prompt") changed(id!)
+      if (action === "open" || action === "read") navigation?.changed()
       response.setHeader("Cache-Control", "no-store")
       writeJson(response, action === "prompt" ? 202 : 200, result)
       return true

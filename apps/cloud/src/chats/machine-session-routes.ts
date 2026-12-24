@@ -21,9 +21,12 @@ import { requireMachine, type MachineEnv } from "../machine-auth.js"
 import { answerFailure, SandboxFailure } from "../sandboxes/errors.js"
 import { sendCommand } from "./chat-command-routes.js"
 import { sendChatPrompt } from "./chat-prompt-routes.js"
+import { promptQueue } from "./chat-prompts.js"
 import { afterCommit, decodedKey } from "./chat-routes.js"
+import { changeQueue } from "./machine-queue.js"
 import {
   openMachineSession,
+  machineNavigation,
   loadSession,
   sessionEvents,
   sessionSummary,
@@ -72,12 +75,36 @@ const bodyOf = async <S extends Schema.ConstraintDecoder<unknown>>(
   return parsed.value
 }
 
+machineSessionRoutes.get(`${sessionPath}/navigation`, (c) =>
+  respond(c, (access) => c.env.DB.transaction((tx) => machineNavigation(tx, access)))
+)
+
+machineSessionRoutes.get(`${sessionPath}/queue`, (c) =>
+  respond(c, (access) =>
+    c.env.DB.transaction(async (tx) => {
+      await loadSession(tx, access, "share")
+      return promptQueue(tx, access.cipher, access.chatId)
+    })
+  )
+)
+
+machineSessionRoutes.post(`${sessionPath}/queue`, (c) =>
+  respond(c, async (access) => {
+    const input: unknown = await c.req.json().catch(() => undefined)
+    const { revision, command, response } = await c.env.DB.transaction((tx) =>
+      changeQueue(tx, access, input)
+    )
+    await afterCommit(c.env, c.req.raw, access, access.cipher, revision, command)
+    return response
+  })
+)
+
 machineSessionRoutes.post(`${sessionPath}/open`, (c) =>
   respond(c, async (access, key) => {
     const request = await bodyOf(c, OpenSessionRequest)
     const result = await c.env.DB.transaction(async (tx) => {
       const { loaded, moved } = await openMachineSession(tx, access, request, key)
-      if (loaded.session.projectId !== request.session.projectId) {
+      if (loaded.session.projectId.toLowerCase() !== request.session.projectId.toLowerCase()) {
         throw new SandboxFailure(409, "That chat belongs to another project")
       }
       const response: OpenSessionResponse = {

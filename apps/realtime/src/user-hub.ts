@@ -139,8 +139,8 @@ export class UserHub extends DurableObject<RealtimeBindings> {
     await this.#endpoints.importLegacy(userId, account.tunnelEndpoints)
   }
 
-  listMachines(): CloudMachinePresence[] {
-    return listHubMachines(this.#notices())
+  listMachines(mode?: "connected"): CloudMachinePresence[] {
+    return listHubMachines(this.#notices(), mode)
   }
 
   async removeMachine(deviceId: string): Promise<boolean> {

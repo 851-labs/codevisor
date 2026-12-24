@@ -71,6 +71,17 @@ describe("RealtimeClient", () => {
     expect(JSON.parse(exchanges[1]!.body)).toEqual({ name: "New" })
   })
 
+  it("requests only connected presence for runner recovery", async () => {
+    const { client, exchanges } = recordingClient(answer)
+    const account = client.account("u/1")
+    await account.listMachines()
+    await account.listMachines("connected")
+    expect(exchanges.map(({ request }) => new URL(request.url).search)).toEqual([
+      "",
+      "?connected=1"
+    ])
+  })
+
   it("forwards requests as they are and throws on failed typed calls", async () => {
     const { client, exchanges } = recordingClient(() => new Response("nope", { status: 503 }))
     const account = client.account("u1")
