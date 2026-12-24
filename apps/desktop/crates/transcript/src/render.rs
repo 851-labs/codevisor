@@ -52,7 +52,9 @@ impl Render for TranscriptPane {
             .on_key_down(cx.listener(Self::keyboard))
             .on_mouse_down_out(cx.listener(|pane, _, _, cx| pane.reset_selection(cx)))
             .capture_action(cx.listener(Self::select_transcript))
-            .capture_action(cx.listener(Self::copy_selection))
+            .when(self.workspace_page().is_none(), |root| {
+                root.capture_action(cx.listener(Self::copy_selection))
+            })
             .size_full()
             .min_h_0()
             .min_w_0()
@@ -61,6 +63,13 @@ impl Render for TranscriptPane {
             .text_color(cx.theme().foreground)
             .children(self.bot_thread.header(cx));
 
+        if self.media.preview_only {
+            return root
+                .absolute()
+                .inset_0()
+                .children(self.preview(window, cx))
+                .children(self.file_menu_overlay());
+        }
         if let Some(error) = &self.connection {
             root = root.child(
                 row()

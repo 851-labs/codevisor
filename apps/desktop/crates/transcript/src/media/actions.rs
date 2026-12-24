@@ -1,4 +1,8 @@
-use super::File;
+use super::{
+    File,
+    chat::ImageActions,
+    selection::{Origin, Selection},
+};
 use crate::TranscriptPane;
 use gpui::{
     Context, DismissEvent, Div, Entity, Focusable, Pixels, Point, Stateful, WeakEntity, Window,
@@ -6,6 +10,7 @@ use gpui::{
 };
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit_assets::IconName as I;
+use std::rc::Rc;
 
 pub(super) struct FileMenu {
     menu: Entity<PopupMenu>,
@@ -30,7 +35,7 @@ impl TranscriptPane {
         file: File,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let menu = self.file_actions(cx);
+        let menu = self.row_file_actions(row, cx);
         let row = row.to_owned();
         let open_row = row.clone();
         let open = file.clone();
@@ -42,16 +47,19 @@ impl TranscriptPane {
     }
 
     pub(crate) fn file_actions(&self, cx: &Context<Self>) -> FileActions {
+        self.actions_at(None, cx)
+    }
+
+    pub(crate) fn row_file_actions(&self, row: &str, cx: &Context<Self>) -> FileActions {
+        self.actions_at(Some(row), cx)
+    }
+
+    fn actions_at(&self, row: Option<&str>, cx: &Context<Self>) -> FileActions {
         FileActions {
             owner: cx.weak_entity(),
+            origin: Origin::capture(self, row),
             new_tab: self.host.is_some() || self.bot_thread.is_reader(),
-            add_image: !self.bot_archived()
-                && self.media.add_image.is_some()
-                && self
-                    .media
-                    .viewer
-                    .as_ref()
-                    .is_none_or(|viewer| viewer.has_message()),
+            images: ImageActions::available(self),
             save: self.subagent.is_none(),
         }
     }
@@ -59,26 +67,21 @@ impl TranscriptPane {
     fn file_action(
         &mut self,
         action: Action,
-        row: Option<&str>,
-        file: &File,
+        selection: Rc<Selection>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !selection.current(self, window) {
+            self.media.error = Some("This file is no longer selected. Open its menu again.".into());
+            cx.notify();
+            return;
+        }
+        let file = &selection.file;
         match action {
-            Action::AddImage => {
-                if !self.bot_archived()
-                    && let Some(handler) = self.media.add_image.clone()
-                    && let Some(image) = file.image_attachment()
-                {
-                    self.dismiss_viewer(window, cx);
-                    let mut image = image.clone();
-                    image.kind = "image".into();
-                    window.defer(cx, move |window, cx| handler(image, window, cx));
-                }
-            }
+            Action::AddImage => self.add_chat_image(selection, window, cx),
             Action::Preview => {
-                if let Some(row) = row {
-                    self.show_viewer(row, file.clone(), window, cx);
+                if let Some(row) = selection.row.as_deref() {
+                    self.preview_attachment(row, file.clone(), window, cx);
                 }
             }
             Action::NewTab => {
@@ -99,11 +102,20 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let actions = self.file_actions(cx);
+        let actions = self.row_file_actions(row, cx);
         let focus = window.focused(cx).unwrap_or_else(|| self.focus.clone());
         let menu = PopupMenu::build(window, cx, |menu, _, _| {
             actions.build(menu.action_context(focus), Some(row), &file)
         });
+        self.present_file_menu(menu, window, cx);
+    }
+
+    pub(crate) fn present_file_menu(
+        &mut self,
+        menu: Entity<PopupMenu>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.subscribe(&menu, |this, menu, _: &DismissEvent, cx| {
             if this
                 .media
@@ -139,29 +151,30 @@ impl TranscriptPane {
 
 pub(crate) struct FileActions {
     owner: WeakEntity<TranscriptPane>,
+    origin: Origin,
     new_tab: bool,
-    add_image: bool,
+    images: ImageActions,
     save: bool,
 }
 
 impl FileActions {
     pub fn build(&self, mut menu: PopupMenu, row: Option<&str>, file: &File) -> PopupMenu {
+        let selection = Rc::new(self.origin.select(row, file));
         let item = |title: &'static str, icon: I, action| {
             let owner = self.owner.clone();
-            let file = file.clone();
-            let row = row.map(str::to_owned);
+            let selection = selection.clone();
             PopupMenuItem::new(title)
                 .icon(icon)
                 .on_click(move |_, window, cx| {
                     let _ = owner.update(cx, |pane, cx| {
-                        pane.file_action(action, row.as_deref(), &file, window, cx);
+                        pane.file_action(action, selection.clone(), window, cx);
                     });
                 })
         };
         if !menu.is_empty() {
             menu = menu.separator();
         }
-        if file.image_attachment().is_some() && self.add_image {
+        if self.images.accepts(file) {
             menu = menu
                 .item(item("Add to Chat", I::MessageSquarePlus, Action::AddImage))
                 .separator();

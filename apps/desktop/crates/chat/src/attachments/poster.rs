@@ -3,12 +3,12 @@ use desktop_core::Client;
 use desktop_transcript::ComposerFile;
 use desktop_ui::run;
 use gpui::{Context, RenderImage, Task};
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 pub(super) enum Poster {
     Empty,
-    Loading { _task: Task<()> },
-    Ready(Arc<RenderImage>),
+    Loading { request: Rc<()>, _task: Task<()> },
+    Ready(Visual, Arc<RenderImage>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,14 +30,16 @@ impl Chip {
         } else if matches!(self.source, Some(Source::Image(..))) {
             return Some(Visual::Image);
         }
-        let mime = mime_guess::from_path(&self.name).first_or_octet_stream();
-        Visual::from_mime(mime.essence_str())
+        Visual::from_name(&self.name)
     }
 
     pub(super) fn load_thumbnail(&mut self, client: Client, cx: &mut Context<Self>) {
-        if !matches!(self.thumbnail, Poster::Empty) || self.visual() != Some(Visual::Image) {
+        if client.is_runner() || !matches!(self.thumbnail, Poster::Empty) {
             return;
         }
+        let Some(visual) = self.visual() else {
+            return;
+        };
         let Some(file) = self.viewer_file() else {
             return;
         };
@@ -45,28 +47,43 @@ impl Chip {
         let Some(work) = file.thumbnail(client.clone()) else {
             return;
         };
-        let task = run(cx, work, move |this, result, cx| match result {
-            Ok(image) => {
-                this.thumbnail = Poster::Ready(image);
+        let request = Rc::new(());
+        let current = request.clone();
+        let task = run(cx, work, move |this, result, cx| {
+            if !matches!(&this.thumbnail, Poster::Loading { request, .. } if Rc::ptr_eq(request, &current))
+            {
+                return;
+            }
+            if let Ok(image) = result
+                && this.visual() == Some(visual)
+            {
+                this.thumbnail = Poster::Ready(visual, image);
                 cx.on_release(|chip, cx| {
-                    if let Poster::Ready(image) = &chip.thumbnail {
+                    if let Poster::Ready(_, image) = &chip.thumbnail {
                         cx.drop_image(image.clone(), None);
                     }
                 })
                 .detach();
+                return;
             }
-            Err(_) => {
-                this.thumbnail = Poster::Empty;
-                if local && this.attachment().is_some() {
-                    this.load_thumbnail(client, cx);
-                }
+            this.thumbnail = Poster::Empty;
+            if local && this.attachment().is_some() {
+                this.load_thumbnail(client, cx);
             }
         });
-        self.thumbnail = Poster::Loading { _task: task };
+        self.thumbnail = Poster::Loading {
+            request,
+            _task: task,
+        };
     }
 }
 
 impl Visual {
+    pub(super) fn from_name(name: &str) -> Option<Self> {
+        let mime = mime_guess::from_path(name).first_or_octet_stream();
+        Self::from_mime(mime.essence_str())
+    }
+
     fn from_mime(mime: &str) -> Option<Self> {
         let mime = mime.split(';').next()?.trim();
         let (category, _) = mime.split_once('/')?;

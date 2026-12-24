@@ -1,4 +1,4 @@
-use super::Kind;
+use super::{Kind, video};
 use anyhow::{Context, Result, ensure};
 use std::{
     io::{Read, Write},
@@ -26,6 +26,15 @@ impl File {
         );
         let player = match kind {
             Kind::Audio | Kind::Video => {
+                let extension = crate::paths::extension(name);
+                let file = std::fs::File::open(&path).context("Couldn’t open this media file.")?;
+                if kind == Kind::Video {
+                    video::validate(file, &extension)
+                        .context("This video can’t be played here.")?;
+                } else {
+                    video::validate_audio(file, &extension)
+                        .context("This audio can’t be played here.")?;
+                }
                 let tag = if kind == Kind::Audio {
                     "audio"
                 } else {
@@ -34,15 +43,23 @@ impl File {
                 let mut page = Builder::new()
                     .prefix("codevisor-")
                     .suffix(".html")
-                    .tempfile_in(path.parent().context("Missing preview folder")?)?;
+                    .tempfile_in(path.parent().context("Missing preview folder")?)
+                    .context("Couldn’t prepare the media player.")?;
+                let script = include_str!("player.js");
                 write!(
                     page,
                     r#"<!doctype html>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src file:; style-src 'unsafe-inline'">
-<style>body{{margin:0;background:#000;display:grid;place-items:center;height:100vh}}
-video{{width:100%;height:100vh;object-fit:contain}}audio{{width:min(480px,92%)}}</style>
-<{tag} controls playsinline preload="metadata" src="{name}"></{tag}>"#
-                )?;
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; media-src file:; style-src 'unsafe-inline'; script-src 'sha256-8tlL44a/EYyhsrMF94SRW+jAyKtfXbrHSpeGyKILabY='">
+<style>
+body{{margin:0;background:#111;color:#eee;font:16px/1.5 system-ui;display:grid;place-items:center;height:100vh}}
+video{{width:100%;height:100vh;object-fit:contain}}audio{{width:min(480px,92%)}}
+p{{max-width:32em;text-align:center;padding:1em}}span{{color:#bbb;font-size:.9em}}
+</style>
+<{tag} controls playsinline preload="metadata" src="{name}"></{tag}>
+<p role="status" hidden>Couldn’t play this file here.<br><span>Try Play in System Player. A required codec may be unavailable.</span></p>
+<script>{script}</script>"#
+                ).context("Couldn’t prepare the media player.")?;
                 Some(page.into_temp_path())
             }
             Kind::Pdf => {
@@ -100,6 +117,12 @@ mod tests {
                 .unwrap()
                 .into_temp_path();
             let media = path.to_path_buf();
+            let header = if kind == Kind::Video {
+                b"\x1a\x45\xdf\xa3\0\0\0\0\0\0\0\0"
+            } else {
+                b"ID3\x04\0\0\0\0\0\0\0\0"
+            };
+            std::fs::write(&media, header).unwrap();
             let file = File::prepare(path, kind).unwrap();
             let page = file.location().unwrap();
             let player = page.to_file_path().unwrap();
@@ -111,7 +134,11 @@ mod tests {
                 media
             );
             assert_ne!(player, media);
-            assert!(player.exists());
+            let html = std::fs::read_to_string(&player).unwrap();
+            assert!(html.contains(r#"role="status" hidden"#));
+            assert!(html.contains("default-src 'none'"));
+            assert!(!html.contains("autoplay"));
+            assert!(html.contains(include_str!("player.js")));
             drop(file);
             assert!(!player.exists());
             assert!(!media.exists());

@@ -8,28 +8,6 @@ pub(super) fn has_markup(name: &str) -> bool {
     )
 }
 
-pub(super) fn markdown_body(text: &str) -> &str {
-    fn fence(line: &str) -> &str {
-        line.trim_end_matches([' ', '\t', '\r', '\n'])
-    }
-    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = body.split_inclusive('\n');
-    let Some(line) = lines.next() else {
-        return text;
-    };
-    if fence(line) != "---" {
-        return text;
-    }
-    let mut offset = line.len();
-    for line in lines {
-        offset += line.len();
-        if matches!(fence(line), "---" | "...") {
-            return &body[offset..];
-        }
-    }
-    text
-}
-
 pub(super) fn route(source: &Location, target: &str) -> Option<FileRoute> {
     let (file, line) = resolve(source, target)?;
     Some(reveal(file, line))
@@ -193,24 +171,6 @@ fn numbered_path(path: &str) -> (&str, Option<u32>) {
 mod tests {
     use super::*;
     use desktop_media::attachment_target;
-
-    #[test]
-    fn frontmatter_is_removed_only_if_the_leading_block_closes() {
-        for (input, expected) in [
-            (
-                "\u{feff}--- \t\r\ntitle: Test\r\n... \r\n# Hello",
-                "# Hello",
-            ),
-            ("---\n---\n\nBody", "\nBody"),
-            ("---\na: b\n---", ""),
-            ("---\ntitle: unclosed\n", "---\ntitle: unclosed\n"),
-            ("---\n   ---\nword", "---\n   ---\nword"),
-            ("----\na\n---", "----\na\n---"),
-            ("\n---\na\n---", "\n---\na\n---"),
-        ] {
-            assert_eq!(markdown_body(input), expected);
-        }
-    }
 
     #[test]
     fn file_links_reveal_the_line_or_the_rendered_document() {

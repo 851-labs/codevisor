@@ -62,7 +62,10 @@ impl Markup {
     fn fit(&self) -> Option<Fit> {
         Fit::new(
             self.viewport.bounds(),
-            self.image.size(0).map(|edge| px(edge.0 as f32)),
+            self.background
+                .image()?
+                .size(0)
+                .map(|edge| px(edge.0 as f32)),
         )
     }
 
@@ -75,8 +78,11 @@ impl Markup {
         }
     }
 
-    pub(super) fn canvas(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let image = self.image.clone();
+    pub(super) fn canvas(
+        &self,
+        image: std::sync::Arc<RenderImage>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let size = image.size(0).map(|edge| px(edge.0 as f32));
         let marks = self.drawing.marks.clone();
         let active = self.drawing.preview();

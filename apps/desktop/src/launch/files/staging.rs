@@ -68,6 +68,16 @@ impl PendingFiles {
                     "The chosen file changed."
                 );
             }
+            Source::Annotation(name, image) => {
+                validate_name(&name)?;
+                self.copy(
+                    root,
+                    name,
+                    &image.bytes[..],
+                    image.bytes.len() as u64,
+                    owner,
+                )?;
+            }
             Source::Image(image) => {
                 let name = format!("Pasted Image.{}", image.format.extension());
                 self.copy(

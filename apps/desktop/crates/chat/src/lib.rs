@@ -1,5 +1,9 @@
 mod action;
 mod attachments;
+pub use attachments::{
+    is_photo,
+    thumbnail::{attachment_strip, remove_attachment_button, staged_attachment_face},
+};
 mod bot;
 pub mod composer;
 mod config;
@@ -96,6 +100,7 @@ pub struct ChatPane {
     previews: preview::Previews,
     editor: Entity<TextareaState>,
     files: Vec<Entity<Chip>>,
+    attachment_scroll: gpui::ScrollHandle,
     draft: draft::DraftState,
     retention: retention::Retention,
     history: History,
@@ -136,6 +141,19 @@ pub struct ChatPane {
 }
 
 impl ChatPane {
+    pub fn can_edit_workspace(&self, cx: &gpui::App) -> bool {
+        self.writable_session(cx) && !self.api.client.is_runner()
+    }
+
+    pub fn set_workspace_opener(
+        &self,
+        open: Box<desktop_transcript::OpenWorkspacePage>,
+        cx: &mut Context<Self>,
+    ) {
+        self.transcript
+            .update(cx, |pane, _| pane.set_workspace_opener(open));
+    }
+
     pub fn set_side_chat(&mut self, side: bool, cx: &mut Context<Self>) {
         if self.is_side_chat != side {
             self.is_side_chat = side;
@@ -343,6 +361,7 @@ impl ChatPane {
             reveal_option: Default::default(),
             menu: Menu::default(),
             files: Vec::new(),
+            attachment_scroll: gpui::ScrollHandle::new(),
             draft: draft::DraftState::default(),
             history: History::default(),
             recall_task: None,

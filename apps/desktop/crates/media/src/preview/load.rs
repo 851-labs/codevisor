@@ -1,6 +1,10 @@
-use super::{DeviceFile, Kind, Source, picture, platform};
+use super::{
+    DeviceFile, Kind, Source,
+    device::{ATTACHMENT_LIMIT, Input},
+    picture, platform,
+};
 use anyhow::{Context as _, Result, ensure};
-use desktop_core::{Client, checked};
+use desktop_core::Client;
 use gpui::RenderImage;
 use gpui_component::input::Rope;
 use reqwest::{Method, Response};
@@ -11,6 +15,8 @@ use tokio::io::AsyncWriteExt;
 pub(super) const DOCUMENT_LIMIT: u64 = 100 * 1024 * 1024;
 const IMAGE_LIMIT: u64 = 24 * 1024 * 1024;
 const POSTER_LIMIT: u64 = 4 * 1024 * 1024;
+const PNG_POSTER_LIMIT: u64 = 1024 * 1024;
+static POSTER_DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 #[derive(Clone)]
 pub struct Request {
@@ -28,7 +34,18 @@ pub(super) enum Loaded {
 
 impl DeviceFile {
     pub async fn thumbnail(&self, kind: Kind, edge: u32) -> Result<Arc<RenderImage>> {
-        ensure!(kind.is_picture(), "Expected an image");
+        ensure!(
+            self.supports_thumbnail(kind) && (1..=2048).contains(&edge),
+            "Unsupported thumbnail"
+        );
+        #[cfg(target_os = "macos")]
+        if matches!(kind, Kind::Pdf | Kind::Video) {
+            return platform::poster(self, kind, edge).await;
+        }
+        #[cfg(not(target_os = "macos"))]
+        if kind == Kind::Pdf {
+            return super::pdf::poster(self, edge).await;
+        }
         let data = self.bytes(POSTER_LIMIT).await?;
         tokio::task::spawn_blocking(move || {
             if kind == Kind::Svg {
@@ -51,17 +68,12 @@ impl Request {
     }
 
     async fn device(self, file: DeviceFile) -> Result<Loaded> {
-        let input = file.open().await?;
+        let input = file.preview_input(self.kind).await?;
         let native = input.size > IMAGE_LIMIT && native_image(&self.name, self.kind);
         if self.kind.is_picture() && !native {
             return self.decode(input.bytes(IMAGE_LIMIT).await?).await;
         }
-        ensure!(
-            Kind::binary(&self.name) == Some(self.kind),
-            "Invalid preview type"
-        );
-        let temp = preview_file(&self.name).await?;
-        let path = input.stage(temp, self.native_limit()).await?;
+        let path = stage_device(input, &self.name, self.kind).await?;
         self.prepare(path).await
     }
 
@@ -84,17 +96,9 @@ impl Request {
                 result => result,
             };
         }
-        let limit = self.native_limit();
+        let limit = native_limit(self.kind);
         check_size(self.size.unwrap_or(0), limit)?;
         self.stage(fetch(&client, &self.url).await?, limit).await
-    }
-
-    fn native_limit(&self) -> u64 {
-        if self.kind == Kind::Video {
-            u64::MAX
-        } else {
-            DOCUMENT_LIMIT
-        }
     }
 
     async fn original(&self, client: &Client) -> Result<Loaded> {
@@ -115,7 +119,11 @@ impl Request {
     async fn stage(&self, mut response: Response, limit: u64) -> Result<Loaded> {
         check_size(response.content_length().unwrap_or(0), limit)?;
         let mut file = Staging::create(&self.name, limit).await?;
-        while let Some(chunk) = response.chunk().await? {
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(reqwest::Error::without_url)?
+        {
             file.write(&chunk).await?;
         }
         self.prepare(file.finish().await?).await
@@ -127,6 +135,21 @@ impl Request {
             .await?
             .map(Loaded::Local)
     }
+}
+
+fn native_limit(kind: Kind) -> u64 {
+    if kind == Kind::Video {
+        ATTACHMENT_LIMIT
+    } else {
+        DOCUMENT_LIMIT
+    }
+}
+
+pub(super) async fn stage_device(input: Input<'_>, name: &str, kind: Kind) -> Result<TempPath> {
+    ensure!(Kind::binary(name) == Some(kind), "Invalid preview type");
+    let limit = native_limit(kind);
+    check_size(input.size, limit)?;
+    input.stage(preview_file(name).await?, limit).await
 }
 
 fn native_image(name: &str, kind: Kind) -> bool {
@@ -171,15 +194,59 @@ pub async fn thumbnail(client: &Client, url: &str, edge: u32) -> Result<Arc<Rend
     tokio::task::spawn_blocking(move || picture::thumbnail(&data, edge)).await?
 }
 
+pub async fn png_poster(client: &Client, url: &str, edge: u32) -> Result<Arc<RenderImage>> {
+    let slot = POSTER_DOWNLOADS.acquire().await?;
+    let response = fetch(client, &poster_url(url)).await?;
+    let data = poster_bytes(response).await?;
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        picture::thumbnail(&data, edge)
+    })
+    .await?
+}
+
+async fn poster_bytes(response: Response) -> Result<Vec<u8>> {
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next());
+    ensure!(
+        response.status() == reqwest::StatusCode::OK
+            && content_type.is_some_and(|mime| mime.trim().eq_ignore_ascii_case("image/png")),
+        "Expected a preview PNG"
+    );
+    let data = bytes(response, PNG_POSTER_LIMIT).await?;
+    ensure!(
+        data.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "Invalid preview PNG"
+    );
+    Ok(data)
+}
+
 pub async fn fetch(client: &Client, url: &str) -> Result<Response> {
-    checked(client.request(Method::GET, url)?.send().await?).await
+    let response = client
+        .request(Method::GET, url)?
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)?;
+    ensure!(
+        response.status().is_success(),
+        "File request failed ({})",
+        response.status()
+    );
+    Ok(response)
 }
 
 pub async fn bytes(mut response: Response, limit: u64) -> Result<Vec<u8>> {
     let length = response.content_length().unwrap_or(0);
     check_size(length, limit)?;
     let mut bytes = Vec::with_capacity(length as usize);
-    while let Some(chunk) = response.chunk().await? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(reqwest::Error::without_url)?
+    {
         check_size(bytes.len() as u64 + chunk.len() as u64, limit)?;
         bytes.extend_from_slice(&chunk);
     }
@@ -202,10 +269,11 @@ fn temporary_file(name: &str) -> Result<tempfile::NamedTempFile> {
         super::kind::valid_extension(&extension),
         "Invalid preview type"
     );
-    Ok(Builder::new()
+    Builder::new()
         .prefix("codevisor-preview-")
         .suffix(&format!(".{extension}"))
-        .tempfile()?)
+        .tempfile()
+        .context("Couldn’t prepare a temporary preview file.")
 }
 
 struct Staging {
@@ -243,7 +311,7 @@ impl Staging {
 
 #[cfg(test)]
 mod tests {
-    use super::{DeviceFile, Kind, Loaded, Request, Source, Staging, decode_picture};
+    use super::{DeviceFile, Kind, Loaded, Request, Source, Staging, decode_picture, poster_bytes};
 
     fn device_request(name: &str, kind: Kind) -> Request {
         Request {
@@ -275,10 +343,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn server_posters_require_a_complete_bounded_png_and_never_accept_original_media() {
+        use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+        let response = |status: u16, mime: &str, body: Vec<u8>| {
+            gpui::http_client::Response::builder()
+                .status(status)
+                .header("Content-Type", mime)
+                .body(body)
+                .unwrap()
+                .into()
+        };
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(&[10, 20, 30], 1, 1, ExtendedColorType::Rgb8)
+            .unwrap();
+        let data = poster_bytes(response(200, "image/png", png.clone()))
+            .await
+            .unwrap();
+        assert_eq!(
+            super::picture::thumbnail(&data, 480)
+                .unwrap()
+                .as_bytes(0)
+                .unwrap(),
+            &[30, 20, 10, 255]
+        );
+        let mut large = png.clone();
+        large.resize(1024 * 1024 + 1, 0);
+        for invalid in [
+            response(200, "image/png", large),
+            response(200, "image/png", b"%PDF-1.7".to_vec()),
+            response(200, "video/mp4", png.clone()),
+            response(206, "image/png", png.clone()),
+            response(302, "image/png", png),
+        ] {
+            assert!(poster_bytes(invalid).await.is_err());
+        }
+    }
+
+    #[tokio::test]
     async fn native_video_preparation_uses_a_temporary_file_of_the_requested_type() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("clip.mov");
-        std::fs::write(&path, b"video").unwrap();
+        let movie = super::super::video::tests::local_movie();
+        std::fs::write(&path, &movie).unwrap();
         let source = Source::Device(DeviceFile::selected(path.clone()).unwrap());
         assert!(
             device_request("clip.pdf", Kind::Video)
@@ -294,10 +401,10 @@ mod tests {
         #[cfg(not(target_os = "macos"))]
         if let Loaded::Local(file) = &prepared {
             assert_ne!(file.path.to_path_buf(), path);
-            assert_eq!(std::fs::read(&file.path).unwrap(), b"video");
+            assert_eq!(std::fs::read(&file.path).unwrap(), movie);
         }
         drop(prepared);
-        assert_eq!(std::fs::read(&path).unwrap(), b"video");
+        assert_eq!(std::fs::read(&path).unwrap(), movie);
     }
 
     #[test]

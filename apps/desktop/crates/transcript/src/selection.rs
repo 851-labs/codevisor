@@ -1,10 +1,9 @@
+mod text;
+
 use crate::{
-    TranscriptEvent, TranscriptPane,
+    TranscriptPane,
     drag::{Endpoint, Extent},
-    find_index::plain_text,
-    markdown::quote,
-    quote::readable,
-    rows::{Kind, Line, Row},
+    rows::{Line, Row},
 };
 use desktop_media::clipboard;
 use desktop_ui::{icon, muted, row};
@@ -18,7 +17,7 @@ use gpui_component::{
     input::{Copy, SelectAll},
 };
 use gpui_kit_assets::IconName;
-use std::borrow::Cow;
+use text::{Excerpt, has_content, transcript_text};
 
 const ADD_HINT: &str = if cfg!(target_os = "macos") {
     "⌘L"
@@ -99,104 +98,6 @@ pub(crate) enum Target {
     Message(Excerpt),
 }
 
-#[derive(Clone)]
-pub(crate) struct Excerpt {
-    role: String,
-    message: String,
-    text: String,
-}
-
-impl Excerpt {
-    fn new(row: &Row, text: String) -> Self {
-        let item = &row.turn.item;
-        let id = if row.kind == Kind::User {
-            item.message_id.as_ref().unwrap_or(&item.id)
-        } else {
-            &item.id
-        };
-        Self {
-            role: item.role.clone(),
-            message: id.to_ascii_uppercase(),
-            text,
-        }
-    }
-
-    pub fn copy(&self, cx: &mut App) {
-        crate::media::copy_text(self.text.clone(), cx);
-    }
-
-    pub fn add(&self, cx: &mut Context<TranscriptPane>) {
-        cx.emit(TranscriptEvent::Quote(quote(
-            &self.role,
-            &self.message,
-            &self.text,
-        )));
-    }
-}
-
-struct Part<'a> {
-    index: usize,
-    row: &'a Row,
-    text: Cow<'a, str>,
-}
-
-impl Part<'_> {
-    fn content(&self) -> &str {
-        match &self.text {
-            Cow::Borrowed(selected) => selected,
-            Cow::Owned(projected) => projected.trim_matches('\n'),
-        }
-    }
-}
-
-fn selected_parts<'a>(lines: &'a [Line], extent: &'a Extent) -> impl Iterator<Item = Part<'a>> {
-    lines.iter().enumerate().filter_map(move |(index, line)| {
-        extent.range(index)?;
-        let row = line.message()?;
-        let source = row.text()?;
-        let text = if let Some(selected) = extent.endpoint_text(index) {
-            Cow::Borrowed(selected)
-        } else {
-            Cow::Owned(match row.kind {
-                Kind::User => readable(source),
-                Kind::Fragment(..) | Kind::Plan | Kind::Block(_) if row.tool().is_none() => {
-                    plain_text(source)
-                }
-                _ => return None,
-            })
-        };
-        (!text.trim().is_empty()).then_some(Part { index, row, text })
-    })
-}
-
-impl Extent {
-    pub(crate) fn into_anchor(self, lines: &[Line]) -> Option<Endpoint> {
-        match self {
-            Self::Span { anchor, .. } => Some(anchor),
-            Self::All => {
-                let first = selected_parts(lines, &self).next()?;
-                Some(Endpoint::new(
-                    first.index,
-                    &first.row.id,
-                    0,
-                    first.content(),
-                ))
-            }
-        }
-    }
-}
-
-fn transcript_text(lines: &[Line], extent: &Extent) -> Option<Excerpt> {
-    let mut parts = selected_parts(lines, extent);
-    let first = parts.next()?;
-    let mut text = first.content().to_owned();
-    for part in parts {
-        text.push_str("\n\n");
-        text.push_str(part.content());
-    }
-    Some(Excerpt::new(first.row, text))
-}
-
 impl TranscriptPane {
     pub fn allows_typing(&self, window: &Window, cx: &App) -> bool {
         self.interactive()
@@ -237,18 +138,17 @@ impl TranscriptPane {
 
     fn selected_target(&self, window: &mut Window, cx: &mut App) -> Option<Target> {
         if let Some(extent) = &self.selection.extent {
-            selected_parts(&self.rows, extent).next()?;
+            has_content(&self.rows, extent).then_some(())?;
             return Some(Target::Rows(extent.clone()));
         }
         if !TextSelection::has_selection(window, cx) {
             return None;
         }
-        let row = self.first_selected(cx)?;
         let text = TextSelection::selected_text(window, cx);
         if text.trim().is_empty() {
             return None;
         }
-        Some(Target::Message(Excerpt::new(row, text)))
+        self.mounted_excerpt(&text, cx).map(Target::Message)
     }
 
     pub(crate) fn clear_transcript_selection(
@@ -274,7 +174,7 @@ impl TranscriptPane {
     ) {
         if self.media.viewer.is_some()
             || !self.transcript_focused(window, cx)
-            || selected_parts(&self.rows, &Extent::All).next().is_none()
+            || !has_content(&self.rows, &Extent::All)
         {
             return;
         }
@@ -309,7 +209,11 @@ impl TranscriptPane {
             if text.is_empty() {
                 return;
             }
-            crate::media::copy_text(text, cx);
+            if let Some(selection) = self.mounted_excerpt(&text, cx) {
+                selection.copy(cx);
+            } else {
+                crate::media::copy_text(text, cx);
+            }
         }
         cx.stop_propagation();
     }
@@ -356,7 +260,7 @@ impl TranscriptPane {
         let position = event.position;
         if self.selection.anchor.take().is_some() {
             if let Some(extent) = &self.selection.extent
-                && selected_parts(&self.rows, extent).next().is_none()
+                && !has_content(&self.rows, extent)
             {
                 self.selection.extent = None;
             }
@@ -387,13 +291,6 @@ impl TranscriptPane {
         ))
     }
 
-    fn first_selected(&self, cx: &App) -> Option<&Row> {
-        self.rows
-            .iter()
-            .filter_map(Line::message)
-            .find(|r| self.documents.is_selected(&r.id, cx))
-    }
-
     pub(crate) fn action_target(
         &self,
         index: usize,
@@ -410,17 +307,7 @@ impl TranscriptPane {
         if selected && let Some(target) = self.selected_target(window, cx) {
             return target;
         }
-        let text = match &row.kind {
-            Kind::User => readable(row.text().unwrap_or_default()),
-            Kind::Fragment(..) if row.turn.bubble.is_some() => crate::bot_history::copy_text(row),
-            Kind::Fragment(..) => row
-                .turn
-                .response()
-                .map(|(_, m)| m.text.clone())
-                .unwrap_or_default(),
-            _ => row.text().unwrap_or_default().to_owned(),
-        };
-        Target::Message(Excerpt::new(row, text))
+        Target::Message(Excerpt::message(row))
     }
 
     pub(crate) fn message_action(
@@ -435,7 +322,7 @@ impl TranscriptPane {
         }
         let accepted = match target {
             Target::Rows(extent) => self.use_extent(extent.clone(), add, cx),
-            Target::Message(excerpt) if excerpt.text.trim().is_empty() => false,
+            Target::Message(excerpt) if excerpt.prompt.text.trim().is_empty() => false,
             Target::Message(excerpt) => {
                 if add {
                     excerpt.add(cx);

@@ -168,6 +168,8 @@ impl Launcher {
             error: None,
             menu: None,
         };
+        cx.on_release(|launcher, cx| launcher.attachments.release(cx))
+            .detach();
         launcher.observe_pickers(window, cx);
         launcher.reserve_pane(cx);
         launcher.load_previews(&launcher.draft.files, cx);
@@ -183,7 +185,9 @@ impl Launcher {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(picker) = self.model_picker() {
+        if let Some(preview) = &self.attachments.preview {
+            preview.update(cx, |view, cx| view.focus_attachment(window, cx));
+        } else if let Some(picker) = self.model_picker() {
             picker.focus_handle(cx).focus(window, cx);
         } else {
             self.editor.update(cx, |input, cx| input.focus(window, cx));
@@ -224,10 +228,13 @@ impl Launcher {
     }
 
     fn readonly(&self) -> bool {
+        self.attachments.preview.is_some() || self.busy()
+    }
+
+    fn busy(&self) -> bool {
         self.sending.is_some()
             || self.fleet.switching()
             || self.sandbox.busy()
-            || self.attachments.preview.is_some()
             || matches!(self.promotion, Promotion::Locked)
     }
 

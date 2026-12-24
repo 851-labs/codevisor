@@ -8,7 +8,7 @@ pub(super) struct SharedBuffer {
     pub text: Rope,
     pub revision: u64,
     pub edits: Vec<InputEdit>,
-    seen: bool,
+    pub(super) seen: bool,
 }
 
 impl SharedBuffer {

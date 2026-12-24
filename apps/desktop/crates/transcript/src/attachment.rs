@@ -118,12 +118,9 @@ impl File {
             .strip_prefix("data:")
             .and_then(|s| s.split_once(';'))
             .map_or("", |(mime, _)| mime);
-        let name = match mime {
-            "image/bmp" => "Image.bmp".into(),
-            "image/tiff" | "image/tif" => "Image.tiff".into(),
-            "image/jpg" => "Image.jpg".into(),
-            _ => typed_name("Image", mime),
-        };
+        let name = gpui::ImageFormat::from_mime_type(mime)
+            .map(|format| format!("Image.{}", format.extension()))
+            .unwrap_or_else(|| typed_name("Image", mime));
         Self {
             source: Source::Inline(uri),
             preview: Preview::Media(Kind::media(&name).unwrap_or(Kind::Image)),
@@ -135,9 +132,32 @@ impl File {
     }
 
     pub fn image_attachment(&self) -> Option<&Attachment> {
-        self.attachment
-            .as_deref()
-            .filter(|image| self.is_image() && crate::media::valid_id(&image.file_id))
+        let Source::File(id) = &self.source else {
+            return None;
+        };
+        let image = self.attachment.as_deref()?;
+        if !self.is_image()
+            || id != &image.file_id
+            || id.trim() != id
+            || !crate::media::valid_id(id)
+        {
+            return None;
+        }
+        let mime = image
+            .mime_type
+            .split(';')
+            .next()?
+            .trim()
+            .to_ascii_lowercase();
+        let declared = mime.strip_prefix("image/").is_some_and(|subtype| {
+            subtype.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && subtype
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
+        });
+        let generated =
+            image.kind == "image" && matches!(mime.as_str(), "" | "application/octet-stream");
+        (declared || generated).then_some(image)
     }
 
     pub fn download_name(&self) -> &str {

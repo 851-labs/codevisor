@@ -17,6 +17,12 @@ impl TranscriptPane {
                 "escape" => self.close_preview(window, cx),
                 "w" if key.modifiers.secondary(cx) => self.dismiss_viewer(window, cx),
                 _ if self.marking_up() => return,
+                _ if self.workspace_page().is_some_and(|page| {
+                    key.modifiers.modified() || page.read(cx).state.editing
+                }) =>
+                {
+                    return;
+                }
                 "c" if key.modifiers.secondary(cx) => {
                     self.copy_selection(&gpui_component::input::Copy, window, cx);
                     return;

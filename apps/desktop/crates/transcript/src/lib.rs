@@ -13,7 +13,7 @@ mod interaction;
 mod keyboard;
 mod markdown;
 mod media;
-pub use media::ComposerFile;
+pub use media::{ComposerFile, StagedAttachments};
 mod model;
 mod output;
 mod pictures;
@@ -34,6 +34,7 @@ mod setup;
 mod subagent;
 mod tool;
 mod viewer;
+pub use viewer::OpenWorkspacePage;
 mod workflow;
 
 pub use accounts::OpenHarnessAccounts;
@@ -44,6 +45,7 @@ use feed::{Request, Source, Update};
 use gpui::{Context, EventEmitter, FollowMode, ListAlignment, ListState, Task, Window, px};
 use model::History;
 pub use plugin::AppAttribution;
+pub use quote::QuotedPrompt;
 pub use retry::RetryTurn;
 use rows::{Disclosure, Kind, Line, Row};
 use std::{
@@ -91,6 +93,7 @@ pub struct TranscriptPane {
     documents: markdown::Documents,
     selection: selection::Selection,
     media: media::Media,
+    workspace_opener: Option<Box<OpenWorkspacePage>>,
     plugins: plugin::PluginApps,
     retry_enabled: bool,
     tool_reveal: Option<reveal::ToolReveal>,
@@ -183,6 +186,7 @@ impl TranscriptPane {
             .detach();
         Self {
             plugins: plugin::PluginApps::new(window, cx),
+            workspace_opener: None,
             media: media::Media::new(client.clone(), cx),
             client,
             session_id,

@@ -2,6 +2,8 @@ mod document;
 mod download;
 mod markup;
 mod panel;
+mod workspace;
+pub use workspace::OpenWorkspacePage;
 
 use crate::{
     TranscriptPane,
@@ -22,7 +24,7 @@ pub(crate) struct Viewer {
     previous: Option<FocusHandle>,
     show_download: bool,
     show_source: bool,
-    row: String,
+    pub(super) row: String,
     markup: Option<Entity<markup::Markup>>,
 }
 
@@ -30,6 +32,7 @@ enum Phase {
     Loading { _task: Task<()> },
     Media(Entity<preview::Viewer>),
     Text(Document),
+    Workspace(Entity<desktop_media::document::WorkspacePage>),
     AttachmentUnavailable,
     Failed(String),
 }
@@ -88,6 +91,7 @@ impl TranscriptPane {
         cx: &mut Context<Self>,
     ) {
         keyboard::install(cx);
+        self.media.change_preview();
         let previous = match self.media.viewer.take() {
             Some(viewer) => viewer.previous,
             None => window.focused(cx),
@@ -121,16 +125,16 @@ impl TranscriptPane {
         };
         let index = viewer.group.index();
         if viewer.markup.is_none() && (delta == 0 || viewer.group.step(delta)) {
+            self.media.change_preview();
             self.focus_preview(window, cx);
             viewer.show_download = false;
             if delta != 0 {
                 viewer.pages.save(index, viewer.show_source, &viewer.phase);
                 viewer.show_source = viewer.group.current().line.is_some();
             }
-            viewer.phase = if let Some((source, document)) = viewer.pages.take(viewer.group.index())
-            {
+            viewer.phase = if let Some((source, phase)) = viewer.pages.take(viewer.group.index()) {
                 viewer.show_source = source;
-                Phase::Text(document)
+                phase
             } else {
                 self.load_preview(&viewer.group, viewer.show_source, window, cx)
             };
@@ -160,7 +164,9 @@ impl TranscriptPane {
                 .load_media(group, kind, window, cx)
                 .unwrap_or_else(|error| Phase::Failed(error.to_string())),
             Preview::None => Phase::Failed("Preview unavailable".into()),
-            _ => Document::load(self.client.clone(), file.clone(), window, cx),
+            _ => self
+                .load_workspace_page(file, window, cx)
+                .unwrap_or_else(|| Document::load(self.client.clone(), file.clone(), window, cx)),
         }
     }
 
@@ -224,12 +230,16 @@ impl TranscriptPane {
 
     pub(crate) fn dismiss_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(viewer) = self.media.viewer.take() {
+            self.media.change_preview();
             gpui_base::TextSelection::clear(window, cx);
             let previous = viewer
                 .previous
                 .as_ref()
                 .filter(|focus| focus.is_rendered(window));
             window.focus(previous.unwrap_or(&self.focus), cx);
+            if self.media.preview_only {
+                cx.emit(gpui::DismissEvent);
+            }
             cx.notify();
         }
     }

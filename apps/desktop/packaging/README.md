@@ -23,7 +23,7 @@ The packager prints the application folder and its ZIP on separate lines. They l
 
 Only the named executable, platform resources below and explicitly listed notices are staged. Packaging never scans the binary's siblings or runs icon generation tools. The checkout supplies the original PNGs read-only. Their dimensions, format and chunk checksums are checked before use.
 
-The client embeds terminal fonts, harness marks, file icons and bot artwork. Each package carries the repository `LICENSE`, the JetBrains Mono and Nerd Fonts Symbols licenses from the iOS resources, the harness notices and Lobe Icons license from the macOS resources, and CodevisorUI's `FileIcons/NOTICE.md` and `FileIcons/vscode-icons-MIT.txt`. These live in `Contents/Resources` on macOS and beside the executable elsewhere. They cover the listed assets only. Packaging does not inventory transitive Rust dependency licenses.
+The client embeds terminal fonts, harness marks, file icons and bot artwork. Each package carries the repository `LICENSE`, the JetBrains Mono and Nerd Fonts Symbols licenses from the iOS resources, the harness notices and Lobe Icons license from the macOS resources, the PDFium font and Adobe character map notices for PDF previews, and CodevisorUI's `FileIcons/NOTICE.md` and `FileIcons/vscode-icons-MIT.txt`. These live in `Contents/Resources` on macOS and beside the executable elsewhere. They cover the listed assets only. Packaging does not inventory transitive Rust dependency licenses.
 
 ### macOS
 

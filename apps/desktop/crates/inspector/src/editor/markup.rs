@@ -1,5 +1,6 @@
+mod links_menu;
 use super::{Source, links};
-use crate::{InspectorEvent, location::Location, paths, preview};
+use crate::{location::Location, paths, preview};
 use desktop_core::Client;
 use desktop_ui::{column, muted, row};
 use gpui::{prelude::*, *};
@@ -27,6 +28,7 @@ pub(super) struct Markup {
     text: SharedString,
     html: bool,
     scroll: ScrollHandle,
+    menu: Option<links_menu::Menu>,
     images: HashMap<String, Entry>,
     permits: Arc<Semaphore>,
     remaining: usize,
@@ -40,7 +42,7 @@ impl Markup {
             paths::extension(source.location.name()).as_str(),
             "html" | "htm"
         );
-        let body = links::markdown_body(&text);
+        let body = desktop_media::document::markdown_body(&text);
         let text = if html || body.len() == text.len() {
             text
         } else {
@@ -62,6 +64,7 @@ impl Markup {
                 text,
                 html,
                 scroll: source.markup_scroll.clone(),
+                menu: None,
                 images: HashMap::new(),
                 permits: Arc::new(Semaphore::new(3)),
                 remaining: IMAGE_BUDGET,
@@ -119,7 +122,7 @@ impl Render for Markup {
             markdown(self.text.clone())
         };
         let images = cx.weak_entity();
-        let owner = self.source.clone();
+        let owner = cx.weak_entity();
         let view = view
             .selectable(true)
             .image_source(move |uri| {
@@ -132,22 +135,15 @@ impl Render for Markup {
                         .flatten()
                 }))
             })
-            .on_link_click(move |href, _, _, cx| {
-                let _ = owner.update(cx, |source, cx| {
-                    if href.starts_with(desktop_media::attachment::ORIGIN)
-                        && source.client.is_runner()
-                    {
-                        return;
-                    }
-                    if let Some(route) = links::route(&source.location, href) {
-                        cx.emit(route);
-                    } else if paths::web_url(href) {
-                        cx.emit(InspectorEvent::OpenUrl(href.to_string()));
-                    }
-                });
+            .on_link_click(move |href, event, window, cx| {
+                let Some(link) = desktop_media::document::PageLink::from_click(href, event) else {
+                    return;
+                };
+                let _ = owner.update(cx, |this, cx| this.handle_link(link, window, cx));
             });
         div()
             .id("markup")
+            .children(self.menu.as_ref().map(links_menu::Menu::overlay))
             .size_full()
             .track_scroll(&self.scroll)
             .overflow_y_scroll()

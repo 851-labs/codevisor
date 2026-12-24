@@ -152,6 +152,13 @@ impl Browser {
                 })),
                 &mut token,
             )?;
+            web.add_PermissionRequested(
+                &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                    args.ok_or_else(|| Error::from(E_POINTER))?
+                        .SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)
+                })),
+                &mut token,
+            )?;
             web.add_NewWindowRequested(
                 &NewWindowRequestedEventHandler::create(Box::new(|_, args| {
                     args.ok_or_else(|| Error::from(E_POINTER))?.SetHandled(true)

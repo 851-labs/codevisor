@@ -1,5 +1,9 @@
+mod clipboard;
 mod locator;
+mod projection;
 mod work;
+
+pub use clipboard::QuotedPrompt;
 
 use crate::{
     TranscriptPane,
@@ -46,39 +50,42 @@ static TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?s)<codevisor-quote((?: [a-z]+="[^"]*")*)>(.*?)</codevisor-quote>"#).unwrap()
 });
 
-fn attribute<'a>(header: &'a str, name: &str) -> Option<&'a str> {
-    header
-        .split_once(name)?
-        .1
-        .split_once('"')
-        .map(|(value, _)| value)
-}
-
 fn tags(text: &str) -> impl Iterator<Item = Tag<'_>> {
     TAG.captures_iter(text).filter_map(|capture| {
-        let header = capture.get(1)?.as_str();
-        let message = attribute(header, " message=\"")?;
-        let role = attribute(header, " role=\"")?;
-        if message.is_empty() || !matches!(role, "user" | "assistant") {
+        let mut header = capture.get(1)?.as_str();
+        let (mut role, mut message, mut sent) = (None, None, None);
+        while !header.is_empty() {
+            let (name, rest) = header.strip_prefix(' ')?.split_once("=\"")?;
+            let (value, rest) = rest.split_once('"')?;
+            if value.trim().is_empty() || value.chars().any(char::is_control) {
+                return None;
+            }
+            match name {
+                "role" if role.is_none() && matches!(value, "user" | "assistant") => {
+                    role = Some(value)
+                }
+                "message" if message.is_none() => message = Some(value),
+                "sent" if sent.is_none() => sent = Some(value),
+                _ => return None,
+            }
+            header = rest;
+        }
+        let body = capture.get(2)?.as_str().trim_matches(['\r', '\n']);
+        if body.trim().is_empty() || body.contains("<codevisor-quote ") || body.contains('\0') {
             return None;
         }
         Some(Tag {
             range: capture.get(0)?.range(),
-            message,
-            role,
-            text: capture.get(2)?.as_str().trim_matches('\n'),
+            message: message?,
+            role: role?,
+            text: body,
         })
     })
 }
 
-fn parts<'a>(text: &'a str, mut append: impl FnMut(&'a str, Option<usize>)) {
-    let mut start = 0;
-    for (index, tag) in tags(text).enumerate() {
-        append(&text[start..tag.range.start], None);
-        append(tag.text, Some(index));
-        start = tag.range.end;
-    }
-    append(&text[start..], None);
+fn single_tag(markup: &str) -> Option<Tag<'_>> {
+    let tag = tags(markup).next()?;
+    (tag.range == (0..markup.len())).then_some(tag)
 }
 
 pub(crate) fn linked_markup<'a>(text: &'a str, link: &str) -> Option<&'a str> {
@@ -87,61 +94,16 @@ pub(crate) fn linked_markup<'a>(text: &'a str, link: &str) -> Option<&'a str> {
 }
 
 pub(crate) fn readable(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    parts(text, |value, index| {
-        if index.is_some() {
-            output.push('“');
-            output.push_str(value);
-            output.push('”');
-        } else {
-            output.push_str(value)
-        }
-    });
-    output
-}
-
-fn escape(output: &mut String, text: &str) {
-    for ch in text.chars() {
-        if ch == '\n' {
-            output.push_str("  \n");
-            continue;
-        }
-        if ch.is_ascii_punctuation() {
-            output.push('\\');
-        }
-        output.push(ch);
-    }
+    QuotedPrompt::from_prompt(text).text
 }
 
 pub(crate) fn prompt(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    parts(text, |value, index| {
-        let Some(index) = index else {
-            escape(&mut output, value);
-            return;
-        };
-        let words = value.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mut snippet = words.chars().take(80).collect::<String>();
-        if snippet.len() < words.len() {
-            snippet.push('…');
-        }
-        output.push_str("[“");
-        escape(&mut output, &snippet);
-        output.push_str("”](");
-        output.push_str(PREFIX);
-        output.push_str(&index.to_string());
-        output.push(')');
-    });
-    output
+    projection::markdown(text, |_, _, _| {})
 }
 
 impl Quote {
     fn parse(markup: &str) -> Option<Self> {
-        let markup = markup.trim();
-        let tag = tags(markup).next()?;
-        if tag.range != (0..markup.len()) || tag.text.trim().is_empty() {
-            return None;
-        }
+        let tag = single_tag(markup.trim())?;
         Some(Self {
             message: tag.message.replace("&quot;", "\"").replace("&amp;", "&"),
             role: tag.role.to_owned(),

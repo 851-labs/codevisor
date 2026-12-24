@@ -1,10 +1,14 @@
 use super::*;
 use crate::{
-    model::History,
-    rows::{Disclosure, timeline},
+    QuotedPrompt,
+    api::Item,
+    find_index::plain_text,
+    model::{History, Turn},
+    rows::{Disclosure, Kind, timeline},
     tests::{assistant, page},
 };
 use serde_json::json;
+use std::sync::Arc;
 
 #[test]
 fn only_a_drag_or_visible_selection_controls_block_redirecting_typing() {
@@ -55,7 +59,7 @@ fn empty_or_whitespace_only_selections_cannot_create_a_quote() {
         assert!(transcript_text(&rows, &extent).is_none());
     }
     let extent = Extent::between(point(6), point(9));
-    assert_eq!(transcript_text(&rows, &extent).unwrap().text, "  a");
+    assert_eq!(transcript_text(&rows, &extent).unwrap().prompt.text, "  a");
 }
 
 #[test]
@@ -84,9 +88,14 @@ fn reverse_drag_keeps_unicode_endpoints_and_remaps_after_history_prepend() {
     );
     let selected = transcript_text(&lines, &span).unwrap();
     assert_eq!(selected.message, "M1");
-    assert!(selected.text.starts_with("🦐start\n\nReply 2\n\nReply 3"));
-    assert!(selected.text.ends_with("Reply 101\n\nend🦐"));
-    assert_eq!(selected.text.split("\n\n").count(), 102);
+    assert!(
+        selected
+            .prompt
+            .text
+            .starts_with("🦐start\n\nReply 2\n\nReply 3")
+    );
+    assert!(selected.prompt.text.ends_with("Reply 101\n\nend🦐"));
+    assert_eq!(selected.prompt.text.split("\n\n").count(), 102);
     history.prepend(page(
         vec![json!({
             "id":"u","sequence":0,"text":"outside","role":"user","revision":1,
@@ -97,7 +106,10 @@ fn reverse_drag_keeps_unicode_endpoints_and_remaps_after_history_prepend() {
     ));
     let next = timeline(&history, &Disclosure::default());
     assert!(span.remap(&next));
-    assert_eq!(transcript_text(&next, &span).unwrap().text, selected.text);
+    assert_eq!(
+        transcript_text(&next, &span).unwrap().prompt.text,
+        selected.prompt.text
+    );
     let anchor = span.clone().into_anchor(&next).unwrap();
     let index = next
         .iter()
@@ -105,7 +117,10 @@ fn reverse_drag_keeps_unicode_endpoints_and_remaps_after_history_prepend() {
         .unwrap();
     let focus = Endpoint::new(index, next[index].id(), 0, "end🦐 extra\n");
     let extended = Extent::between(anchor, focus);
-    assert_eq!(transcript_text(&next, &extended).unwrap().text, "end🦐");
+    assert_eq!(
+        transcript_text(&next, &extended).unwrap().prompt.text,
+        "end🦐"
+    );
     assert!(!span.remap(&next[0..1]));
 }
 
@@ -172,13 +187,163 @@ fn select_all_includes_unmounted_replies_and_anchors_at_first_user_message() {
     assert_eq!(selection.role, "user");
     assert!(
         selection
+            .prompt
             .text
             .starts_with("**literal** “prior”\n\nResult 1 docs 🦐\n\nResult 2 docs 🦐")
     );
-    assert!(selection.text.ends_with("Result 120 docs 🦐"));
-    assert_eq!(selection.text.split("\n\n").count(), 121);
+    assert!(selection.prompt.text.ends_with("Result 120 docs 🦐"));
+    assert_eq!(selection.prompt.text.split("\n\n").count(), 121);
+    assert_eq!(
+        copied_quotes(&selection),
+        [r#"<codevisor-quote role="assistant" message="abc">prior</codevisor-quote>"#]
+    );
     let anchor = Extent::All.into_anchor(&rows).unwrap();
     let focus = Endpoint::new(0, rows[0].id(), 3, "**literal** “prior”");
     let shortened = Extent::between(anchor, focus);
-    assert_eq!(transcript_text(&rows, &shortened).unwrap().text, "**l");
+    assert_eq!(
+        transcript_text(&rows, &shortened).unwrap().prompt.text,
+        "**l"
+    );
+}
+
+fn messages(texts: &[&str]) -> Vec<Line> {
+    let items = texts
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            json!({"id":format!("u{index}"),"role":"user","sequence":index,"revision":1,
+            "text":text,"hasDetails":false,"isGenerating":false})
+        })
+        .collect();
+    let mut history = History::default();
+    history.snapshot(page(items, 0, None));
+    timeline(&history, &Disclosure::default())
+}
+
+fn copied_quotes(selection: &Excerpt) -> Vec<String> {
+    let item = selection.prompt.clipboard_item();
+    let Some(pasted) = QuotedPrompt::from_clipboard(&item) else {
+        return Vec::new();
+    };
+    let mut quotes = Vec::new();
+    pasted.parts(|_, markup| {
+        if let Some(markup) = markup {
+            quotes.push(markup.to_owned());
+        }
+    });
+    quotes
+}
+
+#[test]
+fn message_copy_preserves_user_links_but_never_infers_them_from_responses_or_bot_messages() {
+    let markup = "<codevisor-quote sent=\"2025-01-02T03:04:05Z\" message=\"a&amp;b\" role=\"assistant\">\nfirst\nsecond\n</codevisor-quote>";
+    let source = format!("ask {markup} 🦐");
+    let mut lines = messages(&[&source]);
+    let user = Excerpt::message(lines[0].message().unwrap());
+    assert_eq!(
+        user.prompt.clipboard_item().text().as_deref(),
+        Some("ask “first\nsecond” 🦐")
+    );
+    assert_eq!(copied_quotes(&user), [markup]);
+
+    let Line::Message(row) = &mut lines[0] else {
+        unreachable!()
+    };
+    row.turn = Arc::new(Turn::bot_message(row.turn.item.clone(), None));
+    assert!(copied_quotes(&Excerpt::message(row)).is_empty());
+    assert!(copied_quotes(&transcript_text(&lines, &Extent::All).unwrap()).is_empty());
+
+    let history = History {
+        turns: vec![Arc::new(Turn::new(Item {
+            id: "answer".into(),
+            role: "assistant".into(),
+            text: source.clone(),
+            ..Item::default()
+        }))],
+        ..History::default()
+    };
+    let rows = timeline(&history, &Disclosure::default());
+    let reply = rows
+        .iter()
+        .filter_map(Line::message)
+        .find(|row| matches!(row.kind, Kind::Fragment(..)))
+        .unwrap();
+    let copied = Excerpt::message(reply);
+    assert_eq!(copied.prompt.text, source);
+    assert!(copied_quotes(&copied).is_empty());
+}
+
+#[test]
+fn reverse_selection_keeps_only_whole_labels_even_when_both_snippets_and_literal_text_match() {
+    let prefix = "🦐".repeat(80);
+    let first =
+        format!(r#"<codevisor-quote role="user" message="a">{prefix} left</codevisor-quote>"#);
+    let second = format!(
+        "<codevisor-quote role=\"assistant\" message=\"b\">{prefix}\nright</codevisor-quote>"
+    );
+    let label = format!("“{prefix}…”");
+    let source = format!("{label} {first} {second} end");
+    let rows = messages(&[&source]);
+    let rendered = format!("{label} {label} {label} end\n");
+    let select = |range: std::ops::Range<usize>| {
+        let point = |offset| Endpoint::new(0, rows[0].id(), offset, &rendered);
+        let extent = Extent::between(point(range.end), point(range.start));
+        transcript_text(&rows, &extent).unwrap()
+    };
+    assert!(copied_quotes(&select(0..label.len())).is_empty());
+    let start = label.len() + 1;
+    let end = rendered.len() - " end\n".len();
+    let partial = select(start..start + label.len() - '”'.len_utf8());
+    assert_eq!(partial.prompt.text, format!("“{prefix}…"));
+    assert!(copied_quotes(&partial).is_empty());
+    let included = select(start + '“'.len_utf8()..end);
+    assert_eq!(
+        included.prompt.text,
+        format!("{prefix}…” “{prefix}\nright”")
+    );
+    assert_eq!(copied_quotes(&included), [second]);
+}
+
+#[test]
+fn spanning_offscreen_rows_keeps_quotes_in_order_and_leaves_a_stale_endpoint_plain() {
+    let a = r#"<codevisor-quote role="user" message="1">a    b</codevisor-quote>"#;
+    let b = r#"<codevisor-quote role="user" message="2">middle</codevisor-quote>"#;
+    let c = r#"<codevisor-quote role="user" message="3">end</codevisor-quote>"#;
+    let rows = messages(&[&format!("skip {a}"), b, &format!("{c} extra")]);
+    let extent = Extent::between(
+        Endpoint::new(0, rows[0].id(), "skip ".len(), "skip “a b”\n"),
+        Endpoint::new(2, rows[2].id(), "“old”".len(), "“old” extra\n"),
+    );
+    let selection = transcript_text(&rows, &extent).unwrap();
+    assert_eq!(selection.prompt.text, "“a    b”\n\n“middle”\n\n“old”");
+    assert_eq!(copied_quotes(&selection), [a, b]);
+}
+
+#[test]
+fn mounted_copy_requires_all_document_fragments_to_agree_with_the_window_selection() {
+    let tag = r#"<codevisor-quote role="assistant" message="one">first  line</codevisor-quote>"#;
+    let rows = messages(&[tag, "last"]);
+    let copy = |text| {
+        let parts = [
+            (
+                rows[0].message().unwrap(),
+                "“first line”\n".to_owned(),
+                Some(QuotedPrompt::from_prompt(&format!("{tag}\n"))),
+            ),
+            (rows[1].message().unwrap(), "last".to_owned(), None),
+        ];
+        super::text::mounted_text(parts.into_iter(), text).unwrap()
+    };
+    let linked = copy("“first line”\n\nlast");
+    assert_eq!(linked.prompt.text, "“first  line”\n\nlast");
+    assert_eq!(copied_quotes(&linked), [tag]);
+    for value in [
+        "other\n“first line”\n\nlast",
+        "“first line”\n\nlast\nextra",
+        "“first line”",
+    ] {
+        let fallback = copy(value);
+        assert_eq!(fallback.prompt.text, value);
+        assert!(copied_quotes(&fallback).is_empty());
+    }
 }

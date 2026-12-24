@@ -154,6 +154,8 @@ test("stages a Linux PIE with executable permissions and embedded asset notices"
   assert.deepEqual(file("codevisor-desktop").bytes, binary)
   assert.equal(file("codevisor-desktop").mode, 0o100755)
   assert.match(file("LICENSE").bytes.toString(), /GNU AFFERO/)
+  assert.match(file("PdfFonts-LICENSE.txt").bytes.toString(), /PDFium Authors/)
+  assert.match(file("PdfCMaps-LICENSE.txt").bytes.toString(), /Adobe/)
   assert.match(file("FileIcons/NOTICE.md").bytes.toString(), /CC BY-SA/)
   assert.match(
     file("FileIcons/vscode-icons-MIT.txt").bytes.toString(),

@@ -6,15 +6,18 @@ use gpui::{Image, ImageFormat, RenderImage};
 use std::path::Path;
 use tiny_skia::{ColorU8, FillRule, LineCap, LineJoin, Paint, Pixmap, Stroke, Transform};
 
-pub(super) fn name(original: &str) -> String {
-    const SUFFIX: &str = " annotated.png";
+pub(super) fn name(original: &str, context: Option<&str>) -> String {
+    let suffix = match context {
+        Some(label) => format!(" {label} annotated.png"),
+        None => " annotated.png".to_owned(),
+    };
     let leaf = transfer::suggested_name(original);
     let stem = Path::new(&leaf)
         .file_stem()
         .and_then(|stem| stem.to_str())
-        .filter(|stem| stem.len() + SUFFIX.len() <= download_name::MAX_SUGGESTION_BYTES)
+        .filter(|stem| stem.len() + suffix.len() <= download_name::MAX_SUGGESTION_BYTES)
         .unwrap_or(download_name::FALLBACK);
-    format!("{stem}{SUFFIX}")
+    format!("{stem}{suffix}")
 }
 
 fn dimensions(width: u32, height: u32) -> (u32, u32) {
@@ -71,11 +74,26 @@ mod tests {
 
     #[test]
     fn markup_keeps_the_png_suffix_even_when_the_source_name_is_unsafe_or_too_long() {
-        assert_eq!(name(r"..\images/plot.v2.jpg"), "plot.v2 annotated.png");
-        assert_eq!(name("AUX.png"), "download-AUX annotated.png");
-        assert_eq!(name("file\u{202e}.jpg"), "download annotated.png");
+        assert_eq!(
+            name(r"..\images/plot.v2.jpg", None),
+            "plot.v2 annotated.png"
+        );
+        assert_eq!(name("AUX.png", None), "download-AUX annotated.png");
+        assert_eq!(name("file\u{202e}.jpg", None), "download annotated.png");
         let long = format!("{}.jpg", "é".repeat(105));
-        assert_eq!(name(&long), "download annotated.png");
+        assert_eq!(name(&long, None), "download annotated.png");
+        assert_eq!(
+            name("folder/proposal.pdf", Some("page 2")),
+            "proposal page 2 annotated.png"
+        );
+        assert_eq!(
+            name("screen.mov", Some("at 01m05s")),
+            "screen at 01m05s annotated.png"
+        );
+        assert_eq!(
+            name(&format!("{}.pdf", "a".repeat(203)), Some("page 2")),
+            "download page 2 annotated.png"
+        );
     }
 
     #[test]

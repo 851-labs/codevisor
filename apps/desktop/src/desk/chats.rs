@@ -98,6 +98,7 @@ impl Desk {
             )
         });
         self.configure_chat(&chat, window, cx);
+        Self::connect_file_editor(&chat, &pane.id, cx);
         let state = self.bot_state_on(connection, session, cx);
         chat.update(cx, |pane, cx| pane.set_bot_state(state, window, cx));
         let drafts = self.profile.read(cx).drafts.clone();

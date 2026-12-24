@@ -1,9 +1,9 @@
 use super::{Desk, FilePane, FileRoute};
 use crate::overlay::Overlay;
-use desktop_chat::OpenDocument;
+use desktop_chat::{ChatPane, OpenDocument};
 use desktop_core::{ConnectionId, navigation::Navigation};
 use desktop_inspector::InspectorEvent;
-use gpui::{AppContext, Context, Window};
+use gpui::{App, AppContext, Context, Entity, EntityId, Window};
 
 fn root<'a>(nav: &'a Navigation, machine: &str, session: &str) -> Option<&'a str> {
     let chat = nav.session(session).filter(|s| !s.is_archived)?;
@@ -29,7 +29,106 @@ pub(in crate::desk) enum PreviewTarget {
     Diff(String),
 }
 
+fn editor_root<'a>(nav: &'a Navigation, machine: &str, session: &str) -> Option<&'a str> {
+    let chat = nav.session(session)?;
+    if chat.is_archived
+        || chat.server_id.as_deref().is_some_and(|id| id != machine)
+        || chat
+            .workspace_id
+            .as_deref()
+            .and_then(|id| nav.workspace(id))
+            .is_some_and(|ws| ws.is_archived)
+    {
+        return None;
+    }
+    chat.cwd.as_deref().filter(|path| !path.trim().is_empty())
+}
+
+struct ChatOwner {
+    pane: String,
+    chat: EntityId,
+    connection: ConnectionId,
+    session: String,
+}
+
+impl ChatOwner {
+    fn resolve<'a>(&self, desk: &'a Desk, cx: &'a App) -> Option<(&'a Desk, &'a str)> {
+        if !desk.visible || desk.archived() || desk.modal_open() {
+            return None;
+        }
+        let active = desk.layout()?.active()?;
+        let pane = desk.displayed_pane(&self.pane)?;
+        if !active.contains(&self.pane)
+            || pane.workspace_id != desk.workspace()?.id
+            || pane.session_id()? != self.session
+            || desk
+                .session_client(pane.resource_server_id.as_deref())?
+                .connection_id()
+                != self.connection
+        {
+            return None;
+        }
+        let super::Content::Chat(session, chat) = desk.views.get(&self.pane)? else {
+            return None;
+        };
+        if chat.entity_id() != self.chat
+            || chat.read(cx).connection_id() != self.connection
+            || session != &self.session
+            || !chat.read(cx).can_edit_workspace(cx)
+        {
+            return None;
+        }
+        let owner = desk.preview_owner(self.connection, cx)?;
+        let root = editor_root(&owner.nav, &owner.machine.id, &self.session)?;
+        Some((owner, root))
+    }
+}
+
 impl Desk {
+    pub(in crate::desk) fn connect_file_editor(
+        chat: &Entity<ChatPane>,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let host = cx.weak_entity();
+        let identity = std::rc::Rc::new(ChatOwner {
+            pane: id.to_owned(),
+            connection: chat.read(cx).connection_id(),
+            session: chat.read(cx).session_id().to_owned(),
+            chat: chat.entity_id(),
+        });
+        let open: Box<desktop_transcript::OpenWorkspacePage> =
+            Box::new(move |path, line, window, cx| {
+                let desk = host.upgrade()?;
+                let (owner, directory) = identity.resolve(desk.read(cx), cx)?;
+                let files = owner.files.clone()?;
+                let client = owner.client.clone();
+                let root = directory.to_owned();
+                let expected = root.clone();
+                let host = host.clone();
+                let identity = identity.clone();
+                let current = move |cx: &App| {
+                    host.upgrade().is_some_and(|desk| {
+                        identity
+                            .resolve(desk.read(cx), cx)
+                            .is_some_and(|(_, directory)| directory == expected)
+                    })
+                };
+                files.open_lightbox(
+                    &client,
+                    desktop_inspector::WorkspaceFile {
+                        root: &root,
+                        path,
+                        line,
+                    },
+                    current,
+                    window,
+                    cx,
+                )
+            });
+        chat.update(cx, |chat, cx| chat.set_workspace_opener(open, cx));
+    }
+
     pub(in crate::desk) fn preview_owned_document(
         &mut self,
         session: &str,
@@ -256,6 +355,32 @@ impl Desk {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn editable_links_require_the_original_session_worktree_even_when_a_project_clone_exists() {
+        let mut nav = Navigation::default();
+        nav.sessions.push(
+            serde_json::from_value(json!({
+                "id":"s","title":"Chat","projectId":"p","harnessId":"h","createdAt":"",
+                "serverId":"peer","cwd":"/worktree"
+            }))
+            .unwrap(),
+        );
+        nav.projects.push(
+            serde_json::from_value(json!({
+                "id":"p","name":"Project","locations":[{"serverId":"peer","folderPath":"/main"}]
+            }))
+            .unwrap(),
+        );
+        assert_eq!(editor_root(&nav, "peer", "s"), Some("/worktree"));
+        assert_eq!(editor_root(&nav, "another", "s"), None);
+        nav.sessions[0].is_archived = true;
+        assert_eq!(editor_root(&nav, "peer", "s"), None);
+        nav.sessions[0].is_archived = false;
+        nav.sessions[0].cwd = None;
+        assert_eq!(root(&nav, "peer", "s"), Some("/main"));
+        assert_eq!(editor_root(&nav, "peer", "s"), None);
+    }
 
     #[test]
     fn peer_links_only_use_the_chat_directory_or_its_own_machines_checkout() {

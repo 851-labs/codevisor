@@ -7,14 +7,14 @@ mod tests;
 use crate::drafts::Drafts;
 use anyhow::{Context, Result, ensure};
 use desktop_core::download_name::is_portable_component;
-use gpui::{Image, ImageFormat};
+use desktop_inspector::preview::{DeviceFile, Kind};
+use gpui::{Image, RenderImage};
 use serde::{Deserialize, Serialize};
 pub(super) use staging::{PendingFiles, prepare};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use storage::Attachment;
 use tokio::fs;
-use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -92,12 +92,10 @@ fn validate_name(name: &str) -> Result<()> {
 }
 
 const MAX_BYTES: u64 = 500 * 1024 * 1024;
-const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
-const TEXT_BYTES: u64 = 32 * 1024;
-
 pub(super) enum Source {
     File(PathBuf),
     Image(Image),
+    Annotation(String, Arc<Image>),
 }
 
 impl From<PathBuf> for Source {
@@ -118,49 +116,33 @@ pub(super) async fn stage(
 }
 
 pub(super) enum Preview {
-    Picture(Arc<Image>),
-    Text(String),
-    File(u64),
+    Picture(Arc<RenderImage>),
+    Ready,
     Unavailable,
 }
 
 impl StagedFile {
-    pub(super) async fn preview(&self, directory: &Path) -> Result<Preview> {
-        let file = self.open_for_upload(directory).await?;
-        let size = file.metadata().await?.len();
-        let mut bytes = Vec::new();
-        if let Some(format) = image_format(Path::new(&self.name)) {
-            if size > MAX_PREVIEW_BYTES {
-                return Ok(Preview::File(size));
-            }
-            file.take(MAX_PREVIEW_BYTES).read_to_end(&mut bytes).await?;
-            return Ok(Preview::Picture(Arc::new(Image::from_bytes(format, bytes))));
-        }
-        file.take(TEXT_BYTES).read_to_end(&mut bytes).await?;
-        if !bytes.contains(&0)
-            && let Ok(mut text) = String::from_utf8(bytes)
-        {
-            if size > TEXT_BYTES {
-                text.push_str("\n…");
-            }
-            return Ok(Preview::Text(text));
-        }
-        Ok(Preview::File(size))
+    pub(super) fn device(&self, directory: &Path) -> Option<DeviceFile> {
+        let staged = self.clone();
+        let directory = directory.to_owned();
+        DeviceFile::staged(self.name.clone(), move || {
+            Ok(Attachment::open(&directory, staged.clone())
+                .with_context(|| staged.reattach_message())?
+                .file)
+        })
     }
-}
 
-pub(super) fn image_format(path: &Path) -> Option<ImageFormat> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "jpg" | "jpeg" => ImageFormat::Jpeg,
-        "png" => ImageFormat::Png,
-        "webp" => ImageFormat::Webp,
-        "gif" => ImageFormat::Gif,
-        "bmp" => ImageFormat::Bmp,
-        "tif" | "tiff" => ImageFormat::Tiff,
-        "ico" => ImageFormat::Ico,
-        "pnm" | "ppm" | "pgm" | "pbm" => ImageFormat::Pnm,
-        "svg" => ImageFormat::Svg,
-        _ => return None,
-    })
+    pub(super) async fn preview(&self, directory: &Path) -> Result<Preview> {
+        self.open(directory).await?;
+        if let Some(kind) = Kind::media(&self.name)
+            && let Some(device) = self.device(directory)
+            && device.supports_thumbnail(kind)
+        {
+            let edge = if kind.is_picture() { 192 } else { 480 };
+            if let Ok(image) = device.thumbnail(kind, edge).await {
+                return Ok(Preview::Picture(image));
+            }
+        }
+        Ok(Preview::Ready)
+    }
 }

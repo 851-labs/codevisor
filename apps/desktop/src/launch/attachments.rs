@@ -1,12 +1,16 @@
+mod gallery;
+
 use super::{
     ActiveDraft, Launcher, Promotion,
     files::{self, PendingFiles, Preview, Source, StagedFile},
 };
-use crate::controls::tool;
-use desktop_ui::{column, icon, row, run};
+use desktop_chat::{remove_attachment_button, staged_attachment_face};
+use desktop_transcript::TranscriptPane;
+use desktop_ui::{icon, run};
+use gpui::Entity;
 use gpui::{
-    Anchor, ClipboardEntry, ClipboardItem, Context, Div, ObjectFit, PathPromptOptions, Role,
-    Stateful, Task, Window, div, img, prelude::*, px,
+    Anchor, ClipboardEntry, ClipboardItem, Context, Div, PathPromptOptions, Role, Stateful, Task,
+    Window, div, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
@@ -16,7 +20,6 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc};
-use uuid::Uuid;
 
 const LIMIT: usize = 10;
 const RUNNER_ATTACHMENTS_UNAVAILABLE: &str =
@@ -26,11 +29,12 @@ const RUNNER_ATTACHMENTS_UNAVAILABLE: &str =
 pub(super) struct Attachments {
     session: Arc<()>,
     staging: Option<Batch>,
+    scroll: gpui::ScrollHandle,
     pub error: Option<String>,
     queued: Vec<Source>,
     loading: RefCell<HashMap<StagedFile, Task<()>>>,
     previews: HashMap<StagedFile, (PathBuf, Preview)>,
-    pub preview: Option<Uuid>,
+    pub preview: Option<Entity<TranscriptPane>>,
 }
 
 #[derive(Clone)]
@@ -170,7 +174,7 @@ impl Launcher {
                     Ok(Some(paths)) => {
                         let (valid, rejected): (Vec<_>, Vec<_>) = paths
                             .into_iter()
-                            .partition(|path| !photos || files::image_format(path).is_some());
+                            .partition(|path| !photos || desktop_chat::is_photo(path));
                         this.add_files(valid, window, cx);
                         if !rejected.is_empty() && !this.runner_destination() {
                             this.attachments.error =
@@ -223,16 +227,9 @@ impl Launcher {
         let mut seen = std::collections::HashSet::new();
         sources.retain(|source| match source {
             Source::File(path) => seen.insert(path.clone()),
-            Source::Image(_) => true,
+            Source::Image(_) | Source::Annotation(..) => true,
         });
-        let count = self.draft.files.len()
-            + self
-                .attachments
-                .staging
-                .as_ref()
-                .map_or(0, |batch| batch.count)
-            + self.attachments.queued.len();
-        if count + sources.len() > LIMIT {
+        if !self.attachments.fits(self.draft.files.len(), sources.len()) {
             self.attachments.error = Some(format!("Attach up to {LIMIT} files per message."));
             cx.notify();
             return;
@@ -287,6 +284,11 @@ impl Launcher {
             anyhow::bail!("This draft has changed.");
         }
         pending.keep();
+        if !files.is_empty() {
+            self.attachments
+                .scroll
+                .scroll_to_item(self.draft.files.len() - 1);
+        }
         self.load_previews(&files, cx);
         Ok(())
     }
@@ -331,7 +333,9 @@ impl Launcher {
         self.draft.files.remove(index);
         if !self.draft.files.contains(file) {
             self.attachments.loading.get_mut().remove(file);
-            self.attachments.previews.remove(file);
+            if let Some((_, Preview::Picture(image))) = self.attachments.previews.remove(file) {
+                cx.drop_image(image, None);
+            }
         }
         self.save_draft(cx);
         if !self.draft.files.iter().any(|current| current.id == file.id) {
@@ -343,138 +347,53 @@ impl Launcher {
     }
 
     pub(super) fn thumbnails(&self, cx: &Context<Self>) -> Stateful<Div> {
-        row()
-            .id("attachments")
-            .w_full()
-            .gap(px(8.))
-            .overflow_x_scroll()
-            .children(
-                self.draft
-                    .files
-                    .iter()
-                    .enumerate()
-                    .map(|(i, file)| self.thumbnail(i, file, cx)),
-            )
+        desktop_chat::attachment_strip(&self.attachments.scroll).children(
+            self.draft
+                .files
+                .iter()
+                .enumerate()
+                .map(|(i, file)| self.thumbnail(i, file, cx)),
+        )
     }
 
     fn thumbnail(&self, index: usize, file: &StagedFile, cx: &Context<Self>) -> Stateful<Div> {
-        let id = file.id;
         let name = file.label().to_owned();
         let preview = self.attachments.preview_for(&self.draft, file);
         let owner = self.attachments.owner(&self.draft);
         let preview_owner = owner.clone();
         let expected = file.clone();
-        let cell = column()
-            .id(("attachment", index))
-            .relative()
-            .flex_none()
-            .size(px(96.))
-            .rounded(px(12.))
-            .overflow_hidden()
-            .bg(cx.theme().muted)
-            .items_center()
-            .justify_center()
-            .gap(px(4.))
+        let image = match preview {
+            Some(Preview::Picture(image)) => Some(image),
+            _ => None,
+        };
+        let cell = staged_attachment_face(&name, image, cx)
+            .id(("preview-attachment", index))
             .role(Role::Button)
             .aria_label(format!("Preview {name}"))
             .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
-            .when(preview.is_some() && !self.readonly(), |d| {
+            .when(!self.readonly(), |d| {
                 d.cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.readonly()
-                            || !this.attachments.current(&preview_owner, &this.draft)
-                            || this.draft.files.iter().find(|current| current.id == id)
-                                != Some(&expected)
-                        {
-                            return;
-                        }
-                        this.dismiss_commands(cx);
-                        this.attachments.preview = Some(id);
-                        this.focus(window, cx);
-                        cx.notify();
+                        cx.stop_propagation();
+                        this.preview_attachment(&preview_owner, &expected, window, cx);
                     }))
             });
-        let cell = match preview {
-            Some(Preview::Picture(image)) => {
-                cell.child(img(image.clone()).size_full().object_fit(ObjectFit::Cover))
-            }
-            _ => cell.child(icon(IconName::File, 21.)).child(
-                div()
-                    .w_full()
-                    .px(px(6.))
-                    .text_center()
-                    .text_size(px(11.))
-                    .truncate()
-                    .child(file.label().to_owned()),
-            ),
-        };
         let file = file.clone();
-        cell.when(!self.readonly(), |cell| {
-            cell.child(
-                tool(("remove", index), "Remove attachment", IconName::X, cx)
-                    .absolute()
-                    .top(px(4.))
-                    .right(px(4.))
-                    .size(px(19.))
-                    .bg(cx.theme().background.opacity(0.92))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.remove(&owner, &file, cx);
-                    })),
-            )
-        })
-    }
-
-    pub(super) fn preview(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        let id = self.attachments.preview?;
-        let file = self.draft.files.iter().find(|f| f.id == id)?;
-        let body = match self.attachments.preview_for(&self.draft, file)? {
-            Preview::Picture(image) => img(image.clone())
-                .flex_1()
-                .w_full()
-                .min_h_0()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            Preview::Text(text) => div()
-                .id("file-preview-text")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(text.clone())
-                .into_any_element(),
-            Preview::File(size) => div().child(format!("{size} bytes")).into_any_element(),
-            Preview::Unavailable if self.runner_destination() => div()
-                .child("This file is unavailable. Remove it before sending.")
-                .into_any_element(),
-            Preview::Unavailable => div()
-                .child("This file is unavailable. Reattach it before sending.")
-                .into_any_element(),
-        };
-        Some(
-            column()
-                .id("attachment-preview")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .p(px(24.))
-                .gap_2()
-                .bg(cx.theme().background.opacity(0.97))
-                .child(
-                    row()
-                        .min_w_0()
-                        .gap(px(8.))
-                        .child(div().flex_1().truncate().child(file.label().to_owned()))
-                        .child(tool("close-preview", "Close preview", IconName::X, cx)),
+        div()
+            .id(("attachment", index))
+            .relative()
+            .flex_none()
+            .child(cell)
+            .when(!self.readonly(), |cell| {
+                cell.child(
+                    remove_attachment_button(index, file.label()).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.remove(&owner, &file, cx);
+                        },
+                    )),
                 )
-                .child(body)
-                .on_click(cx.listener(|this, _, window, cx| this.close_preview(window, cx))),
-        )
-    }
-
-    pub(super) fn close_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.attachments.preview = None;
-        self.focus(window, cx);
-        cx.notify();
+            })
     }
 }
 
