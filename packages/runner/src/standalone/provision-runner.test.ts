@@ -10,7 +10,7 @@ import { Schema } from "effect"
 import { expect, it, onTestFinished } from "vitest"
 
 import { idleRuntime } from "../test-support.js"
-import { pushedBranch } from "./branch-sync.js"
+import { archiveBranch, pushedBranch } from "./branch-sync.js"
 import { managedProject } from "./managed-project.js"
 import { gitIdentity, restoreLegacyWork } from "./managed-work.js"
 import { provisionRunner } from "./provision-runner.js"
@@ -93,11 +93,17 @@ it("only remembers a branch that was pushed, even with a different upstream name
   const remote = directory()
   await provisionRunner(home, enroll, cloud(setup), home)
   const folder = readStandaloneConfig(home).project!.folderPath
+  expect(await archiveBranch(folder, false)).toBeUndefined()
   await runGit("init", ["init", "--bare"], remote)
   await runGit("remote", ["remote", "add", "origin", remote], folder)
   expect(await pushedBranch(folder)).toBeUndefined()
+  await expect(archiveBranch(folder, true)).rejects.toThrow("push")
   await runGit("push", ["push", "-u", "origin", "HEAD:refs/heads/feature/one"], folder)
+  expect(await archiveBranch(folder, true)).toBe("feature/one")
+  await runGit("local commit", ["commit", "--allow-empty", "-m", "local"], folder, gitIdentity())
+  await expect(archiveBranch(folder, true)).rejects.toThrow("push")
   writeFileSync(join(folder, "private"), "unsaved")
+  await expect(archiveBranch(folder, true)).rejects.toThrow("commit")
   expect(await pushedBranch(folder)).toBe("feature/one")
   await runGit("checkout", ["checkout", "--detach"], folder)
   expect(await pushedBranch(folder)).toBeUndefined()

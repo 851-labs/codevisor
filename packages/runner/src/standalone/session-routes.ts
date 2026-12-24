@@ -2,6 +2,8 @@ import {
   CHAT_KEY_HEADER,
   EventEnvelope,
   ReorderQueuedPromptsRequest,
+  SetConfigRequest,
+  UpdateSessionRequest,
   UpdateQueuedPromptRequest
 } from "@codevisor/api"
 import { chatAddress, chatCipher, fromBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
@@ -15,6 +17,7 @@ import {
 } from "@codevisor/machine-routes"
 import { Schema } from "effect"
 
+import type { ChatCommands } from "./chat-commands.js"
 import { chatUploadClient, type UploadClientOptions } from "./chat-upload-client.js"
 import type { PostChatBatch } from "./chat-uploads.js"
 import type { ProjectRoutes } from "./managed-project.js"
@@ -129,12 +132,41 @@ interface SessionRoutes extends MachineSessionRoutes {
 }
 
 const postRoute =
-  /^\/v1\/sessions\/([a-f0-9-]+)\/(open|prompt|cancel|read|questions\/[^/]+\/answer)$/i
+  /^\/v1\/sessions\/([a-f0-9-]+)\/(open|prompt|config|cancel|read|questions\/[^/]+\/answer)$/i
 const getRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/(transcript|queue)$/i
 const queueRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/queue(?:\/([^/]+)(\/send-now)?)?$/i
 
+const workspaceRoute = /^\/v1\/workspaces\/([a-f0-9-]+)$/i
+const sessionRoute = /^\/v1\/sessions\/([a-f0-9-]+)$/i
+const configResponse = Schema.decodeUnknownSync(
+  Schema.Struct({ configSelections: Schema.Record(Schema.String, Schema.String) })
+)
+const archiveWorkspace = async (
+  options: UploadClientOptions,
+  sandboxId: string,
+  workspaceId: string
+) => {
+  const url =
+    options.api() + "/api/machine/sandboxes/" + encodeURIComponent(sandboxId) + "/archive-workspace"
+  const response = await (options.fetch ?? fetch)(url, {
+    method: "POST",
+    headers: { "x-api-key": options.apiKey, "content-type": "application/json" },
+    body: JSON.stringify({ workspaceId }),
+    redirect: "error",
+    signal: AbortSignal.timeout(options.timeoutMs ?? 30_000)
+  })
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => undefined)
+    throw new HttpFailure(
+      response.status,
+      stringField(body, "error") ?? "Couldn't archive this sandbox"
+    )
+  }
+}
+
 export const sessionRoutes = (
   options: UploadClientOptions,
+  configure: ChatCommands["configure"],
   managed?: ProjectRoutes
 ): SessionRoutes => {
   const request = sessionRequest(options)
@@ -163,6 +195,23 @@ export const sessionRoutes = (
           return true
         }
       }
+      const patch = sessionRoute.exec(url.pathname)
+      if (patch && req.method === "PATCH") {
+        const update = await readSchema(req, UpdateSessionRequest)
+        const result = await request(patch[1]!, "update", "", update)
+        navigation?.changed()
+        response.setHeader("Cache-Control", "no-store")
+        writeJson(response, 200, result)
+        return true
+      }
+      const workspace = workspaceRoute.exec(url.pathname)
+      if (managed && workspace && req.method === "PATCH") {
+        await readSchema(req, Schema.Struct({ isArchived: Schema.Literal(true) }))
+        await managed.prepareArchive()
+        await archiveWorkspace(options, managed.sandboxId, workspace[1]!.toLowerCase())
+        writeJson(response, 204, undefined)
+        return true
+      }
       const queue = queueRoute.exec(url.pathname)
       if (queue && req.method !== "GET") {
         const [, session, item, now] = queue
@@ -187,6 +236,17 @@ export const sessionRoutes = (
       const match = route.exec(url.pathname)
       if (!match || (req.method !== "POST" && req.method !== "GET")) return false
       const [, id, action] = match
+      if (action === "config") {
+        const setting = await readSchema(req, SetConfigRequest)
+        const result = await configure(id!, setting.configId, async () => {
+          const saved = configResponse(await request(id!, action, "", setting))
+          return saved.configSelections
+        })
+        changed(id!)
+        response.setHeader("Cache-Control", "no-store")
+        writeJson(response, 200, result)
+        return true
+      }
       let body: unknown
       if (req.method === "POST") body = await readJson(req)
       if (action === "open") managed?.validateOpen(body)

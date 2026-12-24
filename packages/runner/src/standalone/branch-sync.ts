@@ -1,3 +1,4 @@
+import { HttpFailure } from "@codevisor/machine-routes"
 import { gitCurrentBranch, runGit } from "@codevisor/worktrees"
 
 import type { UploadClientOptions } from "./chat-upload-client.js"
@@ -99,24 +100,49 @@ export const pushedBranch = async (folder: string) => {
   return undefined
 }
 
+export const archiveBranch = async (folder: string, hasOrigin: boolean) => {
+  const git = (...args: string[]) => runGit("workspace-archive", args, folder)
+  const changed = await git("status", "--porcelain", "--untracked-files=normal")
+  if (changed || (await git("stash", "list", "-1")))
+    throw new HttpFailure(409, "Please commit and push your changes before archiving this sandbox.")
+  if (!hasOrigin) {
+    const commits = await git("rev-list", "--all", "--count")
+    if (commits === "1" && !(await git("ls-tree", "--name-only", "HEAD"))) return undefined
+  } else if (!(await git("rev-list", "-1", "HEAD", "--branches", "--not", "--remotes=origin"))) {
+    return pushedBranch(folder)
+  }
+  throw new HttpFailure(409, "Please push your local commits before archiving this sandbox.")
+}
+
+type BranchCloud = Pick<UploadClientOptions, "api" | "apiKey" | "fetch">
+
+export const rememberBranch = async (
+  project: ManagedProject,
+  cloud: BranchCloud,
+  branch: string
+) => {
+  const path = "/api/machine/sandboxes/" + encodeURIComponent(project.sandboxId) + "/branch"
+  const response = await (cloud.fetch ?? fetch)(cloud.api() + path, {
+    method: "PUT",
+    headers: { "x-api-key": cloud.apiKey, "content-type": "application/json" },
+    body: JSON.stringify({ branch }),
+    redirect: "error",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  })
+  if (!response.ok)
+    throw new HttpFailure(
+      response.status,
+      "Cloud refused the branch update (" + String(response.status) + ")"
+    )
+}
+
 export const syncProjectBranch = (
   project: ManagedProject,
-  cloud: Pick<UploadClientOptions, "api" | "apiKey" | "fetch">,
+  cloud: BranchCloud,
   log: (line: string) => void
 ) =>
   branchSync({
     currentBranch: () => pushedBranch(project.folderPath),
-    save: async (branch) => {
-      const path = "/api/machine/sandboxes/" + encodeURIComponent(project.sandboxId) + "/branch"
-      const response = await (cloud.fetch ?? fetch)(cloud.api() + path, {
-        method: "PUT",
-        headers: { "x-api-key": cloud.apiKey, "content-type": "application/json" },
-        body: JSON.stringify({ branch }),
-        redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-      })
-      if (!response.ok)
-        throw new Error("Cloud refused the branch update (" + String(response.status) + ")")
-    },
+    save: (branch) => rememberBranch(project, cloud, branch),
     log
   })

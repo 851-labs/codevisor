@@ -43,10 +43,11 @@ struct WorkspaceRowCommands {
   }
 
   func archive(_ workspace: Workspace) {
-    willArchive(workspace)
-    environment.archiveWorkspace(workspace)
-    pinnedIDs.removeAll { $0 == workspace.id.uuidString }
-    environment.workspaceSections.forget(workspace.id)
+    environment.archiveWorkspace(workspace) {
+      willArchive(workspace)
+      pinnedIDs.removeAll { $0 == workspace.id.uuidString }
+      environment.workspaceSections.forget(workspace.id)
+    }
   }
 
   private func sectionMenu(for workspace: Workspace, in placement: WorkspaceSectionPlacement) -> MoveToSectionMenu {

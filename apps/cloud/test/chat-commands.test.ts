@@ -8,7 +8,7 @@ import {
 } from "@codevisor/api"
 import { chatAddress, chatCipher, toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import { openForDevice, parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
-import { cloudChat, sandboxRecord } from "@codevisor/cloud-db/schema"
+import { cloudChat, runnerWorkspace, sandboxRecord } from "@codevisor/cloud-db/schema"
 import { SELF } from "cloudflare:test"
 import { eq } from "drizzle-orm"
 import { Schema } from "effect"
@@ -18,6 +18,7 @@ import {
   rawKey,
   chatKey,
   finishTurn,
+  uploadTurn,
   nextCommand,
   sessionClient
 } from "./chat-command-test-support.js"
@@ -241,58 +242,89 @@ describe("commands for a chat a runner runs", () => {
 })
 
 describe("native chat on a standalone runner", () => {
-  it("reconnects only the verified replacement and runs the queued message once", async () => {
-    const token = await devLogin()
-    const source = await connectMachine(token, "lost")
-    const target = await connectMachine(token, "replacement")
-    const other = await connectMachine(token, "unrelated")
-    const { id, call, project, session } = sessionClient(source)
-    const replacement = sessionClient(target, id)
-    await call("open", { session, project })
-    await call("prompt", { text: "never repeat" })
-    await call("prompt", { text: "next" })
-    const [chat] = await testDb().select().from(cloudChat).where(eq(cloudChat.chatId, id))
-    const sandboxId = crypto.randomUUID()
-    const record = {
-      id: sandboxId,
-      createdOn: "codevisor-cloud",
-      state: "ready",
-      deviceId: target.deviceId,
-      previousDeviceIds: [source.deviceId]
-    }
-    await testDb()
-      .insert(sandboxRecord)
-      .values({
-        userId: chat!.userId,
+  it.each([true, false])(
+    "reconnects only the verified replacement and runs the queued message once (managed workspace: %s)",
+    async (managed) => {
+      const token = await devLogin()
+      const source = await connectMachine(token, "lost")
+      const target = await connectMachine(token, "replacement")
+      const other = await connectMachine(token, "unrelated")
+      const { id, call, project, session } = sessionClient(source)
+      const replacement = sessionClient(target, id)
+      await call("open", { session, project })
+      const promptId = crypto.randomUUID()
+      await call("prompt", { messageId: promptId, text: "finish the current task" })
+      if (managed) expect((await uploadTurn(source, id, false)).status).toBe(200)
+      await call("prompt", { text: "next" })
+      const [chat] = await testDb().select().from(cloudChat).where(eq(cloudChat.chatId, id))
+      const sandboxId = crypto.randomUUID()
+      const record = {
         id: sandboxId,
-        record: JSON.stringify(record),
-        updatedAt: Date.now()
-      })
-    expect((await replacement.request("open", { session })).status).toBe(409)
-    expect(
-      (
-        await SELF.fetch(BASE + "/api/machine/self", {
-          method: "DELETE",
-          headers: { "x-api-key": source.apiKey }
+        createdOn: "codevisor-cloud",
+        state: "ready",
+        deviceId: target.deviceId,
+        previousDeviceIds: [source.deviceId]
+      }
+      await testDb()
+        .insert(sandboxRecord)
+        .values({
+          userId: chat!.userId,
+          id: sandboxId,
+          record: JSON.stringify(record),
+          updatedAt: Date.now()
         })
-      ).status
-    ).toBe(200)
-    expect((await sessionClient(other, id).request("open", { session })).status).toBe(404)
-    expect(
-      (await replacement.request("open", { session }, toBase64Url(new Uint8Array(32)))).status
-    ).toBe(403)
-    const reopened = Schema.decodeUnknownSync(OpenSessionResponse)(
+      if (managed) {
+        const workspaceId = session.workspaceId
+        await testDb().insert(runnerWorkspace).values({
+          id: workspaceId,
+          userId: chat!.userId,
+          sandboxId,
+          keyVersion: 1,
+          sealed: "unused"
+        })
+        await testDb().update(cloudChat).set({ workspaceId }).where(eq(cloudChat.chatId, id))
+      }
+      expect((await replacement.request("open", { session })).status).toBe(409)
+      expect(
+        (
+          await SELF.fetch(BASE + "/api/machine/self", {
+            method: "DELETE",
+            headers: { "x-api-key": source.apiKey }
+          })
+        ).status
+      ).toBe(200)
+      expect((await sessionClient(other, id).request("open", { session })).status).toBe(404)
+      expect(
+        (await replacement.request("open", { session }, toBase64Url(new Uint8Array(32)))).status
+      ).toBe(403)
+      const reopened = Schema.decodeUnknownSync(OpenSessionResponse)(
+        await replacement.call("open", { session })
+      )
+      expect(reopened.session.serverId).toBe(target.deviceId)
+      if (managed) {
+        const continued = (await nextCommand(target)).command
+        expect(continued).toMatchObject({
+          type: "prompt",
+          promptId,
+          text: expect.stringContaining("finish the current task")
+        })
+        expect(continued).toMatchObject({ text: expect.stringContaining("Saved the code") })
+        expect(await replacement.call("queue")).toMatchObject([{ text: "next" }])
+        expect((await recovery(target, id, promptId)).status).toBe(200)
+        await replacement.call("open", { session })
+        expect((await finishTurn(target, id)).status).toBe(200)
+      }
+      const page = Schema.decodeUnknownSync(TranscriptPage)(await replacement.call("transcript"))
+      expect(page.items.filter((row) => row.role === "user").map((row) => row.text)).toEqual([
+        "finish the current task",
+        "next"
+      ])
+      expect((await nextCommand(target)).command).toMatchObject({ type: "prompt", text: "next" })
       await replacement.call("open", { session })
-    )
-    expect(reopened.session.serverId).toBe(target.deviceId)
-    expect(
-      reopened.transcript.items.filter((row) => row.role === "user").map((row) => row.text)
-    ).toEqual(["never repeat", "next"])
-    expect((await nextCommand(target)).command).toMatchObject({ type: "prompt", text: "next" })
-    await replacement.call("open", { session })
-    await replacement.call("cancel", {})
-    expect((await nextCommand(target)).command.type).toBe("cancel")
-  })
+      await replacement.call("cancel", {})
+      expect((await nextCommand(target)).command.type).toBe("cancel")
+    }
+  )
   it("opens on demand, retries a send, replays committed events, and reopens from Cloud", async () => {
     const machine = await connectMachine(await devLogin(), "native")
     const { id, call, session, project } = sessionClient(machine)

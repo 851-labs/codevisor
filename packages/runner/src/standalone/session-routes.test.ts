@@ -52,6 +52,10 @@ const serve = async (answer: (url: URL) => unknown, managed?: ProjectRoutes) => 
         })
       }
     },
+    async (_id, configId, save) => {
+      await save()
+      return { configId }
+    },
     managed
   )
   const server = await serveMachineRoutes(
@@ -148,7 +152,7 @@ it("catches up from the last seen revision, streams committed uploads and reques
 
 it("projects the recovered chat into navigation and broadcasts later sidebar changes", async () => {
   const projectId = crypto.randomUUID()
-  const workspaceId = crypto.randomUUID()
+  const workspaceId = "9651f972-80a8-4241-a51a-d51ceada3f6b"
   const createdAt = new Date().toISOString()
   const location = {
     id: projectId,
@@ -175,12 +179,18 @@ it("projects the recovered chat into navigation and broadcasts later sidebar cha
     createdAt
   }
   let attached = true
-  const { baseUrl, url, socketAt } = await serve(
+  const { baseUrl, url, socketAt, calls } = await serve(
     (path) => {
       if (path.pathname.endsWith("/navigation")) return attached ? [session] : []
       return { accepted: true }
     },
-    { project, discover: async () => undefined, validateOpen: () => undefined }
+    {
+      project,
+      sandboxId: "box",
+      prepareArchive: async () => undefined,
+      discover: async () => undefined,
+      validateOpen: () => undefined
+    }
   )
   const snapshot = Schema.decodeUnknownSync(NavigationSnapshot)(
     await (await fetch(baseUrl + "/v1/navigation")).json()
@@ -189,6 +199,7 @@ it("projects the recovered chat into navigation and broadcasts later sidebar cha
     {
       id: workspaceId,
       projectId,
+      handle: "sandwich",
       mainSessionId: chatId,
       name: session.title,
       rootDirectory: "/repo"
@@ -198,11 +209,24 @@ it("projects the recovered chat into navigation and broadcasts later sidebar cha
     { workspaceId, resourceId: chatId, resourceKind: "session" }
   ])
   expect(snapshot.sessions).toEqual([session])
+  const patch = (isArchived: boolean) =>
+    fetch(baseUrl + "/v1/workspaces/" + workspaceId.toUpperCase(), {
+      method: "PATCH",
+      body: JSON.stringify({ isArchived })
+    })
+  expect((await patch(false)).status).toBe(400)
+  expect((await patch(true)).status).toBe(204)
+  const archive = calls.find((c) => c.url.endsWith("/sandboxes/box/archive-workspace"))
+  expect(archive?.headers.get("x-api-key")).toBe("machine")
+  expect(await archive?.json()).toEqual({ workspaceId })
   expect(await (await fetch(baseUrl + "/v1/workspaces")).json()).toEqual(snapshot.workspaces)
   const read = socketAt(snapshot.eventCursor, "/v1")
   expect(await read()).toMatchObject({ kind: "keepalive" })
   session.title = "Renamed"
-  await fetch(url + "/read", { method: "POST", body: "{}" })
+  const rename = { title: session.title, titleIntent: "rename" }
+  const updated = await fetch(url, { method: "PATCH", body: JSON.stringify(rename) })
+  expect(updated.status).toBe(200)
+  expect(await calls.find((c) => c.url.endsWith(machine + "/update"))?.json()).toEqual(rename)
   const delta = await read()
   expect(delta).toMatchObject({
     kind: "navigation.changed",
@@ -257,4 +281,17 @@ it("forwards native queue operations without letting the body override the route
     { action: "send-now", id: "x" },
     { action: "delete", id: "x" }
   ])
+})
+
+it("forwards Codex settings to Cloud and invalidates the session", async () => {
+  const config = { configId: "effort", value: "high" }
+  const { calls, url } = await serve(() => ({
+    configId: "effort",
+    configSelections: { effort: "high" }
+  }))
+  const response = await fetch(url + "/config", { method: "POST", body: JSON.stringify(config) })
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({ configId: "effort" })
+  expect(new URL(calls[0]!.url).pathname).toBe(machine + "/config")
+  expect(await calls[0]!.json()).toEqual(config)
 })

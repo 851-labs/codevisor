@@ -194,6 +194,9 @@ it("ignores old runner checkpoint requests and never asks a runner to package fi
   await manager.checkpoint(ready.deviceId!)
   await manager.tend()
   activity.mockResolvedValue({ lastActive: now, lastChat: 0, live: true })
+  await expect(
+    manager.archiveRunnerWorkspace(id, ready.deviceId!, "workspace")
+  ).rejects.toMatchObject({ status: 409 })
   await manager.destroy(id)
   await world.settled()
   expect((await deps.records.existing(id)).error).toContain("running chat")
@@ -223,8 +226,13 @@ it("moves an archived runner and its chat key to another profile without a file 
       await expect(manager.create(restore)).rejects.toMatchObject({ status: 409 })
     return exec(machine, command)
   })
-  await manager.destroy(id)
+  const archive = (device = ready.deviceId!, workspace = "workspace") =>
+    manager.archiveRunnerWorkspace(id, device, workspace)
+  await expect(archive("stale")).rejects.toMatchObject({ status: 403 })
+  await expect(archive(ready.deviceId, "other")).rejects.toMatchObject({ status: 403 })
+  await archive()
   await world.settled()
+  await expect(archive()).rejects.toMatchObject({ status: 403 })
   expect(await deps.records.existing(id)).toMatchObject({
     state: "archived",
     cloudRecovery: true,

@@ -253,6 +253,21 @@ sandboxRoutes.post("/api/sandboxes/import", bodyLimit({ maxSize: 4_000_000 }), (
   })
 )
 
+sandboxRoutes.post(
+  "/api/machine/sandboxes/:id/archive-workspace",
+  bodyLimit({ maxSize: 8192 }),
+  (c) =>
+    settledSandboxRequest(c, async () => {
+      const machine = await machineCallerOf(c.env, c.req.raw.headers)
+      const services = sandboxServices(c.env)
+      await requireConsent(services, machine.userId)
+      const { workspaceId } = await sandboxBody(c, ClaimSandboxWorkspaceRequest)
+      const { manager } = managerContext(c.env, services, machine.userId)
+      await manager.archiveRunnerWorkspace(c.req.param("id"), machine.deviceId, workspaceId)
+      return c.body(null, 204)
+    })
+)
+
 const RunnerBranch = Schema.Struct({
   branch: Schema.NonEmptyString.check(Schema.isMaxLength(1024))
 })

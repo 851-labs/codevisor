@@ -4,6 +4,8 @@ import {
   OpenSessionRequest,
   PromptRequest,
   SetQuestionAnswerRequest,
+  SetConfigRequest,
+  UpdateSessionRequest,
   type OpenSessionResponse,
   type PromptAcceptedResponse,
   type RunnerChatCommand
@@ -28,6 +30,8 @@ import {
   openMachineSession,
   machineNavigation,
   loadSession,
+  saveSessionValues,
+  updateMachineSession,
   sessionEvents,
   sessionSummary,
   sessionTranscript,
@@ -156,6 +160,30 @@ machineSessionRoutes.get(`${sessionPath}/events`, (c) =>
       sessionEvents(tx, await loadSession(tx, access, "share"), Number(c.req.query("since") ?? 0))
     )
   )
+)
+
+machineSessionRoutes.post(`${sessionPath}/update`, (c) =>
+  respond(c, async (access) => {
+    const update = await bodyOf(c, UpdateSessionRequest)
+    return c.env.DB.transaction((tx) => updateMachineSession(tx, access, update))
+  })
+)
+
+machineSessionRoutes.post(`${sessionPath}/config`, (c) =>
+  respond(c, async (access) => {
+    const { configId, value } = await bodyOf(c, SetConfigRequest)
+    if (!["model", "effort", "speed"].includes(configId) || !value.trim() || value.length > 512)
+      throw new SandboxFailure(400, "Invalid Codex setting")
+    return c.env.DB.transaction(async (tx) => {
+      const { values, runnerStart } = await loadSession(tx, access, "update")
+      if (runnerStart.harnessId !== "codex")
+        throw new SandboxFailure(422, "This runner only supports Codex")
+      const configSelections = { ...runnerStart.configSelections, [configId]: value }
+      const updated = { ...values, runnerStart: { ...runnerStart, configSelections } }
+      await saveSessionValues(tx, access, updated)
+      return { configId, configSelections }
+    })
+  })
 )
 
 machineSessionRoutes.post(`${sessionPath}/read`, (c) =>

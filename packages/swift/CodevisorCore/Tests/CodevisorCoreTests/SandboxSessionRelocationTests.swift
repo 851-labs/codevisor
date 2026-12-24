@@ -13,6 +13,26 @@ struct SandboxSessionRelocationTests {
   private let remote = Project(
     id: UUID(), serverId: "cloud:vm", name: "hello-world", repoUrl: "https://github.com/acme/hello-world")
 
+  @Test("A lost sandbox waits for its workspace and follows only its replacement")
+  func replacementRoute() {
+    let id = UUID()
+    var box = ServerSandbox(
+      id: "box", vendor: "daytona", name: "Sandbox", state: "creating", workspaceId: id.uuidString.lowercased())
+    box.createdOn = "codevisor-cloud"
+    func route(_ workspaceId: UUID) -> SandboxSessionRelocation.Replacement {
+      SandboxSessionRelocation.replacement(for: workspaceId, from: remote.serverId, in: [box])
+    }
+    #expect(route(id) == .waiting)
+    #expect(route(UUID()) == .removed)
+    box.state = "ready"
+    box.deviceId = "vm"
+    #expect(route(id) == .removed)
+    box.deviceId = "new"
+    #expect(route(id) == .moved("cloud:new"))
+    box.state = "archived"
+    #expect(route(id) == .removed)
+  }
+
   @Test("A sandbox draft uses the server's first choice of handle before it connects")
   func provisionalHandle() throws {
     let id = try #require(UUID(uuidString: "00000000-0000-4000-8000-000012345678"))

@@ -22,7 +22,12 @@ extension AppEnvironment {
     }
   }
 
-  public func archiveWorkspace(_ workspace: Workspace) {
+  public func archiveWorkspace(_ workspace: Workspace, onArchive: @escaping @MainActor () -> Void = {}) {
+    if workspace.isServerSynced, machines.isSandbox(workspace.serverId) {
+      navigationStore.archiveSandboxWorkspace(workspace, onAccepted: onArchive)
+      return
+    }
+    onArchive()
     setWorkspaceArchived(workspace, true)
   }
 

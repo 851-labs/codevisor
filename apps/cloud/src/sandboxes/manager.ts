@@ -27,10 +27,11 @@ import { isStanding, type StoredSandbox } from "./records.js"
 import { applyRunnerUpdate } from "./runner-update.js"
 import { sandboxReach } from "./sandbox-reach.js"
 import {
+  checkRunnerArchive,
   checkpointSandbox,
   cleanFailedProvision,
   destroySandbox,
-  recipientsFor,
+  finishWaitingDestroy,
   releaseUnplaced,
   resumeDestroy
 } from "./teardown.js"
@@ -50,6 +51,11 @@ export interface SandboxManager {
   readonly start: (id: string) => Promise<Sandbox>
   readonly stop: (id: string) => Promise<Sandbox>
   readonly checkArchive: (id: string, candidate: ArchiveCandidate) => Promise<void>
+  readonly archiveRunnerWorkspace: (
+    id: string,
+    deviceId: string,
+    workspaceId: string
+  ) => Promise<void>
   readonly destroy: (id: string) => Promise<Sandbox>
   readonly resumeDestroy: (id: string) => Promise<void>
   readonly retry: (id: string) => Promise<Sandbox>
@@ -308,6 +314,11 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         busy.delete(key(id))
       }
     },
+    archiveRunnerWorkspace: async (id, deviceId, workspaceId) => {
+      const sandbox = await standing(id)
+      await checkRunnerArchive(deps, sandbox, deviceId, workspaceId)
+      await exclusively(id, () => destroySandbox(deps, sandbox))
+    },
     destroy: async (id) => {
       let sandbox = await standing(id)
       if (sandbox.provisionId && sandbox.state !== "failed") {
@@ -477,12 +488,6 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       }
     }
   }
-}
-
-const finishWaitingDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
-  if ((await recipientsFor(deps, sandbox)).length === 0) return
-  const { destroyWaitsForDevice: _waiting, ...rest } = sandbox
-  await destroySandbox(deps, rest)
 }
 
 const syncedChannel = async (deps: ManagerDeps): Promise<"stable" | "alpha"> => {

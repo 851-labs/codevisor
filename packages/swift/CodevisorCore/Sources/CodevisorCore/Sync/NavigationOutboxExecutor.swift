@@ -9,6 +9,7 @@ final class NavigationOutboxExecutor {
     case retryLater(countsAsAttempt: Bool)
   }
 
+  var reporter = ErrorReporter.shared
   var clientProvider: (String) -> (any CodevisorServerClienting)? = { _ in nil }
   var isMachineReady: (String) -> Bool = { _ in false }
   var isDraftWorkspace: (UUID) -> Bool = { _ in false }
@@ -90,6 +91,9 @@ final class NavigationOutboxExecutor {
     } catch {
       let outcome = Self.classify(error, isRemoval: entry.intent.isRemoval)
       if outcome == .rejected {
+        if case .setWorkspaceArchived(_, true) = entry.intent {
+          reporter.notify("Couldn’t archive workspace", message: error.localizedDescription)
+        }
         Log.sync.error(
           "The server refused \(entry.intent.coalescingKey, privacy: .public); showing its state: \(String(describing: error), privacy: .public)"
         )

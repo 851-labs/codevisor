@@ -68,7 +68,8 @@ export const followSandbox = async (
     userId,
     fromDeviceId,
     deviceId,
-    sourceRemoved: true
+    sourceRemoved: true,
+    resumePrompt: !!chat.workspaceId
   })
   return { ...moved, sealedKey: JSON.stringify(sealedKey) }
 }

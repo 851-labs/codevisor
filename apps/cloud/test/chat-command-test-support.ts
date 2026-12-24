@@ -26,7 +26,7 @@ export const nextCommand = async (machine: MachineSetup) => {
   }
 }
 
-export const finishTurn = (machine: MachineSetup, chatId: string) =>
+export const uploadTurn = (machine: MachineSetup, chatId: string, finished: boolean) =>
   SELF.fetch(`${BASE}/api/machine/chats/${chatId}/events`, {
     method: "POST",
     headers: {
@@ -35,7 +35,7 @@ export const finishTurn = (machine: MachineSetup, chatId: string) =>
       "content-type": "application/json"
     },
     body: JSON.stringify({
-      journal: "first",
+      journal: finished ? "first" : "interrupted",
       after: 0,
       events: [
         { seq: 1, kind: "session.updated", payload: { turnState: "started", turnId: "one" } },
@@ -52,9 +52,12 @@ export const finishTurn = (machine: MachineSetup, chatId: string) =>
           kind: "session.updated",
           payload: { turnState: "ended", turnId: "one", stopReason: "end_turn" }
         }
-      ]
+      ].slice(0, finished ? 3 : 2)
     })
   })
+
+export const finishTurn = (machine: MachineSetup, chatId: string) =>
+  uploadTurn(machine, chatId, true)
 
 export const sessionClient = (machine: MachineSetup, id = crypto.randomUUID().toUpperCase()) => {
   const projectId = crypto.randomUUID()

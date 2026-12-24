@@ -72,6 +72,7 @@ const nullableNumber = Schema.NullOr(Schema.Number)
 
 const StoredValues = Schema.Struct({
   session: Schema.optionalKey(SessionSummary),
+  titleIsUserSet: Schema.optionalKey(Schema.Boolean),
   runnerStart: Schema.optionalKey(RunnerChatStartCommand),
   values: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   usage: Schema.Struct({

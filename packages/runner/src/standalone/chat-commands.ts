@@ -24,7 +24,14 @@ export interface ChatCommandsOptions {
   readonly log: (line: string) => void
 }
 
+type Selections = Readonly<Record<string, string>>
+
 export interface ChatCommands {
+  readonly configure: (
+    chatId: string,
+    configId: string,
+    save: () => Promise<Selections>
+  ) => Promise<unknown>
   readonly run: (chatId: string, command: RunnerChatCommand) => Promise<void>
   readonly pauseForUpdate: () => Promise<void>
   readonly settleLostTurns: () => Promise<void>
@@ -59,6 +66,14 @@ export const makeChatCommands = ({
     return binding
   }
 
+  const restoreSettings = async (binding: ChatBinding, id: string) => {
+    if (binding.harnessId !== "codex") return
+    for (const key of ["model", "effort", "speed"]) {
+      const value = binding.configSelections?.[key]
+      if (value) await Effect.runPromise(runtime.setConfigOption(id, key, value))
+    }
+  }
+
   const loaded = async (
     chatId: string,
     binding = bound(chatId),
@@ -79,6 +94,7 @@ export const makeChatCommands = ({
           options
         )
       )
+      await restoreSettings(binding, agentSessionId)
       bindings.set(chatId, { ...binding, agentSessionId })
       return agentSessionId
     }
@@ -95,6 +111,7 @@ export const makeChatCommands = ({
         resume ? { ...options, resumeInterruptedTurn: { stoppedTasks: [], notice: "" } } : options
       )
     )
+    await restoreSettings(binding, metadata.sessionId)
     return metadata.sessionId
   }
 
@@ -203,17 +220,36 @@ export const makeChatCommands = ({
     handoff.finish(chatId)
   }
 
+  const serialize = <T>(chatId: string, work: () => Promise<T>) => {
+    const tail = (chatTails.get(chatId) ?? Promise.resolve()).then(work)
+    const settled = tail.then(
+      () => undefined,
+      () => undefined
+    )
+    chatTails.set(chatId, settled)
+    return tail
+  }
   return {
+    configure: (chatId, configId, save) =>
+      serialize(chatId, async () => {
+        const configSelections = await save()
+        const binding = bindings.get(chatId)
+        if (!binding) return { configId }
+        bindings.set(chatId, { ...binding, configSelections })
+        const id = binding.agentSessionId
+        if (!id || !runtime.loadedAgentSessionIds().includes(id)) return { configId }
+        const configOptions = await Effect.runPromise(
+          runtime.setConfigOption(id, configId, configSelections[configId]!)
+        )
+        return { configId, configOptions }
+      }),
     run: (chatId, command) => {
       const key = `${chatId}:${command.type}:${runnerChatCommandId(command)}`
-      const tail = (chatTails.get(chatId) ?? Promise.resolve()).then(async () => {
+      return serialize(chatId, async () => {
         if (bindings.handled(key)) return
         await apply(chatId, command)
         bindings.markHandled(key)
       })
-      const settled = tail.catch(() => undefined)
-      chatTails.set(chatId, settled)
-      return tail
     },
     pauseForUpdate: async () => {
       await Promise.all(chatTails.values())

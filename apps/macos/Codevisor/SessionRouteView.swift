@@ -11,8 +11,19 @@ struct SessionRouteView: View {
   let onDisposition: (WorkspaceRouteDisposition) -> Void
   var onShownElsewhere: (ChatSession) -> Void = { _ in }
 
+  @State private var sandbox: SandboxRoute?
+
+  private struct SandboxRoute: Equatable {
+    let serverId: String
+    let sessionId: UUID
+    let workspaceId: UUID
+  }
+
   private struct DispositionKey: Equatable {
+    let serverId: String
+    let sessionId: UUID
     let hasSession: Bool
+    let isSandbox: Bool
     let workspaceId: UUID?
     let generation: UInt64?
   }
@@ -21,6 +32,11 @@ struct SessionRouteView: View {
     let session = environment.projectList.session(sessionId, serverId: serverId)
     let workspaceId = environment.workspaces.workspaceId(forSession: sessionId)
     let entry = workspaceId.map { environment.navigationStore.workspaceEntries.entry($0) }
+    let isSandbox = environment.machines.isSandbox(serverId)
+    let key = DispositionKey(
+      serverId: serverId, sessionId: sessionId, hasSession: session != nil, isSandbox: isSandbox,
+      workspaceId: workspaceId, generation: entry?.generation)
+    let lost = pendingRoute(session)
     Group {
       if let session, store.isHostedElsewhere(session) {
         Color.clear.task(id: session.id) { onShownElsewhere(session) }
@@ -43,6 +59,9 @@ struct SessionRouteView: View {
         .onChange(of: project) { _, updatedProject in
           store.reconcile(controller, for: session, project: updatedProject)
         }
+      } else if let lost {
+        ProgressView("Reconnecting to sandbox…")
+          .task(id: lost) { await reconnect(lost) }
       } else {
         ContentUnavailableView(
           "Chat Unavailable",
@@ -51,13 +70,50 @@ struct SessionRouteView: View {
         )
       }
     }
-    .onChange(
-      of: DispositionKey(hasSession: session != nil, workspaceId: workspaceId, generation: entry?.generation),
-      initial: true
-    ) { _, _ in
+    .onChange(of: key, initial: true) { _, _ in
+      if isSandbox, session != nil, let workspaceId {
+        sandbox = SandboxRoute(serverId: serverId, sessionId: sessionId, workspaceId: workspaceId)
+      } else if sandbox?.sessionId != sessionId || sandbox?.serverId != serverId {
+        sandbox = nil
+      }
+      guard lost == nil else { return }
       onDisposition(
         environment.workspaceSync.routeDisposition(
           sessionId: sessionId, serverId: serverId, preservingSelectedPane: true))
+    }
+  }
+
+  private func pendingRoute(_ session: ChatSession?) -> SandboxRoute? {
+    guard session == nil, let sandbox, sandbox.serverId == serverId, sandbox.sessionId == sessionId,
+      environment.workspaces.workspace(id: sandbox.workspaceId)?.isArchived != true
+    else { return nil }
+    return sandbox
+  }
+
+  private func reconnect(_ route: SandboxRoute) async {
+    guard let client = environment.machines.cloudProvider?.sandboxClient else {
+      onDisposition(.dismiss)
+      return
+    }
+    while !Task.isCancelled {
+      if let boxes = try? await client.sandboxes() {
+        guard !Task.isCancelled else { return }
+        switch SandboxSessionRelocation.replacement(for: route.workspaceId, from: route.serverId, in: boxes) {
+        case .removed:
+          onDisposition(.dismiss)
+          return
+        case .moved(let destination):
+          if let chat = environment.projectList.session(route.sessionId, serverId: destination),
+            environment.workspaces.workspaceId(forSession: chat.id) == route.workspaceId
+          {
+            onShownElsewhere(chat)
+            return
+          }
+        case .waiting:
+          break
+        }
+      }
+      try? await Task.sleep(for: .seconds(2))
     }
   }
 
