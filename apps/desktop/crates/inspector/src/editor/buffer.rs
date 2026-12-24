@@ -116,6 +116,56 @@ mod tests {
     }
 
     #[test]
+    fn a_matching_revision_cannot_autosave_another_machines_failed_edit() -> std::io::Result<()> {
+        use crate::InspectorProfile;
+
+        let dir = tempfile::tempdir()?;
+        let path = "/work/file";
+        let legacy = InspectorProfile::new(dir.path(), "server")?;
+        let mut previous = opened();
+        previous.edit(Rope::from("private edit"), &[]);
+        previous.buffer.begin(&previous.text, false).unwrap();
+        previous.finish(Err(Issue::Failure("offline".into())));
+        legacy.draft(path).capture(&previous.buffer, &previous.text);
+        legacy.shutdown()?;
+
+        let connect = || InspectorProfile::for_owner(dir.path(), "new instance", "server", || true);
+        let profile = connect()?;
+        let file = profile.draft(path);
+        assert!(file.legacy_backup().is_some());
+        let mut current = SharedBuffer::default();
+        if let Some(draft) = file.load()? {
+            current.restore(draft);
+        }
+        assert_eq!(current.text.len(), 0);
+        assert!(current.buffer.version().is_none());
+        current.receive(current.buffer.version(), Ok(Some(disk("original"))), false);
+        assert_eq!(current.text, "original");
+        assert!(!current.buffer.can_autosave());
+        assert!(current.buffer.begin(&current.text, false).is_none());
+        current.edit(Rope::from("new edit"), &[]);
+        assert!(current.buffer.can_autosave());
+        file.capture(&current.buffer, &current.text);
+        profile.shutdown()?;
+
+        let connected = connect()?;
+        let file = connected.draft(path);
+        assert!(file.legacy_backup().is_some());
+        let mut reopened = SharedBuffer::default();
+        reopened.restore(file.load()?.unwrap());
+        assert_eq!(reopened.text, "new edit");
+        assert!(!reopened.buffer.can_autosave());
+        reopened.receive(
+            reopened.buffer.version(),
+            Ok(Some(disk("changed elsewhere"))),
+            false,
+        );
+        assert!(matches!(reopened.buffer.issue, Some(Issue::Conflict(_))));
+        assert!(reopened.buffer.begin(&reopened.text, false).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn only_a_confirmed_deletion_of_a_seen_path_requests_close_once() {
         let mut file = SharedBuffer::default();
         assert!(!file.retry_missing());

@@ -170,6 +170,32 @@ impl Source {
         }
     }
 
+    fn legacy_notice(&self, cx: &Context<Self>) -> Option<Div> {
+        let doc = self.document.read(cx);
+        if self.lightbox.is_some() || !doc.active() || doc.legacy_backup.is_none() {
+            return None;
+        }
+        Some(
+            row()
+                .gap(px(6.))
+                .flex_wrap()
+                .px(px(10.))
+                .py(px(6.))
+                .text_size(px(12.))
+                .bg(cx.theme().warning.opacity(0.13))
+                .child("An older local backup for this path may belong to another machine.")
+                .child(
+                    button("save-legacy-copy", "Save a Copy…", true, cx).on_click(
+                        cx.listener(|this, _, window, cx| this.save_legacy_copy(window, cx)),
+                    ),
+                )
+                .child(
+                    button("dismiss-legacy", "Dismiss", false, cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_legacy_backup(cx))),
+                ),
+        )
+    }
+
     fn footer(&self, cx: &Context<Self>) -> Div {
         let pos = self.editor.read(cx).cursor_position();
         let status = if self.buffer(cx).saving {
@@ -312,6 +338,7 @@ impl Render for Source {
                         ),
                 )
             })
+            .children(self.legacy_notice(cx))
             .when_some(self.message.clone(), |view, msg| {
                 view.child(muted(msg, cx).p(px(8.)))
             })

@@ -3,13 +3,18 @@ use desktop_account::AccountEvent;
 use gpui::{Context, Focusable, Window, prelude::*};
 
 pub(crate) struct CloudAccess {
+    identity: desktop_account::SessionIdentity,
     pub settings: desktop_settings::CloudSession,
     pub machines: desktop_machines::CloudSession,
 }
 
 impl CloudAccess {
-    fn new(origin: &str, token: &str) -> anyhow::Result<Self> {
+    fn new(account: &AccountPane, origin: &str, token: &str) -> anyhow::Result<Self> {
+        let identity = account
+            .session_identity(origin, token)
+            .ok_or_else(|| anyhow::anyhow!("Cloud sign-in changed."))?;
         Ok(Self {
+            identity,
             settings: desktop_settings::CloudSession::new(origin, token)?,
             machines: desktop_machines::CloudSession::new(origin, token)?,
         })
@@ -188,17 +193,28 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn session_expired(
+        &self,
+        expiry: &desktop_settings::CloudSessionExpired,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(access), Some(account)) = (&self.cloud, &self.account)
+            && expiry.matches(&access.settings)
+        {
+            account.update(cx, |pane, cx| pane.expire_session(&access.identity, cx));
+        }
+    }
+
     fn account_event(&mut self, event: &AccountEvent, w: &mut Window, cx: &mut Context<Self>) {
         match event {
             AccountEvent::Close => self.close_account(w, cx),
-            AccountEvent::SignedIn { origin, token } => {
-                if let Ok(access) = CloudAccess::new(origin, token) {
-                    self.remember_cloud(origin, token, cx);
-                    self.update_cloud(Some(access), w, cx);
-                }
-            }
-            AccountEvent::Restored { origin, token } => {
-                if let Ok(access) = CloudAccess::new(origin, token) {
+            AccountEvent::SignedIn { origin, token } | AccountEvent::Restored { origin, token } => {
+                if let Some(account) = &self.account
+                    && let Ok(access) = CloudAccess::new(account.read(cx), origin, token)
+                {
+                    if matches!(event, AccountEvent::SignedIn { .. }) {
+                        self.remember_cloud(origin, token, cx);
+                    }
                     self.update_cloud(Some(access), w, cx);
                 }
             }

@@ -139,6 +139,7 @@ impl Shell {
             return;
         };
         match event {
+            Event::CloudExpired(expiry) => self.session_expired(expiry, cx),
             Event::Access(request) => {
                 if matches!(
                     request,

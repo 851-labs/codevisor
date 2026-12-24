@@ -7,6 +7,7 @@ pub mod preferences;
 pub mod profile_path;
 pub mod sections;
 
+pub use client::identity::Discovery;
 pub use client::{Client, ConnectionId, ServerError, Socket, checked};
 pub use endpoint::segment;
 

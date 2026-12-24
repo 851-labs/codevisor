@@ -1,4 +1,4 @@
-use super::Client;
+use super::{Client, json};
 use crate::{
     navigation::Machine,
     sync::{IdentityMismatch, valid_id},
@@ -26,6 +26,24 @@ enum Kind {
         device: Option<String>,
     },
     Runner(CloudSandbox),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Discovery {
+    pub server_id: String,
+    pub machine_id: String,
+}
+
+impl Discovery {
+    fn verify(self, expected: &Identity) -> Result<()> {
+        ensure!(
+            Identity::installation(&self.server_id, &self.machine_id, None).as_ref()
+                == Some(expected),
+            IdentityMismatch
+        );
+        Ok(())
+    }
 }
 
 impl Identity {
@@ -155,11 +173,41 @@ impl Client {
             .context(IdentityMismatch)?
         };
         let machine = identity.decode(info)?;
+        self.bind(identity)?;
+        Ok(machine)
+    }
+
+    fn bind(&self, identity: Identity) -> Result<()> {
         ensure!(
             *self.0.verified.get_or_init(|| identity.clone()) == identity,
             IdentityMismatch
         );
-        Ok(machine)
+        Ok(())
+    }
+
+    pub fn bind_local(&self, machine: &Machine) -> Result<()> {
+        ensure!(!self.is_remote(), IdentityMismatch);
+        self.bind(Identity::server(machine, None).context(IdentityMismatch)?)
+    }
+
+    fn discovery_request(&self) -> Result<reqwest::RequestBuilder> {
+        ensure!(!self.is_relayed(), IdentityMismatch);
+        Ok(self.0.http.get(self.0.endpoint.url("/v1/discovery")?))
+    }
+
+    pub async fn discover_installation(&self) -> Result<Discovery> {
+        json(self.discovery_request()?).await
+    }
+
+    pub async fn verify_connection(&self) -> Result<()> {
+        let proof = self.0.verified.get().context(IdentityMismatch)?;
+        if self.is_relayed() {
+            proof.decode(self.get("/v1/info").await?)?;
+        } else {
+            self.verify_development_server().await?;
+            self.discover_installation().await?.verify(proof)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn identity_for(&self, expected: &Machine) -> Option<Identity> {
@@ -196,14 +244,8 @@ impl Client {
     }
 
     pub async fn verify_runner(&self) -> Result<()> {
-        let proof = self
-            .0
-            .verified
-            .get()
-            .filter(|proof| proof.is_runner())
-            .context(IdentityMismatch)?;
-        proof.decode(self.get("/v1/info").await?)?;
-        Ok(())
+        ensure!(self.is_runner(), IdentityMismatch);
+        self.verify_connection().await
     }
 }
 

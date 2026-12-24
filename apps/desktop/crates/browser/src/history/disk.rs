@@ -21,6 +21,7 @@ pub(super) enum Command {
     Record(String, Visit),
     Clear(String, oneshot::Sender<io::Result<()>>),
     Stores(stores::Request),
+    PreflightReset(oneshot::Sender<io::Result<()>>),
     Reset(oneshot::Sender<io::Result<()>>),
     Flush(oneshot::Sender<()>),
 }
@@ -80,10 +81,14 @@ impl Cache {
                 let _ = reply.send(purge(directory, Some(&key)));
             }
             Command::Stores(request) => request.run(directory).await,
+            Command::PreflightReset(reply) => {
+                let _ = reply.send(stores::preflight(directory));
+            }
             Command::Reset(reply) => {
                 self.loaded.clear();
                 self.dirty.clear();
-                let _ = reply.send(purge(directory, None));
+                let result = stores::prepare_reset(directory).and_then(|()| purge(directory, None));
+                let _ = reply.send(result);
             }
             Command::Flush(reply) => {
                 self.flush(directory);
@@ -102,11 +107,19 @@ impl Cache {
 }
 
 fn validate(directory: &Path) -> io::Result<()> {
-    for path in directory.ancestors().take(2) {
-        let info = path.symlink_metadata()?;
-        if !info.is_dir() || super::redirected(&info) {
-            return Err(io::Error::other("Invalid history folder"));
-        }
+    if let Some(root) = directory.parent() {
+        validate_folder(root)?;
+    }
+    validate_folder(directory)
+}
+
+fn validate_folder(path: &Path) -> io::Result<()> {
+    let info = path.symlink_metadata()?;
+    if !info.is_dir() || super::redirected(&info) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid history folder",
+        ));
     }
     Ok(())
 }
@@ -143,14 +156,20 @@ fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     )?;
     let info = path.symlink_metadata()?;
     if !info.is_file() || super::redirected(&info) || info.len() > limit {
-        return Err(io::Error::other("Invalid browser history file"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid browser history file",
+        ));
     }
     let mut bytes = Vec::new();
     fs::File::open(path)?
         .take(limit + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return Err(io::Error::other("Oversized browser history file"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Oversized browser history file",
+        ));
     }
     Ok(bytes)
 }
@@ -187,10 +206,7 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     if let Some(root) = directory.parent() {
         builder.create(root)?;
-        let info = root.symlink_metadata()?;
-        if !info.is_dir() || super::redirected(&info) {
-            return Err(io::Error::other("Invalid browser profile directory"));
-        }
+        validate_folder(root)?;
     }
     builder.create(directory)?;
     validate(directory)?;

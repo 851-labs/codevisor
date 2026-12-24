@@ -203,6 +203,22 @@ impl AccountPane {
         cx.notify();
     }
 
+    pub fn session_identity(&self, api: &str, token: &str) -> Option<SessionIdentity> {
+        let session = self.session.as_ref()?;
+        (self.cloud.as_ref()?.api.as_str() == api && session.token.value() == token)
+            .then(|| session.token.identity())
+    }
+
+    pub fn expire_session(&mut self, identity: &SessionIdentity, cx: &mut Context<Self>) {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| identity.matches(&session.token))
+        {
+            self.fail(Problem::Expired, cx);
+        }
+    }
+
     pub fn network_changed(&mut self, cx: &mut Context<Self>) {
         let Some((cloud, token)) = self.credentials() else {
             self.resume_restore(crate::restore::Retry::NetworkChanged, cx);

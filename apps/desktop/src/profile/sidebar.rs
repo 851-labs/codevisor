@@ -76,6 +76,20 @@ impl Owner {
         serde_json::to_string(self).expect("Serializing a machine identity with string fields")
     }
 
+    pub fn installation_key(&self) -> String {
+        let persistent = self
+            .instance
+            .as_ref()
+            .is_some_and(|id| !id.trim().is_empty())
+            || matches!((&self.route, &self.runner), (Route::Relay { account, device }, Some(sandbox))
+                if !account.is_empty() && !device.is_empty() && !sandbox.is_empty() && self.server == *device);
+        if persistent {
+            format!("\0installation\0{}", self.state_key())
+        } else {
+            format!("\0connection\0{}", Uuid::new_v4())
+        }
+    }
+
     pub fn pending_scope(&self) -> String {
         if self.runner.is_some() {
             self.draft_key()

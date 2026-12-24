@@ -1,11 +1,12 @@
 use super::{buffer::SharedBuffer, *};
-use crate::file_pane::FileDeleted;
+use crate::{drafts::LegacyBackup, file_pane::FileDeleted};
 
 pub(crate) struct SharedDocument {
     pub(super) client: Client,
     pub(super) location: Location,
     pub(super) content: SharedBuffer,
     pub(super) draft: Option<DraftFile>,
+    pub(super) legacy_backup: Option<LegacyBackup>,
     pub(super) rename: rename::Rename,
     pub(super) backup_work: Option<Task<()>>,
     pub(super) backup_error: Option<&'static str>,
@@ -33,6 +34,7 @@ impl SharedDocument {
             location,
             content: SharedBuffer::default(),
             draft,
+            legacy_backup: None,
             rename: rename::Rename::default(),
             backup_work: None,
             backup_error: None,

@@ -1,7 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use desktop_core::{
     Client,
-    navigation::Machine,
     sync::{self, Update},
 };
 use std::time::Duration;
@@ -14,7 +13,8 @@ async fn worktree_machine_and_navigation_agree() -> Result<()> {
     let record: serde_json::Value = serde_json::from_slice(&std::fs::read(port_file)?)?;
     let port = u16::try_from(record["port"].as_u64().context("Missing port")?)?;
     let client = Client::new(&format!("http://127.0.0.1:{port}"), None)?;
-    let machine: Machine = client.get("/v1/info").await?;
+    let machine = client.identify(None).await?;
+    client.verify_connection().await?;
     let mut feed = sync::subscribe(client, &machine);
     for round in 0..2 {
         let snapshot = async {

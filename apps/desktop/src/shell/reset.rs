@@ -13,11 +13,24 @@ impl Shell {
             account.update(cx, |account, cx| account.cancel_restore(cx));
         }
         self.reset_error = None;
-        let directory = self.profile.read(cx).directory.clone();
+        let profile = self.profile.read(cx);
+        let directory = profile.directory.clone();
+        let browser = (!profile.reset_pending()).then(|| {
+            directory
+                .checked()
+                .map(|root| desktop_browser::BrowserProfile::preflight_reset_local(root, cx))
+        });
         desktop_ui::run_in(
             window,
             cx,
-            async move { tokio::task::spawn_blocking(move || directory.prepare_reset()).await? },
+            async move {
+                let target =
+                    tokio::task::spawn_blocking(move || directory.prepare_reset()).await??;
+                if let Some(browser) = browser {
+                    browser?.await?;
+                }
+                Ok(target)
+            },
             |shell, result, window, cx| {
                 let started = result.and_then(|target| {
                     shell

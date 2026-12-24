@@ -18,6 +18,7 @@ use gpui::{
 
 pub(crate) enum Event {
     Settings(SettingsEvent),
+    CloudExpired(desktop_settings::CloudSessionExpired),
     Machine(MachineEvent),
     Access(MachineRequest),
 }
@@ -194,6 +195,15 @@ impl Scene {
                 }
             };
             cx.subscribe_in(&page.view, w, Self::event).detach();
+            cx.subscribe(
+                &page.view,
+                |scene, view, expired: &desktop_settings::CloudSessionExpired, cx| {
+                    if !scene.closing && scene.view() == Some(&view) {
+                        cx.emit(Event::CloudExpired(expired.clone()));
+                    }
+                },
+            )
+            .detach();
             let preferences = self.profile.read(cx).preferences.settings.clone();
             page.view.update(cx, |v, cx| {
                 if let Some(scheme) = desktop_ui::browser_sign_in::scheme(cx) {

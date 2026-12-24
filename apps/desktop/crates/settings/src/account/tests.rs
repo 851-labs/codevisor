@@ -4,22 +4,32 @@ use reqwest::StatusCode;
 const SESSION: &[u8] = br#"{"user":{"id":"u","email":"user@example.test","name":"Sam"}}"#;
 
 #[derive(Default)]
-struct Requests(Vec<&'static str>);
+struct Requests {
+    paths: Vec<&'static str>,
+    expired: Vec<CloudSessionExpired>,
+}
 
-impl CloudQueries for Requests {
+impl AccountContext for Requests {
     fn fetch<T: DeserializeOwned + Send + Sync + 'static>(
         &mut self,
         _: &CloudSession,
         path: &'static str,
     ) -> Lookup<T> {
-        self.0.push(path);
+        self.paths.push(path);
         pending()
+    }
+
+    fn session_expired(&mut self, event: CloudSessionExpired) {
+        self.expired.push(event);
     }
 }
 
+fn login() -> CloudSession {
+    CloudSession::new("https://cloud.example.test", "fixture").unwrap()
+}
+
 fn signed_in(connection: Option<Lookup<Connection>>) -> Arc<Account> {
-    let cloud = CloudSession::new("https://cloud.example.test", "fixture").unwrap();
-    Arc::new(Account::new(connection, Some(cloud)))
+    Arc::new(Account::new(connection, Some(login())))
 }
 
 fn pending<T>() -> Lookup<T> {
@@ -60,11 +70,13 @@ fn a_registered_machine_does_not_supply_a_desktop_cloud_session() {
         let mut requests = Requests::default();
         assert!(!Account::finish(
             &Arc::downgrade(&account),
+            None,
             decode_session(SESSION),
             true,
             &mut requests,
         ));
-        assert!(requests.0.is_empty());
+        assert!(requests.paths.is_empty());
+        assert!(requests.expired.is_empty());
     }
 }
 
@@ -84,10 +96,12 @@ fn a_verified_profile_is_available_before_and_after_a_failed_machine_check() {
     let mut requests = Requests::default();
     assert!(Account::finish(
         &Arc::downgrade(&account),
+        account.cloud.as_ref(),
         decode_session(SESSION),
         false,
         &mut requests
     ));
+    assert!(requests.expired.is_empty());
     let State::Verified(profile) = account.state() else {
         panic!("Missing Cloud profile")
     };
@@ -120,12 +134,13 @@ fn linked_accounts_need_only_a_verified_session_but_agents_need_a_machine_flag()
         let mut requests = Requests::default();
         assert!(Account::finish(
             &scope,
+            account.cloud.as_ref(),
             decode_session(SESSION),
             flag,
             &mut requests
         ));
-        assert!(requests.0.contains(&"auth/list-accounts"));
-        assert_eq!(requests.0.contains(&"connected-agents"), expected);
+        assert!(requests.paths.contains(&"auth/list-accounts"));
+        assert_eq!(requests.paths.contains(&"connected-agents"), expected);
         let State::Verified(profile) = account.state() else {
             panic!("Expected a verified profile")
         };
@@ -134,32 +149,79 @@ fn linked_accounts_need_only_a_verified_session_but_agents_need_a_machine_flag()
 }
 
 #[test]
-fn only_an_explicit_rejection_or_empty_session_means_expired() {
-    for (response, expected) in [
-        (failure(StatusCode::UNAUTHORIZED), Failure::Expired),
-        (decode_session(b" null "), Failure::Expired),
-        (decode_session(b" \n"), Failure::Expired),
-        (
-            failure(StatusCode::SERVICE_UNAVAILABLE),
-            Failure::Unavailable,
-        ),
-        (failure(StatusCode::FORBIDDEN), Failure::Unavailable),
-        (
-            decode_session(br#"{"user":{"name":"Unverified"}}"#),
-            Failure::Unavailable,
-        ),
-        (
-            decode_session(br#"{"user":{"id":" "}}"#),
-            Failure::Unavailable,
-        ),
-        (decode_session(b"{"), Failure::Unavailable),
-        (Err(anyhow::anyhow!("offline")), Failure::Unavailable),
+fn unauthorized_and_null_expire_only_the_login_that_was_checked() {
+    for response in [failure(StatusCode::UNAUTHORIZED), decode_session(b" null ")] {
+        let current = login();
+        let account = Arc::new(Account::new(Some(server(true)), Some(current.clone())));
+        let mut requests = Requests::default();
+        assert!(Account::finish(
+            &Arc::downgrade(&account),
+            Some(&current),
+            response,
+            true,
+            &mut requests,
+        ));
+        assert!(matches!(account.state(), State::Failed(Failure::Expired)));
+        assert!(requests.paths.is_empty());
+        let [event] = requests.expired.as_slice() else {
+            panic!("Expected one Cloud session expiry")
+        };
+        let forwarded: CloudSessionExpired = event.clone();
+        drop(account);
+        assert!(forwarded.matches(&current));
+        assert!(!forwarded.matches(&login()));
+        assert_eq!(format!("{forwarded:?}"), "CloudSessionExpired");
+    }
+}
+
+#[test]
+fn transient_errors_and_ambiguous_session_bodies_are_retryable() {
+    for response in [
+        failure(StatusCode::SERVICE_UNAVAILABLE),
+        failure(StatusCode::FORBIDDEN),
+        failure(StatusCode::TOO_MANY_REQUESTS),
+        decode_session(b""),
+        decode_session(b" \n"),
+        decode_session(b"{"),
+        decode_session(b"{}"),
+        decode_session(br#"{"user":null}"#),
+        decode_session(br#"{"user":{"name":"Unverified"}}"#),
+        decode_session(br#"{"user":{"id":" "}}"#),
+        Err(anyhow::anyhow!("offline")),
     ] {
         let account = signed_in(None);
         let mut requests = Requests::default();
-        Account::finish(&Arc::downgrade(&account), response, true, &mut requests);
-        assert!(requests.0.is_empty());
-        assert!(matches!(account.state(), State::Failed(error) if *error == expected));
+        assert!(Account::finish(
+            &Arc::downgrade(&account),
+            account.cloud.as_ref(),
+            response,
+            true,
+            &mut requests,
+        ));
+        assert!(requests.paths.is_empty());
+        assert!(requests.expired.is_empty());
+        assert!(matches!(
+            account.state(),
+            State::Failed(Failure::Unavailable)
+        ));
+    }
+}
+
+#[test]
+fn a_late_rejection_cannot_expire_a_replaced_or_cleared_login() {
+    let account = signed_in(Some(server(true)));
+    let replacement = login();
+    let mut requests = Requests::default();
+    for current in [Some(&replacement), None] {
+        assert!(!Account::finish(
+            &Arc::downgrade(&account),
+            current,
+            failure(StatusCode::UNAUTHORIZED),
+            true,
+            &mut requests,
+        ));
+        assert!(matches!(account.state(), State::Verifying));
+        assert!(requests.expired.is_empty());
     }
 }
 
@@ -167,17 +229,21 @@ fn only_an_explicit_rejection_or_empty_session_means_expired() {
 fn replacing_the_screen_retires_late_verification_and_confirmed_agent_actions() {
     let old = signed_in(Some(server(true)));
     let late = Arc::downgrade(&old);
+    let fresh = Arc::new(Account::new(Some(server(true)), old.cloud.clone()));
     drop(old);
 
-    let fresh = signed_in(Some(server(true)));
     let mut requests = Requests::default();
-    assert!(!Account::finish(
-        &late,
-        decode_session(SESSION),
-        true,
-        &mut requests
-    ));
-    assert!(requests.0.is_empty());
+    for response in [decode_session(SESSION), decode_session(b"null")] {
+        assert!(!Account::finish(
+            &late,
+            fresh.cloud.as_ref(),
+            response,
+            true,
+            &mut requests
+        ));
+    }
+    assert!(requests.paths.is_empty());
+    assert!(requests.expired.is_empty());
     assert!(matches!(fresh.state(), State::Verifying));
     let scope = Arc::downgrade(&fresh);
     let agents = serde_json::from_value(json!({"apps":[
@@ -185,7 +251,13 @@ fn replacing_the_screen_retires_late_verification_and_confirmed_agent_actions() 
         {"clientId":"..","name":"Invalid"},
     ]}))
     .unwrap();
-    Account::finish(&scope, decode_session(SESSION), true, &mut requests);
+    Account::finish(
+        &scope,
+        fresh.cloud.as_ref(),
+        decode_session(SESSION),
+        true,
+        &mut requests,
+    );
     let State::Verified(profile) = fresh.state() else {
         panic!("Expected a verified profile")
     };
@@ -229,4 +301,61 @@ fn linked_providers_follow_swift_order_and_ignore_duplicates_and_unknown_ids() {
     );
     assert!(Provider::names(&providers[2..3]).next().is_none());
     assert!(Provider::names(&[]).next().is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires a running development Cloud API and CODEVISOR_DESKTOP_TEST_CLOUD_PORT"]
+async fn local_cloud_expiry_only_invalidates_the_login_that_was_checked() -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Login {
+        token: String,
+    }
+
+    let port = std::env::var("CODEVISOR_DESKTOP_TEST_CLOUD_PORT")?.parse::<u16>()?;
+    ensure!(port != 0);
+    let origin = format!("http://127.0.0.1:{port}");
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+    let login = http
+        .post(format!("{origin}/dev/login"))
+        .header("content-type", "application/json")
+        .body("")
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Login>()
+        .await?;
+    let session = CloudSession::new(&origin, &login.token)?;
+    let account = Arc::new(Account::new(None, Some(session.clone())));
+    let verified = verify_user(account.session_request().unwrap()).await;
+    session
+        .request(Method::POST, "auth/sign-out")
+        .header("origin", &origin)
+        .header("content-type", "application/json")
+        .body("{}")
+        .send()
+        .await?
+        .error_for_status()?;
+    ensure!(
+        verified?.is_some(),
+        "Development Cloud did not issue a session."
+    );
+    let after = verify_user(account.session_request().unwrap()).await;
+    let mut events = Requests::default();
+    assert!(Account::finish(
+        &Arc::downgrade(&account),
+        Some(&session),
+        after,
+        false,
+        &mut events
+    ));
+    assert!(matches!(account.state(), State::Failed(Failure::Expired)));
+    assert!(events.paths.is_empty());
+    assert_eq!(events.expired.len(), 1);
+    assert!(events.expired[0].matches(&session));
+    assert!(!events.expired[0].matches(&CloudSession::new(&origin, &login.token)?));
+    Ok(())
 }

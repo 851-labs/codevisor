@@ -17,8 +17,10 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+mod recovery;
 mod root;
-use root::DraftRoot;
+pub(crate) use recovery::LegacyBackup;
+use root::{DraftRoot, Namespace};
 
 #[derive(Clone)]
 pub struct InspectorProfile {
@@ -42,9 +44,36 @@ impl InspectorProfile {
                 "Missing machine ID",
             ));
         }
-        let root = DraftRoot::for_profile(profile_dir.as_ref())?;
+        Self::open(
+            profile_dir.as_ref(),
+            Namespace::Legacy(machine_id),
+            Box::new(verify),
+        )
+    }
+
+    pub fn for_owner(
+        profile_dir: impl AsRef<Path>,
+        owner: &str,
+        legacy: &str,
+        verify: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        if owner.trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Missing draft owner",
+            ));
+        }
+        Self::open(
+            profile_dir.as_ref(),
+            Namespace::Owner { owner, legacy },
+            Box::new(verify),
+        )
+    }
+
+    fn open(profile_dir: &Path, namespace: Namespace<'_>, verify: Verifier) -> io::Result<Self> {
+        let root = DraftRoot::for_profile(profile_dir)?;
         Ok(Self {
-            store: root.open(machine_id, Box::new(verify))?,
+            store: root.open(namespace, verify)?,
             documents: Documents::default(),
         })
     }
@@ -90,6 +119,7 @@ struct Store {
     root: Arc<DraftRoot>,
     verifier: Mutex<Option<Verifier>>,
     directory: PathBuf,
+    legacy_directory: Option<PathBuf>,
     active: AtomicBool,
     pending: Mutex<HashMap<PathBuf, Arc<Change>>>,
     io: Mutex<()>,
@@ -256,10 +286,10 @@ impl Store {
     }
 
     fn commit(&self, path: &Path, change: Arc<Change>) -> io::Result<()> {
-        self.check_file(path)?;
         if let Some(draft) = &change.0 {
-            self.save(path, draft)?;
+            self.persist(path, |file| write_backup(file, draft))?;
         } else {
+            self.check_file(path)?;
             ignore_missing(fs::remove_file(path))?;
         }
         let mut pending = self.pending.lock().unwrap();
@@ -272,13 +302,18 @@ impl Store {
         Ok(())
     }
 
-    fn save(&self, path: &Path, draft: &Draft) -> io::Result<()> {
+    fn persist(
+        &self,
+        path: &Path,
+        write: impl FnOnce(&fs::File) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.check_file(path)?;
         fs::create_dir_all(&self.directory)?;
         self.check_directory()?;
         let mut temp = NamedTempFile::new_in(&self.directory)?;
         temp.disable_cleanup(true);
         self.check_directory()?;
-        let written = write_backup(temp.as_file(), draft);
+        let written = write(temp.as_file());
         self.check_file(path)?;
         temp.disable_cleanup(false);
         written?;

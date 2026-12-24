@@ -3,6 +3,7 @@ use crate::document::{Buffer, Issue};
 use tempfile::tempdir;
 
 mod guarded;
+mod owners;
 
 fn snapshot(text: &str, version: &str) -> Snapshot {
     Snapshot {

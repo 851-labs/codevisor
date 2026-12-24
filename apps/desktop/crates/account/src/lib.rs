@@ -24,6 +24,7 @@ mod test_support;
 mod trust;
 mod view;
 
+pub use api::SessionIdentity;
 use api::{Agent, Agents, Cloud, Provider, Token, User};
 use approval::{Approval, Decision};
 use browser::Browser;
