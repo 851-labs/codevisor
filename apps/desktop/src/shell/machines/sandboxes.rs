@@ -5,7 +5,7 @@ use desktop_machines::{CloudSession, SandboxGroup, SandboxGroups};
 use gpui::{Context, Task, Window};
 use std::{collections::HashMap, rc::Rc};
 
-type Endpoint = (Machine, Client, String);
+pub(super) type Endpoint = (Machine, Client, String);
 
 #[derive(Default)]
 pub(super) struct Catalog {
@@ -89,6 +89,7 @@ impl Shell {
     fn reload_sandbox_profiles(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.machines.refresh = None;
         self.machines.groups = Catalog::default();
+        self.machines.bot_guests.invalidate();
         self.configure_machines(w, cx);
         for server in &self.desks {
             if server.desk.read(cx).can_connect_draft() {
@@ -97,9 +98,8 @@ impl Shell {
         }
     }
 
-    pub(super) fn configure_sandbox_groups(&mut self, routes: &Routes, cx: &mut Context<Self>) {
-        let endpoints: Vec<_> = self
-            .desks
+    pub(super) fn sandbox_endpoints(&self, routes: &Routes, cx: &gpui::App) -> Vec<Endpoint> {
+        self.desks
             .iter()
             .filter_map(|server| {
                 let desk = server.desk.read(cx);
@@ -109,7 +109,14 @@ impl Shell {
                     .approved(desk.machine_id(), &client)
                     .then(|| (desk.machine().clone(), client, device.clone()))
             })
-            .collect();
+            .collect()
+    }
+
+    pub(super) fn configure_sandbox_groups(
+        &mut self,
+        endpoints: Vec<Endpoint>,
+        cx: &mut Context<Self>,
+    ) {
         let scope = self
             .cloud
             .as_ref()

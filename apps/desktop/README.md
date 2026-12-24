@@ -52,6 +52,7 @@ The default build includes the workspace sidebar, split panes, chat, transcript,
 
 - To exercise account sign-in in a debug build, set `CODEVISOR_DESKTOP_CLOUD` to your development Cloud URL. The launcher registers a worktree-specific callback scheme on macOS. On Windows and Linux, use the sign-in link setting to register the current profile.
 - Direct server connections work independently of account sign-in. Enable `--features relay` to connect to a Cloud machine using its pinned identity. Use the worktree Cloud for testing.
+- In Bots, select Connect to reopen a saved conversation on a verified Cloud machine. A saved sandbox bot requires a matching workspace on its host. Choose Wake & Connect to resume a paused sandbox. Switching to another conversation cancels automatic navigation. A wake request already sent to the provider may still finish.
 - In New Chat, choose a sandbox profile from the machine picker. If its host is offline, connect it without losing the draft. A private repository may require Git sign-in on the host. New Chat remembers a verified destination for that account. Reopening the app does not start a sandbox.
 - When grouping by machine, workspaces in verified sandboxes appear under their profile. A profile heading can start a fresh chat on its connected host. Unverified guests stay separate.
 - With the relay feature enabled, open a running Cloud sandbox from Settings → Sandboxes. Standalone Linux runners use the sandbox’s single checkout and Codex account. They support text prompts, queues, questions, files, Git and terminal tabs. File and terminal tab layout stays on this device. For a failed first message, retry the existing attempt or use Start over to keep the text for a new chat.
@@ -95,6 +96,12 @@ The terminal regression test starts and stops two disposable shells with a uniqu
 
 ```sh
 CODEVISOR_DESKTOP_TEST_TERMINAL=1 node apps/desktop/dev.mjs test --locked -p desktop-terminal --lib -- --ignored stale_terminal_cannot_close_a_replacement_shell
+```
+
+To check the host and Cloud sandbox inventories, register this checkout’s server with the local development account and point the command at its development Cloud port. This uses a temporary login, makes no sandbox changes and signs the test login out.
+
+```sh
+CODEVISOR_DESKTOP_TEST_CLOUD_PORT="$CLOUD_PORT" node apps/desktop/dev.mjs test --locked -p desktop-machines --lib -- --ignored sandbox_inventories_exclude
 ```
 
 To test session expiry, point the following command at a disposable worktree Cloud port. It creates a development login, checks the session, signs it out and checks the expired session.

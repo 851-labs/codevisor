@@ -19,7 +19,7 @@ use gpui::{App, Window};
 pub use home::BotsHome;
 pub use sidebar::{
     BotAttentionChange, BotDestination, BotListUpdate, BotMachine, BotNavigation, BotSidebar,
-    ConnectBot, MachineFavorites, SavedBots,
+    ConnectBot, MachineFavorites, SandboxLink, SavedBots,
 };
 use std::collections::HashMap;
 

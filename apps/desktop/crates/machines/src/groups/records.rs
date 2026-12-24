@@ -26,7 +26,7 @@ impl Records {
         let registration = presence.machines.iter().find(|d| d.device_id == device)?;
         let origin = registration.ephemeral.as_ref()?;
         let owner = origin.owner_device_id.as_deref()?;
-        let record = self.sandbox(device, info)?;
+        let record = guest_record(&self.sandboxes, device, &info.id).filter(|s| s.active())?;
         if owner != server.map_or(CLOUD, |route| route.device.as_str())
             || origin.provider != record.provider
             || !owned_by(record, server)
@@ -60,39 +60,6 @@ impl Records {
         })
     }
 
-    fn sandbox(&self, device: &str, info: &ServerInfo) -> Option<&Sandbox> {
-        let alias = format!("cloud:{device}");
-        let claims = |id: &str| id.eq_ignore_ascii_case(device);
-        let record = only(self.sandboxes.iter().filter(|s| {
-            s.device_id.as_deref().is_some_and(claims)
-                || s.machine_id.as_deref().is_some_and(|id| {
-                    id.eq_ignore_ascii_case(&info.id) || id.eq_ignore_ascii_case(&alias)
-                })
-                || s.replacing_device.as_deref().is_some_and(claims)
-                || s.previous_device_ids.iter().any(|id| claims(id))
-        }))?;
-        let exact = record.device_id.as_deref() == Some(device)
-            && record
-                .machine_id
-                .as_ref()
-                .is_none_or(|id| id == &info.id || id == &alias);
-        if !exact
-            || !valid_id(&record.id)
-            || !record.active()
-            || record.archived_at.is_some()
-            || record.destroying_for_archive
-            || record.replacing_device.is_some()
-            || record.previous_device_ids.iter().any(|id| claims(id))
-        {
-            return None;
-        }
-        only(
-            self.sandboxes
-                .iter()
-                .filter(|s| s.id.eq_ignore_ascii_case(&record.id)),
-        )
-    }
-
     fn profile(&self, record: &Sandbox) -> Option<&Profile> {
         let id = record.profile_id.as_deref().filter(|id| valid_id(id))?;
         let profile = only(
@@ -111,7 +78,42 @@ impl Records {
     }
 }
 
-fn owned_by(record: &Sandbox, server: Option<&Route>) -> bool {
+pub(super) fn guest_record<'a>(
+    rows: &'a [Sandbox],
+    device: &str,
+    server: &str,
+) -> Option<&'a Sandbox> {
+    let alias = format!("cloud:{device}");
+    let claims = |id: &str| id.eq_ignore_ascii_case(device);
+    let record = only(rows.iter().filter(|s| {
+        s.device_id.as_deref().is_some_and(claims)
+            || s.machine_id.as_deref().is_some_and(|id| {
+                id.eq_ignore_ascii_case(server) || id.eq_ignore_ascii_case(&alias)
+            })
+            || s.replacing_device.as_deref().is_some_and(claims)
+            || s.previous_device_ids.iter().any(|id| claims(id))
+    }))?;
+    let exact = record.device_id.as_deref() == Some(device)
+        && record
+            .machine_id
+            .as_ref()
+            .is_none_or(|id| id == server || id == &alias);
+    if !exact
+        || !valid_id(&record.id)
+        || record.archived_at.is_some()
+        || record.destroying_for_archive
+        || record.replacing_device.is_some()
+        || record.previous_device_ids.iter().any(|id| claims(id))
+    {
+        return None;
+    }
+    only(
+        rows.iter()
+            .filter(|s| s.id.eq_ignore_ascii_case(&record.id)),
+    )
+}
+
+pub(super) fn owned_by(record: &Sandbox, server: Option<&Route>) -> bool {
     match server {
         Some(route) => {
             record.source == Source::Server

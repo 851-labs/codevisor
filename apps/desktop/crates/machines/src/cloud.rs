@@ -226,6 +226,7 @@ impl Presence {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Device {
     pub device_id: String,
+    pub public_key: Option<String>,
     pub server_id: Option<String>,
     pub name: String,
     pub icon: Option<String>,

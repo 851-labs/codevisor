@@ -12,7 +12,7 @@ mod requests;
 mod roster;
 mod routes;
 mod saved;
-pub use saved::{BotListUpdate, BotMachine, ConnectBot, SavedBots};
+pub use saved::{BotListUpdate, BotMachine, ConnectBot, SandboxLink, SavedBots};
 mod view;
 
 use crate::{

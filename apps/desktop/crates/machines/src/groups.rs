@@ -1,4 +1,6 @@
+mod bots;
 mod records;
+pub use bots::{BotGuest, BotResume, BotSandbox, BotSandboxPower};
 mod routes;
 
 use crate::{CloudSession, api::Api, cloud::Presence, machine::ServerInfo, sandbox_api::Source};

@@ -74,7 +74,7 @@ impl Reconnect {
         true
     }
 
-    fn available(&self, device: &str) -> bool {
+    pub(super) fn available(&self, device: &str) -> bool {
         !self.rejected.contains(device)
             && !self.dialing.contains(device)
             && !self.verifying.contains_key(device)

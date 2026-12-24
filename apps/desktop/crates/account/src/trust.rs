@@ -27,6 +27,12 @@ impl AccountPane {
             .access(&session.roster, session.protected_local_id())
     }
 
+    pub fn registered_key(&self, device: &str) -> Option<&str> {
+        let session = self.session.as_ref()?;
+        let registration = session.roster.registration(device)?;
+        Some(registration.target.public_key())
+    }
+
     pub fn owns_connection(&self, device: &str, connection: desktop_core::ConnectionId) -> bool {
         self.session.as_ref().is_some_and(|session| {
             session
