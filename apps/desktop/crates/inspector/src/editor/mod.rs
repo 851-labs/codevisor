@@ -174,6 +174,9 @@ impl Source {
             .document
             .update(cx, |doc, cx| doc.edit(text, event, cx));
         self.applied = Some(revision);
+        if matches!(self.viewer, Some(Rendered::Html { .. })) {
+            self.update_media(window, cx);
+        }
         if !was_dirty && self.buffer(cx).dirty {
             cx.emit(FileRoute::Pin(self.location.path.clone()));
         }
@@ -204,7 +207,8 @@ impl Source {
         } else {
             buffer.version()
         };
-        let reload = self.media_version.is_some() && self.media_version != media_version;
+        let reload =
+            self.media_version != media_version && (!direct || self.media_version.is_some());
         self.media_version = media_version;
 
         if let Some(review) = &self.reviewing

@@ -5,6 +5,10 @@ use webkit2gtk::CookieManagerExt;
 
 impl WebView {
     fn manager(&self) -> Result<webkit2gtk::CookieManager> {
+        anyhow::ensure!(
+            !self.page.events.is_preview(),
+            "HTML previews cannot access cookies"
+        );
         self.page
             .web
             .website_data_manager()

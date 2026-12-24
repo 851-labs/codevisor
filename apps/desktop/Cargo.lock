@@ -1882,6 +1882,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gtk",
+ "html5ever",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -2017,6 +2018,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "desktop-browser",
  "desktop-core",
  "desktop-icons",
  "desktop-media",

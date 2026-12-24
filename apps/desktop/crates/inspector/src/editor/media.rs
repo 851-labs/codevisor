@@ -1,15 +1,68 @@
-use super::*;
+use super::{buffer::SharedBuffer, *};
+use crate::{document::Snapshot, paths};
+use desktop_browser::HtmlPreview;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Preview {
+    Media(Kind),
+    Markdown,
+    Html,
+}
+
+impl Preview {
+    pub(super) fn document(name: &str) -> Option<Self> {
+        match paths::extension(name).as_str() {
+            "md" | "mdx" | "markdown" => Some(Self::Markdown),
+            "html" | "htm" => Some(Self::Html),
+            _ => None,
+        }
+    }
+
+    fn for_snapshot(name: &str, base: &Snapshot, enabled: bool) -> Option<Self> {
+        let document = Self::document(name);
+        if document == Some(Self::Html) {
+            return (enabled && base.content.is_some()).then_some(Self::Html);
+        }
+        if base.content.is_none() {
+            return Kind::binary(name).map(Self::Media);
+        }
+        if !enabled {
+            return None;
+        }
+        if document.is_none() && Kind::media(name) == Some(Kind::Svg) {
+            return Some(Self::Media(Kind::Svg));
+        }
+        document
+    }
+}
+
+fn changed_html(content: &SharedBuffer, shown: &SharedString) -> Option<SharedString> {
+    (content.text != shown.as_str()).then(|| content.text.to_string().into())
+}
 
 pub(super) enum Rendered {
     Media(Entity<Viewer>),
-    Document(Entity<markup::Markup>),
+    Markdown(Entity<markup::Markup>),
+    Html {
+        view: Entity<HtmlPreview>,
+        source: SharedString,
+    },
 }
 
 impl Rendered {
     pub fn element(&self) -> AnyElement {
         match self {
             Self::Media(viewer) => viewer.clone().into_any_element(),
-            Self::Document(markup) => markup.clone().into_any_element(),
+            Self::Markdown(markup) => markup.clone().into_any_element(),
+            Self::Html { view, .. } => view.clone().into_any_element(),
+        }
+    }
+
+    fn cover(&self, covered: bool, cx: &mut App) {
+        match self {
+            Self::Media(view) => view.update(cx, |view, cx| view.cover(covered, cx)),
+            Self::Html { view, .. } => view.update(cx, |view, cx| view.cover(covered, cx)),
+            Self::Markdown(_) => {}
         }
     }
 }
@@ -17,9 +70,17 @@ impl Rendered {
 impl Source {
     pub fn cover_media(&mut self, open: bool, cx: &mut App) {
         self.covered = open;
-        if let Some(Rendered::Media(viewer)) = &self.viewer {
-            viewer.update(cx, |viewer, cx| viewer.cover(open, cx));
+        if let Some(viewer) = &self.viewer {
+            viewer.cover(open, cx);
         }
+    }
+
+    fn set_viewer(&mut self, viewer: Rendered, cx: &mut Context<Self>) {
+        if self.covered {
+            viewer.cover(true, cx);
+        }
+        self.viewer = Some(viewer);
+        cx.notify();
     }
 
     pub(super) fn show_media(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
@@ -38,29 +99,36 @@ impl Source {
             }
         })
         .detach();
-        if self.covered {
-            viewer.update(cx, |viewer, cx| viewer.cover(true, cx));
-        }
-        self.viewer = Some(Rendered::Media(viewer));
-        cx.notify();
+        self.set_viewer(Rendered::Media(viewer), cx);
     }
 
-    pub(super) fn update_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.viewer = None;
-        if self.buffer(cx).base.is_none() {
-            if let Some(kind) = self.document.read(cx).media() {
-                self.show_media(kind, window, cx);
+    fn show_html(&mut self, cx: &mut Context<Self>) {
+        let content = &self.document.read(cx).content;
+        if let Some(Rendered::Html { view, source }) = &mut self.viewer {
+            if let Some(next) = changed_html(content, source) {
+                *source = next;
+                view.update(cx, |view, cx| view.set_source(source.clone(), cx));
             }
             return;
         }
-        if self.has_text(cx) {
-            if self.preview && self.kind == Some(Kind::Svg) {
-                self.show_media(Kind::Svg, window, cx);
-            } else if self.preview && links::has_markup(self.location.name()) {
-                self.viewer = Some(Rendered::Document(markup::Markup::new(self, cx)));
+        let source: SharedString = content.text.to_string().into();
+        let view = cx.new(|cx| HtmlPreview::new(source.clone(), cx));
+        self.set_viewer(Rendered::Html { view, source }, cx);
+    }
+
+    pub(super) fn update_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let doc = self.document.read(cx);
+        let preview = match doc.content.buffer.base.as_deref() {
+            Some(base) => Preview::for_snapshot(self.location.name(), base, self.preview),
+            None => doc.media().map(Preview::Media),
+        };
+        match preview {
+            Some(Preview::Html) => self.show_html(cx),
+            Some(Preview::Markdown) => {
+                self.viewer = Some(Rendered::Markdown(markup::Markup::new(self, cx)));
             }
-        } else if let Some(kind) = Kind::binary(self.location.name()) {
-            self.show_media(kind, window, cx);
+            Some(Preview::Media(kind)) => self.show_media(kind, window, cx),
+            None => self.viewer = None,
         }
     }
 
@@ -70,5 +138,75 @@ impl Source {
         self.update_media(window, cx);
         self.focus(window, cx);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, Preview, SharedBuffer, Snapshot, changed_html};
+    use gpui::SharedString;
+    use gpui_component::input::Rope;
+
+    fn snapshot(version: &str, text: Option<&str>) -> Snapshot {
+        Snapshot {
+            path: "/repo/index.html".into(),
+            content: text.map(str::to_owned),
+            size: text.map_or(0, str::len) as u64,
+            version: version.into(),
+            writable: true,
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn html_requires_text_and_never_uses_markdown_or_binary_preview() {
+        let text = snapshot("1", Some(""));
+        let binary = snapshot("2", None);
+        for name in ["index.html", "page.HtM"] {
+            assert_eq!(
+                Preview::for_snapshot(name, &text, true),
+                Some(Preview::Html)
+            );
+            assert_eq!(Preview::for_snapshot(name, &text, false), None);
+            assert_eq!(Preview::for_snapshot(name, &binary, true), None);
+            assert_eq!(Preview::for_snapshot(name, &binary, false), None);
+        }
+        for (name, expected) in [
+            ("index.md", Some(Preview::Markdown)),
+            ("index.html.txt", None),
+            ("icon.svg", Some(Preview::Media(Kind::Svg))),
+        ] {
+            assert_eq!(Preview::for_snapshot(name, &text, true), expected, "{name}");
+        }
+        assert_eq!(
+            Preview::for_snapshot("report.pdf", &binary, false),
+            Some(Preview::Media(Kind::Pdf))
+        );
+    }
+
+    #[test]
+    fn html_updates_use_unsaved_text_and_skip_identical_revisions() {
+        let mut file = SharedBuffer::default();
+        file.receive(None, Ok(Some(snapshot("1", Some("<p>disk</p>")))), false);
+        let shown = SharedString::from("<p>disk</p>");
+        let draft = "---\ntitle: Draft\n---\n<p>λ</p>";
+        file.edit(Rope::from(draft), &[]);
+        let shown = changed_html(&file, &shown).unwrap();
+        assert_eq!(shown, draft);
+        file.edit(Rope::from(draft), &[]);
+        assert_eq!(changed_html(&file, &shown), None);
+
+        file.receive(
+            file.buffer.version(),
+            Ok(Some(snapshot("2", Some(draft)))),
+            false,
+        );
+        assert_eq!(changed_html(&file, &shown), None);
+        file.receive(
+            file.buffer.version(),
+            Ok(Some(snapshot("3", Some("<p>external</p>")))),
+            false,
+        );
+        assert_eq!(changed_html(&file, &shown).unwrap(), "<p>external</p>");
     }
 }

@@ -189,6 +189,10 @@ impl BrowserPane {
         let (tx, rx) = async_channel::unbounded();
         let mut events = Events::new(tx, &opening.config);
         let (browser, launch) = match &opening.config {
+            Config::HtmlPreview => {
+                self.fail(Failure::Unavailable, cx);
+                return None;
+            }
             Config::Browser(proxy) => {
                 let profile = cx.default_global::<Profiles>().get(&proxy.profile);
                 let proxy = Rc::new(proxy.clone());

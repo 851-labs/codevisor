@@ -3,6 +3,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/platform/macos");
         cc::Build::new()
             .file("src/platform/macos/WebView.m")
+            .file("src/platform/macos/Preview.m")
             .file("src/platform/macos/Cookies.m")
             .file("src/platform/macos/Download.m")
             .flag("-fobjc-arc")

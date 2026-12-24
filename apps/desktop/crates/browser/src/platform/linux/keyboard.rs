@@ -26,7 +26,10 @@ fn dispatch(
     state: ModifierType,
     focus_host: impl FnOnce(),
 ) -> glib::Propagation {
-    let Some(command) = shortcut(key, state, events.plugin.is_some()) else {
+    let Some(command) = shortcut(key, state, events.plugin.is_some(), events.is_preview()) else {
+        if events.is_preview() && browser_control(key, state) {
+            return glib::Propagation::Stop;
+        }
         return glib::Propagation::Proceed;
     };
     if matches!(
@@ -39,7 +42,28 @@ fn dispatch(
     glib::Propagation::Stop
 }
 
-fn shortcut(key: gdk::keys::Key, state: ModifierType, plugin: bool) -> Option<Shortcut> {
+fn browser_control(key: gdk::keys::Key, state: ModifierType) -> bool {
+    use gdk::keys::constants as symbol;
+
+    if matches!(key, symbol::F5 | symbol::F12) {
+        return true;
+    }
+    if !state.contains(ModifierType::CONTROL_MASK) {
+        return false;
+    }
+    match key.to_lower() {
+        symbol::p | symbol::r | symbol::s | symbol::u => true,
+        symbol::i | symbol::c => state.contains(ModifierType::SHIFT_MASK),
+        _ => false,
+    }
+}
+
+fn shortcut(
+    key: gdk::keys::Key,
+    state: ModifierType,
+    plugin: bool,
+    preview: bool,
+) -> Option<Shortcut> {
     if state.intersects(
         ModifierType::SUPER_MASK
             | ModifierType::META_MASK
@@ -60,13 +84,13 @@ fn shortcut(key: gdk::keys::Key, state: ModifierType, plugin: bool) -> Option<Sh
         "bracketright" | "braceright" => "]",
         other => other,
     };
-    keys::shortcut(
-        value,
-        state.contains(ModifierType::CONTROL_MASK),
-        state.contains(ModifierType::MOD1_MASK),
-        state.contains(ModifierType::SHIFT_MASK),
-        plugin,
-    )
+    let control = state.contains(ModifierType::CONTROL_MASK);
+    let alt = state.contains(ModifierType::MOD1_MASK);
+    let shift = state.contains(ModifierType::SHIFT_MASK);
+    if preview {
+        return keys::preview_shortcut(value, control, alt, shift);
+    }
+    keys::shortcut(value, control, alt, shift, plugin)
 }
 
 #[cfg(test)]
@@ -81,6 +105,7 @@ mod tests {
             sender,
             plugin: None,
             password: None,
+            preview: false,
             popup: None,
         };
         let control = ModifierType::CONTROL_MASK;
@@ -119,7 +144,39 @@ mod tests {
             assert!(press(symbol, state).is_proceed());
         }
         assert!(receiver.is_empty());
-        assert!(shortcut(key::l, control, true).is_none());
-        assert!(shortcut(key::f, control, true).is_none());
+        assert!(shortcut(key::l, control, true, false).is_none());
+        assert!(shortcut(key::f, control, true, false).is_none());
+    }
+
+    #[test]
+    fn preview_accelerators_return_focus_to_the_editor_and_leave_copy_in_webkit() {
+        let (sender, receiver) = async_channel::unbounded();
+        let events = Events::new(sender, &crate::platform::Config::HtmlPreview);
+        let control = ModifierType::CONTROL_MASK;
+        let shift = ModifierType::SHIFT_MASK;
+        for (key, state, expected) in [
+            (key::M, control | shift | ModifierType::LOCK_MASK, "m"),
+            (key::f, control, "f"),
+            (key::s, control, "s"),
+            (key::Escape, ModifierType::empty(), "escape"),
+            (key::w, control, "w"),
+        ] {
+            let mut focused = false;
+            assert!(dispatch(&events, key, state, || focused = true).is_stop());
+            assert!(focused);
+            let Ok(Event::Key(Shortcut::Desktop(stroke))) = receiver.try_recv() else {
+                panic!("missing editor shortcut");
+            };
+            assert_eq!(stroke.key, expected);
+            assert_eq!(stroke.modifiers.control, state.contains(control));
+            assert_eq!(stroke.modifiers.shift, state.contains(shift));
+        }
+        let press =
+            |key, state| dispatch(&events, key, state, || panic!("unexpected focus change"));
+        assert!(press(key::c, control).is_proceed());
+        assert!(press(key::F12, ModifierType::empty()).is_stop());
+        assert!(press(key::I, control | shift).is_stop());
+        assert!(press(key::S, control | shift).is_stop());
+        assert!(receiver.is_empty());
     }
 }

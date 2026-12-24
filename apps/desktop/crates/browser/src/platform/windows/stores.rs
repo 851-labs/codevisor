@@ -8,6 +8,7 @@ use std::{
 
 pub(super) fn folder(config: &Config) -> Result<PathBuf> {
     match config {
+        Config::HtmlPreview => Ok(base()?.join("HtmlPreview")),
         Config::Browser(proxy) => browser_folder(&proxy.profile),
         Config::Plugin { .. } => {
             let key = crate::history::plugin_directory_key()?;

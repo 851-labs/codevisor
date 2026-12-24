@@ -17,6 +17,7 @@ pub enum PageAction {
     StartEditing,
     StopEditing,
     TogglePreview,
+    Cover(bool),
 }
 
 #[derive(Debug, PartialEq, Eq)]

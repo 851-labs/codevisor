@@ -1,7 +1,8 @@
-use super::{Markup, links, paths};
+use super::{Markup, links};
 use crate::{
     InspectorEvent,
     editor::{Rendered, Source},
+    paths,
 };
 use desktop_media::document::PageLink;
 use gpui::{prelude::*, *};
@@ -46,7 +47,7 @@ impl Markup {
 
     fn is_current(&self, source: &Source, cx: &Context<Self>) -> bool {
         source.preview
-            && matches!(&source.viewer, Some(Rendered::Document(view)) if view.entity_id() == cx.entity_id())
+            && matches!(&source.viewer, Some(Rendered::Markdown(view)) if view.entity_id() == cx.entity_id())
             && source.client.connection_id() == self.client.connection_id()
             && source.current_page(cx)
     }

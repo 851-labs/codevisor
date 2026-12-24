@@ -53,8 +53,7 @@ pub(super) fn install(
     sender: &Events,
     initial: Option<popup::Navigation>,
 ) {
-    let plugin = sender.plugin.is_some();
-    if plugin {
+    if sender.plugin.is_some() || sender.is_preview() {
         web.connect_context_menu(|_, _, _, _| true);
         web.connect_script_dialog(|_, _| true);
         if let Some(context) = web.web_context() {
@@ -67,6 +66,16 @@ pub(super) fn install(
         request.deny();
         true
     });
+    if sender.is_preview() {
+        preview::install(web, sender);
+    } else {
+        browsing(web, sender, initial);
+    }
+    failures(web, sender);
+}
+
+fn browsing(web: &webkit2gtk::WebView, sender: &Events, initial: Option<popup::Navigation>) {
+    let plugin = sender.plugin.is_some();
     let events = sender.clone();
     web.connect_close(move |_| events.closed_by_page());
     let events = sender.clone();
@@ -128,34 +137,52 @@ pub(super) fn install(
     web.connect_title_notify(move |web| snapshot(web, &events, web.is_loading()));
     let events = sender.clone();
     web.connect_uri_notify(move |web| snapshot(web, &events, web.is_loading()));
+}
+
+fn failures(web: &webkit2gtk::WebView, sender: &Events) {
     let events = sender.clone();
-    web.connect_load_failed(move |_, _, _, error| {
-        if !error.matches(NetworkError::Cancelled)
-            && !error.matches(PolicyError::FrameLoadInterruptedByPolicyChange)
-        {
-            use gtk::gio::IOErrorEnum;
-            let reason = if error.matches(soup::SessionError::TooManyRedirects) {
-                Failure::Redirects
-            } else {
-                match error.kind::<IOErrorEnum>() {
-                    Some(IOErrorEnum::TimedOut) => Failure::Timeout,
-                    Some(IOErrorEnum::HostNotFound) => Failure::Dns,
-                    Some(IOErrorEnum::NetworkUnreachable) => Failure::Offline,
-                    Some(IOErrorEnum::ConnectionRefused) => Failure::Refused,
-                    _ => Failure::Network,
-                }
-            };
-            events.send(Event::Failed(reason));
-        }
+    web.connect_load_failed(move |_, _, uri, error| {
+        load_failed(&events, uri, error);
         true
     });
     let events = sender.clone();
     web.connect_load_failed_with_tls_errors(move |_, _, _, _| {
-        events.send(Event::Failed(Failure::Certificate));
+        if !events.is_preview() {
+            events.send(Event::Failed(Failure::Certificate));
+        }
         true
     });
     let events = sender.clone();
     web.connect_web_process_terminated(move |_, _| events.send(Event::Failed(Failure::Terminated)));
+}
+
+fn load_failed(events: &Events, uri: &str, error: &glib::Error) {
+    use gtk::gio::IOErrorEnum;
+
+    if error.matches(NetworkError::Cancelled)
+        || error.matches(PolicyError::FrameLoadInterruptedByPolicyChange)
+    {
+        return;
+    }
+    let reason = if events.is_preview() {
+        if error.matches(IOErrorEnum::Cancelled)
+            || (!uri.is_empty() && !events.allow(uri, Frame::Main))
+        {
+            return;
+        }
+        Failure::Unavailable
+    } else if error.matches(soup::SessionError::TooManyRedirects) {
+        Failure::Redirects
+    } else {
+        match error.kind::<IOErrorEnum>() {
+            Some(IOErrorEnum::TimedOut) => Failure::Timeout,
+            Some(IOErrorEnum::HostNotFound) => Failure::Dns,
+            Some(IOErrorEnum::NetworkUnreachable) => Failure::Offline,
+            Some(IOErrorEnum::ConnectionRefused) => Failure::Refused,
+            _ => Failure::Network,
+        }
+    };
+    events.send(Event::Failed(reason));
 }
 
 fn link_menu(web: &webkit2gtk::WebView, events: Events) {
@@ -205,4 +232,32 @@ fn snapshot(view: &webkit2gtk::WebView, events: &Events, loading: bool) {
         forward: view.can_go_forward(),
         loading,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_replacements_and_blocked_navigations_do_not_fail_the_current_document() {
+        let (sender, receiver) = async_channel::unbounded();
+        let events = Events::new(sender, &Config::HtmlPreview);
+        for error in [
+            glib::Error::new(NetworkError::Cancelled, "replaced"),
+            glib::Error::new(gtk::gio::IOErrorEnum::Cancelled, "cancelled"),
+            glib::Error::new(PolicyError::FrameLoadInterruptedByPolicyChange, "blocked"),
+        ] {
+            load_failed(&events, "about:blank", &error);
+        }
+        let failure = glib::Error::new(NetworkError::Failed, "load failed");
+        load_failed(&events, "https://site.test", &failure);
+        assert!(receiver.is_empty());
+
+        load_failed(&events, "about:blank", &failure);
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(Event::Failed(Failure::Unavailable))
+        ));
+        assert!(receiver.is_empty());
+    }
 }

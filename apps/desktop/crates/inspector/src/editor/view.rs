@@ -26,7 +26,7 @@ fn gutter(theme: &Theme) -> GutterStyle {
 
 impl Source {
     pub(super) fn can_preview(&self) -> bool {
-        self.kind == Some(Kind::Svg) || links::has_markup(self.location.name())
+        self.kind == Some(Kind::Svg) || media::Preview::document(self.location.name()).is_some()
     }
 
     pub(crate) fn can_dispatch(&self, command: Document, cx: &App) -> bool {

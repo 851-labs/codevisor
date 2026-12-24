@@ -56,13 +56,7 @@ static NSArray<NSString *> *CVBObserved(void) {
     return @[@"URL", @"title", @"canGoBack", @"canGoForward"];
 }
 
-typedef struct {
-    bool tab;
-    bool shift;
-    bool alt;
-} CVBModifiers;
-
-static CVBModifiers CVBLinkModifiers(WKNavigationAction *action) {
+CVBModifiers CVBLinkModifiers(WKNavigationAction *action) {
     if (action.navigationType != WKNavigationTypeLinkActivated) return (CVBModifiers){0};
     NSEventModifierFlags flags = action.modifierFlags;
     return (CVBModifiers){
@@ -70,6 +64,12 @@ static CVBModifiers CVBLinkModifiers(WKNavigationAction *action) {
         .shift = (flags & NSEventModifierFlagShift) != 0,
         .alt = (flags & NSEventModifierFlagOption) != 0,
     };
+}
+
+BOOL CVBNavigationCancelled(NSError *error) {
+    if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) return YES;
+    return error.code == 102 && ([error.domain isEqualToString:@"WebKitErrorDomain"] ||
+                                 [error.domain isEqualToString:WKErrorDomain]);
 }
 
 static void CVBSetFormURL(void *context, const char *url) {
@@ -296,10 +296,7 @@ static void CVBSetFormURL(void *context, const char *url) {
 }
 
 - (void)fail:(NSError *)error {
-    if (!_context) return;
-    if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) return;
-    if (error.code == 102 && ([error.domain isEqualToString:@"WebKitErrorDomain"] ||
-                              [error.domain isEqualToString:WKErrorDomain])) return;
+    if (!_context || CVBNavigationCancelled(error)) return;
     _loading = NO;
     _failed = YES;
     cvb_error(_context, [error.domain isEqualToString:NSURLErrorDomain] ? (int)error.code : -1);
@@ -439,12 +436,13 @@ void cvb_links(void *handle, const char *script, const char *labels) {
 }
 
 void *cvb_view(void *handle) {
-    WKWebView *web = CVBGet(handle).web;
+    id<CVBViewOwner> owner = (__bridge id<CVBViewOwner>)handle;
+    WKWebView *web = owner.web;
     return web.superview ? NULL : (__bridge void *)web;
 }
 
 void cvb_destroy(void *handle) {
-    CVBWebView *owner = (__bridge_transfer CVBWebView *)handle;
+    id<CVBViewOwner> owner = (__bridge_transfer id<CVBViewOwner>)handle;
     [owner detach];
 }
 

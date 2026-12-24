@@ -43,7 +43,7 @@ impl Owner {
             NativeView::new(view, window, cx)?
         };
         native.set_background(cx.theme().background, cx);
-        if self.events.plugin.is_none() {
+        if !self.events.is_preview() && self.events.plugin.is_none() {
             commands::reserve(&native);
         }
         Ok(native)
@@ -61,7 +61,18 @@ impl Drop for Owner {
 
 impl WebView {
     pub fn new(config: &Config, events: Events, window: &mut Window, cx: &mut App) -> Result<Self> {
+        anyhow::ensure!(
+            events.is_preview() == matches!(config, Config::HtmlPreview),
+            "Mismatched WebKit preview configuration"
+        );
         let (proxy, script) = match config {
+            Config::HtmlPreview => {
+                let owner = Owner::new(events, |context| unsafe { cvb_create_preview(context) })
+                    .context("Could not create WebKit preview")?;
+                let view = Self::mount(owner, window, cx)?;
+                unsafe { cvb_prepare_preview(view.owner.handle.as_ptr()) };
+                return Ok(view);
+            }
             Config::Browser(proxy) => {
                 let endpoint = &proxy.base;
                 let config = json!({
@@ -113,8 +124,8 @@ impl WebView {
         })
     }
 
-    fn handle(&self) -> *mut c_void {
-        self.owner.handle.as_ptr()
+    fn browsing_handle(&self) -> Option<*mut c_void> {
+        (!self.owner.events.is_preview()).then_some(self.owner.handle.as_ptr())
     }
 
     pub fn reparent(&self, window: &mut Window, cx: &mut App) -> Result<()> {
@@ -131,13 +142,31 @@ impl WebView {
         self.native.focus(window, cx);
     }
 
+    pub fn load_preview(&self, document: &str) -> Result<()> {
+        anyhow::ensure!(self.owner.events.is_preview(), "Expected an HTML preview");
+        let loaded = unsafe {
+            cvb_load_preview(
+                self.owner.handle.as_ptr(),
+                document.as_ptr(),
+                document.len(),
+            )
+        };
+        anyhow::ensure!(loaded, "Could not load WebKit preview");
+        Ok(())
+    }
+
     pub fn navigate(&self, url: &Url) {
-        if let Ok(url) = CString::new(url.as_str()) {
-            unsafe { cvb_load(self.handle(), url.as_ptr()) };
+        if let Some(handle) = self.browsing_handle()
+            && let Ok(url) = CString::new(url.as_str())
+        {
+            unsafe { cvb_load(handle, url.as_ptr()) };
         }
     }
 
     pub fn perform(&self, action: Action) {
+        let Some(handle) = self.browsing_handle() else {
+            return;
+        };
         let (command, factor) = match action {
             Action::Back => (0, 0.0),
             Action::Forward => (1, 0.0),
@@ -148,29 +177,39 @@ impl WebView {
             Action::Stop => (4, 0.0),
             Action::Zoom(factor) => (5, factor),
         };
-        unsafe { cvb_action(self.handle(), command, factor) };
+        unsafe { cvb_action(handle, command, factor) };
     }
 
     pub fn script(&self, script: &str) {
-        if let Ok(script) = CString::new(script) {
-            unsafe { cvb_script(self.handle(), script.as_ptr()) };
+        if let Some(handle) = self.browsing_handle()
+            && let Ok(script) = CString::new(script)
+        {
+            unsafe { cvb_script(handle, script.as_ptr()) };
         }
     }
 
     pub fn evaluate(&self, query: super::Query, revision: u64, script: &str) {
-        if let Ok(script) = CString::new(script) {
-            unsafe { cvb_evaluate(self.handle(), query as u8, revision, script.as_ptr()) };
+        if let Some(handle) = self.browsing_handle()
+            && let Ok(script) = CString::new(script)
+        {
+            unsafe { cvb_evaluate(handle, query as u8, revision, script.as_ptr()) };
         }
     }
 
     pub async fn read_cookies(&self) -> Result<Vec<Cookie>> {
+        let handle = self
+            .browsing_handle()
+            .context("HTML previews cannot read cookies")?;
         let (tx, rx) = oneshot::channel::<String>();
-        unsafe { cvb_read_cookies(self.handle(), Box::into_raw(Box::new(tx)).cast(), reply) };
+        unsafe { cvb_read_cookies(handle, Box::into_raw(Box::new(tx)).cast(), reply) };
         let data = rx.await?;
         desktop_core::background(async move { Ok(serde_json::from_str(&data)?) }).await
     }
 
     pub async fn apply_cookies(&self, changes: Vec<Change>) -> Result<()> {
+        let handle = self
+            .browsing_handle()
+            .context("HTML previews cannot set cookies")?;
         let data =
             desktop_core::background(
                 async move { Ok(CString::new(serde_json::to_vec(&changes)?)?) },
@@ -179,7 +218,7 @@ impl WebView {
         let (tx, rx) = oneshot::channel::<String>();
         unsafe {
             cvb_apply_cookies(
-                self.handle(),
+                handle,
                 data.as_ptr(),
                 Box::into_raw(Box::new(tx)).cast(),
                 reply,
@@ -258,6 +297,11 @@ unsafe extern "C" fn cvb_state(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn cvb_preview_ready(events: &Events) {
+    events.send(Event::Ready);
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn cvb_error(events: &Events, code: i32) {
     #[cfg(debug_assertions)]
     if std::env::var("CODEVISOR_DESKTOP_PROXY_TRACE").as_deref() == Ok("1") {
@@ -265,6 +309,7 @@ extern "C" fn cvb_error(events: &Events, code: i32) {
     }
     let failure = match code {
         -2 => Failure::Terminated,
+        -1 if events.is_preview() => Failure::Unavailable,
         -1001 => Failure::Timeout,
         -1003 | -1006 => Failure::Dns,
         -1004 => Failure::Refused,
@@ -302,6 +347,9 @@ unsafe extern "C" {
         proxy: *const c_char,
         script: *const c_char,
     ) -> *mut c_void;
+    fn cvb_create_preview(context: *const c_void) -> *mut c_void;
+    fn cvb_prepare_preview(handle: *mut c_void);
+    fn cvb_load_preview(handle: *mut c_void, document: *const u8, length: usize) -> bool;
     fn cvb_view(handle: *mut c_void) -> *mut c_void;
     fn cvb_destroy(handle: *mut c_void);
     fn cvb_links(handle: *mut c_void, script: *const c_char, labels: *const c_char);

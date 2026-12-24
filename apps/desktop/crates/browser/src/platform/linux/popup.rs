@@ -141,6 +141,7 @@ mod tests {
             sender,
             plugin: None,
             password: None,
+            preview: false,
             popup: None,
         };
         (events, inbox)
