@@ -70,6 +70,19 @@ fn build(history: &History, disclosure: &Disclosure, mode: Mode) -> Vec<Line> {
     {
         lines.push(Line::Interaction(card.clone()));
     }
+    if mode == Mode::Chat
+        && pending.is_none()
+        && let Some((turn, waiting)) = history.waiting_agents()
+    {
+        lines.push(Line::Message(Row {
+            id: turn.row_id("waiting-on-agents"),
+            earlier_history: None,
+            turn: turn.clone(),
+            kind: Kind::Waiting(Arc::new(waiting)),
+            depth: 0,
+            gap: 12.,
+        }));
+    }
     lines
 }
 

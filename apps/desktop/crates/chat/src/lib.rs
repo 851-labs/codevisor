@@ -141,6 +141,7 @@ pub struct ChatPane {
     load_error: Option<String>,
     capability_error: Option<String>,
     dismissed_model: Option<String>,
+    fallback: panels::FallbackNotice,
 }
 
 impl ChatPane {
@@ -270,6 +271,7 @@ impl ChatPane {
             },
         )
         .detach();
+        cx.subscribe(&transcript, Self::model_fallback).detach();
         cx.observe_in(&transcript, window, |this, transcript, window, cx| {
             this.sync_thread(transcript.read(cx).has_open_bot_thread(), cx);
             this.confirm_messages(cx);
@@ -403,6 +405,7 @@ impl ChatPane {
             load_error: None,
             capability_error: None,
             dismissed_model: None,
+            fallback: Default::default(),
         };
         pane.retain_draft(window, cx);
         pane.sync_bot_state(window, cx);

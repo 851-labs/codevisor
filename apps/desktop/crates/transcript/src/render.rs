@@ -334,6 +334,7 @@ impl TranscriptPane {
                     cx,
                 )
                 .into_any_element(),
+            Kind::Waiting(waiting) => self.waiting_line(waiting, cx),
             Kind::Activity => row()
                 .gap(px(6.))
                 .child(Spinner::new().xsmall())

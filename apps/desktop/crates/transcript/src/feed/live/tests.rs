@@ -208,3 +208,82 @@ fn partial_or_stale_history_cannot_displace_a_live_turn() {
     assert_eq!(s.cursor, 9);
     assert_eq!(s.history.turns[0].item.id, "turn");
 }
+
+#[tokio::test]
+async fn fallback_survives_a_newer_snapshot_and_the_adapter_configuration_event() {
+    let (api, mut live, mut session) = feed();
+    let (tx, rx) = async_channel::bounded(5);
+    session.cursor = 11;
+    let previous = || {
+        event(
+            10,
+            "session.updated",
+            json!({"modelFallback":{"originalModel":"one","fallbackModel":"two","category":null}}),
+        )
+    };
+    live.apply(&mut session, &api, previous(), &tx)
+        .await
+        .unwrap();
+    live.apply(&mut session, &api, previous(), &tx)
+        .await
+        .unwrap();
+    live.apply(
+        &mut session,
+        &api,
+        event(
+            11,
+            "session.updated",
+            json!({"configId":"model","value":"two","configOptions":[]}),
+        ),
+        &tx,
+    )
+    .await
+    .unwrap();
+    let Update::ModelFallback(notice) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        (notice.session_id.as_str(), notice.server_id.as_str()),
+        ("chat", "mac")
+    );
+    assert_eq!(notice.connection_id, api.client.connection_id());
+    assert_eq!(
+        (
+            notice.cursor,
+            notice.original.as_str(),
+            notice.replacement.as_str()
+        ),
+        (10, "one", "two")
+    );
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn only_a_well_formed_model_pair_in_the_current_session_can_show_a_warning() {
+    let (api, _, _) = feed();
+    for pair in [
+        json!(null),
+        json!({"originalModel":"one"}),
+        json!({"originalModel":" ","fallbackModel":"two"}),
+        json!({"originalModel":"one","fallbackModel":"one"}),
+        json!({"originalModel":"one","fallbackModel":"two\nthree"}),
+    ] {
+        assert!(
+            event(10, "session.updated", json!({"modelFallback":pair}))
+                .model_fallback(&api)
+                .is_none()
+        );
+    }
+    let data = json!({"modelFallback":{"originalModel":"one","fallbackModel":"two"}});
+    assert!(
+        event(10, "session.error", data.clone())
+            .model_fallback(&api)
+            .is_none()
+    );
+    let mut other = event(10, "session.updated", data);
+    other.payload["serverId"] = json!("other");
+    assert!(other.model_fallback(&api).is_none());
+    other.payload["serverId"] = json!("mac");
+    other.subject_id = "other".into();
+    assert!(other.model_fallback(&api).is_none());
+}

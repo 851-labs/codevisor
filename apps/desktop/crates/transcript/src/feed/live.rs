@@ -3,6 +3,8 @@ use anyhow::{Result, ensure};
 use desktop_core::ConnectionId;
 use serde_json::Value;
 
+mod fallback;
+pub use fallback::ModelFallback;
 mod fields;
 #[cfg(test)]
 mod tests;
@@ -90,6 +92,9 @@ impl Live {
     ) -> Result<()> {
         if !self.advance(&event)? {
             return Ok(());
+        }
+        if let Some(notice) = event.model_fallback(api) {
+            tx.send(Update::ModelFallback(Box::new(notice))).await?;
         }
         let ordered = event.ordered();
         if event.kind == "session.queue.updated" {

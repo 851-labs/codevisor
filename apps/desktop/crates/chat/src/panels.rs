@@ -1,4 +1,6 @@
 mod delivery;
+mod fallback;
+pub(crate) use fallback::FallbackNotice;
 
 use desktop_ui::{column, icon, row};
 use gpui::{AnyElement, Context, Div, FontWeight, div, prelude::*, px};
@@ -38,41 +40,14 @@ impl ChatPane {
         if let Some(queue) = self.queue_panel(cx) {
             panels.push(queue.into_any_element());
         }
-        if let Some(detail) = &self.detail {
-            if let Some(gate) = &detail.update_gate {
-                panels.push(
-                    notice(
-                        format!("Waiting for {} to finish updating…", gate.harness_name),
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-            }
-            if let Some(resume) = &detail.auto_resume
-                && !runner
-            {
-                let message = match resume.state.as_deref() {
-                    Some("failed") => "Couldn’t resume automatically.".to_string(),
-                    Some("resuming") => "Resuming…".into(),
-                    _ => resume
-                        .resumes_at
-                        .as_ref()
-                        .map_or("Resuming when available".into(), |time| {
-                            format!("Resuming at {time}")
-                        }),
-                };
-                panels.push(
-                    notice(message, cx)
-                        .child(
-                            tool("cancel-resume", IconName::X, "Cancel auto-resume", cx).on_click(
-                                cx.listener(|this, _, w, cx| {
-                                    this.execute(Action::CancelResume, w, cx)
-                                }),
-                            ),
-                        )
-                        .into_any_element(),
-                );
-            }
+        if let Some(gate) = self.detail.as_ref().and_then(|d| d.update_gate.as_ref()) {
+            panels.push(
+                notice(
+                    format!("Waiting for {} to finish updating…", gate.harness_name),
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
         if let Some(error) = self.load_error.as_ref().or(self.capability_error.as_ref()) {
             panels.push(
@@ -110,6 +85,9 @@ impl ChatPane {
                 )
                 .into_any_element(),
             );
+        }
+        if let Some(fallback) = self.fallback_notice(cx) {
+            panels.push(fallback.into_any_element());
         }
         if let Some(error) = &self.error {
             panels.push(
@@ -274,11 +252,15 @@ impl ChatPane {
 }
 
 fn notice(text: String, cx: &gpui::App) -> Div {
+    notice_with_icon(text, IconName::CircleAlert, cx)
+}
+
+fn notice_with_icon(text: String, symbol: IconName, cx: &gpui::App) -> Div {
     row()
         .gap(px(8.))
         .px(px(12.))
         .text_size(px(12.))
-        .child(icon(IconName::CircleAlert, 14.))
+        .child(icon(symbol, 14.))
         .child(div().flex_1().line_clamp(3).child(text))
         .text_color(cx.theme().muted_foreground)
 }

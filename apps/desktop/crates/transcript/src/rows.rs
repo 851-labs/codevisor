@@ -74,6 +74,7 @@ pub(crate) enum Kind {
     Plan,
     Block(Key),
     Activity,
+    Waiting(Arc<crate::subagent::Waiting>),
     Fragment(Key, std::ops::Range<usize>),
     File(usize, Option<Arc<str>>),
     PendingImage(String),
@@ -198,11 +199,7 @@ pub(crate) fn project(history: &History, disclosure: &Disclosure) -> Vec<Row> {
             );
             if latest.is_some_and(|last| Arc::ptr_eq(last, turn))
                 && !turn.item.is_generating
-                && turn
-                    .item
-                    .stop_detail
-                    .as_deref()
-                    .is_some_and(|detail| !detail.trim().is_empty())
+                && turn.item.has_stop_notice()
             {
                 builder.push(Kind::Error, "error", 0);
             }
@@ -435,6 +432,7 @@ impl Row {
                 _ => None,
             },
             Kind::Group { label, .. } => Some(label),
+            Kind::Waiting(waiting) => waiting.label.as_deref(),
             Kind::Error => item.stop_detail.as_deref(),
             _ => None,
         }

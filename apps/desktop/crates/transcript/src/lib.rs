@@ -40,12 +40,12 @@ mod viewer;
 pub use viewer::OpenWorkspacePage;
 mod workflow;
 
-pub use accounts::OpenHarnessAccounts;
+pub use accounts::{AutoResume, CancelAutoResume, OpenHarnessAccounts};
 pub use api::Attachment;
 pub use bot_history::{BotAction, BotDelivery, BotPending};
 pub use cache::{clear_transcript_previews, register_verified_connection, retire_transcripts};
 use desktop_core::Client;
-pub use feed::{QueueUpdate, SessionProgress, SessionSummaryUpdate};
+pub use feed::{ModelFallback, QueueUpdate, SessionProgress, SessionSummaryUpdate};
 use feed::{Request, Source, Update};
 use gpui::{Context, EventEmitter, FollowMode, ListAlignment, ListState, Task, Window, px};
 use model::History;
@@ -102,6 +102,7 @@ pub struct TranscriptPane {
     workspace_opener: Option<Box<OpenWorkspacePage>>,
     plugins: plugin::PluginApps,
     retry_enabled: bool,
+    usage: accounts::Usage,
     tool_reveal: Option<reveal::ToolReveal>,
     quote: quote::Reveal,
     output_pages: HashMap<String, usize>,
@@ -116,11 +117,13 @@ pub struct TranscriptPane {
 impl EventEmitter<TranscriptEvent> for TranscriptPane {}
 impl EventEmitter<SessionSummaryUpdate> for TranscriptPane {}
 impl EventEmitter<QueueUpdate> for TranscriptPane {}
+impl EventEmitter<ModelFallback> for TranscriptPane {}
 impl EventEmitter<SessionProgress> for TranscriptPane {}
 impl EventEmitter<OpenDocument> for TranscriptPane {}
 impl EventEmitter<OpenHarnessAccounts> for TranscriptPane {}
 impl EventEmitter<OpenMarkdownLink> for TranscriptPane {}
 impl EventEmitter<DismissLivePreview> for TranscriptPane {}
+impl EventEmitter<CancelAutoResume> for TranscriptPane {}
 impl EventEmitter<RetryTurn> for TranscriptPane {}
 impl EventEmitter<OpenSubagent> for TranscriptPane {}
 
@@ -226,6 +229,7 @@ impl TranscriptPane {
             documents: Default::default(),
             selection: Default::default(),
             retry_enabled: false,
+            usage: Default::default(),
             tool_reveal: None,
             quote: Default::default(),
             output_pages: HashMap::new(),
@@ -257,6 +261,7 @@ impl TranscriptPane {
             Update::RefreshSession => cx.emit(TranscriptEvent::RefreshSession),
             Update::SessionSummary(update) => self.publish_summary(*update, cx),
             Update::Queue(update) => return cx.emit(*update),
+            Update::ModelFallback(notice) => return cx.emit(*notice),
             Update::Progress(progress) => return cx.emit(progress),
             Update::Thread(Some(details)) => self.bot_thread.install(details, &self.client, cx),
             Update::Thread(None) => cx.emit(bot_thread::Back),
@@ -337,6 +342,7 @@ impl TranscriptPane {
         }
         self.ready = true;
         self.history = history;
+        self.schedule_usage_update(cx);
         self.tick_while_active(cx);
         self.project(cx);
         self.continue_reveal(cx);
@@ -393,13 +399,20 @@ impl TranscriptPane {
         if self.feed.is_none() {
             return;
         }
-        let rows = if let Some(conversation) = &self.conversation {
+        let mut rows = if let Some(conversation) = &self.conversation {
             conversation.rows(&self.history, &self.disclosure, self.interactive())
         } else if self.host.is_some() {
             rows::timeline(&self.history, &self.disclosure)
         } else {
             rows::archive(&self.history, &self.disclosure)
         };
+        if let (Some(Line::Message(last)), Some(Line::Message(previous))) =
+            (rows.last_mut(), self.rows.last())
+            && last.id == previous.id
+            && let (Kind::Waiting(current), Kind::Waiting(shown)) = (&mut last.kind, &previous.kind)
+        {
+            std::sync::Arc::make_mut(current).retain_previous(shown);
+        }
         let (prefix, suffix) = common_ends(&self.rows, &rows);
         if prefix + suffix != rows.len() || self.rows.len() != rows.len() {
             self.list.splice_focusable(

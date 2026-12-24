@@ -144,7 +144,7 @@ impl BotState {
                 action,
                 Action::Answer { .. }
                     | Action::Plan { .. }
-                    | Action::CancelResume
+                    | Action::CancelResume(_)
                     | Action::Pick(Pick::Config { .. })
                     | Action::ChooseModel(_)
             ),
@@ -170,7 +170,12 @@ mod tests {
         for state in [Loading, Archived] {
             assert!(state.delivery(Delivery::Steer, None).is_none());
             assert!(state.delivery(Delivery::Queue, None).is_none());
-            assert!(!state.allows(&Action::CancelResume));
+            assert!(!state.allows(&Action::CancelResume(
+                desktop_transcript::CancelAutoResume {
+                    assistant_id: "turn".into(),
+                    schedule: Default::default()
+                }
+            )));
         }
     }
 

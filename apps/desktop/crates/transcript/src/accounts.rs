@@ -1,4 +1,7 @@
 mod recovery;
+mod usage;
+pub(crate) use usage::Usage;
+pub use usage::{AutoResume, CancelAutoResume};
 #[cfg(test)]
 mod tests;
 
@@ -94,6 +97,13 @@ impl TranscriptPane {
             .child(self.account_button(target, cx))
     }
 
+    fn account_covered(&self) -> bool {
+        self.media.viewer.is_some()
+            || self.media.menu_open()
+            || self.plugins.covered
+            || self.selection.anchor.is_some()
+    }
+
     pub(crate) fn account_button(&self, target: Target, cx: &Context<Self>) -> Button {
         let event = OpenHarnessAccounts {
             session_id: self.session_id.clone(),
@@ -112,10 +122,7 @@ impl TranscriptPane {
         };
         button.on_click(cx.listener(move |pane, _, _, cx| {
             cx.stop_propagation();
-            if pane.media.viewer.is_some()
-                || pane.media.menu_open()
-                || pane.plugins.covered
-                || pane.selection.anchor.is_some()
+            if pane.account_covered()
                 || pane.harness_id != event.harness_id
                 || !pane
                     .account_target()

@@ -165,3 +165,41 @@ fn usage_limit_takes_precedence_over_matching_authentication_and_pauses_switchin
         assert!(history.account_target("chat").is_none());
     }
 }
+
+#[test]
+fn structured_usage_limits_render_without_provider_text_and_follow_live_state() {
+    let mut item = stopped("usageLimit");
+    item.as_object_mut().unwrap().remove("stopDetail");
+    let mut history = History::default();
+    install(&mut history, vec![item], 1);
+    let disclosure = Disclosure::default();
+    for lines in [
+        rows::timeline(&history, &disclosure),
+        rows::bot_timeline(&History::default(), &history, &disclosure, true),
+    ] {
+        assert_eq!(
+            lines
+                .iter()
+                .filter_map(Line::message)
+                .filter(|row| row.kind == Kind::Error)
+                .count(),
+            1
+        );
+    }
+    let event = "session.autoResume.updated";
+    let scheduled = json!({"state":"scheduled","resumesAt":"2027-01-02T14:28:00Z"});
+    assert!(history.apply_account_event(event, &scheduled));
+    assert!(!history.apply_account_event(event, &scheduled));
+    assert!(history.recovery.auto_resume.as_ref().unwrap().scheduled());
+    assert!(history.apply_account_event(event, &json!({"state":"resuming"})));
+    assert!(!history.apply_account_event(event, &json!({"state":"unknown"})));
+    assert!(history.account_target("CHAT").is_none());
+    assert!(history.apply_account_event(event, &json!({"state":"failed"})));
+    assert!(!history.recovery.auto_resume.as_ref().unwrap().scheduled());
+    assert!(matches!(
+        history.account_target("CHAT"),
+        Some(Target::SwitchAccount(_))
+    ));
+    assert!(history.apply_account_event(event, &json!({"state":"cleared"})));
+    assert!(history.recovery.auto_resume.is_none());
+}

@@ -422,3 +422,123 @@ fn a_missing_agent_exhausts_each_deferred_cursor_once_and_bounds_older_history()
     assert!(viewer.take_request().is_none());
     assert!(viewer.update(&parent).is_none());
 }
+
+fn waiting_history(calls: &[(&str, &str)], tasks: Value) -> History {
+    let mut top = turn("turn", 1, false);
+    for (index, (key, task)) in calls.iter().enumerate() {
+        top.live(
+            index as u64 + 1,
+            &call(key, Some(task), json!({"prompt":"Inspect"})),
+        )
+        .unwrap();
+    }
+    top.live(50, &patch("final", 50, "Done", 0, 4)).unwrap();
+    let mut h = history(vec![top]);
+    h.active_agents = serde_json::from_value(tasks).unwrap();
+    h
+}
+
+#[test]
+fn waiting_preserves_unlinked_task_descriptions_after_the_final_answer() {
+    let mut h = waiting_history(
+        &[],
+        json!([
+            {"id":"first","description":" Inspect   changes ","status":"running","taskType":"subagent"},
+            {"id":"second","description":"Check","status":"running","taskType":"subagent","toolUseId":"not-loaded"},
+            {"id":"second","description":"Duplicate","status":"running","taskType":"subagent"},
+            {"id":"shell","description":"shell","status":"running","taskType":"shell"}
+        ]),
+    );
+    let (_, waiting) = h.waiting_agents().unwrap();
+    assert_eq!(
+        waiting.label.as_deref(),
+        Some("Waiting on Inspect changes and 1 more…")
+    );
+    assert!(waiting.agents.is_empty());
+    let d = Disclosure::default();
+    assert!(matches!(
+        rows::timeline(&h, &d)
+            .last()
+            .and_then(Line::message)
+            .map(|row| &row.kind),
+        Some(Kind::Waiting(_))
+    ));
+    assert!(
+        !rows::archive(&h, &d)
+            .iter()
+            .filter_map(Line::message)
+            .any(|row| matches!(row.kind, Kind::Waiting(_)))
+    );
+    let latest = Arc::make_mut(&mut h.turns[0]);
+    latest.item.is_generating = true;
+    assert!(h.waiting_agents().is_none());
+    Arc::make_mut(&mut h.turns[0]).item.is_generating = false;
+    h.active_agents = ActiveAgents::default();
+    assert!(h.waiting_agents().is_none());
+}
+
+#[test]
+fn waiting_never_relinks_a_stale_task_to_an_unrelated_agent() {
+    let mut h = waiting_history(
+        &[("spawn", "current")],
+        json!([
+            {"id":"other","toolUseId":"spawn","taskType":"subagent","status":"running"}
+        ]),
+    );
+    let (_, w) = h.waiting_agents().unwrap();
+    assert!(w.agents.is_empty());
+    assert_eq!(w.label.as_deref(), Some("Waiting on background task…"));
+    for state in ["completed", "failed", "stopped", "canceled", "cancelled"] {
+        h.active_agents = serde_json::from_value(
+            json!([{"id":"current","toolUseId":"spawn","taskType":"subagent","status":state}]),
+        )
+        .unwrap();
+        assert!(h.waiting_agents().is_none());
+    }
+}
+
+#[test]
+fn waiting_preserves_finished_chips_and_appends_new_agents_in_task_order() {
+    let mut h = waiting_history(
+        &[("one", "t1"), ("two", "t2"), ("three", "t3")],
+        json!([
+            {"id":"t2","toolUseId":"two","taskType":"subagent","status":"running"},
+            {"id":"t1","toolUseId":"one","taskType":"subagent","status":"running"}
+        ]),
+    );
+    let (_, initial) = h.waiting_agents().unwrap();
+    assert_eq!(initial.agents.len(), 2);
+    assert!(initial.label.is_none());
+    h.active_agents = serde_json::from_value(json!([
+        {"id":"t1","toolUseId":"one","taskType":"subagent","status":"running"},
+        {"id":"t3","toolUseId":"three","taskType":"subagent","status":"running"}
+    ]))
+    .unwrap();
+    let (_, mut next) = h.waiting_agents().unwrap();
+    next.retain_previous(&initial);
+    assert_eq!(
+        next.agents
+            .iter()
+            .map(|a| a.tool_call_id.as_str())
+            .collect::<Vec<_>>(),
+        ["two", "one", "three"]
+    );
+    assert!(!h.agent_running("two", Some("t2")));
+    assert!(h.agent_running("three", Some("t3")));
+}
+
+#[test]
+fn waiting_follows_a_task_back_from_a_followup_to_its_spawn() {
+    let mut h = waiting_history(
+        &[("spawn", "task")],
+        json!([
+            {"id":"task","toolUseId":"send","taskType":"subagent","status":"running"}
+        ]),
+    );
+    let mut sent = call("send", Some("task"), json!({"message":"Continue"}));
+    sent["kind"] = "other".into();
+    Arc::make_mut(&mut h.turns[0]).live(10, &sent).unwrap();
+    let (_, w) = h.waiting_agents().unwrap();
+    assert_eq!(w.agents.len(), 1);
+    assert_eq!(w.agents[0].tool_call_id, "spawn");
+}

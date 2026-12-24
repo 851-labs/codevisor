@@ -99,7 +99,7 @@ pub(crate) enum Action {
     Remove(String),
     SendNow(String),
     Reorder(Vec<String>),
-    CancelResume,
+    CancelResume(desktop_transcript::CancelAutoResume),
 }
 
 #[derive(Clone, Copy)]
@@ -238,7 +238,15 @@ impl SessionApi {
                 client.delete::<Value>(&self.route("goal")).await?;
                 return Ok(Effect::Goal(None));
             }
-            Action::CancelResume => {
+            Action::CancelResume(target) => {
+                client.verify_connection().await?;
+                let latest = self.detail(None).await?;
+                ensure!(
+                    latest.belongs_to(&self.session)
+                        && client.verified_server_id() == Some(latest.session.server_id.as_str())
+                        && latest.matches_resume(&target),
+                    "This chat’s resume schedule has changed. Check the latest message."
+                );
                 client.delete::<Value>(&self.route("auto-resume")).await?;
             }
             Action::Answer { id, answers, exit } => {
