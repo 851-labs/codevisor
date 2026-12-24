@@ -115,6 +115,7 @@ impl ChatPane {
             return !self.bot.conversation();
         }
         !self.loading_commands()
+            && (!self.draft.goal() || !self.outbox.read(cx).paused())
             && self.detail.as_ref().is_some_and(|d| {
                 d.update_gate.is_none() && !self.configuration.requires_selection(d)
             })
@@ -203,7 +204,9 @@ impl ChatPane {
             self.execute(Action::Goal(text), window, cx);
             return;
         }
-        let steering = self.configuration.steering && !self.api.client.is_runner();
+        let steering = self.configuration.steering
+            && !self.api.client.is_runner()
+            && !self.outbox.read(cx).paused();
         let delivery = Delivery::resolve(self.running(), steering, queue);
         if self.enqueue(text, PromptSource::Draft, delivery, cx) {
             self.message_sent(window, cx);
@@ -245,6 +248,8 @@ impl ChatPane {
     pub(crate) fn execute(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_compose(cx)
             || !self.bot.allows(&action)
+            || (matches!(action, Action::SendNow(_) | Action::Goal(_))
+                && self.outbox.read(cx).paused())
             || self.busy.is_some()
             || (matches!(&action, Action::Fork) && self.configuration.is_side_chat)
         {

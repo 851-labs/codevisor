@@ -429,3 +429,31 @@ fn interruption_keeps_the_staged_file_between_completed_server_uploads() {
     let again = SavedPrompt::capture(&ready.prompt, ready.files.iter().map(Upload::capture));
     assert_eq!(again, saved);
 }
+
+#[test]
+fn only_current_detail_can_change_the_session_gate_or_harness() {
+    let mut state = outbox("chat");
+    bind(&mut state, "machine", None);
+    let mut held = detail(json!([]), json!([]));
+    held.session.harness_id = "codex".into();
+    held.update_gate = Some(crate::session::UpdateGate {
+        harness_name: "Codex".into(),
+    });
+    assert!(state.install(&held));
+    assert!(state.paused());
+    assert_eq!(state.updating().as_deref(), Some("Codex"));
+    let mut released = detail(json!([]), json!([]));
+    released.session.harness_id = "pi".into();
+    released.event_cursor -= 1;
+    assert!(!state.install(&released));
+    assert_eq!(state.harness, "codex");
+    assert!(state.paused());
+    released.event_cursor += 2;
+    released.session.id = "wrong".into();
+    assert!(!state.install(&released));
+    assert!(state.paused());
+    released.session.id = "chat".into();
+    assert!(state.install(&released));
+    assert_eq!(state.harness, "pi");
+    assert!(!state.paused());
+}

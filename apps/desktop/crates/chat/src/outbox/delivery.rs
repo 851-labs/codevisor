@@ -316,6 +316,12 @@ impl Deliveries {
         self.pending.insert(index, item);
     }
 
+    pub(super) fn cancel_waiting(&mut self, id: &str) {
+        self.sending.retain(|entry| {
+            entry.prompt.message_id != id || !matches!(entry.state, Attempt::Waiting)
+        });
+    }
+
     pub(super) fn discard(&mut self, id: &str) {
         self.sending.retain(|entry| {
             entry.prompt.message_id != id || !matches!(entry.state, Attempt::Failed(_))

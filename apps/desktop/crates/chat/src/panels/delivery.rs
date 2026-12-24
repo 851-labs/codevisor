@@ -91,6 +91,9 @@ impl ChatPane {
             );
         }
         match message.notice {
+            Notice::Waiting if self.outbox.read(cx).paused() => {
+                stack = stack.child(self.cancel_waiting(message.id, cx));
+            }
             Notice::Waiting => {
                 stack =
                     stack.child(icon(IconName::Clock, 12.).text_color(cx.theme().muted_foreground))
@@ -100,7 +103,12 @@ impl ChatPane {
                 stack = stack.child(self.delivery_menu(message.id, Some(reason), blocked, cx))
             }
             Notice::WaitingOnTool => {
-                stack = stack.child(self.delivery_menu(message.id, None, blocked, cx))
+                stack = stack.child(self.delivery_menu(
+                    message.id,
+                    None,
+                    blocked || self.outbox.read(cx).paused(),
+                    cx,
+                ))
             }
             Notice::Accepted => {}
         }

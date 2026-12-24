@@ -229,7 +229,7 @@ impl Outbox {
                 .cursor()
                 .is_none_or(|cursor| cursor <= check.detail.event_cursor)
             {
-                self.paused = check.detail.update_gate.is_some();
+                self.install_gate(&check.detail);
             }
         }
         self.entries.checked(

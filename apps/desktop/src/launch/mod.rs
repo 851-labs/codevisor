@@ -23,6 +23,7 @@ mod submission;
 mod target;
 #[cfg(test)]
 mod tests;
+mod updates;
 mod view;
 
 use crate::{drafts::Drafts, profile::ServerState};
@@ -96,6 +97,8 @@ pub struct Launcher {
     loading: Option<Task<()>>,
     resolving: Option<Task<()>>,
     sending: Option<Task<()>>,
+    waiting: Option<std::rc::Rc<updates::Hold>>,
+    update_observer: Option<(desktop_core::ConnectionId, Task<()>)>,
     error: Option<String>,
     menu: Option<Menu>,
 }
@@ -186,6 +189,8 @@ impl Launcher {
             loading: None,
             resolving: None,
             sending: None,
+            waiting: None,
+            update_observer: None,
             error: None,
             menu: None,
         };

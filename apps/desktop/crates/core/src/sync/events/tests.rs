@@ -3,6 +3,48 @@ use crate::navigation::Navigation;
 use serde_json::json;
 
 #[test]
+fn update_pauses_follow_verified_frames_and_release_sessions_individually() {
+    let chat = "9629BD0D-B82D-48E3-B325-4621B938005C";
+    let mut events = Events::new("server", 0);
+    let frame = |id, payload| {
+        serde_json::to_vec(&json!({
+            "id":id, "kind":"restart.drain.updated", "serverId":"server", "payload":payload
+        }))
+        .unwrap()
+    };
+    let drain = frame(1, json!({"state":"draining","remaining":1}));
+    events.decode(&drain).unwrap();
+    let pause = events.pause.take().expect("update must hold new sends");
+    assert_eq!(pause.subject(None, ""), Some("Codevisor"));
+    assert_eq!(pause.subject(Some(chat), "codex"), Some("Codevisor"));
+
+    let resume = frame(
+        2,
+        json!({"state":"idle","remaining":0,"pausedSessionIds":[chat.to_lowercase()]}),
+    );
+    events.decode(&resume).unwrap();
+    let pause = events.pause.take().unwrap();
+    assert_eq!(pause.subject(None, "codex"), None);
+    assert_eq!(pause.subject(Some(chat), "codex"), Some("Codevisor"));
+    assert_eq!(
+        pause.subject(Some("50ff5dbb-f585-4479-a000-e5b9a030db04"), "codex"),
+        None
+    );
+    events.decode(&drain).unwrap();
+    events
+        .decode(&frame(3, json!({"state":"idle","pausedSessionIds":false})))
+        .unwrap();
+    assert!(events.pause.is_none());
+    events
+        .decode(&frame(4, json!({"state":"idle","remaining":0})))
+        .unwrap();
+    assert_eq!(
+        events.pause.take().unwrap().subject(Some(chat), "codex"),
+        None
+    );
+}
+
+#[test]
 fn wrong_or_missing_server_rejects_even_control_and_replayed_frames() {
     let mut events = Events::new("server", 6);
     for frame in [

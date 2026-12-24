@@ -66,6 +66,7 @@ impl ChatPane {
             || self.question.is_some()
             || self.load_error.is_some()
             || !self.outbox.read(cx).entries.is_empty()
+            || self.outbox.read(cx).paused()
         {
             return None;
         }

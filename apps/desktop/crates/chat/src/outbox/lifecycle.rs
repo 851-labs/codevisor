@@ -92,5 +92,6 @@ impl Outbox {
         self.echo_checks.clear();
         self.reset_queue();
         self.steer_task = None;
+        self.update_task = None;
     }
 }

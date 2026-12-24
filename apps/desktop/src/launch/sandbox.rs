@@ -148,7 +148,7 @@ impl Launcher {
 
     pub(super) fn revoke_sandbox(&mut self, cx: &mut Context<Self>) {
         if self.draft.sandbox.is_some() {
-            self.sending = None;
+            self.stop_sending();
             self.sandbox = Setup::default();
             cx.notify();
         }
@@ -164,7 +164,7 @@ impl Launcher {
             self.clear_sandbox(cx);
             self.save_draft(cx);
         } else {
-            self.sending = None;
+            self.stop_sending();
             self.sandbox.message = None;
             self.sandbox.connecting = None;
             self.send_error=Some("Stopped waiting. The sandbox may still be running. Retry to resume the same workspace.".into());
@@ -389,7 +389,7 @@ impl Launcher {
                     Ok(project.id)
                 },
                 move |this, result, w, cx| {
-                    this.sending = None;
+                    this.stop_sending();
                     match result {
                         Ok(id) => this.claim_sandbox(request, &id, w, cx),
                         Err(error) => this.send_error = Some(error.to_string()),
@@ -435,7 +435,7 @@ impl Launcher {
                 reservation.claim(&workspace).await
             },
             move |this, result, w, cx| {
-                this.sending = None;
+                this.stop_sending();
                 this.sandbox.message = None;
                 match result {
                     Err(error) => this.send_error = Some(error.to_string()),

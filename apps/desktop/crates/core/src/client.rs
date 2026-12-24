@@ -1,5 +1,6 @@
 mod development;
 pub(crate) mod identity;
+pub(crate) mod pause;
 mod requests;
 
 use crate::endpoint::Endpoint;
@@ -34,6 +35,7 @@ pub struct ConnectionId(u64);
 
 struct Connection {
     id: ConnectionId,
+    pause: tokio::sync::watch::Sender<pause::UpdatePause>,
     window_id: OnceLock<String>,
     sandbox: Option<identity::CloudSandbox>,
     verified: OnceLock<identity::Identity>,
@@ -92,6 +94,7 @@ impl Client {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         Ok(Self(Arc::new(Connection {
             id: ConnectionId(NEXT_ID.fetch_add(1, Ordering::Relaxed)),
+            pause: tokio::sync::watch::Sender::default(),
             window_id: OnceLock::new(),
             sandbox: None,
             verified: OnceLock::new(),

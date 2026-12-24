@@ -185,6 +185,8 @@ impl Launcher {
             || self.fleet.waiting_for_connection();
         info.status = if self.send_error.is_some() {
             "Send failed"
+        } else if self.waiting.is_some() {
+            "Waiting for update…"
         } else if self.git_prompt().is_some() {
             "Waiting for Git sign-in"
         } else if self.sandbox.busy() {

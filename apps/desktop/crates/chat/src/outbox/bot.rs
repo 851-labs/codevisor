@@ -15,6 +15,9 @@ impl ChatPane {
         match action {
             BotAction::Retry(id) => self.retry_message(id, cx),
             BotAction::Discard(id) => self.outbox.update(cx, |outbox, cx| outbox.discard(id, cx)),
+            BotAction::CancelWaiting(id) => self
+                .outbox
+                .update(cx, |outbox, cx| outbox.cancel_waiting(id, cx)),
             BotAction::SendNow(_) => {}
         }
     }
@@ -40,11 +43,12 @@ impl ChatPane {
         }
         let now = Instant::now();
         let entries = if self.bot == BotState::Active {
-            self.outbox
-                .read(cx)
+            let outbox = self.outbox.read(cx);
+            let paused = outbox.paused();
+            outbox
                 .entries
                 .messages()
-                .filter_map(|message| message.bot_pending(now))
+                .filter_map(|message| message.bot_pending(now, paused))
                 .collect()
         } else {
             Vec::new()
@@ -65,11 +69,12 @@ impl Outbox {
 }
 
 impl Message<'_> {
-    pub(super) fn bot_pending(self, now: Instant) -> Option<BotPending> {
+    pub(super) fn bot_pending(self, now: Instant, paused: bool) -> Option<BotPending> {
         let Delivery::Bot { after_sequence } = self.delivery else {
             return None;
         };
         let delivery = match self.notice {
+            Notice::Waiting if paused => Some(BotDelivery::WaitingForUpdate),
             Notice::Waiting | Notice::Sending(_) => self
                 .attempted_at
                 .filter(|start| now.saturating_duration_since(*start) >= PROGRESS_DELAY)

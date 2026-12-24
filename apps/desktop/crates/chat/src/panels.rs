@@ -40,13 +40,14 @@ impl ChatPane {
         if let Some(queue) = self.queue_panel(cx) {
             panels.push(queue.into_any_element());
         }
-        if let Some(gate) = self.detail.as_ref().and_then(|d| d.update_gate.as_ref()) {
+        if let Some(name) = self.outbox.read(cx).updating() {
+            let message = format!("Waiting for {name} to finish updating…");
             panels.push(
-                notice(
-                    format!("Waiting for {} to finish updating…", gate.harness_name),
-                    cx,
-                )
-                .into_any_element(),
+                notice_with_icon(message.clone(), IconName::Clock, cx)
+                    .id("update-wait")
+                    .role(gpui::Role::Status)
+                    .aria_label(message)
+                    .into_any_element(),
             );
         }
         if let Some(error) = self.load_error.as_ref().or(self.capability_error.as_ref()) {

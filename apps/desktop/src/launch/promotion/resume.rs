@@ -71,7 +71,7 @@ impl Launcher {
                         .await
                 },
                 move |this, result, window, cx| {
-                    this.sending = None;
+                    this.stop_sending();
                     if this.draft.identity != expected {
                         return;
                     }

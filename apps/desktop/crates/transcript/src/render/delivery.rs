@@ -19,6 +19,23 @@ impl TranscriptPane {
         let state = message.turn.bubble.as_ref()?.delivery.as_ref()?;
         let id = message.turn.item.message_id.clone()?;
         let (label, symbol, color, reason, action) = match state {
+            BotDelivery::WaitingForUpdate => {
+                return Some(
+                    Button::new("bot-cancel-waiting")
+                        .ghost()
+                        .xsmall()
+                        .label("Cancel Send")
+                        .on_click(cx.listener(move |pane, _, _, cx| {
+                            if pane.interactive()
+                                && pane.current_delivery(&id)
+                                    == Some(&BotDelivery::WaitingForUpdate)
+                            {
+                                cx.emit(BotAction::CancelWaiting(id.clone()));
+                            }
+                        }))
+                        .into_any_element(),
+                );
+            }
             BotDelivery::Sending => return Some(progress(cx)),
             BotDelivery::Failed(reason) => (
                 "Not Delivered",

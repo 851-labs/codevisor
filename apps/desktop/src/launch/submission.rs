@@ -1,6 +1,7 @@
 use super::{
     Chat, Identity, LaunchEvent, Launcher, Promotion,
     start::{Prepared, Start},
+    updates::Hold,
 };
 use desktop_chat::{ComposerDraft, composer, model_picker::PickerKind};
 use desktop_core::navigation::Pane;
@@ -40,6 +41,7 @@ impl Launcher {
         if self.attachments.staging()
             || self.runner_blocker().is_some()
             || self.unsupported_goal()
+            || (self.draft.goal && self.updating().is_some())
             || self.sandbox_unavailable().is_some()
             || matches!(
                 self.promotion,
@@ -89,7 +91,13 @@ impl Launcher {
                 model.selections(&self.draft.parameters),
             )
         } else {
-            Default::default()
+            let harness = self
+                .draft
+                .preferred
+                .as_ref()
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default();
+            (harness, Default::default())
         };
         let request = Start {
             worktree_attempt: self.draft.identity.worktree_attempt(),
@@ -215,6 +223,14 @@ impl Launcher {
             self.draft.identity = request.chat.ids.clone();
             self.save_draft(cx);
         }
+        if let Some(hold) =
+            Hold::for_send(&client, &machine, &request.chat.ids, &request.chat.harness)
+        {
+            self.wait_for_update(hold, window, cx, move |this, window, cx| {
+                this.prepare_send(request, cloud, window, cx);
+            });
+            return;
+        }
         let progress = request.new_worktree().then(|| {
             let (view, progress) = desktop_transcript::LiveWorktree::observe(cx);
             cx.subscribe(
@@ -256,8 +272,10 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.draft.identity = prepared.ids;
-        self.save_draft(cx);
+        if self.draft.identity != prepared.ids {
+            self.draft.identity = prepared.ids.clone();
+            self.save_draft(cx);
+        }
         let connection = client.connection_id();
         if self.draft.target.pane().is_none()
             && self
@@ -265,10 +283,20 @@ impl Launcher {
                 .route(&machine)
                 .is_none_or(|route| route.client.connection_id() != connection)
         {
-            self.sending = None;
+            self.stop_sending();
             self.send_error =
                 Some("The machine disconnected. Reconnect to deliver this draft.".into());
             cx.notify();
+            return;
+        }
+        if matches!(
+            prepared.delivery.destination,
+            super::delivery::Destination::Server
+        ) && let Some(hold) = Hold::for_send(&client, &machine, &prepared.ids, &prepared.harness)
+        {
+            self.wait_for_update(hold, window, cx, move |this, window, cx| {
+                this.deliver(prepared, client, machine, window, cx);
+            });
             return;
         }
         let checkpoint = self.draft.store.checkpoint();
@@ -308,7 +336,7 @@ impl Launcher {
     }
 
     fn failed(&mut self, error: anyhow::Error, window: &mut Window, cx: &mut Context<Self>) {
-        self.sending = None;
+        self.stop_sending();
         if error.is::<super::promotion::Started>() && self.open_existing(cx) {
             return;
         }
@@ -336,7 +364,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sending = None;
+        self.stop_sending();
         if let (Some(draft), Some(session)) = (follow_up, pane.session_id()) {
             let scope = self
                 .draft

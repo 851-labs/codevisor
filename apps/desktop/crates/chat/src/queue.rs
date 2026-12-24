@@ -151,10 +151,7 @@ impl ChatPane {
             .when(
                 item.can_prioritize(runner, self.configuration.steering)
                     && !editing
-                    && self
-                        .detail
-                        .as_ref()
-                        .is_some_and(|d| d.update_gate.is_none()),
+                    && !self.outbox.read(cx).paused(),
                 |s| {
                     s.child(
                         tool(("now", index), IconName::CornerRightUp, send_label, cx).on_click(
@@ -215,6 +212,9 @@ impl ChatPane {
                         });
                 s.child(badge)
             });
+        if matches!(entry.notice, Notice::Waiting) && self.outbox.read(cx).paused() {
+            return line.child(self.cancel_waiting(entry.id, cx));
+        }
         let Notice::Failed(error) = entry.notice else {
             return line;
         };
@@ -243,6 +243,18 @@ impl ChatPane {
                     },
                 )),
             )
+    }
+
+    pub(crate) fn cancel_waiting(&self, id: &str, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let id = id.to_owned();
+        tool("cancel-waiting", IconName::X, "Cancel Send", cx).on_click(cx.listener(
+            move |this, _, _, cx| {
+                if this.can_compose(cx) {
+                    this.outbox
+                        .update(cx, |outbox, cx| outbox.cancel_waiting(&id, cx));
+                }
+            },
+        ))
     }
 
     pub(crate) fn retry_message(&self, id: &str, cx: &mut Context<Self>) {
