@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     TerminalEvent,
-    protocol::{Created, Frame, Outbound, Outbox, Replay, Session},
+    protocol::{Changed, Frame, Outbound, Outbox, Replay, Session},
     screen::{ClipboardReply, Effect, Local, Screen, Snapshot, Viewport},
     settings::Settings,
     transport::{Heartbeat, Link, Received},
@@ -66,6 +66,7 @@ pub(super) enum Update {
     ClipboardRead(ClipboardRequest),
     Bell,
     Status(Option<String>),
+    Changed(Changed),
 }
 
 pub(super) struct Engine {
@@ -74,7 +75,6 @@ pub(super) struct Engine {
     updates: Sender<Update>,
     link: Link,
     outbox: Outbox,
-    created: Option<Created>,
     replay: Replay,
     history: Vec<u8>,
     heartbeat: Heartbeat,
@@ -90,14 +90,14 @@ pub(super) struct Engine {
 
 impl Engine {
     pub fn new(session: Session, viewport: Viewport, updates: Sender<Update>) -> Self {
-        let link = Link::open(session.clone(), viewport.size, None, 0, Duration::ZERO);
+        let link = Link::open(session.clone(), viewport.size, 0, Duration::ZERO);
         Self {
+            read_only: session.output_only(),
             session,
             screen: Screen::new(viewport),
             updates,
             link,
             outbox: Outbox::new(viewport.size),
-            created: None,
             replay: Replay::default(),
             history: Vec::new(),
             heartbeat: Heartbeat::new(),
@@ -105,7 +105,6 @@ impl Engine {
             failures: 0,
             exited: false,
             focused: false,
-            read_only: false,
             first_input: None,
             dirty: true,
             next_paint: Instant::now(),
@@ -181,13 +180,23 @@ impl Engine {
         self.link = Link::open(
             self.session.clone(),
             self.outbox.size,
-            self.created.clone(),
             self.replay.last,
             delay,
         );
     }
 
     async fn failed(&mut self, error: anyhow::Error) {
+        if let Some(change) = error.downcast_ref::<Changed>() {
+            self.link = Link::Stopped;
+            self.outbox = Outbox::new(self.outbox.size);
+            self.screen.echo.clear();
+            self.history.clear();
+            self.first_input = None;
+            self.read_only = true;
+            self.exited = true;
+            self.update(Update::Changed(change.clone())).await;
+            return;
+        }
         if error
             .downcast_ref::<ServerError>()
             .is_some_and(|e| e.status.is_client_error() && e.status.as_u16() != 429)
@@ -205,6 +214,9 @@ impl Engine {
     }
 
     async fn send(&mut self, send: Outbound) -> Result<()> {
+        if self.session.output_only() {
+            return Ok(());
+        }
         if self.read_only
             && matches!(
                 send,
@@ -249,7 +261,7 @@ impl Engine {
             }
             Command::KeyReport(data) => self.send(Outbound::Reply(data)).await?,
             Command::ReadOnly(read_only) => {
-                self.read_only = read_only;
+                self.read_only = read_only || self.session.output_only();
                 self.screen.echo.clear();
                 self.dirty = true;
             }
@@ -282,7 +294,10 @@ impl Engine {
                 self.failures = 0;
                 self.reconnect(Duration::ZERO);
             }
-            Command::FirstInput(data) => self.first_input = Some(data),
+            Command::FirstInput(data) if self.session.owned() && !self.read_only => {
+                self.first_input = Some(data)
+            }
+            Command::FirstInput(_) => {}
             Command::ClipboardReply(request, text) => {
                 if self.allows_clipboard()
                     && self.link.connected()
@@ -343,10 +358,12 @@ impl Engine {
             Received::Opened(created, socket) => {
                 self.connection += 1;
                 self.replay.live = created.next_output_seq;
-                self.created = Some(created);
                 self.link = Link::Connected(socket);
                 self.heartbeat.ready();
                 self.update(Update::Status(None)).await;
+                if self.session.output_only() {
+                    return Ok(());
+                }
                 for message in self.outbox.attached() {
                     self.link.send(message).await?;
                 }
@@ -441,7 +458,11 @@ impl Engine {
     }
 
     fn allows_clipboard(&self) -> bool {
-        !self.exited && self.focused && !self.outbox.hidden && !self.read_only
+        self.session.owned()
+            && !self.exited
+            && self.focused
+            && !self.outbox.hidden
+            && !self.read_only
     }
 
     async fn effects(&mut self, effects: Vec<Effect>) -> Result<()> {

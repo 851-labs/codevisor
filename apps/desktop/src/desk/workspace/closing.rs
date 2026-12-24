@@ -244,7 +244,7 @@ impl Desk {
         {
             return false;
         }
-        self.close_terminal(pane, None, cx);
+        self.close_terminal(pane, self.mounted_shell(pane, cx), None, cx);
         if let Some(closed) = closed {
             self.remember_closed(closed);
         }
@@ -301,32 +301,45 @@ impl Desk {
             segment(&pane.workspace_id),
             segment(&pane.id)
         );
-        let terminal = self.terminal_view(&pane);
+        let terminal = self.mounted_shell(&pane, cx);
+        let mounted = terminal.is_some();
+        let key = super::terminal_key(&pane, self.machine_id())
+            .filter(|_| !mounted)
+            .map(str::to_owned);
         run_in(
             window,
             cx,
             async move {
-                if let Some(stop) = &stop {
+                if mounted || stop.is_some() {
                     client.verify_connection().await?;
+                }
+                if let Some(stop) = &stop {
                     stop.recheck().await?;
                 }
+                let restored = match key {
+                    Some(key) => desktop_terminal::ShellTarget::lookup(client.clone(), key).await?,
+                    None => None,
+                };
                 client.post::<Value>(&path, &json!({})).await?;
-                Ok(match stop {
+                let stopped = match stop {
                     Some(stop) => stop.cancel().await.is_ok(),
                     None => true,
-                })
+                };
+                Ok((stopped, restored))
             },
             move |this, result, window, cx| {
                 this.finish_plugin_close(&pane.id, result.is_ok(), window, cx);
-                if let Err(e) = result {
-                    this.notice = Some(format!("{e:#}"));
-                    return;
-                }
-                if matches!(result, Ok(false)) {
+                let (stopped, restored) = match result {
+                    Ok(result) => result,
+                    Err(e) => {
+                        this.notice = Some(format!("{e:#}"));
+                        return;
+                    }
+                };
+                if !stopped {
                     this.notice =
                         Some("The pane closed. Check the chat to see whether the agent is still working.".into());
                 }
-                this.close_terminal(&pane, terminal, cx);
                 if this.nav.pane(&pane.id).is_some_and(|current| {
                     this.nav
                         .workspace(&pane.workspace_id)
@@ -340,6 +353,7 @@ impl Desk {
                     this.refresh();
                     return;
                 }
+                this.close_terminal(&pane, terminal, restored, cx);
                 this.nav.panes.retain(|item| item.id != pane.id);
                 if let Some(closed) = closed {
                     this.remember_closed(closed);

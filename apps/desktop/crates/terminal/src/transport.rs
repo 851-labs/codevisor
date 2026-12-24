@@ -23,29 +23,12 @@ pub(super) enum Link {
 }
 
 impl Link {
-    pub fn open(
-        session: Session,
-        size: Size,
-        previous: Option<Created>,
-        last: u64,
-        delay: Duration,
-    ) -> Self {
+    pub fn open(session: Session, size: Size, last: u64, delay: Duration) -> Self {
         Self::Opening(Box::pin(async move {
             if !delay.is_zero() {
                 sleep(delay).await;
             }
-            let created = match previous {
-                None => session.request(size, false).await?,
-                Some(mut prior) => {
-                    if let Ok(head) = session.request(size, true).await
-                        && head.websocket_path == prior.websocket_path
-                    {
-                        prior.next_output_seq = prior.next_output_seq.max(head.next_output_seq);
-                    }
-                    prior
-                }
-            };
-            let socket = session.connect(&created.websocket_path, last).await?;
+            let (created, socket) = session.connect(size, last).await?;
             Ok(Received::Opened(created, Box::new(socket)))
         }))
     }

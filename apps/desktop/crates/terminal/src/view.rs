@@ -40,22 +40,36 @@ impl TerminalPane {
         };
         let enabled = match action {
             Menu::Paste => self.writable(),
-            Menu::ReadOnly | Menu::Reconnect => !self.exited,
+            Menu::ReadOnly => self.worker.is_some() && !self.session.output_only(),
+            Menu::Restart => self.can_restart(),
+            Menu::Reconnect => !self.exited,
             _ => true,
         };
+        let sender = self.worker.as_ref().map(|worker| worker.commands.clone());
         PopupMenuItem::new(label)
             .disabled(!enabled)
             .checked(matches!(action, Menu::ReadOnly) && self.read_only)
             .on_click(move |_, window, cx| {
-                let _ = weak.update(cx, |pane, cx| match action {
-                    Menu::Copy => pane.command(Command::Copy(ClipboardType::Clipboard)),
-                    Menu::Paste => pane.paste_clipboard(window, cx),
-                    Menu::SelectAll => pane.select(Local::SelectAll),
-                    Menu::Reset => pane.reset(cx),
-                    Menu::ReadOnly => pane.set_read_only(!pane.read_only, cx),
-                    Menu::Reconnect => pane.reconnect(),
-                    Menu::Restart => pane.restart(window, cx),
-                });
+                let _ =
+                    weak.update(cx, |pane, cx| {
+                        if matches!(
+                            action,
+                            Menu::Restart | Menu::Reconnect | Menu::Paste | Menu::ReadOnly
+                        ) && !sender.as_ref().zip(pane.worker.as_ref()).is_some_and(
+                            |(previous, current)| previous.same_channel(&current.commands),
+                        ) {
+                            return;
+                        }
+                        match action {
+                            Menu::Copy => pane.command(Command::Copy(ClipboardType::Clipboard)),
+                            Menu::Paste => pane.paste_clipboard(window, cx),
+                            Menu::SelectAll => pane.select(Local::SelectAll),
+                            Menu::Reset => pane.reset(cx),
+                            Menu::ReadOnly => pane.set_read_only(!pane.read_only, cx),
+                            Menu::Reconnect => pane.reconnect(),
+                            Menu::Restart => pane.restart(window, cx),
+                        }
+                    });
             })
     }
 
@@ -218,7 +232,35 @@ impl Render for TerminalPane {
                     .font_family(self.font.face.family.clone())
                     .text_size(px(self.font_size))
                     .text_color(cx.theme().muted_foreground)
-                    .child(format!("[codevisor] {status}")),
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(format!("[codevisor] {status}"))
+                    .when_some(self.recovery.as_ref(), |row, recovery| {
+                        let label = recovery.label();
+                        let session = self.session.clone();
+                        row.child(
+                            div()
+                                .id("terminal-recover")
+                                .role(gpui::Role::Button)
+                                .aria_label(label)
+                                .text_color(cx.theme().accent_foreground)
+                                .bg(cx.theme().accent)
+                                .rounded(px(4.))
+                                .px(px(8.))
+                                .py(px(3.))
+                                .cursor_pointer()
+                                .child(label)
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .on_click(cx.listener(move |pane, _, w, cx| {
+                                    if session.same_binding(&pane.session) {
+                                        pane.recover(w, cx);
+                                    }
+                                })),
+                        )
+                    }),
             );
         }
         if self.mouse_captured(window.modifiers()) {
@@ -234,12 +276,16 @@ impl Render for TerminalPane {
                 .item(item(Menu::SelectAll))
                 .separator()
                 .item(item(Menu::Reset))
-                .item(item(Menu::ReadOnly))
+                .when(
+                    !pane.session.output_only() && pane.worker.is_some(),
+                    |menu| menu.item(item(Menu::ReadOnly)),
+                )
                 .when(!pane.exited && pane.status.is_some(), |menu| {
                     menu.item(item(Menu::Reconnect))
                 })
-                .separator()
-                .item(item(Menu::Restart))
+                .when(pane.session.owned() && pane.worker.is_some(), |menu| {
+                    menu.separator().item(item(Menu::Restart))
+                })
         })
         .into_any_element()
     }

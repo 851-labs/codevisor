@@ -306,3 +306,57 @@ async fn a_delayed_paste_uses_the_live_mode_and_never_sends_unapproved_commands_
         ["\x1b[200~one\ntwo\x1b[201~", "text", "allowed\rpaste"]
     );
 }
+
+#[tokio::test]
+async fn changed_shell_discards_queued_keys_and_requires_an_explicit_new_session() {
+    let (mut engine, events) = setup();
+    engine
+        .command(Command::Input("old input".into()))
+        .await
+        .unwrap();
+    engine
+        .command(Command::FirstInput("initial".into()))
+        .await
+        .unwrap();
+    engine.failed(Changed(None).into()).await;
+    assert!(matches!(
+        events.try_recv(),
+        Ok(Update::Changed(Changed(None)))
+    ));
+    engine.command(Command::ReadOnly(false)).await.unwrap();
+    engine.command(Command::Reconnect).await.unwrap();
+    engine
+        .command(Command::Input("following".into()))
+        .await
+        .unwrap();
+    assert!(engine.exited && engine.read_only && engine.first_input.is_none());
+    assert!(matches!(engine.link, Link::Stopped));
+    assert_eq!(engine.outbox.attached().len(), 1);
+}
+
+#[tokio::test]
+async fn installation_output_cannot_queue_input_or_grant_clipboard_access() {
+    let (updates, _events) = async_channel::bounded(8);
+    let client = Client::new("http://localhost", None).unwrap();
+    let session = Session::managed(
+        client,
+        desktop_core::HarnessTerminal::Installation {
+            key: "harness-lifecycle:h".into(),
+            terminal_id: "shell".into(),
+        },
+    );
+    let mut engine = Engine::new(session, viewport(), updates);
+    for command in [
+        Command::ReadOnly(false),
+        Command::Focus(true),
+        Command::FirstInput("initial".into()),
+        Command::Input("keys".into()),
+        Command::KeyReport("report".into()),
+        Command::Clear,
+    ] {
+        engine.command(command).await.unwrap();
+    }
+    assert!(engine.read_only && engine.first_input.is_none());
+    assert!(!engine.allows_clipboard());
+    assert_eq!(engine.outbox.attached().len(), 1);
+}

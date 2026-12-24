@@ -63,6 +63,7 @@ The default build includes the workspace sidebar, split panes, chat, transcript,
 - The desktop saves outgoing messages for servers with an instance ID. Restored messages wait for an explicit retry. An earlier failed upload leaves the composer free for a new message. After restart, a staged copy can be previewed before sending. If the copy is missing, choose the file again and confirm before uploading.
 - Reopen Closed Pane restores the most recently closed pane in this workspace. The client keeps up to 20 entries per workspace while connected. You can reopen a read-only subagent viewer or recover a side chat with unsent text and files even if setup was interrupted. Empty placeholders are skipped.
 - When you reopen an ordinary chat, recent text may appear while the latest messages load. The read-only preview stays in memory and is limited to 16 conversations per verified connection. Disconnecting clears that connection’s previews. Signing out clears them across all connections.
+- Reconnecting a terminal sends pending keystrokes only to the same shell. If another client replaces that shell, choose Connect to Replacement to start a fresh view. Installer output in Settings is read-only. Closing a Settings terminal leaves the underlying operation running.
 - Archived workspaces let you switch between tabs, read earlier chats and restore the workspace from the selected tab. Terminals stay stopped while archived. Open the command palette from a terminal with Cmd+Shift+K on macOS or Ctrl+Shift+P on Linux and Windows. Help → Keyboard Shortcuts also works before connecting.
 - If someone starts a side chat elsewhere, review your unsent text and attachments in the active chat. The app checks the working turn before confirmation and again before cancellation. The server still handles cancellation at the session level.
 - Editor backups and browser storage follow the verified server installation and connection. After upgrading, browser tabs start with fresh site data. If an editor backup from an older build lacks an installation identity, use Save a Copy to recover its text to a new local file. Review the copy before replacing the workspace file.
@@ -82,6 +83,12 @@ For a local regression run with the default app features, use the commands below
 ```sh
 node apps/desktop/dev.mjs test --locked --workspace --exclude desktop-voice --exclude desktop-screen --exclude desktop-relay
 node apps/desktop/dev.mjs test --locked -p desktop-core --test development -- --ignored
+```
+
+The terminal regression test starts and stops two disposable shells with a unique key on the running worktree server. It checks that closing an old pane leaves the replacement shell available. It sends no shell commands.
+
+```sh
+CODEVISOR_DESKTOP_TEST_TERMINAL=1 node apps/desktop/dev.mjs test --locked -p desktop-terminal --lib -- --ignored stale_terminal_cannot_close_a_replacement_shell
 ```
 
 To test session expiry, point the following command at a disposable worktree Cloud port. It creates a development login, checks the session, signs it out and checks the expired session.

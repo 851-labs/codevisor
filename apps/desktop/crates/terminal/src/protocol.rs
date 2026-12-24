@@ -1,120 +1,16 @@
 use std::collections::VecDeque;
-use std::{sync::Arc, time::Duration};
+mod session;
+pub use session::ShellTarget;
+pub(super) use session::{Changed, Created, Session};
 
 use alacritty_terminal::grid::Dimensions;
-use desktop_core::{Client, Socket};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::{sync::Mutex, time::timeout};
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 use uuid::Uuid;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_UNACKNOWLEDGED: usize = 256 * 1024;
 const MAX_OFFLINE: usize = 64 * 1024;
-
-pub async fn delete_server_shell(client: &Client, terminal_key: &str) -> anyhow::Result<()> {
-    let path = deletion_path(terminal_key)?;
-    let result = timeout(CONNECT_TIMEOUT, client.delete::<Deleted>(&path)).await?;
-    deletion_result(result)
-}
-
-#[derive(Deserialize)]
-struct Deleted {
-    closed: bool,
-}
-
-fn deletion_result(result: anyhow::Result<Deleted>) -> anyhow::Result<()> {
-    match result {
-        Ok(Deleted { closed: true }) => Ok(()),
-        Ok(_) => anyhow::bail!("The terminal was not closed"),
-        Err(error) if already_gone(&error) => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-fn already_gone(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<desktop_core::ServerError>()
-        .is_some_and(|e| e.status.as_u16() == 404)
-}
-
-fn validate_key(key: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !matches!(key, "" | "." | "..") && key.trim() == key && !key.chars().any(char::is_control),
-        "Invalid terminal key"
-    );
-    Ok(())
-}
-
-fn deletion_path(key: &str) -> anyhow::Result<String> {
-    validate_key(key)?;
-    Ok(format!(
-        "/v1/terminals/session/{}",
-        desktop_core::segment(key)
-    ))
-}
-
-#[derive(Clone)]
-pub(super) struct Session {
-    client: Client,
-    key: String,
-    cwd: String,
-    lifecycle: Arc<Mutex<()>>,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Created {
-    pub websocket_path: String,
-    pub next_output_seq: u64,
-}
-
-impl Session {
-    pub fn new(client: Client, key: String, cwd: String) -> Self {
-        Self {
-            client,
-            key,
-            cwd,
-            lifecycle: Arc::default(),
-        }
-    }
-
-    pub fn validate(&self) -> anyhow::Result<()> {
-        validate_key(&self.key)
-    }
-
-    pub async fn request(&self, size: Size, attach_only: bool) -> anyhow::Result<Created> {
-        let mut body = json!({
-            "sessionId": self.key,
-            "cwd": self.cwd,
-            "cols": size.cols,
-            "rows": size.rows,
-        });
-        if attach_only {
-            body["attachOnly"] = true.into();
-            return timeout(CONNECT_TIMEOUT, self.client.post("/v1/terminals", &body)).await?;
-        }
-
-        let guard = self.lifecycle.clone().lock_owned().await;
-        let client = self.client.clone();
-        desktop_core::spawn(async move {
-            let _guard = guard;
-            timeout(CONNECT_TIMEOUT, client.post("/v1/terminals", &body)).await?
-        })
-        .await?
-    }
-
-    pub async fn connect(&self, path: &str, last: u64) -> anyhow::Result<Socket> {
-        let url = format!("{path}?lastOutputSeq={last}&protocol=2");
-        timeout(CONNECT_TIMEOUT, self.client.socket(&url)).await?
-    }
-
-    pub async fn delete(&self) -> anyhow::Result<()> {
-        let _guard = self.lifecycle.lock().await;
-        delete_server_shell(&self.client, &self.key).await
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) struct Size {
@@ -408,36 +304,5 @@ impl Latency {
     pub fn pong(&mut self, now: f64, sent: f64) {
         let sample = (now - sent).max(0.0);
         self.0 = Some(self.0.map_or(sample, |rtt| rtt * 0.875 + sample * 0.125));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn deletion_preserves_one_opaque_terminal_identity() {
-        assert_eq!(
-            deletion_path("Session:Pane A/+%?#").unwrap(),
-            "/v1/terminals/session/Session%3APane%20A%2F%2B%25%3F%23"
-        );
-        for key in ["", " ", ".", "..", " pane", "pane ", "a\0b", "a\nb"] {
-            assert!(deletion_path(key).is_err(), "{key:?}");
-        }
-    }
-
-    #[test]
-    fn closing_an_absent_shell_is_idempotent_but_other_failures_are_reported() {
-        let response = |status: u16| {
-            deletion_result(Err(desktop_core::ServerError {
-                status: status.try_into().unwrap(),
-                message: String::new(),
-            }
-            .into()))
-        };
-        assert!(response(404).is_ok());
-        assert!(response(403).is_err());
-        assert!(deletion_result(Ok(Deleted { closed: false })).is_err());
-        assert!(deletion_result(Ok(Deleted { closed: true })).is_ok());
     }
 }

@@ -279,7 +279,7 @@ impl Screen for Detail {
         let mut rows = vec![self.heading(ui)];
         if let Some(lifecycle) = h.lifecycle.as_ref()
             && lifecycle.phase == "installing"
-            && lifecycle.terminal_id.is_some()
+            && let Some(id) = lifecycle.terminal_id.as_ref().filter(|s| !s.is_empty())
         {
             let key = format!("harness-lifecycle:{}", h.id);
             rows.push(
@@ -290,7 +290,12 @@ impl Screen for Detail {
                 .child(ui.button(
                     "install-output",
                     "Open Terminal",
-                    Action::event(SettingsEvent::Terminal(key)),
+                    Action::event(SettingsEvent::Terminal(
+                        desktop_core::HarnessTerminal::Installation {
+                            key,
+                            terminal_id: id.clone(),
+                        },
+                    )),
                 )),
             );
         }
