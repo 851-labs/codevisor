@@ -46,21 +46,21 @@ fn fixture() -> (Navigation, ServerState) {
 fn preview_reuses_a_single_slot_and_promoting_the_document_protects_it_from_later_clicks() {
     let (nav, mut state) = fixture();
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/main.rs", &Mode::Preview),
+        plan(&nav, &state, "ws", "/work/main.rs", &Mode::Preview, None),
         Plan::Select("pinned")
     );
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/new.rs", &Mode::Preview),
+        plan(&nav, &state, "ws", "/work/new.rs", &Mode::Preview, None),
         Plan::Retarget(nav.pane("slot").unwrap())
     );
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/old.rs", &Mode::Keep),
+        plan(&nav, &state, "ws", "/work/old.rs", &Mode::Keep, None),
         Plan::Select("slot")
     );
     assert!(!state.pin("ws", "pinned"));
     assert!(state.pin("ws", "slot"));
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/new.rs", &Mode::Preview),
+        plan(&nav, &state, "ws", "/work/new.rs", &Mode::Preview, None),
         Plan::Create(None)
     );
 }
@@ -71,7 +71,7 @@ fn a_remote_replacement_or_a_split_cannot_be_overwritten_by_a_preview() {
     let original = nav.panes[1].clone();
     nav.panes[1].resource_id = Some("/work/another.txt".into());
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/new.rs", &Mode::Preview),
+        plan(&nav, &state, "ws", "/work/new.rs", &Mode::Preview, None),
         Plan::Create(None)
     );
     nav.panes[1] = original;
@@ -81,7 +81,7 @@ fn a_remote_replacement_or_a_split_cannot_be_overwritten_by_a_preview() {
         .unwrap()
         .group("pinned", "slot", Direction::Right);
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/new.rs", &Mode::Preview),
+        plan(&nav, &state, "ws", "/work/new.rs", &Mode::Preview, None),
         Plan::Create(None)
     );
 }
@@ -91,21 +91,21 @@ fn picker_navigation_targets_its_own_pane_and_does_not_adopt_foreign_tabs() {
     let (mut nav, state) = fixture();
     let open = Mode::Navigate("picker".into());
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/plugin", &open),
+        plan(&nav, &state, "ws", "/work/plugin", &open, None),
         Plan::Retarget(nav.pane("picker").unwrap())
     );
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/main.rs", &open),
+        plan(&nav, &state, "ws", "/work/main.rs", &open, None),
         Plan::Select("pinned")
     );
     nav.panes[2].workspace_id = "other".into();
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/main.rs", &open),
+        plan(&nav, &state, "ws", "/work/main.rs", &open, None),
         Plan::Ignore
     );
     nav.workspaces[0].is_archived = true;
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/a", &Mode::Keep),
+        plan(&nav, &state, "ws", "/work/a", &Mode::Keep, None),
         Plan::Ignore
     );
 }
@@ -120,16 +120,16 @@ fn opening_an_editor_link_selects_a_legacy_markdown_or_relative_path_and_handles
         rendered: false,
     };
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/docs/test.md", &reveal),
+        plan(&nav, &state, "ws", "/work/docs/test.md", &reveal, None),
         Plan::Select("pinned")
     );
     nav.panes[0].resource_id = Some(r"C:\Work\docs\a.md".into());
     assert_eq!(
-        plan(&nav, &state, "ws", "c:/work/docs/A.MD", &reveal),
+        plan(&nav, &state, "ws", "c:/work/docs/A.MD", &reveal, None),
         Plan::Select("pinned")
     );
     assert_eq!(
-        plan(&nav, &state, "ws", "/work/OLD.rs", &reveal),
+        plan(&nav, &state, "ws", "/work/OLD.rs", &reveal, None),
         Plan::Create(None)
     );
 }
@@ -137,9 +137,12 @@ fn opening_an_editor_link_selects_a_legacy_markdown_or_relative_path_and_handles
 #[test]
 fn clicks_while_opening_coalesce_only_queued_previews_and_keep_rename_order() {
     let mut queue = Queue::default();
+    let (nav, _) = fixture();
+    let checkout = Checkout::workspace(&nav, &nav.workspaces[0]).unwrap();
     let request = |name: &str, mode| Request::Open {
         path: name.into(),
         mode,
+        checkout: checkout.clone(),
     };
     let rename = Request::Rename {
         from: "a".into(),
@@ -214,4 +217,32 @@ fn only_current_files_in_the_same_pane_and_checkout_reuse_their_editor_session()
         change(&mut invalid);
         assert_eq!(retarget(&original, &invalid), None);
     }
+}
+
+#[test]
+fn existing_files_and_preview_slots_only_match_their_own_checkout() {
+    let (mut nav, state) = fixture();
+    nav.panes
+        .iter_mut()
+        .for_each(|p| p.checkout_id = Some("main".into()));
+    let plan_for =
+        |path: &str, owner: &str| plan(&nav, &state, "ws", path, &Mode::Preview, Some(owner));
+    assert_eq!(plan_for("/work/old.rs", "main"), Plan::Select("slot"));
+    assert_eq!(plan_for("/work/old.rs", "side"), Plan::Create(None));
+    assert_eq!(
+        plan_for("/work/new.rs", "main"),
+        Plan::Retarget(nav.pane("slot").unwrap())
+    );
+    assert_eq!(plan_for("/work/new.rs", "side"), Plan::Create(None));
+    assert_eq!(
+        plan(
+            &nav,
+            &state,
+            "ws",
+            "/work/a",
+            &Mode::Navigate("picker".into()),
+            Some("side")
+        ),
+        Plan::Ignore
+    );
 }

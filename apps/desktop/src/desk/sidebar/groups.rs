@@ -467,16 +467,13 @@ pub(super) fn subtitle(
     session: Option<&Session>,
     project: &str,
     names_project: bool,
+    branch: Option<&str>,
 ) -> String {
     let mut parts = Vec::new();
     for detail in &state.row_details {
         let value = match detail {
             RowDetail::Project if !names_project => project,
-            RowDetail::Branch => ws
-                .git
-                .as_ref()
-                .and_then(|g| g.branch.as_deref())
-                .unwrap_or(""),
+            RowDetail::Branch => branch.unwrap_or(""),
             RowDetail::Handle if ws.handle != ws.name => &ws.handle,
             RowDetail::Status => match session.map(|s| s.sidebar_state.as_str()) {
                 Some("waitingForUser") => "Waiting for you",

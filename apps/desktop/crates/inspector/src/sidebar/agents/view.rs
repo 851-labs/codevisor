@@ -177,16 +177,11 @@ pub(super) fn activity(cx: &App) -> AnyElement {
 
 impl Badge {
     fn view(&self, cx: &App) -> Stateful<Div> {
-        let tone = match self.state.as_str() {
-            "open" => cx.theme().success,
-            "closed" => cx.theme().danger,
-            "merged" => cx.theme().link,
-            _ => cx.theme().muted_foreground,
-        };
+        let (status, tone) = super::super::info::pull_request_status(self.state, self.draft, cx);
         property(
             "agent-pr",
             I::GitPullRequest,
-            format!("PR #{} · {}", self.number, self.state),
+            format!("PR #{} · {status}", self.number),
             tone,
         )
     }

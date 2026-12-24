@@ -51,6 +51,8 @@ impl Content {
                     && p.resource_server_id == pane.resource_server_id
                     && p.resource_kind == pane.resource_kind
                     && p.resource_id == pane.resource_id
+                    && p.checkout_id == pane.checkout_id
+                    && p.created_at == pane.created_at
                     && (pane.pane_type == "review" || p.metadata == pane.metadata)
                     && p.pane_type == pane.pane_type
             }
@@ -198,7 +200,7 @@ impl Desk {
                 view.update(cx, |chat, cx| chat.set_side_chat(side, cx));
             }
             if pane.pane_type == "review"
-                && let Some(Content::File(_, view)) = self.views.get(&pane.id)
+                && let Some(Content::File(open, view)) = self.views.get_mut(&pane.id)
             {
                 let base = self
                     .nav
@@ -210,6 +212,9 @@ impl Desk {
                     review.set_project_base(base, cx);
                     review.apply_review(pane, cx);
                 });
+                if open.revision != pane.revision {
+                    *open = pane.clone();
+                }
             }
         }
         self.sync_child_agents(window, cx);
@@ -376,6 +381,9 @@ impl Desk {
                     )
                     .on_file_route(route)
                 });
+                if diff {
+                    self.watch_review(pane, &view, window, cx);
+                }
                 let id = pane.id.clone();
                 cx.subscribe_in(
                     &view,
@@ -390,8 +398,12 @@ impl Desk {
                     },
                 )
                 .detach();
-                cx.subscribe_in(&view, window, |this, _, e, w, cx| {
-                    this.inspect_event(e, w, cx)
+                let id = pane.id.clone();
+                cx.subscribe_in(&view, window, move |this, source, e, w, cx| {
+                    if this.current().is_some_and(|p|p.id==id)
+                       && matches!(this.views.get(&id),Some(Content::File(_,active)) if active==source) {
+                        this.inspect_event(e, w, cx)
+                    }
                 })
                 .detach();
                 cx.observe(&view, |this, _, cx| {

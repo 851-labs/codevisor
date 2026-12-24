@@ -1,15 +1,7 @@
 use super::{Desk, Pane, Placement, Tab};
 use crate::layout::runner::RunnerContent;
 use gpui::{Context, Window};
-use serde::Deserialize;
 use uuid::Uuid;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ReviewTarget {
-    schema_version: u8,
-    path: String,
-}
 
 impl Tab {
     fn runner_content(self, placement: &Placement) -> Option<RunnerContent> {
@@ -30,8 +22,7 @@ impl Tab {
             ("file", Some("file"), Some(path), None) => Some(RunnerContent::File(path)),
             ("review", None, None, None) => Some(RunnerContent::Review(None)),
             ("review", None, None, Some(metadata)) => {
-                let target: ReviewTarget = serde_json::from_str(&metadata).ok()?;
-                (target.schema_version == 1).then_some(RunnerContent::Review(Some(target.path)))
+                RunnerContent::review(&metadata, matches!(placement, Placement::Reopen(_)))
             }
             ("terminal", Some("terminal"), Some(key), None) if Uuid::parse_str(&key).is_ok() => {
                 Some(RunnerContent::Terminal)
@@ -78,6 +69,19 @@ impl Desk {
         self.write_runner_tab(ws, id, RunnerContent::File(path.into()), original)
     }
 
+    pub(in crate::desk) fn write_runner_review(
+        &mut self,
+        original: &Pane,
+        metadata: &str,
+    ) -> Option<Pane> {
+        self.write_runner_tab(
+            &original.workspace_id,
+            &original.id,
+            RunnerContent::review(metadata, false)?,
+            Some(original),
+        )
+    }
+
     fn write_runner_tab(
         &mut self,
         ws: &str,
@@ -99,10 +103,9 @@ mod tests {
     use super::*;
     use crate::layout::runner::RunnerTabs;
     use desktop_core::navigation::Navigation;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    #[test]
-    fn shortcut_tabs_project_as_the_file_picker_targeted_review_and_owned_shell() {
+    fn navigation() -> Navigation {
         let mut nav = Navigation::default();
         nav.workspaces.push(
             serde_json::from_value(json!({
@@ -111,6 +114,12 @@ mod tests {
             }))
             .unwrap(),
         );
+        nav
+    }
+
+    #[test]
+    fn shortcut_tabs_project_as_the_file_picker_targeted_review_and_owned_shell() {
+        let mut nav = navigation();
         let mut tabs = RunnerTabs::default();
         let mut open = |id: &str, tab: Tab| {
             let content = tab.runner_content(&Placement::Focus(None)).unwrap();
@@ -119,14 +128,14 @@ mod tests {
         };
         let picker = Tab::file_picker("/work");
         let file = open("eda6639b-f7d3-4930-bda0-b0750b478588", picker.clone());
-        assert!(picker.matches_file(&file));
+        assert!(picker.matches_file(&file, "/work"));
 
         let mut changes = Tab::new("review", "Changes");
         let all = open("3880f719-508e-4fa1-b8d3-4a3c1f8dd09e", changes.clone());
         changes.metadata = Some(json!({"schemaVersion":1,"path":"/work/a"}).to_string());
         let single = open("38aed836-a5cd-4459-b51c-693dea23ee2f", changes.clone());
-        assert!(changes.matches_file(&single));
-        assert!(!changes.matches_file(&all));
+        assert!(changes.matches_file(&single, "/work"));
+        assert!(!changes.matches_file(&all, "/work"));
 
         let shell = open("c2570e14-49fd-42ac-b4e5-07c73b29ff7e", Tab::terminal());
         let key = super::super::terminal_key(&shell, "host").unwrap();
@@ -145,6 +154,45 @@ mod tests {
             )
             .unwrap();
         assert_ne!(super::super::terminal_key(&reopened, "host").unwrap(), key);
+    }
+
+    #[test]
+    fn a_closed_review_can_reopen_with_its_comparison_and_viewed_marks() {
+        let mut nav = navigation();
+        let mut tabs = RunnerTabs::default();
+        let mut changes = Tab::new("review", "Changes");
+        let all = json!({"schemaVersion":1, "mode":"uncommitted"});
+        changes.metadata = Some(all.to_string());
+        let content = changes
+            .clone()
+            .runner_content(&Placement::Focus(None))
+            .unwrap();
+        let id = "3880f719-508e-4fa1-b8d3-4a3c1f8dd09e";
+        let pane = tabs
+            .write("host", &mut nav, "ws", id, content, None)
+            .unwrap();
+        let metadata =
+            |pane: &Pane| serde_json::from_str::<Value>(pane.metadata.as_deref().unwrap()).unwrap();
+        assert_eq!(metadata(&pane), all);
+
+        let selected = json!({
+            "schemaVersion":1, "mode":"branch", "base":"origin/main",
+            "path":"/work/a", "viewed":{"a":"1..2"}
+        });
+        let content = RunnerContent::review(&selected.to_string(), false).unwrap();
+        let updated = tabs
+            .write("host", &mut nav, "ws", id, content, Some(&pane))
+            .unwrap();
+        assert!(tabs.remove(&mut nav, &updated));
+        changes.metadata = updated.metadata;
+        let content = changes.runner_content(&Placement::Focus(None)).unwrap();
+        let new_id = "38aed836-a5cd-4459-b51c-693dea23ee2f";
+        let reopened = tabs
+            .write("host", &mut nav, "ws", new_id, content, None)
+            .unwrap();
+        assert_eq!(metadata(&reopened), selected);
+        assert!(nav.pane(id).is_none());
+        assert!(tabs.owns(&reopened));
     }
 
     #[test]

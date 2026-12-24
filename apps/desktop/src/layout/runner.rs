@@ -1,11 +1,13 @@
+mod review;
 use super::LocalTab;
 use desktop_core::{
     Client,
     navigation::{Navigation, Pane},
 };
 use desktop_inspector::FilePane;
+use review::RunnerReview;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -27,7 +29,7 @@ struct RunnerTab {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum RunnerContent {
     File(String),
-    Review(Option<String>),
+    Review(Option<RunnerReview>),
     Terminal,
 }
 
@@ -103,14 +105,17 @@ impl RunnerTabs {
         }
         if let Some(before) = original {
             let current = slot?;
-            if current != before
-                || before.workspace_id != workspace
-                || before.pane_type != "file"
-                || !matches!(tab.content, RunnerContent::File(_))
-            {
+            if current != before || before.workspace_id != workspace {
                 return None;
             }
             let saved = self.0.iter_mut().find(|saved| saved.matches(before))?;
+            if !matches!(
+                (&saved.content, &tab.content),
+                (RunnerContent::File(_), RunnerContent::File(_))
+                    | (RunnerContent::Review(_), RunnerContent::Review(_))
+            ) {
+                return None;
+            }
             tab.revision = saved.revision.checked_add(1)?;
             *current = tab.pane();
             *saved = tab;
@@ -161,7 +166,8 @@ impl RunnerTab {
             return false;
         }
         match &self.content {
-            RunnerContent::File(path) | RunnerContent::Review(Some(path)) => valid_path(path),
+            RunnerContent::File(path) => valid_path(path),
+            RunnerContent::Review(Some(review)) => review.valid(),
             RunnerContent::Review(None) | RunnerContent::Terminal => true,
         }
     }
@@ -209,13 +215,10 @@ impl RunnerTab {
             RunnerContent::File(path) => {
                 ("file", FilePane::file_name(path), Some(path.clone()), None)
             }
-            RunnerContent::Review(path) => (
-                "review",
-                "Changes".into(),
-                None,
-                path.as_ref()
-                    .map(|path| json!({"schemaVersion": 1, "path": path}).to_string()),
-            ),
+            RunnerContent::Review(review) => {
+                let metadata = review.as_ref().map(RunnerReview::metadata);
+                ("review", "Changes".into(), None, metadata)
+            }
             RunnerContent::Terminal => (
                 "terminal",
                 "Terminal".into(),
@@ -258,9 +261,12 @@ fn valid_path(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod reviews;
+
     use super::RunnerContent::{File, Review, Terminal};
     use super::*;
     use crate::layout::{Direction, Layout, Subagent};
+    use serde_json::json;
 
     const FIRST: &str = "60e3bade-d44c-47da-83f7-640d835f45ae";
     const SECOND: &str = "c553ef57-f36f-46eb-bc54-55107d93dd9e";
@@ -341,12 +347,11 @@ mod tests {
     #[test]
     fn restored_reviews_and_terminals_use_the_workspace_directory_and_only_their_own_resources() {
         let mut nav = snapshot();
-        let mut tabs = RunnerTabs::default();
-        let target = Review(Some("/repo/src/lib.rs".into()));
-        tabs.write("host", &mut nav, "ws", FIRST, target, None)
-            .unwrap();
-        tabs.write("host", &mut nav, "ws", SECOND, Review(None), None)
-            .unwrap();
+        let mut tabs: RunnerTabs = serde_json::from_value(json!([
+            {"workspace":"ws","id":FIRST,"content":{"review":"/repo/src/lib.rs"}},
+            {"workspace":"ws","id":SECOND,"content":{"review":null}}
+        ]))
+        .unwrap();
         let shell = tabs
             .write("host", &mut nav, "ws", THIRD, Terminal, None)
             .unwrap();
@@ -399,7 +404,7 @@ mod tests {
             json!("browser"),
             json!({"chat":"chat"}),
             json!({"terminal":{"args":["ignored"]}}),
-            json!({"review":{"path":"/repo","command":"ignored"}}),
+            json!({"review":{"schemaVersion":1,"path":"/repo/a","command":"ignored"}}),
             json!({"file":"https://attachments.codevisor.invalid/id"}),
             json!({"file":"/repo/../other"}),
             json!({"review":"/repo/\u{0}"}),

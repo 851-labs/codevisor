@@ -100,6 +100,7 @@ pub struct Desk {
     replica: Option<preferences::Replica>,
     panels: panels::Panels,
     sections: sidebar::SectionState,
+    sidebar_git: sidebar::GitState,
     manual_unread: Option<(desktop_core::ConnectionId, String, u64)>,
     focus: FocusHandle,
     home: Entity<Launcher>,
@@ -290,6 +291,7 @@ impl Desk {
             focus: cx.focus_handle(),
             nav: Navigation::default(),
             sections: sidebar::SectionState::default(),
+            sidebar_git: sidebar::GitState::default(),
             manual_unread: None,
             archived_chat: None,
             views: HashMap::new(),
@@ -420,7 +422,7 @@ impl Desk {
                 self.loading = false;
                 selection = self.archive_selection(cx);
                 self.nav = *nav;
-                self.refresh_gallery(cx);
+                self.inspector_activity(cx);
                 self.refresh_sections(cx);
                 self.refresh_preferences(cx);
             }
@@ -493,7 +495,7 @@ impl Desk {
                                 .any(|pane| pane.session_id() == Some(s.id.as_str()))
                     })
                 {
-                    self.refresh_gallery(cx);
+                    self.inspector_activity(cx);
                 }
                 self.nav.apply(*delta);
             }
@@ -945,6 +947,7 @@ impl Desk {
 
     pub fn set_visible(&mut self, visible: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.visible = visible;
+        self.sync_sidebar_git(cx);
         self.configure_bots(cx);
         if !visible {
             self.cancel_selection();
@@ -962,6 +965,7 @@ impl Desk {
         }
     }
     pub fn reset_local(&mut self) {
+        self.sidebar_git = sidebar::GitState::default();
         if let Some(files) = self.files.take()
             && let Err(error) = files.reset_local()
         {

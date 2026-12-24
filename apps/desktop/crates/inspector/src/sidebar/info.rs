@@ -1,10 +1,24 @@
-use super::{Inspector, InspectorEvent, clients::Scope};
-use crate::{paths, widgets::*};
-use desktop_core::segment;
+use super::{Inspector, InspectorEvent, clients::Scope, place::Place};
+use crate::{WorkspaceChange, paths, widgets::*};
+use desktop_core::{navigation::PullRequestState, segment};
 use desktop_ui::{column, icon, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use gpui_kit_assets::IconName as I;
+
+pub(super) fn pull_request_status(
+    state: PullRequestState,
+    draft: bool,
+    cx: &App,
+) -> (&'static str, Hsla) {
+    let tone = match state {
+        PullRequestState::Open if draft => return ("draft", cx.theme().muted_foreground),
+        PullRequestState::Open => cx.theme().success,
+        PullRequestState::Closed => cx.theme().danger,
+        PullRequestState::Merged => cx.theme().link,
+    };
+    (state.as_str(), tone)
+}
 
 impl Inspector {
     pub(super) fn info(&mut self, cx: &Context<Self>) -> Vec<Div> {
@@ -12,27 +26,26 @@ impl Inspector {
         if let Some(debug) = self.debug_card(cx) {
             cards.push(debug);
         }
-        let git = self.data.git.as_ref();
+        let place = Place::resolve(&self.data, &self.workspace_id, &self.cwd);
+        let git = place.git;
         if let Some(pr) = git.and_then(|git| git.pull_request.as_ref())
             && paths::web_url(&pr.url)
         {
             let title = format!("PR #{}: {}", pr.number, pr.title);
-            let status = if pr.is_draft { "draft" } else { &pr.state };
-            let colour = match status {
-                "open" => cx.theme().success,
-                "closed" => cx.theme().danger,
-                "merged" => cx.theme().link,
-                _ => cx.theme().muted_foreground,
-            };
+            let (status, colour) = pull_request_status(pr.state, pr.is_draft, cx);
             let link = self
                 .event("pr", InspectorEvent::OpenUrl(pr.url.clone()), cx)
                 .child(div().text_color(colour).child(icon(I::GitPullRequest, 15.)))
-                .child(column().min_w_0().flex_1().child(label(title)).child(
-                    muted(format!("{status} · checks {}", pr.checks), cx).text_size(px(11.)),
-                ));
+                .child(
+                    column().min_w_0().flex_1().child(label(title)).child(
+                        muted(format!("{status} · checks {}", pr.checks.as_str()), cx)
+                            .text_size(px(11.)),
+                    ),
+                );
             cards.push(self.card("Pull Request", vec![link.into_any_element()], cx));
         }
-        let details = self.details(cx);
+        let details = self.details(&place, cx);
+        let another_checkout = place.another_checkout;
         if !details.is_empty() {
             cards.push(self.card("Details", details, cx));
         }
@@ -46,7 +59,7 @@ impl Inspector {
             .as_ref()
             .is_some_and(|git| git.head().is_some() || self.clients.workspace.is_runner());
         if !self.cwd.is_empty() && (repository || !self.data.changes.files.is_empty()) {
-            cards.push(self.changes(cx));
+            cards.push(self.changes(another_checkout, cx));
         }
         cards
     }
@@ -80,28 +93,15 @@ impl Inspector {
             }))
     }
 
-    fn details(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn details(&self, place: &Place<'_>, cx: &Context<Self>) -> Vec<AnyElement> {
         let data = &self.data;
-        let workspace = data
-            .catalog
-            .workspaces
-            .iter()
-            .find(|w| w.id.eq_ignore_ascii_case(&self.workspace_id));
+        let workspace = place.workspace;
         let chat = data.session(self.session_id.as_deref().filter(|_| !self.clients.split()));
         let project_id = workspace
             .map(|w| &w.project_id)
             .or_else(|| chat.map(|s| &s.project_id));
         let project = data.projects.iter().find(|p| project_id == Some(&p.id));
-        let checkout =
-            data.catalog
-                .checkouts
-                .iter()
-                .find(|c| c.path == self.cwd)
-                .or_else(|| {
-                    data.catalog.checkouts.iter().find(|c| {
-                        workspace.and_then(|w| w.default_checkout_id.as_ref()) == Some(&c.id)
-                    })
-                });
+        let checkout = place.checkout;
         let mut rows = Vec::new();
         let mut detail = |key: &'static str, glyph: I, text: &str| {
             if text.is_empty() {
@@ -135,8 +135,8 @@ impl Inspector {
         } else {
             detail("Folder", I::Folder, &self.cwd);
         }
-        if let Some(branch) = data.git.as_ref().and_then(|git| git.head()) {
-            detail("Branch", I::GitBranch, branch);
+        if let Some(branch) = place.git.and_then(|git| git.head()) {
+            detail("Branch", I::GitBranch, &branch);
         }
         if let Some(name) = checkout
             .and_then(|c| c.worktree_name.as_ref())
@@ -153,24 +153,32 @@ impl Inspector {
         rows
     }
 
-    fn changes(&self, cx: &Context<Self>) -> Div {
+    fn changes(&self, another_checkout: bool, cx: &Context<Self>) -> Div {
         let changes = &self.data.changes;
         let count = changes.files.len();
         let mut rows = vec![
-            self.event("review", InspectorEvent::OpenDiff(self.cwd.clone()), cx)
-                .child(icon(I::GitCompare, 15.))
-                .child(label("Review changes"))
-                .when(!self.clients.workspace.is_runner(), |row| {
-                    row.child(muted(
-                        format!("{count}{}", if changes.truncated { "+" } else { "" }),
-                        cx,
-                    ))
-                })
-                .child(icon(I::ChevronRight, 12.))
-                .into_any_element(),
+            self.event(
+                "review",
+                InspectorEvent::Changes(WorkspaceChange::Review),
+                cx,
+            )
+            .child(icon(I::GitCompare, 15.))
+            .child(label(if another_checkout {
+                "Review workspace changes"
+            } else {
+                "Review changes"
+            }))
+            .when(!self.clients.workspace.is_runner(), |row| {
+                row.child(muted(
+                    format!("{count}{}", if changes.truncated { "+" } else { "" }),
+                    cx,
+                ))
+            })
+            .child(icon(I::ChevronRight, 12.))
+            .into_any_element(),
         ];
         for (ix, file) in changes.files.iter().take(self.visible_changes).enumerate() {
-            let path = paths::absolute(&self.cwd, &file.path);
+            let path = file.path.clone();
             let title = file.path.clone();
             let mut line = row()
                 .w_full()
@@ -179,7 +187,7 @@ impl Inspector {
                 .child(
                     self.event(
                         ("file-diff", ix),
-                        InspectorEvent::OpenDiff(path.clone()),
+                        InspectorEvent::Changes(WorkspaceChange::Diff(path.clone())),
                         cx,
                     )
                     .flex_1()
@@ -205,9 +213,13 @@ impl Inspector {
             }
             if file.status.as_deref() != Some("deleted") {
                 line = line.child(
-                    self.event(("edit", ix), InspectorEvent::OpenFile(path), cx)
-                        .w(px(16.))
-                        .child(icon(I::FilePen, 13.)),
+                    self.event(
+                        ("edit", ix),
+                        InspectorEvent::Changes(WorkspaceChange::Edit(path)),
+                        cx,
+                    )
+                    .w(px(16.))
+                    .child(icon(I::FilePen, 13.)),
                 );
             }
             rows.push(line.into_any_element());

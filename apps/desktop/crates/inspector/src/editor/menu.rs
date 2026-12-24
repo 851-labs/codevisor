@@ -104,6 +104,7 @@ impl Source {
                 })
         };
 
+        menu = menu.action_context(state.focus.clone());
         if state.can_find(cx) {
             menu = state
                 .text_menu(menu, cx)

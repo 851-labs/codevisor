@@ -121,13 +121,17 @@ impl Inspector {
         cx: &mut Context<Self>,
     ) {
         let tab = self.tab;
-        if !tab.refreshes_gallery(
+        if !tab.refreshes_on_activity(
             self.clients.workspace.connection_id(),
             &self.workspace_id,
             connection,
             workspace_id,
         ) || self.gallery_refresh.is_some()
         {
+            return;
+        }
+        if tab == Tab::Files {
+            self.files_changed = true;
             return;
         }
         let batch = cx.background_executor().timer(EVENT_BATCH);
@@ -144,14 +148,14 @@ impl Inspector {
 }
 
 impl Tab {
-    fn refreshes_gallery(
+    fn refreshes_on_activity(
         self,
         owner: ConnectionId,
         workspace: &str,
         source: ConnectionId,
         changed: &str,
     ) -> bool {
-        matches!(self, Self::Links | Self::Media)
+        matches!(self, Self::Links | Self::Media | Self::Files)
             && owner == source
             && !workspace.trim().is_empty()
             && workspace.eq_ignore_ascii_case(changed)
@@ -178,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn only_active_galleries_follow_their_workspace_connection() {
+    fn only_visible_files_and_galleries_follow_their_workspace_connection() {
         let client = || {
             Client::new("http://127.0.0.1:9101", None)
                 .unwrap()
@@ -186,14 +190,14 @@ mod tests {
         };
         let owner = client();
         let peer = client();
-        for tab in [Tab::Media, Tab::Links] {
-            assert!(tab.refreshes_gallery(owner, "abc", owner, "ABC"));
-            assert!(!tab.refreshes_gallery(owner, "abc", owner, "other"));
-            assert!(!tab.refreshes_gallery(owner, "abc", peer, "abc"));
-            assert!(!tab.refreshes_gallery(owner, "", owner, ""));
+        for tab in [Tab::Media, Tab::Links, Tab::Files] {
+            assert!(tab.refreshes_on_activity(owner, "abc", owner, "ABC"));
+            assert!(!tab.refreshes_on_activity(owner, "abc", owner, "other"));
+            assert!(!tab.refreshes_on_activity(owner, "abc", peer, "abc"));
+            assert!(!tab.refreshes_on_activity(owner, "", owner, ""));
         }
-        for tab in [Tab::Info, Tab::Harness, Tab::Files, Tab::Machine] {
-            assert!(!tab.refreshes_gallery(owner, "abc", owner, "abc"));
+        for tab in [Tab::Info, Tab::Harness, Tab::Machine] {
+            assert!(!tab.refreshes_on_activity(owner, "abc", owner, "abc"));
         }
     }
 }

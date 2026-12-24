@@ -56,7 +56,8 @@ impl PartialEq for Route {
 #[derive(Clone, PartialEq)]
 struct Badge {
     number: u64,
-    state: String,
+    state: desktop_core::navigation::PullRequestState,
+    draft: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -252,7 +253,8 @@ impl Agent {
             attention,
             pull_request: pull_request.map(|pr| Badge {
                 number: pr.number,
-                state: pr.state.clone(),
+                state: pr.state,
+                draft: pr.is_draft,
             }),
         }
     }

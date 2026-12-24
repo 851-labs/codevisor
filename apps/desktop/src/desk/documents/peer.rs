@@ -286,6 +286,9 @@ impl Desk {
                     });
                 })
         });
+        if diff {
+            file.update(cx, |view, cx| view.set_uncommitted(cx));
+        }
         cx.subscribe_in(
             &file,
             window,

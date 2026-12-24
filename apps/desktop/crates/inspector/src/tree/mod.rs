@@ -122,6 +122,20 @@ impl Tree {
         self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    pub fn refresh_when_idle(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.busy
+            || self.form.is_some()
+            || self.query_task.is_some()
+            || !self.loading.is_empty()
+            || self.model.searching
+            || self.message.is_some()
+        {
+            return false;
+        }
+        self.refresh(cx);
+        true
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.model.root.is_empty() {
             return;

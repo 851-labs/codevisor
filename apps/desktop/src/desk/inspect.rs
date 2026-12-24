@@ -3,7 +3,7 @@ use super::{
     Desk,
     fleet::{PeerAction, PeerTarget},
     panes::Content,
-    workspace::Tab,
+    workspace::{Checkout, Tab},
 };
 use desktop_core::{
     ConnectionId,
@@ -11,6 +11,7 @@ use desktop_core::{
 };
 use desktop_inspector::{
     BotTranscriptEvent, ChildAgentEvent, Inspector, InspectorClients, InspectorEvent, InspectorTab,
+    InspectorTarget,
 };
 use gpui::{Context, Entity, Window, prelude::*};
 
@@ -35,19 +36,25 @@ pub(super) struct Details {
     workspace: String,
     pub(super) connection: ConnectionId,
     pub(super) session: Option<String>,
-    cwd: String,
+    files: Option<(String, Option<String>)>,
+    changes: Option<Checkout>,
     pub(super) lightbox: bool,
     pub view: Entity<Inspector>,
 }
 impl Desk {
-    pub(super) fn file_root(&self) -> Option<&str> {
+    pub(super) fn file_checkout(&self) -> Option<Checkout> {
         let ws = self.workspace()?;
-        let local = inspected_chat(&self.nav, ws, self.current()).filter(|pane| {
-            pane.resource_server_id
-                .as_ref()
-                .is_none_or(|id| *id == self.machine.id)
-        });
-        self.nav.directory(ws, local)
+        let selected = self
+            .current()
+            .filter(|pane| matches!(pane.pane_type.as_str(), "file" | "markdown" | "review"));
+        let local = selected
+            .or_else(|| inspected_chat(&self.nav, ws, self.current()))
+            .filter(|pane| {
+                pane.resource_server_id
+                    .as_ref()
+                    .is_none_or(|id| *id == self.machine.id)
+            });
+        Checkout::at(&self.nav, ws, local)
     }
 
     pub(super) fn update_inspector(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -72,7 +79,8 @@ impl Desk {
         });
         let client = owner.unwrap_or_else(|| self.client.clone());
         let connection = client.connection_id();
-        let cwd = self.file_root().unwrap_or_default().to_owned();
+        let files = self.file_checkout().map(|c| (c.root, c.id));
+        let changes = Checkout::workspace(&self.nav, ws);
         let active = self
             .current()
             .filter(|p| {
@@ -104,20 +112,32 @@ impl Desk {
         if let Some(i) = self.inspector.as_ref().filter(|i| {
             i.workspace == workspace
                 && i.session == session
-                && i.cwd == cwd
+                && i.files == files
+                && i.changes == changes
                 && i.connection == connection
         }) {
             i.view.update(cx, |v, cx| update(v, w, cx));
             return;
         }
+        let previous = self
+            .inspector
+            .as_ref()
+            .filter(|details| files.is_some() && details.files == files)
+            .map(|details| &details.view);
         let route = Self::document_handler(&workspace, None, cx);
         let view = cx.new(|cx| {
-            let inspector = Inspector::new_with_tab(
+            let inspector = Inspector::open(
                 InspectorClients::new(self.client.clone(), client),
-                workspace.clone(),
-                session.clone(),
-                cwd.clone(),
-                self.state.inspector_tab,
+                InspectorTarget {
+                    workspace_id: workspace.clone(),
+                    session_id: session.clone(),
+                    cwd: files
+                        .as_ref()
+                        .map(|(root, _)| root.clone())
+                        .unwrap_or_default(),
+                    tab: self.state.inspector_tab,
+                },
+                previous,
                 w,
                 cx,
             )
@@ -188,7 +208,8 @@ impl Desk {
             workspace,
             connection,
             session,
-            cwd,
+            files,
+            changes,
             view,
         });
     }
@@ -325,8 +346,33 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         match event {
-            InspectorEvent::OpenFile(path) => self.open_file(path.clone(), false, w, cx),
-            InspectorEvent::OpenDiff(path) => self.open_file(path.clone(), true, w, cx),
+            InspectorEvent::ComparisonFilesChanged => {
+                if self.state.inspector_tab == InspectorTab::Files {
+                    self.inspector_activity(cx);
+                }
+            }
+            InspectorEvent::Changes(change) => {
+                let Some(ws) = self.workspace() else {
+                    return;
+                };
+                let Some(checkout) = self
+                    .inspector
+                    .as_ref()
+                    .filter(|details| details.workspace == ws.id)
+                    .and_then(|details| details.changes.clone())
+                else {
+                    return;
+                };
+                if Checkout::workspace(&self.nav, ws).as_ref() == Some(&checkout) {
+                    self.open_workspace_change(checkout, change, w, cx);
+                }
+            }
+            InspectorEvent::OpenFile(path) => self.open_document(path.clone(), w, cx),
+            InspectorEvent::OpenDiff(path) => {
+                if let Some(checkout) = self.file_checkout() {
+                    self.open_review(checkout, Some(path.clone()), w, cx);
+                }
+            }
             InspectorEvent::OpenUrl(url) => {
                 if let Some(link) = desktop_browser::BrowserLink::parse(url) {
                     if self.bots.is_some() || self.client.is_runner() {
@@ -404,6 +450,7 @@ mod tests {
                 .map(|id| Checkout {
                     id: id.into(),
                     path: format!("/{id}"),
+                    ..Default::default()
                 })
                 .collect(),
             ..Default::default()

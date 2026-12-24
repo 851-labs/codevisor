@@ -34,7 +34,6 @@ pub struct Review {
     changes: Changes,
     profile: Option<crate::InspectorProfile>,
     binding: Option<Binding>,
-    preferences: Preferences,
     sync_error: Option<String>,
     refs: Option<Refs>,
     refs_work: Option<Task<()>>,
@@ -48,6 +47,15 @@ pub struct Review {
     picking: bool,
 }
 
+pub(crate) struct Changed;
+
+impl Focusable for Review {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl EventEmitter<Changed> for Review {}
 impl EventEmitter<InspectorEvent> for Review {}
 
 impl Review {
@@ -59,28 +67,27 @@ impl Review {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let target = (path != cwd && !path.is_empty()).then_some(path);
-        let scope = if target.is_none() {
-            Scope::Branch
-        } else {
-            Scope::Uncommitted
-        };
+        let target = preferences::target(&cwd, &path);
         let branch = cx.new(|cx| InputState::new(window, cx).placeholder("Search branches"));
-        cx.subscribe(&branch, |this, _, event: &InputEvent, cx| {
-            if this.picking
-                && matches!(event, InputEvent::PressEnter { .. })
-                && let Some(name) = this.branch_names(cx).first()
-            {
-                this.change_base(name.to_string(), cx);
-            }
-            cx.notify();
-        })
+        cx.subscribe_in(
+            &branch,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if this.picking
+                    && matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(name) = this.branch_names(cx).first()
+                {
+                    this.change_base(name.to_string(), cx);
+                    this.focus.focus(window, cx);
+                }
+                cx.notify();
+            },
+        )
         .detach();
         let mut review = Self {
             client,
             cwd,
             changes: Changes::new(target),
-            preferences: Preferences::new(scope),
             profile,
             binding: None,
             sync_error: None,
@@ -95,6 +102,16 @@ impl Review {
             branch,
             picking: false,
         };
+        cx.on_focus_lost(window, |review, window, cx| {
+            if !window.focused(cx).is_some_and(|h| h.is_rendered(window))
+                && let Some(target) = window.focus_lost_restore_target(cx)
+                && review.focus.contains(&target, window)
+            {
+                target.focus(window, cx);
+                window.defer(cx, |window, _| window.refresh());
+            }
+        })
+        .detach();
         review.load_refs(cx);
         review.load(Load::Refresh, cx);
         cx.spawn_in(window, async move |weak, cx| {
@@ -166,7 +183,7 @@ impl Review {
             cx,
             request.run(
                 self.client.clone(),
-                self.preferences.mode,
+                self.changes.preferences.mode,
                 self.cwd.clone(),
                 self.requested_base().map(str::to_owned),
             ),
@@ -176,11 +193,22 @@ impl Review {
                     .page()
                     .map(|page| page.prepared.clone())
                     .unwrap_or_default();
-                if !this.active() || !this.changes.finish(ticket, result) {
+                if !this.active() {
                     return;
                 }
+                let files_changed = matches!((&result,this.changes.page()),
+                    (Ok(Some(next)), Some(current)) if !next.same_files(current));
+                let Some(path_changed) = this.changes.finish(ticket, result) else {
+                    return;
+                };
                 this.work = None;
                 this.install(&previous, cx);
+                if files_changed {
+                    cx.emit(InspectorEvent::ComparisonFilesChanged);
+                }
+                if path_changed {
+                    this.changed(cx);
+                }
             },
         ));
         if !matches!(self.changes.display, Display::Ready(_)) {
@@ -202,10 +230,8 @@ impl Review {
             return;
         }
         let files = prepared.files.iter().map(|file| file.diff.clone());
-        let (collapse, expand) =
-            self.preferences
-                .viewed
-                .reconcile(&self.preferences.viewed, previous, prepared);
+        let viewed = &self.changes.preferences.viewed;
+        let (collapse, expand) = viewed.reconcile(viewed, previous, prepared);
         if let Some(state) = &self.state {
             state.update(cx, |state, cx| {
                 state.set_files(files, cx);
@@ -236,21 +262,17 @@ impl Review {
         visible: &Arc<Prepared>,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = self
-            .changes
-            .page()
-            .filter(|page| Arc::ptr_eq(visible, &page.prepared))
-        else {
+        let Display::Ready(page) = &self.changes.display else {
             return;
         };
-        let Some(file) = page.prepared.find(path) else {
-            return;
-        };
-        if !self.active() || !file.can_mark() {
+        if !self.active() || !Arc::ptr_eq(visible, &page.prepared) {
             return;
         }
-        let mark = self.preferences.viewed.toggle(file, &page.data);
-        self.persist(cx);
+        let Some(file) = page.prepared.find(path).filter(|file| file.can_mark()) else {
+            return;
+        };
+        let mark = self.changes.preferences.viewed.toggle(file, &page.data);
+        self.changed(cx);
         if let Some(state) = &self.state {
             state.update(cx, |s, cx| s.set_file_collapsed(path, mark, cx));
         }

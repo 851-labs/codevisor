@@ -1,11 +1,11 @@
-use super::{Action, Desk, Id, Menu, Row, Target, groups, tabs::SidebarTab};
+use super::{Action, Desk, Id, Menu, Row, Target, git, groups, tabs::SidebarTab};
 use crate::{
     appearance,
     controls::tool,
     desk::pending::PendingRow,
     profile::{RowDetail, ServerState},
 };
-use desktop_core::navigation::Workspace;
+use desktop_core::navigation::{PullRequest, Workspace};
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
     Animation, AnimationExt, App, Context, Div, FontWeight, MouseButton, Role, Stateful, div,
@@ -160,6 +160,7 @@ impl Desk {
         let listing = self.listing(cx);
         let indices = self.sidebar_indices(cx);
         let state = &self.sidebar_host(cx).state;
+        let mut git_rows = self.git_rows(state);
         let reveal = self.sections.reveal.take();
         let offset = 1 + usize::from(std::env::var_os("CODEVISOR_DESKTOP_WORKTREE").is_some());
         if reveal && listing.new_chat_selected {
@@ -199,8 +200,17 @@ impl Desk {
                     self.sections.scroll.scroll_to_item(offset + elements.len());
                 }
                 let target = Row::new(connection, workspace, None);
+                let git = git_rows.get(desk, workspace);
+                let subtitle = groups::subtitle(
+                    state,
+                    workspace,
+                    tabs.session,
+                    tabs.project,
+                    matches!(group.id, Id::Project(_)),
+                    git.branch.as_deref(),
+                );
                 let line = desk
-                    .workspace_row(workspace, selected, &tabs, &group.id, state, cx)
+                    .workspace_row(workspace, selected, &tabs, subtitle, git.pull_request, cx)
                     .when(show_machine, |line| {
                         line.child(desk.machine_detail(&workspace.id, cx))
                     });
@@ -275,6 +285,7 @@ impl Desk {
                 );
             }
         }
+        git_rows.finish(cx);
         elements
     }
 
@@ -283,27 +294,14 @@ impl Desk {
         workspace: &Workspace,
         selected: bool,
         tabs: &super::tabs::WorkspaceTabs<'_>,
-        group: &Id,
-        settings: &ServerState,
+        subtitle: String,
+        pr: Option<&PullRequest>,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let target = Row::new(self.client.connection_id(), workspace, tabs.main);
         let id = format!("{}-{}", self.machine.id, workspace.id);
         let archived = workspace.is_archived;
-        let project = tabs.project;
         let state = tabs.session;
-        let subtitle = groups::subtitle(
-            settings,
-            workspace,
-            state,
-            project,
-            matches!(group, Id::Project(_)),
-        );
-        let pr = workspace
-            .git
-            .as_ref()
-            .and_then(|g| g.pull_request.as_ref())
-            .filter(|_| settings.row_details.contains(&RowDetail::PullRequest));
         let glyph = match state.map(|s| s.sidebar_state.as_str()) {
             Some("waitingForUser") => IconName::CircleQuestionMark,
             Some("errored") => IconName::TriangleAlert,
@@ -334,24 +332,7 @@ impl Desk {
         .on_click(cx.listener(move |this, _, window, cx| {
             target.perform(Action::Select { keep: false }, this, window, cx);
         }))
-        .when_some(pr, |d, pr| {
-            let url = pr.url.clone();
-            d.child(
-                div()
-                    .id(format!("pr-{id}"))
-                    .role(Role::Button)
-                    .aria_label(format!("Open pull request #{}", pr.number))
-                    .text_size(px(11.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("#{}", pr.number))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        if url.starts_with("https://") || url.starts_with("http://") {
-                            cx.open_url(&url);
-                        }
-                    })),
-            )
-        })
+        .when_some(pr, |d, pr| d.child(git::badge(&id, pr, cx)))
     }
 
     fn machine_detail(&self, id: impl std::fmt::Display, cx: &App) -> Stateful<Div> {

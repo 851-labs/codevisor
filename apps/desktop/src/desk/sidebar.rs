@@ -1,4 +1,5 @@
 mod drag;
+mod git;
 mod groups;
 mod headings;
 mod menu;
@@ -14,6 +15,7 @@ mod tree;
 use super::popup::Menu;
 
 use drag::Target;
+pub(super) use git::GitState;
 use groups::{Id, Listing};
 pub(super) use sections::SectionState;
 

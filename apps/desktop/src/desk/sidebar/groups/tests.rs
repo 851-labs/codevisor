@@ -271,16 +271,22 @@ fn cross_section_drag_uses_the_right_revision_and_only_the_destination_neighbour
 fn subtitle_omits_project_heading_duplicate_branch_and_handle_matching_title() {
     let (mut nav, mut state, _, _) = fixture(1);
     let w = &mut nav.workspaces[0];
-    w.git = Some(serde_json::from_value(json!({"branch":"handle-0"})).unwrap());
     state.row_details.insert(RowDetail::Branch);
     assert_eq!(
-        subtitle(&state, w, None, "My project", false),
+        subtitle(&state, w, None, "My project", false, Some("handle-0")),
         "My project · handle-0"
     );
-    assert_eq!(subtitle(&state, w, None, "My project", true), "handle-0");
-    state.row_details.remove(&RowDetail::Branch);
+    assert_eq!(
+        subtitle(&state, w, None, "My project", true, Some("handle-0")),
+        "handle-0"
+    );
     w.name = w.handle.clone();
-    assert!(subtitle(&state, w, None, "Project", true).is_empty());
+    assert_eq!(
+        subtitle(&state, w, None, "Project", true, Some("feature")),
+        "feature"
+    );
+    state.row_details.remove(&RowDetail::Branch);
+    assert!(subtitle(&state, w, None, "Project", true, Some("feature")).is_empty());
 }
 
 #[test]

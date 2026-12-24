@@ -17,12 +17,6 @@ struct Navigation {
     sessions: Vec<Session>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Lookup {
-    pull_request: Option<PullRequest>,
-}
-
 impl Navigation {
     fn apply(self, data: &mut WorkspaceData, shared: bool) {
         data.catalog = self.catalog;
@@ -61,17 +55,13 @@ impl Inspector {
     }
 
     fn load_runner_pull_request(&mut self, branch: String, cx: &mut Context<Self>) {
-        let url = paths::fs("git/pull-request", &self.cwd);
+        let cwd = self.cwd.clone();
         self.request(
             Scope::Workspace,
             "Pull Request",
             cx,
             move |client| async move {
-                Ok(client
-                    .get::<Lookup>(&url)
-                    .await
-                    .ok()
-                    .and_then(|r| r.pull_request))
+                Ok(client.git_pull_request(&cwd).await.unwrap_or_default())
             },
             move |this, pr, _| this.data.apply_pull_request(&branch, pr),
         );
@@ -159,7 +149,7 @@ mod tests {
             .unwrap()
         };
         let pr = || {
-            from_value::<Lookup>(json!({
+            from_value::<super::super::data::Git>(json!({
                 "pullRequest":{
                     "number":12, "url":"https://example.org/pr/12", "title":"First",
                     "state":"open", "isDraft":false, "checks":"passing"
@@ -185,7 +175,7 @@ mod tests {
         let second = data.apply_refs(Some(refs(Some("second")))).unwrap();
         data.apply_pull_request(&first, pr());
         let git = data.git.as_ref().unwrap();
-        assert_eq!(git.head(), Some("second"));
+        assert_eq!(git.head().as_deref(), Some("second"));
         assert!(git.pull_request.is_none());
 
         assert!(data.apply_refs(Some(refs(None))).is_none());

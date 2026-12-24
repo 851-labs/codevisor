@@ -39,6 +39,7 @@ impl ClosedPane {
     pub(super) fn capture(desk: &Desk, pane: &Pane, cx: &App) -> Option<Self> {
         let layout = desk.state.layouts.get(&pane.workspace_id)?;
         let mut closed = Self::record(pane, layout)?;
+        desk.capture_review(&mut closed.pane, cx);
         if LocalTab::is_subagent(pane) {
             let client = desk.session_client(pane.resource_server_id.as_deref())?;
             closed.subagent = Some(subagent::Saved::capture(
