@@ -1,3 +1,4 @@
+mod guests;
 use super::super::Selections;
 use super::*;
 use serde_json::json;
@@ -42,6 +43,7 @@ fn access<'a>(trusted: &'a MachineAccess, connected: &'a [&'a Owner]) -> BotAcce
         account: Some("current"),
         access: Some(trusted),
         connected,
+        sandboxes: &[],
     }
 }
 

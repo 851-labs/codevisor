@@ -21,7 +21,7 @@ pub(crate) struct Machine {
     pub target: Target,
 }
 
-#[derive(Clone, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Deserialize, serde::Serialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Sandbox {
     pub provider: String,

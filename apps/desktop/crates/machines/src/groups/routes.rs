@@ -15,6 +15,7 @@ pub(super) struct Batch {
     pub guests: Vec<Route>,
 }
 
+#[derive(Clone)]
 pub(super) struct Route {
     pub machine: Machine,
     pub client: Client,
@@ -74,7 +75,7 @@ impl Route {
         .flatten()
     }
 
-    fn claims(&self, id: &str) -> bool {
+    pub(super) fn claims(&self, id: &str) -> bool {
         if let Some((prefix, device)) = id.split_once(':')
             && prefix.eq_ignore_ascii_case("cloud")
         {
@@ -83,7 +84,7 @@ impl Route {
         self.ids().any(|key| key.eq_ignore_ascii_case(id))
     }
 
-    fn conflicts(&self, other: &Self) -> bool {
+    pub(super) fn conflicts(&self, other: &Self) -> bool {
         self.client.connection_id() == other.client.connection_id()
             || other.ids().any(|id| self.claims(id))
             || self
@@ -93,7 +94,7 @@ impl Route {
                 .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
     }
 
-    fn registration<'a>(&self, presence: &'a Presence) -> Option<&'a Device> {
+    pub(super) fn registration<'a>(&self, presence: &'a Presence) -> Option<&'a Device> {
         if !self
             .ids()
             .all(|id| valid_id(id) && !id.eq_ignore_ascii_case(CLOUD))
@@ -128,13 +129,16 @@ impl Route {
             return None;
         }
         let provider = origin.provider.as_str();
-        let supported = if owner == CLOUD {
+        let supported = Self::supports(provider, owner, self.client.is_runner());
+        supported.then_some(owner)
+    }
+
+    pub(super) fn supports(provider: &str, owner: &str, runner: bool) -> bool {
+        if owner == CLOUD {
             cloud_hosted(provider)
         } else {
-            !self.client.is_runner()
-                && matches!(provider, "tart" | "apple-container" | "tart-orchard")
-        };
-        supported.then_some(owner)
+            !runner && matches!(provider, "tart" | "apple-container" | "tart-orchard")
+        }
     }
 
     pub(super) async fn verify(&self) -> Option<ServerInfo> {

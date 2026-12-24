@@ -67,6 +67,10 @@ impl AccountPane {
         None
     }
 
+    pub fn registered_key(&self, _: &str) -> Option<&str> {
+        None
+    }
+
     pub fn owns_connection(&self, _: &str, _: desktop_core::ConnectionId) -> bool {
         false
     }

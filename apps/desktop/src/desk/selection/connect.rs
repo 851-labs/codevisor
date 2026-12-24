@@ -1,26 +1,40 @@
 use super::Desk;
 use desktop_bots::ConnectBot;
+use desktop_machines::BotSandbox;
 use gpui::{App, Context, Window};
 use std::{rc::Rc, time::Duration};
 
 pub(super) struct Pending {
     request: Rc<ConnectBot>,
+    sandbox: Option<BotSandbox>,
+    resuming: Option<gpui::Task<()>>,
     _timeout: gpui::Task<()>,
 }
 
 impl Desk {
-    pub(crate) fn can_rejoin(&self, cx: &App, request: &ConnectBot) -> bool {
+    pub(crate) fn accepts_rejoin(&self) -> bool {
         self.visible
             && self.bots.is_some()
             && !self.loading
             && self.offline.is_none()
             && !self.modal_open()
             && self.includes_peer_bots()
+    }
+
+    pub(crate) fn can_rejoin(&self, cx: &App, request: &ConnectBot) -> bool {
+        self.accepts_rejoin()
             && self.selection.rejoin.is_none()
             && self.bot_sidebar.read(cx).offers(request)
     }
 
-    pub(crate) fn begin_rejoin(&mut self, request: ConnectBot, cx: &mut Context<Self>) {
+    pub(crate) fn begin_rejoin(
+        &mut self,
+        request: ConnectBot,
+        guest: Option<(BotSandbox, gpui::Task<()>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let (sandbox, resuming) = guest.unzip();
+        let seconds = if sandbox.is_some() { 180 } else { 45 };
         self.cancel_selection();
         let request = Rc::new(request);
         self.bot_sidebar
@@ -28,7 +42,7 @@ impl Desk {
         let pending = Rc::downgrade(&request);
         let timeout = cx.spawn(async move |weak, cx| {
             cx.background_executor()
-                .timer(Duration::from_secs(45))
+                .timer(Duration::from_secs(seconds))
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if pending.upgrade().is_some() {
@@ -41,6 +55,8 @@ impl Desk {
         });
         self.selection.rejoin = Some(Pending {
             request,
+            sandbox,
+            resuming,
             _timeout: timeout,
         });
         cx.notify();
@@ -51,6 +67,24 @@ impl Desk {
             .rejoin
             .as_ref()
             .map(|state| state.request.as_ref())
+    }
+
+    pub(crate) fn rejoining_guest(&self) -> Option<&BotSandbox> {
+        self.selection.rejoin.as_ref()?.sandbox.as_ref()
+    }
+
+    pub(crate) fn waiting_for_guest(&self) -> bool {
+        self.selection
+            .rejoin
+            .as_ref()
+            .is_some_and(|s| s.resuming.is_some())
+    }
+
+    pub(crate) fn guest_dialing(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.selection.rejoin {
+            state.resuming = None;
+            cx.notify();
+        }
     }
 
     pub(crate) fn rejoin_failed(&mut self, message: &str, cx: &mut Context<Self>) {
@@ -64,7 +98,7 @@ impl Desk {
         let Some(request) = self.reconnecting_bot() else {
             return;
         };
-        if !self.visible || self.bots.is_none() || self.offline.is_some() || self.modal_open() {
+        if !self.accepts_rejoin() {
             self.selection.rejoin = None;
             self.bot_sidebar.update(cx, |_, cx| cx.notify());
             return;

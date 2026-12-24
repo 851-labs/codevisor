@@ -4,7 +4,7 @@ use crate::{
     avatar::{avatar, symbol},
     conversation::{Bot, valid_id},
 };
-pub use connect::{BotMachine, ConnectBot};
+pub use connect::{BotMachine, ConnectBot, SandboxLink};
 use desktop_core::ConnectionId;
 use desktop_ui::{column, row};
 use gpui::{AnyElement, Context, EventEmitter, FontWeight, Role, div, prelude::*, px};
@@ -176,8 +176,13 @@ impl BotSidebar {
                 .as_ref()
                 .is_some_and(|action| action.points_to(list, bot)) =>
             {
-                "Connecting…"
+                if busy.as_ref().is_some_and(|a| a.waking()) {
+                    "Waking sandbox…"
+                } else {
+                    "Connecting…"
+                }
             }
+            None if request.as_ref().is_some_and(|a| a.waking()) => "Wake & Connect",
             None if request.is_some() => "Connect",
             Some(Status::Pending) => "Connecting…",
             Some(_) => "Unavailable",
@@ -225,9 +230,14 @@ impl BotSidebar {
             return line.into_any_element();
         };
         let hover = cx.theme().foreground.opacity(0.08);
+        let action = if request.waking() {
+            "Wake and connect to"
+        } else {
+            "Connect to"
+        };
         line.id(format!("connect-bot-{}-{}", list.server, bot.id))
             .role(Role::Button)
-            .aria_label(format!("Connect to {label} and open {}", bot.name))
+            .aria_label(format!("{action} {label} and open {}", bot.name))
             .tab_index(0)
             .cursor_pointer()
             .rounded(px(8.5))

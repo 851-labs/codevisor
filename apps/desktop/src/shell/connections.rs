@@ -264,7 +264,7 @@ impl Shell {
             }
         })
         .detach();
-        self.watch_bot_lists(&desk, cx);
+        self.watch_bot_lists(&desk, w, cx);
         cx.subscribe_in(&desk, w, Self::chat_notification).detach();
         cx.subscribe_in(&desk, w, |this, desk, event: &DeskEvent, w, cx| {
             if matches!(event, DeskEvent::IdentityMismatch) {

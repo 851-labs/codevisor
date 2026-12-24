@@ -1,5 +1,7 @@
 use super::{Owner, Route};
-use desktop_account::MachineAccess;
+use desktop_account::{MachineAccess, SandboxDevice};
+use desktop_machines::BotSandbox;
+mod guests;
 use desktop_bots::{BotMachine, ConnectBot, SavedBots};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -14,12 +16,15 @@ struct Stored {
     owner: Owner,
     key: Option<String>,
     list: SavedBots,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sandbox: Option<SandboxDevice>,
 }
 
 pub(crate) struct BotAccess<'a> {
     pub account: Option<&'a str>,
     pub access: Option<&'a MachineAccess>,
     pub connected: &'a [&'a Owner],
+    pub sandboxes: &'a [BotSandbox],
 }
 
 impl BotAccess<'_> {
@@ -58,6 +63,7 @@ impl BotAccess<'_> {
             account: account.clone(),
             device: device.clone(),
             verified_key: self.key(owner)?.to_owned(),
+            sandbox: None,
         })
     }
 
@@ -83,11 +89,7 @@ impl BotAccess<'_> {
             {
                 return false;
             }
-            if self
-                .access
-                .is_some_and(|a| a.sandboxes.contains_key(device))
-                && !self.connected.contains(&owner)
-            {
+            if self.sandbox(owner) != saved.sandbox.as_ref() {
                 return false;
             }
         } else if !self.connected.contains(&owner) || saved.key.is_some() {
@@ -117,7 +119,7 @@ impl Owner {
 }
 
 impl BotLists {
-    pub fn for_desk(&self, home: &Owner, scope: &BotAccess<'_>) -> Vec<SavedBots> {
+    fn unique<'a>(&'a self, home: &Owner, scope: &BotAccess<'_>) -> Vec<&'a Stored> {
         let mut lists: Vec<_> = self
             .0
             .iter()
@@ -131,6 +133,7 @@ impl BotLists {
         });
         lists
             .iter()
+            .copied()
             .filter(|saved| {
                 lists
                     .iter()
@@ -141,9 +144,20 @@ impl BotLists {
                     .count()
                     == 1
             })
-            .map(|s| match scope.connection(&s.owner) {
-                Some(machine) => s.list.clone().with_connection(machine),
-                None => s.list.clone(),
+            .collect()
+    }
+
+    pub fn for_desk(&self, home: &Owner, scope: &BotAccess<'_>) -> Vec<SavedBots> {
+        self.unique(home, scope)
+            .into_iter()
+            .filter_map(|s| {
+                if s.sandbox.is_some() && !scope.connected.contains(&&s.owner) {
+                    return scope.guest_list(s);
+                }
+                Some(match scope.connection(&s.owner) {
+                    Some(machine) => s.list.clone().with_connection(machine),
+                    None => s.list.clone(),
+                })
             })
             .collect()
     }
@@ -155,6 +169,7 @@ impl BotLists {
             return false;
         }
         let key = scope.key(owner);
+        let sandbox = scope.sandbox(owner);
         if owner.device().is_some() && key.is_none() {
             return false;
         }
@@ -165,6 +180,7 @@ impl BotLists {
         if let Some(saved) = previous.next() {
             if saved.owner == *owner
                 && saved.key.as_deref() == key
+                && saved.sandbox.as_ref() == sandbox
                 && saved.list == *list
                 && previous.next().is_none()
             {
@@ -180,6 +196,7 @@ impl BotLists {
                 owner: owner.clone(),
                 key: key.map(str::to_owned),
                 list: list.clone(),
+                sandbox: sandbox.cloned(),
             });
         }
         true

@@ -1,4 +1,6 @@
 mod connect;
+mod inventory;
+mod wake;
 use super::Shell;
 use crate::{
     desk::Desk,
@@ -6,9 +8,15 @@ use crate::{
 };
 use desktop_bots::{BotListUpdate, BotSidebar};
 use gpui::{App, Context, Entity};
+pub(super) use inventory::Catalog;
 
 impl Shell {
-    pub(in crate::shell) fn watch_bot_lists(&self, desk: &Entity<Desk>, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn watch_bot_lists(
+        &self,
+        desk: &Entity<Desk>,
+        w: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         let owner = desk.read(cx).owner().clone();
         self.profile.update(cx, |profile, _| {
             if profile
@@ -22,7 +30,8 @@ impl Shell {
         });
         let sidebar = desk.read(cx).bot_list();
         cx.subscribe(&sidebar, Self::bot_list_changed).detach();
-        cx.subscribe(&sidebar, Self::connect_saved_bot).detach();
+        cx.subscribe_in(&sidebar, w, Self::connect_saved_bot)
+            .detach();
     }
 
     fn connected_bot_owners<'a>(&'a self, cx: &'a App) -> Vec<&'a Owner> {
@@ -48,6 +57,7 @@ impl Shell {
                 .as_ref()
                 .filter(|_| self.cloud.is_some()),
             connected,
+            sandboxes: &self.machines.bot_guests.offers,
         }
     }
 

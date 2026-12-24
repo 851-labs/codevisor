@@ -8,6 +8,14 @@ pub struct BotMachine {
     pub account: String,
     pub device: String,
     pub verified_key: String,
+    pub sandbox: Option<SandboxLink>,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub struct SandboxLink {
+    pub id: String,
+    pub workspace: String,
+    pub wake: bool,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -19,6 +27,10 @@ pub struct ConnectBot {
 }
 
 impl ConnectBot {
+    pub(super) fn waking(&self) -> bool {
+        self.machine.sandbox.as_ref().is_some_and(|s| s.wake)
+    }
+
     pub fn session(&self) -> &str {
         &self.bot.session
     }
@@ -49,7 +61,27 @@ impl SavedBots {
                 .any(|entry| !entry.archived && !entry.project.is_empty())
     }
 
+    pub fn active_workspaces(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|entry| !entry.archived && !entry.project.is_empty())
+            .map(|entry| entry.workspace.clone())
+            .collect()
+    }
+
     pub fn with_connection(mut self, machine: BotMachine) -> Self {
+        if let Some(link) = &machine.sandbox {
+            self.entries = self
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.workspace == link.workspace
+                        && !entry.archived
+                        && !entry.project.is_empty()
+                })
+                .cloned()
+                .collect();
+        }
         self.connect = Some(machine);
         self
     }
@@ -139,6 +171,7 @@ mod tests {
     fn device() -> BotMachine {
         BotMachine {
             device: "mac".into(),
+            sandbox: None,
             verified_key: "approved".into(),
             account: "test".into(),
         }
@@ -187,6 +220,38 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn sandbox_links_expose_only_the_approved_workspace_and_do_not_transfer_wake_consent() {
+        let mut list = local();
+        list.entries = vec![
+            list.entries[0].clone(),
+            Entry {
+                id: "other".into(),
+                workspace: "other-home".into(),
+                session: "other-chat".into(),
+                ..list.entries[0].clone()
+            },
+        ]
+        .into();
+        assert_eq!(list.active_workspaces(), ["home", "other-home"]);
+        let guest = |workspace: &str, wake| BotMachine {
+            sandbox: Some(SandboxLink {
+                id: "box".into(),
+                workspace: workspace.into(),
+                wake,
+            }),
+            ..device()
+        };
+        let ready = list.clone().with_connection(guest("home", false));
+        assert_eq!(ready.active_workspaces(), ["home"]);
+        let action = ready.request(&ready.entries[0]).unwrap();
+        assert!(!action.waking());
+        let paused = list.clone().with_connection(guest("home", true));
+        assert!(!paused.offers(&action));
+        assert!(paused.request(&paused.entries[0]).unwrap().waking());
+        assert!(list.with_connection(guest("missing", true)).is_empty());
     }
 
     #[test]
