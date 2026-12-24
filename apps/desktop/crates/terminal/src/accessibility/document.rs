@@ -3,7 +3,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alacritty_terminal::{Term, event::EventListener, grid::Dimensions, index::Line};
+use alacritty_terminal::{
+    Term,
+    event::EventListener,
+    grid::Dimensions,
+    index::{Line, Point},
+};
 
 use super::{Run, text_runs};
 
@@ -30,6 +35,7 @@ impl Cache {
         &mut self,
         term: &Term<T>,
         now: Instant,
+        caret: Point,
     ) -> Option<Arc<Document>> {
         let history = term.history_size();
         if history == 0 {
@@ -40,12 +46,11 @@ impl Cache {
             *self = Self::default();
         }
         let doc = self.document.get_or_insert_with(|| {
-            let cursor = term.renderable_content().cursor.point;
             let rows = (term.topmost_line().0..term.bottommost_line().0 + 1)
                 .map(|i| &term.grid()[Line(i)][..]);
             Arc::new(Document {
                 history,
-                runs: text_runs(rows, history + cursor.line.0 as usize, cursor.column.0),
+                runs: text_runs(rows, history + caret.line.0 as usize, caret.column.0),
                 refresh_after: now + REFRESH_INTERVAL,
             })
         });

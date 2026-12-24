@@ -1,4 +1,6 @@
 use super::fields::{Field, web_url};
+use super::guide::{Guide, Outline};
+use super::guide_api;
 use anyhow::{Result, ensure};
 use desktop_core::{Client, segment};
 use desktop_transcript::question::PluginRequest;
@@ -54,28 +56,13 @@ struct Install {
 struct Accounts {
     label: String,
     fields: Vec<Field>,
-    guide: Option<IgnoredAny>,
+    guide: Option<Outline>,
     oauth: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize)]
 struct Roster {
     accounts: Vec<IgnoredAny>,
-}
-
-#[derive(Deserialize)]
-struct Guide {
-    title: String,
-    summary: String,
-    steps: Vec<Step>,
-}
-
-#[derive(Deserialize)]
-struct Step {
-    title: String,
-    detail: String,
-    hint: Option<String>,
-    link: Option<Link>,
 }
 
 #[derive(Deserialize)]
@@ -113,21 +100,11 @@ pub(super) struct Page {
 }
 
 pub(super) enum Operation {
-    Install {
-        id: String,
-        mode: SignIn,
-    },
-    Account {
-        id: String,
-        guide_id: Option<String>,
-        oauth: bool,
-    },
-    Mcp {
-        id: String,
-    },
-    Callback {
-        scheme: String,
-    },
+    Install { id: String, mode: SignIn },
+    Account { id: String, oauth: bool },
+    Guide(Guide),
+    Mcp { id: String },
+    Callback { scheme: String },
     Refresh,
     Close,
 }
@@ -135,7 +112,20 @@ pub(super) enum Operation {
 pub(super) struct Call {
     pub route: String,
     pub body: Value,
-    starts_browser: bool,
+    follow_up: FollowUp,
+}
+
+enum FollowUp {
+    Browser,
+    Refresh,
+    Guide(String),
+}
+
+pub(super) enum Outcome {
+    Browser(Authorization),
+    Refresh,
+    Saved,
+    Rejected { key: String, message: String },
 }
 
 impl Operation {
@@ -147,7 +137,7 @@ impl Operation {
         remote: bool,
     ) -> Result<Call> {
         let mut body = json!({"values":values});
-        let (mut route, starts_browser) = match self {
+        let (mut route, follow_up) = match self {
             Self::Install { id, mode } => {
                 match mode {
                     SignIn::None => {}
@@ -156,29 +146,33 @@ impl Operation {
                         body["authType"] = json!(if use_oauth { "oauth" } else { "none" })
                     }
                 }
-                (format!("{}/install", catalog_path(id)), false)
+                (format!("{}/install", catalog_path(id)), FollowUp::Refresh)
             }
-            Self::Account {
-                id,
-                guide_id,
-                oauth,
-            } => {
+            Self::Account { id, oauth } => {
                 if let Some(label) = label.map(str::trim).filter(|s| !s.is_empty()) {
                     body["label"] = json!(label);
                 }
                 let path = accounts_path(id);
                 if *oauth {
-                    (format!("{path}/oauth/start"), true)
+                    (format!("{path}/oauth/start"), FollowUp::Browser)
                 } else {
-                    if let Some(account) = guide_id {
-                        body["id"] = json!(account);
-                    }
-                    (path, false)
+                    (path, FollowUp::Refresh)
                 }
+            }
+            Self::Guide(guide) => {
+                ensure!(guide.can_save(), "Complete the setup steps first.");
+                body["id"] = json!(guide.account_id);
+                (
+                    guide.path.clone(),
+                    FollowUp::Guide(guide.account_id.clone()),
+                )
             }
             Self::Mcp { id } => {
                 body = json!({});
-                (format!("/v1/mcps/{}/oauth-start", segment(id)), true)
+                (
+                    format!("/v1/mcps/{}/oauth-start", segment(id)),
+                    FollowUp::Browser,
+                )
             }
             Self::Callback { scheme } => {
                 let callback = values["callbackUrl"].as_str().unwrap_or_default();
@@ -187,33 +181,38 @@ impl Operation {
                     "Enter the callback URL for this sign-in."
                 );
                 body = values;
-                ("/v1/plugins/oauth/complete".into(), false)
+                ("/v1/plugins/oauth/complete".into(), FollowUp::Refresh)
             }
             Self::Refresh | Self::Close => anyhow::bail!("There is no plugin change to submit."),
         };
-        if starts_browser && remote {
+        if matches!(follow_up, FollowUp::Browser) && remote {
             route.push_str("?crossDevice=1");
         }
         Ok(Call {
             route,
             body,
-            starts_browser,
+            follow_up,
         })
     }
 }
 
 impl Call {
-    pub async fn send(self, client: Client) -> Result<Option<Authorization>> {
-        if self.starts_browser {
-            let auth: Authorization = client.post(&self.route, &self.body).await?;
-            ensure!(
-                web_url(&auth.authorization_url),
-                "This plugin didn’t return a valid sign-in address."
-            );
-            return Ok(Some(auth));
+    pub async fn send(self, client: Client) -> Result<Outcome> {
+        match self.follow_up {
+            FollowUp::Guide(id) => guide_api::save(&client, &self.route, &self.body, &id).await,
+            FollowUp::Browser => {
+                let auth: Authorization = client.post(&self.route, &self.body).await?;
+                ensure!(
+                    web_url(&auth.authorization_url),
+                    "This plugin didn’t return a valid sign-in address."
+                );
+                Ok(Outcome::Browser(auth))
+            }
+            FollowUp::Refresh => {
+                client.post::<IgnoredAny>(&self.route, &self.body).await?;
+                Ok(Outcome::Refresh)
+            }
         }
-        client.post::<IgnoredAny>(&self.route, &self.body).await?;
-        Ok(None)
     }
 }
 
@@ -246,7 +245,7 @@ impl Page {
         if let Some(accounts) = entry.and_then(|e| e.accounts) {
             let roster: Roster = client.get(&accounts_path(&server.id)).await?;
             if roster.accounts.is_empty() {
-                return Self::account(&client, server.id, accounts).await;
+                return Ok(Self::account(server.id, accounts));
             }
         } else if server.auth_type == "oauth" || request.auth == "mcpOAuth" {
             if server.connection_state != "connected" {
@@ -311,43 +310,31 @@ impl Page {
         })
     }
 
-    async fn account(client: &Client, id: String, accounts: Accounts) -> Result<Self> {
-        let mut title = accounts.label;
-        let mut message = String::new();
-        let mut links = Vec::new();
-        let guide_id = if accounts.guide.is_some() {
-            let account = Uuid::new_v4().to_string();
-            let path = format!("{}/{account}/guide", accounts_path(&id));
-            let guide: Guide = client.get(&path).await?;
-            title = guide.title;
-            message = guide.summary;
-            for (index, step) in guide.steps.into_iter().enumerate() {
-                message.push_str(&format!(
-                    "\n\n{}. {}\n{}",
-                    index + 1,
-                    step.title,
-                    step.detail
-                ));
-                if let Some(hint) = step.hint {
-                    message.push_str(&format!("\n{hint}"));
-                }
-                links.extend(step.link);
+    fn account(id: String, accounts: Accounts) -> Self {
+        let (title, operation) = match accounts.guide {
+            Some(outline) => {
+                let guide = Guide::new(
+                    accounts_path(&id),
+                    Uuid::new_v4().to_string(),
+                    outline.steps,
+                );
+                (outline.title, Operation::Guide(guide))
             }
-            Some(account)
-        } else {
-            None
+            None => (
+                accounts.label,
+                Operation::Account {
+                    id,
+                    oauth: accounts.oauth.is_some(),
+                },
+            ),
         };
-        Ok(Self {
+        Self {
             title,
-            message,
-            links,
+            message: String::new(),
+            links: Vec::new(),
             fields: accounts.fields,
-            operation: Operation::Account {
-                id,
-                guide_id,
-                oauth: accounts.oauth.is_some(),
-            },
-        })
+            operation,
+        }
     }
 
     pub fn browser(request: &PluginRequest, auth: Authorization) -> Self {

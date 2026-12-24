@@ -24,45 +24,146 @@ impl Review {
     }
 
     fn base_picker(&self, cx: &Context<Self>) -> Stateful<Div> {
-        let current = self
-            .requested_base()
-            .map(str::to_owned)
-            .or_else(|| self.snapshot.as_ref()?.base.clone())
-            .or_else(|| self.refs.default_base.clone());
         button(
             "base",
-            current.unwrap_or_else(|| "Base branch".into()),
+            self.base_name().unwrap_or("Base branch").to_owned(),
             self.picking,
             cx,
         )
         .max_w(px(170.))
         .truncate()
         .on_click(cx.listener(|this, _, win, cx| {
-            this.picking = !this.picking;
             if this.picking {
-                this.load_refs(cx);
-                this.branch.update(cx, |state, cx| {
-                    state.set_value("", win, cx);
-                    state.focus(win, cx);
-                });
+                this.picking = false;
+                cx.notify();
+            } else {
+                this.choose_branch(win, cx);
             }
-            cx.notify();
         }))
     }
 
+    fn choose_branch(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        self.picking = true;
+        self.load_refs(cx);
+        self.branch.update(cx, |state, cx| {
+            state.set_value("", win, cx);
+            state.focus(win, cx);
+        });
+        cx.notify();
+    }
+
+    fn choose_branch_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+        button("choose-branch", "Choose Branch", true, cx)
+            .on_click(cx.listener(|this, _, win, cx| this.choose_branch(win, cx)))
+    }
+
+    fn failure_hint(&self, error: &failure::Failure, cx: &Context<Self>) -> Div {
+        use failure::Kind;
+        match error.kind {
+            Kind::NotGitRepository => hint(
+                "Not a Git Repository",
+                "Choose a workspace in a Git repository to review changes.",
+                I::GitCompare,
+                cx,
+            ),
+            Kind::NoTurnSnapshot => {
+                let show = button("show-uncommitted", "Show Uncommitted Changes", true, cx)
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.change_scope(Scope::Uncommitted, cx)),
+                    );
+                hint(
+                    "No Agent Turns Yet",
+                    "Codevisor records the folder when a chat turn starts. Send a prompt, then check back.",
+                    I::GitCompare,
+                    cx,
+                ).child(show)
+            }
+            Kind::UnknownBase => hint("Branch Not Found", error.message.clone(), I::GitCompare, cx)
+                .child(self.choose_branch_button(cx)),
+            Kind::Other => {
+                let retry = button("retry-load", "Try Again", true, cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.load(Load::Refresh, cx)));
+                hint(
+                    "Couldn’t Load Changes",
+                    error.message.clone(),
+                    I::GitCompare,
+                    cx,
+                )
+                .child(retry)
+            }
+        }
+    }
+
+    fn placeholder(&self, cx: &Context<Self>) -> Option<Div> {
+        let page = match &self.changes.display {
+            Display::Loading => return None,
+            Display::Failed(error) => return Some(self.failure_hint(error, cx)),
+            Display::Ready(page) => page,
+        };
+        if !page.prepared.files.is_empty() {
+            return None;
+        }
+        if page.data.truncated || !page.data.files.is_empty() {
+            let text = if page.data.truncated {
+                "This file is outside the returned change list."
+            } else {
+                "This file is unchanged. Choose another changed file above."
+            };
+            return Some(hint("Changes", text, I::GitCompare, cx));
+        }
+        let scope = self.preferences.mode;
+        let summary = match scope {
+            Scope::Branch => {
+                let base = self.base_name().unwrap_or("the base branch");
+                format!("All changes since this branch left {base}, including uncommitted work.")
+            }
+            Scope::Uncommitted => "Changes not yet committed, staged or not.".into(),
+            Scope::Staged => "Changes staged for the next commit.".into(),
+            Scope::Unstaged => "Changes not yet staged.".into(),
+            Scope::LastTurn => "Changes made since the latest agent turn started.".into(),
+        };
+        Some(
+            hint(scope.empty(), summary, I::GitCompare, cx).when(scope == Scope::Branch, |view| {
+                view.child(self.choose_branch_button(cx))
+            }),
+        )
+    }
+
     fn choices(&self, cx: &Context<Self>) -> Div {
-        let query = self.branch.read(cx).value();
-        let names = self.refs.matches(&query);
+        let names = self.branch_names(cx);
+        let current = self
+            .refs
+            .as_ref()
+            .and_then(|refs| refs.current_branch.as_deref());
         column()
             .px(px(8.))
             .gap(px(2.))
             .child(Input::new(&self.branch).small())
-            .when(names.is_empty(), |s| {
-                s.child(muted("No matching branches", cx))
+            .when(names.is_empty(), |list| {
+                if self.refs_work.is_some() {
+                    list.child(muted("Loading branches…", cx))
+                } else if self.refs.is_none() {
+                    list.child(
+                        row()
+                            .gap(px(6.))
+                            .child(muted("Couldn’t load branches", cx))
+                            .child(
+                                button("retry-branches", "Try Again", true, cx)
+                                    .on_click(cx.listener(|this, _, _, cx| this.load_refs(cx))),
+                            ),
+                    )
+                } else {
+                    list.child(muted("No matching branches", cx))
+                }
             })
             .children(names.into_iter().enumerate().map(|(i, name)| {
+                let title = if current == Some(name) {
+                    format!("{name} (current)")
+                } else {
+                    name.to_owned()
+                };
                 let name = name.to_owned();
-                button(("ref", i), name.clone(), i == 0, cx)
+                button(("ref", i), title, i == 0, cx)
                     .justify_start()
                     .truncate()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -70,12 +171,13 @@ impl Review {
                     }))
             }))
     }
+
     fn file_picker(&self, cx: &Context<Self>) -> Div {
-        let Some(data) = self.snapshot.clone() else {
+        let Some(page) = self.changes.page() else {
             return div();
         };
+        let data = page.data.clone();
         let weak = cx.weak_entity();
-        let selected = self.selected;
         let count = data.files.len();
         let mut bar = row()
             .px(px(8.))
@@ -88,8 +190,14 @@ impl Review {
             bar = bar.child(muted("Partial list", cx));
         }
         if count == 0 {
-            return bar.child(label(paths::relative(&self.cwd, &self.target)));
+            return bar.child(label(
+                page.target
+                    .as_deref()
+                    .map(|path| paths::relative(&self.cwd, path))
+                    .unwrap_or_else(|| "All files".into()),
+            ));
         }
+        let selected = page.target.clone();
         let picker = Button::new("changes")
             .small()
             .ghost()
@@ -98,47 +206,58 @@ impl Review {
             .dropdown_menu(move |mut menu, _, _| {
                 let all = weak.clone();
                 menu = menu
-                    .item(PopupMenuItem::new("All files").on_click(move |_, _, cx| {
-                        let _ = all.update(cx, |this, cx| this.select(None, cx));
-                    }))
+                    .item(
+                        PopupMenuItem::new("All files")
+                            .checked(selected.is_none())
+                            .on_click(move |_, _, cx| {
+                                let _ =
+                                    all.update(cx, |this, cx| this.load(Load::Select(None), cx));
+                            }),
+                    )
                     .separator();
-                for (ix, file) in data.files.iter().enumerate() {
+                for file in &data.files {
                     let weak = weak.clone();
+                    let path = snapshot::absolute(&data, file);
                     menu = menu.item(
                         PopupMenuItem::new(file.path.clone())
-                            .checked(selected == Some(ix))
+                            .checked(selected.as_ref() == Some(&path))
                             .on_click(move |_, _, cx| {
-                                let _ = weak.update(cx, |this, cx| this.select(Some(ix), cx));
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.load(Load::Select(Some(path.clone())), cx)
+                                });
                             }),
                     );
                 }
                 menu.scrollable(true).max_h(px(380.)).max_w(px(500.))
             });
-        let target = self.target.clone();
-        let title = if self.target == self.cwd {
-            let n = self
+        let title = if let Some(target) = &page.target {
+            paths::relative(&self.cwd, target)
+        } else {
+            let n = page
                 .prepared
                 .files
                 .iter()
-                .filter(|f| self.preferences.viewed.has(f))
+                .filter(|file| self.preferences.viewed.has(file))
                 .count();
             format!("{n} viewed")
-        } else {
-            paths::relative(&self.cwd, &target)
         };
         bar = bar.child(picker).child(label(title));
-        if let Some(ix) = selected
-            && let Some(data) = &self.snapshot
-        {
-            let file = &data.files[ix];
+        if let Some(file) = page.selected() {
             bar = bar.child(muted(file.status.clone(), cx));
-            if file.status != "deleted" {
-                bar = bar.child(tool("open-file", I::FilePen, "Open file", cx).on_click(
-                    cx.listener(move |_, _, _, cx| {
-                        cx.emit(InspectorEvent::OpenFile(target.clone()))
-                    }),
-                ));
-            }
+        }
+        if let Some(target) = page.open_path().map(str::to_owned) {
+            bar = bar.child(
+                tool("open-file", I::FilePen, "Open file", cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if this.active()
+                            && this.changes.page().and_then(snapshot::Page::open_path)
+                                == Some(target.as_str())
+                        {
+                            cx.emit(InspectorEvent::OpenFile(target.clone()));
+                        }
+                    },
+                )),
+            );
         }
         bar
     }
@@ -156,7 +275,7 @@ impl Review {
                 bar.child(self.base_picker(cx))
             })
             .child(div().flex_1())
-            .when(self.work.is_some() && self.state.is_none(), |bar| {
+            .when(matches!(self.changes.display, Display::Loading), |bar| {
                 bar.child(muted("Loading…", cx))
             })
             .child(
@@ -204,7 +323,7 @@ impl Review {
             )
             .child(
                 tool("reload", I::RefreshCw, "Refresh changes", cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.load(Load::Refresh, cx))),
             )
     }
 }
@@ -212,7 +331,7 @@ impl Review {
 impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.weak_entity();
-        let notices = self.prepared.clone();
+        let notices = self.changes.page().map(|page| page.prepared.clone());
         column()
             .track_focus(&self.focus)
             .size_full()
@@ -234,9 +353,7 @@ impl Render for Review {
                     ),
                 )
             })
-            .when_some(self.message.clone(), |view, text| {
-                view.child(hint("Changes", text, I::GitCompare, cx))
-            })
+            .children(self.placeholder(cx))
             .when_some(self.state.as_ref(), |view, state| {
                 view.child(
                     div().min_h_0().flex_1().w_full().child(
@@ -244,6 +361,7 @@ impl Render for Review {
                             .sticky_header(true)
                             .notice(move |file, _, cx| {
                                 notices
+                                    .as_ref()?
                                     .find(file.path())?
                                     .notice
                                     .map(|text| muted(text, cx))
@@ -263,12 +381,14 @@ impl Render for Review {
 fn viewed_button(weak: WeakEntity<Review>, path: SharedString, cx: &App) -> AnyElement {
     let checked = weak
         .read_with(cx, |review, _| {
-            let file = review.prepared.find(&path)?;
-            file.can_mark().then(|| review.preferences.viewed.has(file))
+            let prepared = &review.changes.page()?.prepared;
+            let file = prepared.find(&path)?;
+            file.can_mark()
+                .then(|| (review.preferences.viewed.has(file), prepared.clone()))
         })
         .ok()
         .flatten();
-    let Some(checked) = checked else {
+    let Some((checked, prepared)) = checked else {
         return div().into_any_element();
     };
     let (glyph, title, color) = if checked {
@@ -278,11 +398,9 @@ fn viewed_button(weak: WeakEntity<Review>, path: SharedString, cx: &App) -> AnyE
     };
     tool(format!("view-{path}"), glyph, title, cx)
         .text_color(color)
-        .role(Role::Button)
-        .aria_label(title)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            let _ = weak.update(cx, |this, cx| this.toggle_viewed(path.clone(), cx));
+            let _ = weak.update(cx, |this, cx| this.toggle_viewed(&path, &prepared, cx));
         })
         .into_any_element()
 }

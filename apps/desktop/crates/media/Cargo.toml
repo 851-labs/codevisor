@@ -1,0 +1,48 @@
+[package]
+name = "desktop-media"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+desktop-core.workspace = true
+desktop-ui = { workspace = true, features = ["x11"] }
+dirs = "6"
+gpui.workspace = true
+gpui-component.workspace = true
+gpui-kit-assets.workspace = true
+image = { version = "0.25", default-features = false, features = [
+  "gif",
+  "webp",
+  "png",
+  "jpeg",
+  "pnm"
+] }
+percent-encoding = "2"
+reqwest.workspace = true
+resvg = { version = "0.49", default-features = false, features = [
+  "text",
+  "system-fonts",
+  "raster-images"
+] }
+serde.workspace = true
+serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
+tempfile.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[build-dependencies]
+cc = "1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = "0.6"
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+webkit2gtk = { version = "3.1", features = ["v2_40"] }

@@ -1,8 +1,12 @@
 use super::{Source, links};
 use crate::{InspectorEvent, location::Location, paths, preview};
 use desktop_core::Client;
+use desktop_ui::{column, muted, row};
 use gpui::{prelude::*, *};
-use gpui_component::text::TextView;
+use gpui_component::{
+    clipboard::Clipboard,
+    text::{TextView, TextViewStyle},
+};
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Semaphore;
 
@@ -22,6 +26,7 @@ pub(super) struct Markup {
     location: Location,
     text: SharedString,
     html: bool,
+    scroll: ScrollHandle,
     images: HashMap<String, Entry>,
     permits: Arc<Semaphore>,
     remaining: usize,
@@ -56,6 +61,7 @@ impl Markup {
                 location: source.location.clone(),
                 text,
                 html,
+                scroll: source.markup_scroll.clone(),
                 images: HashMap::new(),
                 permits: Arc::new(Semaphore::new(3)),
                 remaining: IMAGE_BUDGET,
@@ -108,7 +114,7 @@ impl Render for Markup {
         let view = if self.html {
             TextView::html("html", self.text.clone())
         } else {
-            TextView::markdown("markdown", self.text.clone())
+            markdown(self.text.clone())
         };
         let images = cx.weak_entity();
         let owner = self.source.clone();
@@ -133,12 +139,51 @@ impl Render for Markup {
                     }
                 });
             });
-        div().id("markup").size_full().overflow_y_scroll().child(
-            desktop_ui::column()
-                .w_full()
-                .items_center()
-                .p(px(28.))
-                .child(div().w_full().max_w(px(860.)).child(view)),
-        )
+        div()
+            .id("markup")
+            .size_full()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .child(
+                column()
+                    .w_full()
+                    .items_center()
+                    .p(px(28.))
+                    .child(div().w_full().max_w(px(860.)).child(view)),
+            )
     }
+}
+
+fn markdown(text: SharedString) -> TextView {
+    let mut code = StyleRefinement::default()
+        .whitespace_nowrap()
+        .rounded(px(8.))
+        .pt(px(36.))
+        .px(px(10.))
+        .pb(px(10.));
+    code.overflow.x = Some(Overflow::Scroll);
+    let mut table = StyleRefinement::default();
+    table.overflow.x = Some(Overflow::Scroll);
+    TextView::markdown("markdown", text)
+        .style(TextViewStyle::default().code_block(code).table(table))
+        .code_block_actions(|block, _, cx| {
+            let language = block.lang().filter(|lang| !lang.is_empty());
+            row()
+                .gap(px(6.))
+                .child(
+                    muted(language.as_deref().unwrap_or("code").to_uppercase(), cx)
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .max_w(px(100.))
+                        .truncate(),
+                )
+                .child(
+                    Clipboard::new("copy-code")
+                        .label("Copy")
+                        .tooltip("Copy code")
+                        .accessibility_label("Copy code")
+                        .value(block.code())
+                        .on_copied(|_, _, cx| crate::clipboard::invalidate(cx)),
+                )
+        })
 }

@@ -45,12 +45,14 @@ This is a development client. Feature and visual parity with Swift have not been
 
 ## Alpha coverage and limits
 
-The default build includes the workspace sidebar, split panes, chat, transcript, project and worktree creation, files and Git inspector, terminal, embedded browser, Bots, account and machine views, settings, and notifications. Use the command palette in the sidebar to see available actions. The browser needs WebKitGTK 4.1 version 2.42 or newer on Linux and an X11 window for embedding.
+The default build includes the workspace sidebar, split panes, chat, transcript, project and worktree creation, files and Git inspector, terminal, embedded browser, Bots, account and machine views, settings, and notifications. Use the command palette in the sidebar to see available actions. On Linux, the browser needs WebKitGTK 4.1 version 2.42 or newer. Browser pages are embedded on X11 and open in a companion window on native Wayland.
 
-- To exercise account sign-in in a debug build, set `CODEVISOR_DESKTOP_CLOUD` to your development Cloud URL. The launcher registers a worktree-specific callback scheme on macOS. Windows and Linux callback registration is incomplete.
+- To exercise account sign-in in a debug build, set `CODEVISOR_DESKTOP_CLOUD` to your development Cloud URL. The launcher registers a worktree-specific callback scheme on macOS. On Windows and Linux, use the sign-in link setting to register the current profile.
 - Direct server connections work independently of account sign-in. Enable `--features relay` to connect to a Cloud machine using its pinned identity. Use the worktree Cloud for testing.
 - For voice calls, screen sharing and the simulator, use `node apps/desktop/dev.mjs run --features relay,screen,voice`. This pulls in the WebRTC and media stacks and requires compatible server features. These are experimental paths.
-- Layouts and draft text persist in the Rust profile. Workspace sections and workspace ordering sync over the server. Pins, row details, and grouping are local to this profile. Native menus, keyboard shortcuts, accessibility, browser downloads, plug-in behavior, media previews and system integrations need further comparison with Swift.
+- Layouts and draft text persist in the Rust profile. Workspace sections and workspace ordering sync over the server. Pins, row details, and grouping are stored in the profile and can sync with a verified local development server. Native menus, keyboard shortcuts, accessibility, browser downloads, plug-in behavior, media previews and system integrations need further comparison with Swift.
+- Open Settings with Command-comma on macOS or Ctrl-comma on Linux and Windows. General, Notifications and Shortcuts work before connecting. After a connection is established, machine pages use its approved routes. Closing the main window on macOS keeps the app running. Use Command-Q to quit.
+- Server-driven window and pane controls currently require macOS. The shared client-control API has no Linux or Windows client kind.
 - This client has its own local settings. It has no auto-updater or production startup integration. The Swift clients remain the reference for interaction and appearance.
 
 For a local regression run with the default app features, use the commands below. The last command reads from the running worktree server.
@@ -64,6 +66,6 @@ node apps/desktop/dev.mjs test --locked -p desktop-core --test development -- --
 
 GPUI owns the UI thread. Enter the Tokio runtime for I/O and only block on shutdown after GPUI returns. Running the event loop inside one Tokio task exhausts its cooperative polling budget and can leave the window spinning while it waits for ready events.
 
-The Linux browser uses a child X11 window. Unmap and flush it before dropping the last GTK event pump. On macOS, the native browser and download bridges return retained objects. Release each exactly once, including on cancellation. Copy borrowed strings during callbacks, keep UI objects on the main thread, and complete each native download decision once. On Windows the WebRTC archive uses the static MSVC runtime, so keep the client and its native dependencies on the same runtime.
+On X11 the Linux browser uses a child window. Unmap and flush it before dropping the last GTK event pump. On macOS, the native browser and download bridges return retained objects. Release each exactly once, including on cancellation. Copy borrowed strings during callbacks, keep UI objects on the main thread, and complete each native download decision once. On Windows the WebRTC archive uses the static MSVC runtime, so keep the client and its native dependencies on the same runtime.
 
 Use disposable profiles for sign-in tests. Keep credentials, signed URLs and response bodies out of diagnostic output. Approving a device can claim the code even on a GET request. Only initiate the request after an explicit user decision.

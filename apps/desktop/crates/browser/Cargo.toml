@@ -8,8 +8,9 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 async-channel.workspace = true
+base64.workspace = true
 desktop-core.workspace = true
-desktop-ui.workspace = true
+desktop-ui = { workspace = true, features = ["x11"] }
 futures.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true
@@ -17,6 +18,13 @@ gpui-kit-assets.workspace = true
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+image = { version = "0.25", default-features = false, features = [
+  "gif",
+  "ico",
+  "jpeg",
+  "png",
+  "webp"
+] }
 subtle = "2"
 reqwest.workspace = true
 serde.workspace = true
@@ -39,8 +47,8 @@ webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.19"
 raw-window-handle = "0.6"
+gtk = "0.19"
 soup3 = "0.9"
 javascriptcore = { package = "javascriptcore-rs", version = "2" }
 webkit2gtk = { version = "3.1", features = ["v2_40"] }

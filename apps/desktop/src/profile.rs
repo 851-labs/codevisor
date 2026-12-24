@@ -1,24 +1,37 @@
 mod credentials;
+mod directory;
+use desktop_core::profile_path as paths;
+pub(crate) use directory::{Directory, ResetTarget};
+#[cfg(target_os = "macos")]
+pub(crate) mod launch;
+mod reset;
+mod restoration;
+mod storage;
 use crate::{drafts::Drafts, layout::Layout};
 use anyhow::{Context, Result};
 use credentials::Credentials;
 pub(crate) use credentials::SavedServer;
+pub(crate) use restoration::Replacement;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
 };
-use tokio::sync::watch;
+pub(crate) use storage::Receipts;
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub settings: desktop_settings::SettingsPreferences,
+    pub welcomed: bool,
+    pub voice_panel: Option<[f32; 2]>,
+    pub direct_paths: bool,
+    pub preference_device: Option<uuid::Uuid>,
     pub project_choices: desktop_projects::ProjectPreferences,
     pub last_server: Option<String>,
+    pub pending_credentials: restoration::PendingCredentials,
     pub remembered: BTreeMap<String, SavedServer>,
     pub cloud_origin: Option<String>,
     pub device_origins: BTreeSet<String>,
@@ -30,6 +43,9 @@ pub struct Preferences {
 pub struct ServerState {
     pub sidebar: bool,
     pub inspector: bool,
+    pub inspector_tab: desktop_inspector::InspectorTab,
+    pub inspector_collapsed: Vec<String>,
+    pub recent_files: desktop_inspector::FileRecents,
     pub sidebar_width: f32,
     pub inspector_width: f32,
     pub pinned: BTreeSet<String>,
@@ -38,18 +54,30 @@ pub struct ServerState {
     pub row_details: BTreeSet<RowDetail>,
     pub collapsed: BTreeSet<String>,
     pub selected: Option<String>,
-    pub new_tabs: Vec<crate::layout::NewTab>,
+    #[serde(alias = "new_tabs")]
+    pub local_tabs: Vec<crate::layout::LocalTab>,
+    pub previews: BTreeMap<String, Preview>,
+    pub plugin_owners: BTreeMap<String, String>,
     pub layouts: BTreeMap<String, Layout>,
     pub preferred_model: Option<(String, String)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Preview {
+    pub pane: String,
+    pub path: String,
 }
 
 impl Default for ServerState {
     fn default() -> Self {
         Self {
-            sidebar: false,
+            sidebar: true,
             inspector: false,
+            inspector_tab: Default::default(),
+            inspector_collapsed: Default::default(),
+            recent_files: Default::default(),
             sidebar_width: 270.0,
-            inspector_width: 320.0,
+            inspector_width: 260.0,
             pinned: Default::default(),
             grouping: Grouping::Flat,
             group_order: Vec::new(),
@@ -59,7 +87,9 @@ impl Default for ServerState {
                 .collect(),
             collapsed: ["Archived".to_owned()].into(),
             selected: None,
-            new_tabs: Vec::new(),
+            local_tabs: Vec::new(),
+            previews: BTreeMap::new(),
+            plugin_owners: Default::default(),
             layouts: Default::default(),
             preferred_model: None,
         }
@@ -103,85 +133,62 @@ pub struct Profile {
     pub preferences: Preferences,
     pub drafts: Drafts,
     pub dir: PathBuf,
-    saving: watch::Sender<Arc<Preferences>>,
+    pub(crate) directory: Directory,
+    saving: storage::Storage,
+    reset: Option<reset::Reset>,
 }
 
 pub struct Writer {
     credentials: tokio::task::JoinHandle<()>,
     preferences: tokio::task::JoinHandle<()>,
     drafts: tokio::task::JoinHandle<()>,
-    _lock: fs::File,
 }
 
 impl Profile {
-    pub fn load() -> Result<(Self, Writer)> {
-        let dir = match env::var_os("CODEVISOR_DESKTOP_DATA") {
-            Some(path) => PathBuf::from(path),
-            None => dirs::data_local_dir()
-                .context("Missing local app data directory")?
-                .join("Codevisor Rust Alpha"),
-        };
-        Self::open(dir)
+    pub fn location() -> Result<PathBuf> {
+        paths::configured()
     }
 
-    fn open(dir: PathBuf) -> Result<(Self, Writer)> {
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.create(&dir)?;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(dir.join("client.lock"))?;
-        lock.try_lock()
-            .context("This Rust profile is already open. Choose a different --profile.")?;
+    pub fn open(dir: PathBuf) -> Result<(Self, Writer)> {
+        let directory = directory::lock(&dir)?;
+        let dir = directory.checked()?.to_owned();
         let path = dir.join("profile.json");
-        let settings = if path.try_exists()? {
+        let reset = reset::Reset::load(&dir)?;
+        let settings = if reset.is_none() && path.try_exists()? {
             let data = fs::read(&path)?;
             serde_json::from_slice(&data).context("Could not read the desktop profile")?
         } else {
             Preferences::default()
         };
-        let (drafts, draft_writer) = Drafts::load(&dir)?;
-        let (credentials, credential_writer) = Credentials::new(&dir);
-        let (saving, mut receiver) = watch::channel(Arc::new(settings));
-        let preferences = receiver.borrow().as_ref().clone();
-        let handle = desktop_core::spawn(async move {
-            while receiver.changed().await.is_ok() {
-                let current = receiver.borrow_and_update().clone();
-                let path = path.clone();
-                let result = tokio::task::spawn_blocking(move || write(&current, &path)).await;
-                if let Ok(Err(error)) = result {
-                    eprintln!("Cannot save desktop preferences. {error}");
-                }
-            }
-        });
+        let (drafts, draft_writer) = Drafts::open(directory.clone())?;
+        let preferences = settings;
+        let (saving, handle) = storage::Storage::start(directory.clone(), &preferences);
+        let (credentials, credential_writer) = Credentials::new(directory.clone(), saving.clone())?;
         Ok((
             Self {
                 window_identity: desktop_control::WindowIdentity::new(),
                 credentials,
                 preferences,
                 dir,
+                directory,
                 drafts,
                 saving,
+                reset,
             },
             Writer {
                 preferences: handle,
                 drafts: draft_writer,
                 credentials: credential_writer,
-                _lock: lock,
             },
         ))
     }
 
     pub fn save(&self) {
-        self.saving.send_replace(Arc::new(self.preferences.clone()));
+        self.saving.save(self.preferences.clone());
+    }
+
+    pub fn flush(&self) -> impl Future<Output = Result<()>> + use<> {
+        self.saving.flush()
     }
 }
 
@@ -196,7 +203,7 @@ impl Writer {
 
 pub(crate) fn write(data: &impl Serialize, path: &Path) -> Result<()> {
     let folder = path.parent().context("Invalid desktop profile path")?;
-    fs::create_dir_all(folder)?;
+    paths::profile_directory(folder)?;
     let mut staged = tempfile::NamedTempFile::new_in(folder)?;
     serde_json::to_writer(&mut staged, data)?;
     staged.flush()?;
@@ -211,14 +218,68 @@ mod tests {
     async fn two_instances_cannot_overwrite_the_same_desktop_profile() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let (profile, writer) = Profile::open(dir.path().into())?;
-        assert!(Profile::open(dir.path().into()).is_err());
-        let (other, second) = Profile::open(dir.path().join("other"))?;
+        let locked = Profile::open(dir.path().into()).err().unwrap();
+        assert!(matches!(
+            locked.downcast_ref::<fs::TryLockError>(),
+            Some(fs::TryLockError::WouldBlock)
+        ));
+        assert!(Profile::open(dir.path().join("FileDrafts/other")).is_err());
+        assert!(!dir.path().join("FileDrafts").exists());
+        let sibling = tempfile::tempdir()?;
+        let (other, second) = Profile::open(sibling.path().into())?;
         drop((profile, other));
         writer.finish().await;
         second.finish().await;
         let (profile, writer) = Profile::open(dir.path().into())?;
         drop(profile);
         writer.finish().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_late_draft_writer_keeps_the_profile_locked_after_window_close() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (profile, writer) = Profile::open(temp.path().into())?;
+        let drafts = profile.drafts.clone();
+        drop(profile);
+        assert!(Profile::open(temp.path().into()).is_err());
+        drop(drafts);
+        writer.finish().await;
+        let (profile, writer) = Profile::open(temp.path().into())?;
+        drop(profile);
+        writer.finish().await;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn moving_another_profile_into_an_open_profile_cannot_redirect_writes() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("first");
+        let other = temp.path().join("second");
+        let (mut profile, writer) = Profile::open(root.clone())?;
+        let (replacement, second) = Profile::open(other.clone())?;
+        replacement.save();
+        replacement.flush().await?;
+        drop(replacement);
+        second.finish().await;
+        let data = fs::read(other.join("profile.json"))?;
+        fs::write(other.join("drafts.json"), br#"{"saved":{}}"#)?;
+        let target = profile.directory.clone().prepare_reset()?;
+        fs::rename(&root, temp.path().join("moved"))?;
+        fs::rename(&other, &root)?;
+        assert!(profile.begin_reset(target).is_err());
+        assert!(!profile.reset_pending());
+        profile.preferences.welcomed = true;
+        profile.save();
+        assert!(profile.flush().await.is_err());
+        assert!(profile.drafts.clear().is_err());
+        assert!(profile.drafts.cleared().await.is_err());
+        drop(profile);
+        writer.finish().await;
+        assert!(!root.join("pending-reset.json").exists());
+        assert_eq!(fs::read(root.join("profile.json"))?, data);
+        assert_eq!(fs::read(root.join("drafts.json"))?, br#"{"saved":{}}"#);
         Ok(())
     }
 

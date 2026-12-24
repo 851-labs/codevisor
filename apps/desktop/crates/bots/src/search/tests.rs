@@ -4,6 +4,7 @@ fn choice(id: &str, name: &str, enabled: bool) -> Choice {
     Choice {
         id: id.into(),
         name: name.into(),
+        machine: None,
         enabled,
         checked: false,
         icon: IconName::Bot,
@@ -110,5 +111,53 @@ fn a_live_roster_update_preserves_the_highlight_by_bot_id_or_moves_to_a_visible_
     ]);
     assert_eq!(highlighted(&results), Some("a"));
     results.replace(vec![choice("b", "Evening", true)]);
+    assert_eq!(highlighted(&results), None);
+}
+
+#[test]
+fn starring_machines_preserves_the_search_target_and_restores_fleet_order_when_removed() {
+    let mut results = Results::new(
+        Kind::Machines,
+        vec![
+            Choice::machine("desk", "Lab Desktop", true, "desk"),
+            Choice::machine("pc", "Lab PC", true, "desk"),
+            Choice::machine("mac", "Lab Mac", false, "desk"),
+            Choice::machine("studio", "Studio", true, "desk"),
+        ],
+    );
+    results.filter("lab");
+    results.navigate(Movement::Down);
+    assert_eq!(highlighted(&results), Some("pc"));
+    results.set_favorites(&["missing".into(), "mac".into(), "pc".into()]);
+    assert_eq!(results.rows.len(), 3);
+    assert_eq!(results.choice(0).unwrap().id, "mac");
+    assert_eq!(results.choice(1).unwrap().id, "pc");
+    assert!(results.choice(2).unwrap().checked);
+    assert_eq!(highlighted(&results), Some("pc"));
+    results.navigate(Movement::First);
+    assert_eq!(highlighted(&results), Some("pc"));
+    results.set_favorites(&[]);
+    assert_eq!(results.choice(0).unwrap().id, "desk");
+    assert_eq!(highlighted(&results), Some("pc"));
+}
+
+#[test]
+fn duplicate_names_and_ids_stay_on_the_chosen_machine_after_a_refresh() {
+    let on = |machine: &str, label: &str| {
+        let mut bot = choice(
+            &crate::conversation::qualified(machine, "bot"),
+            "Helper",
+            true,
+        );
+        bot.machine = Some(label.to_owned());
+        bot
+    };
+    let mut results = Results::new(Kind::Bots, vec![on("desk", "Studio"), on("mac", "Café")]);
+    results.navigate(Movement::Down);
+    results.replace(vec![on("mac", "Café"), on("desk", "Studio")]);
+    assert_eq!(highlighted(&results), Some("mac|bot"));
+    results.filter("cafe");
+    assert_eq!(highlighted(&results), Some("mac|bot"));
+    results.replace(vec![on("desk", "Studio")]);
     assert_eq!(highlighted(&results), None);
 }

@@ -1,3 +1,11 @@
+mod palette;
+mod results;
+mod shortcuts;
+mod view;
+
+pub(crate) use palette::Palette;
+pub(crate) use results::{Choice, Glyph, Section};
+
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
     Context, Entity, EventEmitter, Focusable, FontWeight, IntoElement, KeyDownEvent, Render, Role,
@@ -73,10 +81,15 @@ impl Picker {
         self.input.update(cx, |field, cx| field.focus(window, cx));
     }
 
-    pub fn extend(&mut self, items: impl IntoIterator<Item = Item>, cx: &mut Context<Self>) {
+    pub fn replace_after(&mut self, keep: usize, items: Vec<Item>, cx: &mut Context<Self>) {
+        self.items.truncate(keep);
         self.items.extend(items);
         let query = self.input.read(cx).value().to_lowercase();
-        let selected = self.matches.get(self.cursor).copied();
+        let selected = self
+            .matches
+            .get(self.cursor)
+            .copied()
+            .filter(|index| *index < keep);
         self.matches = rank(&self.items, &query);
         self.cursor = selected
             .and_then(|i| self.matches.iter().position(|p| *p == i))
@@ -255,7 +268,7 @@ fn rank(items: &[Item], query: &str) -> Vec<usize> {
 mod tests {
     use super::*;
     #[test]
-    fn command_search_prefers_prefixes_and_includes_aliases() {
+    fn plain_picker_search_prefers_prefixes_and_includes_aliases() {
         let items = [
             Item::new("Split right", ""),
             Item::new("Right inspector", "").terms("Files"),

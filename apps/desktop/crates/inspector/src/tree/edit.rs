@@ -11,6 +11,13 @@ pub(super) enum Edit {
 }
 
 impl Edit {
+    pub(super) fn available(&self, model: &Model) -> bool {
+        match self {
+            Self::Rename(path) => model.index(path).is_some(),
+            Self::File(folder) | Self::Folder(folder) => model.available(folder, true),
+        }
+    }
+
     pub fn title(&self) -> &'static str {
         match self {
             Self::File(_) => "New File",
@@ -91,6 +98,7 @@ impl Tree {
         if self.busy {
             return;
         }
+        self.discard_stale_form();
         let Some(edit) = self.form.clone() else {
             return;
         };
@@ -132,21 +140,20 @@ impl Tree {
                             .map(str::to_owned)
                             .unwrap_or(target);
                         if let Edit::Rename(old) = &edit {
-                            let expanded = this.model.open.contains(old);
-                            this.model.invalidate(old);
-                            if expanded {
-                                this.model.open.insert(target.clone());
-                            }
+                            this.changed(
+                                Change::Renamed {
+                                    from: old.clone(),
+                                    to: target.clone(),
+                                },
+                                cx,
+                            );
                             this.model.select_path(&target);
                             cx.emit(FileRoute::Renamed {
                                 from: old.clone(),
                                 to: target.clone(),
                             });
                         }
-                        let folder = paths::parent(&target);
-                        if folder != this.model.root {
-                            this.model.open.insert(folder.to_owned());
-                        }
+                        this.model.expand_folder(paths::parent(&target));
                         this.refresh(cx);
                         if matches!(edit, Edit::File(_)) {
                             cx.emit(InspectorEvent::OpenFile(target));
@@ -160,62 +167,13 @@ impl Tree {
         cx.notify();
     }
 
-    pub(super) fn delete(
-        &mut self,
-        items: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy || items.is_empty() {
-            return;
-        }
-        let title = if items.len() == 1 {
-            format!("Delete “{}”?", paths::name(&items[0]))
-        } else {
-            format!("Delete {} items?", items.len())
-        };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &title,
-            Some("Files and folders are deleted permanently on the machine. You can’t undo this."),
-            &[
-                PromptButton::Cancel("Cancel".into()),
-                PromptButton::Other("Delete".into()),
-            ],
-            cx,
-        );
-        cx.spawn(async move |weak, cx| {
-            if answer.await != Ok(1) {
-                return;
-            }
-            let _ = weak.update(cx, |this, cx| {
-                if this.busy {
-                    return;
-                }
-                this.busy = true;
-                let client = this.client.clone();
-                let body = json!({"paths":items});
-                run(
-                    cx,
-                    async move { client.post::<Value>("/v1/fs/delete", &body).await },
-                    move |this, result, cx| {
-                        this.busy = false;
-                        for path in items {
-                            this.model.invalidate(&path);
-                        }
-                        this.refresh(cx);
-                        this.message = result.err().map(|err| err.to_string());
-                    },
-                )
-                .detach();
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn upload(&mut self, folder: String, files: Vec<PathBuf>, cx: &mut Context<Self>) {
         if self.busy || folder.is_empty() || files.is_empty() {
+            return;
+        }
+        if !self.model.available(&folder, true) {
+            self.message = Some("The upload folder changed. Choose a folder again.".into());
+            cx.notify();
             return;
         }
         self.busy = true;
@@ -225,8 +183,8 @@ impl Tree {
             transfer::upload(self.client.clone(), folder.clone(), files),
             move |this, result, cx| {
                 this.busy = false;
-                if folder != this.model.root {
-                    this.model.open.insert(folder);
+                if result.is_ok() {
+                    this.model.expand_folder(&folder);
                 }
                 this.refresh(cx);
                 this.message = Some(match result {
@@ -277,23 +235,6 @@ impl Tree {
             tree.message = error;
         });
         cx.notify();
-    }
-
-    pub(super) fn download(&mut self, entry: &Entry, cx: &mut Context<Self>) {
-        let (resource, name) = if entry.is_directory {
-            ("archive", format!("{}.tar", entry.name))
-        } else {
-            ("file", entry.name.clone())
-        };
-        transfer::download(
-            self.client.clone(),
-            paths::fs(resource, &entry.path),
-            &name,
-            cx,
-            |this, result, cx| {
-                this.message = transfer::reveal(result, cx);
-            },
-        );
     }
 }
 

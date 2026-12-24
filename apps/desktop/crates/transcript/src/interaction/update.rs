@@ -74,7 +74,9 @@ impl History {
 
     fn question_index(&self, key: &str) -> Option<usize> {
         self.turns.iter().rposition(|t| {
-            t.item.origin.as_deref() != Some("event") && t.item.cards().any(|c| c.key == key)
+            !t.is_marker()
+                && t.item.origin.as_deref() != Some("event")
+                && t.item.cards().any(|c| c.key == key)
         })
     }
 

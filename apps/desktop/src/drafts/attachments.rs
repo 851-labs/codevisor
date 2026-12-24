@@ -1,0 +1,141 @@
+use super::{
+    Database,
+    paths::{Kind, canonical_id, check_parent, move_to_backup, sync_directory},
+};
+use anyhow::{Context, Result, ensure};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+pub(super) struct Attachments {
+    directory: PathBuf,
+    folders: Vec<StagedFolder>,
+}
+
+impl Attachments {
+    pub fn read(directory: PathBuf) -> Result<Self> {
+        Self::scan(directory, &BTreeSet::new())
+    }
+
+    pub fn unreferenced(directory: PathBuf, data: &Database) -> Result<Self> {
+        let referenced = data
+            .values()
+            .flat_map(|machine| machine.home.iter().chain(machine.panes.values()))
+            .flat_map(|draft| draft.files.iter().map(|file| file.id))
+            .collect();
+        Self::scan(directory, &referenced)
+    }
+
+    fn scan(directory: PathBuf, referenced: &BTreeSet<Uuid>) -> Result<Self> {
+        let mut folders = Vec::new();
+        match Kind::at(&directory)? {
+            Kind::Missing => return Ok(Self { directory, folders }),
+            Kind::Directory => (),
+            _ => anyhow::bail!("Unexpected draft attachments directory"),
+        }
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            if let Some(id) = entry.file_name().to_str().and_then(canonical_id)
+                && !referenced.contains(&id)
+                && let Some(folder) = StagedFolder::read(entry.path())?
+            {
+                folders.push(folder);
+            }
+        }
+        Ok(Self { directory, folders })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.folders.is_empty()
+    }
+
+    pub fn preserve(self, backup: &Path) -> Result<()> {
+        match Kind::at(backup)? {
+            Kind::Missing if self.is_empty() => return remove_if_empty(&self.directory),
+            Kind::Missing => {
+                fs::create_dir(backup)?;
+                sync_directory(backup.parent().context("Missing draft profile directory")?)?;
+            }
+            Kind::Directory => (),
+            _ => anyhow::bail!("Unexpected draft attachment backup"),
+        }
+        for folder in self.folders {
+            let name = folder
+                .directory
+                .file_name()
+                .context("Missing attachment ID")?;
+            move_to_backup(&folder.directory, Kind::Directory, &backup.join(name))?;
+        }
+        sync_directory(backup)?;
+        if Kind::at(&self.directory)? == Kind::Directory {
+            sync_directory(&self.directory)?;
+        }
+        remove_if_empty(&self.directory)
+    }
+
+    pub fn remove_orphans(self) {
+        for folder in self.folders {
+            let _ = folder.remove();
+        }
+    }
+
+    pub fn clear(self) -> Result<()> {
+        for folder in self.folders {
+            folder.remove()?;
+        }
+        remove_if_empty(&self.directory)
+    }
+}
+
+struct StagedFolder {
+    directory: PathBuf,
+    file: Option<PathBuf>,
+}
+
+impl StagedFolder {
+    fn read(directory: PathBuf) -> Result<Option<Self>> {
+        if Kind::at(&directory)? != Kind::Directory {
+            return Ok(None);
+        }
+        let mut entries = fs::read_dir(&directory)?;
+        let file = entries.next().transpose()?.map(|entry| entry.path());
+        if entries.next().transpose()?.is_some() {
+            return Ok(None);
+        }
+        if let Some(path) = &file
+            && Kind::at(path)? != Kind::File
+        {
+            return Ok(None);
+        }
+        Ok(Some(Self { directory, file }))
+    }
+
+    fn remove(self) -> Result<()> {
+        check_parent(&self.directory)?;
+        ensure!(
+            Kind::at(&self.directory)? == Kind::Directory,
+            "Draft attachment has changed"
+        );
+        if let Some(path) = self.file {
+            ensure!(
+                Kind::at(&path)? == Kind::File,
+                "Draft attachment has changed"
+            );
+            fs::remove_file(path)?;
+        }
+        fs::remove_dir(self.directory)?;
+        Ok(())
+    }
+}
+
+fn remove_if_empty(directory: &Path) -> Result<()> {
+    if Kind::at(directory)? == Kind::Directory
+        && fs::read_dir(directory)?.next().transpose()?.is_none()
+    {
+        fs::remove_dir(directory)?;
+    }
+    Ok(())
+}

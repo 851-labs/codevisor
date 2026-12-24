@@ -6,6 +6,7 @@ use gpui::{AnyElement, Context, Entity, FontWeight, Window, div, prelude::*, px}
 
 pub(super) struct Archive {
     id: String,
+    connection: desktop_core::ConnectionId,
     pub transcript: Entity<TranscriptPane>,
 }
 
@@ -21,16 +22,23 @@ impl Desk {
         if let Some(ws) = self.workspace() {
             w.set_window_title(&ws.name);
         }
-        let session = self.current().and_then(Pane::session_id).filter(|id| {
-            self.nav
-                .session(id)
-                .and_then(|s| s.agent_session_id.as_deref())
-                .is_some_and(|id| !id.is_empty())
-        });
-        if session != self.archived_chat.as_ref().map(|a| a.id.as_str()) {
-            self.archived_chat = session.map(|id| Archive {
-                id: id.to_owned(),
-                transcript: cx.new(|cx| TranscriptPane::new(self.client.clone(), id.into(), w, cx)),
+        let session = self
+            .current()
+            .and_then(|pane| self.chat_owner(pane, cx))
+            .filter(|(_, session)| {
+                session
+                    .agent_session_id
+                    .as_deref()
+                    .is_some_and(|id| !id.is_empty())
+            });
+        let key = session
+            .as_ref()
+            .map(|(client, session)| (client.connection_id(), &session.id));
+        if key != self.archived_chat.as_ref().map(|a| (a.connection, &a.id)) {
+            self.archived_chat = session.map(|(client, session)| Archive {
+                connection: client.connection_id(),
+                id: session.id.clone(),
+                transcript: cx.new(|cx| TranscriptPane::new(client, session.id, w, cx)),
             });
         }
         if focus && self.overlay.is_none() {

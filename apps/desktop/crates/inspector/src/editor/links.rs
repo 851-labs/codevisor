@@ -32,12 +32,34 @@ pub(super) fn markdown_body(text: &str) -> &str {
 
 pub(super) fn route(source: &Location, target: &str) -> Option<FileRoute> {
     let (file, line) = resolve(source, target)?;
+    Some(reveal(file, line))
+}
+
+impl FileRoute {
+    pub fn from_document(root: &str, decoded: &str, line: Option<u32>) -> Option<Self> {
+        if decoded.is_empty() || decoded.chars().any(char::is_control) {
+            return None;
+        }
+        let file = if decoded.starts_with("https://") {
+            let file = Location::new("", decoded);
+            file.saved().then_some(file)?
+        } else {
+            if decoded.starts_with("//") || decoded.starts_with(r"\\") || decoded.contains("://") {
+                return None;
+            }
+            Location::new("", &normalize(root, decoded)?)
+        };
+        Some(reveal(file, line))
+    }
+}
+
+fn reveal(file: Location, line: Option<u32>) -> FileRoute {
     let rendered = line.is_none() && has_markup(file.name());
-    Some(FileRoute::Reveal {
+    FileRoute::Reveal {
         path: file.path,
         line,
         rendered,
-    })
+    }
 }
 
 pub(super) fn image(source: &Location, target: &str) -> Option<Location> {
@@ -49,15 +71,15 @@ pub(super) fn image(source: &Location, target: &str) -> Option<Location> {
 }
 
 fn resolve(source: &Location, target: &str) -> Option<(Location, Option<u32>)> {
-    if target.starts_with("https://") {
-        let file = Location::new("", target);
-        return file.saved().then_some((file, None));
-    }
     let (raw, anchor) = target
         .split_once('#')
         .map_or((target, None), |(raw, fragment)| {
             (raw, fragment_line(fragment))
         });
+    if raw.starts_with("https://") {
+        let file = Location::new("", raw);
+        return file.saved().then_some((file, anchor));
+    }
     let (raw, line) = numbered_path(raw);
     let file_url = raw.starts_with("file:///");
     let raw = if file_url {
@@ -170,7 +192,7 @@ fn numbered_path(path: &str) -> (&str, Option<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::location::attachment_target;
+    use desktop_media::attachment_target;
 
     #[test]
     fn frontmatter_is_removed_only_if_the_leading_block_closes() {
@@ -226,6 +248,69 @@ mod tests {
                 }),
                 "{target}"
             );
+        }
+    }
+
+    #[test]
+    fn attachment_links_reuse_the_same_file_and_show_source_for_line_anchors() {
+        let source = Location::new("", "/repo/doc.md");
+        let attachment = attachment_target("example", "C++ #1.md", "").unwrap();
+        for (fragment, line, rendered) in [("#L12-L14", Some(12), false), ("#overview", None, true)]
+        {
+            assert_eq!(
+                route(&source, &format!("{attachment}{fragment}")),
+                Some(FileRoute::Reveal {
+                    path: attachment.clone(),
+                    line,
+                    rendered,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn opening_decoded_chat_links_preserves_literal_names_and_line_numbers() {
+        let saved = attachment_target("test", "nested/README.md", "").unwrap();
+        for (root, input, line, path, rendered) in [
+            (
+                "/repo",
+                "./docs/index.md",
+                None,
+                "/repo/docs/index.md",
+                true,
+            ),
+            ("/repo", "index.md", Some(14), "/repo/index.md", false),
+            ("/repo", "a#L23", None, "/repo/a#L23", false),
+            ("/repo", "name:45", None, "/repo/name:45", false),
+            ("/repo", "a%25.md", None, "/repo/a%25.md", true),
+            (
+                r"C:\work",
+                r"dir\file.rs",
+                Some(5),
+                "C:/work/dir/file.rs",
+                false,
+            ),
+            ("/repo", saved.as_str(), None, saved.as_str(), true),
+        ] {
+            assert_eq!(
+                FileRoute::from_document(root, input, line),
+                Some(FileRoute::Reveal {
+                    path: path.into(),
+                    line,
+                    rendered,
+                }),
+                "{input}"
+            );
+        }
+        for invalid in [
+            "",
+            "//share/f",
+            r"\\network\host",
+            "https://example.org",
+            "a\nb",
+            "file://remote/a",
+        ] {
+            assert_eq!(FileRoute::from_document("/repo", invalid, None), None);
         }
     }
 

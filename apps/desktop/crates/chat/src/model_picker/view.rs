@@ -1,0 +1,311 @@
+use desktop_ui::{column, icon, row};
+use gpui::{
+    Context, Div, ElementId, FontWeight, Pixels, Render, Role, Stateful, Window, div, list,
+    prelude::*, px, relative,
+};
+use gpui_component::{
+    ActiveTheme, Sizable,
+    input::Input,
+    menu::{ContextMenuExt, PopupMenuItem},
+    scroll::Scrollbar,
+    tooltip::Tooltip,
+};
+use gpui_kit_assets::IconName;
+
+use super::{ModelPicker, PickerEvent, PickerKind, keys, preferences::ModelKey, results::Section};
+
+const ROW: f32 = 24.;
+const HEADING: f32 = 27.;
+const DIVIDER: f32 = 11.;
+const MAX_HEIGHT: f32 = 430.;
+const EMPTY_HEIGHT: f32 = 64.;
+const MIN_WIDTH: f32 = 220.;
+const MAX_WIDTH: f32 = 402.;
+const ROW_PADDING_AND_CHECK: f32 = 68.;
+const STAR_WIDTH: f32 = 22.;
+
+impl super::results::Results {
+    pub(super) fn popup_width(&self, window: &Window) -> Pixels {
+        let style = window.text_style();
+        let measure = |text: &str, size| {
+            let line = text.lines().next().unwrap_or_default();
+            window
+                .text_system()
+                .layout_line(line, px(size), &[style.to_run(line.len())], None)
+                .width
+        };
+        let limit = (window.viewport_size().width - px(24.)).clamp(px(1.), px(MAX_WIDTH));
+        let mut width = px(MIN_WIDTH);
+        for item in &self.visible {
+            let row = &self.menu.rows[item.index];
+            let mut fit = px(ROW_PADDING_AND_CHECK) + measure(&row.title, 13.);
+            if row.key.is_some() {
+                fit += px(STAR_WIDTH);
+            }
+            if item.section != Section::Regular {
+                fit += measure(&row.group, 12.);
+            }
+            if !row.detail.is_empty() {
+                fit += measure(&row.detail, 12.);
+            }
+            width = width.max(fit);
+            if width >= limit {
+                return limit;
+            }
+        }
+        width.ceil().min(limit)
+    }
+}
+
+impl Render for ModelPicker {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let search = self.kind().placeholder();
+        let limit = (window.viewport_size().height - px(24.)).clamp(px(1.), px(MAX_HEIGHT));
+        keys::bindings(column(), cx)
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            .max_h(limit)
+            .text_size(px(13.))
+            .p(px(5.))
+            .gap(px(4.))
+            .child(
+                Input::new(&self.search)
+                    .small()
+                    .h(px(28.))
+                    .flex_none()
+                    .aria_label(search)
+                    .cleanable(true)
+                    .prefix(icon(IconName::Search, 14.).text_color(cx.theme().muted_foreground)),
+            )
+            .child(self.list(cx))
+            .when(self.results.has_footer(), |view| {
+                view.child(self.footer(cx))
+            })
+    }
+}
+
+impl ModelPicker {
+    fn list(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let count = self.results.visible.len();
+        let total = self.results.menu.rows.len();
+        let heading_count = self.results.full_heading_count;
+        let height = if total == 0 {
+            EMPTY_HEIGHT
+        } else {
+            ROW * total as f32
+                + HEADING * heading_count as f32
+                + DIVIDER * heading_count.saturating_sub(1) as f32
+        };
+        let list = list(
+            self.scroll.clone(),
+            cx.processor(|this, index, _, cx| this.item(index, cx).into_any_element()),
+        )
+        .size_full();
+        let empty = match self.kind() {
+            PickerKind::Models if self.results.menu.rows.is_empty() => "No models available",
+            PickerKind::Models => "No matching models",
+            PickerKind::Parameters => "No matching parameters",
+            PickerKind::Modes => "No matching modes",
+        };
+        column()
+            .id("model-results")
+            .role(Role::ListBox)
+            .aria_label(self.kind().placeholder())
+            .aria_value(format!("{count} results"))
+            .relative()
+            .w_full()
+            .h(px(height.min(MAX_HEIGHT)))
+            .min_h_0()
+            .overflow_hidden()
+            .justify_center()
+            .when(count > 0, |view| {
+                view.child(list).child(Scrollbar::vertical(&self.scroll))
+            })
+            .when(count == 0, |view| {
+                view.child(
+                    div()
+                        .text_center()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(empty),
+                )
+            })
+    }
+
+    fn item(&self, index: usize, cx: &Context<Self>) -> Div {
+        let Some(entry) = self.results.row(index) else {
+            return div();
+        };
+        let section = self.results.visible[index].section;
+        let source = match section {
+            Section::Regular => entry.detail.clone(),
+            _ if entry.detail.is_empty() => entry.group.clone(),
+            _ => format!("{} · {}", entry.group, entry.detail),
+        };
+        let favorite = section == Section::Favorite;
+        let active = self.results.index() == Some(index);
+        let label = [entry.title.as_str(), &entry.group, &entry.detail]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let option = self
+            .option(index, label, cx)
+            .aria_selected(entry.selected)
+            .aria_value(if favorite { "Favorite" } else { "" })
+            .child(
+                div()
+                    .w(px(14.))
+                    .flex_none()
+                    .when(entry.selected, |d| d.child(icon(IconName::Check, 12.))),
+            )
+            .child(div().min_w_0().truncate().child(entry.title.clone()))
+            .child(div().flex_1())
+            .when(!source.is_empty(), |d| {
+                d.child(
+                    div()
+                        .max_w(relative(0.44))
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(source),
+                )
+            });
+        let option = if let Some(key) = &entry.key {
+            let (action, image) = if favorite {
+                ("Remove from Favorites", IconName::StarOff)
+            } else {
+                ("Add to Favorites", IconName::Star)
+            };
+            let key = key.clone();
+            let weak = cx.weak_entity();
+            option
+                .child(
+                    self.star(key.clone(), active, image, action, cx)
+                        .aria_description(format!("{}, {}", entry.title, entry.group)),
+                )
+                .context_menu(move |menu, _, _| {
+                    let weak = weak.clone();
+                    let key = key.clone();
+                    menu.item(PopupMenuItem::new(action).on_click(move |_, w, cx| {
+                        let _ = weak.update(cx, |this, cx| this.toggle(key.clone(), w, cx));
+                    }))
+                })
+                .into_any_element()
+        } else {
+            option.into_any_element()
+        };
+        column()
+            .w_full()
+            .when_some(self.results.heading(index), |d, heading| {
+                d.when(index > 0, |d| {
+                    d.child(
+                        div()
+                            .h(px(DIVIDER))
+                            .px(px(11.))
+                            .py(px(5.))
+                            .child(div().h(px(1.)).bg(cx.theme().border)),
+                    )
+                })
+                .child(
+                    div()
+                        .h(px(HEADING))
+                        .pl(px(31.))
+                        .pt(px(8.))
+                        .truncate()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(heading.to_owned()),
+                )
+            })
+            .child(option)
+    }
+
+    fn option(&self, index: usize, label: String, cx: &Context<Self>) -> Stateful<Div> {
+        let active = self.results.index() == Some(index);
+        let id = match self.results.row(index).map(|row| &row.action) {
+            Some(PickerEvent::Model(model)) => {
+                ElementId::from((ElementId::from(model.harness.clone()), model.value.clone()))
+            }
+            Some(PickerEvent::Setting { id, value }) => {
+                ElementId::from((ElementId::from(id.clone()), value.clone()))
+            }
+            Some(PickerEvent::Mode(id)) => ElementId::from(id.clone()),
+            Some(PickerEvent::Manage(Some(id))) => ElementId::from(id.clone()),
+            _ => ElementId::from("manage-harnesses"),
+        };
+        row()
+            .id(id)
+            .role(Role::ListBoxOption)
+            .aria_label(label.clone())
+            .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+            .w_full()
+            .min_w_0()
+            .h(px(ROW))
+            .flex_none()
+            .pl(px(11.))
+            .pr(px(2.))
+            .gap(px(6.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .when(active, |d| d.bg(cx.theme().list_active))
+            .when(active && !self.results.star_focused, |d| {
+                d.aria_active_descendant()
+            })
+            .on_hover(cx.listener(move |this, inside, w, cx| this.hover(index, *inside, w, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
+    }
+
+    fn star(
+        &self,
+        key: ModelKey,
+        active: bool,
+        image: IconName,
+        action: &'static str,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let shortcut = if cx.platform_info().is_mac() {
+            "⌘⇧F"
+        } else {
+            "Ctrl+Shift+F"
+        };
+        row()
+            .id("model-favorite")
+            .role(Role::Button)
+            .aria_label(action)
+            .aria_keyshortcuts(shortcut)
+            .tooltip(move |w, cx| Tooltip::new(format!("{action} ({shortcut})")).build(w, cx))
+            .size(px(STAR_WIDTH))
+            .flex_none()
+            .justify_center()
+            .rounded(px(5.))
+            .when(!active, |d| d.opacity(0.))
+            .when(active && self.results.star_focused, |d| {
+                d.border_1()
+                    .border_color(cx.theme().primary)
+                    .aria_active_descendant()
+            })
+            .hover(|style| style.bg(cx.theme().foreground.opacity(0.10)))
+            .child(icon(image, 13.))
+            .on_click(cx.listener(move |this, _, w, cx| {
+                cx.stop_propagation();
+                this.toggle(key.clone(), w, cx);
+            }))
+    }
+
+    fn footer(&self, cx: &Context<Self>) -> Div {
+        let action = "Manage Harnesses…";
+        div()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .pt(px(4.))
+            .flex_none()
+            .child(
+                self.option(self.results.visible.len(), action.into(), cx)
+                    .role(Role::Button)
+                    .child(icon(IconName::Settings, 14.).text_color(cx.theme().muted_foreground))
+                    .child(action),
+            )
+    }
+}

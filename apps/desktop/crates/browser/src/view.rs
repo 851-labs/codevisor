@@ -1,7 +1,7 @@
 use crate::{BrowserPane, Phase, commands::Command};
 use desktop_ui::{column, icon, row};
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
-use gpui_component::{ActiveTheme, Sizable, button::Button, spinner::Spinner};
+use gpui_component::{ActiveTheme, Disableable, Sizable, button::Button, spinner::Spinner};
 use gpui_kit_assets::IconName;
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -24,17 +24,25 @@ impl BrowserPane {
             }))
     }
 
+    fn set_presentation(&mut self, hosted_toolbar: bool, covered: bool, cx: &mut Context<Self>) {
+        if self.hosted_toolbar != hosted_toolbar || self.covered != covered {
+            self.hosted_toolbar = hosted_toolbar;
+            self.covered = covered;
+            cx.notify();
+        }
+    }
+
+    pub fn use_inline_toolbar(&mut self, covered: bool, cx: &mut Context<Self>) {
+        self.set_presentation(false, covered, cx);
+    }
+
     pub fn present(
         &mut self,
         titlebar: Option<crate::Titlebar>,
         covered: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        if !self.hosted_toolbar || self.covered != covered {
-            self.hosted_toolbar = true;
-            self.covered = covered;
-            cx.notify();
-        }
+        self.set_presentation(true, covered, cx);
         let toolbar = self
             .toolbar(self.controls.as_ref()?, Some(titlebar?), cx)
             .into_any_element();
@@ -48,10 +56,14 @@ impl BrowserPane {
 
 impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.move_to_window(window, cx);
         window.use_keyed_state(("browser-presence", cx.entity_id()), cx, |_, _| {
             Presence(self.hidden.clone())
         });
         if let Some(hidden) = self.hidden.take() {
+            if let Some(c) = &mut self.controls {
+                c.zoom_popover = None;
+            }
             self.activate(hidden.elapsed(), cx);
         }
 
@@ -69,6 +81,7 @@ impl Render for BrowserPane {
             if downloads.is_empty() {
                 c.show_downloads = false;
             } else if downloads.take_presentation() {
+                c.zoom_popover = None;
                 c.show_downloads = true;
             }
         }
@@ -91,7 +104,7 @@ impl Render for BrowserPane {
         } else {
             stage = stage.child(self.content(cx)).child(overlays);
         }
-        root.child(stage)
+        self.plugin_card(root, stage, cx)
     }
 }
 
@@ -113,7 +126,13 @@ impl BrowserPane {
                 container
                     .when_some(
                         self.session.as_ref().filter(|_| !self.covered),
-                        |d, session| d.child(session.view.element(cx)),
+                        |d, session| {
+                            d.child(
+                                session
+                                    .view
+                                    .element(cx, std::rc::Rc::downgrade(&session.host)),
+                            )
+                        },
                     )
                     .when(spinner, |d| {
                         d.child(
@@ -131,17 +150,34 @@ impl BrowserPane {
                 container.child(
                     Button::new("browser-reload")
                         .label("Reload")
+                        .disabled(!self.can_execute(Command::Reload))
                         .small()
                         .on_click(cx.listener(|pane, _, window, cx| {
                             pane.command(Command::Reload, window, cx)
                         })),
                 )
             }
-            Phase::Closed => container.child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("App closed"),
-            ),
+            Phase::Closed => container
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("App closed"),
+                )
+                .when(
+                    self.plugin_display()
+                        .is_some_and(|app| app.mode == crate::PluginDisplayMode::Inline),
+                    |d| {
+                        d.child(
+                            Button::new("plugin-reopen")
+                                .label("Reopen")
+                                .small()
+                                .on_click(cx.listener(|pane, _, window, cx| {
+                                    pane.start(crate::Start::Load, window, cx)
+                                })),
+                        )
+                    },
+                ),
             Phase::Failed(error) => {
                 let plugin = self.plugin.is_some();
                 let glyph = if plugin {
@@ -174,7 +210,7 @@ impl BrowserPane {
                     .child(
                         row()
                             .gap(px(8.))
-                            .when(!plugin && self.page.back, |d| {
+                            .when(self.can_execute(Command::Back), |d| {
                                 d.child(
                                     Button::new("browser-back")
                                         .label("Go Back")
@@ -184,11 +220,19 @@ impl BrowserPane {
                                         })),
                                 )
                             })
-                            .child(Button::new("browser-retry").label(label).small().on_click(
-                                cx.listener(|pane, _, window, cx| {
-                                    pane.start(false, false, window, cx)
-                                }),
-                            )),
+                            .child(
+                                Button::new("browser-retry")
+                                    .label(label)
+                                    .small()
+                                    .disabled(!plugin && !self.can_execute(Command::Reload))
+                                    .on_click(cx.listener(|pane, _, window, cx| {
+                                        if pane.plugin.is_some() {
+                                            pane.start(crate::Start::Load, window, cx)
+                                        } else {
+                                            pane.command(Command::Reload, window, cx)
+                                        }
+                                    })),
+                            ),
                     )
             }
         }

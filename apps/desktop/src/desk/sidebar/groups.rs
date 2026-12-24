@@ -1,4 +1,4 @@
-use super::tree::Tree;
+use super::{Desk, tree::Tree};
 use crate::profile::{Grouping, RowDetail, ServerState};
 use anyhow::{Context, Result};
 use desktop_core::{
@@ -68,6 +68,24 @@ pub(super) struct Listing<'a> {
     pub groups: Vec<Group<'a>>,
 }
 
+impl Desk {
+    pub(in crate::desk) fn palette_workspaces(&self) -> Vec<&Workspace> {
+        Listing::build(
+            &self.nav,
+            &self.state,
+            &self.sections.data,
+            &self.machine,
+            None,
+        )
+        .destinations()
+    }
+
+    pub(in crate::desk) fn active_workspace_sections(&self) -> Vec<Vec<&str>> {
+        self.listing()
+            .active_sections(self.state.selected.as_deref())
+    }
+}
+
 impl<'a> Listing<'a> {
     pub fn new(
         nav: &'a Navigation,
@@ -75,6 +93,16 @@ impl<'a> Listing<'a> {
         sections: &Sections,
         machine: &Machine,
         limit: usize,
+    ) -> Self {
+        Self::build(nav, state, sections, machine, Some(limit))
+    }
+
+    fn build(
+        nav: &'a Navigation,
+        state: &ServerState,
+        sections: &Sections,
+        machine: &Machine,
+        archive_limit: Option<usize>,
     ) -> Self {
         let tree = Tree::new(nav, state);
         let mut pinned = Group::new(Id::Pinned, "Pinned", state);
@@ -103,31 +131,32 @@ impl<'a> Listing<'a> {
                 pinned.roots.push(ws);
             } else if let Some(i) = sections.membership(&ws.id).and_then(|id| by_id.get(&id)) {
                 custom[*i].roots.push(ws);
-            } else if state.grouping == Grouping::Flat {
+            } else if state.grouping == Grouping::Flat || (list.closed && archive_limit.is_some()) {
                 list.roots.push(ws);
-            } else if !list.closed {
+            } else {
+                let project = nav.project(&ws.project_id);
                 let key = if state.grouping == Grouping::Machine {
-                    &ws.server_id
+                    Id::Machine(ws.server_id.clone())
                 } else {
-                    &ws.project_id
+                    let repository = project
+                        .and_then(|p| p.repo_key.as_deref())
+                        .filter(|repo| !repo.trim().is_empty());
+                    Id::Project(
+                        repository
+                            .map_or_else(|| ws.project_id.clone(), |repo| format!("repo|{repo}")),
+                    )
                 };
-                let i = *index.entry(key.as_str()).or_insert_with(|| {
-                    let (id, title) = if state.grouping == Grouping::Machine {
-                        (
-                            Id::Machine(key.to_string()),
-                            if *key == machine.id {
-                                machine.name.as_str()
-                            } else {
-                                key.as_str()
-                            },
-                        )
+                let i = *index.entry(key.clone()).or_insert_with(|| {
+                    let title = if state.grouping == Grouping::Machine {
+                        if ws.server_id == machine.id {
+                            machine.name.as_str()
+                        } else {
+                            ws.server_id.as_str()
+                        }
                     } else {
-                        let title = nav
-                            .project(key)
-                            .map_or("Unknown Project", |p| p.name.as_str());
-                        (Id::Project(key.to_string()), title)
+                        project.map_or("Unknown Project", |p| p.name.as_str())
                     };
-                    nested.push(Group::new(id, title, state));
+                    nested.push(Group::new(key, title, state));
                     nested.len() - 1
                 });
                 nested[i].roots.push(ws);
@@ -151,7 +180,7 @@ impl<'a> Listing<'a> {
             nested.sort_by_cached_key(|g| rank.get(&g.id.key()).copied().unwrap_or(usize::MAX));
         }
         groups.extend(nested);
-        if !tree.archived.is_empty() {
+        if let Some(limit) = archive_limit.filter(|_| !tree.archived.is_empty()) {
             let mut archive = Group::new(Id::Archive, "Archived", state);
             let selected = state
                 .selected
@@ -163,6 +192,49 @@ impl<'a> Listing<'a> {
             groups.push(archive);
         }
         Self { tree, groups }
+    }
+
+    fn destinations(&self) -> Vec<&'a Workspace> {
+        let mut seen = std::collections::HashSet::new();
+        self.groups
+            .iter()
+            .filter(|g| g.id != Id::Archive)
+            .flat_map(|g| self.tree.rows(&g.roots))
+            .filter_map(|(ws, _)| seen.insert(ws.id.to_ascii_lowercase()).then_some(ws))
+            .collect()
+    }
+
+    pub(super) fn visible_rows(
+        &self,
+        group: &Group<'a>,
+        selected: Option<&str>,
+    ) -> Vec<(&'a Workspace, usize)> {
+        if !group.closed {
+            return self.tree.rows(&group.roots);
+        }
+        let Some(selected) = selected else {
+            return Vec::new();
+        };
+        self.tree
+            .rows(&group.roots)
+            .into_iter()
+            .filter(|(ws, _)| ws.id == selected)
+            .map(|(ws, _)| (ws, 0))
+            .collect()
+    }
+
+    fn active_sections(&self, selected: Option<&str>) -> Vec<Vec<&'a str>> {
+        self.groups
+            .iter()
+            .filter(|group| group.id != Id::Archive)
+            .map(|group| {
+                self.visible_rows(group, selected)
+                    .into_iter()
+                    .map(|(ws, _)| ws.id.as_str())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|rows| !rows.is_empty())
+            .collect()
     }
 }
 

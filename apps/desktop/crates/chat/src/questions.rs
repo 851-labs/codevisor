@@ -75,7 +75,11 @@ impl ChatPane {
                 .as_ref()
                 .is_some_and(|flow| flow.focused(window, cx))
             || self.editor.focus_handle(cx).is_focused(window)
-            || self.menu.search.focus_handle(cx).is_focused(window);
+            || self
+                .menu
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.focus_handle(cx).is_focused(window));
         self.advance = None;
         self.option_scroll = gpui::ScrollHandle::new();
         self.setup = self
@@ -200,7 +204,7 @@ impl ChatPane {
             return;
         };
         self.advance = None;
-        let plan = if self.is_bot {
+        let plan = if self.bot.conversation() {
             None
         } else {
             self.configuration.plan()

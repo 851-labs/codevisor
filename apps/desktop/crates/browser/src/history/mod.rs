@@ -1,4 +1,7 @@
 mod disk;
+mod stores;
+mod tabs;
+pub use tabs::TabLabels;
 
 use crate::navigation::Visit;
 use async_channel::Sender;
@@ -12,22 +15,29 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_HISTORY: usize = 200;
+pub(crate) const MAX_HISTORY: usize = 200;
 const MAX_URL_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Hash, Eq, PartialEq)]
 pub struct BrowserProfile {
     root: Option<PathBuf>,
+    owner: stores::Owner,
     pub(crate) key: String,
 }
 
 impl BrowserProfile {
     pub fn new(profile_directory: impl Into<PathBuf>, machine_id: &str) -> Self {
-        Self::scoped(Some(profile_directory.into()), "machine", machine_id)
+        Self::scoped(
+            Some(profile_directory.into()),
+            stores::Owner::Machine(machine_id.into()),
+        )
     }
 
     pub fn for_machine(machine_id: &str) -> Self {
-        Self::scoped(default_directory(), "machine", machine_id)
+        Self::scoped(
+            default_directory(),
+            stores::Owner::Machine(machine_id.into()),
+        )
     }
 
     pub fn for_client(client: &Client) -> Option<Self> {
@@ -36,12 +46,13 @@ impl BrowserProfile {
         }
         Some(Self::scoped(
             default_directory(),
-            "origin",
-            client.base_url(),
+            stores::Owner::Origin(client.base_url().into()),
         ))
     }
 
-    fn scoped(root: Option<PathBuf>, kind: &str, id: &str) -> Self {
+    fn scoped(root: Option<PathBuf>, owner: stores::Owner) -> Self {
+        let root = root.and_then(|path| absolute(&path).ok());
+        let (kind, id) = owner.parts();
         let mut hash = Sha256::new();
         if let Some(root) = &root {
             hash.update(root.as_os_str().as_encoded_bytes());
@@ -51,7 +62,7 @@ impl BrowserProfile {
         hash.update([0]);
         hash.update(id);
         let key = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        Self { root, key }
+        Self { root, key, owner }
     }
 
     pub(crate) fn history(&self, cx: &mut App) -> Entity<History> {
@@ -73,26 +84,45 @@ impl BrowserProfile {
             return Task::ready(Ok(()));
         };
         let key = self.key.clone();
-        clear(root, cx, |reply| disk::Command::Clear(key, reply))
+        request(root, cx, |reply| disk::Command::Clear(key, reply))
     }
 
     pub fn reset_local(profile_directory: &Path, cx: &mut App) -> Task<io::Result<()>> {
+        let root = match absolute(profile_directory) {
+            Ok(root) => root,
+            Err(error) => return Task::ready(Err(error)),
+        };
         let active: Vec<_> = cx
             .default_global::<Histories>()
             .0
-            .iter()
-            .filter(|(profile, _)| profile.root.as_deref() == Some(profile_directory))
-            .map(|(profile, history)| (profile.key.clone(), history.clone()))
+            .extract_if(|profile, _| profile.root.as_ref() == Some(&root))
+            .map(|(profile, history)| (profile.key, history))
             .collect();
+        let history_reset = request(&root, cx, disk::Command::Reset);
+        let sessions = stores::reset(
+            &root,
+            active.iter().map(|(key, _)| key.clone()).collect(),
+            cx,
+        );
         for (key, history) in active {
-            history.update(cx, History::forget);
+            history.update(cx, History::reset);
             crate::downloads::Downloads::reset(&key, cx);
         }
-        clear(profile_directory, cx, disk::Command::Reset)
+        cx.spawn(async move |_| {
+            let (history, sessions) = futures::join!(history_reset, sessions);
+            sessions.and(history)
+        })
     }
 }
 
-fn clear(
+fn absolute(path: &Path) -> io::Result<PathBuf> {
+    if path.as_os_str().is_empty() {
+        return Err(io::Error::other("Missing browser profile directory"));
+    }
+    Ok(std::path::absolute(path)?.components().collect())
+}
+
+fn request(
     root: &Path,
     cx: &mut App,
     command: impl FnOnce(oneshot::Sender<io::Result<()>>) -> disk::Command,
@@ -131,10 +161,28 @@ fn writer(root: &Path, cx: &mut App) -> Sender<disk::Command> {
     writer
 }
 
+pub(crate) fn redirected(info: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    info.is_symlink()
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn plugin_directory_key() -> io::Result<String> {
+    let root = default_directory().ok_or_else(|| io::Error::other("Missing plugin profile"))?;
+    let path = absolute(&root)?;
+    let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn default_directory() -> Option<PathBuf> {
-    std::env::var_os("CODEVISOR_DESKTOP_DATA")
-        .map(PathBuf::from)
-        .or_else(|| dirs::data_local_dir().map(|dir| dir.join("Codevisor Rust Alpha")))
+    desktop_core::profile_path::configured().ok()
 }
 
 #[derive(Default)]
@@ -169,6 +217,7 @@ impl Recent {
 
 pub(crate) struct History {
     pub recent: Recent,
+    pub icons: crate::favicon::Icons,
     storage: Option<(String, Sender<disk::Command>)>,
     loading: Option<Task<()>>,
 }
@@ -176,6 +225,7 @@ pub(crate) struct History {
 pub(crate) enum HistoryEvent {
     Loaded,
     Cleared,
+    Reset,
 }
 impl EventEmitter<HistoryEvent> for History {}
 
@@ -183,6 +233,7 @@ impl History {
     fn open(profile: &BrowserProfile, cx: &mut Context<Self>) -> Self {
         let mut history = Self {
             recent: Recent::default(),
+            icons: Default::default(),
             storage: None,
             loading: None,
         };
@@ -192,13 +243,22 @@ impl History {
         let writer = writer(root, cx);
         let (ready, loaded) = oneshot::channel();
         let _ = writer.try_send(disk::Command::Load(profile.key.clone(), ready));
+        let (ready, icons) = oneshot::channel();
+        let _ = writer.try_send(disk::Command::LoadIcons(profile.key.clone(), ready));
         history.loading = Some(cx.spawn(async move |weak, cx| {
             if let Ok(older) = loaded.await {
                 let _ = weak.update(cx, |history, cx| {
                     if !older.0.is_empty() {
                         history.recent.merge(older);
                         cx.emit(HistoryEvent::Loaded);
+                        cx.notify();
                     }
+                });
+            }
+            if let Ok(icons) = icons.await {
+                let _ = weak.update(cx, |history, cx| {
+                    history.icons.merge(icons);
+                    cx.notify();
                 });
             }
         }));
@@ -206,18 +266,53 @@ impl History {
         history
     }
 
-    pub fn record(&mut self, visit: Visit) {
-        if self.recent.record(visit.clone())
-            && let Some((key, writer)) = &self.storage
-        {
+    pub fn record(&mut self, visit: Visit, cx: &mut Context<Self>) {
+        if !self.recent.record(visit.clone()) {
+            return;
+        }
+        cx.notify();
+        if let Some((key, writer)) = &self.storage {
             let _ = writer.try_send(disk::Command::Record(key.clone(), visit));
         }
     }
 
+    pub fn record_icon(
+        &mut self,
+        page: &url::Url,
+        icon: crate::favicon::Icon,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.icons.image(page);
+        if previous
+            .as_ref()
+            .is_none_or(|old| old.bytes() != icon.image.bytes())
+            && let Some((key, writer)) = &self.storage
+        {
+            let _ = writer.try_send(disk::Command::Icon(
+                key.clone(),
+                page.origin(),
+                icon.image.clone(),
+            ));
+        }
+        self.icons.store(page, icon);
+        cx.notify();
+    }
+
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        self.storage = None;
+        self.clear(HistoryEvent::Reset, cx);
+    }
+
     fn forget(&mut self, cx: &mut Context<Self>) {
+        self.clear(HistoryEvent::Cleared, cx);
+    }
+
+    fn clear(&mut self, event: HistoryEvent, cx: &mut Context<Self>) {
         self.loading = None;
         self.recent = Recent::default();
-        cx.emit(HistoryEvent::Cleared);
+        self.icons = Default::default();
+        cx.emit(event);
+        cx.notify();
     }
 }
 

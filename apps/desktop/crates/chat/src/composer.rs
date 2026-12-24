@@ -1,6 +1,14 @@
+mod commands;
+mod focus;
+pub use commands::{ComposerConfig, ComposerSkills, Selection, Suggestions};
+
+use desktop_transcript::TranscriptPane;
 use desktop_ui::{column, icon, row};
-use gpui::{Context, Div, ExternalPaths, Render, Window, div, prelude::*, px, relative};
-use gpui_component::{ActiveTheme, Sizable, input::Textarea};
+use gpui::{App, Context, Div, Entity, ExternalPaths, Render, Window, div, prelude::*, px};
+use gpui_component::{
+    ActiveTheme, Sizable,
+    input::{InputContent, InputToken, Textarea, TextareaState},
+};
 use gpui_kit_assets::IconName;
 
 use crate::{
@@ -8,11 +16,109 @@ use crate::{
     action::Action,
     controls::{self, spacer, tool},
     menu::Kind,
+    model_picker::PickerChip,
+    quotes,
     submission::Busy,
 };
 
+pub fn editor(editor: &Entity<TextareaState>, cx: &App) -> Textarea {
+    message_field(editor, None, cx)
+}
+
+fn message_field(
+    editor: &Entity<TextareaState>,
+    transcript: Option<Entity<TranscriptPane>>,
+    cx: &App,
+) -> Textarea {
+    let clickable = transcript.is_some();
+    Textarea::new(editor)
+        .token(move |ctx, _, _| {
+            InputToken::new(ctx)
+                .icon(icon(IconName::Quote, 11.))
+                .text_size(px(12.))
+                .max_w(ctx.available_width().min(px(178.)))
+                .when(clickable, |token| token.cursor_pointer())
+        })
+        .when_some(transcript, |field, transcript| {
+            field.on_token_click(move |event, _, cx| {
+                transcript.update(cx, |pane, cx| pane.reveal_quote(event.token().id(), cx));
+            })
+        })
+        .xsmall()
+        .appearance(false)
+        .when(editor.read(cx).value().is_empty(), |field| {
+            field.opacity(0.56)
+        })
+        .text_size(px(13.))
+        .line_height(px(17.))
+        .aria_label("Message")
+}
+
+pub fn prompt(editor: &TextareaState) -> String {
+    quotes::prompt(editor)
+}
+
+pub fn restore(text: String) -> InputContent {
+    quotes::restore(text)
+}
+
+pub fn insert(
+    editor: &mut TextareaState,
+    text: String,
+    window: &mut Window,
+    cx: &mut Context<TextareaState>,
+) {
+    quotes::insert(editor, text, window, cx)
+}
+
+pub fn send_button(enabled: bool, cx: &App) -> gpui::Stateful<Div> {
+    controls::submit("send", IconName::ArrowUp, "Send (↩)", enabled, cx)
+}
+
 impl Render for ChatPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.can_compose(cx) {
+            let loading = self.bot == crate::BotState::Loading
+                && !self.has_open_bot_thread(cx)
+                && self.transcript.read(cx).latest_bot_sequence().is_none();
+            let error = loading.then(|| self.load_error.clone()).flatten();
+            return column()
+                .id("chat-pane")
+                .size_full()
+                .overflow_hidden()
+                .bg(cx.theme().background)
+                .text_color(cx.theme().foreground)
+                .when(loading, |pane| {
+                    pane.items_center()
+                        .justify_center()
+                        .when(error.is_none(), |pane| pane.child(controls::spinner()))
+                })
+                .when(!loading, |pane| {
+                    pane.child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(self.transcript.clone()),
+                    )
+                })
+                .when_some(error, |pane, error| {
+                    pane.child(
+                        row()
+                            .justify_center()
+                            .gap(px(6.))
+                            .py(px(12.))
+                            .text_size(px(12.))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(error)
+                            .child(
+                                tool("retry-access", IconName::RefreshCw, "Retry", cx).on_click(
+                                    cx.listener(|this, _, window, cx| this.refresh(window, cx)),
+                                ),
+                            ),
+                    )
+                });
+        }
         let approval = self.question.as_ref().is_some_and(|q| !q.request.in_turn());
         let dock = column()
             .w_full()
@@ -22,6 +128,7 @@ impl Render for ChatPane {
             .pb(px(16.))
             .gap(px(8.))
             .children(self.panels(cx))
+            .children(self.child_agents.clone())
             .when(approval, |dock| dock.child(self.question_card(window, cx)))
             .when(!approval, |dock| dock.child(self.composer(cx)));
         column()
@@ -35,27 +142,18 @@ impl Render for ChatPane {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(
-                div()
+                focus::transcript_surface(cx)
+                    .relative()
                     .w_full()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(self.transcript.clone()),
+                    .child(self.transcript.clone())
+                    .children(self.live_preview(cx)),
             )
             .child(dock)
-            .children(self.attachment_preview(cx))
             .children(self.setup_sheet(cx))
             .children(self.plugin.clone())
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if this.preview.is_some() {
-                    if event.keystroke.key == "escape" {
-                        this.preview = None;
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                    window.prevent_default();
-                }
-            }))
             .drag_over::<ExternalPaths>(|style, _, _, cx| {
                 style.border_2().border_color(cx.theme().primary)
             })
@@ -66,27 +164,29 @@ impl Render for ChatPane {
 }
 
 impl ChatPane {
+    fn composer_readonly(&self, cx: &App) -> bool {
+        !self.can_compose(cx) || self.saving() || self.busy == Some(Busy::Answer)
+    }
+
     fn composer(&self, cx: &mut Context<Self>) -> Div {
         let weak = cx.weak_entity();
-        let field = Textarea::new(&self.editor)
-            .token(|ctx, _, _| {
-                gpui_component::input::InputToken::new(ctx)
-                    .icon(icon(IconName::Quote, 11.))
-                    .text_size(px(12.))
-                    .max_w(ctx.available_width().min(px(178.)))
-            })
-            .xsmall()
-            .appearance(false)
-            .text_size(px(13.))
-            .line_height(px(17.))
-            .aria_label("Message")
-            .readonly(self.saving() || self.busy == Some(Busy::Answer))
+        let field = message_field(&self.editor, Some(self.transcript.clone()), cx)
+            .readonly(self.composer_readonly(cx))
             .on_paste(move |item, window, cx| {
-                weak.update(cx, |this, cx| this.paste(item, window, cx))
+                weak.update(cx, |this, cx| this.paste_item(item, window, cx))
                     .unwrap_or(false)
             });
         let input = column()
             .gap(px(4.))
+            .when_some(self.draft.queue_attribution(), |s, attribution| {
+                s.child(
+                    div()
+                        .truncate()
+                        .text_size(px(11.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("Editing message via {}", attribution.sender())),
+                )
+            })
             .when(self.draft.revising(), |s| {
                 s.child(
                     row()
@@ -98,7 +198,15 @@ impl ChatPane {
                 )
             })
             .when(!self.files.is_empty(), |s| s.child(self.thumbnails(cx)))
-            .child(div().mx(px(-4.)).py(px(6.)).max_h(px(240.)).child(field));
+            .child(
+                quotes::clipboard(&self.editor)
+                    .relative()
+                    .mx(px(-4.))
+                    .py(px(6.))
+                    .max_h(px(240.))
+                    .child(field)
+                    .child(focus::transcript_input(cx)),
+            );
         let card = controls::surface(cx)
             .relative()
             .p(px(11.))
@@ -110,6 +218,17 @@ impl ChatPane {
                 s.child(self.popup(cx))
             });
         self.bindings(card, cx)
+    }
+
+    fn paste_item(
+        &mut self,
+        item: &gpui::ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.composer_readonly(cx)
+            || self.paste(item, window, cx)
+            || quotes::paste(&self.editor, item, window, cx)
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -141,87 +260,46 @@ impl ChatPane {
     fn settings(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut items = Vec::new();
         let config = &self.configuration;
-        let muted = cx.theme().muted_foreground;
-        let hover = cx.theme().foreground.opacity(0.06);
-        if let Some(model) = config.model() {
-            let chosen = !model.current_value.is_empty();
-            let name = if chosen {
-                model.title()
-            } else {
-                "Select a model"
-            };
+        let selected = self
+            .pending_model
+            .as_ref()
+            .map(|model| (model.harness.as_str(), model.name.as_str()))
+            .or_else(|| {
+                let name = config.selected_model_name(self.detail.as_ref()?)?;
+                Some((self.harness(), name))
+            });
+        if config.model().is_some()
+            || self.pending_model.is_some()
+            || (self.can_switch_harness(cx) && self.capabilities.is_none())
+        {
             items.push(
-                row()
-                    .id("choose-model")
-                    .gap(px(5.))
-                    .min_w_0()
-                    .h(px(26.))
-                    .cursor_pointer()
-                    .rounded(px(7.))
-                    .hover(move |s| s.bg(hover))
-                    .role(gpui::Role::Button)
-                    .aria_label("Choose model")
-                    .when(chosen, |s| {
-                        s.child(
-                            row()
-                                .flex_none()
-                                .justify_center()
-                                .size(px(16.))
-                                .text_color(muted)
-                                .child(controls::harness(self.harness())),
-                        )
-                    })
-                    .when(!chosen, |s| s.text_color(muted))
-                    .child(div().truncate().min_w_0().child(name.to_string()))
-                    .on_click(cx.listener(|this, _, w, cx| this.open(Kind::Models, w, cx)))
+                self.model_chip(PickerChip::Model(selected), cx)
                     .into_any_element(),
             );
         } else if self.capabilities.is_some() || self.detail.is_none() {
             items.push(controls::spinner().into_any_element());
-        } else if self
-            .catalog
-            .harnesses
-            .iter()
-            .any(|c| c.config_options.iter().any(|s| s.model()))
-        {
-            items.push(
-                row()
-                    .id("choose-model")
-                    .text_color(muted)
-                    .cursor_pointer()
-                    .child("Select a model")
-                    .on_click(cx.listener(|this, _, w, cx| this.open(Kind::Models, w, cx)))
-                    .into_any_element(),
-            );
         }
-        let parameters = config.parameters().next().is_some();
-        let modes = config
-            .modes
-            .as_ref()
-            .is_some_and(|m| !m.available_modes.is_empty())
-            || config.options.iter().any(|s| s.mode());
-        if parameters || (modes && !self.is_bot) {
-            items.push(
-                row()
-                    .id("parameters")
-                    .h(px(26.))
-                    .min_w_0()
-                    .max_w(relative(0.38))
-                    .rounded(px(6.))
-                    .text_color(muted)
-                    .hover(move |s| s.bg(hover))
-                    .role(gpui::Role::Button)
-                    .aria_label("Model parameters")
-                    .cursor_pointer()
-                    .child(div().truncate().child(config.summary()))
-                    .on_click(cx.listener(|this, _, w, cx| this.open(Kind::Parameters, w, cx)))
-                    .into_any_element(),
-            );
+        if self.pending_model.is_none() {
+            let summary = config.summary();
+            if !summary.is_empty() {
+                items.push(
+                    self.model_chip(PickerChip::Parameters(&summary), cx)
+                        .into_any_element(),
+                );
+            }
+            if !self.bot.conversation()
+                && let Some(title) = config.mode_title()
+            {
+                items.push(
+                    self.model_chip(PickerChip::Mode(title), cx)
+                        .into_any_element(),
+                );
+            }
         }
         if self.busy == Some(Busy::Configure) {
             items.push(controls::spinner().into_any_element());
         }
-        if !self.is_bot
+        if !self.bot.conversation()
             && let Some((true, pick)) = config.plan()
         {
             items.push(
@@ -306,7 +384,7 @@ impl ChatPane {
     }
 }
 
-fn mode(name: &'static str, symbol: IconName, cx: &gpui::App) -> gpui::Stateful<Div> {
+pub fn mode(name: &'static str, symbol: IconName, cx: &App) -> gpui::Stateful<Div> {
     row()
         .id(name)
         .flex_none()

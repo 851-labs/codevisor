@@ -7,21 +7,33 @@ mod desk;
 mod drafts;
 mod launch;
 mod layout;
+mod metrics;
 mod overlay;
 mod picker;
 mod profile;
 mod shell;
+mod startup;
 
 use anyhow::Result;
-use gpui::{
-    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size,
-};
-use gpui_component::Root;
-use profile::Profile;
-use shell::Shell;
 
 fn main() -> Result<()> {
-    with_io(run_app)
+    #[cfg(target_os = "macos")]
+    profile::launch::prepare()?;
+    #[cfg(any(target_os = "linux", windows))]
+    if let Some(launch) = desktop_callbacks::Launch::parse(std::env::args_os().skip(1))? {
+        return Ok(tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(launch.forward())?);
+    }
+    with_io(|| {
+        let writer = startup::run();
+        Ok(async move {
+            if let Some(writer) = writer {
+                writer.finish().await;
+            }
+        })
+    })
 }
 
 fn with_io<F: Future<Output = ()>>(run: impl FnOnce() -> Result<F>) -> Result<()> {
@@ -35,61 +47,6 @@ fn with_io<F: Future<Output = ()>>(run: impl FnOnce() -> Result<F>) -> Result<()
     };
     runtime.block_on(shutdown);
     Ok(())
-}
-
-fn run_app() -> Result<impl Future<Output = ()>> {
-    let (profile, writer) = Profile::load()?;
-    let app = gpui_platform::application().with_assets(gpui_kit_assets::AllAssets);
-    let (sender, callbacks) = tokio::sync::mpsc::channel(8);
-    app.on_open_urls(move |urls| {
-        for url in urls {
-            let _ = sender.try_send(url);
-        }
-    });
-    app.run(move |cx| open(profile, callbacks, cx));
-    Ok(writer.finish())
-}
-
-fn open(profile: Profile, callbacks: tokio::sync::mpsc::Receiver<String>, cx: &mut App) {
-    gpui_component::init(cx);
-    desk::menu::install(cx);
-    appearance::set(&profile.preferences.settings.theme, cx);
-    cx.on_window_closed(|cx, _| {
-        if cx.windows().is_empty() {
-            cx.quit()
-        }
-    })
-    .detach();
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1280.), px(820.)),
-            cx,
-        ))),
-        window_min_size: Some(size(px(480.), px(600.))),
-        app_id: Some("dev.codevisor.desktop.alpha".into()),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Codevisor Rust Alpha".into()),
-            appears_transparent: cfg!(target_os = "macos"),
-            traffic_light_position: Some(point(px(18.), px(18.))),
-        }),
-        ..Default::default()
-    };
-    let opened = cx.open_window(options, move |window, cx| {
-        let shell = cx.new(|cx| Shell::new(profile, callbacks, window, cx));
-        cx.new(|cx| Root::new(shell, window, cx))
-    });
-    cx.spawn(async move |cx| {
-        let result = opened.await;
-        cx.update(|cx| match result {
-            Ok(_) => cx.activate(true),
-            Err(error) => {
-                eprintln!("Unable to open Codevisor Rust Alpha. {error:#}");
-                cx.quit();
-            }
-        });
-    })
-    .detach();
 }
 
 #[cfg(test)]

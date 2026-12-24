@@ -16,7 +16,12 @@ use hyper::{
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     net::TcpListener,
     task::{JoinHandle, JoinSet},
@@ -34,7 +39,7 @@ pub(super) struct Mount {
 
 impl Mount {
     pub fn contains_capability(&self, value: &str) -> bool {
-        value.contains(&self.capability)
+        crate::privacy::reflects(value, &self.capability)
     }
 }
 
@@ -49,7 +54,12 @@ pub(super) async fn mount(client: Client, launch: &mut Launch) -> Result<()> {
         client.is_relayed(),
         "Expected an authenticated Cloud connection"
     );
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let addresses = [
+        SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+        SocketAddr::from((Ipv4Addr::new(127, 0, 0, 2), 0)),
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+    ];
+    let listener = TcpListener::bind(addresses.as_slice()).await?;
     let capability = Uuid::new_v4().simple().to_string();
     let access = Arc::new(Access {
         host: listener.local_addr()?.to_string(),

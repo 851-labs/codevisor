@@ -5,7 +5,11 @@ use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+mod sharing;
+pub(crate) use sharing::Sharing;
+
 pub const LIMIT: usize = 64 * 1024;
+pub const MESSAGE_LIMIT: usize = 80 * 1024;
 const ARCHIVE_LIMIT: usize = 32 * 1024 * 1024;
 const CHUNK: usize = 2048;
 const RICH_CHUNK: usize = 48 * 1024;
@@ -24,7 +28,8 @@ enum State {
 }
 
 pub struct Transfer {
-    id: Uuid,
+    id: String,
+    shared_request: Option<u64>,
     bytes: Vec<u8>,
     state: State,
     next: usize,
@@ -37,7 +42,7 @@ impl Transfer {
     }
 
     pub fn start(action: ClipboardAction, rich: bool) -> (Self, Value) {
-        let id = Uuid::new_v4();
+        let id = Uuid::new_v4().to_string();
         let (state, bytes, message) = match action {
             ClipboardAction::Get => (State::Requested, vec![], json!({"read":{"id":id}})),
             ClipboardAction::Send(text) => {
@@ -56,6 +61,7 @@ impl Transfer {
         (
             Self {
                 id,
+                shared_request: None,
                 bytes,
                 state,
                 next: 0,
@@ -90,13 +96,24 @@ impl Transfer {
     }
 
     pub fn receive(active: &mut Option<Self>, msg: &Value, updates: &Updates) -> Option<Value> {
-        let t = active.as_mut()?;
         let object = msg.as_object()?;
         let (kind, body) = object.iter().next()?;
-        if object.len() != 1 || Uuid::parse_str(body["id"].as_str()?).ok() != Some(t.id) {
+        let id = body["id"].as_str()?;
+        if object.len() != 1 || Uuid::parse_str(id).is_err() {
             return None;
         }
-        let id = t.id;
+        if kind == "read" {
+            return Some(
+                json!({"result":{"id":id,"error":"The viewer only sends text on request by its user."}}),
+            );
+        }
+        if kind == "begin" && active.is_none() {
+            return Self::begin_shared(active, body, id, updates);
+        }
+        let t = active.as_mut()?;
+        if !id.eq_ignore_ascii_case(&t.id) {
+            return None;
+        }
         t.progress = Instant::now();
         let mut response = None;
         let mut error = None;
@@ -118,7 +135,13 @@ impl Transfer {
                         Some("The remote clipboard has no valid plain text.".into()),
                     );
                 };
-                updates.send_modify(|s| s.clipboard = Some(Arc::new(text)));
+                if let Some(request) = t.shared_request {
+                    if !Sharing::deliver(updates, request, text) {
+                        return Self::cancel(active, updates, None);
+                    }
+                } else {
+                    updates.send_modify(|s| s.clipboard = Some(Arc::new(text)));
+                }
                 response = Some(json!({"result":{"id":id}}));
             }
             "result" if body["error"].is_string() || matches!(t.state, State::AwaitingResult) => {
@@ -136,8 +159,16 @@ impl Transfer {
     }
 
     fn accept(&mut self, body: &Value) -> bool {
-        let rich = body["richContent"] == true;
-        let limit = if rich { ARCHIVE_LIMIT } else { LIMIT };
+        let rich = match body.get("richContent") {
+            Some(Value::Bool(value)) => *value,
+            None | Some(Value::Null) => false,
+            _ => return false,
+        };
+        let limit = match (rich, self.shared_request) {
+            (false, _) => LIMIT,
+            (true, None) => ARCHIVE_LIMIT,
+            (true, Some(_)) => LIMIT + 16 + TEXT.len(),
+        };
         let Some(expected) = body["bytes"].as_u64().filter(|&n| n <= limit as u64) else {
             return false;
         };
@@ -155,8 +186,12 @@ impl Transfer {
         if body["index"] != self.next {
             return None;
         }
-        let data = STANDARD.decode(body["data"].as_str()?).ok()?;
         let limit = if rich { RICH_CHUNK } else { CHUNK };
+        let encoded = body["data"].as_str()?;
+        if encoded.len() > limit.div_ceil(3) * 4 {
+            return None;
+        }
+        let data = STANDARD.decode(encoded).ok()?;
         if data.is_empty() || data.len() > limit || self.bytes.len() + data.len() > expected {
             return None;
         }
@@ -265,7 +300,7 @@ mod tests {
         let updates = Updates::new(Snapshot::default());
         for size in [LIMIT + 1, 3] {
             let (reader, _) = Transfer::begin(ClipboardAction::Get);
-            let id = reader.id;
+            let id = reader.id.clone();
             let mut active = Some(reader);
             Transfer::receive(
                 &mut active,
@@ -289,7 +324,7 @@ mod tests {
             ..Default::default()
         });
         let (reader, _) = Transfer::begin(ClipboardAction::Get);
-        let id = reader.id;
+        let id = reader.id.clone();
         let mut active = Some(reader);
         Transfer::receive(&mut active, &json!({"begin":{"id":id,"bytes":3}}), &updates);
         let response = Transfer::receive(
@@ -319,10 +354,10 @@ mod tests {
         let text = "x".repeat(RICH_CHUNK);
         let (sender, begin) = Transfer::start(ClipboardAction::Send(text.clone()), true);
         assert_eq!(begin["begin"]["richContent"], true);
-        let id = sender.id;
+        let id = sender.id.clone();
         let mut outgoing = Some(sender);
         let (mut reader, _) = Transfer::begin(ClipboardAction::Get);
-        reader.id = id;
+        reader.id = id.clone();
         let mut incoming = Some(reader);
         let mut message = begin;
         for index in 0..=2 {

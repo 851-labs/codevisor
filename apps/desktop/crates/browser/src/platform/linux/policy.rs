@@ -1,9 +1,10 @@
 use super::*;
-use crate::platform::keys;
+use gtk::glib::translate::ToGlibPtr;
+use std::cell::Cell;
 use webkit2gtk::{
     DownloadExt, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, NetworkError,
     PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, PolicyError,
-    ResponsePolicyDecision, ResponsePolicyDecisionExt, URIRequestExt, URIResponseExt,
+    ResponsePolicyDecision, ResponsePolicyDecisionExt, URIResponseExt,
 };
 
 pub(super) fn proxy_auth(
@@ -47,7 +48,11 @@ pub(super) fn proxy_auth(
     });
 }
 
-pub(super) fn install(web: &webkit2gtk::WebView, sender: &Events) {
+pub(super) fn install(
+    web: &webkit2gtk::WebView,
+    sender: &Events,
+    initial: Option<popup::Navigation>,
+) {
     let plugin = sender.plugin.is_some();
     if plugin {
         web.connect_context_menu(|_, _, _, _| true);
@@ -55,35 +60,27 @@ pub(super) fn install(web: &webkit2gtk::WebView, sender: &Events) {
         if let Some(context) = web.web_context() {
             context.connect_download_started(|_, download| download.cancel());
         }
+    } else {
+        link_menu(web, sender.clone());
     }
-    let events = sender.clone();
-    web.connect_key_press_event(move |_, key| {
-        if let Some(command) = shortcut(key, plugin) {
-            events.send(Event::Key(command));
-            return glib::Propagation::Stop;
-        }
-        glib::Propagation::Proceed
-    });
     web.connect_permission_request(|_, request| {
         request.deny();
         true
     });
     let events = sender.clone();
-    web.connect_decide_policy(move |_, decision, kind| {
+    web.connect_close(move |_| events.closed_by_page());
+    let events = sender.clone();
+    let initial = Cell::new(initial);
+    web.connect_decide_policy(move |web, decision, kind| {
         if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
-            let uri = nav
-                .navigation_action()
-                .and_then(|action| action.request())
-                .and_then(|req| req.uri())
-                .unwrap_or_default();
-            let frame = if kind == PolicyDecisionType::NewWindowAction {
-                Frame::Popup
-            } else if plugin && is_embedded(&uri) {
-                Frame::Child
-            } else {
-                Frame::Main
-            };
-            if !events.allow(&uri, frame) {
+            let allowed = nav.navigation_action().is_some_and(|action| {
+                let navigation = popup::Navigation::from(&action);
+                if kind == PolicyDecisionType::NewWindowAction {
+                    return navigation.allow_popup(&events, web.parent().is_some());
+                }
+                navigation.allow(&events, &initial)
+            });
+            if !allowed {
                 decision.ignore();
                 return true;
             }
@@ -161,14 +158,43 @@ pub(super) fn install(web: &webkit2gtk::WebView, sender: &Events) {
     web.connect_web_process_terminated(move |_, _| events.send(Event::Failed(Failure::Terminated)));
 }
 
-fn is_embedded(text: &str) -> bool {
-    text == "about:srcdoc"
-        || text == "about:blank"
-        || Url::parse(text).is_ok_and(|u| {
-            (u.path().starts_with("/v1/plugins/apps/")
-                || u.path().starts_with("/v1/plugins/panes/"))
-                && u.path().ends_with("/frame")
-        })
+fn link_menu(web: &webkit2gtk::WebView, events: Events) {
+    use crate::platform::links::LINK_MENU;
+    use webkit2gtk::{
+        ContextMenuAction, ContextMenuExt, ContextMenuItem, ContextMenuItemExt, HitTestResultExt,
+    };
+
+    web.connect_context_menu(move |_, menu, _, hit| {
+        let Some(link) = hit.link_uri().and_then(|uri| events.link(&uri)) else {
+            return false;
+        };
+        for item in menu.items() {
+            if matches!(
+                item.stock_action(),
+                ContextMenuAction::OpenLinkInNewWindow | ContextMenuAction::CopyLinkToClipboard
+            ) {
+                menu.remove(&item);
+            }
+        }
+        if !menu.items().is_empty() {
+            menu.prepend(&ContextMenuItem::new_separator());
+        }
+        for (index, (label, action)) in LINK_MENU.into_iter().enumerate() {
+            let item = gtk::gio::SimpleAction::new(&format!("codevisor-link-{index}"), None);
+            let events = events.clone();
+            let link = link.clone();
+            item.connect_activate(move |_, _| {
+                let shift = gtk::current_event_state()
+                    .is_some_and(|state| state.contains(gtk::gdk::ModifierType::SHIFT_MASK));
+                events.link_action(&link, action, shift);
+            });
+            menu.insert(
+                &ContextMenuItem::from_gaction(&item, label, None),
+                index as i32,
+            );
+        }
+        false
+    });
 }
 
 fn snapshot(view: &webkit2gtk::WebView, events: &Events, loading: bool) {
@@ -179,28 +205,4 @@ fn snapshot(view: &webkit2gtk::WebView, events: &Events, loading: bool) {
         forward: view.can_go_forward(),
         loading,
     });
-}
-
-fn shortcut(key: &gdk::EventKey, plugin: bool) -> Option<keys::Shortcut> {
-    let state = key.state();
-    if state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK) {
-        return None;
-    }
-    let name = key.keyval().name()?.to_ascii_lowercase();
-    let value = match name.as_str() {
-        "equal" => "=",
-        "plus" => "+",
-        "minus" => "-",
-        "comma" => ",",
-        "bracketleft" | "braceleft" => "[",
-        "bracketright" | "braceright" => "]",
-        other => other,
-    };
-    keys::shortcut(
-        value,
-        state.contains(gdk::ModifierType::CONTROL_MASK),
-        state.contains(gdk::ModifierType::MOD1_MASK),
-        state.contains(gdk::ModifierType::SHIFT_MASK),
-        plugin,
-    )
 }

@@ -5,8 +5,16 @@ version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+x11 = ["dep:gtk", "dep:raw-window-handle"]
+
 [dependencies]
+desktop-callbacks = { path = "../callbacks" }
 gpui.workspace = true
 gpui-component.workspace = true
 desktop-core.workspace = true
 anyhow.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.19", optional = true }
+raw-window-handle = { version = "0.6", optional = true }

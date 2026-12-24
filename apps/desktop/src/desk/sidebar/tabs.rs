@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 pub(super) struct TabIndex<'a> {
     panes: HashMap<&'a str, &'a Pane>,
-    chats: HashMap<&'a str, &'a Pane>,
+    chats: HashMap<(&'a str, &'a str), &'a Pane>,
     sessions: HashMap<&'a str, &'a Session>,
 }
 
@@ -26,7 +26,7 @@ impl<'a> TabIndex<'a> {
             chats: nav
                 .panes
                 .iter()
-                .filter_map(|p| Some((p.session_id()?, p)))
+                .filter_map(|p| Some(((p.workspace_id.as_str(), p.session_id()?), p)))
                 .collect(),
             sessions: nav.sessions.iter().map(|s| (s.id.as_str(), s)).collect(),
         }
@@ -51,16 +51,13 @@ impl<'a> TabIndex<'a> {
         let main = ws
             .main_session_id
             .as_deref()
-            .and_then(|id| self.chats.get(id).copied())
-            .filter(|p| p.workspace_id == ws.id);
+            .and_then(|id| self.chats.get(&(ws.id.as_str(), id)).copied());
         let mut leaves = Vec::new();
-        for (index, tab) in layout.tabs.iter().enumerate() {
-            if let Some(chat) = main {
-                if tab.contains(&chat.id) {
-                    result.main = Some(chat);
-                    continue;
-                }
-            } else if index == 0 {
+        for (index, tab) in layout
+            .main_first(main.map(|pane| pane.id.as_str()))
+            .enumerate()
+        {
+            if index == 0 {
                 result.main = self.panes.get(layout.tab_focus(tab)).copied();
                 continue;
             }
@@ -155,7 +152,10 @@ mod tests {
         layout.group("term", "main", Direction::Up);
         let index = TabIndex::new(&nav);
         let tabs = index.tabs(&nav.workspaces[0], Some(&layout));
-        assert_eq!(tabs.main.unwrap().id, "main");
+        assert_eq!(
+            tabs.main.unwrap().id,
+            layout.tab_focus(layout.tabs.iter().find(|tab| tab.contains("main")).unwrap())
+        );
         assert_eq!(tabs.side.len(), 1);
         let tab = &tabs.side[0];
         assert!(tab.split && !tab.selected);

@@ -1,24 +1,91 @@
 use super::Target;
-use anyhow::Context as _;
+use anyhow::{Context as _, ensure};
 use desktop_core::{
     Client,
     navigation::{Pane, Project},
-    segment,
 };
 use desktop_projects::PreparedWorktree;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::PathBuf};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
-#[derive(Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
-pub struct Identity {
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Identity {
     project: String,
     workspace: String,
     session: String,
     message: String,
     action: String,
+    #[serde(default = "Uuid::new_v4")]
+    mode_action: Uuid,
+    #[serde(default)]
+    progress: Progress,
+}
+
+#[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum Progress {
+    #[default]
+    Draft,
+    Starting,
+    Created {
+        pane: Value,
+        uploads: BTreeMap<Uuid, Value>,
+    },
+}
+
+impl Identity {
+    pub fn adopt(&mut self, id: &str) {
+        self.session = id.to_owned();
+        self.begin();
+    }
+
+    pub(super) fn workspace(&self) -> &str {
+        &self.workspace
+    }
+    pub(super) fn project(&self) -> &str {
+        &self.project
+    }
+
+    pub fn begin(&mut self) {
+        if self.progress == Progress::Draft {
+            self.progress = Progress::Starting;
+        }
+    }
+
+    pub fn pending_session(&self) -> Option<&str> {
+        (self.progress != Progress::Draft).then_some(&self.session)
+    }
+
+    pub fn created(&self) -> bool {
+        matches!(self.progress, Progress::Created { .. })
+    }
+
+    pub fn edited(&mut self) {
+        if self.created() {
+            self.message = Uuid::new_v4().to_string();
+            self.action = Uuid::new_v4().to_string();
+        }
+    }
+
+    fn checkpoint(&mut self, raw: Value, uploads: BTreeMap<Uuid, Value>) -> anyhow::Result<Pane> {
+        let pane: Pane = serde_json::from_value(raw.clone())?;
+        ensure!(
+            pane.session_id()
+                .is_some_and(|id| id.eq_ignore_ascii_case(&self.session)),
+            "The server didn't return the requested chat."
+        );
+        self.progress = Progress::Created { pane: raw, uploads };
+        Ok(pane)
+    }
+
+    fn uploaded(&self, id: &Uuid) -> Option<&Value> {
+        match &self.progress {
+            Progress::Created { uploads, .. } => uploads.get(id),
+            _ => None,
+        }
+    }
 }
 
 impl Default for Identity {
@@ -30,6 +97,8 @@ impl Default for Identity {
             session: id(),
             message: id(),
             action: id(),
+            mode_action: Uuid::new_v4(),
+            progress: Progress::Draft,
         }
     }
 }
@@ -42,16 +111,20 @@ pub struct Existing {
     pub worktree: Option<String>,
 }
 
-pub struct Start {
+pub(super) struct Start {
     pub client: Client,
+    pub guest: Option<super::sandbox::Guest>,
     pub chat: Chat,
     pub files: Vec<super::files::StagedFile>,
     pub attachment_directory: PathBuf,
     pub machine: String,
     pub target: Target,
+    pub goal: bool,
+    pub mode: Option<String>,
+    pub model_field: Option<String>,
 }
 
-pub struct Chat {
+pub(super) struct Chat {
     pub ids: Identity,
     pub text: String,
     pub harness: String,
@@ -60,41 +133,97 @@ pub struct Chat {
 
 #[derive(Deserialize)]
 struct Created {
-    pane: Pane,
+    pane: Value,
+}
+
+pub(super) struct Prepared {
+    pub ids: Identity,
+    pub pane: Pane,
+    pub delivery: super::delivery::Delivery,
 }
 
 impl Start {
-    pub async fn send(self) -> anyhow::Result<Pane> {
-        let files = self.attachments().await?;
-        let pane = self.create_pane().await?;
-        let session = pane
-            .session_id()
-            .ok_or_else(|| anyhow::anyhow!("The server didn't return a chat"))?;
-        let path = format!("/v1/sessions/{}/prompt", segment(session));
-        self.client
-            .post_prompt::<Value>(
-                &path,
-                &json!({
-                    "text": self.chat.text, "clientActionId": self.chat.ids.action,
-                    "messageId": self.chat.ids.message, "attachments": files
-                }),
-            )
-            .await?;
-        Ok(pane)
-    }
-
-    async fn attachments(&self) -> anyhow::Result<Vec<Value>> {
-        let mut refs = Vec::new();
-        for file in &self.files {
-            let path = file.path(&self.attachment_directory).await?;
-            refs.push(desktop_chat::upload(&self.client, &path).await?);
+    pub async fn prepare(mut self) -> anyhow::Result<Prepared> {
+        if let Some(guest) = &self.guest {
+            self.target = guest.destination(&self).await?;
+        } else if !self.chat.ids.created()
+            && let Target::Project(selection, directory) = &self.target
+        {
+            let current =
+                desktop_projects::ProjectDirectory::load(&self.client, &self.machine, selection)
+                    .await?;
+            ensure!(
+                current.as_ref() == Some(directory),
+                "This project’s checkout changed. Select the project again."
+            );
         }
-        Ok(refs)
+        let mut uploads = BTreeMap::new();
+        let mut files = Vec::new();
+        for file in &self.files {
+            let reference = match self.chat.ids.uploaded(&file.id) {
+                Some(value) => value.clone(),
+                None => {
+                    let path = file.path(&self.attachment_directory).await?;
+                    desktop_chat::upload(&self.client, &path).await?
+                }
+            };
+            uploads.insert(file.id, reference.clone());
+            files.push(reference);
+        }
+
+        let pane = match (&self.chat.ids.progress, &self.target) {
+            (Progress::Created { .. }, Target::Pane(tab)) => {
+                tab.bound(&self.client, &self.machine, &self.chat.ids)
+                    .await?
+            }
+            (Progress::Created { pane, .. }, _) => pane.clone(),
+            _ => self.create_pane().await?,
+        };
+        let pane = self.chat.ids.checkpoint(pane, uploads)?;
+        let workspace = match &self.target {
+            Target::Pane(tab) => &tab.workspace,
+            _ => &self.chat.ids.workspace,
+        };
+        ensure!(
+            pane.workspace_id.eq_ignore_ascii_case(workspace)
+                && pane
+                    .resource_server_id
+                    .as_ref()
+                    .is_none_or(|server| *server == self.machine),
+            "The server returned a chat from another workspace or machine."
+        );
+        let delivery = super::delivery::Delivery {
+            session: self.chat.ids.session.clone(),
+            action: self.chat.ids.action.clone(),
+            mode_action: self.chat.ids.mode_action,
+            message: self.chat.ids.message.clone(),
+            text: self.chat.text,
+            goal: self.goal,
+            mode: self.mode,
+            files,
+        };
+        Ok(Prepared {
+            ids: self.chat.ids,
+            pane,
+            delivery,
+        })
     }
 
-    async fn create_pane(&self) -> anyhow::Result<Pane> {
+    async fn create_pane(&self) -> anyhow::Result<Value> {
         let body = match &self.target {
-            Target::Pane(tab) => return self.promote(tab).await,
+            Target::Pane(tab) => {
+                return tab
+                    .prepare(
+                        &self.client,
+                        &self.machine,
+                        &self.chat,
+                        self.model_field.as_deref(),
+                    )
+                    .await;
+            }
+            Target::Missing(_) => {
+                anyhow::bail!("Set up the project on this machine before sending.")
+            }
             Target::Pending(_) => anyhow::bail!("The project folder is still loading."),
             Target::Project(selection, directory) => {
                 let tree = desktop_projects::prepare_worktree(
@@ -124,20 +253,10 @@ impl Start {
             .await?
             .pane)
     }
-
-    async fn promote(&self, tab: &Existing) -> anyhow::Result<Pane> {
-        let path = format!(
-            "/v1/workspaces/{}/panes/{}/promote-chat",
-            segment(&tab.workspace),
-            segment(&tab.pane)
-        );
-        let result: Created = self.client.post(&path, &self.chat.pane_body(tab)).await?;
-        Ok(result.pane)
-    }
 }
 
 impl Chat {
-    fn pane_body(&self, tab: &Existing) -> Value {
+    pub(super) fn pane_body(&self, tab: &Existing) -> Value {
         let title = title(&self.text);
         let session = self.session(
             &tab.project,
@@ -197,7 +316,7 @@ impl Chat {
     }
 }
 
-fn title(prompt: &str) -> String {
+pub(super) fn title(prompt: &str) -> String {
     let line = prompt.trim().lines().next().unwrap_or("New session");
     let mut chars = line.graphemes(true);
     let mut title = chars.by_ref().take(48).collect::<String>();
@@ -210,6 +329,83 @@ fn title(prompt: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        drafts::Drafts,
+        launch::{ActiveDraft, files::StagedFile},
+        profile::ServerState,
+    };
+
+    #[test]
+    fn failed_delivery_restores_the_same_chat_action_and_uploads_even_after_restart() {
+        let mut ids = Identity {
+            action: "attempt".into(),
+            message: "message".into(),
+            ..Default::default()
+        };
+        assert_eq!(ids.pending_session(), None);
+        ids.begin();
+        let pane = json!({"id":"pane","workspaceId":"work","providerId":"codevisor","paneType":"chat","title":"New Chat",
+            "resourceKind":"session","resourceId":ids.session,"createdAt":"","revision":1});
+        let file = Uuid::nil();
+        let uploads = BTreeMap::from([(file, json!({"fileId":"uploaded"}))]);
+        ids.checkpoint(pane, uploads).unwrap();
+        let saved = serde_json::to_string(&ids).unwrap();
+        let mut retry: Identity = serde_json::from_str(&saved).unwrap();
+        retry.begin();
+        assert!(retry.created());
+        assert_eq!(retry.pending_session(), Some(ids.session.as_str()));
+        assert_eq!(retry.uploaded(&file), Some(&json!({"fileId":"uploaded"})));
+        assert_eq!(retry.action, ids.action);
+        assert_eq!(retry.message, ids.message);
+        assert_eq!(retry.mode_action, ids.mode_action);
+        retry.edited();
+        assert_eq!(retry.pending_session(), ids.pending_session());
+        assert_eq!(retry.uploaded(&file), ids.uploaded(&file));
+        assert_ne!(retry.action, ids.action);
+        assert_ne!(retry.message, ids.message);
+        assert_eq!(retry.mode_action, ids.mode_action);
+    }
+
+    #[tokio::test]
+    async fn repeated_draft_saves_preserve_the_goal_attempt_until_the_payload_changes()
+    -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (store, writer) = Drafts::load(temp.path())?;
+        let (mut draft, _) =
+            ActiveDraft::restore("host".into(), store, &ServerState::default(), None, None);
+        draft.goal = true;
+        draft.identity.adopt("session");
+        draft.identity.action = "goal-attempt".into();
+        let pane = json!({
+            "id":"pane","workspaceId":"work","providerId":"codevisor","paneType":"chat",
+            "title":"Goal","resourceKind":"session","resourceId":"session","createdAt":"","revision":1
+        });
+        draft.identity.checkpoint(pane, BTreeMap::new())?;
+        draft.save("finish");
+        draft.save("finish\n");
+        draft.files.push(StagedFile {
+            id: Uuid::nil(),
+            name: "notes".into(),
+        });
+        draft.save("finish\n");
+        assert_eq!(draft.identity.action, "goal-attempt");
+        draft.save("revise");
+        assert_ne!(draft.identity.action, "goal-attempt");
+        assert_eq!(draft.identity.pending_session(), Some("session"));
+        drop(draft);
+        writer.await?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_response_for_another_chat_cannot_redirect_the_first_message() {
+        let mut ids = Identity::default();
+        ids.begin();
+        let pane = json!({"id":"pane","workspaceId":"work","providerId":"codevisor","paneType":"chat",
+            "title":"New Chat","resourceKind":"session","resourceId":"other","createdAt":"","revision":1});
+        assert!(ids.checkpoint(pane, BTreeMap::new()).is_err());
+        assert!(!ids.created());
+    }
 
     fn request() -> Chat {
         Chat {

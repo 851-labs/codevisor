@@ -15,7 +15,7 @@ async fn worktree_machine_and_navigation_agree() -> Result<()> {
     let port = u16::try_from(record["port"].as_u64().context("Missing port")?)?;
     let client = Client::new(&format!("http://127.0.0.1:{port}"), None)?;
     let machine: Machine = client.get("/v1/info").await?;
-    let mut feed = sync::subscribe(client);
+    let mut feed = sync::subscribe(client, &machine);
     for round in 0..2 {
         let snapshot = async {
             while let Some(update) = feed.updates.recv().await {
@@ -28,7 +28,7 @@ async fn worktree_machine_and_navigation_agree() -> Result<()> {
             anyhow::bail!("Disconnected")
         };
         let (info, nav) = tokio::time::timeout(Duration::from_secs(15), snapshot).await??;
-        ensure!(info.id == machine.id);
+        ensure!(info.id == machine.id && info.machine_id == machine.machine_id);
         for pane in &nav.panes {
             ensure!(nav.workspace(&pane.workspace_id).is_some(), "Orphaned pane");
             if let Some(id) = pane.session_id() {

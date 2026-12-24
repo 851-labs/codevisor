@@ -1,8 +1,12 @@
+mod assembly;
+pub(crate) mod audio;
 mod control;
+mod display;
+mod timing;
 mod video;
 
 use crate::{
-    api::{Grant, Host, Reply},
+    api::{Grant, Host, Reply, Target},
     session::{Failure, InputQueue, Pictures, Updates, refusal},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -18,6 +22,8 @@ use tokio::{
     time::{self, Instant},
 };
 use uuid::Uuid;
+
+const SWITCH_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct Owner<'a> {
     host: &'a Host,
@@ -72,7 +78,7 @@ impl Owner<'_> {
                 self.session.is_some() && !grant.token.is_empty() && grant.token.len() <= 256,
                 "The host returned an invalid session."
             );
-            announce(reply, updates);
+            self.host.target.announce(reply, updates)?;
             return Ok(grant);
         }
         bail!("The host rejected this viewer.")
@@ -80,32 +86,41 @@ impl Owner<'_> {
 
     async fn monitor(
         &self,
-        mut choices: watch::Receiver<Option<String>>,
+        mut choices: watch::Receiver<Option<Instant>>,
         updates: &Updates,
-        media: &MediaSession,
     ) -> Result<()> {
         let mut last = Instant::now();
-        let mut pending = None;
+        let mut deadline = updates
+            .borrow()
+            .pending()
+            .map(|_| Instant::now() + SWITCH_TIMEOUT);
         loop {
-            let delay = if pending.is_some() {
-                Duration::from_millis(500)
-            } else {
-                Duration::from_secs(8)
-            };
+            let interval = heartbeat(&self.host.target, deadline.is_some());
+            let next = Instant::now() + interval;
             tokio::select! {
-                _=time::sleep(delay)=>{},
-                Ok(())=choices.changed()=>{
-                    pending=choices.borrow_and_update().clone().map(|id|(id,Instant::now()));
-                    updates.send_modify(|s|s.switching=pending.as_ref().map(|(id,_)|id.clone()));
-                }
+                biased;
+                Ok(()) = choices.changed() => deadline = *choices.borrow_and_update(),
+                _ = time::sleep_until(deadline.unwrap_or(next).min(next)) => {},
+            }
+            if deadline.is_some_and(|end| Instant::now() >= end) {
+                updates.send_modify(crate::session::Snapshot::expire_switch);
+                deadline = None;
+                continue;
             }
             let mut body = self
                 .host
                 .request("heartbeat", self.viewer, self.session.as_deref());
-            if let Some((id, _)) = &pending {
+            if self.host.target.is_desktop()
+                && let Some(id) = updates.borrow().pending()
+            {
                 body["displayId"] = json!(id);
             }
-            let response = time::timeout(Duration::from_secs(5), self.host.send(&body)).await;
+            let until = Instant::now() + Duration::from_secs(5);
+            let response =
+                time::timeout_at(deadline.unwrap_or(until).min(until), self.host.send(&body)).await;
+            if choices.has_changed().unwrap_or(false) {
+                continue;
+            }
             let Ok(Ok(reply)) = response else {
                 ensure!(
                     last.elapsed() < Duration::from_secs(20),
@@ -117,46 +132,12 @@ impl Owner<'_> {
             if !matches!(reply.status.as_str(), "viewing" | "connecting") {
                 return Err(refusal(&reply));
             }
-            if reply.reason.as_deref() == Some("display-switching")
-                && pending
-                    .as_ref()
-                    .is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(15))
-            {
-                continue;
+            self.host.target.announce(reply, updates)?;
+            if updates.borrow().pending().is_none() {
+                deadline = None;
             }
-            pending = None;
-            announce(reply, updates);
-            let stats = media.stats();
-            let direct = media
-                .transport()
-                .connection()
-                .paths()
-                .iter()
-                .any(|p| p.selected && !p.is_relay);
-            updates.send_modify(|s| {
-                s.details = format!(
-                    "{} · {:.0} ms · {} tiles received · {} recovered",
-                    if direct { "Direct" } else { "Relay" },
-                    stats.rtt.as_secs_f64() * 1000.,
-                    stats.frames_received,
-                    stats.fec_recoveries
-                )
-            });
         }
     }
-}
-
-fn announce(reply: Reply, updates: &Updates) {
-    updates.send_modify(|s| {
-        s.switching = None;
-        if let Some(display) = reply.display {
-            s.selected = Some(display.id);
-        }
-        if !reply.displays.is_empty() {
-            s.displays = reply.displays.into();
-        }
-        s.notice = reply.message;
-    });
 }
 
 pub async fn view(
@@ -169,6 +150,8 @@ pub async fn view(
 ) -> Result<()> {
     if !capabilities.engines.iter().any(|e| e == "v2")
         || !capabilities.abilities.iter().any(|a| a == "app-sessions")
+        || (host.target.is_desktop()
+            && !capabilities.abilities.iter().any(|a| a == "display-switch"))
     {
         return Err(Failure {
             message: "Update Codevisor on the host to share its screen.".into(),
@@ -205,18 +188,35 @@ pub async fn view(
         direct_addrs: grant.direct_addrs,
     };
     let connection = endpoint.connect(&addr, ALPN_SCREEN).await?;
-    let channels = open_channels(&connection, &grant.token, host.target.is_some()).await?;
+    let channels = open_channels(&connection, &grant.token, &host.target).await?;
     updates.send_modify(|s| s.step = "Waiting for the screen…");
     let media = MediaSession::new(
         QuicTransport::new(connection.clone()),
         MediaConfig::default(),
     );
     let (switch, choices) = watch::channel(None);
+    let (rotate, orientation) = watch::channel(0);
+    let sound = audio::Sink::default();
+    let control = async {
+        if host.target.is_preview() {
+            while channels[&CONTROL].recv().await?.is_some() {}
+            bail!("Host closed the video channel.")
+        }
+        let simulator = matches!(host.target, Target::Simulator(_));
+        control::run(channels, commands, updates, switch, simulator, rotate).await
+    };
+    let viewer = async {
+        tokio::select! {
+            result = owner.monitor(choices, updates) => result,
+            result = control => result,
+            result = video::receive(&media, pictures, updates, orientation, &sound) => result,
+            _ = connection.closed() => Err(anyhow::anyhow!("The video connection closed.")),
+        }
+    };
+    tokio::pin!(viewer);
     let result = tokio::select! {
-        result=owner.monitor(choices,updates,&media)=>result,
-        result=control::run(channels,commands,updates,switch,host.target.is_some(),&media)=>result,
-        result=video::receive(&media,pictures,updates)=>result,
-        _=connection.closed()=>Err(anyhow::anyhow!("The video connection closed.")),
+        result = &mut viewer => result,
+        _ = audio::run(&connection, &sound, updates), if host.target.is_desktop() => viewer.await,
     };
     connection.close(0, "viewer closed");
     result
@@ -224,13 +224,32 @@ pub async fn view(
 
 const CONTROL: u8 = 1;
 const CLIPBOARD: u8 = 2;
+const CLIPBOARD_SHARING: u8 = 3;
 const DISPLAY: u8 = 4;
+const CURSOR: u8 = 6;
 const SIMULATOR: u8 = 8;
 type Channels = std::collections::HashMap<u8, Arc<MessageStream>>;
+
+fn heartbeat(target: &Target, switching: bool) -> Duration {
+    match target {
+        Target::ComputerUse(_) => crate::preview::HEARTBEAT,
+        Target::Desktop if switching => Duration::from_millis(500),
+        _ => Duration::from_secs(8),
+    }
+}
+
+fn auxiliary_channels(target: &Target) -> &'static [u8] {
+    match target {
+        Target::Desktop => &[CLIPBOARD, CLIPBOARD_SHARING, DISPLAY, 5, CURSOR],
+        Target::Simulator(_) => &[SIMULATOR],
+        Target::ComputerUse(_) => &[],
+    }
+}
+
 async fn open_channels(
     connection: &NetConnection,
     token: &str,
-    simulator: bool,
+    target: &Target,
 ) -> Result<Channels> {
     let control = connection.open_message_stream().await?;
     let mut hello = vec![CONTROL];
@@ -245,29 +264,33 @@ async fn open_channels(
         "Host refused the video connection."
     );
     let mut channels = Channels::from([(CONTROL, Arc::new(control))]);
-    let kinds: &[u8] = if simulator {
-        &[SIMULATOR]
-    } else {
-        &[CLIPBOARD, 3, DISPLAY, 5]
-    };
-    for &kind in kinds {
+    for &kind in auxiliary_channels(target) {
         let stream = connection.open_message_stream().await?;
         stream.send(MessageKind::Binary, &[kind]).await?;
-        if kind == 3 {
-            send(
-                &stream,
-                json!({"viewer":{"sharing":false,"richContent":false}}),
-            )
-            .await?;
+        if kind == CLIPBOARD_SHARING {
+            send(&stream, clipboard_mode(false)).await?;
         }
         if kind == 5 {
             send(&stream, json!({"viewer":{"highDynamicRange":false}})).await?;
+        }
+        if kind == CURSOR {
+            send(&stream, json!({"subscribe":{}})).await?;
         }
         channels.insert(kind, Arc::new(stream));
     }
     Ok(channels)
 }
+
+fn clipboard_mode(sharing: bool) -> Value {
+    json!({"viewer":{"sharing":sharing,"richContent":false}})
+}
+
 async fn send(channel: &MessageStream, message: Value) -> Result<()> {
     let payload = serde_json::to_vec(&json!({"version":1,"message":message}))?;
-    channel.send(MessageKind::Binary, &payload).await
+    time::timeout(
+        Duration::from_secs(5),
+        channel.send(MessageKind::Binary, &payload),
+    )
+    .await
+    .context("The control channel stopped responding.")?
 }

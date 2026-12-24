@@ -1,6 +1,49 @@
 use crate::model::{Content, Key, Turn};
 use crate::tool::Tool;
 
+pub(crate) struct Work<'a> {
+    pub response: Option<&'a Key>,
+    pub sections: [Vec<&'a Key>; 2],
+    pub images: Vec<&'a Key>,
+    pub running: bool,
+}
+
+impl<'a> Work<'a> {
+    pub fn new(turn: &'a Turn) -> Self {
+        let response = turn.response().map(|(key, _)| key);
+        let mut sections = [Vec::new(), Vec::new()];
+        let mut images = Vec::new();
+        let mut running = false;
+        for (key, block) in &turn.blocks {
+            if Some(key) == response || (turn.mirrored_agents.is_none() && block.parent.is_some()) {
+                continue;
+            }
+            match &block.content {
+                Content::Compaction(_) => continue,
+                Content::Text(msg) if msg.text.trim().is_empty() => continue,
+                Content::Tool(tool) => {
+                    running |= !tool.settled();
+                    if tool.kind == "image_generation" {
+                        if tool.generated.is_none() {
+                            images.push(key);
+                        }
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            let implementation = turn.plan_at.is_some_and(|at| key.0 > at);
+            sections[usize::from(implementation)].push(key);
+        }
+        Self {
+            response,
+            sections,
+            images,
+            running,
+        }
+    }
+}
+
 pub(crate) enum Step<'a> {
     Text(&'a Key),
     Agent(&'a Key),
@@ -8,21 +51,10 @@ pub(crate) enum Step<'a> {
 }
 
 pub(crate) fn steps<'a>(turn: &Turn, work: &[&'a Key]) -> Vec<Step<'a>> {
-    let parents = turn
-        .blocks
-        .values()
-        .filter_map(|b| b.parent.as_deref())
-        .collect::<std::collections::HashSet<_>>();
     let mut steps = Vec::new();
     for &key in work {
         match &turn.blocks[key].content {
-            Content::Tool(tool)
-                if tool.kind == "agent"
-                    || tool.kind == "subagent"
-                    || parents.contains(tool.id.as_str()) =>
-            {
-                steps.push(Step::Agent(key))
-            }
+            Content::Tool(tool) if turn.agent(tool) => steps.push(Step::Agent(key)),
             Content::Tool(_) => {
                 if let Some(Step::Tools(group)) = steps.last_mut() {
                     group.push(key);

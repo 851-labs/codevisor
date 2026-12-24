@@ -1,5 +1,5 @@
 use crate::{
-    BrowserPane, Controls, Phase,
+    BrowserEvent, BrowserPane, Controls, Phase,
     error::PageError,
     history::{History, HistoryEvent},
     location, platform,
@@ -55,7 +55,15 @@ impl BrowserPane {
                 c.last_input.clear();
                 self.suggest(&field, window, cx);
             }
+            HistoryEvent::Reset => {
+                self.detach();
+                self.publication = None;
+                self.controls = None;
+                self.page = crate::Page::new(None);
+                self.phase = Phase::Closed;
+            }
             HistoryEvent::Cleared => {
+                c.document.clear_icons();
                 if c.editing
                     && c.suggestions.completion.as_deref()
                         == Some(c.address.read(cx).value().as_str())
@@ -71,8 +79,10 @@ impl BrowserPane {
     }
 
     pub(super) fn edit_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.activation.cancel();
         let Some(c) = &mut self.controls else { return };
         let already_editing = c.editing;
+        c.zoom_popover = None;
         c.editing = true;
         c.show_downloads = false;
         c.dismiss_suggestions();
@@ -134,7 +144,7 @@ impl BrowserPane {
         let Some((proxy, _)) = self.session.as_ref().and_then(|s| s.browser.as_ref()) else {
             return;
         };
-        let Some(search) = proxy.search.clone() else {
+        let Some(search) = proxy.web.clone() else {
             return;
         };
         c.query = Some(desktop_ui::run(
@@ -157,11 +167,18 @@ impl BrowserPane {
         if self.controls.is_none() {
             return;
         }
-        self.activation = None;
+        if let Some(id) = location::session(value.trim()) {
+            self.finish_edit(window, cx);
+            self.focus_page(window, cx);
+            cx.emit(BrowserEvent::OpenSession(id));
+            return;
+        }
+        self.activation.cancel();
         self.diagnosis = None;
-        let Some(target) =
-            location::address_bar(value).filter(|u| !location::contains_plugin_path(u.as_str()))
-        else {
+        let Some(target) = location::address_bar(value) else {
+            if matches!(self.phase, Phase::Opening) {
+                self.detach();
+            }
             self.finish_edit(window, cx);
             self.show_error(PageError::address(), cx);
             window.focus(&self.focus, cx);
@@ -169,6 +186,10 @@ impl BrowserPane {
         };
         self.page.url = target;
         self.page.loading = true;
+        if let Some(c) = &mut self.controls {
+            c.zoom_popover = None;
+            c.document.reset();
+        }
         self.finish_edit(window, cx);
         if let Some(session) = &self.session
             && !matches!(self.phase, Phase::Opening)
@@ -176,7 +197,7 @@ impl BrowserPane {
             self.phase = Phase::Showing;
             session.view.navigate(&platform::target(&self.page.url));
         } else {
-            self.start(false, false, window, cx);
+            self.start(crate::Start::Load, window, cx);
         }
         self.focus_page(window, cx);
         cx.notify();

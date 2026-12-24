@@ -20,6 +20,24 @@ pub(crate) fn windows(path: &str) -> bool {
     drive(path) || path.starts_with(r"\\") || path.starts_with("//") && !path.starts_with("///")
 }
 
+pub(crate) fn valid_windows_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(
+            stem.as_bytes(),
+            [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
+        );
+    !device
+        && !name.ends_with('.')
+        && !name.contains(['/', '<', '>', ':', '"', '\\', '|', '?', '*'])
+        && !name.chars().any(char::is_control)
+}
+
 pub(crate) fn join(parent: &str, name: &str) -> String {
     if !windows(parent) {
         return format!("{}/{name}", parent.trim_end_matches('/'));

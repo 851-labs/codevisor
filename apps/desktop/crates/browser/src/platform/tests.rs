@@ -1,0 +1,232 @@
+use super::*;
+
+#[test]
+fn normalized_plugin_paths_are_rejected_at_each_ordinary_browser_entry_point() {
+    let (sender, receiver) = async_channel::unbounded();
+    let events = Events {
+        sender,
+        plugin: None,
+        password: None,
+        popup: None,
+    };
+    for url in [
+        "https://site.test/v1/a/../plugins/apps/view",
+        "https://site.test/v1/plugins/other/%2e%2e/panes/secret/",
+        "https://site.test/v1/plugins/panes/secret/../../../../safe",
+    ] {
+        assert!(!events.allow(url, Frame::Main), "{url}");
+        assert!(!events.allow(url, Frame::Response), "{url}");
+        assert!(events.download_name(url, "file".into()).is_none());
+        assert!(events.link(url).is_none());
+        assert!(location::address_bar(url).is_none());
+        assert_eq!(
+            crate::navigation::Page::new(Some(url)).url.as_str(),
+            location::HOME
+        );
+    }
+    assert!(receiver.is_empty());
+}
+
+#[test]
+fn sign_in_return_only_signals_a_plain_top_level_callback() {
+    let (sender, receiver) = async_channel::unbounded();
+    let events = Events {
+        sender,
+        plugin: None,
+        password: None,
+        popup: None,
+    };
+    for frame in [Frame::Child, Frame::Response] {
+        assert!(!events.allow("codevisor://signed-in", frame));
+    }
+    for link in [
+        "codevisor://signed-in?code=secret",
+        "codevisor://signed-in/#state",
+        "codevisor://signed-in/extra",
+        "codevisor://a@signed-in",
+        "codevisor-dev-bad://signed-in",
+    ] {
+        assert!(!events.allow(link, Frame::Main));
+    }
+    assert!(receiver.is_empty());
+    for frame in [Frame::Main, Frame::popup(false, false, false)] {
+        assert!(!events.allow("codevisor-dev-0123456789://SIGNED-IN/", frame));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(Event::Route(BrowserRoute::SignInReturn))
+        ));
+    }
+}
+
+#[test]
+fn native_downloads_cannot_import_plugin_content_or_display_credentials() {
+    let (sender, _) = async_channel::unbounded();
+    let events = Events {
+        sender,
+        plugin: None,
+        password: Some(Rc::from("synthetic-password")),
+        popup: None,
+    };
+    for source in [
+        "file:///tmp/test",
+        "https://local.test/v1/plugins/apps/one?token=test",
+        "https://example.org/%73ynthetic-password",
+    ] {
+        assert_eq!(events.download_name(source, "file".into()), None);
+    }
+    let source = "https://example.org/report?token=private-value";
+    for name in [
+        "%70rivate-value.csv",
+        "synthetic-password",
+        "http://proxy.localhost:123/",
+    ] {
+        assert_eq!(
+            events.download_name(source, name.into()).as_deref(),
+            Some("download")
+        );
+    }
+    assert_eq!(
+        events.download_name(source, "report.csv".into()).as_deref(),
+        Some("report.csv")
+    );
+    assert_eq!(
+        events
+            .download_name("blob:https://example.org/test", "export.txt".into())
+            .as_deref(),
+        Some("export.txt")
+    );
+}
+
+#[test]
+fn document_results_do_not_admit_other_queries_or_reflected_proxy_credentials() {
+    let (sender, receiver) = async_channel::unbounded();
+    let events = Events {
+        sender,
+        plugin: None,
+        password: Some(Rc::from("fake-credential")),
+        popup: None,
+    };
+    let result = |page: &str| {
+        serde_json::json!({
+            "page": page,
+            "media": {"video": false, "playing": true, "pip": false},
+            "icons": ["/safe.png", "https://site.test/%66ake-credential"]
+        })
+        .to_string()
+    };
+    let page = result("https://site.test/");
+    events.evaluated(Query::Activity, 1, "[1]");
+    events.evaluated(Query::Activity, 2, "[true, false]");
+    events.evaluated(Query::Find, 3, &page);
+    events.evaluated(
+        Query::Document,
+        4,
+        &result("https://site.test/fake-credential"),
+    );
+    assert!(receiver.is_empty());
+    events.evaluated(Query::Document, 5, &page);
+    let Ok(Event::Document(5, snapshot)) = receiver.try_recv() else {
+        panic!("missing document")
+    };
+    assert_eq!(snapshot.icons.unwrap(), ["/safe.png"]);
+    events.evaluated(Query::Activity, 6, "[false]");
+    assert!(matches!(receiver.try_recv(), Ok(Event::Activity(6, false))));
+}
+
+#[test]
+fn session_links_are_only_routed_from_top_level_navigation() {
+    let (sender, receiver) = async_channel::unbounded();
+    let events = Events {
+        sender,
+        plugin: None,
+        password: None,
+        popup: None,
+    };
+    let target = "e90e88f6-a448-4b20-a9f3-205089c3eec5";
+    let url = format!("codevisor://session/{target}");
+    for frame in [Frame::Child, Frame::Response] {
+        assert!(!events.allow(&url, frame));
+        assert!(receiver.is_empty());
+    }
+    for scheme in ["codevisor", "codevisor-dev", "codevisor-dev-0123456789"] {
+        let url = format!("{scheme}://SESSION/{target}");
+        assert!(!events.allow(&url, Frame::popup(false, false, false)));
+        assert!(
+            matches!(receiver.try_recv(), Ok(Event::Emit(BrowserEvent::OpenSession(id))) if id == target)
+        );
+    }
+    for url in [
+        format!("codevisor-dev-unknown://session/{target}"),
+        format!("codevisor://session/{target}?state=hidden"),
+        format!("codevisor://session/{target}#fragment"),
+        format!("codevisor://user@session/{target}"),
+        format!("codevisor://session:80/{target}"),
+        format!("codevisor://session/other/../{target}"),
+        "codevisor://cloud-auth?ott=test".into(),
+        "codevisor://plugin-oauth?code=test".into(),
+    ] {
+        assert!(!events.allow(&url, Frame::Main));
+        assert!(receiver.is_empty());
+    }
+}
+
+#[test]
+fn popup_destinations_are_filtered_before_a_workspace_event_is_created() {
+    let (sender, receiver) = async_channel::unbounded();
+    let events = Events {
+        sender,
+        plugin: None,
+        password: Some(Rc::from("synthetic-credential")),
+        popup: None,
+    };
+    for address in [
+        "https://host/path/%73ynthetic-credential",
+        "file:///tmp",
+        "javascript:alert(1)",
+        "http://host/?code=one",
+        "https://host/v1/plugins/panes/token/",
+        "codevisor://session/not-an-id",
+    ] {
+        assert!(!events.allow(address, Frame::popup(true, false, false)));
+    }
+    assert!(receiver.is_empty());
+    events.state(Snapshot {
+        url: "https://site.test/".into(),
+        title: "test synthetic-credential".into(),
+        ..Default::default()
+    });
+    assert!(matches!(receiver.try_recv(), Ok(Event::State(snapshot)) if snapshot.title.is_empty()));
+    for (tab, shift, alt, expected) in [
+        (true, false, false, BrowserLinkDestination::BackgroundTab),
+        (true, true, false, BrowserLinkDestination::ForegroundTab),
+        (false, false, false, BrowserLinkDestination::ForegroundTab),
+        (false, true, false, BrowserLinkDestination::Window),
+        (true, false, true, BrowserLinkDestination::SplitRight),
+    ] {
+        assert!(!events.allow(
+            "http://proxy.localhost:8080/docs",
+            Frame::popup(tab, shift, alt)
+        ));
+        let Ok(Event::Route(route)) = receiver.try_recv() else {
+            panic!("missing route")
+        };
+        assert_eq!(
+            route,
+            BrowserRoute::OpenLink {
+                url: "http://localhost:8080/docs".into(),
+                destination: expected,
+            }
+        );
+        assert_eq!(
+            route.fallback(),
+            Some(BrowserEvent::NewTab("http://localhost:8080/docs".into()))
+        );
+    }
+    assert!(!events.allow(
+        "codevisor://session/e90e88f6-a448-4b20-a9f3-205089c3eec5",
+        Frame::Main
+    ));
+    assert!(
+        matches!(receiver.try_recv(), Ok(Event::Emit(BrowserEvent::OpenSession(id))) if id == "e90e88f6-a448-4b20-a9f3-205089c3eec5")
+    );
+}

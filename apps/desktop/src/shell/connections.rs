@@ -1,17 +1,63 @@
+mod preparation;
 use super::remember::Persistence;
 use super::*;
-use gpui_component::{WindowExt, notification::Notification};
 
 pub(super) struct ConnectionAttempt {
     device: Option<String>,
     _task: Task<()>,
+    _progress: Task<()>,
+    wake: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl ConnectionAttempt {
+    pub(super) fn retry(&self) {
+        self.wake.notify_one();
+    }
 }
 
 pub(super) struct Server {
     pub origin: Option<String>,
     pub title: String,
     pub desk: Entity<Desk>,
+    pub(super) device: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct ServerInfo {
+    #[serde(flatten)]
+    machine: Machine,
+    #[serde(rename = "cloudDeviceId")]
     device: Option<String>,
+}
+
+impl ServerInfo {
+    fn verified(self, expected_device: Option<&str>) -> anyhow::Result<Machine> {
+        anyhow::ensure!(
+            !self.machine.id.trim().is_empty()
+                && self
+                    .machine
+                    .machine_id
+                    .as_ref()
+                    .is_some_and(|id| !id.trim().is_empty()),
+            "Server did not supply an identity."
+        );
+        if let Some(expected) = expected_device {
+            anyhow::ensure!(
+                !expected.trim().is_empty() && self.device.as_deref() == Some(expected),
+                "The destination device changed."
+            );
+        }
+        Ok(self.machine)
+    }
+}
+
+pub(super) async fn identify(
+    client: Client,
+    expected_device: Option<&str>,
+) -> anyhow::Result<(Client, Machine)> {
+    client.verify_development_server().await?;
+    let info: ServerInfo = client.get("/v1/info").await?;
+    Ok((client, info.verified(expected_device)?))
 }
 
 fn matches_relay(device: Option<&str>, disconnect: Option<&str>) -> bool {
@@ -38,25 +84,39 @@ impl Shell {
     pub(super) fn start_connection(
         &mut self,
         client: impl Future<Output = anyhow::Result<Client>> + Send + 'static,
-        device: Option<String>,
+        opening: Option<machines::Opening>,
         persistence: Persistence,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.select(None, w, cx);
         self.error = None;
-        let target = device.clone();
+        self.connecting_setup(w, cx);
+        let device = opening.as_ref().map(|opening| opening.device.clone());
+        let expected_device = device.clone();
+        let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+        let retry = wake.clone();
+        let (send, mut progress) = tokio::sync::watch::channel(None);
+        let observer = cx.spawn_in(w, async move |weak, cx| {
+            while progress.changed().await.is_ok() {
+                let Some(phase) = progress.borrow_and_update().clone() else {
+                    continue;
+                };
+                let _ = cx.update(|w, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        if shell.connecting.is_some() {
+                            shell.preparing_server(phase, w, cx);
+                        }
+                    });
+                });
+            }
+        });
         let task = run_in(
             w,
             cx,
             async move {
                 let client = client.await?;
-                let machine: Machine = client.get("/v1/info").await?;
-                anyhow::ensure!(
-                    !machine.id.trim().is_empty(),
-                    "Server did not supply an identity."
-                );
-                Ok((client, machine))
+                preparation::prepare(client, expected_device, send, retry).await
             },
             move |this, result, window, cx| {
                 this.connecting = None;
@@ -64,33 +124,60 @@ impl Shell {
                     Ok((client, machine)) => {
                         if let Err(error) = this.save_connection(persistence, &client, &machine, cx)
                         {
-                            this.error = Some(error.to_string());
+                            this.connection_failed(error.to_string(), window, cx);
                             return;
                         }
-                        this.connected(client, machine, target, window, cx);
+                        this.connected(client, machine, opening, window, cx);
                     }
-                    Err(e) => this.error = Some(format!("{e:#}")),
+                    Err(e) => this.connection_failed(format!("{e:#}"), window, cx),
                 }
             },
         );
         self.connecting = Some(ConnectionAttempt {
             device,
             _task: task,
+            _progress: observer,
+            wake,
         });
         cx.notify();
     }
 
-    fn connected(
+    pub(super) fn connected(
         &mut self,
         client: Client,
         machine: Machine,
-        device: Option<String>,
+        opening: Option<machines::Opening>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.token
-            .update(cx, |input, cx| input.set_value("", w, cx));
-        self.remember = false;
+        if let Some(request) = &opening
+            && (!self.owns_relay(&request.device, &client, cx)
+                || self.desks.iter().any(|entry| {
+                    entry.device.as_ref() != Some(&request.device)
+                        && entry
+                            .desk
+                            .read(cx)
+                            .machine_id()
+                            .eq_ignore_ascii_case(&machine.id)
+                }))
+        {
+            if matches!(request.target, machines::OpenTarget::Show(_)) {
+                self.connection_failed(
+                    "This machine’s identity changed. Refresh Machines to verify it.".into(),
+                    w,
+                    cx,
+                );
+            }
+            return;
+        }
+        let background = opening
+            .as_ref()
+            .is_some_and(|opening| !matches!(opening.target, machines::OpenTarget::Show(_)));
+        if !background {
+            self.token
+                .update(cx, |input, cx| input.set_value("", w, cx));
+            self.remember = false;
+        }
         if !client.is_relayed() {
             self.profile.update(cx, |profile, _| {
                 profile.preferences.last_server = Some(client.base_url().to_owned());
@@ -99,6 +186,7 @@ impl Shell {
         }
         let origin = (!client.is_relayed()).then(|| client.base_url().to_owned());
         let title = machine.name.clone();
+        let device = opening.as_ref().map(|opening| opening.device.clone());
         self.desks.retain(|entry| {
             entry.desk.read(cx).machine_id() != machine.id
                 && (device.is_none() || device != entry.device)
@@ -115,13 +203,62 @@ impl Shell {
                 cx,
             )
         });
-        desk.update(cx, |view, cx| view.set_cloud(self.cloud.as_ref(), cx));
-        cx.subscribe_in(&desk, w, |this, _, event: &DeskEvent, w, cx| {
+        desk.update(cx, |view, cx| {
+            view.history = self.history.clone();
+            view.set_cloud(self.cloud.as_ref(), cx);
+        });
+        cx.subscribe_in(&desk, w, |this, desk, event: &DeskEvent, w, cx| {
+            if matches!(event, DeskEvent::IdentityMismatch) {
+                this.identity_mismatch(desk, w, cx);
+                return;
+            }
+            if matches!(event, DeskEvent::Reconnected) {
+                this.network_changed(cx);
+            }
+            if !this
+                .current
+                .is_some_and(|index| &this.desks[index].desk == desk)
+            {
+                return;
+            }
             match event {
-                DeskEvent::Reset => this.reset(w, cx),
+                DeskEvent::Peer(target) => {
+                    let peer = this.desks.iter().position(|entry| {
+                        &entry.desk != desk
+                            && desk
+                                .read(cx)
+                                .recognizes_peer(target.connection, &entry.desk, cx)
+                    });
+                    if let Some(index) = peer {
+                        this.history.switching(true);
+                        this.select(Some(index), w, cx);
+                        this.history.switching(false);
+                        this.desks[index]
+                            .desk
+                            .update(cx, |peer, cx| peer.open_from_peer(&target.action, w, cx));
+                    }
+                }
+                DeskEvent::Settings(request) => this.open_settings(request.clone(), w, cx),
+                DeskEvent::LaunchConnection { device, sandbox } => {
+                    let source = desk.read(cx).connected_client().connection_id();
+                    this.connect_draft(source, device, sandbox.as_deref(), w, cx);
+                }
+                DeskEvent::BotGuest {
+                    device,
+                    sandbox,
+                    refresh,
+                } => {
+                    if desk.read(cx).can_connect_draft() {
+                        this.connect_bot_guest(device, sandbox, *refresh, cx);
+                    }
+                }
+                DeskEvent::IdentityMismatch => return,
+                DeskEvent::Reconnected | DeskEvent::SetupChanged => this.setup_changed(w, cx),
                 DeskEvent::Account => this.show_account(w, cx),
+                DeskEvent::FeaturesChanged => this.sync_agent_access(cx),
+                DeskEvent::ToggleDebug => this.toggle_metrics(w, cx),
+                DeskEvent::CloseWindow => this.close_main(w, cx),
                 DeskEvent::OtherServer => this.show_connections(w, cx),
-                DeskEvent::Connect(url, token) => this.connect(url.clone(), token.clone(), w, cx),
             }
             cx.notify();
         })
@@ -132,8 +269,20 @@ impl Shell {
             desk,
             device,
         });
-        self.configure_bots(cx);
+        self.configure_machines(w, cx);
+        if background {
+            cx.notify();
+            return;
+        }
         self.select(Some(self.desks.len() - 1), w, cx);
+        if let Some(machines::OpenTarget::Show(destination)) = opening.map(|o| o.target) {
+            self.desks
+                .last()
+                .unwrap()
+                .desk
+                .update(cx, |desk, cx| desk.open_destination(destination, w, cx));
+        }
+        self.check_first_run(w, cx);
     }
 
     pub(super) fn open_session(
@@ -159,78 +308,6 @@ impl Shell {
         true
     }
 
-    fn configure_bots(&self, cx: &mut Context<Self>) {
-        let weak = cx.weak_entity();
-        let mut options =
-            desktop_bots::BotEditorOptions::default().on_remote_session(
-                move |machine, session, w, cx| {
-                    let _ =
-                        weak.update(cx, |shell, cx| {
-                            if !shell.open_session(machine, session, w, cx) {
-                                w.push_notification(Notification::success(
-                            "Bot saved. Connect to its machine to open the conversation."
-                        ), cx);
-                            }
-                        });
-                },
-            );
-        for entry in &self.desks {
-            let desk = entry.desk.read(cx);
-            options = options.with_machine(desk.machine_id(), desk.connected_client());
-        }
-        for entry in &self.desks {
-            entry
-                .desk
-                .update(cx, |desk, cx| desk.set_bot_options(options.clone(), cx));
-        }
-    }
-
-    fn reset(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.show_connections(w, cx);
-        for server in self.desks.drain(..) {
-            server.desk.update(cx, |desk, _| desk.reset_local());
-        }
-        desktop_chat::clear_retained_drafts(cx);
-        cx.set_global(desktop_projects::ProjectPreferences::default());
-        let root = self.profile.read(cx).dir.clone();
-        let clearing = desktop_browser::BrowserProfile::reset_local(&root, cx);
-        let bots = desktop_bots::BotSidebar::reset_local(&root, cx);
-        cx.spawn(async move |_, _| {
-            if let Err(error) = bots.await {
-                eprintln!("Could not clear bot preferences. {error}");
-            }
-            if let Err(error) = clearing.await {
-                eprintln!("Could not clear browser history. {error}");
-            }
-        })
-        .detach();
-        self.forget_credentials(cx);
-        desktop_ui::run(
-            cx,
-            async move {
-                tokio::task::spawn_blocking(move || desktop_account::clear_machine_trust(&root))
-                    .await?
-            },
-            |this, result, _| {
-                if result.is_err() {
-                    this.credential_warning =
-                        Some("Could not clear this profile's trusted machines.".into());
-                }
-            },
-        )
-        .detach();
-        self.cloud = None;
-        self.showing_account = false;
-        #[cfg(feature = "voice")]
-        self.calls.update(cx, |calls, cx| calls.end(cx));
-        self.profile.update(cx, |p, _| {
-            p.drafts.clear();
-            p.preferences = Default::default();
-            p.save();
-        });
-        appearance::set("system", cx);
-    }
-
     pub(super) fn show_connections(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.select(None, w, cx);
         self.token
@@ -243,6 +320,7 @@ impl Shell {
 
     pub(super) fn select(&mut self, index: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
         self.connecting = None;
+        self.leave_setup(cx);
         self.account_visibility(false, cx);
         self.error = None;
         if index.is_none() {
@@ -255,10 +333,15 @@ impl Shell {
                     .update(cx, |desk, cx| desk.set_visible(false, w, cx));
             }
             self.current = index;
+            self.sync_agent_access(cx);
             if let Some(i) = index {
-                self.desks[i]
-                    .desk
-                    .update(cx, |desk, cx| desk.set_visible(true, w, cx));
+                if let Some(scene) = self.settings() {
+                    scene.update(cx, |scene, cx| scene.connected(&self.desks[i].desk, cx));
+                }
+                self.desks[i].desk.update(cx, |desk, cx| {
+                    desk.set_debug_visible(self.metrics.is_some(), cx);
+                    desk.set_visible(true, w, cx);
+                });
             }
         }
         cx.notify();
@@ -277,9 +360,46 @@ impl Shell {
         {
             self.connecting = None;
         }
+        self.disconnect_matching(
+            |server| matches_relay(server.device.as_deref(), device),
+            w,
+            cx,
+        );
+    }
+
+    fn identity_mismatch(&mut self, desk: &Entity<Desk>, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(server) = self.desks.iter().find(|server| &server.desk == desk) else {
+            return;
+        };
+        let origin = server.origin.clone();
+        let title = server.title.clone();
+        if let Some(origin) = origin {
+            self.profile.update(cx, |profile, _| {
+                if profile.preferences.last_server.as_ref() == Some(&origin) {
+                    profile.preferences.last_server = None;
+                    profile.save();
+                }
+            });
+        }
+        self.disconnect_matching(|entry| &entry.desk == desk, w, cx);
+        self.warning = Some(format!(
+            "{title} changed its server identity. Reconnect to verify the new machine."
+        ));
+        if self.current.is_none() {
+            self.show_connections(w, cx);
+        }
+        cx.notify();
+    }
+
+    fn disconnect_matching(
+        &mut self,
+        matches: impl Fn(&Server) -> bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let selected = self.current.map(|index| self.desks[index].desk.clone());
         for entry in &self.desks {
-            if matches_relay(entry.device.as_deref(), device) {
+            if matches(entry) {
                 #[cfg(feature = "voice")]
                 if self
                     .calls
@@ -294,11 +414,11 @@ impl Shell {
                     .update(cx, |desk, cx| desk.set_visible(false, w, cx));
             }
         }
-        self.desks
-            .retain(|s| !matches_relay(s.device.as_deref(), device));
-        self.configure_bots(cx);
+        self.desks.retain(|s| !matches(s));
+        self.configure_machines(w, cx);
         self.current =
             selected.and_then(|selected| self.desks.iter().position(|s| s.desk == selected));
+        self.sync_agent_access(cx);
         if self.current.is_none() {
             w.set_window_title("Codevisor Rust Alpha");
         }
@@ -309,6 +429,23 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_draft_and_foreground_connections_check_the_live_device() {
+        let info = |device: Option<&str>, instance: &str| {
+            serde_json::from_value::<ServerInfo>(serde_json::json!({
+                "id":"server","name":"Work","platform":"linux","version":"1",
+                "cloudDeviceId":device,"machineId":instance
+            }))
+            .unwrap()
+        };
+        assert!(info(None, "instance").verified(None).is_ok());
+        assert!(info(Some("one"), "instance").verified(Some("one")).is_ok());
+        assert!(info(Some("two"), "instance").verified(Some("one")).is_err());
+        assert!(info(None, "instance").verified(Some("one")).is_err());
+        assert!(info(Some("one"), "").verified(Some("one")).is_err());
+        assert!(info(Some(""), "instance").verified(Some("")).is_err());
+    }
 
     #[test]
     fn revocation_only_removes_matching_cloud_routes_and_signout_preserves_direct_servers() {

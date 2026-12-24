@@ -1,6 +1,49 @@
-use super::*;
+mod actions;
+mod api;
+mod harness;
+mod routes;
+mod sandboxes;
+mod status;
+mod view;
 
-#[derive(Deserialize)]
+#[cfg(test)]
+mod tests;
+
+use super::*;
+use routes::{AccessIssue, Host, Peer};
+use sandboxes::Group;
+use status::{Channel, Component, State};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Default)]
+pub(super) struct UpdateRoutes {
+    peers: Arc<Mutex<BTreeMap<String, Arc<routes::Grant>>>>,
+    last_failures: Vec<String>,
+}
+
+impl SettingsPane {
+    pub fn set_update_routes(&mut self, peers: Vec<(String, Client)>, cx: &mut Context<Self>) {
+        if self.machine.is_none() || !self.update_routes.replace(peers) {
+            return;
+        }
+
+        self.update_routes.last_failures.clear();
+        self.updates = 0;
+        if self.current_tab() == SettingsTab::Updates {
+            self.confirmation = None;
+            self.screen = None;
+            self.poll = None;
+            self.loading = None;
+            if !self.saving {
+                self.reload(cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Version {
     #[serde(default)]
@@ -9,220 +52,172 @@ pub(super) struct Version {
     pub latest_version: Option<String>,
     pub notes: Option<String>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Server {
-    current_version: String,
-    latest_version: String,
-    update_available: bool,
-    checked_at: Option<String>,
+
+#[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UpdateSummary {
+    pub server: bool,
+    pub harnesses: usize,
+    pub installing: bool,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Run {
-    state: String,
-    current_harness_id: Option<String>,
-    pausing: usize,
+
+impl UpdateSummary {
+    pub async fn fetch(client: &Client, alpha: bool) -> Result<Self> {
+        anyhow::ensure!(routes::trusted(client), "Unverified update connection");
+        let state = api::summary(client, Channel::from(alpha)).await?;
+        Ok(state.summary())
+    }
+
+    pub fn available(self) -> usize {
+        self.harnesses + usize::from(self.server)
+    }
+
+    pub fn label(self) -> Option<String> {
+        label(self.available(), self.installing)
+    }
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Harness {
-    id: String,
-    name: String,
-    update_info: Option<Version>,
+
+fn label(count: usize, installing: bool) -> Option<String> {
+    if installing {
+        return Some("Updating…".into());
+    }
+    match count {
+        0 => None,
+        1 => Some("1 update available".into()),
+        n => Some(format!("{n} updates available")),
+    }
 }
+
+struct Machine {
+    host: Host,
+    state: State,
+}
+
+#[derive(Default)]
 struct Updates {
-    server: Option<Server>,
-    run: Option<Run>,
-    harnesses: Vec<Harness>,
-    channel: &'static str,
+    machines: Vec<Machine>,
+    sandboxes: Vec<Group>,
+    notices: Vec<String>,
 }
 
-pub(super) async fn load(client: &Client, alpha: bool, force: bool) -> Result<Box<dyn Screen>> {
-    let channel = if alpha { "alpha" } else { "stable" };
-    let path = format!("/v1/update?channel={channel}&refresh={}", u8::from(force));
-    let (server, run, harnesses) = tokio::join!(
-        client.get::<Server>(&path),
-        client.get::<Run>("/v1/updates/run"),
-        async {
-            if force {
-                client
-                    .post::<Vec<Harness>>("/v1/harnesses/check-updates", &json!({}))
-                    .await
-            } else {
-                client.get("/v1/harnesses?include=lifecycle").await
+pub(super) async fn load_with_routes(
+    client: &Client,
+    alpha: bool,
+    force: bool,
+    routes: &UpdateRoutes,
+) -> Result<Box<dyn Screen>> {
+    let scope = match routes.scope(client) {
+        Ok(scope) => scope,
+        Err(issue) => return Ok(Box::new(issue)),
+    };
+
+    let channel = Channel::from(alpha);
+    let directory = match scope.directory().await {
+        Ok(directory) => directory,
+        Err(error) => {
+            let machine = api::unavailable(scope.source, routes::booting(&error)).await;
+            if machine.state.server.is_none() {
+                return Ok(Box::new(AccessIssue::Unverified));
             }
+            return Ok(Box::new(Updates::group(vec![machine], vec![])));
         }
-    );
-    let harnesses = harnesses?
-        .into_iter()
-        .filter(|h| {
-            h.update_info
-                .as_ref()
-                .is_some_and(|v| v.installed_version.is_some() || v.update_available)
-        })
-        .collect();
-    Ok(Box::new(Updates {
-        server: server.ok(),
-        run: run.ok(),
-        harnesses,
-        channel,
-    }))
-}
+    };
 
-fn check() -> Action {
-    Action::new(|pane, cx| {
-        let client = pane.client.clone();
-        let alpha = pane.preferences.alpha_updates_enabled;
-        pane.run(
-            cx,
-            async move { load(&client, alpha, true).await },
-            |pane, screen, cx| pane.display(screen, cx),
-        );
-    })
+    let directory = Arc::new(directory);
+    let mut work = tokio::task::JoinSet::new();
+    for peer in scope.peers {
+        let directory = directory.clone();
+        work.spawn(async move {
+            match directory.target(&peer).await {
+                routes::Target::Ready(host) => Ok(Some(api::load(host, channel, force).await)),
+                routes::Target::Unavailable { host, booting } => {
+                    Ok(Some(api::unavailable_host(host, booting).await))
+                }
+                routes::Target::Skipped => Ok(peer.pending().map(|p| api::waiting(p, channel))),
+                routes::Target::Notice(message) => Err(message),
+            }
+        });
+    }
+    let mut machines = Vec::new();
+    let mut notices = Vec::new();
+    while let Some(result) = work.join_next().await {
+        match result? {
+            Ok(Some(machine)) => machines.push(machine),
+            Ok(None) => {}
+            Err(message) => notices.push(message),
+        }
+    }
+    notices.sort();
+    if !force {
+        notices.extend_from_slice(&routes.last_failures);
+    }
+    Ok(Box::new(Updates::group(machines, notices)))
 }
 
 pub(super) fn install(id: &str, title: &str) -> Action {
-    Call::Post(format!("/v1/harnesses/{}/update", segment(id)), json!({}))
-        .save()
-        .confirm(
-            format!("Update {title}?"),
-            "Running chats may pause while the update installs.",
-            "Update",
-        )
+    actions::from_harness(id, title)
+}
+
+impl Updates {
+    fn group(mut machines: Vec<Machine>, notices: Vec<String>) -> Self {
+        machines.sort_by_cached_key(|m| {
+            (
+                !m.host.current(),
+                m.host.name.to_lowercase(),
+                m.host.peer.id.clone(),
+            )
+        });
+        let mut updates = Updates {
+            notices,
+            ..Self::default()
+        };
+        let mut sandboxes = BTreeMap::new();
+        for machine in machines {
+            if let Some(sandbox) = &machine.host.sandbox {
+                let group = sandboxes
+                    .entry(sandbox.key.clone())
+                    .or_insert_with(|| Group::new(sandbox));
+                group.machines.push(machine);
+            } else {
+                updates.machines.push(machine);
+            }
+        }
+        updates.sandboxes = sandboxes.into_values().collect();
+        updates
+            .sandboxes
+            .sort_by_cached_key(|g| g.title.to_lowercase());
+        updates
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Machine> {
+        self.machines
+            .iter()
+            .chain(self.sandboxes.iter().flat_map(|g| &g.machines))
+    }
+
+    fn count(&self) -> usize {
+        let components: usize = self
+            .machines
+            .iter()
+            .map(|m| m.state.summary().available())
+            .sum();
+        components + self.sandboxes.iter().filter(|g| g.available()).count()
+    }
+
+    fn incomplete(&self) -> bool {
+        !self.notices.is_empty() || self.all().any(|m| m.state.incomplete())
+    }
 }
 
 impl Screen for Updates {
     fn in_progress(&self) -> bool {
-        self.run.as_ref().is_some_and(|r| r.state != "idle")
+        self.all().any(|m| m.state.in_progress())
     }
+
     fn update_count(&self) -> Option<usize> {
-        let server = usize::from(self.server.as_ref().is_some_and(|s| s.update_available));
-        Some(
-            server
-                + self
-                    .harnesses
-                    .iter()
-                    .filter(|h| h.update_info.as_ref().is_some_and(|i| i.update_available))
-                    .count(),
-        )
+        Some(self.count())
     }
+
     fn body(&self, ui: &Ui) -> Div {
-        let busy = self.in_progress();
-        let mut body = ui.stack();
-        if let Some(run) = &self.run
-            && busy
-        {
-            let cancel = Call::Delete("/v1/updates/run".into()).save().confirm(
-                "Cancel updates?",
-                "Updates already installed will be kept.",
-                "Cancel Updates",
-            );
-            body = body.child(ui.section(
-                "Progress",
-                vec![
-                        ui.line(
-                            run.current_harness_id
-                                .clone()
-                                .unwrap_or_else(|| "Updating".into()),
-                            format!("{} · {} pausing", run.state, run.pausing),
-                        )
-                        .child(ui.button(
-                            "cancel-update",
-                            "Cancel…",
-                            cancel,
-                        )),
-                    ],
-            ));
-        }
-        let mut rows = vec![];
-        if let Some(server) = &self.server {
-            let detail = if server.update_available {
-                format!("{} → {}", server.current_version, server.latest_version)
-            } else {
-                format!("{} · Up to date", server.current_version)
-            };
-            let update = Call::Post(
-                format!("/v1/update/apply?channel={}", self.channel),
-                json!({}),
-            )
-            .save()
-            .confirm(
-                "Update Codevisor Server?",
-                "Running chats may pause while the server restarts.",
-                "Update",
-            );
-            rows.push(
-                ui.line("Codevisor Server", detail)
-                    .when(server.update_available, |r| {
-                        r.child(
-                            ui.button("update-server", "Update", update)
-                                .disabled(ui.busy() || busy),
-                        )
-                    }),
-            );
-        } else {
-            rows.push(ui.line("Server update information unavailable", ""));
-        }
-        let last = self
-            .server
-            .as_ref()
-            .and_then(|s| s.checked_at.as_deref())
-            .unwrap_or_default();
-        rows.push(
-            ui.line("Last checked", last.to_owned()).child(
-                ui.button("check", "Check for Updates", check())
-                    .disabled(ui.busy() || busy),
-            ),
-        );
-        body = body.child(ui.section("Software Update", rows));
-        let mut tools = vec![];
-        let mut available = vec![];
-        for h in &self.harnesses {
-            let Some(info) = &h.update_info else {
-                continue;
-            };
-            let mut version = info.installed_version.clone().unwrap_or_default();
-            if info.update_available {
-                available.push(&h.id);
-                if let Some(latest) = &info.latest_version {
-                    version.push_str(&format!(" → {latest}"));
-                }
-            }
-            tools.push(
-                ui.line(h.name.clone(), version)
-                    .when(info.update_available, |r| {
-                        r.child(
-                            ui.button(h.id.clone(), "Update", install(&h.id, &h.name))
-                                .disabled(ui.busy() || busy),
-                        )
-                    }),
-            );
-        }
-        if !tools.is_empty() {
-            body = body.child(ui.section("Harnesses", tools));
-        }
-        let server = self.server.as_ref().is_some_and(|s| s.update_available);
-        if available.len() + usize::from(server) > 1 {
-            let mut payload = json!({"harnessIds":available});
-            if server {
-                payload["serverChannel"] = json!(self.channel);
-            }
-            let all = Call::Post("/v1/updates/run".into(), payload)
-                .save()
-                .confirm(
-                    "Install all updates?",
-                    "Chats may pause and the server may restart.",
-                    "Update All",
-                );
-            body = body.child(
-                ui.actions().child(
-                    ui.button("all", "Update All", all)
-                        .primary()
-                        .disabled(ui.busy() || busy),
-                ),
-            );
-        }
-        body
+        self.view(ui)
     }
 }

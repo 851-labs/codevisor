@@ -9,7 +9,7 @@ use crate::{
     operation::{Direct, Operation, Save},
     sandbox::{Launch, Project},
 };
-use gpui::{Entity, Subscription};
+use gpui::{Entity, FocusHandle, Subscription};
 use gpui_component::input::InputState;
 use std::collections::BTreeMap;
 
@@ -31,7 +31,7 @@ pub(crate) enum Target {
         id: Option<String>,
         account: String,
     },
-    Launch,
+    Launch(Vec<Project>),
 }
 
 pub(crate) struct Editor {
@@ -42,6 +42,7 @@ pub(crate) struct Editor {
     pub fields: Vec<Field>,
     pub draft: Values,
     pub inputs: BTreeMap<String, (Entity<InputState>, Subscription)>,
+    pub pickers: BTreeMap<String, FocusHandle>,
     pub advanced: bool,
     pub invalid: Option<Invalid>,
     pub guide: bool,
@@ -67,6 +68,7 @@ impl Editor {
             draft,
             note: None,
             inputs: BTreeMap::new(),
+            pickers: BTreeMap::new(),
             advanced: false,
             invalid: None,
             secrets: Vec::new(),
@@ -179,8 +181,7 @@ impl Editor {
         };
         let mut values = account.map(|a| a.values.clone()).unwrap_or_default();
         let mut fields = vendor.account_fields.clone();
-        data.catalog
-            .configure_hosts(&mut fields, &mut values, data.info.as_ref());
+        data.configure_hosts(&mut fields, &mut values, account);
         if let Some(label) = account.and_then(|a| a.label.clone()) {
             values.insert("label".into(), Value::Text(label));
         }
@@ -232,16 +233,10 @@ impl Editor {
     }
 
     pub fn launch(data: &Data, projects: Vec<Project>, profile_id: Option<&str>) -> Self {
-        let profiles: Vec<_> = data
-            .catalog
-            .profiles
+        let profiles = data.catalog.launch_choices(&data.machines);
+        let project_choices: Vec<_> = projects
             .iter()
-            .filter(|p| data.catalog.unavailable(&p.id).is_none())
             .map(|p| Choice::new(&p.id, &p.name))
-            .collect();
-        let projects: Vec<_> = projects
-            .into_iter()
-            .map(|p| Choice::new(p.id, p.name))
             .collect();
         let mut values = Values::new();
         if let Some(id) = profile_id
@@ -249,7 +244,7 @@ impl Editor {
         {
             values.insert("profileId".into(), Value::Text(id.into()));
         }
-        for (key, options) in [("profileId", &profiles), ("projectId", &projects)] {
+        for (key, options) in [("profileId", &profiles), ("projectId", &project_choices)] {
             if let [choice] = options.as_slice() {
                 values.insert(key.into(), Value::Text(choice.value.clone()));
             }
@@ -262,12 +257,12 @@ impl Editor {
             "Codevisor will prepare a workspace for this project. Your provider may charge for the sandbox."
         };
         let mut editor = Self::new(
-            Target::Launch,
+            Target::Launch(projects),
             "New Sandbox",
             "Create Sandbox",
             vec![
                 Field::choice("profileId", "Profile", profiles),
-                Field::choice("projectId", "Project", projects),
+                Field::choice("projectId", "Project", project_choices),
                 Field::text("name", "Name", false),
             ],
             values,
@@ -285,15 +280,24 @@ impl Editor {
             self.invalid = Some(Invalid::at("", "Update Codevisor to choose this setting."));
             return;
         };
-        if field.kind != Kind::Choice || field.choices.as_ref().is_none_or(Vec::is_empty) {
+        let Some(choices) = field
+            .choices
+            .as_ref()
+            .filter(|choices| field.kind == Kind::Choice && !choices.is_empty() && !field.secret())
+        else {
             self.invalid = Some(Invalid::at("", "The provider didn’t return any choices."));
             return;
-        }
+        };
         let key = field.key.clone();
-        if let Some(default) = &field.default {
-            self.draft
-                .entry(key.clone())
-                .or_insert_with(|| default.clone());
+        let offered =
+            |v: &Value| matches!(v, Value::Text(id) if choices.iter().any(|c| &c.value == id));
+        if !self.draft.get(&key).is_some_and(offered) {
+            self.draft.remove(&key);
+            if let Some(default) = &field.default
+                && offered(default)
+            {
+                self.draft.insert(key.clone(), default.clone());
+            }
         }
         *previous = field;
         self.refuse(Invalid::at(&key, "Choose an option to continue."));
@@ -371,7 +375,7 @@ impl Editor {
             .filter(|f| f.required && f.applicable(&self.draft))
             .all(|field| {
                 field.awaiting_choices()
-                    || self.saved_secret(&field.key)
+                    || (field.secret() && self.saved_secret(&field.key))
                     || self.draft.get(&field.key).is_some_and(|v| match v {
                         Value::Text(s) => !s.trim().is_empty(),
                         _ => true,
@@ -405,14 +409,20 @@ impl Editor {
                 Operation::Add(request)
             }
             Target::Join => Operation::Join {
-                code: self.text("invite").trim().into(),
+                code: self
+                    .text("invite")
+                    .try_into()
+                    .map_err(|message: &'static str| Invalid::at("invite", message))?,
                 name,
             },
             Target::Machine {
-                device, original, ..
+                device,
+                original,
+                machine,
             } => {
                 let icon = self.text("icon");
                 Operation::Edit {
+                    machine: machine.clone(),
                     device: device.clone(),
                     name,
                     icon: (icon != *original).then_some(icon),
@@ -444,12 +454,14 @@ impl Editor {
                     values,
                 })
             }
-            Target::Launch => Operation::Create(Launch {
-                profile_id: self.text("profileId"),
-                project_id: self.text("projectId"),
-                name: (!name.is_empty()).then_some(name),
-                restore_from: None,
-            }),
+            Target::Launch(projects) => {
+                let id = self.text("projectId");
+                let project = projects
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(|| Invalid::at("projectId", "Choose a project."))?;
+                Operation::Create(Launch::new(self.text("profileId"), project, name)?)
+            }
         })
     }
 }

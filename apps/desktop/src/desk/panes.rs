@@ -1,12 +1,12 @@
 mod split;
 use super::{Desk, Destination};
 use crate::{
-    launch::{Existing, Launcher},
-    layout::Tree,
+    launch::Launcher,
+    layout::{DIVIDER, Tree, floating::Size},
 };
-use desktop_browser::{BrowserEvent, BrowserPane};
-use desktop_chat::{ChatEvent, ChatPane};
-use desktop_core::{navigation::Pane, segment};
+use desktop_browser::BrowserPane;
+use desktop_chat::ChatPane;
+use desktop_core::navigation::Pane;
 use desktop_inspector::FilePane;
 use desktop_terminal::{TerminalEvent, TerminalPane};
 use desktop_ui::{column, muted, row};
@@ -15,8 +15,6 @@ use gpui::{
     relative,
 };
 use gpui_component::ActiveTheme;
-use serde_json::json;
-pub(super) use split::pane_icon;
 
 #[derive(Clone, PartialEq)]
 struct Divider(String, String);
@@ -29,6 +27,11 @@ impl gpui::Render for Divider {
 pub(super) enum Content {
     Blank(Entity<super::blank::Blank>),
     Chat(String, Entity<ChatPane>),
+    Subagent(
+        crate::layout::Subagent,
+        desktop_core::ConnectionId,
+        Entity<desktop_transcript::TranscriptPane>,
+    ),
     File(Pane, Entity<FilePane>),
     Browser(Pane, Entity<BrowserPane>),
     #[cfg(feature = "screen")]
@@ -41,19 +44,32 @@ impl Content {
     pub(super) fn matches(&self, pane: &Pane) -> bool {
         match self {
             #[cfg(feature = "screen")]
-            Self::Screen(kind, _) => kind == &pane.pane_type,
+            Self::Screen(kind, _) => kind == &pane.pane_type && pane.provider_id == "codevisor",
             Self::File(p, _) => {
-                p.resource_id == pane.resource_id
+                p.workspace_id == pane.workspace_id
+                    && p.provider_id == pane.provider_id
+                    && p.resource_server_id == pane.resource_server_id
+                    && p.resource_kind == pane.resource_kind
+                    && p.resource_id == pane.resource_id
                     && (pane.pane_type == "review" || p.metadata == pane.metadata)
                     && p.pane_type == pane.pane_type
             }
             Self::Browser(p, _) => {
-                p.provider_id == pane.provider_id
+                p.workspace_id == pane.workspace_id
+                    && p.provider_id == pane.provider_id
+                    && p.resource_server_id == pane.resource_server_id
+                    && p.resource_kind == pane.resource_kind
+                    && (p.provider_id != "plugin-app" || p.metadata == pane.metadata)
                     && p.pane_type == pane.pane_type
                     && p.resource_id == pane.resource_id
             }
-            Self::Blank(_) => crate::layout::NewTab::matches(pane),
+            Self::Blank(_) => crate::layout::LocalTab::is_blank(pane),
             Self::Chat(id, _) => pane.session_id() == Some(id),
+            Self::Subagent(agent, _, _) => {
+                crate::layout::LocalTab::is_subagent(pane)
+                    && pane.resource_id.as_deref() == Some(agent.tool_call_id.as_str())
+                    && pane.resource_server_id == agent.server
+            }
             Self::New(_) => pane.pane_type == "chat" && pane.session_id().is_none(),
             Self::Terminal(key, _) => {
                 pane.pane_type == "terminal" && pane.resource_id.as_ref().unwrap_or(&pane.id) == key
@@ -63,6 +79,7 @@ impl Content {
 
     pub(super) fn set_visible(&self, visible: bool, cx: &mut App) {
         match self {
+            Self::Chat(_, view) => view.update(cx, |chat, cx| chat.set_visible(visible, cx)),
             Self::Terminal(_, term) => term.update(cx, |term, cx| term.set_visible(visible, cx)),
             #[cfg(feature = "screen")]
             Self::Screen(_, view) => view.update(cx, |pane, cx| pane.set_visible(visible, cx)),
@@ -73,6 +90,7 @@ impl Content {
     fn element(&self) -> gpui::AnyElement {
         match self {
             Self::Chat(_, view) => view.clone().into_any_element(),
+            Self::Subagent(_, _, view) => view.clone().into_any_element(),
             #[cfg(feature = "screen")]
             Self::Screen(_, v) => v.clone().into_any_element(),
             Self::File(_, v) => v.clone().into_any_element(),
@@ -86,6 +104,7 @@ impl Content {
     fn focus(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Chat(_, view) => view.update(cx, |view, cx| view.focus(window, cx)),
+            Self::Subagent(..) => {}
             #[cfg(feature = "screen")]
             Self::Screen(_, v) => gpui::Focusable::focus_handle(v.read(cx), cx).focus(window, cx),
             Self::File(_, view) => view.update(cx, |view, cx| view.focus(window, cx)),
@@ -98,7 +117,13 @@ impl Content {
 }
 
 impl Desk {
-    fn live_title(&mut self, id: &str, title: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn live_title(
+        &mut self,
+        id: &str,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.views.contains_key(id) {
             return;
         }
@@ -122,11 +147,20 @@ impl Desk {
         if self
             .manual_unread
             .as_ref()
-            .is_some_and(|(id, _)| self.current().and_then(Pane::session_id) != Some(id.as_str()))
+            .is_some_and(|(connection, id, _)| {
+                self.current().is_none_or(|pane| {
+                    pane.session_id() != Some(id.as_str())
+                        || self
+                            .session_client(pane.resource_server_id.as_deref())
+                            .is_none_or(|client| client.connection_id() != *connection)
+                })
+            })
         {
             self.manual_unread = None;
         }
+        self.prune_previews();
         self.sync_bot_workspace(window, cx);
+        self.visit_selection();
         self.update_inspector(window, cx);
         if self.archived() {
             self.show_archive(focus, window, cx);
@@ -139,7 +173,7 @@ impl Desk {
         }
         let visible = leaves
             .iter()
-            .filter_map(|id| self.nav.pane(id))
+            .filter_map(|id| self.displayed_pane(id))
             .cloned()
             .collect::<Vec<_>>();
         for pane in &visible {
@@ -147,6 +181,15 @@ impl Desk {
                 && let Some(content) = self.make_pane(pane, window, cx)
             {
                 self.views.insert(pane.id.clone(), content);
+            }
+            if let Some(Content::Chat(session, view)) = self.views.get(&pane.id) {
+                let side = self.bot_pages.pane(&pane.id).is_none()
+                    && self
+                        .nav
+                        .workspace(&pane.workspace_id)
+                        .and_then(|ws| ws.main_session_id.as_deref())
+                        .is_some_and(|main| !main.eq_ignore_ascii_case(session));
+                view.update(cx, |chat, cx| chat.set_side_chat(side, cx));
             }
             if pane.pane_type == "review"
                 && let Some(Content::File(_, view)) = self.views.get(&pane.id)
@@ -163,6 +206,12 @@ impl Desk {
                 });
             }
         }
+        self.sync_child_agents(window, cx);
+        self.reveal_task(window, cx);
+        self.sync_plugin_apps(&visible, window, cx);
+        self.sync_file_recents(cx);
+        self.browser_tabs
+            .return_visible(&visible, &self.views, window, cx);
         for (id, content) in &self.views {
             content.set_visible(visible.iter().any(|pane| &pane.id == id), cx);
         }
@@ -179,44 +228,31 @@ impl Desk {
             self.focus_current(window, cx);
         }
         if window.is_window_active() && !self.modal_open() {
-            self.read_current();
+            self.read_current(cx);
         }
         cx.notify();
     }
 
-    fn make_pane(
+    pub(super) fn make_pane(
         &mut self,
         pane: &Pane,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Content> {
-        if crate::layout::NewTab::matches(pane) {
+        if crate::layout::LocalTab::is_blank(pane) {
             return Some(self.blank_view(pane.id.clone(), window, cx));
+        }
+        if crate::layout::LocalTab::is_subagent(pane) {
+            return self.subagent_view(pane, window, cx);
         }
         let ws = self.nav.workspace(&pane.workspace_id)?;
         let client = self.client.clone();
         let cwd = self.nav.directory(ws, Some(pane)).map(str::to_owned);
+        if self.is_new_chat(pane, ws, cx) {
+            return self.new_chat_view(pane, ws, cwd, window, cx);
+        }
         if let Some(session) = pane.session_id() {
-            let chat = cx.new(|cx| ChatPane::new(client, session.into(), window, cx));
-            let drafts = self.profile.read(cx).drafts.clone();
-            let session_key = session.to_owned();
-            if let Some(saved) = drafts.chat(&self.machine.id, session) {
-                chat.update(cx, |view, cx| view.restore_draft(saved, window, cx));
-            }
-            cx.subscribe_in(
-                &chat,
-                window,
-                move |this, _, event: &ChatEvent, window, cx| match event {
-                    ChatEvent::DraftChanged(saved) => {
-                        drafts.save_chat(&this.machine.id, &session_key, saved)
-                    }
-                    ChatEvent::Changed => this.refresh(),
-                    ChatEvent::OpenSession(id) => this.pick_session(id, window, cx),
-                    ChatEvent::OpenFile(path) => this.open_file(path.clone(), false, window, cx),
-                },
-            )
-            .detach();
-            return Some(Content::Chat(session.into(), chat));
+            return self.chat_view(pane, session, window, cx);
         }
         let plugin = pane.provider_id.starts_with("plugin:")
             || (pane.provider_id == "plugin-app" && pane.pane_type == "app");
@@ -225,69 +261,17 @@ impl Desk {
         }
         match pane.pane_type.as_str() {
             kind if plugin || kind == "browser" => {
-                let id = pane.id.clone();
-                let view = cx.new(|cx| {
-                    if !plugin {
-                        BrowserPane::new_with_profile(
-                            client,
-                            id.clone(),
-                            pane.url(),
-                            self.browser.clone(),
-                            window,
-                            cx,
-                        )
-                    } else {
-                        BrowserPane::plugin(
-                            client,
-                            id.clone(),
-                            pane.provider_id.clone(),
-                            kind.into(),
-                            pane.resource_id.clone(),
-                            window,
-                            cx,
-                        )
-                    }
-                });
-                cx.subscribe_in(
-                    &view,
-                    window,
-                    move |this, _, e: &BrowserEvent, w, cx| match e {
-                        BrowserEvent::NewTab(url) => {
-                            this.create(super::workspace::Tab::browser(Some(url)), None, w, cx)
-                        }
-                        BrowserEvent::OpenSession(session) => this.pick_session(session, w, cx),
-                        BrowserEvent::Title(title) => this.live_title(&id, title.clone(), w, cx),
-                        BrowserEvent::Navigate(_) => this.refresh(),
-                    },
-                )
-                .detach();
+                let view = self.attach_browser(pane, None, window, cx)?;
                 Some(Content::Browser(pane.clone(), view))
             }
 
-            "chat" => {
-                let existing = Existing {
-                    workspace: ws.id.clone(),
-                    project: ws.project_id.clone(),
-                    pane: pane.id.clone(),
-                    worktree: self
-                        .nav
-                        .main_session(ws)
-                        .and_then(|s| s.worktree_name.clone()),
-                };
-                Some(Content::New(Self::launcher(
-                    client,
-                    &self.machine.id,
-                    &self.profile,
-                    &self.state,
-                    Some(existing),
-                    window,
-                    cx,
-                )))
-            }
             "terminal" => {
-                let key = pane.resource_id.clone().unwrap_or_else(|| pane.id.clone());
+                let key = super::workspace::terminal_key(pane, self.machine_id())?.to_owned();
                 let cwd = cwd?;
-                let term = cx.new(|cx| TerminalPane::new(client, key.clone(), cwd, window, cx));
+                let term = cx.new(|cx| {
+                    TerminalPane::new(client, key.clone(), cwd, window, cx)
+                        .with_server_platform(&self.machine.platform)
+                });
                 let id = pane.id.clone();
                 let focused = id.clone();
                 cx.on_focus(
@@ -335,10 +319,23 @@ impl Desk {
                         cx,
                     )
                 });
-                cx.subscribe_in(&view, window, move |this, _, event: &ScreenEvent, w, cx| {
-                    let Some(pane) = this.nav.panes.iter_mut().find(|pane| pane.id == id) else {
+                if pane.pane_type == "simulator" {
+                    let mut commands = view.read(cx).simulator_commands();
+                    cx.observe(&view, move |this, view, cx| {
+                        let current = view.read(cx).simulator_commands();
+                        if current != commands {
+                            commands = current;
+                            if this.visible {
+                                cx.notify();
+                            }
+                        }
+                    })
+                    .detach();
+                }
+                cx.subscribe_in(&view, window, move |this, screen, event: &ScreenEvent, w, cx| {
+                    if !matches!(this.views.get(&id), Some(Content::Screen(_, active)) if active == screen) {
                         return;
-                    };
+                    }
                     match event {
                         ScreenEvent::Close => {
                             if this.current().is_some_and(|pane| pane.id == id) {
@@ -346,37 +343,13 @@ impl Desk {
                             }
                         }
                         ScreenEvent::Title(title) => this.live_title(&id, title.clone(), w, cx),
-                        ScreenEvent::Metadata(data) => {
-                            let path = format!(
-                                "/v1/workspaces/{}/panes/{}",
-                                segment(&pane.workspace_id),
-                                segment(&pane.id)
-                            );
-                            let body = json!({
-                                "paneType": pane.pane_type,
-                                "providerId": pane.provider_id,
-                                "title": pane.title,
-                                "metadata": data
-                            });
-                            let client = this.client.clone();
-                            desktop_ui::run(
-                                cx,
-                                async move { client.put::<Pane>(&path, &body).await },
-                                |this, result, cx| {
-                                    if let Err(error) = result {
-                                        this.notice = Some(error.to_string());
-                                        cx.notify();
-                                    }
-                                },
-                            )
-                            .detach();
-                        }
+                        ScreenEvent::Metadata(data) => this.write_metadata(&id, data.clone(), cx),
+                        ScreenEvent::Setup {command} => this.setup_screen(screen, command.as_deref(), w, cx),
                     }
-                })
-                .detach();
+                }).detach();
                 Some(Content::Screen(pane.pane_type.clone(), view))
             }
-            "file" | "review" => {
+            "file" | "markdown" | "review" => {
                 let diff = pane.pane_type == "review";
                 let path = if diff {
                     super::workspace::Tab::review_path(pane.metadata.as_deref())
@@ -384,6 +357,7 @@ impl Desk {
                     pane.resource_id.clone()
                 };
                 let cwd = cwd?;
+                let route = Self::document_handler(&pane.workspace_id, Some(pane.id.clone()), cx);
                 let view = cx.new(|cx| {
                     FilePane::new_with_profile(
                         client,
@@ -394,9 +368,29 @@ impl Desk {
                         window,
                         cx,
                     )
+                    .on_file_route(route)
                 });
+                let id = pane.id.clone();
+                cx.subscribe_in(
+                    &view,
+                    window,
+                    move |desk, file, deleted: &desktop_inspector::FileDeleted, window, cx| {
+                        let Some(Content::File(open, active)) = desk.views.get(&id) else {
+                            return;
+                        };
+                        if active == file && file.read(cx).deleted(&deleted.path, cx) {
+                            desk.close_deleted_file(open.clone(), window, cx);
+                        }
+                    },
+                )
+                .detach();
                 cx.subscribe_in(&view, window, |this, _, e, w, cx| {
                     this.inspect_event(e, w, cx)
+                })
+                .detach();
+                cx.observe(&view, |this, _, cx| {
+                    this.sync_file_recents(cx);
+                    cx.notify();
                 })
                 .detach();
                 Some(Content::File(pane.clone(), view))
@@ -406,47 +400,62 @@ impl Desk {
     }
 
     pub(super) fn focus_current(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(pane) = self.current() {
-            if let Some(view) = self.views.get(&pane.id) {
-                view.focus(window, cx);
-            } else {
-                self.focus.focus(window, cx);
-            }
-        } else {
+        if self.archived()
+            || self
+                .current()
+                .is_some_and(crate::layout::LocalTab::is_subagent)
+        {
+            self.focus.focus(window, cx);
+        } else if let Some(view) = self.current().and_then(|pane| self.views.get(&pane.id)) {
+            view.focus(window, cx);
+        } else if self.current().is_none() && self.bots.is_none() {
             self.home.update(cx, |view, cx| view.focus(window, cx));
+        } else {
+            self.focus.focus(window, cx);
         }
     }
 
-    pub(super) fn read_current(&self) {
+    pub(super) fn read_current(&self, cx: &App) {
         if self.archived() {
             return;
         }
-        let Some(session) = self
-            .current()
-            .and_then(Pane::session_id)
-            .and_then(|id| self.nav.session(id))
+        let Some((client, session)) = self.current().and_then(|pane| self.chat_owner(pane, cx))
         else {
             return;
         };
-        if self.manual_unread.as_ref().is_some_and(|(id, sequence)| {
-            id == &session.id && session.latest_attention_sequence == Some(*sequence)
-        }) {
+        if self
+            .manual_unread
+            .as_ref()
+            .is_some_and(|(connection, id, sequence)| {
+                client.connection_id() == *connection
+                    && id == &session.id
+                    && session.latest_attention_sequence == Some(*sequence)
+            })
+        {
             return;
         }
-        self.notifications.clear_notifications(&session.id);
+        if let Some(owner) = self.machine_for(client.connection_id()) {
+            self.notifications
+                .clear_notifications(&owner.id, &session.id);
+        }
         let Some(attention) = session.attention().filter(|a| a.unread) else {
             return;
         };
-        let id = session.id.clone();
-        let client = self.client.clone();
+        let id = session.id;
         desktop_core::spawn(async move {
             let _ = attention.toggle(&id, &client).await;
         });
     }
 
-    pub(super) fn tree(&self, tree: &Tree, cx: &Context<Self>) -> gpui::AnyElement {
+    pub(super) fn tree(
+        &self,
+        tree: &Tree,
+        area: Size,
+        headers: bool,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
         match tree {
-            Tree::Leaf(id) => self.leaf(id, cx),
+            Tree::Leaf(id) => self.leaf(id, headers, cx),
             Tree::Split {
                 direction,
                 ratio,
@@ -454,16 +463,36 @@ impl Desk {
                 second,
             } => {
                 let horizontal = direction.horizontal();
+                let (leading, trailing) = tree.split_sizes(area);
+                let measured = area.width > 0. && area.height > 0.;
                 let parent = if horizontal { row() } else { column() };
                 let divider = Divider(first.first().into(), second.first().into());
                 let spacer = div()
-                    .id(format!("divider-{}", divider.1))
                     .flex_none()
                     .bg(cx.theme().border)
-                    .when(horizontal, |d| d.w(px(4.)).h_full().cursor_col_resize())
-                    .when(!horizontal, |d| d.h(px(4.)).w_full().cursor_row_resize())
+                    .when(horizontal, |d| d.w(px(DIVIDER)).h_full())
+                    .when(!horizontal, |d| d.h(px(DIVIDER)).w_full());
+                let handle = div()
+                    .id(format!("divider-{}", divider.1))
+                    .absolute()
+                    .occlude()
+                    .when(horizontal, |d| {
+                        d.left(px(leading.width - 4.))
+                            .top_0()
+                            .w(px(DIVIDER + 8.))
+                            .h_full()
+                            .cursor_col_resize()
+                    })
+                    .when(!horizontal, |d| {
+                        d.top(px(leading.height - 4.))
+                            .left_0()
+                            .h(px(DIVIDER + 8.))
+                            .w_full()
+                            .cursor_row_resize()
+                    })
                     .on_drag(divider.clone(), |value, _, _, cx| cx.new(|_| value.clone()));
                 parent
+                    .relative()
                     .on_drag_move::<Divider>(cx.listener(
                         move |this, event: &gpui::DragMoveEvent<Divider>, _, cx| {
                             if event.drag(cx) != &divider {
@@ -471,21 +500,22 @@ impl Desk {
                             }
                             let offset = event.event.position - event.bounds.origin;
                             let size = event.bounds.size;
-                            let fraction = if horizontal {
-                                offset.x / size.width
+                            let (offset, length) = if horizontal {
+                                (offset.x, size.width)
                             } else {
-                                offset.y / size.height
+                                (offset.y, size.height)
                             };
-                            if fraction.is_finite()
-                                && let Some(id) = &this.state.selected
+                            if let Some(id) = &this.state.selected
                                 && let Some(layout) = this.state.layouts.get_mut(id)
+                                && layout.resize_at(
+                                    &divider.0,
+                                    &divider.1,
+                                    offset.into(),
+                                    length.into(),
+                                )
                             {
-                                let index = layout.active_index();
-                                if let Some(tree) = layout.tabs.get_mut(index) {
-                                    tree.resize(&divider.0, &divider.1, fraction);
-                                    this.save(cx);
-                                    cx.notify();
-                                }
+                                this.save(cx);
+                                cx.notify();
                             }
                         },
                     ))
@@ -496,10 +526,14 @@ impl Desk {
                     .child(
                         div()
                             .flex_none()
-                            .when(horizontal, |d| d.w(relative(*ratio)).h_full())
-                            .when(!horizontal, |d| d.h(relative(*ratio)).w_full())
+                            .when(horizontal && measured, |d| d.w(px(leading.width)).h_full())
+                            .when(!horizontal && measured, |d| {
+                                d.h(px(leading.height)).w_full()
+                            })
+                            .when(horizontal && !measured, |d| d.w(relative(*ratio)).h_full())
+                            .when(!horizontal && !measured, |d| d.h(relative(*ratio)).w_full())
                             .overflow_hidden()
-                            .child(self.tree(first, cx)),
+                            .child(self.tree(first, leading, true, cx)),
                     )
                     .child(spacer)
                     .child(
@@ -509,14 +543,15 @@ impl Desk {
                             .min_h_0()
                             .size_full()
                             .overflow_hidden()
-                            .child(self.tree(second, cx)),
+                            .child(self.tree(second, trailing, true, cx)),
                     )
+                    .when(measured, |parent| parent.child(handle))
                     .into_any_element()
             }
         }
     }
 
-    fn leaf(&self, id: &str, cx: &Context<Self>) -> gpui::AnyElement {
+    pub(super) fn leaf(&self, id: &str, split: bool, cx: &Context<Self>) -> gpui::AnyElement {
         let name = id.to_owned();
         let content = self.views.get(id).map(Content::element).unwrap_or_else(|| {
             let kind = self.nav.pane(id).map_or("Workspace", |p| &p.title);
@@ -527,9 +562,6 @@ impl Desk {
                 .child(muted(format!("{kind} is unavailable on this machine."), cx))
                 .into_any_element()
         });
-        let split = self
-            .layout()
-            .is_some_and(|l| matches!(l.active(), Some(Tree::Split { .. })));
         let focused = self.current().is_some_and(|p| p.id == id);
         column()
             .id(name.clone())
@@ -549,7 +581,7 @@ impl Desk {
                     if let Some(pane) = this.nav.pane(&name)
                         && this.current().is_none_or(|p| p.id != name)
                     {
-                        this.go(
+                        this.navigate(
                             Some(Destination {
                                 workspace: pane.workspace_id.clone(),
                                 pane: name.clone(),

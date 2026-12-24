@@ -1,57 +1,16 @@
 use crate::privacy;
+use desktop_core::download_name;
 use std::{
     io,
     path::{Path, PathBuf},
 };
 use tempfile::{TempDir, TempPath};
 
-const FALLBACK: &str = "download";
-const MAX_NAME: usize = 220;
-
 pub fn suggested_name(value: &str) -> String {
     if privacy::sensitive(value) || value.contains("://") {
-        return FALLBACK.into();
+        return download_name::FALLBACK.into();
     }
-    let leaf = value
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .trim_end_matches(['.', ' ']);
-    if leaf.is_empty() || leaf.len() > MAX_NAME || leaf.chars().any(unsafe_char) {
-        return FALLBACK.into();
-    }
-    let mut name = leaf.replace([':', '*', '?', '"', '<', '>', '|'], "-");
-    if name.starts_with('.') {
-        name.insert_str(0, FALLBACK);
-    }
-    if reserved(&name) {
-        name.insert_str(0, "download-");
-    }
-    name
-}
-
-fn unsafe_char(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-}
-
-fn reserved(name: &str) -> bool {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_uppercase();
-    matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || stem
-        .strip_prefix("COM")
-        .or_else(|| stem.strip_prefix("LPT"))
-        .is_some_and(|n| {
-            n.len() == 1 && n.as_bytes()[0].is_ascii_digit() || matches!(n, "¹" | "²" | "³")
-        })
+    download_name::suggested(value, download_name::Source::Browser)
 }
 
 pub struct Destination {
@@ -133,6 +92,7 @@ mod tests {
             ("NUL.txt", "download-NUL.txt"),
             ("com1.csv.", "download-com1.csv"),
             ("?token=secret", "download"),
+            ("?token=secret/report.pdf", "download"),
             ("https://proxy.localhost:4000/report", "download"),
             ("file\nname", "download"),
             ("résumé.pdf", "résumé.pdf"),

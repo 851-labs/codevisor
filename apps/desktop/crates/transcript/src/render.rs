@@ -1,26 +1,54 @@
+mod delivery;
+mod marker;
+mod message;
+mod scroll;
+mod tool;
+
+pub(crate) use scroll::EarlierSteps;
+
 use crate::{
-    TranscriptEvent, TranscriptPane,
+    TranscriptPane,
     feed::Request,
     media,
     model::Content,
-    rows::{self, Kind, Line, Row},
-    tool::{Part, Tool},
+    rows::{Kind, Line, Row},
 };
-use chrono::Utc;
+use desktop_media::keyboard;
 use desktop_ui::{column, icon, muted, row};
-use gpui::{AnyElement, Context, Div, FollowMode, Window, div, list, prelude::*, px};
+use gpui::{AnyElement, Context, Role, Window, div, list, prelude::*, px};
 use gpui_base::ElementExt;
 use gpui_component::{ActiveTheme, Sizable, scroll::Scrollbar, spinner::Spinner};
 use gpui_kit_assets::IconName;
 
 impl Render for TranscriptPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.plugins.begin_draw();
+        if let Some(viewer) = self.bot_thread.viewer() {
+            return column()
+                .id("bot-thread-page")
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .bg(cx.theme().background)
+                .child(viewer.clone());
+        }
         self.media
             .thumbnails
+            .update(cx, |cache, cx| cache.begin_draw(cx));
+        self.media
+            .excerpts
             .update(cx, |cache, cx| cache.begin_draw(cx));
         let mut root = column()
             .id("transcript-pane")
             .track_focus(&self.focus)
+            .when(self.media.viewer.is_some(), |root| {
+                root.key_context(keyboard::MEDIA).on_action(cx.listener(
+                    |pane, _: &keyboard::CloseMedia, window, cx| {
+                        cx.stop_propagation();
+                        pane.close_preview(window, cx);
+                    },
+                ))
+            })
             .on_key_down(cx.listener(Self::keyboard))
             .on_mouse_down_out(cx.listener(|pane, _, _, cx| pane.reset_selection(cx)))
             .capture_action(cx.listener(Self::select_transcript))
@@ -30,31 +58,61 @@ impl Render for TranscriptPane {
             .min_w_0()
             .overflow_hidden()
             .text_size(px(13.))
-            .text_color(cx.theme().foreground);
+            .text_color(cx.theme().foreground)
+            .children(self.bot_thread.header(cx));
 
-        if let Some(error) = self.connection.as_ref().or(self.media.error.as_ref()) {
+        if let Some(error) = &self.connection {
             root = root.child(
                 row()
-                    .id("retry")
+                    .id(if self.subagent.is_some() {
+                        "connection-status"
+                    } else {
+                        "retry"
+                    })
                     .w_full()
                     .justify_center()
                     .gap(px(6.))
                     .py(px(5.))
                     .text_size(px(12.))
-                    .cursor_pointer()
                     .child(muted(error.clone(), cx).truncate())
-                    .child(icon(IconName::RefreshCw, 12.))
-                    .on_click(cx.listener(|pane, _, _, cx| {
-                        pane.media.error = None;
-                        pane.refresh(cx);
-                    })),
+                    .when(self.subagent.is_none(), |banner| {
+                        banner
+                            .cursor_pointer()
+                            .child(icon(IconName::RefreshCw, 12.))
+                            .on_click(cx.listener(|pane, _, _, cx| pane.refresh(cx)))
+                    }),
             );
+        }
+        if self.media.viewer.is_none() {
+            root = root.children(self.transfer_error(cx));
+        }
+        if self.search.open {
+            root = root.child(self.find_bar(cx));
         }
         let mut area = self
             .selection_surface(cx)
             .child(list(self.list.clone(), cx.processor(Self::render_row)).size_full())
             .child(Scrollbar::vertical(&self.list));
-        if !self.ready && self.connection.is_none() {
+        if self.subagent == Some(crate::subagent::Availability::Unavailable) {
+            area = area.child(
+                column()
+                    .absolute()
+                    .inset_0()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .child("Agent Unavailable")
+                    .child(muted("This agent is no longer in its chat's history.", cx)),
+            );
+        } else if self.bot_thread.is_reader() && self.ready && self.rows.is_empty() {
+            area = area.child(
+                row()
+                    .absolute()
+                    .inset_0()
+                    .justify_center()
+                    .child(muted("No messages yet", cx)),
+            );
+        } else if !self.ready && self.connection.is_none() && self.rows.is_empty() {
             area = area.child(
                 row()
                     .absolute()
@@ -63,33 +121,7 @@ impl Render for TranscriptPane {
                     .child(Spinner::new().small()),
             );
         }
-        if !self.list.is_following_tail() && !self.rows.is_empty() {
-            area = area.child(
-                row()
-                    .absolute()
-                    .bottom(px(10.))
-                    .w_full()
-                    .justify_center()
-                    .child(
-                        row()
-                            .id("jump-to-latest")
-                            .size(px(30.))
-                            .justify_center()
-                            .rounded_full()
-                            .bg(cx.theme().background)
-                            .shadow_sm()
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(cx.theme().accent))
-                            .child(icon(IconName::ArrowDown, 15.))
-                            .on_click(cx.listener(|pane, _, _, cx| {
-                                pane.list.set_follow_mode(FollowMode::Tail);
-                                cx.notify();
-                            })),
-                    ),
-            );
-        }
+        area = self.scroll_controls(area, cx);
         if self.quote.missing {
             area = area.child(
                 row()
@@ -107,11 +139,11 @@ impl Render for TranscriptPane {
             );
         }
         area = area.children(self.selection_button(cx));
-        if self.search.open {
-            area = area.child(self.find_bar(cx));
-        }
         root.child(area.contain_text_selection("conversation"))
-            .children(self.preview(cx))
+            .children(self.sign_in_banner(cx))
+            .children(self.plugin_overlay(window, cx))
+            .children(self.preview(window, cx))
+            .children(self.file_menu_overlay())
     }
 }
 
@@ -127,18 +159,42 @@ impl TranscriptPane {
         };
         self.load_visible(&r, cx);
         let (body, depth, gap) = match &r {
-            Line::Message(row) => (self.body(index, row, cx), row.depth, row.gap),
+            Line::BotTyping => {
+                let Some(conversation) = &self.conversation else {
+                    return div().into_any_element();
+                };
+                let indicator =
+                    conversation
+                        .typing
+                        .view(&self.history, conversation.log.writing, cx);
+                (
+                    row()
+                        .id("bot-working")
+                        .aria_label("Working")
+                        .child(indicator)
+                        .into_any_element(),
+                    0,
+                    12.,
+                )
+            }
+            Line::Message(row) => (self.body(index, row, window, cx), row.depth, row.gap),
             Line::Setup(s) => (self.setup(s, cx), 0, 14.),
             Line::Interaction(card) => (self.interaction(card, window, cx), 0, 14.),
+        };
+        let (body, gap) = if let Some(layout) = crate::bot_history::Layout::at(&self.rows, index) {
+            let gap = layout.gap;
+            let unindented = r
+                .message()
+                .is_some_and(|message| matches!(message.kind, Kind::User | Kind::Notice));
+            (self.bot_thread.bubble(body, layout, unindented, cx), gap)
+        } else {
+            (body, gap)
         };
         let content = column()
             .w_full()
             .max_w(px(832.))
             .min_w_0()
-            .pl(px(depth as f32 * 18.))
-            .when(self.quote.highlighted.as_deref() == Some(r.id()), |s| {
-                s.bg(cx.theme().primary.opacity(0.14)).rounded(px(8.))
-            });
+            .pl(px(depth as f32 * 18.));
         row()
             .id(r.id().to_owned())
             .w_full()
@@ -151,11 +207,17 @@ impl TranscriptPane {
             .into_any_element()
     }
 
-    fn body(&mut self, index: usize, r: &Row, cx: &mut Context<Self>) -> AnyElement {
+    fn body(
+        &mut self,
+        index: usize,
+        r: &Row,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let item = &r.turn.item;
         match &r.kind {
             Kind::Older => self.load_control(
-                Request::Older(self.history.before.clone().unwrap_or_default()),
+                Request::Older(self.visible_history().before.clone().unwrap_or_default()),
                 "Load earlier messages",
                 cx,
             ),
@@ -168,30 +230,13 @@ impl TranscriptPane {
                 implementation,
                 expandable,
                 expanded,
-            } => {
-                let title = rows::worked(&r.turn, *implementation, Utc::now());
-                let label = row()
-                    .gap(px(6.))
-                    .line_height(px(16.))
-                    .text_size(px(12.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(title);
-                if !expandable {
-                    return label.into_any_element();
-                }
-                let id = r.id.clone();
-                label
-                    .id("disclosure")
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(cx.theme().foreground))
-                    .child(chevron(*expanded))
-                    .on_click(cx.listener(move |pane, _, _, cx| pane.toggle(&id, cx)))
-                    .into_any_element()
-            }
+            } => self.worked_header(r, *implementation, expandable.then_some(*expanded), cx),
             Kind::Group { label, expanded } => {
                 let id = r.id.clone();
                 row()
                     .id("tool-group")
+                    .role(Role::Button)
+                    .aria_expanded(*expanded)
                     .gap(px(6.))
                     .cursor_pointer()
                     .text_color(cx.theme().muted_foreground)
@@ -204,28 +249,38 @@ impl TranscriptPane {
             Kind::EarlierSteps(count) => {
                 let id = r.id.clone();
                 let suffix = if *count == 1 { "" } else { "s" };
+                let label = format!("Show {count} earlier step{suffix}");
                 row()
                     .id("earlier-steps")
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .aria_expanded(false)
                     .cursor_pointer()
                     .gap(px(5.))
+                    .h(px(scroll::TOGGLE_HEIGHT))
                     .text_size(px(12.))
                     .text_color(cx.theme().muted_foreground)
                     .hover(|style| style.text_color(cx.theme().foreground))
-                    .child(icon(IconName::ChevronsUp, 12.))
-                    .child(format!("Show {count} earlier step{suffix}"))
+                    .child(icon(IconName::Ellipsis, 13.))
+                    .child(div().truncate().child(label))
                     .on_click(cx.listener(move |pane, _, _, cx| pane.toggle(&id, cx)))
                     .into_any_element()
             }
-            Kind::User => {
-                let mut stack = column().items_end().w_full().pl(px(40.)).gap(px(6.));
-                if !item.attachments.is_empty() {
-                    stack = stack.child(self.attachments(&r.id, &item.attachments, true, cx));
-                }
-                if !item.text.is_empty() {
-                    stack = stack.child(self.document(index, r, cx));
-                }
-                stack.into_any_element()
-            }
+            Kind::User => self.user_message(index, r, cx),
+            Kind::Notice => muted(item.text.clone(), cx)
+                .w_full()
+                .text_center()
+                .text_size(px(11.))
+                .py(px(4.))
+                .into_any_element(),
+            Kind::Fork => marker::fork(&item.text, cx),
+            Kind::Event(event) => marker::event(
+                event,
+                self.conversation.is_some(),
+                self.host.is_some(),
+                window,
+                cx,
+            ),
             Kind::Block(key) => match &r.turn.blocks[key].content {
                 Content::Text(_) => self.document(index, r, cx).into_any_element(),
                 Content::Compaction(status) => compaction(status, cx),
@@ -250,12 +305,12 @@ impl TranscriptPane {
                 .into_any_element(),
             Kind::Fragment(..) => self.document(index, r, cx).into_any_element(),
             Kind::PendingImage(name) => media::pending(name, cx),
-            Kind::File(index) => self
+            Kind::File(index, label) => self
                 .attachment(
                     &r.id,
-                    media::File::attachment(&item.attachments[*index]),
+                    r.turn.projection().files[*index].clone(),
                     0,
-                    false,
+                    media::Placement::Answer(label.as_deref()),
                     cx,
                 )
                 .into_any_element(),
@@ -271,31 +326,8 @@ impl TranscriptPane {
                     cx,
                 ))
                 .into_any_element(),
-            Kind::Error => row()
-                .items_start()
-                .gap(px(6.))
-                .text_color(cx.theme().danger)
-                .child(icon(IconName::CircleAlert, 14.))
-                .child(
-                    div()
-                        .flex_1()
-                        .child(item.stop_detail.clone().unwrap_or_default()),
-                )
-                .into_any_element(),
-            Kind::Plugins => {
-                let mut stack = column().gap(px(5.));
-                for app in &item.apps {
-                    stack = stack.child(muted(
-                        format!(
-                            "{} · {}",
-                            app["serverName"].as_str().unwrap_or_default(),
-                            app["toolName"].as_str().unwrap_or_default()
-                        ),
-                        cx,
-                    ));
-                }
-                stack.into_any_element()
-            }
+            Kind::Error => self.turn_error(&r.turn, cx),
+            Kind::Plugin(app) => self.plugin_card(index, app, window, cx),
         }
     }
 
@@ -313,6 +345,9 @@ impl TranscriptPane {
                 .into_any_element();
         }
         let title = if let Some(error) = self.errors.get(&request) {
+            if self.subagent.is_some() {
+                return muted(error.clone(), cx).into_any_element();
+            }
             format!("Retry · {error}")
         } else {
             label.to_owned()
@@ -329,121 +364,6 @@ impl TranscriptPane {
             .on_click(cx.listener(move |pane, _, _, cx| pane.load(request.clone(), cx)))
             .into_any_element()
     }
-
-    fn tool(&self, r: &Row, tool: &Tool, cx: &mut Context<Self>) -> AnyElement {
-        let id = r.id.clone();
-        let expanded = self.disclosure.tools.contains(&id);
-        let expandable = tool.deferred.is_some()
-            || !tool.parts.is_empty()
-            || r.turn
-                .blocks
-                .values()
-                .any(|b| b.parent.as_ref() == Some(&tool.id));
-        let mut title = row()
-            .gap(px(6.))
-            .w_full()
-            .min_w_0()
-            .line_height(px(17.))
-            .text_color(cx.theme().muted_foreground);
-        if !tool.settled() && r.turn.item.is_generating {
-            title = title.child(Spinner::new().xsmall());
-        } else {
-            title = title.child(icon(tool_icon(&tool.kind), 14.));
-        }
-        title = title.child(div().min_w_0().truncate().child(tool.title.clone()));
-        if tool.added + tool.removed > 0 {
-            title = title
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(cx.theme().success)
-                        .child(format!("+{}", tool.added)),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(cx.theme().danger)
-                        .child(format!("−{}", tool.removed)),
-                );
-        }
-        if tool.status == "failed"
-            || tool.status == "cancelled"
-            || (expanded && tool.exit_code.is_some())
-        {
-            let status = tool
-                .exit_code
-                .map_or_else(|| tool.status.clone(), |code| format!("Exit {code}"));
-            title = title.child(
-                div()
-                    .text_size(px(11.))
-                    .when(tool.status == "failed", |s| s.text_color(cx.theme().danger))
-                    .child(status),
-            );
-        }
-        if !expandable {
-            return title.into_any_element();
-        }
-        let title = title
-            .id("tool")
-            .cursor_pointer()
-            .hover(|s| s.text_color(cx.theme().foreground))
-            .child(chevron(expanded))
-            .on_click(cx.listener(move |pane, _, _, cx| pane.toggle(&id, cx)));
-        let mut stack = column().min_w_0().w_full().gap(px(6.)).child(title);
-        if expanded {
-            let mut detail = column().min_w_0().w_full().pl(px(20.)).gap(px(8.));
-            if let Some(request) = r.tool_request() {
-                detail = detail.child(self.load_control(request, "Load details", cx));
-            }
-            for (i, part) in tool.parts.iter().enumerate() {
-                detail = detail.child(self.part(part, i, &r.id, !tool.settled(), cx));
-            }
-            stack = stack.child(detail);
-        }
-        stack.into_any_element()
-    }
-
-    fn part(
-        &self,
-        part: &Part,
-        index: usize,
-        id: &str,
-        live: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        match part {
-            Part::File(path) => {
-                let path = path.clone();
-                link_row(IconName::File, path.clone(), cx)
-                    .id(("file", index))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(TranscriptEvent::OpenFile(path.clone()))
-                    }))
-                    .into_any_element()
-            }
-            Part::Source { label, uri } => {
-                let uri = uri.clone();
-                let host = url::Url::parse(&uri)
-                    .ok()
-                    .and_then(|u| u.host_str().map(str::to_owned));
-                link_row(IconName::Globe, label.clone(), cx)
-                    .id(("source", index))
-                    .children(host.map(|name| muted(name, cx).text_size(px(11.))))
-                    .child(icon(IconName::ExternalLink, 11.))
-                    .on_click(
-                        cx.listener(move |pane, _, window, cx| pane.open_link(&uri, window, cx)),
-                    )
-                    .into_any_element()
-            }
-            Part::Code(output) => self.output(format!("{id}:code:{index}"), output, live, cx),
-            Part::Attachment(file) => self
-                .attachment(id, media::File::attachment(file), index, false, cx)
-                .into_any_element(),
-            Part::Image(target) => self
-                .attachment(id, media::File::inline(target.clone()), index, false, cx)
-                .into_any_element(),
-        }
-    }
 }
 
 fn compaction(status: &str, cx: &gpui::App) -> AnyElement {
@@ -458,17 +378,7 @@ fn compaction(status: &str, cx: &gpui::App) -> AnyElement {
         .into_any_element()
 }
 
-fn link_row(image: IconName, label: String, cx: &gpui::App) -> Div {
-    row()
-        .gap(px(6.))
-        .min_w_0()
-        .cursor_pointer()
-        .text_color(cx.theme().link)
-        .child(icon(image, 13.))
-        .child(div().truncate().child(label))
-}
-
-fn chevron(expanded: bool) -> impl IntoElement {
+pub(crate) fn chevron(expanded: bool) -> impl IntoElement {
     icon(
         if expanded {
             IconName::ChevronDown
@@ -477,19 +387,4 @@ fn chevron(expanded: bool) -> impl IntoElement {
         },
         11.,
     )
-}
-
-fn tool_icon(kind: &str) -> IconName {
-    match kind {
-        "execute" => IconName::Terminal,
-        "read" => IconName::BookOpen,
-        "edit" | "move" | "delete" => IconName::FilePen,
-        "web_search" | "fetch" => IconName::Globe,
-        "image_generation" => IconName::Image,
-        "search" => IconName::Search,
-        "think" => IconName::Brain,
-        "agent" | "subagent" => IconName::Bot,
-        "question" => IconName::MessageSquareQuote,
-        _ => IconName::Wrench,
-    }
 }

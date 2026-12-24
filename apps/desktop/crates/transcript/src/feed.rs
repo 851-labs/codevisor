@@ -1,6 +1,17 @@
+#[cfg(test)]
+mod bot_tests;
+mod conversation;
+mod requests;
+mod source;
+pub(crate) use source::{Source, Subscription};
+#[cfg(test)]
+mod subagent_tests;
+
 use crate::{
     api::{Api, Details, Page},
+    bot_history,
     model::{History, Key},
+    subagent::{self, Mirror, OpenSubagent},
     tool::Tool,
 };
 use anyhow::{Result, ensure};
@@ -20,10 +31,14 @@ pub(crate) enum Request {
     Older(String),
     Details(String, String),
     Tool(String, Key, u64),
+    AgentInput(String, Key, u64),
 }
 
 pub(crate) enum Update {
     History(History),
+    Conversation(History, Box<bot_history::Log>),
+    Thread(Option<Arc<crate::bot_thread::Details>>),
+    Subagent(subagent::Update),
     RefreshSession,
     Connection(Option<String>),
     Finished(Request, Option<String>),
@@ -33,6 +48,8 @@ pub(crate) enum Update {
 #[serde(rename_all = "camelCase")]
 struct Event {
     id: u64,
+    #[serde(default)]
+    subject_id: String,
     previous_event_id: Option<u64>,
     kind: String,
     payload: Value,
@@ -40,6 +57,7 @@ struct Event {
 
 enum Loaded {
     Older(Page),
+    Conversation(String, bot_history::Page),
     Log(Arc<crate::output::Output>),
     Details(Details),
     Tool(Arc<Tool>),
@@ -48,6 +66,8 @@ enum Loaded {
 #[derive(Default)]
 struct Session {
     history: History,
+    bot: Option<bot_history::Log>,
+    mirror: Option<Mirror>,
     cursor: u64,
     changed: bool,
     refresh: bool,
@@ -55,8 +75,24 @@ struct Session {
 }
 
 impl Session {
+    fn missing_prefix(&self, payload: &Value) -> bool {
+        self.mirror.is_some()
+            && payload["parentToolCallId"].is_string()
+            && payload["offset"].as_u64().is_some_and(|n| n > 0)
+            && self
+                .history
+                .turns
+                .iter()
+                .rev()
+                .find(|turn| payload["chatItemId"] == turn.item.id.as_str())
+                .is_some_and(|turn| !turn.has_prefix(payload))
+    }
+
     fn install(&mut self, page: Page) {
         self.cursor = self.cursor.max(page.event_cursor);
+        if let Some(mirror) = &mut self.mirror {
+            mirror.snapshot();
+        }
         self.history.snapshot(page);
         self.snapshot = false;
         self.changed = true;
@@ -77,6 +113,10 @@ impl Session {
             event.previous_event_id.unwrap_or(event.id - 1) == self.cursor,
             "Missing session event"
         );
+        if self.apply_conversation(&event)? {
+            self.cursor = event.id;
+            return Ok(());
+        }
         let p = &event.payload;
         let kind = p["sessionUpdate"].as_str().unwrap_or_default();
         let streaming = matches!(
@@ -88,6 +128,10 @@ impl Session {
                 | "context_compaction"
         );
         if streaming {
+            if self.mirror.is_some() && !subagent::includes(p) {
+                self.cursor = event.id;
+                return Ok(());
+            }
             let turn = p["chatItemId"]
                 .as_str()
                 .and_then(|id| self.history.turn_mut(id));
@@ -98,6 +142,14 @@ impl Session {
                 self.snapshot = true;
             }
         } else {
+            if self.mirror.is_none() {
+                self.changed |= self.history.apply_account_event(&event.kind, p);
+            }
+            if let Some(tasks) = p.get("backgroundTasks") {
+                let active = subagent::ActiveAgents::deserialize(tasks)?;
+                self.changed |= self.history.active_agents != active;
+                self.history.active_agents = active;
+            }
             self.changed |= self.history.apply_interaction(event.id, p);
             self.refresh = true;
             self.snapshot = matches!(
@@ -121,85 +173,18 @@ impl Session {
         Ok(())
     }
 
-    fn request(&self, api: Api, request: Request) -> Job {
-        let payload = match &request {
-            Request::Tool(id, key, revision) => self
-                .history
-                .turns
-                .iter()
-                .find(|t| t.item.id == *id)
-                .and_then(|t| t.blocks.get(key))
-                .filter(|block| block.revision == *revision)
-                .and_then(|block| match &block.content {
-                    crate::model::Content::Tool(tool) => tool.deferred.clone(),
-                    _ => None,
-                }),
-            _ => None,
-        };
-        Box::pin(async move {
-            let response = async {
-                Ok(match &request {
-                    Request::Older(cursor) => Loaded::Older(api.page(Some(cursor)).await?),
-                    Request::Details(id, cursor) => Loaded::Details(api.details(id, cursor).await?),
-                    Request::Tool(..) => {
-                        let mut value = payload
-                            .map(Arc::unwrap_or_clone)
-                            .ok_or_else(|| anyhow::anyhow!("Tool changed"))?;
-                        api.hydrate(&mut value).await?;
-                        Loaded::Tool(Arc::new(Tool::new(&value)))
-                    }
-                    Request::Log(resource) => Loaded::Log(Arc::new(api.log(resource).await?)),
-                    Request::Refresh => unreachable!(),
-                })
-            }
-            .await;
-            (request, response)
-        })
-    }
-
-    fn finish(&mut self, request: &Request, result: Result<Loaded>) -> Result<()> {
-        match (request, result?) {
-            (Request::Older(cursor), Loaded::Older(page))
-                if Some(cursor) == self.history.before.as_ref() =>
-            {
-                self.history.prepend(page)
-            }
-            (Request::Details(id, cursor), Loaded::Details(page)) => {
-                if let Some(turn) = self.history.turn_mut(id)
-                    && turn.earlier.as_ref() == Some(cursor)
-                {
-                    turn.details(page)?;
-                }
-            }
-            (Request::Log(resource), Loaded::Log(logs)) => {
-                if let Some(setup) = self
-                    .history
-                    .setups
-                    .iter_mut()
-                    .find(|s| s.resource.as_ref() == Some(resource))
-                {
-                    Arc::make_mut(setup).logs = Some(logs);
-                }
-            }
-            (Request::Tool(id, key, revision), Loaded::Tool(tool)) => {
-                if let Some(turn) = self.history.turn_mut(id) {
-                    turn.install_tool(key, *revision, tool);
-                }
-            }
-            _ => return Ok(()),
-        }
-        self.changed = true;
-        Ok(())
-    }
-
     async fn publish(&mut self, tx: &Sender<Update>) -> Result<()> {
-        if std::mem::take(&mut self.changed) {
-            for turn in &self.history.turns {
-                if turn.item.role == "assistant" {
-                    turn.segments();
-                }
+        if let Some(mirror) = &mut self.mirror {
+            self.refresh = false;
+            if std::mem::take(&mut self.changed)
+                && let Some(update) = mirror.update(&self.history)
+            {
+                tx.send(Update::Subagent(update)).await?;
             }
-            tx.send(Update::History(self.history.clone())).await?;
+            return Ok(());
+        }
+        if std::mem::take(&mut self.changed) {
+            tx.send(self.history_update()).await?;
         }
         if std::mem::take(&mut self.refresh) {
             tx.send(Update::RefreshSession).await?;
@@ -223,33 +208,37 @@ fn connect(api: Api, cursor: u64, delay: Duration) -> Connection {
 
 fn receive(mut socket: Socket) -> Connection {
     Box::pin(async move {
-        loop {
-            let message = timeout(Duration::from_secs(55), socket.next())
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("Session disconnected"))??;
-            let bytes = match message {
-                Message::Text(text) => text.into(),
-                Message::Binary(bytes) => bytes,
-                Message::Ping(_) => {
-                    socket.flush().await?;
-                    continue;
-                }
-                Message::Close(_) => anyhow::bail!("Session disconnected"),
-                _ => continue,
-            };
-            return Ok((socket, serde_json::from_slice(&bytes)?));
-        }
+        let bytes = next_frame(&mut socket).await?.into_data();
+        Ok((socket, serde_json::from_slice(&bytes)?))
     })
 }
 
-pub(crate) async fn run(api: Api, rx: Receiver<Request>, tx: Sender<Update>) -> Result<()> {
-    let mut session = Session::default();
+pub(crate) async fn next_frame(socket: &mut Socket) -> Result<Message> {
+    loop {
+        let message = timeout(Duration::from_secs(55), socket.next())
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Session disconnected"))??;
+        match message {
+            Message::Text(_) | Message::Binary(_) => return Ok(message),
+            Message::Ping(_) => socket.flush().await?,
+            Message::Close(_) => anyhow::bail!("Session disconnected"),
+            _ => continue,
+        }
+    }
+}
+
+async fn run(
+    api: Api,
+    rx: Receiver<Request>,
+    tx: Sender<Update>,
+    mut session: Session,
+) -> Result<()> {
     let mut jobs = FuturesUnordered::<Job>::new();
     let mut failures = 0;
     let mut offline = false;
     loop {
-        match api.page(None).await {
-            Ok(page) => session.install(page),
+        match session.reload(&api).await {
+            Ok(()) => {}
             Err(error) => {
                 tx.send(Update::Connection(Some(format!(
                     "Couldn’t load conversation · {error}"
@@ -264,6 +253,9 @@ pub(crate) async fn run(api: Api, rx: Receiver<Request>, tx: Sender<Update>) -> 
         let mut connection = connect(api.clone(), session.cursor, Duration::ZERO);
         let mut flush = Instant::now();
         loop {
+            if let Some(request) = session.mirror.as_mut().and_then(Mirror::take_request) {
+                jobs.push(session.request(api.clone(), request));
+            }
             tokio::select! {
                 command=rx.recv()=>{
                     let Ok(request)=command else {return Ok(())};
@@ -273,7 +265,9 @@ pub(crate) async fn run(api: Api, rx: Receiver<Request>, tx: Sender<Update>) -> 
                 Some((request,result))=jobs.next()=>{
                     let error=session.finish(&request,result).err().map(|e|e.to_string());
                     session.publish(&tx).await?;
-                    tx.send(Update::Finished(request,error)).await?;
+                    if session.mirror.is_none() || matches!(request, Request::Tool(..)) {
+                        tx.send(Update::Finished(request,error)).await?;
+                    }
                 }
                 result=&mut connection=>{
                     let (socket,mut event)=match result {
@@ -283,20 +277,31 @@ pub(crate) async fn run(api: Api, rx: Receiver<Request>, tx: Sender<Update>) -> 
                                 tx.send(Update::Connection(Some("Reconnecting…".into()))).await?;
                                 offline=true;
                             }
+                            if session.bot.is_some() {
+                                session.refresh = true;
+                                sleep(backoff(&mut failures)).await;
+                                break;
+                            }
                             connection=connect(api.clone(),session.cursor,backoff(&mut failures));
                             continue
                         }
                     };
+                    if !event.subject_id.eq_ignore_ascii_case(&api.session) {
+                        connection=receive(socket);
+                        continue
+                    }
                     if offline {
                         tx.send(Update::Connection(None)).await?;
                         offline=false;
                         session.refresh=true;
                     }
                     failures=0;
-                    if event.payload["sessionUpdate"]=="agent_message_patch"
-                        && api.complete_patch(&mut event.payload).await.is_err() {
-                        session.refresh=true;
-                        break
+                    if session.bot.is_none() && event.payload["sessionUpdate"]=="agent_message_patch" {
+                        let missing = session.missing_prefix(&event.payload);
+                        if api.complete_patch(&mut event.payload, missing).await.is_err() {
+                            session.refresh=true;
+                            break
+                        }
                     }
                     if session.apply(event).is_err() {
                         session.refresh=true;
@@ -320,7 +325,7 @@ pub(crate) async fn run(api: Api, rx: Receiver<Request>, tx: Sender<Update>) -> 
     }
 }
 
-fn backoff(failures: &mut u32) -> Duration {
+pub(crate) fn backoff(failures: &mut u32) -> Duration {
     let delay = Duration::from_millis(300 << (*failures).min(5));
     *failures = failures.saturating_add(1);
     delay
@@ -461,6 +466,7 @@ mod question_events {
         });
         let event = |id, payload| Event {
             id,
+            subject_id: "session".into(),
             previous_event_id: None,
             kind: "session.output".into(),
             payload,

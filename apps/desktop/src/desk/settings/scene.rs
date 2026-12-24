@@ -1,0 +1,327 @@
+mod machines;
+mod projects;
+
+use super::{Desk, Request};
+use crate::{
+    desk::{Command, menu},
+    overlay::Overlay,
+    profile::Profile,
+};
+use desktop_machines::{MachineEvent, MachineRequest};
+use desktop_settings::{CloudSession, SettingsEvent, SettingsPane, SettingsTab};
+use desktop_terminal::TerminalPane;
+use gpui::{
+    AnyWindowHandle, Context, Entity, EventEmitter, Focusable, Render, Subscription, WeakEntity,
+    Window, div, prelude::*,
+};
+
+pub(crate) enum Event {
+    Settings(SettingsEvent),
+    Machine(MachineEvent),
+    Access(MachineRequest),
+}
+
+impl EventEmitter<Event> for Scene {}
+
+type Owner = Option<WeakEntity<Desk>>;
+
+struct Page {
+    owner: Owner,
+    view: Entity<SettingsPane>,
+    _lifetime: Option<Subscription>,
+}
+
+pub(crate) struct Scene {
+    profile: Entity<Profile>,
+    cloud: Option<CloudSession>,
+    window: Option<AnyWindowHandle>,
+    pending: Option<(Owner, Request)>,
+    page: Option<Page>,
+    overlay: Option<Overlay>,
+    desktop_setup: bool,
+    closing: bool,
+}
+
+impl Scene {
+    pub(crate) fn new(profile: Entity<Profile>, cloud: Option<CloudSession>) -> Self {
+        Self {
+            profile,
+            cloud,
+            window: None,
+            pending: None,
+            page: None,
+            overlay: None,
+            desktop_setup: false,
+            closing: false,
+        }
+    }
+
+    pub(crate) fn view(&self) -> Option<&Entity<SettingsPane>> {
+        Some(&self.page.as_ref()?.view)
+    }
+
+    pub(crate) fn owner(&self) -> Option<&WeakEntity<Desk>> {
+        self.page.as_ref()?.owner.as_ref()
+    }
+
+    pub(crate) fn closing(&self) -> bool {
+        self.closing
+    }
+
+    pub(crate) fn set_cloud(&mut self, session: Option<CloudSession>, cx: &mut Context<Self>) {
+        self.cloud = session;
+        if self.owner().is_none()
+            && let Some(view) = self.view()
+        {
+            view.update(cx, |pane, cx| {
+                pane.set_cloud_session(self.cloud.clone(), cx)
+            });
+        }
+    }
+
+    pub(crate) fn connected(&mut self, desk: &Entity<Desk>, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
+        if let Some((owner, _)) = &mut self.pending {
+            if owner.is_none() {
+                *owner = Some(desk.downgrade());
+            }
+            return;
+        }
+        let Some(page) = self.page.as_mut().filter(|page| page.owner.is_none()) else {
+            return;
+        };
+        page.owner = Some(desk.downgrade());
+        page._lifetime = Some(cx.observe_release(desk, |scene, _, cx| scene.close(cx)));
+        desk.update(cx, |desk, cx| {
+            desk.settings_view = Some(page.view.downgrade());
+            page.view.update(cx, |pane, cx| {
+                desk.routes.configure_settings(desk, pane, cx);
+                pane.attach_machine(desk.features.clone(), cx);
+            });
+        });
+    }
+
+    pub(crate) fn request(&mut self, owner: Owner, request: Request, cx: &mut Context<Self>) {
+        self.pending = Some((owner, request));
+        self.activate(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn activate(&self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.window {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+            });
+        }
+    }
+
+    pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
+        self.closing = true;
+        self.pending = None;
+        if let Some(handle) = self.window {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| desktop_ui::close_window(window, cx));
+            });
+        }
+    }
+
+    pub(crate) fn attach(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.closing {
+            w.remove_window();
+            return;
+        }
+        self.window = Some(w.window_handle());
+        w.set_window_title("Settings");
+        let scene = cx.weak_entity();
+        w.on_window_should_close(cx, move |w, cx| {
+            scene
+                .update(cx, |scene, cx| {
+                    if scene.overlay.is_some() {
+                        scene.dismiss(w, cx);
+                        return false;
+                    }
+                    if let Some(view) = scene.view()
+                        && !view.update(cx, |pane, cx| pane.prepare_close(cx))
+                    {
+                        return false;
+                    }
+                    scene.closing = true;
+                    desktop_ui::prepare_close(w, cx)
+                })
+                .unwrap_or(true)
+        });
+        cx.observe_window_activation(w, |_, _, cx| cx.notify())
+            .detach();
+        self.present(w, cx);
+    }
+
+    fn busy(&self, cx: &gpui::App) -> bool {
+        self.overlay.is_some() || self.view().is_some_and(|pane| pane.read(cx).busy())
+    }
+
+    fn present(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((owner, request)) = self.pending.take() else {
+            return;
+        };
+        if self.busy(cx) || self.closing {
+            return;
+        }
+        if self.page.as_ref().is_none_or(|page| page.owner != owner) {
+            let page = if let Some(weak) = &owner {
+                let Some(desk) = weak.upgrade() else {
+                    self.close(cx);
+                    return;
+                };
+                let features = desk.read(cx).features.clone();
+                let view = cx.new(|cx| SettingsPane::new(features, w, cx));
+                desk.update(cx, |desk, cx| {
+                    view.update(cx, |pane, cx| {
+                        desk.routes.configure_settings(desk, pane, cx)
+                    });
+                    desk.settings_view = Some(view.downgrade());
+                });
+                let lifetime = cx.observe_release_in(&desk, w, |scene, _, _, cx| scene.close(cx));
+                Page {
+                    owner,
+                    view,
+                    _lifetime: Some(lifetime),
+                }
+            } else {
+                Page {
+                    owner,
+                    view: cx.new(|cx| SettingsPane::disconnected(w, cx)),
+                    _lifetime: None,
+                }
+            };
+            cx.subscribe_in(&page.view, w, Self::event).detach();
+            let preferences = self.profile.read(cx).preferences.settings.clone();
+            page.view.update(cx, |v, cx| {
+                if let Some(scheme) = desktop_ui::browser_sign_in::scheme(cx) {
+                    v.set_plugin_callback_scheme(&scheme);
+                }
+                v.set_preferences(preferences, cx);
+                v.set_cloud_session(self.cloud.clone(), cx);
+            });
+            self.page = Some(page);
+        }
+        let Some(page) = &self.page else {
+            return;
+        };
+        self.desktop_setup = matches!(request, Request::DesktopSetup);
+        if self.desktop_setup
+            && page.view.read(cx).current_tab() == SettingsTab::Machines
+            && let Some(view) = self.machine_page(cx)
+        {
+            self.desktop_setup = false;
+            view.update(cx, |pane, cx| pane.show_connected_machine(cx));
+            view.read(cx).focus_handle(cx).focus(w, cx);
+            return;
+        }
+        page.view.update(cx, |pane, cx| match request {
+            Request::Open => {}
+            Request::Tab(tab) => pane.show(tab, cx),
+            Request::Claude => pane.sign_in_to_claude(cx),
+            Request::Project(id) => pane.show_project(id, cx),
+            Request::Accounts { machine, harness } => {
+                pane.open_harness_accounts(&machine, &harness, w, cx)
+            }
+            Request::DesktopSetup => pane.show(SettingsTab::Machines, cx),
+        });
+        page.view.read(cx).focus_handle(cx).focus(w, cx);
+    }
+
+    fn event(
+        &mut self,
+        view: &Entity<SettingsPane>,
+        event: &SettingsEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.closing || self.view() != Some(view) {
+            return;
+        }
+        match event {
+            SettingsEvent::DismissMachine => self.dismiss_machine(cx),
+            SettingsEvent::AddProject => self.add_project(w, cx),
+            SettingsEvent::Close => self.close(cx),
+            SettingsEvent::Machines | SettingsEvent::Sandboxes => {
+                self.machines(matches!(event, SettingsEvent::Sandboxes), w, cx)
+            }
+            SettingsEvent::Terminal(key) => {
+                let Some(desk) = self.owner().and_then(WeakEntity::upgrade) else {
+                    return;
+                };
+                let desk = desk.read(cx);
+                let platform = desk.machine.platform.clone();
+                let client = desk.client.clone();
+                let term = cx.new(|cx| {
+                    TerminalPane::new(client, key.clone(), String::new(), w, cx)
+                        .with_server_platform(&platform)
+                });
+                term.update(cx, |v, cx| v.focus(w, cx));
+                self.overlay = Some(Overlay::new(term, 760., 480.));
+                cx.notify();
+            }
+            event => cx.emit(Event::Settings(event.clone())),
+        }
+    }
+
+    fn dismiss(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.take().is_some() {
+            if let Some(view) = self.view() {
+                view.read(cx).focus_handle(cx).focus(w, cx);
+            }
+            cx.notify();
+        } else if let Some(view) = self.view() {
+            view.update(cx, |pane, cx| pane.dismiss(cx));
+        }
+    }
+
+    fn command(&mut self, command: &Command, w: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::Close => self.dismiss(w, cx),
+            Command::Account => cx.emit(Event::Settings(SettingsEvent::Account)),
+            Command::Updates if !self.busy(cx) => {
+                if let Some(view) = self.view() {
+                    view.update(cx, |pane, cx| pane.show(SettingsTab::Updates, cx));
+                }
+            }
+            Command::Settings => {}
+            _ => cx.propagate(),
+        }
+    }
+}
+
+impl Render for Scene {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.present(w, cx);
+        desktop_ui::column()
+            .relative()
+            .size_full()
+            .key_context("Desktop")
+            .children(menu::State::settings_window().render(w, cx))
+            .on_action(cx.listener(Self::command))
+            .on_action(|_: &menu::Minimize, w, _| w.minimize_window())
+            .on_action(|_: &menu::Zoom, w, _| w.zoom_window())
+            .on_action(|_: &menu::FullScreen, w, _| w.toggle_fullscreen())
+            .child(
+                div()
+                    .min_h_0()
+                    .flex_1()
+                    .w_full()
+                    .children(self.view().cloned()),
+            )
+            .when_some(self.overlay.as_ref(), |panel, overlay| {
+                panel
+                    .on_key_down(cx.listener(|scene, key: &gpui::KeyDownEvent, w, cx| {
+                        if key.keystroke.key == "escape" {
+                            scene.dismiss(w, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(overlay.render(cx, cx.listener(|scene, _, w, cx| scene.dismiss(w, cx))))
+            })
+    }
+}

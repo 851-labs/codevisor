@@ -1,0 +1,198 @@
+use super::*;
+use desktop_core::Client;
+use serde_json::json;
+
+fn connection() -> ConnectionId {
+    Client::new("http://127.0.0.1:3000", None)
+        .unwrap()
+        .connection_id()
+}
+
+fn workspace(machine: &str, project: &str) -> Workspace {
+    serde_json::from_value(json!({
+        "id": format!("{machine}-{project}"), "name": "Chat", "handle": "chat",
+        "serverId": machine, "projectId": project, "isArchived": false, "createdAt": ""
+    }))
+    .unwrap()
+}
+
+fn project(machine: &str, id: &str) -> Project {
+    serde_json::from_value(json!({
+        "id": id, "name": "Example", "repoKey": "example", "defaultRunLocation": "newWorktree",
+        "locations": [{"serverId": machine, "folderPath": "/project"}]
+    }))
+    .unwrap()
+}
+
+fn group(id: Id, roots: Vec<&Workspace>) -> Group<'_> {
+    Group {
+        id,
+        title: "Example".into(),
+        roots,
+        closed: true,
+        more: false,
+    }
+}
+
+#[test]
+fn repository_chat_prefers_the_composers_machine_and_uses_the_members_actual_project() {
+    let peer = workspace("peer", "remote");
+    let host = workspace("host", "LOCAL");
+    let group = group(Id::Project("repo|example".into()), vec![&peer, &host]);
+    let local = Navigation {
+        projects: vec![project("host", "other"), project("host", "local")],
+        ..Default::default()
+    };
+    let remote = Navigation {
+        projects: vec![project("peer", "remote")],
+        ..Default::default()
+    };
+    let (local_connection, remote_connection) = (connection(), connection());
+    let resolve = |preferred| {
+        NewChatTarget::resolve(
+            &group,
+            preferred,
+            &ProjectPreferences::default(),
+            |id| match id {
+                "host" => Some((local_connection, &local)),
+                "peer" => Some((remote_connection, &remote)),
+                _ => None,
+            },
+        )
+        .unwrap()
+    };
+
+    let chat = resolve("host");
+    assert_eq!(chat.machine, "host");
+    assert_eq!(chat.connection, local_connection);
+    let selected = chat.project.as_ref().unwrap();
+    assert_eq!(selected.id, "local");
+    assert!(selected.new_worktree);
+
+    let fallback = resolve("unlisted");
+    assert_eq!(fallback.machine, "peer");
+    assert_eq!(fallback.connection, remote_connection);
+    assert_eq!(fallback.project.as_ref().unwrap().id, "remote");
+    assert!(chat.revalidate(Some(fallback)).is_none());
+}
+
+#[test]
+fn a_folder_without_a_repository_stays_on_its_workspace_machine() {
+    let root = workspace("peer", "folder");
+    let group = group(Id::Project("folder".into()), vec![&root]);
+    let folder = |server| Navigation {
+        projects: vec![Project {
+            repo_key: None,
+            ..project(server, "folder")
+        }],
+        ..Default::default()
+    };
+    let local = folder("host");
+    let remote = folder("peer");
+    let (host, peer) = (connection(), connection());
+    let resolve = |connected| {
+        NewChatTarget::resolve(
+            &group,
+            "host",
+            &ProjectPreferences::default(),
+            |id| match id {
+                "peer" if connected => Some((peer, &remote)),
+                "host" => Some((host, &local)),
+                _ => None,
+            },
+        )
+    };
+
+    let chat = resolve(true).unwrap();
+    assert_eq!(chat.connection, peer);
+    assert_eq!(chat.project.unwrap().id, "folder");
+    assert!(resolve(false).is_none());
+}
+
+#[test]
+fn a_repository_key_cannot_replace_a_missing_ambiguous_or_unavailable_member() {
+    let root = workspace("host", "p");
+    let group = group(Id::Project("repo|example".into()), vec![&root]);
+    let connection = connection();
+    let resolve = |projects| {
+        let nav = Navigation {
+            projects,
+            ..Default::default()
+        };
+        NewChatTarget::resolve(&group, "host", &ProjectPreferences::default(), |_| {
+            Some((connection, &nav))
+        })
+    };
+    let valid = project("host", "p");
+    assert!(resolve(vec![valid.clone()]).is_some());
+    let mut missing_folder = valid.clone();
+    missing_folder.locations[0].folder_path = " ".into();
+    for projects in [
+        vec![project("host", "q")],
+        vec![project("host", "repo|example")],
+        vec![project("peer", "p")],
+        vec![valid.clone(), project("host", "P")],
+        vec![missing_folder],
+        vec![Project {
+            is_bot: true,
+            ..valid.clone()
+        }],
+        vec![Project {
+            is_scratch: true,
+            ..valid.clone()
+        }],
+        vec![Project {
+            repo_key: Some("other".into()),
+            ..valid
+        }],
+    ] {
+        assert!(resolve(projects).is_none());
+    }
+}
+
+#[test]
+fn a_menu_tracks_the_original_checkout_but_uses_updated_project_settings() {
+    let root = workspace("host", "p");
+    let next = workspace("host", "q");
+    let connection = connection();
+    let resolve = |root, project| {
+        let group = group(Id::Project("repo|example".into()), vec![root]);
+        let nav = Navigation {
+            projects: vec![project],
+            ..Default::default()
+        };
+        NewChatTarget::resolve(&group, "host", &ProjectPreferences::default(), |_| {
+            Some((connection, &nav))
+        })
+    };
+    let original = resolve(&root, project("host", "p")).unwrap();
+    let mut renamed = project("host", "p");
+    renamed.name = "Renamed".into();
+    renamed.default_run_location = Some("projectDirectory".into());
+    let chat = original.revalidate(resolve(&root, renamed)).unwrap();
+    let selection = chat.project.unwrap();
+    assert_eq!(selection.name, "Renamed");
+    assert!(!selection.new_worktree);
+    let replacement = resolve(&next, project("host", "q")).unwrap();
+    assert!(original.revalidate(Some(replacement)).is_none());
+}
+
+#[test]
+fn machine_chat_requires_a_live_route_and_never_inherits_the_first_project() {
+    let root = workspace("peer", "project");
+    let group = group(Id::Machine("peer".into()), vec![&root]);
+    let nav = Navigation::default();
+    let resolve = |route: Option<ConnectionId>| {
+        NewChatTarget::resolve(&group, "host", &ProjectPreferences::default(), |id| {
+            (id == "peer").then_some((route?, &nav))
+        })
+    };
+    let first = connection();
+    let chat = resolve(Some(first)).unwrap();
+    assert_eq!(chat.machine, "peer");
+    assert!(chat.project.is_none());
+    assert!(chat.revalidate(resolve(Some(first))).is_some());
+    assert!(chat.revalidate(resolve(None)).is_none());
+    let replacement = resolve(Some(connection())).unwrap();
+    assert!(chat.revalidate(Some(replacement)).is_none());
+}

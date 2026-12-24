@@ -1,8 +1,8 @@
+use super::{Directory, Replacement, storage::Storage};
 use anyhow::{Context, Result};
 use desktop_account::DeviceIdentity;
 use desktop_credentials::{Kind, Store};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
@@ -12,13 +12,14 @@ use tokio::{
 pub struct SavedServer {
     pub name: String,
     pub machine_id: String,
+    pub instance_id: Option<String>,
     pub needs_token: bool,
 }
 
 enum Action {
     Get(oneshot::Sender<Result<Option<String>>>),
     Device(oneshot::Sender<Result<DeviceIdentity>>),
-    Save(String, oneshot::Sender<Result<()>>),
+    Save(Replacement, String, oneshot::Sender<Result<()>>),
     Forget(oneshot::Sender<Result<()>>),
 }
 
@@ -32,11 +33,14 @@ struct Operation {
 pub struct Credentials(mpsc::UnboundedSender<Operation>);
 
 impl Credentials {
-    pub fn new(dir: &Path) -> (Self, JoinHandle<()>) {
-        let store = Store::new(dir);
+    pub(super) fn new(directory: Directory, storage: Storage) -> Result<(Self, JoinHandle<()>)> {
+        let store = Store::new(directory.checked()?);
         let (send, mut pending) = mpsc::unbounded_channel::<Operation>();
         let worker = desktop_core::spawn(async move {
             while let Some(op) = pending.recv().await {
+                if directory.checked().is_err() {
+                    continue;
+                }
                 match op.action {
                     Action::Get(reply) => {
                         let _ = reply.send(store.get(op.kind, &op.origin).await);
@@ -44,16 +48,29 @@ impl Credentials {
                     Action::Device(reply) => {
                         let _ = reply.send(load_or_create_device(&store, &op.origin).await);
                     }
-                    Action::Save(secret, reply) => {
-                        let _ = reply.send(store.set(op.kind, &op.origin, &secret).await);
+                    Action::Save(change, secret, reply) => {
+                        let result = async {
+                            storage.flush().await?;
+                            directory.checked()?;
+                            store.set(op.kind, &op.origin, &secret).await?;
+                            storage.commit(change).await
+                        }
+                        .await;
+                        let _ = reply.send(result);
                     }
                     Action::Forget(reply) => {
-                        let _ = reply.send(store.delete(op.kind, &op.origin).await);
+                        let result = async {
+                            storage.flush().await?;
+                            directory.checked()?;
+                            store.delete(op.kind, &op.origin).await
+                        }
+                        .await;
+                        let _ = reply.send(result);
                     }
                 }
             }
         });
-        (Self(send), worker)
+        Ok((Self(send), worker))
     }
 
     fn send<T: Send + 'static, A: FnOnce(oneshot::Sender<Result<T>>) -> Action>(
@@ -86,20 +103,30 @@ impl Credentials {
         self.send(kind, origin.into(), Action::Get)
     }
 
-    pub fn write(
+    pub fn save(
+        &self,
+        change: Replacement,
+        secret: String,
+    ) -> impl Future<Output = Result<()>> + Send + use<> {
+        self.send(change.kind(), change.origin.clone(), |reply| {
+            Action::Save(change, secret, reply)
+        })
+    }
+
+    pub fn forget(
         &self,
         kind: Kind,
         origin: String,
-        secret: Option<String>,
     ) -> impl Future<Output = Result<()>> + Send + use<> {
-        self.send(kind, origin, |reply| match secret {
-            Some(secret) => Action::Save(secret, reply),
-            None => Action::Forget(reply),
-        })
+        self.send(kind, origin, Action::Forget)
     }
 }
 
 async fn load_or_create_device(store: &Store, origin: &str) -> Result<DeviceIdentity> {
+    anyhow::ensure!(
+        desktop_account::persistent_origin(origin),
+        "Invalid device credential origin."
+    );
     if let Some(credential) = store.get(Kind::Device, origin).await? {
         return DeviceIdentity::restore(credential);
     }
@@ -117,12 +144,13 @@ mod tests {
         let (send, mut receive) = mpsc::unbounded_channel();
         let vault = Credentials(send);
         let address = "https://example.invalid";
-        drop(vault.write(Kind::Cloud, address.into(), Some("temporary".into())));
-        let deleting = vault.write(Kind::Cloud, address.into(), None);
+        let (change, _) = crate::profile::Preferences::default().replace_cloud(address.into());
+        drop(vault.save(change, "temporary".into()));
+        let deleting = vault.forget(Kind::Cloud, address.into());
         let read = vault.get(Kind::Direct, address);
         let save = receive.recv().await.unwrap();
         assert_eq!(save.kind, Kind::Cloud);
-        assert!(matches!(save.action, Action::Save(_, _)));
+        assert!(matches!(save.action, Action::Save(_, _, _)));
         let delete = receive.recv().await.unwrap();
         assert_eq!(delete.origin, address);
         let Action::Forget(reply) = delete.action else {

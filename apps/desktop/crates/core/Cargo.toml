@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
+dirs = "6"
 uuid.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true

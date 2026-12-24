@@ -188,21 +188,10 @@ impl View<'_, '_> {
                 })
                 .text_center(),
             )
-            .child(
-                self.card()
-                    .child(
-                        div()
-                            .text_center()
-                            .text_size(px(24.))
-                            .line_height(px(32.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(link.code.to_ascii_uppercase()),
-                    )
-                    .child(
-                        self.note("Check that this matches the code on the machine.")
-                            .text_center(),
-                    ),
-            );
+            .child(self.code_card(
+                link.code.to_ascii_uppercase(),
+                "Check that this matches the code on the machine.",
+            ));
         let mut actions = self.footer();
         if let Some(session) = &self.p.session {
             let email = session

@@ -1,10 +1,15 @@
+mod favorites;
+
+pub use favorites::MachineFavorites;
 use gpui::{App, AppContext, Global, Task};
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    rc::{Rc, Weak},
 };
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -19,29 +24,45 @@ pub(super) struct Preferences {
 
 pub(super) struct Profile {
     machine: String,
-    queue: mpsc::UnboundedSender<Command>,
+    queue: Queue,
+    active: Weak<()>,
 }
 
 #[derive(Default)]
-struct Writers(HashMap<PathBuf, mpsc::UnboundedSender<Command>>);
+struct Writers(HashMap<PathBuf, Rc<Writer>>);
 
 impl Global for Writers {}
 
+struct Writer {
+    queue: Queue,
+    machines: RefCell<HashMap<String, Rc<()>>>,
+}
+
+type Queue = mpsc::UnboundedSender<Command>;
 type Reply = oneshot::Sender<io::Result<()>>;
 
 enum Command {
     Read(String, oneshot::Sender<Preferences>),
     Save(String, Preferences),
+    Favorites(oneshot::Sender<Vec<String>>),
+    Favorite(favorites::Edit),
     Reset(Option<String>, Reply),
     Flush(Reply),
 }
 
 impl Profile {
     pub fn open(directory: &Path, machine: &str, cx: &mut App) -> Self {
-        Self {
-            machine: machine.to_owned(),
-            queue: writer(directory, cx),
-        }
+        let writer = writer(directory, cx);
+        MachineFavorites::initialize(&writer.queue, cx);
+        writer.open(machine)
+    }
+
+    pub fn invalidate_menus(&self, cx: &mut App) {
+        MachineFavorites::invalidate_menus(&self.queue, cx);
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.active.upgrade().is_some()
     }
 
     pub fn read(&self) -> oneshot::Receiver<Preferences> {
@@ -51,14 +72,18 @@ impl Profile {
     }
 
     pub fn save(&self, preferences: &Preferences) {
+        if !self.is_current() {
+            return;
+        }
         let _ = self
             .queue
             .send(Command::Save(self.machine.clone(), preferences.clone()));
     }
 
     pub fn reset(directory: &Path, machine: Option<&str>, cx: &mut App) -> Task<io::Result<()>> {
-        let (reply, receive) = oneshot::channel();
-        let _ = writer(directory, cx).send(Command::Reset(machine.map(str::to_owned), reply));
+        let writer = writer(directory, cx);
+        let receive = writer.reset(machine);
+        MachineFavorites::reset(&writer.queue, machine, cx);
         cx.background_spawn(async move {
             receive
                 .await
@@ -67,9 +92,41 @@ impl Profile {
     }
 }
 
-fn writer(directory: &Path, cx: &mut App) -> mpsc::UnboundedSender<Command> {
-    if let Some(queue) = cx.default_global::<Writers>().0.get(directory) {
-        return queue.clone();
+impl Writer {
+    fn new(queue: Queue) -> Self {
+        Self {
+            queue,
+            machines: RefCell::default(),
+        }
+    }
+
+    fn open(&self, machine: &str) -> Profile {
+        let mut machines = self.machines.borrow_mut();
+        let active = machines.entry(machine.to_owned()).or_default();
+        Profile {
+            machine: machine.to_owned(),
+            queue: self.queue.clone(),
+            active: Rc::downgrade(active),
+        }
+    }
+
+    fn reset(&self, machine: Option<&str>) -> oneshot::Receiver<io::Result<()>> {
+        if let Some(id) = machine {
+            self.machines.borrow_mut().remove(id);
+        } else {
+            self.machines.borrow_mut().clear();
+        }
+        let (reply, receive) = oneshot::channel();
+        let _ = self
+            .queue
+            .send(Command::Reset(machine.map(str::to_owned), reply));
+        receive
+    }
+}
+
+fn writer(directory: &Path, cx: &mut App) -> Rc<Writer> {
+    if let Some(writer) = cx.default_global::<Writers>().0.get(directory) {
+        return writer.clone();
     }
     let (queue, commands) = mpsc::unbounded_channel();
     cx.background_spawn(run(directory.to_owned(), commands))
@@ -85,14 +142,24 @@ fn writer(directory: &Path, cx: &mut App) -> mpsc::UnboundedSender<Command> {
         }
     })
     .detach();
+    let writer = Rc::new(Writer::new(queue));
     cx.default_global::<Writers>()
         .0
-        .insert(directory.to_owned(), queue.clone());
-    queue
+        .insert(directory.to_owned(), writer.clone());
+    writer
 }
 
 const FILE: &str = "bot-sidebar.json";
-type Machines = BTreeMap<String, Preferences>;
+type Machines = BTreeMap<String, Record>;
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    #[serde(flatten)]
+    sidebar: Preferences,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    favorite_rank: Option<usize>,
+}
 
 struct Store {
     directory: PathBuf,
@@ -132,13 +199,25 @@ impl Store {
                     .machines()
                     .ok()
                     .and_then(|all| all.get(&machine))
-                    .cloned();
+                    .map(|record| record.sidebar.clone());
                 let _ = reply.send(preferences.unwrap_or_default());
             }
             Command::Save(machine, preferences) => match self.machines() {
                 Ok(machines) => {
-                    machines.insert(machine, preferences);
+                    machines.entry(machine).or_default().sidebar = preferences;
                     self.dirty = true;
+                }
+                Err(error) => eprintln!("Could not read bot preferences. {error}"),
+            },
+            Command::Favorites(reply) => {
+                let ids = self.machines().map(|machines| favorites::ordered(machines));
+                let _ = reply.send(ids.unwrap_or_default());
+            }
+            Command::Favorite(edit) => match self.machines() {
+                Ok(machines) => {
+                    if edit.persist(machines) {
+                        self.dirty = true;
+                    }
                 }
                 Err(error) => eprintln!("Could not read bot preferences. {error}"),
             },
@@ -154,7 +233,18 @@ impl Store {
     fn reset(&mut self, machine: Option<String>) -> io::Result<()> {
         match machine {
             Some(id) => {
-                self.machines()?.remove(&id);
+                let machines = self.machines()?;
+                machines.remove(&id);
+                for record in machines.values_mut() {
+                    let last = &mut record.sidebar.last_bot_id;
+                    if last
+                        .as_deref()
+                        .and_then(|key| key.split_once('|'))
+                        .is_some_and(|(machine, _)| machine == id.as_str())
+                    {
+                        *last = None;
+                    }
+                }
             }
             None => self.machines = Some(Machines::new()),
         }

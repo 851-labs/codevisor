@@ -25,6 +25,34 @@ fn request(method: Method, target: &str) -> Request<()> {
 }
 
 #[test]
+fn a_sandboxed_mount_accepts_only_its_literal_loopback_authority() {
+    let mut access = access("apps/view?token=launch.key");
+    access.host = "[::1]:49123".into();
+    let target = "/private/v1/plugins/apps/view/tools/list?token=session.key";
+    let mut request = request(Method::POST, target);
+    for host in ["localhost:49123", "127.0.0.1:49123", "[::1]:49124"] {
+        request.headers_mut().insert(HOST, host.parse().unwrap());
+        assert!(access.route(&request).is_none());
+    }
+    request
+        .headers_mut()
+        .insert(HOST, access.host.parse().unwrap());
+    for origin in ["null", "http://localhost:49123", "http://[::1]:49124"] {
+        request
+            .headers_mut()
+            .insert(ORIGIN, origin.parse().unwrap());
+        assert!(access.route(&request).is_none());
+    }
+    request
+        .headers_mut()
+        .insert(ORIGIN, "http://[::1]:49123".parse().unwrap());
+    assert_eq!(
+        access.route(&request),
+        Some("/v1/plugins/apps/view/tools/list?token=session.key")
+    );
+}
+
+#[test]
 fn app_and_pane_support_distinct_launch_and_session_tokens() {
     for (shell, session, query) in [
         (
@@ -132,12 +160,11 @@ async fn a_plugin_only_sees_its_mounted_origin_and_cannot_reach_authenticated_ap
                 .unwrap();
         }
     });
-    let launch = Plugin::App {
-        view: "view".into(),
-    }
-    .launch(&client, false)
-    .await
-    .unwrap();
+    let launch = Plugin::from_pane("plugin-app".into(), "app".into(), Some("view".into()))
+        .unwrap()
+        .launch(&client, false)
+        .await
+        .unwrap();
     assert_ne!(launch.url.origin().ascii_serialization(), client.base_url());
     assert!(!launch.url.as_str().contains("bridge-only"));
     let prefix = launch.url.as_str().split("/v1/").next().unwrap();

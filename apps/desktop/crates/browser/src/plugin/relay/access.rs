@@ -51,12 +51,7 @@ impl Access {
             let (token, action) = path.strip_prefix("/v1/plugins/panes/")?.split_once('/')?;
             (token.into(), action)
         };
-        if token.is_empty()
-            || matches!(token.as_ref(), "." | "..")
-            || !token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        {
+        if !crate::plugin::valid_token(&token) {
             return None;
         }
         let allowed = match *request.method() {

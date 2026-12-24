@@ -3,7 +3,6 @@ mod keys;
 mod trail;
 mod view;
 
-use desktop_core::Client;
 use desktop_ui::run;
 use gpui::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, Task, Window};
 use gpui_component::input::InputState;
@@ -11,11 +10,12 @@ use gpui_component::input::InputState;
 use self::{directory::Directory, trail::Trail};
 use crate::{
     paths,
+    routes::Route,
     widgets::{field, focus},
 };
 
 pub(crate) struct Browser {
-    client: Client,
+    route: Route,
     focus: FocusHandle,
     restore_focus: bool,
     path: Entity<InputState>,
@@ -49,7 +49,7 @@ pub(crate) enum FolderEvent {
 impl EventEmitter<FolderEvent> for Browser {}
 
 impl Browser {
-    pub fn new(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(route: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = field("Go to folder", window, cx);
         let name = field("Name", window, cx);
         cx.subscribe_in(&path, window, Self::on_input).detach();
@@ -57,7 +57,7 @@ impl Browser {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let mut browser = Self {
-            client,
+            route,
             focus,
             restore_focus: false,
             path,
@@ -70,7 +70,11 @@ impl Browser {
             error: None,
         };
 
-        let start = if browser.client.is_remote() { "/" } else { "~" };
+        let start = if browser.route.client.is_remote() {
+            "/"
+        } else {
+            "~"
+        };
         browser.list(start.into(), Destination::Open, cx);
         browser
     }
@@ -79,13 +83,13 @@ impl Browser {
         if self.writing.is_some() {
             return;
         }
-        let client = self.client.clone();
+        let route = self.route.clone();
         let hidden = self.hidden;
         let requested = path.clone();
         self.error = None;
         self.loading = Some(run(
             cx,
-            async move { Directory::list(&client, &path, hidden).await },
+            async move { Directory::list(route.checked()?, &path, hidden).await },
             move |this, result, _| {
                 this.loading = None;
                 let listing = match result {
@@ -141,12 +145,12 @@ impl Browser {
             .iter()
             .map(|col| col.listing.path.clone())
             .collect();
-        let client = self.client.clone();
+        let route = self.route.clone();
         let hidden = !self.hidden;
         self.error = None;
         self.loading = Some(run(
             cx,
-            async move { directory::reload(&client, paths, hidden).await },
+            async move { directory::reload(route.checked()?, paths, hidden).await },
             move |this, result, _| {
                 this.loading = None;
                 match result {
@@ -229,16 +233,17 @@ impl Browser {
             }
         };
         let parent = directory.path.clone();
-        let client = self.client.clone();
+        let route = self.route.clone();
         let hidden = self.hidden;
         self.error = None;
         self.writing = Some(run(
             cx,
             async move {
-                let created = directory::mkdir(&client, &path).await?;
+                let created = directory::mkdir(route.verified().await?, &path).await?;
+                let client = route.checked()?;
                 let (parent, child) = tokio::join!(
-                    Directory::list(&client, &parent, hidden),
-                    Directory::list(&client, &created, hidden),
+                    Directory::list(client, &parent, hidden),
+                    Directory::list(client, &created, hidden),
                 );
                 Ok((parent, child))
             },

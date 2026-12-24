@@ -1,0 +1,241 @@
+use super::*;
+use Step::*;
+use futures_util::stream::{self, BoxStream};
+use serde_json::json;
+use std::collections::VecDeque;
+
+#[tokio::test]
+async fn an_incomplete_pin_never_contacts_the_server() {
+    for (id, instance) in [("", Some("first")), ("server", None), ("server", Some(" "))] {
+        let mut expected = info();
+        expected["id"] = json!(id);
+        expected["machineId"] = json!(instance);
+        let (mut feed, task) = script(expected, []);
+        task.await;
+        rejected(&mut feed).await;
+    }
+}
+
+#[tokio::test]
+async fn a_different_or_unidentified_server_never_gets_a_navigation_request() {
+    for actual in [
+        json!({"id":"other","machineId":"first"}),
+        json!({"id":"server","machineId":"second"}),
+        json!({"id":"server"}),
+        json!({"machineId":"first"}),
+        json!({"id":"server","machineId":false}),
+    ] {
+        let (mut feed, task) = script(info(), [Info(actual)]);
+        feed.reload.try_send(()).unwrap();
+        task.await;
+        rejected(&mut feed).await;
+    }
+}
+
+#[tokio::test]
+async fn switching_instances_during_navigation_discards_the_snapshot_without_opening_a_socket() {
+    let (mut feed, task) = script(info(), [Info(info()), Snapshot(8), Info(replacement())]);
+    task.await;
+    rejected(&mut feed).await;
+}
+
+#[tokio::test]
+async fn switching_instances_during_the_upgrade_cannot_forward_buffered_frames() {
+    let frame = json!({"id":9, "serverId":"server", "kind":"bot.updated"});
+    let (mut feed, task) = script(
+        info(),
+        [
+            Info(info()),
+            Snapshot(8),
+            Info(info()),
+            Open(8, vec![frame]),
+            Info(replacement()),
+        ],
+    );
+    task.await;
+    snapshot(&mut feed, 8).await;
+    rejected(&mut feed).await;
+}
+
+#[tokio::test]
+async fn a_foreign_delta_closes_reloads_even_when_both_queues_are_full() {
+    let bot = json!({"id":9, "serverId":"server", "kind":"bot.updated"});
+    let delta = json!({
+        "id":10, "serverId":"other", "kind":"navigation.changed", "previousEventId":9,
+        "payload":{
+            "eventCursor":10,"projects":[],"workspaces":[],"sessions":[],"panes":[],
+            "checkouts":[],"deleted":[{"table":"sessions","id":"chat"}]
+        }
+    });
+    let (mut feed, task) = script(
+        info(),
+        [
+            Info(info()),
+            Snapshot(8),
+            Info(info()),
+            Open(8, vec![bot, delta]),
+            Info(info()),
+        ],
+    );
+    feed.reload.try_send(()).unwrap();
+    let observe = async {
+        feed.reload.closed().await;
+        assert_eq!(feed.updates.capacity(), 0);
+        snapshot(&mut feed, 8).await;
+        assert!(matches!(feed.updates.recv().await, Some(Update::Bots)));
+        rejected(&mut feed).await;
+    };
+    tokio::join!(task, observe);
+}
+
+#[tokio::test]
+async fn a_live_reload_checks_the_original_pin_before_fetching_navigation_again() {
+    let (mut feed, task) = script(
+        info(),
+        [
+            Info(info()),
+            Snapshot(8),
+            Info(info()),
+            Open(8, vec![]),
+            Info(info()),
+            Info(replacement()),
+        ],
+    );
+    let observe = async {
+        snapshot(&mut feed, 8).await;
+        feed.reload.send(()).await.unwrap();
+        rejected(&mut feed).await;
+    };
+    tokio::join!(task, observe);
+}
+
+#[tokio::test]
+async fn recovery_invalidates_both_plugin_views_and_keeps_the_original_identity() {
+    let reset = json!({"id":12, "serverId":"server", "kind":"snapshot_required"});
+    let subscription = json!({
+        "id":13, "serverId":"server", "kind":"plugin.subscriptions.updated",
+        "previousEventId":12, "payload":{"sessionId":"chat"}
+    });
+    let missed = json!({"id":14, "serverId":"server", "kind":"keepalive"});
+    let (mut feed, task) = script(
+        info(),
+        [
+            Info(info()),
+            Snapshot(8),
+            Info(info()),
+            Open(8, vec![reset]),
+            Info(info()),
+            Info(info()),
+            Snapshot(12),
+            Info(info()),
+            Open(12, vec![subscription, missed]),
+            Info(info()),
+            Info(replacement()),
+        ],
+    );
+
+    let observe = async {
+        snapshot(&mut feed, 8).await;
+        assert!(matches!(
+            feed.updates.recv().await,
+            Some(Update::Offline(_))
+        ));
+        feed.reload.send(()).await.unwrap();
+
+        snapshot(&mut feed, 12).await;
+        assert!(matches!(
+            feed.updates.recv().await,
+            Some(Update::PluginSubscriptions { session_id: Some(id) }) if id == "chat"
+        ));
+        assert!(matches!(
+            feed.updates.recv().await,
+            Some(Update::Offline(_))
+        ));
+        feed.reload.send(()).await.unwrap();
+        rejected(&mut feed).await;
+    };
+    tokio::join!(task, observe);
+}
+
+async fn snapshot(feed: &mut Feed, cursor: u64) {
+    assert!(matches!(
+        feed.updates.recv().await,
+        Some(Update::Snapshot(machine, nav))
+            if machine.machine_id.as_deref() == Some("first") && nav.event_cursor == cursor
+    ));
+    assert!(matches!(
+        feed.updates.recv().await,
+        Some(Update::Mcp { id: None })
+    ));
+    assert!(matches!(
+        feed.updates.recv().await,
+        Some(Update::PluginSubscriptions { session_id: None })
+    ));
+}
+
+async fn rejected(feed: &mut Feed) {
+    assert!(matches!(
+        feed.updates.recv().await,
+        Some(Update::IdentityMismatch)
+    ));
+    assert!(feed.reload.is_closed());
+    assert!(feed.updates.recv().await.is_none());
+}
+
+fn info() -> Value {
+    json!({"id":"server", "machineId":"first", "name":"Desk", "platform":"linux", "version":"1"})
+}
+
+fn replacement() -> Value {
+    let mut value = info();
+    value["machineId"] = json!("second");
+    value
+}
+
+enum Step {
+    Info(Value),
+    Snapshot(u64),
+    Open(u64, Vec<Value>),
+}
+
+struct Script(VecDeque<Step>);
+
+fn script<const N: usize>(expected: Value, steps: [Step; N]) -> (Feed, impl Future<Output = ()>) {
+    let expected: Machine = serde_json::from_value(expected).unwrap();
+    let (tx, updates) = mpsc::channel(4);
+    let (reload, reloads) = mpsc::channel(1);
+    let task = run(Script(steps.into()), Identity::pin(&expected), tx, reloads);
+    (Feed { updates, reload }, task)
+}
+
+impl Source for Script {
+    type Socket = BoxStream<'static, Frame>;
+
+    async fn info(&mut self) -> Result<Value> {
+        let Some(Info(value)) = self.0.pop_front() else {
+            panic!("Unexpected info request")
+        };
+        Ok(value)
+    }
+
+    async fn navigation(&mut self) -> Result<Navigation> {
+        let Some(Snapshot(event_cursor)) = self.0.pop_front() else {
+            panic!("Unexpected navigation request")
+        };
+        Ok(Navigation {
+            event_cursor,
+            ..Navigation::default()
+        })
+    }
+
+    async fn events(&mut self, cursor: u64) -> Result<Self::Socket> {
+        let Some(Open(since, frames)) = self.0.pop_front() else {
+            panic!("Unexpected socket connection")
+        };
+        assert_eq!(cursor, since);
+        let frames = frames
+            .into_iter()
+            .map(|frame| Ok(Message::Text(frame.to_string().into())));
+        Ok(stream::iter(frames).chain(stream::pending()).boxed())
+    }
+}

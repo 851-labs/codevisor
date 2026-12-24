@@ -1,13 +1,14 @@
 use super::{Choice, KEY_CONTEXT, Kind, Movement, Picked, SearchMenu};
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
-    App, Context, Div, Focusable, Modifiers, Render, Role, ScrollStrategy, Window, div, prelude::*,
-    px, uniform_list,
+    App, Context, Div, Focusable, KeyDownEvent, Modifiers, Render, Role, ScrollStrategy, Window,
+    div, prelude::*, px, uniform_list,
 };
 use gpui_component::{
     ActiveTheme, Sizable,
     input::{DeleteToEndOfLine, Enter, Escape, Input, MoveDown, MoveEnd, MoveHome, MoveUp},
     scroll::Scrollbar,
+    tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
 use std::ops::Range;
@@ -78,6 +79,28 @@ impl SearchMenu {
     fn bindings(&self, cx: &Context<Self>) -> Div {
         column()
             .key_context(KEY_CONTEXT)
+            .capture_key_down(cx.listener(|menu, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                let shortcut = Modifiers {
+                    shift: true,
+                    ..Modifiers::secondary_key(cx)
+                };
+                if matches!(menu.results.kind, Kind::Machines)
+                    && key.modifiers == shortcut
+                    && key.key.eq_ignore_ascii_case("f")
+                    && !menu.input.read(cx).is_composing()
+                    && let Some(choice) = menu
+                        .results
+                        .highlighted
+                        .and_then(|i| menu.results.choice(i))
+                {
+                    if !event.is_held {
+                        menu.toggle_favorite(&choice.id, cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .capture_action(
                 cx.listener(|menu, _: &MoveUp, w, cx| menu.move_to(Movement::Up, w, cx)),
             )
@@ -137,7 +160,7 @@ impl SearchMenu {
         let mut item = row()
             .id(choice.id.clone())
             .role(Role::ListBoxOption)
-            .aria_label(choice.name.clone())
+            .aria_label(choice.label())
             .when(!choice.enabled, |d| d.aria_description("Offline"))
             .aria_selected(choice.checked || matches!(self.results.kind, Kind::Bots) && highlighted)
             .w_full()
@@ -165,7 +188,22 @@ impl SearchMenu {
                     .truncate()
                     .child(choice.name.clone()),
             );
+        if let Some(machine) = &choice.machine {
+            item = item.child(
+                muted(machine.clone(), cx)
+                    .text_size(px(11.))
+                    .max_w(px(160.))
+                    .truncate(),
+            );
+        }
+        if matches!(self.results.kind, Kind::Machines) {
+            let favorite = self.results.favorites.contains(&choice.id);
+            item = item
+                .aria_value(if favorite { "Favorite" } else { "" })
+                .child(self.star(choice, favorite, highlighted, cx));
+        }
         if choice.enabled {
+            let id = choice.id.clone();
             item = item
                 .cursor_pointer()
                 .on_hover(cx.listener(move |menu, hovered, _, cx| {
@@ -175,7 +213,15 @@ impl SearchMenu {
                         cx.notify();
                     }
                 }))
-                .on_click(cx.listener(move |menu, _, _, cx| menu.pick(index, cx)));
+                .on_click(cx.listener(move |menu, _, _, cx| {
+                    if menu
+                        .results
+                        .choice(index)
+                        .is_some_and(|choice| choice.id == id)
+                    {
+                        menu.pick(index, cx);
+                    }
+                }));
         } else {
             item = item
                 .opacity(0.5)
@@ -184,8 +230,55 @@ impl SearchMenu {
         Some(item.into_any_element())
     }
 
+    fn star(
+        &self,
+        choice: &Choice,
+        favorite: bool,
+        highlighted: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let id = choice.id.clone();
+        let action = if favorite {
+            "Remove from Favorites"
+        } else {
+            "Add to Favorites"
+        };
+        let shortcut = if cx.platform_info().is_mac() {
+            "⌘⇧F"
+        } else {
+            "Ctrl+Shift+F"
+        };
+        let star = if favorite && highlighted {
+            IconName::StarOff
+        } else {
+            IconName::Star
+        };
+        let color = if favorite {
+            cx.theme().primary
+        } else {
+            cx.theme().muted_foreground
+        };
+        row()
+            .id(format!("favorite-{id}"))
+            .role(Role::Button)
+            .aria_label(format!("{action}, {}", choice.name))
+            .aria_keyshortcuts(shortcut)
+            .tooltip(move |w, cx| Tooltip::new(format!("{action} ({shortcut})")).build(w, cx))
+            .size(px(22.))
+            .flex_shrink_0()
+            .justify_center()
+            .rounded(px(5.))
+            .cursor_pointer()
+            .hover(|style| style.bg(cx.theme().foreground.opacity(0.1)))
+            .child(icon(star, 13.).text_color(color.opacity(if favorite { 1. } else { 0.55 })))
+            .on_click(cx.listener(move |menu, _, _, cx| {
+                cx.stop_propagation();
+                menu.toggle_favorite(&id, cx);
+            }))
+    }
+
     fn graphic(&self, choice: &Choice, cx: &mut App) -> Div {
-        if let Some(art) = &self.art {
+        if let Some(art) = self.art.get(crate::conversation::split_key(&choice.id).0) {
             let portrait = choice
                 .mascot
                 .as_ref()
@@ -200,7 +293,9 @@ impl SearchMenu {
     }
 
     fn pick(&self, index: usize, cx: &mut Context<Self>) {
-        if let Some(choice) = self.results.choice(index).filter(|c| c.enabled) {
+        if self.current()
+            && let Some(choice) = self.results.choice(index).filter(|c| c.enabled)
+        {
             cx.emit(Picked(Some(choice.id.clone())));
         }
     }

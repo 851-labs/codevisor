@@ -11,7 +11,7 @@ impl BrowserPane {
         titlebar: Option<crate::Titlebar>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (label, glyph, command) = if self.page.loading {
+        let (label, glyph, command) = if self.can_execute(Command::Stop) {
             ("Stop", IconName::X, Command::Stop)
         } else {
             ("Reload", IconName::RotateCw, Command::Reload)
@@ -30,23 +30,11 @@ impl BrowserPane {
         let navigation = capsule(row())
             .when(titlebar.is_some(), |d| d.h(px(38.)).px(px(3.)))
             .flex_none()
-            .child(Self::tool(
-                "Back",
-                IconName::ChevronLeft,
-                Command::Back,
-                self.page.back,
-                cx,
-            ))
+            .child(self.tool("Back", IconName::ChevronLeft, Command::Back, cx))
             .when(titlebar.is_some(), |d| {
                 d.child(div().h(px(21.)).w(px(1.)).bg(border))
             })
-            .child(Self::tool(
-                "Forward",
-                IconName::ChevronRight,
-                Command::Forward,
-                self.page.forward,
-                cx,
-            ));
+            .child(self.tool("Forward", IconName::ChevronRight, Command::Forward, cx));
         let location = capsule(row())
             .flex_1()
             .min_w_0()
@@ -58,15 +46,15 @@ impl BrowserPane {
                     field.text_align(gpui::TextAlign::Center)
                 }),
             ))
-            .when(self.page.zoom != 100, |d| {
-                let icon = if self.page.zoom < 100 {
+            .when(self.can_execute(Command::ZoomMenu), |d| {
+                let icon = if self.page.zoom < crate::navigation::DEFAULT_ZOOM {
                     IconName::ZoomOut
                 } else {
                     IconName::ZoomIn
                 };
-                d.child(Self::tool("Zoom", icon, Command::ZoomMenu, true, cx))
+                d.child(self.tool("Zoom", icon, Command::ZoomMenu, cx))
             })
-            .child(Self::tool(label, glyph, command, true, cx));
+            .child(self.tool(label, glyph, command, cx));
 
         row()
             .flex_none()
@@ -93,23 +81,27 @@ impl BrowserPane {
                     .justify_center()
                     .gap(px(8.))
                     .child(location)
+                    .when(self.can_execute(Command::PictureInPicture), |d| {
+                        let (label, glyph) = if controls.document.media.pip {
+                            ("Return video to page", IconName::Maximize2)
+                        } else {
+                            (
+                                "Play video in picture in picture",
+                                IconName::PictureInPicture2,
+                            )
+                        };
+                        d.child(self.tool(label, glyph, Command::PictureInPicture, cx))
+                    })
                     .when(!controls.downloads.read(cx).is_empty(), |d| {
                         d.child(self.downloads_button(controls, cx))
                     }),
             )
             .when(titlebar.is_none(), |d| {
-                d.child(Self::tool(
-                    "Find on page",
-                    IconName::Search,
-                    Command::Find,
-                    true,
-                    cx,
-                ))
+                d.child(self.tool("Find on page", IconName::Search, Command::Find, cx))
             })
     }
 
     pub(super) fn find_bar(&self, c: &Controls, cx: &mut Context<Self>) -> impl IntoElement {
-        let matched = c.find.count > 0;
         row()
             .id("browser-find")
             .occlude()
@@ -140,35 +132,22 @@ impl BrowserPane {
                 row()
                     .flex_none()
                     .child(
-                        Self::tool(
+                        self.tool(
                             "Previous match (⇧↩)",
                             IconName::ChevronUp,
                             Command::Previous,
-                            matched,
                             cx,
                         )
                         .size(px(26.)),
                     )
                     .child(
-                        Self::tool(
-                            "Next match (↩)",
-                            IconName::ChevronDown,
-                            Command::Next,
-                            matched,
-                            cx,
-                        )
-                        .size(px(26.)),
+                        self.tool("Next match (↩)", IconName::ChevronDown, Command::Next, cx)
+                            .size(px(26.)),
                     ),
             )
             .child(
-                Self::tool(
-                    "Close find (Esc)",
-                    IconName::X,
-                    Command::CloseFind,
-                    true,
-                    cx,
-                )
-                .size(px(26.)),
+                self.tool("Close find (Esc)", IconName::X, Command::CloseFind, cx)
+                    .size(px(26.)),
             )
     }
 
@@ -176,6 +155,8 @@ impl BrowserPane {
         row()
             .id("browser-zoom")
             .occlude()
+            .on_hover(cx.listener(|pane, hovering: &bool, _, cx| pane.hover_zoom(*hovering, cx)))
+            .on_mouse_down_out(cx.listener(|pane, _, _, cx| pane.dismiss_zoom(cx)))
             .flex_none()
             .h(px(36.))
             .p(px(3.))
@@ -184,25 +165,21 @@ impl BrowserPane {
             .border_color(cx.theme().border)
             .bg(cx.theme().background)
             .shadow_md()
-            .child(Self::tool(
-                "Zoom out",
-                IconName::Minus,
-                Command::ZoomOut,
-                self.page.zoom_target(-1).is_some(),
-                cx,
-            ))
             .child(
-                Self::button("Reset zoom", Command::ZoomReset, true, cx)
+                self.tool("Zoom out", IconName::Minus, Command::ZoomOut, cx)
+                    .w(px(30.)),
+            )
+            .child(
+                self.button("Reset zoom", Command::ZoomReset, cx)
+                    .aria_label(format!("Zoom {}%, reset zoom", self.page.zoom))
                     .w(px(50.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .child(format!("{}%", self.page.zoom)),
             )
-            .child(Self::tool(
-                "Zoom in",
-                IconName::Plus,
-                Command::ZoomIn,
-                self.page.zoom_target(1).is_some(),
-                cx,
-            ))
+            .child(
+                self.tool("Zoom in", IconName::Plus, Command::ZoomIn, cx)
+                    .w(px(30.)),
+            )
     }
 
     pub(super) fn completions(&self, c: &Controls, cx: &mut Context<Self>) -> impl IntoElement {
@@ -235,9 +212,16 @@ impl BrowserPane {
                 );
             }
             let glyph = if item.search {
-                IconName::Search
+                icon(IconName::Search, 16.).into_any_element()
+            } else if let Some(image) = crate::location::document(&item.value)
+                .and_then(|page| c.history.read(cx).icons.image(&page))
+            {
+                gpui::img(image)
+                    .size(px(16.))
+                    .flex_none()
+                    .into_any_element()
             } else {
-                IconName::Globe
+                icon(IconName::Globe, 16.).into_any_element()
             };
             let value = item.value.clone();
             let selected = c.suggestions.selected == Some(index);
@@ -279,7 +263,7 @@ impl BrowserPane {
                             cx.stop_propagation();
                         }),
                     )
-                    .child(icon(glyph, 16.))
+                    .child(glyph)
                     .child(text),
             );
         }
@@ -296,32 +280,43 @@ impl BrowserPane {
     }
 
     fn tool(
+        &self,
         label: &'static str,
         glyph: IconName,
         command: Command,
-        enabled: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        Self::button(label, command, enabled, cx).child(icon(glyph, 15.))
+        self.button(label, command, cx).child(icon(glyph, 15.))
     }
 
     pub(crate) fn button(
+        &self,
         label: &'static str,
         command: Command,
-        enabled: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let enabled = self.can_execute(command);
         let hover = cx.theme().foreground.opacity(0.08);
+        let help: gpui::SharedString = match command {
+            Command::ZoomMenu => format!("Zoom: {}%", self.page.zoom).into(),
+            Command::ZoomIn if cfg!(target_os = "macos") => "Zoom In (⌘+)".into(),
+            Command::ZoomOut if cfg!(target_os = "macos") => "Zoom Out (⌘−)".into(),
+            Command::ZoomReset if cfg!(target_os = "macos") => "Reset Zoom (⌘0)".into(),
+            Command::ZoomIn => "Zoom In (Ctrl +)".into(),
+            Command::ZoomOut => "Zoom Out (Ctrl −)".into(),
+            Command::ZoomReset => "Reset Zoom (Ctrl 0)".into(),
+            _ => label.into(),
+        };
         row()
             .id(label)
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(help.clone())
             .justify_center()
             .flex_none()
             .w(px(33.))
             .h(px(30.))
             .rounded_full()
-            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
             .when(!enabled, |d| d.opacity(0.35))
             .when(enabled, |d| {
                 d.cursor_pointer()

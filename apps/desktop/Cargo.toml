@@ -15,6 +15,8 @@ base64 = "0.22"
 chrono = "0.4"
 desktop-core = { path = "crates/core" }
 desktop-ui = { path = "crates/ui" }
+desktop-icons = { path = "crates/icons" }
+desktop-media = { path = "crates/media" }
 futures = "0.3"
 futures-util = "0.3"
 gpui = "=0.3.0"
@@ -55,11 +57,13 @@ license.workspace = true
 [features]
 default = []
 relay = ["desktop-account/relay"]
-screen = ["dep:desktop-screen"]
+screen = ["dep:desktop-screen", "desktop-chat/screen"]
 voice = ["dep:desktop-voice"]
 
 [dependencies]
 desktop-credentials = { path = "crates/credentials" }
+desktop-status = { path = "crates/status" }
+desktop-onboarding = { path = "crates/onboarding" }
 desktop-voice = { path = "crates/voice", optional = true }
 desktop-control = { path = "crates/control" }
 desktop-account = { path = "crates/account" }
@@ -75,11 +79,14 @@ desktop-transcript = { path = "crates/transcript" }
 desktop-terminal = { path = "crates/terminal" }
 desktop-projects = { path = "crates/projects" }
 unicode-segmentation = "1"
-dirs = "6"
+same-file = "=1.0.6"
+sysinfo = { version = "=0.31.4", default-features = false, features = ["system"] }
+futures-util.workspace = true
 tempfile.workspace = true
 anyhow.workspace = true
 desktop-core.workspace = true
 desktop-ui.workspace = true
+desktop-icons.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui-component.workspace = true
@@ -88,6 +95,19 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+desktop-callbacks = { path = "crates/callbacks" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "NSScreen",
+  "NSView",
+  "NSWindow"
+] }
+objc2-foundation = "0.3"
+raw-window-handle = "0.6"
 
 [profile.dev]
 debug = 0

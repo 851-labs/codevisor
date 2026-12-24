@@ -1,4 +1,4 @@
-use super::{Inspector, InspectorEvent, data::*};
+use super::{Inspector, InspectorEvent, clients::Scope};
 use crate::{paths, widgets::*};
 use desktop_core::segment;
 use desktop_ui::{column, icon, muted, row};
@@ -7,8 +7,11 @@ use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use gpui_kit_assets::IconName as I;
 
 impl Inspector {
-    pub(super) fn info(&self, cx: &Context<Self>) -> Vec<Div> {
+    pub(super) fn info(&mut self, cx: &Context<Self>) -> Vec<Div> {
         let mut cards = Vec::new();
+        if let Some(debug) = self.debug_card(cx) {
+            cards.push(debug);
+        }
         if let Some(pr) = &self.data.git.pull_request
             && paths::web_url(&pr.url)
         {
@@ -33,6 +36,7 @@ impl Inspector {
             cards.push(self.card("Details", details, cx));
         }
         self.connections(&mut cards, cx);
+        self.automations(&mut cards, cx);
         self.activities(&mut cards, cx);
         self.agents(&mut cards, cx);
         if !self.cwd.is_empty()
@@ -51,6 +55,16 @@ impl Inspector {
         event: InspectorEvent,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        self.scoped_event(Scope::Workspace, id, event, cx)
+    }
+
+    pub(super) fn scoped_event(
+        &self,
+        scope: Scope,
+        id: impl Into<ElementId>,
+        event: InspectorEvent,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         row()
             .id(id)
             .w_full()
@@ -58,9 +72,9 @@ impl Inspector {
             .min_w_0()
             .cursor_pointer()
             .hover(|s| s.text_color(cx.theme().link))
-            .on_click(cx.listener(move |_, _, _, cx| {
+            .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                cx.emit(event.clone());
+                this.emit_scoped(scope.clone(), event.clone(), cx);
             }))
     }
 
@@ -71,7 +85,7 @@ impl Inspector {
             .workspaces
             .iter()
             .find(|w| w.id.eq_ignore_ascii_case(&self.workspace_id));
-        let chat = data.session(self.session_id.as_deref());
+        let chat = data.session(self.session_id.as_deref().filter(|_| !self.clients.split()));
         let project_id = workspace
             .map(|w| &w.project_id)
             .or_else(|| chat.map(|s| &s.project_id));
@@ -247,86 +261,6 @@ impl Inspector {
                 })
                 .collect();
             cards.push(self.card("Mirrors", rows, cx));
-        }
-        if !self.data.subscriptions.is_empty() {
-            let rows = self
-                .data
-                .subscriptions
-                .iter()
-                .map(|sub| {
-                    let title = sub
-                        .label
-                        .as_ref()
-                        .or(sub.event_title.as_ref())
-                        .unwrap_or(&sub.event)
-                        .clone();
-                    let url = format!("/v1/plugins/events/subscriptions/{}", segment(&sub.id));
-                    let summary = column()
-                        .min_w_0()
-                        .flex_1()
-                        .gap(px(3.))
-                        .child(label(title))
-                        .child(
-                            muted(format!("{} · {}", sub.plugin_name, sub.explained), cx)
-                                .text_size(px(11.)),
-                        )
-                        .when_some(sub.fires_at.clone(), |s, at| {
-                            s.child(muted(super::meters::date(&at), cx))
-                        });
-                    row()
-                        .w_full()
-                        .gap(px(5.))
-                        .child(icon(I::Bell, 14.))
-                        .child(summary)
-                        .child(self.remove(url, "Remove this subscription?", cx))
-                        .into_any_element()
-                })
-                .collect();
-            cards.push(self.card("Subscriptions", rows, cx));
-        }
-    }
-
-    fn agents(&self, cards: &mut Vec<Div>, cx: &Context<Self>) {
-        let Some(chat) = self.data.session(self.session_id.as_deref()) else {
-            return;
-        };
-        let agent = |session: &Session| {
-            let status = session.sidebar_state.as_deref().unwrap_or("idle");
-            self.event(
-                format!("agent-{}", session.id),
-                InspectorEvent::OpenSession(session.id.clone()),
-                cx,
-            )
-            .child(icon(I::Bot, 15.))
-            .child(
-                column()
-                    .min_w_0()
-                    .flex_1()
-                    .child(label(session.title.clone()))
-                    .child(
-                        muted(format!("{} · {status}", session.harness_id), cx).text_size(px(11.)),
-                    ),
-            )
-            .child(icon(I::ChevronRight, 12.))
-            .into_any_element()
-        };
-        if let Some(parent) = self.data.session(chat.created_by_agent_id.as_deref()) {
-            cards.push(self.card("Parent", vec![agent(parent)], cx));
-        }
-        let children: Vec<_> = self
-            .data
-            .sessions
-            .iter()
-            .filter(|s| {
-                !s.is_archived
-                    && s.created_by_agent_id
-                        .as_deref()
-                        .is_some_and(|id| id.eq_ignore_ascii_case(&chat.id))
-            })
-            .map(agent)
-            .collect();
-        if !children.is_empty() {
-            cards.push(self.card("Children", children, cx));
         }
     }
 }

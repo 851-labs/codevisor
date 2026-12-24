@@ -1,11 +1,19 @@
+pub(crate) mod event;
+mod tools;
+
 use crate::api::{Details, Item, Page};
+use crate::bot_history::{Author, Bubble};
 use crate::segments::{self, Projection, Segment};
 use crate::tool::{Tool, string};
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
+use event::EventMarker;
 use serde_json::Value;
 use std::sync::OnceLock;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 pub(crate) type Key = (u64, String);
 
@@ -72,10 +80,15 @@ impl Message {
 #[derive(Clone)]
 pub(crate) struct Turn {
     pub item: Item,
+    pub bubble: Option<Box<Bubble>>,
+    pub event: Option<Arc<EventMarker>>,
     pub blocks: BTreeMap<Key, Arc<Block>>,
     pub earlier: Option<String>,
     pub plan_at: Option<u64>,
     pub thinking: bool,
+    pub thinking_agents: HashSet<String>,
+    pub mirrored_agents: Option<HashSet<String>>,
+    tools: OnceLock<Arc<tools::Index>>,
     segments: OnceLock<Projection>,
 }
 
@@ -107,13 +120,38 @@ impl Turn {
             .then(|| "latest".to_owned());
         let thinking = item.is_generating && blocks.is_empty() && !item.has_details;
         Self {
+            event: EventMarker::from_item(&item).map(Arc::new),
+            bubble: None,
             item,
             blocks,
             earlier,
             plan_at: None,
             thinking,
+            thinking_agents: HashSet::new(),
+            mirrored_agents: None,
+            tools: OnceLock::new(),
             segments: OnceLock::new(),
         }
+    }
+
+    pub fn bot_message(item: Item, author: Option<Author>) -> Self {
+        let mut bubble = Bubble::new(&item, author);
+        let mut turn = Self::new(item);
+        if let Some((_, response)) = turn.response() {
+            let mut projection = segments::project(&response.text, &turn.item.attachments, false);
+            bubble.split(&response.text, &mut projection);
+            turn.segments = OnceLock::from(projection);
+        }
+        turn.bubble = Some(Box::new(bubble));
+        turn
+    }
+
+    pub fn is_fork(&self) -> bool {
+        self.item.role == "user" && self.item.origin.as_deref() == Some("fork")
+    }
+
+    pub fn is_marker(&self) -> bool {
+        self.event.is_some() || self.is_fork()
     }
 
     pub fn segments(&self) -> &[Segment] {
@@ -166,22 +204,48 @@ impl Turn {
 
     pub fn live(&mut self, revision: u64, payload: &Value) -> Result<()> {
         let update = payload["sessionUpdate"].as_str().unwrap_or_default();
-        self.thinking = update == "agent_thought_chunk";
-        if self.thinking {
+        let parent = payload["parentToolCallId"].as_str();
+        if parent.is_none() {
+            self.thinking = update == "agent_thought_chunk";
+        }
+        if update == "agent_thought_chunk" {
+            if let Some(parent) = parent {
+                self.thinking_agents.insert(parent.to_owned());
+            }
             return Ok(());
+        }
+        if let Some(parent) = parent {
+            self.thinking_agents.remove(parent);
         }
         let key = match update {
             "tool_call" | "tool_call_update" => format!("tool:{}", string(payload, "toolCallId")),
-            "agent_message_patch" => payload["detailResource"]["entryKey"]
-                .as_str()
-                .or(payload["messageId"].as_str())
-                .unwrap_or_default()
-                .to_owned(),
+            "agent_message_patch" => Self::message_key(payload),
             "context_compaction" => format!("compaction:{}", string(payload, "compactionId")),
             _ => update.to_owned(),
         };
         let position = payload["statePosition"].as_u64().unwrap_or(revision);
         self.apply((position, key), revision, payload, true)
+    }
+
+    fn message_key(payload: &Value) -> String {
+        payload["detailResource"]["entryKey"]
+            .as_str()
+            .or(payload["messageId"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    pub fn has_prefix(&self, payload: &Value) -> bool {
+        let Some(position) = payload["statePosition"].as_u64() else {
+            return false;
+        };
+        self.blocks
+            .get(&(position, Self::message_key(payload)))
+            .is_some_and(|block| {
+                matches!(&block.content, Content::Text(message)
+                if Some(message.units) == payload["offset"].as_u64()
+                    && message.generation == payload["generation"].as_u64().unwrap_or_default())
+            })
     }
 
     fn apply(&mut self, key: Key, revision: u64, payload: &Value, live: bool) -> Result<()> {
@@ -190,12 +254,20 @@ impl Turn {
             && block.revision >= revision
             && (block.revision > revision
                 || live
-                || !matches!(&block.content,Content::Tool(tool) if tool.parts.is_empty()))
+                || !matches!(&block.content, Content::Tool(tool) if tool.is_header()))
         {
             return Ok(());
         }
         self.segments.take();
         let parent = payload["parentToolCallId"].as_str().map(str::to_owned);
+        if (old.is_none() && parent.is_some())
+            || matches!(
+                payload["sessionUpdate"].as_str(),
+                Some("tool_call" | "tool_call_update" | "question_resolved")
+            )
+        {
+            self.tools.take();
+        }
         let content = match payload["sessionUpdate"].as_str().unwrap_or_default() {
             "agent_message_patch" => {
                 let block = self.blocks.entry(key).or_insert_with(|| {
@@ -252,6 +324,17 @@ impl Turn {
     }
 
     pub fn response(&self) -> Option<(&Key, &Message)> {
+        if self.mirrored_agents.is_some() {
+            let (key, block) = self.blocks.last_key_value()?;
+            return match &block.content {
+                Content::Text(message)
+                    if !self.item.is_generating && !message.text.trim().is_empty() =>
+                {
+                    Some((key, message))
+                }
+                _ => None,
+            };
+        }
         let mut latest = None;
         let mut later_work = false;
         for (key, block) in self.blocks.iter().rev() {
@@ -287,6 +370,7 @@ impl Turn {
         if let Some(block) = self.blocks.get_mut(key)
             && revision == block.revision
         {
+            self.tools.take();
             let generated = tool.generated.is_some();
             Arc::make_mut(block).content = Content::Tool(tool);
             if generated {
@@ -302,6 +386,9 @@ pub(crate) struct History {
     pub turns: Vec<Arc<Turn>>,
     pub setups: Vec<Arc<crate::setup::Setup>>,
     pub before: Option<String>,
+    pub retry_blocked: bool,
+    pub recovery: crate::accounts::Recovery,
+    pub active_agents: crate::subagent::ActiveAgents,
     pub questions: crate::interaction::Questions,
 }
 
@@ -314,6 +401,10 @@ impl History {
         if !self.questions.accepts(page.event_cursor) {
             return;
         }
+        self.recovery.snapshot(&page);
+        self.active_agents = page.background_tasks;
+        self.retry_blocked =
+            page.has_newer || page.update_gate.is_some() || page.auto_resume.is_some();
         let request = crate::question::Request::active(
             page.pending_question,
             page.pending_plan_approval.unwrap_or_default(),
@@ -343,10 +434,7 @@ impl History {
         for mut item in page.items {
             let previous = latest.iter().find(|t| t.item.id == item.id);
             if let Some(turn) = previous
-                && turn.item.revision == item.revision
-                && turn.item.cards().eq(item.cards())
-                && !item.is_generating
-                && !turn.item.is_generating
+                && turn.item.same_snapshot(&item)
             {
                 self.turns.push(turn.clone());
                 continue;

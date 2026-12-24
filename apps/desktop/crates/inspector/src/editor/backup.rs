@@ -1,41 +1,31 @@
 use super::*;
 
-impl Source {
+impl SharedDocument {
     pub(super) fn active(&self) -> bool {
         !self.rename.pending() && self.draft.as_ref().is_none_or(DraftFile::active)
     }
 
-    pub(super) fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn restore(&mut self, cx: &mut Context<Self>) {
         let Some(file) = self.draft.clone() else {
-            self.refresh(window, cx);
+            self.refresh(cx);
             return;
         };
-        self.loading = Some(desktop_ui::run_in(
-            window,
+        self.loading = Some(desktop_ui::run(
             cx,
             async move { Ok(tokio::task::spawn_blocking(move || file.load()).await??) },
-            |this, result, window, cx| {
+            |this, result, cx| {
                 this.loading = None;
                 if !this.active() {
                     return;
                 }
                 match result {
-                    Ok(Some(draft)) => {
-                        if this.buffer.recover(draft.base, &draft.text) {
-                            cx.emit(FileRoute::Pin(this.location.path.clone()));
-                        }
-                        this.preview = false;
-                        this.editor.update(cx, |editor, cx| {
-                            editor.set_value(draft.text.to_string(), window, cx)
-                        });
-                        this.position_after_load(window, cx);
-                    }
+                    Ok(Some(draft)) => this.content.restore(draft),
                     Err(_) => {
                         this.backup_error = Some("Couldn’t read the local backup for this file.")
                     }
                     Ok(None) => {}
                 }
-                this.refresh(window, cx);
+                this.refresh(cx);
             },
         ));
     }
@@ -47,7 +37,7 @@ impl Source {
         let Some(file) = self.draft.clone() else {
             return;
         };
-        file.capture(&self.buffer, self.editor.read(cx).text());
+        file.capture(&self.content.buffer, &self.content.text);
         self.backup_work = Some(cx.spawn(async move |weak, cx| {
             if delayed {
                 cx.background_executor().timer(Duration::from_millis(300)).await;
@@ -62,6 +52,14 @@ impl Source {
                 cx.notify();
             });
         }));
+    }
+
+    pub(super) fn retry_backup(&mut self, cx: &mut Context<Self>) {
+        if self.rename.pending() {
+            self.move_backup(cx);
+        } else {
+            self.backup(false, cx);
+        }
     }
 
     pub(super) fn release(&mut self, _: &mut App) {

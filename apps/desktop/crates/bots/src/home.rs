@@ -1,81 +1,67 @@
-use crate::{
-    BotEditorOptions, BotEvent,
-    conversation::Bot,
-    editor::{Editor, Target},
-    sheet,
-};
-use desktop_core::Client;
-use desktop_ui::{column, icon, muted, run};
+use crate::{BotEditorOptions, BotEvent, BotSidebar, sheet, sidebar::Availability};
+use desktop_core::{Client, navigation::Machine};
+use desktop_ui::{column, icon, muted};
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, Image, ImageFormat, IntoElement, Render, Task, Window,
-    div, img, prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, Image, ImageFormat, IntoElement, Render,
+    Window, div, img, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme,
     button::{Button, ButtonVariants},
+    spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
 use std::sync::Arc;
 
 pub struct BotsHome {
-    client: Client,
-    editor_options: BotEditorOptions,
-    has_bots: Option<bool>,
-    error: Option<String>,
-    load: Option<Task<()>>,
+    sidebar: Entity<BotSidebar>,
+    options: Option<BotEditorOptions>,
     crew: [Arc<Image>; 3],
 }
 
 impl EventEmitter<BotEvent> for BotsHome {}
 
 impl BotsHome {
-    pub fn new(client: Client, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut home = Self {
-            client,
-            editor_options: BotEditorOptions::default(),
-            has_bots: None,
-            error: None,
-            load: None,
+    pub fn new(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let sidebar = cx.new(|cx| BotSidebar::new(client, window, cx));
+        cx.subscribe(&sidebar, |_, _, event: &BotEvent, cx| {
+            cx.emit(event.clone())
+        })
+        .detach();
+        Self::from_sidebar(sidebar, cx)
+    }
+
+    pub fn from_sidebar(sidebar: Entity<BotSidebar>, cx: &mut Context<Self>) -> Self {
+        let home = cx.weak_entity();
+        sidebar.update(cx, |sidebar, cx| sidebar.mount(home, cx));
+        cx.observe(&sidebar, |_, _, cx| cx.notify()).detach();
+        Self {
+            sidebar,
+            options: None,
             crew: crew_images(),
-        };
-        home.refresh(cx);
-        home
+        }
+    }
+
+    pub fn set_routes(&mut self, routes: Vec<(Machine, Client)>, cx: &mut Context<Self>) {
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.set_routes(routes, cx));
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        self.load = Some(run(
-            cx,
-            async move { Ok(!client.get::<Vec<Bot>>("/v1/bots").await?.is_empty()) },
-            |home, result, _| match result {
-                Ok(has_bots) => {
-                    home.has_bots = Some(has_bots);
-                    home.error = None;
-                }
-                Err(error) => home.error = Some(error.to_string()),
-            },
-        ));
+        self.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
     }
 
     pub fn set_editor_options(&mut self, options: BotEditorOptions) {
-        self.editor_options = options;
+        self.options = Some(options);
     }
 
     pub fn new_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = Editor::open(
-            self.client.clone(),
-            self.editor_options.clone(),
-            Target::Create,
-            window,
-            cx,
-        );
-        cx.subscribe(&editor, |home, _, event: &BotEvent, cx| {
-            if matches!(event, BotEvent::Changed) {
-                home.refresh(cx);
+        self.sidebar.update(cx, |sidebar, cx| {
+            if let Some(options) = self.options.take() {
+                sidebar.set_editor_options(options);
             }
-            cx.emit(event.clone());
-        })
-        .detach();
+            sidebar.new_bot(window, cx);
+        });
     }
 
     fn empty(&self, cx: &Context<Self>) -> Div {
@@ -144,20 +130,21 @@ impl Render for BotsHome {
             .text_size(px(13.))
             .text_color(cx.theme().foreground)
             .bg(cx.theme().background);
-        if let Some(message) = &self.error {
-            return pane
+        let sidebar = self.sidebar.read(cx);
+        match sidebar.availability() {
+            Availability::Loading => pane.child(Spinner::new()),
+            Availability::Empty => pane.child(self.empty(cx)),
+            Availability::Unselected => pane.child(self.unselected(cx)),
+            Availability::Failed(message) => pane
                 .gap(px(12.))
-                .child(sheet::error(message.clone(), cx))
-                .child(
-                    Button::new("retry-bots")
-                        .label("Try Again")
-                        .on_click(cx.listener(|home, _, _, cx| home.refresh(cx))),
-                );
-        }
-        match self.has_bots {
-            None => pane,
-            Some(false) => pane.child(self.empty(cx)),
-            Some(true) => pane.child(self.unselected(cx)),
+                .child(sheet::error(message, cx))
+                .when(sidebar.can_retry(), |pane| {
+                    pane.child(
+                        Button::new("retry-bots")
+                            .label("Try Again")
+                            .on_click(cx.listener(|home, _, _, cx| home.refresh(cx))),
+                    )
+                }),
         }
     }
 }

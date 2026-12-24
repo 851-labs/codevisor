@@ -6,37 +6,87 @@ use uuid::Uuid;
 const LOCAL: &str = "desktop-local";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NewTab {
+pub struct LocalTab {
     pub workspace: String,
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<Subagent>,
 }
 
-impl NewTab {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subagent {
+    pub parent: String,
+    pub server: Option<String>,
+    pub tool_call_id: String,
+    pub task_id: Option<String>,
+    pub title: String,
+}
+
+impl Subagent {
+    fn has_parent(&self, workspace: &str, nav: &Navigation) -> bool {
+        !self.tool_call_id.trim().is_empty()
+            && nav.panes_for(workspace).any(|pane| {
+                pane.session_id() == Some(self.parent.as_str())
+                    && pane.resource_server_id == self.server
+            })
+    }
+
+    pub fn same_parent(&self, other: &Self) -> bool {
+        self.parent == other.parent && self.server == other.server
+    }
+
+    pub fn same_task(&self, other: &Self) -> bool {
+        self.same_parent(other)
+            && (self.tool_call_id == other.tool_call_id
+                || self
+                    .task_id
+                    .as_deref()
+                    .is_some_and(|id| !id.is_empty() && other.task_id.as_deref() == Some(id)))
+    }
+}
+
+impl LocalTab {
     pub fn new(workspace: &str) -> Self {
         Self {
             id: Uuid::new_v4().to_string(),
             workspace: workspace.into(),
+            subagent: None,
         }
     }
 
     pub fn matches(pane: &Pane) -> bool {
-        pane.provider_id == LOCAL && pane.pane_type == "new-tab"
+        pane.provider_id == LOCAL && matches!(pane.pane_type.as_str(), "new-tab" | "subagent")
+    }
+
+    pub fn is_blank(pane: &Pane) -> bool {
+        Self::matches(pane) && pane.pane_type == "new-tab"
+    }
+
+    pub fn is_subagent(pane: &Pane) -> bool {
+        Self::matches(pane) && pane.pane_type == "subagent"
     }
 
     fn pane(&self) -> Pane {
+        let agent = self.subagent.as_ref();
         Pane {
             id: self.id.clone(),
             workspace_id: self.workspace.clone(),
-            title: "New tab".into(),
+            title: agent.map_or_else(|| "New tab".into(), |a| a.title.clone()),
             provider_id: LOCAL.into(),
-            pane_type: "new-tab".into(),
-            resource_id: None,
-            resource_kind: None,
-            resource_server_id: None,
+            pane_type: if agent.is_some() {
+                "subagent"
+            } else {
+                "new-tab"
+            }
+            .into(),
+            resource_id: agent.map(|a| a.tool_call_id.clone()),
+            resource_kind: agent.map(|_| "tool".into()),
+            resource_server_id: agent.and_then(|a| a.server.clone()),
             metadata: None,
             checkout_id: None,
             position: None,
             live_title: None,
+            terminal_activity: None,
             created_at: String::new(),
             revision: 0,
         }
@@ -55,6 +105,10 @@ impl NewTab {
         let mut known: HashSet<Uuid> = nav.panes.iter().filter_map(|p| p.id.parse().ok()).collect();
         tabs.retain(|tab| {
             workspaces.contains(tab.workspace.as_str())
+                && tab
+                    .subagent
+                    .as_ref()
+                    .is_none_or(|agent| agent.has_parent(&tab.workspace, nav))
                 && tab.id.parse::<Uuid>().is_ok_and(|id| known.insert(id))
         });
         nav.panes.extend(tabs.iter().map(Self::pane));
@@ -76,21 +130,21 @@ mod tests {
     }
 
     #[test]
-    fn new_tabs_survive_refresh_and_convert_to_server_panes_exactly_once() {
+    fn local_tabs_survive_refresh_and_convert_to_server_panes_exactly_once() {
         let mut nav = navigation();
-        let tab = NewTab::new("ws");
-        let mut tabs = vec![tab.clone(), tab.clone(), NewTab::new("gone")];
+        let tab = LocalTab::new("ws");
+        let mut tabs = vec![tab.clone(), tab.clone(), LocalTab::new("gone")];
         for _ in 0..2 {
-            NewTab::project(&mut tabs, &mut nav);
+            LocalTab::project(&mut tabs, &mut nav);
             assert_eq!(tabs.len(), 1);
             assert_eq!(nav.panes.len(), 1);
-            assert!(NewTab::matches(nav.pane(&tab.id).unwrap()));
+            assert!(LocalTab::matches(nav.pane(&tab.id).unwrap()));
         }
         let mut server = tab.pane();
         server.provider_id = "codevisor".into();
         server.pane_type = "terminal".into();
         nav.panes.push(server.clone());
-        NewTab::project(&mut tabs, &mut nav);
+        LocalTab::project(&mut tabs, &mut nav);
         assert!(tabs.is_empty());
         assert_eq!(nav.panes, [server]);
     }
@@ -98,10 +152,10 @@ mod tests {
     #[test]
     fn removing_a_local_tab_does_not_leave_an_invisible_pane() {
         let mut nav = navigation();
-        let mut tabs = vec![NewTab::new("ws")];
-        NewTab::project(&mut tabs, &mut nav);
+        let mut tabs = vec![LocalTab::new("ws")];
+        LocalTab::project(&mut tabs, &mut nav);
         tabs.clear();
-        NewTab::project(&mut tabs, &mut nav);
+        LocalTab::project(&mut tabs, &mut nav);
         assert!(nav.panes.is_empty());
     }
 }

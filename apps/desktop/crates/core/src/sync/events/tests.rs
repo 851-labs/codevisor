@@ -1,0 +1,162 @@
+use super::*;
+use crate::navigation::Navigation;
+use serde_json::json;
+
+#[test]
+fn wrong_or_missing_server_rejects_even_control_and_replayed_frames() {
+    let mut events = Events::new("server", 6);
+    for frame in [
+        json!({"id":6, "kind":"keepalive", "serverId":"other"}),
+        json!({"id":5, "kind":"mcp.updated", "serverId":"other"}),
+        json!({"id":7, "kind":"snapshot_required", "serverId":"other"}),
+        json!({"id":7, "kind":"navigation.changed", "serverId":"other", "previousEventId":2}),
+        json!({"id":7, "kind":"plugin.subscriptions.updated"}),
+        json!({"id":7, "kind":"sync.changed", "serverId":null}),
+    ] {
+        let error = events
+            .decode(&serde_json::to_vec(&frame).unwrap())
+            .unwrap_err();
+        assert!(error.is::<IdentityMismatch>());
+        assert_eq!(events.cursor, 6);
+    }
+}
+
+#[test]
+fn mcp_bursts_retain_one_target_and_do_not_delay_subscription_changes() {
+    let mut events = Events::new("server", 4);
+    let first = br#"{"id":5,"serverId":"server","kind":"mcp.updated","subjectId":"tools","payload":{"id":"tools"}}"#;
+    let repeated = br#"{"id":6,"serverId":"server","kind":"mcp.updated","payload":{"id":"tools"},"previousEventId":5}"#;
+    assert!(events.decode(first).unwrap().is_none());
+    assert!(events.decode(repeated).unwrap().is_none());
+
+    for (id, session) in [(7, "one"), (8, "two")] {
+        let frame = json!({
+            "id":id, "previousEventId":id - 1, "serverId":"server",
+            "kind":"plugin.subscriptions.updated", "subjectId":"plugin-event-subscriptions",
+            "payload":{"sessionId":session}
+        });
+        let bytes = serde_json::to_vec(&frame).unwrap();
+        assert!(matches!(
+            events.decode(&bytes).unwrap(),
+            Some(Update::PluginSubscriptions { session_id: Some(target) }) if target == session
+        ));
+        assert!(events.decode(&bytes).unwrap().is_none());
+    }
+
+    assert!(matches!(events.take_mcp(), Some(Update::Mcp { id: Some(id) }) if id == "tools"));
+    assert!(events.decode(repeated).unwrap().is_none());
+    assert!(events.take_mcp().is_none());
+    assert_eq!(events.cursor, 8);
+}
+
+#[test]
+fn overlapping_or_unknown_targets_refresh_the_machine_without_losing_the_cursor() {
+    let mut events = Events::new("server", 0);
+    for (id, target) in [(1, "one"), (2, "two"), (3, "one")] {
+        let frame =
+            json!({"id":id,"serverId":"server","kind":"mcp.updated","payload":{"id":target}});
+        assert!(
+            events
+                .decode(&serde_json::to_vec(&frame).unwrap())
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(matches!(events.take_mcp(), Some(Update::Mcp { id: None })));
+
+    let unknown = br#"{"id":4,"serverId":"server","kind":"mcp.updated","payload":{}}"#;
+    assert!(events.decode(unknown).unwrap().is_none());
+    assert!(matches!(events.take_mcp(), Some(Update::Mcp { id: None })));
+    let malformed = br#"{
+        "id":5,"serverId":"server","kind":"plugin.subscriptions.updated",
+        "subjectId":"plugin-event-subscriptions","payload":{"sessionId":" "}
+    }"#;
+    assert!(matches!(
+        events.decode(malformed).unwrap(),
+        Some(Update::PluginSubscriptions { session_id: None })
+    ));
+    assert_eq!(events.cursor, 5);
+}
+
+#[test]
+fn update_status_preserves_the_channel_and_does_not_mask_future_events() {
+    let mut events = Events::new("server", 0);
+    let event = br#"{"serverId":"server","id":1,"kind":"update.changed","payload":{"channel":"alpha","updateAvailable":true}}"#;
+    assert!(matches!(
+        events.decode(event).unwrap(),
+        Some(Update::Availability { channel, available: true }) if channel == "alpha"
+    ));
+    let run =
+        br#"{"serverId":"server","id":2,"kind":"update.run.updated","payload":{"state":"idle"}}"#;
+    assert!(matches!(
+        events.decode(run).unwrap(),
+        Some(Update::UpdateRun)
+    ));
+    assert!(events.decode(run).unwrap().is_none());
+    assert_eq!(events.cursor, 2);
+    let setup =
+        br#"{"serverId":"server","id":3,"kind":"firstRun.updated","payload":{"state":"done"}}"#;
+    assert!(matches!(
+        events.decode(setup).unwrap(),
+        Some(Update::FirstRun)
+    ));
+    assert!(events.decode(setup).unwrap().is_none());
+}
+
+#[test]
+fn voice_gating_follows_feature_flag_changes_without_reloading_on_every_sync() {
+    let mut events = Events::new("server", 0);
+    let prefs = br#"{"serverId":"server","id":1,"kind":"sync.changed","payload":{"namespace":"client-preferences"}}"#;
+    let flags = br#"{"serverId":"server","id":2,"kind":"sync.changed","payload":{"namespace":"feature-flags","entries":[]}}"#;
+    let legacy = br#"{"serverId":"server","id":3,"kind":"sync.changed"}"#;
+    assert!(matches!(
+        events.decode(prefs).unwrap(),
+        Some(Update::Settings)
+    ));
+    assert!(matches!(
+        events.decode(flags).unwrap(),
+        Some(Update::FeatureFlags)
+    ));
+    assert!(matches!(
+        events.decode(legacy).unwrap(),
+        Some(Update::Settings)
+    ));
+    assert_eq!(events.cursor, 3);
+}
+
+#[test]
+fn apply_navigation_stream_in_order_and_reject_gaps_before_mutating() {
+    let mut events = Events::new("server", 6);
+    let mut snapshot: Navigation = serde_json::from_str(
+        r#"{
+        "eventCursor":6,"projects":[],"workspaces":[],"sessions":[],"panes":[],
+        "checkouts":[{"id":"a","path":"/a"},{"id":"b","path":"/b"}]
+    }"#,
+    )
+    .unwrap();
+    let update = br#"{"serverId":"server","kind":"navigation.changed","id":10,"previousEventId":7,"payload":{
+        "eventCursor":10,"projects":[],"workspaces":[],"sessions":[],"panes":[],
+        "deleted":[{"table":"checkouts","id":"a"}],"checkouts":[{"id":"b","path":"/new"}]
+    }}"#;
+    assert!(events.decode(update).is_err());
+    assert_eq!(events.cursor, 6);
+    assert!(
+        events
+            .decode(br#"{"serverId":"server","kind":"update.changed","id":7}"#)
+            .unwrap()
+            .is_none()
+    );
+    let Some(Update::Delta(delta)) = events.decode(update).unwrap() else {
+        panic!()
+    };
+    snapshot.apply(*delta);
+    assert_eq!(snapshot.checkouts.len(), 1);
+    assert_eq!(snapshot.checkouts[0].path, "/new");
+    assert_eq!(events.cursor, 10);
+    assert!(events.decode(update).unwrap().is_none());
+    assert!(
+        events
+            .decode(br#"{"serverId":"server","kind":"keepalive","id":12}"#)
+            .is_err()
+    );
+}

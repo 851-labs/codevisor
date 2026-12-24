@@ -1,68 +1,195 @@
+pub(super) mod profiles;
+mod shared_profiles;
+
 use super::*;
+use sign_in::Target;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Auth {
     state: String,
     accounts: Vec<Account>,
-    #[serde(skip)]
-    unavailable: bool,
     login_methods: Vec<Method>,
     supports_multiple_accounts: bool,
     notice: Option<Notice>,
 }
+
 #[derive(Deserialize)]
 struct Notice {
     message: String,
 }
-#[derive(Deserialize)]
-struct Method {
-    id: String,
+
+#[derive(Clone, Deserialize)]
+pub(super) struct Method {
+    pub id: String,
     name: String,
-    kind: String,
+    pub kind: String,
+    pub description: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Account {
-    id: String,
+    pub id: String,
+    pub harness_id: String,
     label: String,
     email: Option<String>,
-    auth_state: String,
+    organization_id: Option<String>,
+    pub auth_state: String,
     profile_kind: String,
     is_active: bool,
     can_login: bool,
     can_logout: bool,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Flow {
-    id: String,
-    kind: String,
-    url: Option<String>,
-    verification_url: Option<String>,
-    user_code: Option<String>,
-    terminal_id: Option<String>,
-    terminal_key: Option<String>,
-}
 
 fn state_label(state: &str) -> &'static str {
     match state {
         "authenticated" => "Signed in",
-        "checking" => "Checking…",
-        "unauthenticated" => "Sign in required",
+        "checking" => "Checking sign-in…",
+        "unauthenticated" => "Not signed in",
         "expired" => "Sign-in expired",
         "notRequired" => "Ready",
-        "error" => "Authentication failed",
-        _ => "Unavailable",
+        "error" => "Couldn’t check sign-in",
+        _ => "Sign-in unavailable",
+    }
+}
+
+impl Account {
+    pub fn satisfied(&self) -> bool {
+        matches!(self.auth_state.as_str(), "authenticated" | "notRequired")
+    }
+
+    fn no_identity(&self) -> bool {
+        self.email.is_none() && self.organization_id.is_none() && !self.can_logout
+    }
+
+    pub fn is_empty_draft(&self, created: &Self) -> bool {
+        self.id == created.id
+            && self.harness_id == created.harness_id
+            && self.label == created.label
+            && self.fresh_draft()
+            && created.fresh_draft()
+    }
+
+    pub fn fresh_draft(&self) -> bool {
+        self.profile_kind == "managed"
+            && self.no_identity()
+            && matches!(self.auth_state.as_str(), "unauthenticated" | "checking")
+    }
+
+    pub fn default_profile(&self) -> bool {
+        self.profile_kind == "default"
+    }
+
+    pub fn supported_profile(&self) -> bool {
+        matches!(self.profile_kind.as_str(), "default" | "managed")
+    }
+
+    fn empty_default(&self) -> bool {
+        self.profile_kind == "default" && self.auth_state == "unauthenticated" && self.no_identity()
+    }
+
+    fn summary(&self) -> String {
+        let mut summary = vec![state_label(&self.auth_state)];
+        if self.is_active {
+            summary.push("Selected");
+        }
+        if let Some(email) = &self.email
+            && email != &self.label
+        {
+            summary.push(email);
+        }
+        summary.join(" · ")
+    }
+
+    fn rename(host: &Host, api: &AccountApi, title: &'static str, label: String) -> Action {
+        let path = api.clone();
+        let host = host.clone();
+        Action::edit(move || {
+            let path = path.clone();
+            let host = host.clone();
+            Form::new(title, "Save", move |v| {
+                Ok(host.save(path.rename(v.text("label"))))
+            })
+            .field(
+                Field::new("label", "Name")
+                    .initial(label.clone())
+                    .required(),
+            )
+            .require_complete()
+        })
+    }
+
+    fn commands(&self, h: &Harness, host: &Host, api: &AccountApi) -> Vec<(String, bool, Action)> {
+        let mut commands = vec![];
+        if h.id != "grok-build" {
+            commands.push((
+                "Rename…".into(),
+                false,
+                Self::rename(host, api, "Rename Account", self.label.clone()),
+            ));
+        }
+        commands.push(("Check Sign-In".into(), false, host.save(api.probe())));
+        if self.can_logout {
+            let detail = if api.shared_accounts() {
+                "This removes the shared sign-in from your machines. Agents using this account will need to sign in again."
+            } else {
+                "Agents using this account on the selected machine will need to sign in again."
+            };
+            let logout = host.save(api.logout()).confirm(
+                format!("Sign out of {} in {}?", self.label, h.name),
+                detail,
+                "Sign Out",
+            );
+            commands.push(("Sign Out…".into(), false, logout));
+        }
+        if self.profile_kind == "managed" {
+            let message = if api.shared_accounts() {
+                "This removes the shared account and its saved sign-in from all your machines."
+            } else {
+                "This deletes the account profile and its saved sign-in on the selected machine."
+            };
+            let remove = host.save(api.remove()).confirm(
+                format!("Remove “{}” from {}?", self.label, h.name),
+                message,
+                "Remove Account",
+            );
+            commands.push(("Remove Account…".into(), false, remove));
+        }
+        commands
     }
 }
 
 impl Auth {
-    pub async fn load(&mut self, id: &str, client: &Client) {
-        match AccountApi::new(id).list().send(client).await {
-            Ok(accounts) => self.accounts = accounts,
-            Err(_) => self.unavailable = true,
+    pub async fn load(&mut self, id: &str, host: &Host, remote: bool) -> Result<()> {
+        self.validate_methods()?;
+        self.filter_methods(id, remote);
+        self.accounts = list(host, id).await?;
+        Ok(())
+    }
+
+    fn validate_methods(&self) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        anyhow::ensure!(
+            self.login_methods.iter().all(|method| {
+                valid_id(&method.id)
+                    && seen.insert(&method.id)
+                    && matches!(
+                        method.kind.as_str(),
+                        "browser" | "deviceCode" | "terminal" | "agent" | "apiKey"
+                    )
+            }),
+            "Unexpected login methods"
+        );
+        Ok(())
+    }
+
+    fn filter_methods(&mut self, id: &str, remote: bool) {
+        if id == "codex" && remote {
+            self.login_methods.retain(|method| method.id != "chatgpt");
+            if self.login_methods.is_empty() {
+                self.supports_multiple_accounts = false;
+            }
         }
     }
 
@@ -70,63 +197,98 @@ impl Auth {
         state_label(&self.state)
     }
 
-    pub fn section(&self, ui: &Ui, h: &Harness) -> Div {
-        if self.unavailable {
-            return ui.section(
-                "Accounts",
-                vec![
-                    ui.line(
-                        "Couldn’t load accounts",
-                        "Make sure this harness is available on the connected machine.",
-                    )
-                    .child(ui.button(
-                        "retry-accounts",
-                        "Retry",
-                        Action::new(SettingsPane::refresh),
-                    )),
-                ],
-            );
+    pub fn required(&self) -> bool {
+        self.state != "notRequired"
+    }
+
+    pub fn needs_sign_in(&self) -> bool {
+        self.state == "unauthenticated"
+            && self.accounts.iter().all(Account::empty_default)
+            && (self.supports_multiple_accounts || self.accounts.iter().any(|a| a.can_login))
+    }
+
+    pub fn machine_sign_in_needed(&self) -> bool {
+        matches!(self.state.as_str(), "unauthenticated" | "expired" | "error")
+            && !self.accounts.iter().any(Account::satisfied)
+    }
+
+    fn sign_in_account(&self) -> Option<&Account> {
+        self.accounts
+            .iter()
+            .filter(|a| a.can_login && !a.satisfied())
+            .min_by_key(|a| (a.empty_default(), !a.is_active))
+    }
+
+    pub fn requested_sign_in(&self, h: &Harness, host: &Host) -> Option<Action> {
+        if h.id == "codex" && self.login_methods.is_empty() {
+            return None;
         }
-        let path = AccountApi::new(&h.id);
+        let account = self.sign_in_account();
+        if account.is_none() && !self.supports_multiple_accounts {
+            return None;
+        }
+        let target = Target::new(h, host, account);
+        if self.login_methods.len() <= 1 {
+            return Some(target.start(self.login_methods.first()));
+        }
+        let methods = self.login_methods.clone();
+        let title = format!("Sign in to {}", h.name);
+        Some(Action::edit(move || {
+            let methods = methods.clone();
+            let target = target.clone();
+            let options = methods
+                .iter()
+                .map(|m| (m.id.clone(), m.name.clone()))
+                .collect();
+            Form::new(title.clone(), "Continue", move |v| {
+                let method = methods
+                    .iter()
+                    .find(|m| m.id == v.text("method"))
+                    .ok_or_else(|| anyhow::anyhow!("Choose a sign-in method."))?;
+                Ok(target.start(Some(method)))
+            })
+            .field(
+                Field::new("method", "Choose how to sign in")
+                    .choice(options)
+                    .required(),
+            )
+            .primary(|v| v.optional("method").map(|_| "Continue".into()))
+        }))
+    }
+
+    pub fn section(&self, ui: &Ui, h: &Harness, host: &Host) -> Div {
         let mut rows = vec![];
         if let Some(notice) = &self.notice {
             rows.push(ui.note(notice.message.clone()));
         }
-        for account in &self.accounts {
-            rows.push(self.row(ui, h, account));
+        let accounts: Vec<_> = self
+            .accounts
+            .iter()
+            .filter(|a| !a.empty_default())
+            .collect();
+        for account in &accounts {
+            rows.push(self.row(ui, h, host, account));
         }
-        if h.id != "grok-build"
-            && (self.supports_multiple_accounts
-                || self.accounts.is_empty() && !self.login_methods.is_empty())
-        {
-            let add = Action::edit(move || {
-                let path = path.clone();
-                Form::new("Add Account", "Add", move |v| {
-                    Ok(path.create(v.optional("label")).save())
-                })
-                .field(Field::new("label", "Account name").hint("Optional"))
-            });
-            rows.push(
-                ui.actions()
-                    .child(ui.button("add-account", "Add Account…", add)),
-            );
+        if accounts.is_empty() {
+            if let Some(sign_in) = self.requested_sign_in(h, host) {
+                rows.push(
+                    ui.line("Not signed in", format!("Sign in to use {}.", h.name))
+                        .child(
+                            ui.button("sign-in", "Sign In…", sign_in)
+                                .primary()
+                                .accessibility_label(format!("Sign in to {}", h.name)),
+                        ),
+                );
+            } else {
+                rows.push(ui.note(self.status()));
+            }
+        } else if self.supports_multiple_accounts {
+            rows.push(ui.actions().child(self.sign_in_control(ui, h, host, None)));
         }
-        if h.id == "pi" && self.accounts.is_empty() {
-            rows.push(ui.link(
-                "pi-providers",
-                "Providers",
-                "",
-                Action::go(Page::Providers(h.id.clone(), String::new())),
-            ));
-        }
-        if rows.is_empty() {
-            rows.push(ui.note(self.status()));
-        }
-        let refresh = Call::Post(
+        let refresh = host.save(Call::Post(
             format!("/v1/harnesses/auth/refresh?harnessId={}", segment(&h.id)),
             json!({}),
-        )
-        .save();
+        ));
         ui.section("Accounts", rows)
             .child(
                 ui.actions()
@@ -134,201 +296,90 @@ impl Auth {
             )
     }
 
-    fn row(&self, ui: &Ui, h: &Harness, account: &Account) -> Div {
-        let path = AccountApi::member(&h.id, &account.id);
-        let mut commands = vec![];
-        let label = account.label.clone();
-        let rename_path = path.clone();
-        let rename = Action::edit(move || {
-            let target = rename_path.clone();
-            Form::new("Rename Account", "Save", move |v| {
-                Ok(target.rename(v.text("label")).save())
-            })
-            .field(
-                Field::new("label", "Name")
-                    .initial(label.clone())
-                    .required(),
-            )
-        });
-        if h.id != "grok-build" {
-            commands.push(("Rename…".into(), false, rename));
-        }
-        commands.push(("Check Sign-In".into(), false, path.probe().save()));
-        if !account.is_active && account.auth_state == "authenticated" {
-            commands.push(("Set Active".into(), false, path.activate().save()));
-        }
-        if account.can_logout {
-            let logout = path.logout().save().confirm(
-                format!("Sign out of {}?", account.label),
-                "Agents using this account will need to sign in again.",
-                "Sign Out",
-            );
-            commands.push(("Sign Out…".into(), false, logout));
-        }
-        if account.profile_kind == "managed" {
-            let remove=path.remove().save().confirm(format!("Remove {}?",account.label),
-                "This removes the account and its saved sign-in. Synced accounts may be affected on other machines.","Remove Account");
-            commands.push(("Remove Account…".into(), false, remove));
-        }
-        let mut summary = vec![state_label(&account.auth_state)];
-        if account.is_active {
-            summary.push("Active");
-        }
-        if let Some(email) = &account.email
-            && email != &account.label
-        {
-            summary.push(email);
-        }
-        let mut row = ui.line(account.label.clone(), summary.join(" · "));
-        if matches!(h.id.as_str(), "opencode" | "pi") {
-            row = row.child(ui.button(
-                format!("providers-{}", account.id),
-                "Providers…",
-                Action::go(Page::Providers(h.id.clone(), account.id.clone())),
-            ));
-        } else if account.can_login {
-            let actions: Vec<_> = self
+    fn sign_in_control(
+        &self,
+        ui: &Ui,
+        h: &Harness,
+        host: &Host,
+        account: Option<&Account>,
+    ) -> gpui::AnyElement {
+        let target = Target::new(h, host, account);
+        let (id, label, description) = match account {
+            Some(a) => (
+                format!("login-{}", a.id),
+                "Sign In",
+                format!("Sign in to {}", a.label),
+            ),
+            None => (
+                "add-account".into(),
+                "Add Account",
+                format!("Add {} account", h.name),
+            ),
+        };
+        if self.login_methods.len() > 1 {
+            let items = self
                 .login_methods
                 .iter()
-                .map(|m| (m.name.clone(), false, m.start(path.clone())))
+                .map(|m| (m.name.clone(), false, target.start(Some(m))))
                 .collect();
-            let id = format!("login-{}", account.id);
-            if actions.len() > 1 {
-                row = row.child(ui.menu(id, "Sign In", actions));
-            } else {
-                let action = actions
-                    .into_iter()
-                    .next()
-                    .map(|(_, _, a)| a)
-                    .unwrap_or_else(|| login(path, json!({})));
-                row = row.child(ui.button(id, "Sign In…", action));
-            }
+            return ui.named_menu(id, label, description, items);
         }
-        row.child(ui.menu(format!("account-{}", account.id), "More", commands))
+        let start = target.start(self.login_methods.first());
+        ui.button(id, format!("{label}…"), start)
+            .accessibility_label(description)
+            .into_any_element()
+    }
+
+    fn row(&self, ui: &Ui, h: &Harness, host: &Host, account: &Account) -> Div {
+        use gpui_kit_assets::IconName;
+        let path = AccountApi::member(&h.id, &account.id);
+        let mark = if account.is_active {
+            IconName::CircleCheck
+        } else {
+            IconName::Circle
+        };
+        let mut row = row().gap(px(10.)).child(icon(mark, 16.)).child(
+            ui.line(account.label.clone(), account.summary())
+                .flex_1()
+                .min_w_0(),
+        );
+        if account.can_login
+            && !account.satisfied()
+            && !(h.id == "codex" && self.login_methods.is_empty())
+        {
+            row = row.child(self.sign_in_control(ui, h, host, Some(account)));
+        }
+        if !account.is_active && account.satisfied() {
+            row = row.child(
+                ui.button(
+                    format!("activate-{}", account.id),
+                    "Use",
+                    host.save(path.activate()),
+                )
+                .accessibility_label(format!("Use {}", account.label)),
+            );
+        }
+        row.child(ui.named_menu(
+            format!("account-{}", account.id),
+            "More",
+            format!("More account actions for {}", account.label),
+            account.commands(h, host, &path),
+        ))
     }
 }
 
-impl Method {
-    fn start(&self, path: AccountApi) -> Action {
-        let method = self.id.clone();
-        if self.kind != "apiKey" {
-            return login(path, json!({"methodId":method}));
-        }
-        Action::edit(move || {
-            let path = path.clone();
-            let method = method.clone();
-            Form::new("Sign In", "Sign In", move |v| {
-                Ok(login(
-                    path.clone(),
-                    json!({"methodId":method,"apiKey":v.text("key")}),
-                ))
-            })
-            .field(Field::new("key", "API key").secret().required())
-        })
-    }
-}
-
-fn login(path: AccountApi, body: Value) -> Action {
-    path.login(body)
-        .then(move |pane, flow: Flow, cx| flow.present(path.clone(), pane, cx))
-}
-
-fn finish(path: &AccountApi, pane: &mut SettingsPane, cx: &mut Context<SettingsPane>) {
-    pane.form = None;
-    let client = pane.client.clone();
-    let activate = path.activate();
-    pane.run(
-        cx,
-        async move { Ok(activate.send::<Value>(&client).await.is_ok()) },
-        |pane, active, cx| {
-            pane.saved(cx);
-            if !active {
-                pane.message = Some("Signed in. Select the account to make it active.".into());
-            }
-        },
+pub(super) async fn list(host: &Host, id: &str) -> Result<Vec<Account>> {
+    let api = AccountApi::new(id);
+    let accounts: Vec<Account> = host.send(api.list()).await?;
+    let mut seen = std::collections::HashSet::new();
+    anyhow::ensure!(
+        accounts
+            .iter()
+            .all(|account| api.accepts(account) && seen.insert(&account.id)),
+        "Unexpected account list"
     );
+    Ok(accounts)
 }
 
-fn check(path: AccountApi) -> Action {
-    path.probe().then(move |pane, account: Account, cx| {
-        if matches!(account.auth_state.as_str(), "authenticated" | "notRequired") {
-            finish(&path, pane, cx);
-        } else {
-            pane.error = Some(state_label(&account.auth_state).into());
-        }
-    })
-}
-
-impl Flow {
-    fn present(self, path: AccountApi, pane: &mut SettingsPane, cx: &mut Context<SettingsPane>) {
-        if self.kind == "complete" {
-            finish(&path, pane, cx);
-            return;
-        }
-        let cancel = path.cancel(&self.id);
-        let mut form = if self.kind == "pasteCode" {
-            let id = self.id;
-            let account = path.clone();
-            Form::new("Sign In", "Continue", move |v| {
-                let account = account.clone();
-                Ok(account
-                    .answer(&id, v.text("code"))
-                    .then(move |pane, flow: Flow, cx| flow.present(account.clone(), pane, cx)))
-            })
-            .field(Field::new("code", "Authorization code").secret().required())
-        } else {
-            let account = path.clone();
-            Form::new("Sign In", "Check Sign-In", move |_| {
-                Ok(check(account.clone()))
-            })
-        };
-        let note = if let Some(code) = self.user_code {
-            format!("Enter this code on the verification page: {code}")
-        } else if self.kind == "terminal" {
-            "Complete sign-in in the terminal.".into()
-        } else {
-            "Complete sign-in in your browser.".into()
-        };
-        form = form.note(note).cancel(cancel);
-        if let Some(url) = self.url.or(self.verification_url) {
-            let open = Action::link(url);
-            form = form.extra("Open in Browser", open.clone());
-            if self.kind != "deviceCode" {
-                open.invoke(pane, cx);
-            }
-        }
-        if let Some(key) = self.terminal_key.or(self.terminal_id) {
-            form = form.extra("Open Terminal", Action::event(SettingsEvent::Terminal(key)));
-        }
-        let request = path.probe();
-        let client = pane.client.clone();
-        form.poll = Some(desktop_ui::run(
-            cx,
-            async move {
-                for _ in 0..300 {
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    if let Ok(account) = request.send::<Account>(&client).await {
-                        match account.auth_state.as_str() {
-                            "authenticated" | "notRequired" => return Ok(true),
-                            "error" => return Ok(false),
-                            _ => (),
-                        }
-                    }
-                }
-                Ok(false)
-            },
-            move |pane, result, cx| {
-                if pane.saving {
-                    return;
-                }
-                if result.unwrap_or(false) {
-                    finish(&path, pane, cx);
-                } else {
-                    pane.error =
-                        Some("Couldn’t verify sign-in. Check again or cancel and retry.".into());
-                }
-            },
-        ));
-        pane.edit(form, cx);
-    }
-}
+#[cfg(test)]
+mod tests;

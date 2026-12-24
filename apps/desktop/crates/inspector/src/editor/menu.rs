@@ -1,6 +1,12 @@
 use super::*;
-use crate::widgets::tool;
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use crate::Document;
+use desktop_ui::{icon, row};
+use gpui_component::{
+    ActiveTheme,
+    input::{Replace, Search},
+    menu::{PopupMenu, PopupMenuItem},
+    tooltip::Tooltip,
+};
 use gpui_kit_assets::IconName as I;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -11,32 +17,74 @@ pub(crate) enum Toggle {
 }
 
 impl Toggle {
-    pub fn button(self, source: &Entity<Source>, cx: &App) -> impl IntoElement {
-        let (glyph, title) = match self {
+    fn label(self) -> (I, &'static str) {
+        match self {
             Self::Preview => (I::Eye, "Show Preview"),
             Self::Edit => (I::Pencil, "Show Editor"),
             Self::Source => (I::FileCode, "Show Source"),
-        };
+        }
+    }
+
+    pub fn button(self, source: &Entity<Source>, cx: &App) -> impl IntoElement {
+        let (glyph, title) = self.label();
         let owner = source.downgrade();
-        tool("preview", glyph, title, cx)
+        row()
+            .id("preview")
+            .h(px(32.))
+            .w(px(37.))
+            .role(Role::Button)
             .aria_label(title)
+            .cursor_pointer()
+            .justify_center()
+            .rounded_full()
+            .hover(|s| s.bg(cx.theme().foreground.opacity(0.08)))
+            .child(icon(glyph, 20.))
+            .tooltip(move |win, cx| Tooltip::new(title).build(win, cx))
             .on_click(move |_, window, cx| {
-                let _ = owner.update(cx, |source, cx| source.toggle_preview(window, cx));
+                let _ = owner.update(cx, |source, cx| {
+                    source.dispatch(Document::TogglePreview, window, cx);
+                });
             })
     }
 }
 
 impl Source {
-    pub fn preview_action(&self) -> Option<Toggle> {
-        if !self.has_text() || !self.can_preview() || self.reviewing.is_some() {
+    pub fn preview_action(&self, cx: &App) -> Option<Toggle> {
+        if !self.can_find(cx) || !self.can_preview() {
             None
         } else if !self.preview {
             Some(Toggle::Preview)
-        } else if self.buffer.editable() {
+        } else if self.editable(cx) {
             Some(Toggle::Edit)
         } else {
             Some(Toggle::Source)
         }
+    }
+
+    fn text_menu(&self, menu: PopupMenu, cx: &App) -> PopupMenu {
+        let focus = if self.preview {
+            self.focus.clone()
+        } else {
+            self.editor.focus_handle(cx)
+        };
+        menu.action_context(focus)
+            .when(self.buffer(cx).editable(), |menu| {
+                menu.menu_with_icon_and_disabled(
+                    "Save",
+                    I::Save,
+                    Box::new(Document::Save),
+                    !self.can_dispatch(Document::Save, cx),
+                )
+            })
+            .when_some(self.preview_action(cx), |menu, action| {
+                let (glyph, title) = action.label();
+                menu.menu_with_icon(title, glyph, Box::new(Document::TogglePreview))
+            })
+            .menu_with_icon("Find in File…", I::Search, Box::new(Search))
+            .when(self.editable(cx), |menu| {
+                menu.menu_with_icon("Find and Replace…", I::Replace, Box::new(Replace))
+            })
+            .menu_with_icon("Go to Line…", I::ListOrdered, Box::new(Document::GoToLine))
     }
 
     pub fn menu(owner: &Entity<Self>, mut menu: PopupMenu, cx: &App) -> PopupMenu {
@@ -52,24 +100,9 @@ impl Source {
                 })
         };
 
-        if state.has_text() && state.reviewing.is_none() {
-            if state.buffer.editable() {
-                menu = menu.item(
-                    item("Save", I::Save, |this, _, cx| this.save(false, cx)).disabled(
-                        !state.buffer.dirty || state.buffer.saving || state.buffer.issue.is_some(),
-                    ),
-                );
-            }
-            menu = menu
-                .item(item("Find…", I::Search, |this, win, cx| {
-                    this.find(false, win, cx)
-                }))
-                .when(state.buffer.editable(), |menu| {
-                    menu.item(item("Find and Replace…", I::Replace, |this, win, cx| {
-                        this.find(true, win, cx)
-                    }))
-                })
-                .item(item("Go to Line…", I::ListOrdered, Self::prompt_line))
+        if state.can_find(cx) {
+            menu = state
+                .text_menu(menu, cx)
                 .item(item("Wrap Lines", I::TextWrap, Self::toggle_wrap).checked(state.wrap))
                 .item(
                     item("Line Numbers", I::ListOrdered, Self::toggle_numbers)
@@ -94,6 +127,13 @@ impl Source {
             }))
             .item(item("Save As…", I::Save, |this, _, cx| this.download(cx)))
             .item(item("Copy", I::Copy, |this, _, cx| this.copy_file(cx)))
+    }
+
+    fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wrap = !self.wrap;
+        self.editor
+            .update(cx, |state, cx| state.set_soft_wrap(self.wrap, window, cx));
+        cx.notify();
     }
 
     fn toggle_numbers(&mut self, window: &mut Window, cx: &mut Context<Self>) {

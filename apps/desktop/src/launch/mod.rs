@@ -1,35 +1,55 @@
+mod attachments;
 mod catalog;
+mod commands;
+mod delivery;
 mod draft;
 mod files;
+mod fleet;
+mod machine_picker;
 mod menus;
+mod popup;
 mod projects;
+mod promotion;
 mod run_controls;
+mod sandbox;
 mod start;
+mod submission;
 mod target;
 #[cfg(test)]
 mod tests;
 mod view;
 
 use crate::{drafts::Drafts, profile::ServerState};
-use catalog::{Catalog, Model};
+use catalog::ModelSelection;
+use desktop_chat::{
+    composer,
+    model_picker::{Catalog, ModelPreferences},
+};
 use desktop_core::{Client, navigation::Pane};
 use desktop_projects::ProjectPreferences;
-use desktop_ui::run;
 use draft::ActiveDraft;
 pub use draft::LaunchDraft;
-use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, Focusable, PathPromptOptions, Task, Window,
-    prelude::*,
-};
+pub(crate) use fleet::Route;
+use gpui::{Context, Entity, EventEmitter, FocusHandle, Focusable, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
 use menus::Menu;
+pub use promotion::Promoted;
+use promotion::Promotion;
 pub use start::Existing;
-use start::{Chat, Identity, Start};
-use std::path::PathBuf;
+use start::{Chat, Identity};
 use target::{Control, Target};
 
 pub enum LaunchEvent {
-    Sent(Box<Pane>),
+    Sent(Box<Pane>, desktop_core::ConnectionId),
+    Machines {
+        sandboxes: bool,
+    },
+    Connect {
+        device: String,
+        sandbox: Option<String>,
+    },
+    Checkout(desktop_projects::MissingCheckout),
+    AddProject(String),
     Preferred((String, String)),
     Settings,
     ManageProjects(Option<String>),
@@ -37,21 +57,28 @@ pub enum LaunchEvent {
 
 pub struct Launcher {
     draft: ActiveDraft,
-    staging: Option<Task<()>>,
+    fleet: fleet::Fleet,
+    sandbox: sandbox::Setup,
+    attachments: attachments::Attachments,
+    commands: commands::Commands,
+    promotion: Promotion,
+    pane_cwd: Option<String>,
+    popup_height: f32,
+    send_error: Option<String>,
     client: Client,
     focus: FocusHandle,
     editor: Entity<TextareaState>,
-    model: Option<Model>,
+    selection: ModelSelection,
     catalog: Catalog,
     loading: Option<Task<()>>,
     resolving: Option<Task<()>>,
     sending: Option<Task<()>>,
     error: Option<String>,
     menu: Option<Menu>,
-    hovered: Option<Control>,
 }
 
 impl EventEmitter<LaunchEvent> for Launcher {}
+impl EventEmitter<desktop_chat::ManageHarnesses> for Launcher {}
 
 impl Launcher {
     pub fn new(
@@ -63,6 +90,9 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        if let Some(profile) = drafts.attachments.parent() {
+            ModelPreferences::install(profile, cx);
+        }
         let (draft, text) = ActiveDraft::restore(
             machine,
             drafts,
@@ -77,190 +107,113 @@ impl Launcher {
                 .placeholder("Do something")
         });
         if !text.is_empty() {
-            editor.update(cx, |input, cx| input.set_value(text, window, cx));
+            editor.update(cx, |input, cx| {
+                input.set_value(composer::restore(text), window, cx);
+                let end = input.text().len();
+                input.set_selected_range(end..end, cx);
+            });
         }
         cx.subscribe_in(
             &editor,
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    this.save_draft(cx);
-                    cx.notify();
+                    if !this.readonly() {
+                        this.save_draft(cx);
+                        this.sync_commands(cx);
+                        cx.notify();
+                    }
                 }
                 InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                 _ => {}
             },
         )
         .detach();
+        cx.observe(&editor, |this, _, cx| this.sync_commands(cx))
+            .detach();
         let mut launcher = Self {
             client,
             focus: cx.focus_handle(),
             editor,
             draft,
-            staging: None,
-            model: None,
+            fleet: Default::default(),
+            sandbox: Default::default(),
+            attachments: Default::default(),
+            commands: Default::default(),
+            promotion: Default::default(),
+            pane_cwd: None,
+            popup_height: 208.,
+            send_error: None,
+            selection: ModelSelection::Empty,
             catalog: Catalog::default(),
             loading: None,
             resolving: None,
             sending: None,
             error: None,
             menu: None,
-            hovered: None,
         };
         launcher.observe_pickers(window, cx);
+        launcher.reserve_pane(cx);
+        launcher.load_previews(&launcher.draft.files, cx);
+        launcher.sync_commands(cx);
         launcher.reload(cx);
         launcher
     }
 
-    fn save_draft(&self, cx: &Context<Self>) {
-        self.draft.save(&self.editor.read(cx).value());
-    }
-
-    fn load_models(&mut self, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        let cwd = self.draft.target.cwd().map(str::to_owned);
-        self.loading = Some(run(
-            cx,
-            async move { Catalog::load(&client, cwd).await },
-            |this, result, _| {
-                this.loading = None;
-                match result {
-                    Err(e) => this.error = Some(format!("{e:#}")),
-                    Ok(catalog) => {
-                        this.error = None;
-                        this.catalog = catalog;
-                        this.model = this
-                            .catalog
-                            .models()
-                            .into_iter()
-                            .find(|m| Some(&m.key()) == this.draft.preferred.as_ref());
-                    }
-                }
-            },
-        ));
-        cx.notify();
+    fn save_draft(&mut self, cx: &Context<Self>) {
+        if !matches!(self.promotion, Promotion::Locked) {
+            self.draft.save(&composer::prompt(self.editor.read(cx)));
+        }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Menu::Add(_, picker)) = &self.menu {
+        if let Some(picker) = self.model_picker() {
             picker.focus_handle(cx).focus(window, cx);
         } else {
             self.editor.update(cx, |input, cx| input.focus(window, cx));
         }
     }
 
-    pub fn insert(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn insert(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.readonly() {
+            return;
+        }
         self.editor
-            .update(cx, |input, cx| input.insert(text, window, cx));
+            .update(cx, |input, cx| composer::insert(input, text, window, cx));
+        self.save_draft(cx);
         self.focus(window, cx);
     }
 
+    pub fn model_status(&self) -> desktop_onboarding::Step {
+        use desktop_onboarding::Step;
+        if !self.models_ready() || self.selection.pending() {
+            Step::Running
+        } else if self.catalog.has_models() {
+            Step::Done
+        } else if self.error.is_some() {
+            Step::Failed
+        } else {
+            Step::Skipped
+        }
+    }
+
+    pub fn retry_models(&mut self, cx: &mut Context<Self>) {
+        self.load_models(cx);
+    }
+
     fn models_ready(&self) -> bool {
-        self.loading.is_none() && !self.draft.target.pending()
+        self.loading.is_none() && (!self.draft.target.pending() || self.draft.identity.created())
     }
 
-    fn can_submit(&self) -> bool {
-        self.staging.is_none() && self.sending.is_none() && self.models_ready()
+    fn readonly(&self) -> bool {
+        self.sending.is_some()
+            || self.fleet.switching()
+            || self.sandbox.busy()
+            || self.attachments.preview.is_some()
+            || matches!(self.promotion, Promotion::Locked)
     }
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_submit() || self.menu.is_some() {
-            return;
-        }
-        let text = self.editor.read(cx).value().to_string();
-        if text.trim().is_empty() && self.draft.files.is_empty() {
-            return;
-        }
-        let Some(model) = self.model.as_ref() else {
-            self.models(window, cx);
-            return;
-        };
-        let request = Start {
-            client: self.client.clone(),
-            files: self.draft.files.clone(),
-            attachment_directory: self.draft.store.attachments.clone(),
-            machine: self.draft.machine.clone(),
-            target: self.draft.target.clone(),
-            chat: Chat {
-                ids: self.draft.identity.clone(),
-                harness: model.harness.clone(),
-                settings: model.selections(&self.draft.parameters),
-                text,
-            },
-        };
-        self.resolving = None;
-        self.error = None;
-        self.sending = Some(desktop_ui::run_in(
-            window,
-            cx,
-            request.send(),
-            |this, result, window, cx| {
-                this.sending = None;
-                match result {
-                    Ok(pane) => {
-                        this.editor
-                            .update(cx, |input, cx| input.set_value("", window, cx));
-                        for file in this.draft.files.drain(..) {
-                            file.discard(&this.draft.store.attachments);
-                        }
-                        this.draft.identity = Identity::default();
-                        this.save_draft(cx);
-                        cx.emit(LaunchEvent::Sent(Box::new(pane)));
-                    }
-                    Err(e) => {
-                        this.error = Some(format!("{e:#}"));
-                        this.focus(window, cx);
-                    }
-                }
-            },
-        ));
-        cx.notify();
-    }
-
-    fn attach(&mut self, cx: &mut Context<Self>) {
-        if self.sending.is_some() {
-            return;
-        }
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Attach".into()),
-        });
-        cx.spawn(async move |weak, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            let _ = weak.update(cx, |this, cx| this.add_files(files, cx));
-        })
-        .detach();
-    }
-
-    fn add_files(&mut self, mut paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if self.sending.is_some() || self.staging.is_some() || paths.is_empty() {
-            return;
-        }
-        paths.dedup();
-        if self.draft.files.len() + paths.len() > 10 {
-            self.error = Some("Attach up to 10 files at once.".into());
-            cx.notify();
-            return;
-        }
-        self.error = None;
-        self.staging = Some(run(
-            cx,
-            files::stage(self.draft.store.attachments.clone(), paths),
-            |this, result, cx| {
-                this.staging = None;
-                match result {
-                    Ok(files) => {
-                        this.draft.files.extend(files);
-                        this.save_draft(cx);
-                    }
-                    Err(error) => this.error = Some(error.to_string()),
-                }
-            },
-        ));
-        cx.notify();
+    fn configuration_locked(&self) -> bool {
+        self.readonly() || self.draft.identity.created()
     }
 }

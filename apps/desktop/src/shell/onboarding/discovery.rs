@@ -1,0 +1,249 @@
+use desktop_core::{Client, navigation::Project};
+use desktop_onboarding::{FirstRunStatus, Setup, Step};
+use serde::Deserialize;
+use serde_json::Value;
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
+
+const GIT_POLL_INTERVAL: Duration = Duration::from_secs(2);
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Check {
+    Automatic,
+    Questions,
+    Requested,
+    Poll,
+    AfterGit,
+}
+
+pub(super) enum Discovery {
+    First(FirstRunStatus),
+    MissingGit(FirstRunStatus),
+    Existing(Vec<String>, Vec<String>),
+}
+
+#[derive(Deserialize)]
+struct Harness {
+    name: String,
+    readiness: Readiness,
+}
+
+#[derive(Deserialize)]
+struct Readiness {
+    state: String,
+}
+
+async fn health(client: &Client) -> anyhow::Result<Value> {
+    timeout(HEALTH_TIMEOUT, client.get("/v1/health")).await?
+}
+
+fn git_missing(response: anyhow::Result<Value>) -> bool {
+    response.is_ok_and(|body| body.get("git").and_then(Value::as_str) == Some("missing"))
+}
+
+impl Discovery {
+    pub async fn wait_for_git(client: &Client) {
+        if client.is_remote() {
+            return;
+        }
+        loop {
+            sleep(GIT_POLL_INTERVAL).await;
+            if !git_missing(health(client).await) {
+                return;
+            }
+        }
+    }
+
+    pub async fn load(client: &Client, check: Check) -> anyhow::Result<Option<Self>> {
+        if !client.is_remote() {
+            match FirstRunStatus::load(client).await {
+                Ok(status)
+                    if check != Check::Requested
+                        || status.is_new_install()
+                        || status.has_questions() =>
+                {
+                    return Ok(Some(Self::first(status, check, health(client)).await));
+                }
+                Err(error) if matches!(check, Check::Poll | Check::AfterGit) => return Err(error),
+                _ => {}
+            }
+        }
+        if check != Check::Requested {
+            return Ok(None);
+        }
+        let (harnesses, projects) = tokio::try_join!(
+            client.get::<Vec<Harness>>("/v1/harnesses"),
+            client.get::<Vec<Project>>("/v1/projects"),
+        )?;
+        Ok(Some(Self::existing(harnesses, projects)))
+    }
+
+    async fn first(
+        status: FirstRunStatus,
+        check: Check,
+        health: impl Future<Output = anyhow::Result<Value>>,
+    ) -> Self {
+        let starting_setup =
+            matches!(check, Check::Automatic | Check::Requested) && status.is_new_install();
+        if starting_setup && git_missing(health.await) {
+            return Self::MissingGit(status);
+        }
+        Self::First(status)
+    }
+
+    fn existing(harnesses: Vec<Harness>, projects: Vec<Project>) -> Self {
+        let installed = harnesses
+            .into_iter()
+            .filter(|h| h.readiness.state == "ready")
+            .map(|h| h.name)
+            .collect();
+        let visible = projects
+            .into_iter()
+            .filter(|p| !p.is_bot && !p.is_scratch)
+            .map(|p| p.name)
+            .collect();
+        Self::Existing(installed, visible)
+    }
+
+    pub fn follow(status: &FirstRunStatus) -> bool {
+        status.is_running() || status.has_questions()
+    }
+
+    pub fn next_check(&self) -> Option<Check> {
+        match self {
+            Self::MissingGit(_) => Some(Check::AfterGit),
+            Self::First(status) if Self::follow(status) => Some(Check::Poll),
+            _ => None,
+        }
+    }
+
+    pub fn setup(self, client: &Client, title: String, state: Step) -> Setup {
+        match self {
+            Self::First(status) => Setup::new(client, title, status, state),
+            Self::MissingGit(status) => Setup::waiting_for_git(client, title, status, state),
+            Self::Existing(harnesses, projects) => {
+                Setup::existing(client, title, harnesses, projects, state)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn no_automatic_setup_or_followup_queries_on_remote_connections() {
+        for client in [
+            Client::new("https://example.invalid", None).unwrap(),
+            Client::remote("http://127.0.0.1:1", "test".into()).unwrap(),
+        ] {
+            for check in [
+                Check::Automatic,
+                Check::Poll,
+                Check::Questions,
+                Check::AfterGit,
+            ] {
+                assert!(Discovery::load(&client, check).await.unwrap().is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_explicit_missing_defers_first_run_until_the_git_recheck() {
+        let status: FirstRunStatus =
+            serde_json::from_value(json!({"state":"done","harnesses":[]})).unwrap();
+        for (payload, next) in [
+            (json!({"git":"missing"}), Some(Check::AfterGit)),
+            (json!({"git":"ready"}), None),
+            (json!({"ok":true}), None),
+            (json!({"git":null}), None),
+            (json!({"git":"unknown"}), None),
+            (json!({"git":false}), None),
+            (json!(["missing"]), None),
+        ] {
+            let health = async { Ok(payload) };
+            let found = Discovery::first(status.clone(), Check::Requested, health).await;
+            assert_eq!(found.next_check(), next);
+        }
+        let running: FirstRunStatus = serde_json::from_value(json!({"state":"running"})).unwrap();
+        let missing = async { Ok(json!({"git":"missing"})) };
+        let found = Discovery::first(running.clone(), Check::Automatic, missing).await;
+        assert_eq!(found.next_check(), Some(Check::AfterGit));
+        let unavailable = async { anyhow::bail!("Health unavailable") };
+        let found = Discovery::first(running, Check::Automatic, unavailable).await;
+        assert_eq!(found.next_check(), Some(Check::Poll));
+    }
+
+    #[tokio::test]
+    async fn existing_machines_questions_and_status_refreshes_skip_health() {
+        for (check, payload, next) in [
+            (Check::Automatic, json!({"state":"notApplicable"}), None),
+            (Check::Automatic, json!({"state":"done"}), None),
+            (
+                Check::Requested,
+                json!({"state":"done","claudeCodeLogin":{}}),
+                Some(Check::Poll),
+            ),
+            (
+                Check::Questions,
+                json!({"state":"running"}),
+                Some(Check::Poll),
+            ),
+            (Check::Poll, json!({"state":"running"}), Some(Check::Poll)),
+            (
+                Check::AfterGit,
+                json!({"state":"running"}),
+                Some(Check::Poll),
+            ),
+        ] {
+            let status = serde_json::from_value(payload).unwrap();
+            let found =
+                Discovery::first(status, check, async { panic!("unexpected health request") })
+                    .await;
+            assert_eq!(found.next_check(), next);
+        }
+    }
+
+    #[test]
+    fn status_polling_stops_when_finished_and_checks_for_late_questions() {
+        for (value, active) in [
+            (json!({"state": "done"}), false),
+            (json!({"state": "done", "harnesses":[]}), false),
+            (json!({"state": "failed"}), false),
+            (json!({"state": "notApplicable"}), false),
+            (json!({"state": "running"}), true),
+            (json!({"state": "done","claudeCodeLogin":{}}), true),
+            (
+                json!({"state": "done","folders":[{"id":"repo","name":"Projects","path":"/test","projects":[]}]}),
+                true,
+            ),
+        ] {
+            let status = serde_json::from_value(value).unwrap();
+            assert_eq!(Discovery::follow(&status), active);
+        }
+    }
+
+    #[test]
+    fn existing_machines_list_installed_harnesses_and_user_projects() {
+        let harnesses = serde_json::from_value(json!([
+            {"name":"Installed", "readiness":{"state":"ready"},"enabled":false},
+            {"name":"Missing", "readiness":{"state":"unavailable"}}
+        ]))
+        .unwrap();
+        let projects = serde_json::from_value(json!([
+            {"id":"one", "name":"Repository","locations":[]},
+            {"id":"two", "name":"Scratch","locations":[], "isScratch":true},
+            {"id":"three", "name":"Bot","locations":[], "isBot":true}
+        ]))
+        .unwrap();
+        let Discovery::Existing(harnesses, projects) = Discovery::existing(harnesses, projects)
+        else {
+            panic!()
+        };
+        assert_eq!(harnesses, ["Installed"]);
+        assert_eq!(projects, ["Repository"]);
+    }
+}

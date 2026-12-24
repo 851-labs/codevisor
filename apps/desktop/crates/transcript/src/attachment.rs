@@ -1,10 +1,14 @@
-use crate::{api::Attachment, output::Output, pictures::Source};
+use crate::{api::Attachment, pictures::Source};
 use anyhow::{Result, ensure};
 use desktop_core::Client;
+use desktop_media::{
+    attachment_target,
+    preview::{self, Kind, Request, typed_name},
+};
 use std::sync::Arc;
 
 impl Attachment {
-    pub fn captured(file: &serde_json::Value) -> Option<Self> {
+    pub(crate) fn captured(file: &serde_json::Value) -> Option<Self> {
         let id = file["fileId"]
             .as_str()
             .filter(|id| crate::media::valid_id(id))?;
@@ -21,91 +25,242 @@ impl Attachment {
     }
 }
 
-const TEXT_LIMIT: usize = 2 * 1024 * 1024;
+const TEXT_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub(crate) struct File {
     pub source: Source,
     pub name: String,
-    pub visual: Option<Visual>,
+    pub preview: Preview,
     pub bytes: u64,
-    text: bool,
+    pub line: Option<u32>,
+    attachment: Option<Arc<Attachment>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Visual {
-    Image,
-    Pdf,
-    Video,
+pub(crate) enum Preview {
+    Media(Kind),
+    Text,
+    None,
 }
 
 impl File {
-    pub(crate) fn previewable(&self) -> bool {
-        self.visual.is_some() || self.text
+    pub fn previewable(&self) -> bool {
+        self.preview != Preview::None
     }
 
-    pub(crate) fn attachment(file: &Attachment) -> Self {
-        let visual = if file.kind == "image" {
-            Some(Visual::Image)
-        } else {
-            visual(&file.name, &file.mime_type)
-        };
-        Self {
-            source: Source::File(file.file_id.clone()),
-            name: file.name.clone(),
-            visual,
-            bytes: file.size_bytes,
-            text: is_text(&file.name, &file.mime_type),
+    pub fn is_image(&self) -> bool {
+        matches!(self.preview, Preview::Media(kind) if kind.is_picture())
+    }
+
+    pub fn visual(&self) -> Option<Kind> {
+        match self.preview {
+            Preview::Media(kind) if kind.is_picture() => Some(Kind::Image),
+            Preview::Media(kind @ (Kind::Pdf | Kind::Video)) => Some(kind),
+            _ => None,
         }
     }
 
-    pub(crate) fn named(id: String, name: String) -> Self {
+    pub fn attachment(file: &Attachment) -> Self {
+        let mut original = Self::typed(
+            Source::File(file.file_id.clone()),
+            &file.name,
+            &file.mime_type,
+            file.kind == "image",
+        );
+        original.bytes = file.size_bytes;
+        original.attachment = Some(Arc::new(file.clone()));
+        original
+    }
+
+    pub fn device(file: preview::DeviceFile, name: &str, mime: &str) -> Self {
+        Self::typed(Source::Device(file), name, mime, false)
+    }
+
+    fn typed(source: Source, name: &str, mime: &str, image: bool) -> Self {
+        let mime = mime
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let name = crate::media::leaf(name).unwrap_or("Attachment");
+        let name = typed_name(name, &mime);
+        let preview = if image || mime.starts_with("image/") {
+            let vector = mime == "image/svg+xml" || Kind::media(&name) == Some(Kind::Svg);
+            Preview::Media(if vector { Kind::Svg } else { Kind::Image })
+        } else {
+            classify(&name, &mime)
+        };
         Self {
-            source: Source::File(id),
-            visual: visual(&name, ""),
-            text: is_text(&name, ""),
+            source,
+            name: preview_name(name, &mime, preview),
+            preview,
             bytes: 0,
+            line: None,
+            attachment: None,
+        }
+    }
+
+    pub fn named(source: Source, name: String) -> Self {
+        Self {
+            source,
+            preview: classify(&name, ""),
+            bytes: 0,
+            line: None,
+            attachment: None,
             name,
         }
     }
 
     pub fn inline(uri: Arc<str>) -> Self {
-        let extension = uri
-            .strip_prefix("data:image/")
+        let mime = uri
+            .strip_prefix("data:")
             .and_then(|s| s.split_once(';'))
-            .map_or("png", |(mime, _)| match mime {
-                "jpeg" => "jpg",
-                "gif" => "gif",
-                "webp" => "webp",
-                "svg+xml" => "svg",
-                "bmp" => "bmp",
-                "tiff" => "tiff",
-                _ => "png",
-            });
+            .map_or("", |(mime, _)| mime);
+        let name = match mime {
+            "image/bmp" => "Image.bmp".into(),
+            "image/tiff" | "image/tif" => "Image.tiff".into(),
+            "image/jpg" => "Image.jpg".into(),
+            _ => typed_name("Image", mime),
+        };
         Self {
             source: Source::Inline(uri),
-            name: format!("Image.{extension}"),
-            visual: Some(Visual::Image),
-            text: false,
+            preview: Preview::Media(Kind::media(&name).unwrap_or(Kind::Image)),
+            name,
             bytes: 0,
+            line: None,
+            attachment: None,
         }
+    }
+
+    pub fn image_attachment(&self) -> Option<&Attachment> {
+        self.attachment
+            .as_deref()
+            .filter(|image| self.is_image() && crate::media::valid_id(&image.file_id))
+    }
+
+    pub fn download_name(&self) -> &str {
+        self.attachment
+            .as_ref()
+            .and_then(|file| crate::media::leaf(&file.name))
+            .unwrap_or(&self.name)
+    }
+
+    pub fn target(&self) -> Option<String> {
+        match &self.source {
+            Source::File(id) => attachment_target(id, &self.name, ""),
+            Source::Path { path, .. } => Some(path.clone()),
+            Source::Inline(_) | Source::Device(_) => None,
+        }
+    }
+
+    pub fn request(&self, kind: Kind) -> Result<Request> {
+        let url = match self.source {
+            Source::Inline(_) | Source::Device(_) => String::new(),
+            _ => self.source.url()?,
+        };
+        Ok(Request {
+            url,
+            kind,
+            name: self.name.clone(),
+            size: (self.bytes > 0).then_some(self.bytes),
+            svg: None,
+        })
     }
 }
 
-pub(super) fn visual(name: &str, mime: &str) -> Option<Visual> {
+fn preview_name(name: String, mime: &str, preview: Preview) -> String {
+    let Preview::Media(kind) = preview else {
+        return name;
+    };
+    if Kind::media(&name) == Some(kind) || kind == Kind::QuickLook {
+        return name;
+    }
+    let typed = typed_name("File", mime);
+    let extension = match mime {
+        "video/x-msvideo" => "avi",
+        "video/mpeg" => "mpeg",
+        "video/3gpp" => "3gp",
+        "video/ogg" => "ogv",
+        "audio/x-wav" => "wav",
+        "audio/flac" => "flac",
+        _ => typed
+            .strip_prefix("File.")
+            .or_else(|| mime.split_once('/').map(|(_, subtype)| subtype))
+            .unwrap_or_default(),
+    };
+    if !extension.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return name;
+    }
+    let candidate = format!("{name}.{extension}");
+    if Kind::media(&candidate) == Some(kind) {
+        candidate
+    } else {
+        name
+    }
+}
+
+fn classify(name: &str, mime: &str) -> Preview {
+    if mime == "application/pdf" {
+        return Preview::Media(Kind::Pdf);
+    }
+    if mime.starts_with("video/") {
+        return Preview::Media(Kind::Video);
+    }
+    if mime.starts_with("audio/") {
+        return Preview::Media(Kind::Audio);
+    }
+    if let Some(kind) = Kind::media(name) {
+        return Preview::Media(kind);
+    }
+    if is_archive_or_executable(name, mime) {
+        return Preview::None;
+    }
+    if is_text(name, mime) {
+        return Preview::Text;
+    }
+    if let Some(kind) = Kind::binary(name) {
+        return Preview::Media(kind);
+    }
+    Preview::Text
+}
+
+fn is_archive_or_executable(name: &str, mime: &str) -> bool {
     let extension = name
         .rsplit_once('.')
-        .map_or(String::new(), |(_, ext)| ext.to_ascii_lowercase());
-    match extension.as_str() {
-        _ if mime.starts_with("image/") => Some(Visual::Image),
-        _ if mime.starts_with("video/") => Some(Visual::Video),
-        _ if mime == "application/pdf" => Some(Visual::Pdf),
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "heic" | "heif"
-        | "svg" | "ico" => Some(Visual::Image),
-        "pdf" => Some(Visual::Pdf),
-        "mp4" | "mov" | "webm" | "m4v" => Some(Visual::Video),
-        _ => None,
-    }
+        .map_or("", |(_, ext)| ext)
+        .to_ascii_lowercase();
+    matches!(
+        extension.as_str(),
+        "zip"
+            | "rar"
+            | "7z"
+            | "tar"
+            | "gz"
+            | "tgz"
+            | "xz"
+            | "bz2"
+            | "zst"
+            | "iso"
+            | "dmg"
+            | "pkg"
+            | "exe"
+            | "msi"
+            | "dll"
+            | "app"
+            | "dylib"
+            | "so"
+            | "db"
+            | "sqlite"
+            | "sqlite3"
+    ) || matches!(
+        mime,
+        "application/zip"
+            | "application/gzip"
+            | "application/x-tar"
+            | "application/x-7z-compressed"
+    )
 }
 
 fn is_text(name: &str, mime: &str) -> bool {
@@ -161,28 +316,26 @@ pub(crate) fn language(path: &str) -> &str {
         "js" => "javascript",
         "ts" => "typescript",
         "sh" => "bash",
+        ext if ext.eq_ignore_ascii_case("patch") => "diff",
         ext if ext.len() <= 16 && ext.bytes().all(|b| b.is_ascii_alphanumeric()) => ext,
         _ => "",
     }
 }
 
 impl File {
-    pub async fn document(&self, client: &Client) -> Result<Output> {
-        let Source::File(id) = &self.source else {
-            anyhow::bail!("Unsupported file")
-        };
+    pub async fn document(&self, client: &Client) -> Result<gpui::SharedString> {
         ensure!(
             self.bytes <= TEXT_LIMIT as u64,
             "Document too large to preview"
         );
-        let response = Source::response(client, id, false).await?;
-        self.document_body(Source::bytes(response, TEXT_LIMIT).await?)
+        let bytes = self.source.bytes(client, TEXT_LIMIT as u64).await?;
+        Self::document_body(bytes)
     }
 
-    fn document_body(&self, bytes: Vec<u8>) -> Result<Output> {
+    fn document_body(bytes: Vec<u8>) -> Result<gpui::SharedString> {
+        ensure!(bytes.len() <= TEXT_LIMIT, "Document too large to preview");
         ensure!(!bytes.contains(&0), "Binary document");
-        let text = String::from_utf8(bytes)?;
-        Ok(Output::new("Contents", text, language(&self.name)))
+        Ok(String::from_utf8(bytes)?.into())
     }
 }
 
@@ -190,16 +343,55 @@ impl File {
 mod tests {
     use super::*;
     #[test]
+    fn media_uses_the_original_endpoint_and_honors_type_when_names_lack_a_useful_suffix() {
+        for (name, mime, kind) in [
+            ("upload", "APPLICATION/PDF; charset=binary", Kind::Pdf),
+            ("scan.data", "application/pdf", Kind::Pdf),
+            ("clip", "video/quicktime", Kind::Video),
+            ("clip.bin", "video/x-msvideo", Kind::Video),
+            ("diagram", "image/svg+xml", Kind::Svg),
+        ] {
+            let attachment = Attachment {
+                file_id: "id + 1".into(),
+                name: name.into(),
+                kind: "file".into(),
+                mime_type: mime.into(),
+                size_bytes: 123,
+            };
+            let file = File::attachment(&attachment);
+            assert_eq!(file.preview, Preview::Media(kind), "{name}");
+            let request = file.request(kind).unwrap();
+            assert_eq!(request.kind, kind);
+            assert_eq!(Kind::media(&request.name), Some(kind));
+            assert_eq!(file.download_name(), name);
+            assert_eq!(request.size, Some(123));
+            assert_eq!(request.url, "/v1/files/id%20%2B%201");
+            let tab = file.target().unwrap();
+            assert_eq!(crate::media::attachment_id(&tab).as_deref(), Some("id + 1"));
+            assert_eq!(crate::media::attachment_name(&tab), Some(file.name));
+        }
+    }
+
+    #[test]
+    fn inferred_extensions_cannot_add_paths_or_control_characters() {
+        for mime in [
+            "image/../../other.png",
+            "image/dir\\test.png",
+            "image/foo\n.png",
+        ] {
+            let image = preview_name("photo".into(), mime, Preview::Media(Kind::Image));
+            assert_eq!(image, "photo");
+        }
+    }
+
+    #[test]
     fn source_documents_keep_original_bytes_and_reject_binary_content() {
-        let file = File::named("test".into(), "notes.rs".into());
+        let file = File::named(Source::File("test".into()), "notes.rs".into());
         let code = "// 🦐\nfn main() {}\n";
         assert!(file.previewable());
-        assert_eq!(
-            file.document_body(code.as_bytes().to_vec()).unwrap().text,
-            code
-        );
-        assert!(file.document_body(vec![0, 1]).is_err());
-        assert!(file.document_body(vec![0xff]).is_err());
-        assert!(!File::named("zip".into(), "a.zip".into()).previewable());
+        assert_eq!(File::document_body(code.as_bytes().to_vec()).unwrap(), code);
+        assert!(File::document_body(vec![0, 1]).is_err());
+        assert!(File::document_body(vec![0xff]).is_err());
+        assert!(!File::named(Source::File("zip".into()), "a.zip".into()).previewable());
     }
 }

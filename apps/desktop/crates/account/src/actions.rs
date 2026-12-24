@@ -14,8 +14,6 @@ impl AccountPane {
         self.error = Some(error);
     }
     pub(super) fn sign_out(&mut self, manual: bool, cx: &mut Context<Self>) {
-        #[cfg(feature = "relay")]
-        self.close_remotes(cx);
         let Some(session) = self.session.take() else {
             return;
         };
@@ -24,26 +22,8 @@ impl AccountPane {
         if manual {
             self.approval = None
         }
-        cx.emit(AccountEvent::SignedOut);
-        if manual
-            && let Some(machine) = session.local_machine.filter(|machine| machine.managed)
-            && let (Some(local), Some(cloud)) = (self.local.clone(), self.cloud.clone())
-        {
-            self.committing = true;
-            self.run(
-                cx,
-                async move {
-                    local
-                        .deregister(&cloud, &session.token, &machine.id)
-                        .await
-                        .map_err(|_| {
-                            Problem::Message(
-                                "Signed out, but this machine couldn't disconnect from Cloud.",
-                            )
-                        })
-                },
-                |p, result, _| p.error = result.err(),
-            );
+        for event in session.sign_out() {
+            cx.emit(event);
         }
         cx.notify();
     }
@@ -102,7 +82,7 @@ impl AccountPane {
                 self.committing = true;
                 self.run(
                     cx,
-                    async move { cloud.remove("connected-agents", &id, &t).await },
+                    async move { cloud.disconnect_agent(&id, &t).await },
                     |p, r, cx| match r {
                         Ok(()) => p.agents(cx),
                         Err(e) => p.fail(e, cx),

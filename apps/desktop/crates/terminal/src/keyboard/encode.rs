@@ -79,28 +79,31 @@ fn kitty_sequence(
         }
     }
     let name = key.key.as_str();
-    let extended = name
-        .strip_prefix('f')
-        .and_then(|number| number.parse::<u32>().ok())
-        .filter(|number| (13..=35).contains(number))
-        .map(|number| 57376 + number - 13);
+    let extended = match name {
+        "menu" => Some(57363),
+        "printscreen" => Some(57361),
+        "pause" => Some(57362),
+        "scrolllock" => Some(57359),
+        "numlock" => Some(57360),
+        _ => name
+            .strip_prefix('f')
+            .and_then(|number| number.parse::<u32>().ok())
+            .filter(|number| (13..=35).contains(number))
+            .map(|number| 57376 + number - 13),
+    };
     let functional = special.or(extended);
-    let text = key
-        .key_char
-        .as_deref()
-        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control));
-    let option_text = cfg!(target_os = "macos") && m.alt && text.is_some_and(|t| t != name);
-    let produces_text = !m.control && (!m.alt || option_text);
+    let text = printable_text(key);
+    let produces_text = !m.control && (!m.alt || text.is_some());
     if !all && functional.is_none() && produces_text && phase != Phase::Release {
         return None;
     }
 
-    let code = functional.or_else(|| key_code(name))?;
+    let code = functional.or_else(|| character(name).map(u32::from))?;
     let mut sequence = format!("\x1b[{code}");
     if mode.contains(TermMode::REPORT_ALTERNATE_KEYS)
         && m.shift
         && functional.is_none()
-        && let Some(shifted) = text.and_then(|t| t.chars().next())
+        && let Some(shifted) = shifted_character(key, text)
         && shifted as u32 != code
     {
         let _ = write!(sequence, ":{}", shifted as u32);
@@ -127,6 +130,13 @@ fn kitty_sequence(
     Some(sequence)
 }
 
+fn shifted_character(key: &Keystroke, text: Option<&str>) -> Option<char> {
+    if key.modifiers.alt || key.modifiers.control {
+        return character(&key.key).map(|c| c.to_ascii_uppercase());
+    }
+    text?.chars().next()
+}
+
 fn legacy_sequence(key: &Keystroke, special: Option<u32>, modifiers: u8) -> Option<String> {
     let m = key.modifiers;
     let text = match special {
@@ -137,29 +147,36 @@ fn legacy_sequence(key: &Keystroke, special: Option<u32>, modifiers: u8) -> Opti
         }
         Some(code) => char::from_u32(code)?.to_string(),
         None if m.control => {
-            let c = char::from_u32(key_code(&key.key)?)?;
+            let c = character(&key.key)?;
             if let Some(control) = control(c, m.shift) {
                 control.to_string()
             } else {
                 return Some(format!("\x1b[{};{modifiers}u", c as u32));
             }
         }
-        None if m.alt && !cfg!(target_os = "macos") => {
-            let c = char::from_u32(key_code(&key.key)?)?;
-            key.key_char.clone().unwrap_or_else(|| c.to_string())
+        None if m.alt => {
+            let c = character(&key.key)?;
+            let base = if m.shift { c.to_ascii_uppercase() } else { c };
+            printable_text(key).map_or_else(|| base.to_string(), str::to_owned)
         }
         None => return None,
     };
     Some(if m.alt { format!("\x1b{text}") } else { text })
 }
 
-fn key_code(name: &str) -> Option<u32> {
+pub(super) fn printable_text(key: &Keystroke) -> Option<&str> {
+    key.key_char
+        .as_deref()
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+}
+
+pub(super) fn character(name: &str) -> Option<char> {
     if name == "space" {
-        return Some(32);
+        return Some(' ');
     }
     let mut chars = name.chars();
-    let code = chars.next()? as u32;
-    chars.next().is_none().then_some(code)
+    let c = chars.next()?;
+    (chars.next().is_none() && !c.is_control()).then_some(c)
 }
 
 fn control(c: char, shift: bool) -> Option<char> {

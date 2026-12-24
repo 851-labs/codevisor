@@ -5,27 +5,36 @@ pub enum InspectorEvent {
     OpenUrl(String),
     Insert(String),
     OpenSession(String),
+    RenameWorkspace(String),
+    ArchiveWorkspace(String),
+    ShowInChat {
+        session_id: String,
+        tool_use_id: String,
+    },
 }
 
-mod clipboard;
 mod document;
 mod drafts;
 mod editor;
 mod file_pane;
 mod gallery;
 mod git;
-mod keyboard;
+pub mod keyboard;
 mod location;
-mod paths;
-mod preview;
+mod recents;
 mod review;
 mod routes;
 mod sidebar;
-mod transfer;
 mod tree;
-mod widgets;
 
+pub use desktop_media::{attachment_target, clipboard, preview, transfer};
+use desktop_media::{paths, widgets};
 pub use drafts::InspectorProfile;
-pub use file_pane::FilePane;
+pub use file_pane::{FileDeleted, FilePane};
+pub use keyboard::Document;
+pub use recents::FileRecents;
 pub use routes::FileRoute;
-pub use sidebar::{Inspector, InspectorTab};
+pub use sidebar::{
+    BotTranscriptEvent, ChildAgentEvent, ChildAgents, DesktopAction, DesktopEvent, Inspector,
+    InspectorClients, InspectorDisclosure, InspectorTab, LightboxOpen,
+};

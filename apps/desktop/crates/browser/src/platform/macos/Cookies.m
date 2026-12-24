@@ -49,13 +49,38 @@ void cvb_read_cookies(void *handle, void *context, CVBReply reply) {
     }];
 }
 
+static NSMutableDictionary<NSUUID *, dispatch_group_t> *CVBWrites;
+
+void CVBAfterCookieWrites(NSUUID *identifier, dispatch_block_t completion) {
+    dispatch_group_t pending = CVBWrites[identifier];
+    if (pending) dispatch_group_notify(pending, dispatch_get_main_queue(), completion);
+    else completion();
+}
+
+static dispatch_group_t CVBBeginWrite(NSUUID *identifier) {
+    if (!CVBWrites) CVBWrites = [NSMutableDictionary dictionary];
+    dispatch_group_t pending = CVBWrites[identifier] ?: dispatch_group_create();
+    CVBWrites[identifier] = pending;
+    dispatch_group_enter(pending);
+    dispatch_group_notify(pending, dispatch_get_main_queue(), ^{
+        if (CVBWrites[identifier] == pending && !dispatch_group_wait(pending, DISPATCH_TIME_NOW)) {
+            [CVBWrites removeObjectForKey:identifier];
+        }
+    });
+    return pending;
+}
+
 void cvb_apply_cookies(void *handle, const char *json, void *context, CVBReply reply) {
     WKHTTPCookieStore *store = CVBGet(handle).web.configuration.websiteDataStore.httpCookieStore;
+    NSUUID *identifier = nil;
+    if (@available(macOS 14.0, *)) identifier = CVBGet(handle).web.configuration.websiteDataStore.identifier;
+    if (!identifier) { reply(context, NULL); return; }
+    dispatch_group_t pending = CVBBeginWrite(identifier);
     NSData *data = [NSData dataWithBytes:json length:strlen(json)];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         @autoreleasepool {
             NSArray *changes = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-            if (!changes) { reply(context, NULL); return; }
+            if (!changes) { dispatch_group_leave(pending); reply(context, NULL); return; }
             NSMutableArray *remove = [NSMutableArray array];
             NSMutableArray *set = [NSMutableArray array];
             for (NSDictionary *change in changes) {
@@ -78,7 +103,10 @@ void cvb_apply_cookies(void *handle, const char *json, void *context, CVBReply r
                         dispatch_group_enter(group);
                         [store setCookie:cookie completionHandler:^{ dispatch_group_leave(group); }];
                     }
-                    dispatch_group_notify(group, dispatch_get_main_queue(), ^{ reply(context, "true"); });
+                    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+                        dispatch_group_leave(pending);
+                        reply(context, "true");
+                    });
                 });
             });
         }

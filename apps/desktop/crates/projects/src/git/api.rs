@@ -5,15 +5,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use url::Url;
 
-use super::progress::Progress;
-use crate::catalog::Project;
+use super::{checkout::Plan, progress::Progress};
+use crate::{
+    catalog::Project,
+    setup::{Base, Location},
+};
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct CloneRequest {
     pub id: String,
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worktree_base: Option<Base>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_run_location: Option<Location>,
 }
 
 impl CloneRequest {
@@ -22,6 +30,16 @@ impl CloneRequest {
             id,
             url: url.trim().into(),
             name: (!name.trim().is_empty()).then(|| name.trim().to_owned()),
+            worktree_base: None,
+            default_run_location: None,
+        }
+    }
+
+    pub fn from_plan(id: String, plan: &Plan) -> Self {
+        Self {
+            worktree_base: plan.worktree_base.clone(),
+            default_run_location: plan.default_run_location,
+            ..Self::new(id, &plan.url, &plan.name)
         }
     }
 }

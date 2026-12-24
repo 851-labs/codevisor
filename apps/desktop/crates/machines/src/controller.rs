@@ -1,8 +1,11 @@
 use crate::{
-    Lan, MachineEvent, MachinesPane, Page,
+    Lan, MachineEvent, MachineRequest, MachinesPane, Page,
+    enrollment::{Installing, enrollment_failure},
     fields::Values,
     operation::{Done, Operation, failure},
     sandbox::Lifecycle,
+    sandbox_api::Source,
+    setup::{Next, Progress},
 };
 use gpui::{Context, Task};
 
@@ -48,8 +51,29 @@ pub(super) enum FollowUp {
 pub(crate) struct Write {
     pub label: &'static str,
     pub(super) follow_up: FollowUp,
-    saved: Option<Values>,
+    kind: Work,
     _task: Task<()>,
+}
+
+enum Work {
+    SaveProfile(Values),
+    Install(Installing),
+    WaitingForPackages,
+    Other,
+}
+
+impl Write {
+    pub(super) fn stop_message(&self) -> Option<&'static str> {
+        match self.kind {
+            Work::Install(_) => Some(
+                "Stopped waiting for SSH. Installation may have started. Check the machine list before trying again.",
+            ),
+            Work::WaitingForPackages => Some(
+                "Desktop setup paused. Package installation may continue on the machine. Return to its settings to finish setup.",
+            ),
+            _ => None,
+        }
+    }
 }
 
 impl MachinesPane {
@@ -76,23 +100,32 @@ impl MachinesPane {
                     ""
                 };
                 Question::new(
-                    format!("Add “{}” over SSH?", request.ssh),
+                    format!("Add “{}” over SSH?", request.destination()),
                     format!(
-                        "{connected} will install Codevisor on this host and link it to your Cloud account.{desktop}"
+                        "{connected} will install Codevisor on this host and link it to your Cloud account. SSH accepts new host keys automatically and rejects changed keys.{desktop}"
                     ),
                     "Install and Add",
                 )
             }
-            Operation::Join { .. } => Question::new(
+            Operation::Join { code, .. } => Question::new(
                 format!("Join this account on “{connected}”?"),
-                "The account that created this invite will gain access to the machine. Only proceed if you created the invite yourself.",
+                format!(
+                    "The account on {} that created this invite will gain access to this machine and its files. Only continue if you created the invite yourself.{}",
+                    code.origin, code.warning().map_or_else(String::new, |warning| format!("\n\n{warning}"))
+                ),
                 "Join Account",
-            ),
-            Operation::Disconnect(id) => {
-                let name = self.data.machine(id).map_or(id, |m| &m.name);
+            ).dangerous(),
+            Operation::Disconnect(target) => {
+                let name = &target.name;
+                let roles = self.data.held_roles(&target.machine_id);
+                let handoff = if roles.is_empty() {
+                    String::new()
+                } else {
+                    format!(" Cloud will need another machine for {}.", roles.join(", "))
+                };
                 Question::new(
                     format!("Disconnect “{name}”?"),
-                    format!("“{name}” will be signed out of your cloud account. Nothing on the machine itself is changed. Run codevisor auth login there to reconnect it."),
+                    format!("“{name}” will be signed out of your Cloud account.{handoff} Its files will stay in place. Run codevisor auth login there to reconnect it."),
                     "Disconnect Machine",
                 ).dangerous()
             }
@@ -153,6 +186,7 @@ impl MachinesPane {
                 question
             }
             Operation::Connect(_)
+            | Operation::ContinueSetup(_)
             | Operation::Edit { .. }
             | Operation::Save(_)
             | Operation::Lan(_)
@@ -161,12 +195,19 @@ impl MachinesPane {
     }
 
     pub(super) fn request(&mut self, operation: Operation, cx: &mut Context<Self>) {
-        if self.write.is_some() || self.confirmation.is_some() {
+        if self.write.is_some()
+            || self.confirmation.is_some()
+            || matches!(self.page, Page::KeyReview(_))
+        {
             return;
         }
         self.error = None;
+        self.read_error = None;
         self.message = None;
+        self.read = None;
         if let Some(q) = self.question(&operation) {
+            self.scroll = gpui::ScrollHandle::new();
+            self.focus_pending = true;
             self.confirmation = Some(Confirmation {
                 title: q.title,
                 message: q.message,
@@ -182,38 +223,72 @@ impl MachinesPane {
 
     pub(super) fn confirm(&mut self, cx: &mut Context<Self>) {
         if let Some(confirmation) = self.confirmation.take() {
+            self.scroll = gpui::ScrollHandle::new();
+            self.focus_pending = true;
+            if let Operation::Disconnect(target) = &confirmation.operation
+                && self.removal(&target.machine_id).as_ref() != Some(target)
+            {
+                self.error = Some("This machine changed. Refresh before trying again.".into());
+                cx.notify();
+                return;
+            }
             self.execute(confirmation.operation, cx);
         }
     }
 
-    fn execute(&mut self, operation: Operation, cx: &mut Context<Self>) {
-        self.read = None;
-        let label = operation.progress();
-        let saved = match &self.page {
-            Page::Editor(editor)
-                if editor.editing_profile() && matches!(operation, Operation::Save(_)) =>
-            {
-                Some(editor.draft.clone())
-            }
+    pub(super) fn installing(&self) -> Option<&Installing> {
+        match &self.write.as_ref()?.kind {
+            Work::Install(installation) => Some(installation),
             _ => None,
+        }
+    }
+
+    fn execute(&mut self, operation: Operation, cx: &mut Context<Self>) {
+        let Some(source) = Source::for_operation(&operation, &self.data, self.api.cloud.is_some())
+        else {
+            self.error = Some("This item has changed. Refresh and try again.".into());
+            cx.notify();
+            return;
+        };
+        let label = operation.progress();
+        let kind = match (&self.page, &operation) {
+            (Page::Editor(editor), Operation::Save(_)) if editor.editing_profile() => {
+                Work::SaveProfile(editor.draft.clone())
+            }
+            (_, Operation::Add(request)) => {
+                self.tick_seconds(cx);
+                Work::Install(Installing::new(request))
+            }
+            (_, Operation::ContinueSetup(Progress::Wait(_))) => Work::WaitingForPackages,
+            _ => Work::Other,
         };
         let fallback = match operation {
             Operation::Connect(_) => "Couldn’t connect to this Codevisor server.",
-            Operation::Add(_) => {
-                "Couldn’t add this machine. Check the SSH destination, key and firewall."
+            Operation::Join { .. } => {
+                "Couldn’t join this account. Check the connection and use a fresh one-time invite."
             }
+            Operation::Invite => "Couldn’t create an invite. Check the server’s Cloud connection.",
+            Operation::Disconnect(_) => {
+                "Couldn’t disconnect this machine. Refresh its details before trying again."
+            }
+            Operation::Create(_) => "Couldn’t create the sandbox. Check the profile and project.",
             _ => "Couldn’t complete this action.",
         };
         let task = desktop_ui::run(
             cx,
-            operation.run(self.api.clone()),
+            operation.run(self.api.clone(), source),
             move |pane, result, cx| {
                 let Some(work) = pane.write.take() else {
                     return;
                 };
+                pane.ticker = None;
                 match result {
                     Err(error) => {
-                        pane.error = Some(failure(&error, fallback));
+                        pane.focus_pending = true;
+                        pane.error = Some(match work.kind {
+                            Work::Install(_) => enrollment_failure(&error),
+                            _ => failure(&error, fallback),
+                        });
                     }
                     Ok(done) => pane.completed(done, work, cx),
                 }
@@ -221,7 +296,7 @@ impl MachinesPane {
         );
         self.write = Some(Write {
             label,
-            saved,
+            kind,
             follow_up: FollowUp::Stay,
             _task: task,
         });
@@ -236,32 +311,54 @@ impl MachinesPane {
                 return;
             }
             Done::Invite(invite) => return self.show_invite(invite, cx),
+            Done::Joined => {
+                self.home(cx);
+                self.message = Some(
+                    "Machine registered. Check Codevisor Cloud below for connection status.".into(),
+                );
+            }
             Done::Choose(field) => {
+                self.focus_pending = true;
                 if let Page::Editor(editor) = &mut self.page {
                     editor.offer(*field);
                 }
                 return;
             }
             Done::Refused(invalid) => {
+                self.focus_pending = true;
                 if let Page::Editor(editor) = &mut self.page {
                     editor.refuse(invalid);
                 }
                 return;
             }
             Done::Added(added) => {
-                self.home(cx);
-                self.message = Some(added.message());
+                self.show(Page::Added(added), cx);
+                self.refresh(cx);
             }
-            Done::Disconnected(roster) => {
-                self.data.machines = roster.machines;
+            Done::Disconnected(target) => {
+                self.data.machines.retain(|m| m.id != target.machine_id);
+                if let Some(device_id) = target.device_id {
+                    cx.emit(MachineRequest::Disconnected { device_id });
+                }
                 self.home(cx);
+                self.message = Some(format!("Disconnected {}.", target.name));
             }
-            Done::Lan { enabled, denied } => self.lan = Some(Lan { enabled, denied }),
+            Done::Lan { enabled, denied } => {
+                self.lan = Some(Lan { enabled, denied });
+                cx.emit(MachineRequest::DirectPathsChanged(enabled));
+            }
             Done::Desktop(outcome) => {
                 self.detail.desktop = Some(outcome.status);
-                self.error = outcome.failure.map(String::from);
-                if let Some(next) = outcome.ask {
-                    self.request(Operation::Desktop(next), cx);
+                match outcome.next {
+                    Next::Ask(next) => return self.request(Operation::Desktop(next), cx),
+                    Next::Continue(progress) => {
+                        return self.execute(Operation::ContinueSetup(progress), cx);
+                    }
+                    Next::Fail(message) => self.error = Some(message.into()),
+                    Next::Ready => {
+                        self.refresh(cx);
+                        self.resume_polling(cx);
+                    }
                 }
             }
             Done::Enabled(consent) => {
@@ -294,14 +391,27 @@ impl MachinesPane {
                 self.data.sandboxes.insert(0, *sandbox);
                 self.open_sandbox(id, cx);
             }
-            Done::Updated if matches!(self.page, Page::Sandbox { .. }) => self.refresh(cx),
-            Done::Updated | Done::DeletedSandbox => self.home(cx),
+            Done::ChangedSandbox(sandbox) => {
+                if let Some(previous) = self.data.sandboxes.iter_mut().find(|s| s.id == sandbox.id)
+                {
+                    *previous = *sandbox;
+                }
+                self.refresh(cx);
+                self.resume_polling(cx);
+            }
+            Done::DeletedSandbox(id) => {
+                self.data.sandboxes.retain(|s| s.id != id);
+                self.home(cx);
+                self.message =
+                    Some("Destruction requested. Check the sandbox list for progress.".into());
+            }
+            Done::Updated => self.home(cx),
         }
         cx.emit(MachineEvent::Changed);
     }
 
     fn profile_saved(&mut self, work: Write, cx: &mut Context<Self>) {
-        let (Some(saved), Page::Editor(editor)) = (work.saved, &mut self.page) else {
+        let (Work::SaveProfile(saved), Page::Editor(editor)) = (work.kind, &mut self.page) else {
             self.home(cx);
             return;
         };

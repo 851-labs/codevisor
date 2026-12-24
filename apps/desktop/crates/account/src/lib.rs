@@ -1,6 +1,7 @@
 mod actions;
 mod api;
 mod approval;
+mod browser;
 mod email;
 mod error;
 mod forms;
@@ -24,6 +25,7 @@ mod view;
 
 use api::{Agent, Agents, Cloud, Provider, Token, User};
 use approval::{Approval, Decision};
+use browser::Browser;
 use email::Step;
 use error::{Problem, Result};
 use forms::Form;
@@ -43,13 +45,49 @@ pub fn canonical_origin(address: &str) -> Option<String> {
 }
 
 pub fn persistent_origin(address: &str) -> bool {
-    Origin::parse(address)
-        .is_ok_and(|origin| !origin.is_local() && origin.as_str().starts_with("https://"))
+    Origin::parse(address).is_ok_and(|origin| origin.is_persistent())
+}
+
+#[derive(Clone, Default, Eq, PartialEq)]
+pub struct MachineAccess {
+    pub local_device_id: Option<String>,
+    pub changed_keys: std::collections::BTreeSet<String>,
+}
+
+#[cfg(not(feature = "relay"))]
+impl AccountPane {
+    pub fn machine_access(&self) -> Option<MachineAccess> {
+        None
+    }
+
+    pub fn owns_connection(&self, _: &str, _: desktop_core::ConnectionId) -> bool {
+        false
+    }
+
+    pub fn reconnect_candidates(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn reconnect_machine(&mut self, _: &str, _: &mut Context<Self>) -> bool {
+        false
+    }
+
+    pub fn review_machine_key(&mut self, _: &str, _: &mut Context<Self>) -> bool {
+        false
+    }
+
+    pub fn connect_machine(&mut self, _: &str, _: Option<&str>, _: &mut Context<Self>) -> bool {
+        false
+    }
 }
 
 #[derive(Clone)]
 pub enum AccountEvent {
     SignedIn {
+        origin: String,
+        token: String,
+    },
+    Restored {
         origin: String,
         token: String,
     },
@@ -65,6 +103,7 @@ impl std::fmt::Debug for AccountEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::SignedIn { .. } => "SignedIn [redacted]",
+            Self::Restored { .. } => "Restored [redacted]",
             Self::ConnectRemote { .. } => "ConnectRemote [redacted]",
             Self::DisconnectRemote(_) => "DisconnectRemote [redacted]",
             Self::SignedOut => "SignedOut",
@@ -81,7 +120,7 @@ impl Focusable for AccountPane {
 
 pub struct AccountPane {
     origin: Result<Origin>,
-    scheme: String,
+    scheme: Option<String>,
     cloud: Option<Cloud>,
     pending_restore: Option<Token>,
     local: Option<Local>,
@@ -122,22 +161,12 @@ enum Page {
     Trust(pins::Review),
     Delete,
 }
-struct Browser {
-    link: bool,
-    left: bool,
-    grace: Option<Task<()>>,
-}
 
 impl AccountPane {
     pub fn new(origin: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut pane = Self {
             origin: Origin::parse(&origin),
-            scheme: if cfg!(debug_assertions) {
-                "codevisor-dev"
-            } else {
-                "codevisor"
-            }
-            .into(),
+            scheme: None,
             cloud: None,
             pending_restore: None,
             local: None,
@@ -155,32 +184,18 @@ impl AccountPane {
             error: None,
             focus: cx.focus_handle(),
         };
-        cx.observe_window_activation(window, |pane, window, cx| {
-            let Some(wait) = &mut pane.browser else {
-                return;
-            };
-            if !window.is_window_active() {
-                wait.left = true;
-                wait.grace = None
-            } else if wait.left && wait.grace.is_none() {
-                wait.grace = Some(cx.spawn(async move |weak, cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(2))
-                        .await;
-                    let _ = weak.update(cx, |p, cx| {
-                        p.browser = None;
-                        cx.notify()
-                    });
-                }));
-            }
-        })
-        .detach();
+        cx.observe_window_activation(window, Self::browser_activation)
+            .detach();
         pane.discover(cx);
         pane
     }
 
+    fn can_persist(&self) -> bool {
+        self.origin.as_ref().is_ok_and(Origin::is_persistent)
+    }
+
     pub fn set_device_identity(&mut self, identity: DeviceIdentity) -> bool {
-        if self.identity.is_some() || self.committing {
+        if !self.can_persist() || self.identity.is_some() || self.committing {
             return false;
         }
         self.identity = Some(Arc::new(identity));
@@ -192,14 +207,16 @@ impl AccountPane {
         F: Fn() -> Fut + Send + Sync + 'static,
         Fut: Future<Output = anyhow::Result<Identity>> + Send + 'static,
     {
-        self.load_identity = Some(Arc::new(move || Box::pin(load())));
+        if self.can_persist() {
+            self.load_identity = Some(Arc::new(move || Box::pin(load())));
+        }
     }
 
     pub fn set_callback_scheme(&mut self, scheme: &str) -> bool {
-        if self.browser.is_some() || !links::valid_scheme(scheme) {
+        if self.busy() && self.cloud.is_some() || !links::valid_scheme(scheme) {
             return false;
         }
-        self.scheme = scheme.to_owned();
+        self.scheme = Some(scheme.to_owned());
         true
     }
     pub fn set_local_client(&mut self, client: desktop_core::Client) -> bool {
@@ -221,18 +238,10 @@ impl AccountPane {
     }
 
     pub fn handle_url(&mut self, raw: &str, cx: &mut Context<Self>) -> bool {
-        let Ok(url) = Url::parse(raw) else {
-            return false;
-        };
-        if let Some(callback) = Callback::parse(&url, &self.scheme) {
-            let Some(wait) = self.browser.take() else {
-                return false;
-            };
-            self.complete_browser(callback, wait.link, cx);
-            cx.notify();
+        if self.receive_link(raw, cx) {
             return true;
         }
-        let Some(link) = DeviceLink::parse(&url) else {
+        let Some(link) = DeviceLink::parse(raw) else {
             return false;
         };
         if !matches!(self.page, Page::Home)
@@ -297,61 +306,8 @@ impl AccountPane {
                 },
                 Self::adopt,
             ),
-            Provider::GitHub | Provider::Apple => {
-                let scheme = self.scheme.clone();
-                let token = self.session.as_ref().map(|s| s.token.clone());
-                let link = token.is_some();
-                self.run(
-                    cx,
-                    async move {
-                        let ott = match token {
-                            Some(token) => Some(cloud.link_token(&token).await?),
-                            None => None,
-                        };
-                        cloud
-                            .origin
-                            .browser_url(&scheme, provider, ott.as_ref().map(Token::value))
-                    },
-                    move |pane, result, cx| match result {
-                        Ok(url) => {
-                            pane.browser = Some(Browser {
-                                link,
-                                left: false,
-                                grace: None,
-                            });
-                            cx.open_url(url.as_str())
-                        }
-                        Err(e) => pane.fail(e, cx),
-                    },
-                );
-            }
+            Provider::GitHub | Provider::Apple => self.browser_sign_in(cloud, provider, cx),
             _ => {}
         }
-    }
-
-    fn complete_browser(&mut self, callback: Callback, link: bool, cx: &mut Context<Self>) {
-        let Some(cloud) = self.cloud.clone() else {
-            return;
-        };
-        let Callback::Token(ott) = callback else {
-            self.error = Some(if link { Problem::Link } else { Problem::SignIn });
-            return;
-        };
-        self.run(
-            cx,
-            async move { cloud.verify(ott).await },
-            move |pane, result, cx| {
-                if !link {
-                    pane.adopt(result, cx);
-                    return;
-                }
-                match (&pane.session, result) {
-                    (Some(session), Ok(token)) if token.value() == session.token.value() => {
-                        pane.accounts(cx)
-                    }
-                    _ => pane.error = Some(Problem::Link),
-                }
-            },
-        );
     }
 }

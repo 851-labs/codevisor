@@ -1,15 +1,18 @@
+mod attachments;
+mod paths;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
+
 use crate::{launch::LaunchDraft, profile};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use desktop_chat::ComposerDraft;
+pub use recovery::clear_backups;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+#[cfg(test)]
+use std::path::Path;
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use tokio::{sync::watch, task::JoinHandle};
-use uuid::Uuid;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,29 +24,49 @@ struct MachineDrafts {
 
 type Database = BTreeMap<String, MachineDrafts>;
 
+const DATABASE: &str = "drafts.json";
+const ATTACHMENTS: &str = "attachments";
+
 #[derive(Default)]
 struct Pending {
+    generation: u64,
+    revision: u64,
     data: Database,
     flush: bool,
 }
 
 #[derive(Clone)]
 pub struct Drafts {
+    generation: u64,
     pending: watch::Sender<Pending>,
+    receipts: profile::Receipts,
+    profile: profile::Directory,
     pub attachments: PathBuf,
 }
 
 impl Drafts {
+    #[cfg(test)]
     pub fn load(directory: &Path) -> Result<(Self, JoinHandle<()>)> {
-        let file = directory.join("drafts.json");
-        let attachments = directory.join("attachments");
-        let data = read(&file)?;
-        remove_orphans(&attachments, &data);
-        let (pending, receiver) = watch::channel(Pending { data, flush: false });
-        let writer = desktop_core::spawn(persist(file, receiver));
+        Self::open(profile::Directory::for_draft_test(directory)?)
+    }
+
+    pub(crate) fn open(profile: profile::Directory) -> Result<(Self, JoinHandle<()>)> {
+        let root = profile.checked()?;
+        let attachments = root.join(ATTACHMENTS);
+        let data = recovery::load(root)?;
+        let (pending, receiver) = watch::channel(Pending {
+            data,
+            ..Default::default()
+        });
+        let receipts = profile::Receipts::default();
+        receipts.record(0, true);
+        let writer = desktop_core::spawn(persist(profile.clone(), receiver, receipts.clone()));
         Ok((
             Self {
+                generation: 0,
                 pending,
+                receipts,
+                profile,
                 attachments,
             },
             writer,
@@ -52,6 +75,9 @@ impl Drafts {
 
     pub fn launcher(&self, machine: &str, pane: Option<&str>) -> Option<LaunchDraft> {
         let saved = self.pending.borrow();
+        if saved.generation != self.generation {
+            return None;
+        }
         let drafts = saved.data.get(machine)?;
         match pane {
             Some(id) => drafts.panes.get(id).cloned(),
@@ -61,6 +87,9 @@ impl Drafts {
 
     pub fn save_launcher(&self, machine: &str, pane: Option<&str>, draft: Option<LaunchDraft>) {
         self.pending.send_if_modified(|pending| {
+            if pending.generation != self.generation {
+                return false;
+            }
             let machine = pending.data.entry(machine.to_owned()).or_default();
             let clear = draft.is_none();
             let previous = match (pane, &draft) {
@@ -71,23 +100,25 @@ impl Drafts {
             if draft == previous {
                 return false;
             }
+            pending.revision += 1;
             pending.flush = clear;
             true
         });
     }
 
     pub fn chat(&self, machine: &str, session: &str) -> Option<ComposerDraft> {
-        self.pending
-            .borrow()
-            .data
-            .get(machine)?
-            .chats
-            .get(session)
-            .cloned()
+        let saved = self.pending.borrow();
+        if saved.generation != self.generation {
+            return None;
+        }
+        saved.data.get(machine)?.chats.get(session).cloned()
     }
 
     pub fn save_chat(&self, machine: &str, session: &str, draft: &ComposerDraft) {
         self.pending.send_if_modified(|pending| {
+            if pending.generation != self.generation {
+                return false;
+            }
             let chats = &mut pending.data.entry(machine.to_owned()).or_default().chats;
             if draft.is_empty() {
                 if chats.remove(session).is_none() {
@@ -101,62 +132,59 @@ impl Drafts {
                 chats.insert(session.to_owned(), draft.clone());
                 pending.flush = false;
             }
+            pending.revision += 1;
             true
         });
     }
 
-    pub fn clear(&self) {
-        self.pending.send_replace(Pending {
-            data: Database::new(),
-            flush: true,
+    pub fn clear(&mut self) -> Result<()> {
+        self.generation += 1;
+        self.pending.send_modify(|pending| {
+            *pending = Pending {
+                generation: self.generation,
+                revision: pending.revision + 1,
+                data: Database::new(),
+                flush: true,
+            };
         });
-        let attachments = self.attachments.clone();
-        desktop_core::spawn(async move {
-            let _ = tokio::fs::remove_dir_all(attachments).await;
-        });
+        recovery::stage_reset(self.profile.checked()?)
     }
-}
 
-fn read(file: &Path) -> Result<Database> {
-    if !file.try_exists()? {
-        return Ok(Database::new());
+    pub fn cleared(&self) -> impl Future<Output = Result<()>> + use<> {
+        self.receipts.wait(self.pending.borrow().revision)
     }
-    let bytes = fs::read(file).context("Could not read composer drafts")?;
-    match serde_json::from_slice(&bytes) {
-        Ok(data) => Ok(data),
-        Err(_) => {
-            let backup = file.with_extension(format!("{}.unreadable", Uuid::new_v4()));
-            fs::rename(file, &backup).context("Could not preserve unreadable drafts")?;
-            let attachments = file.with_file_name("attachments");
-            if attachments.try_exists()? {
-                fs::rename(attachments, backup.with_extension("attachments"))
-                    .context("Could not preserve unreadable attachments")?;
+
+    pub fn checkpoint(&self) -> impl Future<Output = Result<()>> + use<> {
+        let mut revision = None;
+        self.pending.send_if_modified(|pending| {
+            if pending.generation != self.generation {
+                return false;
             }
-            eprintln!("The unreadable drafts file was retained in the desktop profile.");
-            Ok(Database::new())
+            pending.revision += 1;
+            pending.flush = true;
+            revision = Some(pending.revision);
+            true
+        });
+        let receipt = self.receipts.wait(revision.unwrap_or_default());
+        let generation = self.generation;
+        let pending = self.pending.subscribe();
+        async move {
+            anyhow::ensure!(revision.is_some(), "This draft was reset.");
+            receipt.await?;
+            anyhow::ensure!(
+                pending.borrow().generation == generation,
+                "This draft was reset."
+            );
+            Ok(())
         }
     }
 }
 
-fn remove_orphans(directory: &Path, data: &Database) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    let ids: BTreeSet<_> = data
-        .values()
-        .flat_map(|m| m.home.iter().chain(m.panes.values()))
-        .flat_map(|draft| draft.files.iter().map(|file| file.id))
-        .collect();
-    for entry in entries.flatten() {
-        if let Ok(id) = Uuid::parse_str(&entry.file_name().to_string_lossy())
-            && !ids.contains(&id)
-        {
-            let _ = fs::remove_dir_all(entry.path());
-        }
-    }
-}
-
-async fn persist(file: PathBuf, mut receiver: watch::Receiver<Pending>) {
+async fn persist(
+    profile: profile::Directory,
+    mut receiver: watch::Receiver<Pending>,
+    receipts: profile::Receipts,
+) {
     while receiver.changed().await.is_ok() {
         if !receiver.borrow().flush {
             let delay = tokio::time::sleep(Duration::from_millis(200));
@@ -172,19 +200,102 @@ async fn persist(file: PathBuf, mut receiver: watch::Receiver<Pending>) {
                 }
             }
         }
-        let data = receiver.borrow_and_update().data.clone();
-        let path = file.clone();
-        match tokio::task::spawn_blocking(move || profile::write(&data, &path)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => eprintln!("Could not save composer drafts. {error}"),
-            Err(error) => eprintln!("Composer draft writer stopped. {error}"),
+        let (revision, data) = {
+            let pending = receiver.borrow_and_update();
+            (pending.revision, pending.data.clone())
+        };
+        let root = profile.clone();
+        let result =
+            tokio::task::spawn_blocking(move || paths::write_database(&data, root.checked()?))
+                .await;
+        if let Ok(Err(error)) = &result {
+            eprintln!("Could not save composer drafts. {error}");
         }
+        receipts.record(revision, matches!(result, Ok(Ok(()))));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use uuid::Uuid;
+
+    fn read(path: &Path) -> Result<Database> {
+        Ok(serde_json::from_slice(&fs::read(path)?)?)
+    }
+
+    #[tokio::test]
+    async fn a_checkpoint_waits_for_durable_storage_and_reset_cancels_old_senders() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (mut store, writer) = Drafts::load(temp.path())?;
+        let mut launch = LaunchDraft::default();
+        launch.text = "before network work".into();
+        store.save_launcher("s", None, Some(launch));
+        store.checkpoint().await?;
+        assert_eq!(
+            read(&temp.path().join(DATABASE))?["s"]
+                .home
+                .as_ref()
+                .unwrap()
+                .text,
+            "before network work"
+        );
+        let old = store.clone();
+        let saving = store.checkpoint();
+        store.clear()?;
+        store.cleared().await?;
+        assert!(saving.await.is_err());
+        assert!(old.checkpoint().await.is_err());
+        store.checkpoint().await?;
+        assert!(read(&temp.path().join(DATABASE))?.is_empty());
+        drop((old, store));
+        writer.await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reset_removes_only_owned_backups_and_drops_late_edits() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("drafts.json"), "not valid")?;
+        let unrelated = root.join("attachments/unrelated");
+        fs::create_dir_all(&unrelated)?;
+        fs::write(unrelated.join("notes.txt"), "old")?;
+        let old = root.join("attachments").join(Uuid::new_v4().to_string());
+        fs::create_dir(&old)?;
+        fs::write(old.join("old"), "old")?;
+        fs::write(root.join("drafts.backup.unreadable"), "unrelated")?;
+        let (mut drafts, saved) = Drafts::load(root)?;
+        let latest = drafts.attachments.join(Uuid::new_v4().to_string());
+        fs::create_dir(&latest)?;
+        fs::write(latest.join("latest"), "before")?;
+        let stale = drafts.clone();
+        drafts.clear()?;
+        drafts.cleared().await?;
+        assert!(read(&root.join("drafts.json"))?.is_empty());
+        assert!(!latest.exists());
+        assert!(!old.exists());
+        assert_eq!(fs::read(unrelated.join("notes.txt"))?, b"old");
+        fs::write(drafts.attachments.join("new"), "after")?;
+        clear_backups(root)?;
+        let draft = || serde_json::from_value(serde_json::json!({"text":"test"})).unwrap();
+        stale.save_launcher("old", None, Some(draft()));
+        drafts.save_launcher("new", None, Some(draft()));
+        assert!(stale.launcher("new", None).is_none());
+        drop((stale, drafts));
+        saved.await?;
+        let data = read(&root.join("drafts.json"))?;
+        assert!(!data.contains_key("old"));
+        assert_eq!(data["new"].home.as_ref().unwrap().text, "test");
+        assert_eq!(fs::read_dir(root)?.count(), 3);
+        assert_eq!(fs::read(root.join("attachments/new"))?, b"after");
+        assert_eq!(
+            fs::read(root.join("drafts.backup.unreadable"))?,
+            b"unrelated"
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn last_edit_is_flushed_on_drop_and_disjoint_across_machines_and_panes() -> Result<()> {

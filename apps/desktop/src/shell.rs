@@ -1,6 +1,14 @@
 mod account;
 mod connections;
+mod machines;
+pub(crate) use machines::Routes;
+mod onboarding;
+mod readiness;
 mod remember;
+mod reset;
+mod settings;
+mod shutdown;
+pub(crate) mod tray;
 
 use crate::overlay::Overlay;
 use crate::{
@@ -27,6 +35,11 @@ use gpui_kit_assets::IconName;
 use std::env;
 
 pub struct Shell {
+    history: crate::desk::history::WindowHistory,
+    settings: Option<gpui::WeakEntity<crate::desk::settings::Scene>>,
+    guide: onboarding::Guide,
+    metrics: Option<Entity<crate::metrics::DebugMetrics>>,
+    tray: Option<Task<()>>,
     #[cfg(feature = "voice")]
     calls: Entity<desktop_voice::VoiceCallCenter>,
     notifications: desktop_notifications::ChatNotificationManager,
@@ -34,6 +47,7 @@ pub struct Shell {
     address: Entity<InputState>,
     token: Entity<InputState>,
     desks: Vec<Server>,
+    machines: machines::Machines,
     account: Option<Entity<AccountPane>>,
     cloud: Option<CloudAccess>,
     showing_account: bool,
@@ -41,23 +55,38 @@ pub struct Shell {
     connecting: Option<ConnectionAttempt>,
     error: Option<String>,
     remember: bool,
+    resetting: bool,
+    reset_error: Option<String>,
     restoring_cloud: Option<Task<()>>,
-    credential_warning: Option<String>,
+    warning: Option<String>,
 }
 
 impl Shell {
+    fn toggle_metrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.metrics.take().is_none() {
+            self.metrics = Some(cx.new(|cx| crate::metrics::DebugMetrics::new(window, cx)));
+        }
+        if let Some(index) = self.current {
+            self.desks[index].desk.update(cx, |desk, cx| {
+                desk.set_debug_visible(self.metrics.is_some(), cx)
+            });
+        }
+        cx.notify();
+    }
+
     pub fn new(
         profile: Profile,
         mut callbacks: tokio::sync::mpsc::Receiver<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        tray::register(window, cx);
         cx.spawn_in(window, async move |weak, cx| {
             while let Some(url) = callbacks.recv().await {
                 let result = cx.update(|w, cx| {
                     weak.update(cx, |shell, cx| {
                         if shell.receive_callback(&url, w, cx) {
-                            w.activate_window();
+                            tray::show(w, cx);
                         }
                     })
                 });
@@ -92,6 +121,8 @@ impl Shell {
             })
             .detach();
         }
+        cx.observe_window_activation(window, |_, _, cx| cx.notify())
+            .detach();
         cx.observe_window_appearance(window, |this, _, cx| {
             if !matches!(
                 this.profile.read(cx).preferences.settings.theme.as_str(),
@@ -101,14 +132,21 @@ impl Shell {
             }
         })
         .detach();
+        desktop_bots::MachineFavorites::install(&profile.dir, cx);
+        desktop_settings::SettingsPane::configure_plugin_consent(&profile.dir, cx);
         let (notifications, mut activations) =
-            desktop_notifications::ChatNotificationManager::new();
+            desktop_notifications::ChatNotificationManager::for_profile(&profile.dir);
+        desktop_settings::SettingsPane::configure_notifications(
+            &profile.dir,
+            notifications.clone(),
+            cx,
+        );
         cx.spawn_in(window, async move |weak, cx| {
             while let Some(target) = activations.recv().await {
                 let result = cx.update(|window, cx| {
                     weak.update(cx, |shell, cx| {
                         if shell.open_session(&target.server_id, &target.session_id, window, cx) {
-                            window.activate_window();
+                            tray::show(window, cx);
                             cx.notify();
                         }
                     })
@@ -120,7 +158,26 @@ impl Shell {
         })
         .detach();
         #[cfg(feature = "voice")]
-        let calls = cx.new(desktop_voice::VoiceCallCenter::new);
+        let calls = cx.new(|cx| {
+            let mut calls = desktop_voice::VoiceCallCenter::new(cx);
+            if let Some([x, y]) = profile.preferences.voice_panel {
+                calls.restore_position(desktop_voice::PanelPosition { x, y });
+            }
+            calls
+        });
+        #[cfg(feature = "voice")]
+        cx.subscribe(
+            &calls,
+            |shell, _, point: &desktop_voice::PanelPosition, cx| {
+                if point.x.is_finite() && point.y.is_finite() {
+                    shell.profile.update(cx, |profile, _| {
+                        profile.preferences.voice_panel = Some([point.x, point.y]);
+                        profile.save();
+                    });
+                }
+            },
+        )
+        .detach();
         #[cfg(feature = "voice")]
         cx.subscribe_in(
             &calls,
@@ -132,7 +189,7 @@ impl Shell {
                     .position(|server| server.desk.read(cx).machine_id() == event.server_id)
                 {
                     this.select(Some(index), w, cx);
-                    w.activate_window();
+                    tray::show(w, cx);
                     this.desks[index]
                         .desk
                         .update(cx, |desk, cx| desk.pick_session(&event.session_id, w, cx));
@@ -140,12 +197,6 @@ impl Shell {
             },
         )
         .detach();
-        let shell_handle = cx.weak_entity();
-        window.on_window_should_close(cx, move |w, cx| {
-            shell_handle
-                .update(cx, |shell, cx| shell.can_close(w, cx))
-                .unwrap_or(true)
-        });
         cx.set_global(profile.preferences.project_choices.clone());
         cx.observe_global::<desktop_projects::ProjectPreferences>(|shell, cx| {
             let projects = cx.global::<desktop_projects::ProjectPreferences>().clone();
@@ -158,6 +209,11 @@ impl Shell {
         })
         .detach();
         let mut shell = Self {
+            history: Default::default(),
+            settings: None,
+            guide: onboarding::Guide::default(),
+            tray: None,
+            metrics: None,
             #[cfg(feature = "voice")]
             calls,
             notifications,
@@ -165,6 +221,7 @@ impl Shell {
             address,
             token,
             desks: Vec::new(),
+            machines: Default::default(),
             account: None,
             cloud: None,
             showing_account: false,
@@ -172,13 +229,31 @@ impl Shell {
             connecting: None,
             error: None,
             remember: false,
+            resetting: false,
+            reset_error: None,
             restoring_cloud: None,
-            credential_warning: None,
+            warning: None,
         };
+        shell.route_shutdown(window, cx);
+        if shell.profile.read(cx).reset_pending() {
+            shell.reset(window, cx);
+            return shell;
+        }
+        shell.retry_deletions(cx);
+        if shell.profile.read(cx).preferences.settings.menu_bar_mode {
+            shell.menu_bar_mode(true, window, cx);
+        }
+        if env::var_os("CODEVISOR_DESKTOP_WELCOME").is_some() {
+            shell.show_setup(window, cx);
+            return shell;
+        }
         shell.restore_account(window, cx);
         if let Some(server) = automatic {
             shell.connect(server, env::var("CODEVISOR_DESKTOP_TOKEN").ok(), window, cx);
-        } else if !shell.resume_server(window, cx) {
+        } else if !shell.resume_server(window, cx)
+            && (env::var_os("CODEVISOR_DESKTOP_PICK_SERVER").is_some()
+                || !shell.welcome(window, cx))
+        {
             shell
                 .address
                 .update(cx, |input, cx| input.focus(window, cx));
@@ -186,37 +261,8 @@ impl Shell {
         shell
     }
 
-    fn can_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        if crate::confirm::active(cx) {
-            return false;
-        }
-        let preferences = &self.profile.read(cx).preferences;
-        if !crate::confirm::confirm_quit(
-            cfg!(debug_assertions),
-            !preferences.servers.is_empty() || !self.desks.is_empty(),
-            preferences.settings.confirm_before_quitting,
-        ) {
-            return true;
-        }
-        crate::confirm::ask(
-            crate::confirm::Question::Quit,
-            w,
-            cx,
-            |shell, suppress, w, cx| {
-                if suppress {
-                    shell.profile.update(cx, |profile, _| {
-                        profile.preferences.settings.confirm_before_quitting = false;
-                        profile.save();
-                    });
-                }
-                w.remove_window();
-            },
-        );
-        false
-    }
-
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.connecting.is_some() {
+        if self.resetting || self.connecting.is_some() {
             return;
         }
         let address = self.address.read(cx).value().to_string();
@@ -308,20 +354,57 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if let Some(index) = self.current {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let standalone = self.guide.pane.is_some() || self.current.is_none();
+        let menu = if self.resetting {
+            crate::desk::menu::State::default().render(window, cx)
+        } else if standalone {
+            crate::desk::menu::State::shell_window().render(window, cx)
+        } else {
+            None
+        };
+        let body = if self.resetting {
+            column()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .bg(cx.theme().background)
+                .gap(px(12.))
+                .child(muted(
+                    self.reset_error
+                        .clone()
+                        .unwrap_or_else(|| "Clearing local app data…".into()),
+                    cx,
+                ))
+                .when(self.reset_error.is_some(), |panel| {
+                    panel.child(
+                        Button::new("retry-reset")
+                            .label("Retry")
+                            .on_click(cx.listener(|shell, _, w, cx| shell.reset(w, cx))),
+                    )
+                })
+                .into_any_element()
+        } else if let Some(guide) = &self.guide.pane {
+            guide.clone().into_any_element()
+        } else if let Some(index) = self.current {
             self.desks[index].desk.clone().into_any_element()
         } else {
             self.form(cx).into_any_element()
         };
-        div()
+        column()
             .relative()
             .size_full()
-            .on_action(cx.listener(|shell, _: &crate::desk::menu::Quit, w, cx| {
-                if shell.can_close(w, cx) {
-                    w.remove_window();
-                }
-            }))
+            .when(standalone && !self.resetting, |root| {
+                root.key_context("Desktop")
+                    .on_action(cx.listener(Self::app_command))
+            })
+            .on_action(
+                cx.listener(|shell, _: &crate::desk::menu::ShowSetup, w, cx| {
+                    if !shell.resetting {
+                        shell.show_setup(w, cx);
+                    }
+                }),
+            )
             .on_action(|_: &crate::desk::menu::About, w, cx| {
                 let _response = w.prompt(
                     gpui::PromptLevel::Info,
@@ -338,14 +421,13 @@ impl Render for Shell {
             .on_action(|_: &crate::desk::menu::Minimize, w, _| w.minimize_window())
             .on_action(|_: &crate::desk::menu::Zoom, w, _| w.zoom_window())
             .on_action(|_: &crate::desk::menu::FullScreen, w, _| w.toggle_fullscreen())
-            .child(body)
-            .when_some(self.credential_warning.clone(), |d, warning| {
+            .children(menu)
+            .child(div().relative().flex_1().min_h_0().w_full().child(body))
+            .when_some(self.warning.clone(), |d, warning| {
                 d.child(
                     row()
-                        .absolute()
-                        .bottom_2()
-                        .left_2()
-                        .right_2()
+                        .flex_none()
+                        .w_full()
                         .rounded_lg()
                         .p_2()
                         .gap_2()
@@ -353,31 +435,23 @@ impl Render for Shell {
                         .border_1()
                         .border_color(cx.theme().border)
                         .child(div().flex_1().child(warning))
-                        .child(
-                            Button::new("close-credential-warning")
-                                .label("Dismiss")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.credential_warning = None;
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(Button::new("close-warning").label("Dismiss").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.warning = None;
+                                cx.notify();
+                            }),
+                        )),
                 )
             })
             .when_some(
                 self.account.as_ref().filter(|_| self.showing_account),
                 |d, account| {
                     let modal = Overlay::new(account.clone(), 620., 560.);
-                    d.capture_key_down(cx.listener(|this, key: &gpui::KeyDownEvent, w, cx| {
-                        if key.keystroke.key == "escape" {
-                            this.close_account(w, cx);
-                            cx.stop_propagation();
-                            w.prevent_default();
-                        }
-                    }))
-                    .child(
+                    d.child(
                         modal.render(cx, cx.listener(|this, _, w, cx| this.close_account(w, cx))),
                     )
                 },
             )
+            .children(self.metrics.clone())
     }
 }

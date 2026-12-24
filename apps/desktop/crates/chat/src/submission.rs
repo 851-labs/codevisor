@@ -1,3 +1,4 @@
+use desktop_transcript::AppAttribution;
 use desktop_ui::run_in;
 use gpui::{App, Context, Entity, Window};
 
@@ -6,6 +7,8 @@ use crate::{
     action::{Action, Delivery, Effect, Prompt},
     attachments::{Chip, Transfer},
     config::Pick,
+    model_change::AppliedModel,
+    model_picker::{Model, ModelPreferences},
     session::{Attachment, Detail},
 };
 
@@ -24,11 +27,21 @@ enum QueueSave {
     Waiting,
     Failed,
     Update(Vec<Attachment>),
+    SourceChanged,
     Requeue,
 }
 
 impl QueueSave {
-    fn prepare<'a>(id: &str, detail: &Detail, files: impl Iterator<Item = &'a Transfer>) -> Self {
+    fn prepare<'a>(
+        id: &str,
+        source: Option<&AppAttribution>,
+        detail: &Detail,
+        files: impl Iterator<Item = &'a Transfer>,
+    ) -> Self {
+        let item = detail.queue().find(|item| item.id == id);
+        if source != item.and_then(|item| item.attribution.as_ref()) {
+            return Self::SourceChanged;
+        }
         let mut ready = Vec::new();
         let mut pending = false;
         for file in files {
@@ -41,7 +54,7 @@ impl QueueSave {
         if pending {
             return Self::Waiting;
         }
-        if detail.queue().any(|q| q.id == id) {
+        if item.is_some() {
             Self::Update(ready)
         } else {
             Self::Requeue
@@ -63,11 +76,15 @@ impl ChatPane {
     }
 
     pub(crate) fn enabled(&self, cx: &App) -> bool {
-        if self.busy.is_some() || !self.has_draft(cx) {
+        if !self.can_compose(cx)
+            || self.busy.is_some()
+            || self.scope.is_none()
+            || !self.has_draft(cx)
+        {
             return false;
         }
         if self.draft.queue_id().is_some() {
-            return true;
+            return !self.bot.conversation();
         }
         !self.loading_commands()
             && self.detail.as_ref().is_some_and(|d| {
@@ -77,6 +94,9 @@ impl ChatPane {
     }
 
     pub(crate) fn save_queue_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_compose(cx) || self.bot.conversation() {
+            return;
+        }
         let (Some(id), Some(detail)) = (self.draft.queue_id(), self.detail.as_ref()) else {
             return;
         };
@@ -88,10 +108,13 @@ impl ChatPane {
         }
         self.menu.close();
         let files = self.files.iter().map(|file| &file.read(cx).state);
-        let save = QueueSave::prepare(id, detail, files);
+        let save = QueueSave::prepare(id, self.draft.queue_attribution(), detail, files);
         self.busy = None;
         match save {
             QueueSave::Waiting => self.busy = Some(Busy::Uploading),
+            QueueSave::SourceChanged => {
+                self.error = Some("That queued message is no longer available. Cancel editing to return to your draft.".into());
+            }
             QueueSave::Failed => {
                 self.error = Some(
                     "An attachment failed to upload. Retry or remove it, then send again.".into(),
@@ -124,7 +147,7 @@ impl ChatPane {
     }
 
     pub(crate) fn submit(&mut self, queue: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() || self.editor.read(cx).is_composing() {
+        if !self.can_compose(cx) || self.busy.is_some() || self.editor.read(cx).is_composing() {
             return;
         }
         if self.loading_commands() || self.accept_selected(window, cx) || !self.enabled(cx) {
@@ -154,6 +177,13 @@ impl ChatPane {
         delivery: Delivery,
         cx: &mut Context<Self>,
     ) {
+        if !self.can_compose(cx) {
+            return;
+        }
+        let anchor = self.transcript.read(cx).latest_bot_sequence();
+        let Some(delivery) = self.bot.delivery(delivery, anchor) else {
+            return;
+        };
         let prompt = Prompt::new(text, Vec::new(), delivery);
         self.outbox
             .update(cx, |outbox, cx| outbox.push(prompt, files, cx));
@@ -161,13 +191,17 @@ impl ChatPane {
     }
 
     pub(crate) fn execute(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if !self.can_compose(cx)
+            || !self.bot.allows(&action)
+            || self.busy.is_some()
+            || (matches!(&action, Action::Fork) && self.configuration.is_side_chat)
+        {
             return;
         }
         let busy = match &action {
             Action::Answer { .. } | Action::Plan { .. } => Busy::Answer,
             Action::Goal(_) | Action::Update { .. } => Busy::Save,
-            Action::Pick(_) => Busy::Configure,
+            Action::Pick(_) | Action::ChooseModel(_) => Busy::Configure,
             Action::Stop => Busy::Stop,
             _ => Busy::Other,
         };
@@ -200,6 +234,7 @@ impl ChatPane {
             async move { api.execute(action).await },
             move |this, result, window, cx| {
                 this.busy = None;
+                this.pending_model = None;
                 match result {
                     Ok(effect) => {
                         match effect {
@@ -214,6 +249,9 @@ impl ChatPane {
                             }
                             Effect::Saved => this.cancel_edit(window, cx),
                             Effect::Removed(id) => {
+                                if let Some(detail) = &mut this.detail {
+                                    detail.prompt_queue.retain(|item| item.id != id);
+                                }
                                 if this.draft.queue_id() == Some(&id) {
                                     this.cancel_edit(window, cx);
                                 }
@@ -227,7 +265,8 @@ impl ChatPane {
                                     this.enqueue(text, Vec::new(), Delivery::Steer, cx);
                                 }
                             }
-                            Effect::Configured(pick) => this.configured(pick, cx),
+                            Effect::Configured(pick, options) => this.configured(pick, options, cx),
+                            Effect::ModelChanged(applied) => this.model_changed(applied, cx),
                             Effect::Refresh => {}
                         }
                         this.changed(window, cx);
@@ -249,7 +288,28 @@ impl ChatPane {
         cx.notify();
     }
 
-    fn configured(&mut self, pick: Pick, cx: &mut Context<Self>) {
+    fn model_changed(&mut self, applied: AppliedModel, cx: &mut Context<Self>) {
+        ModelPreferences::remember_model(&applied.model, cx);
+        self.configuration.unavailable = None;
+        self.dismissed_model = None;
+        if applied.model.harness != self.harness() {
+            self.scope = None;
+            self.capabilities = None;
+            self.catalog = Default::default();
+            self.configuration = crate::config::Configuration {
+                is_side_chat: self.is_side_chat,
+                ..Default::default()
+            };
+        }
+        if !applied.options.is_empty() {
+            self.configuration.replace_options(applied.options);
+        } else if let Some(model) = self.configuration.options.iter_mut().find(|s| s.model()) {
+            model.current_value = applied.model.value;
+        }
+        self.update_matches(cx);
+    }
+
+    fn configured(&mut self, pick: Pick, options: Vec<crate::Setting>, cx: &mut Context<Self>) {
         match pick {
             Pick::Mode(id) => {
                 if let Some(modes) = &mut self.configuration.modes {
@@ -257,14 +317,22 @@ impl ChatPane {
                 }
             }
             Pick::Config { id, value } => {
-                if let Some(option) = self.configuration.options.iter_mut().find(|s| s.id == id) {
-                    if option.model() {
-                        self.configuration.unavailable = None;
-                    }
+                if !options.is_empty() {
+                    self.configuration.replace_options(options);
+                } else if let Some(option) =
+                    self.configuration.options.iter_mut().find(|s| s.id == id)
+                {
                     option.current_value = value;
                 }
+                if self.can_switch_harness(cx)
+                    && let Some(setting) = self.configuration.options.iter().find(|s| s.id == id)
+                    && let Some(option) = self.configuration.model()
+                    && let Some(model) =
+                        Model::from_setting(self.harness(), option, &option.current_value)
+                {
+                    ModelPreferences::remember_setting(&model, setting, cx);
+                }
             }
-            Pick::Switch { .. } => self.scope = None,
         }
         self.update_matches(cx);
     }
@@ -302,6 +370,7 @@ mod tests {
         assert_eq!(
             QueueSave::prepare(
                 "queued",
+                None,
                 &detail,
                 [&ready, &Transfer::Uploading].into_iter()
             ),
@@ -310,6 +379,7 @@ mod tests {
         assert_eq!(
             QueueSave::prepare(
                 "queued",
+                None,
                 &detail,
                 [
                     &Transfer::Uploading,
@@ -320,14 +390,31 @@ mod tests {
             QueueSave::Failed
         );
         assert_eq!(
-            QueueSave::prepare("queued", &detail, [&ready].into_iter()),
+            QueueSave::prepare("queued", None, &detail, [&ready].into_iter()),
             QueueSave::Update(vec![file.clone()])
         );
         for id in ["removed", "steered"] {
             assert_eq!(
-                QueueSave::prepare(id, &detail, [&ready].into_iter()),
+                QueueSave::prepare(id, None, &detail, [&ready].into_iter()),
                 QueueSave::Requeue
             );
         }
+    }
+
+    #[test]
+    fn edits_cannot_requeue_a_consumed_app_message_as_the_user_or_replace_another_source() {
+        let via = json!({"kind":"app","viewId":"one","plugin":"Charts"});
+        let detail: Detail = serde_json::from_value(json!({
+            "eventCursor":2,"session":{},"promptQueue":[
+                {"id":"app","text":"refresh","attribution":via},
+                {"id":"other","text":"refresh","attribution":{"kind":"app","viewId":"two","plugin":"Charts"}}
+            ]
+        })).unwrap();
+        let source = detail.prompt_queue[0].attribution.as_ref();
+        let save = |id, source| QueueSave::prepare(id, source, &detail, std::iter::empty());
+        assert_eq!(save("app", source), QueueSave::Update(vec![]));
+        assert_eq!(save("app", None), QueueSave::SourceChanged);
+        assert_eq!(save("other", source), QueueSave::SourceChanged);
+        assert_eq!(save("removed", source), QueueSave::SourceChanged);
     }
 }

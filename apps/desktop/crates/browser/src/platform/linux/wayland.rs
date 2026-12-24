@@ -1,0 +1,235 @@
+use super::{Event, Events, Visible, attached, keyboard};
+use crate::location;
+use desktop_ui::{column, muted};
+use gpui::{AnyElement, AnyWindowHandle, App, AsyncApp, Task, Window, canvas, prelude::*};
+use gpui_component::{Sizable, WindowExt, button::Button};
+use gtk::{glib, prelude::*};
+use std::{
+    cell::Cell,
+    rc::{Rc, Weak},
+};
+use webkit2gtk::WebViewExt;
+
+pub(super) struct Companion {
+    host: Rc<gtk::Window>,
+    owner: Rc<Owner>,
+    auto_show: bool,
+    close: Option<glib::SignalHandlerId>,
+    _pump: Rc<Task<()>>,
+}
+
+struct Owner {
+    window: Cell<AnyWindowHandle>,
+    app: AsyncApp,
+}
+
+impl Owner {
+    fn focus(self: &Rc<Self>, host: &gtk::Window) {
+        if !host.is_visible() {
+            return;
+        }
+        host.hide();
+        host.display().flush();
+        let weak = Rc::downgrade(self);
+        self.app
+            .spawn(async move |cx| {
+                if let Some(owner) = weak.upgrade() {
+                    let _ = owner
+                        .window
+                        .get()
+                        .update(cx, |_, window, _| window.activate_window());
+                }
+            })
+            .detach();
+    }
+}
+
+impl Companion {
+    pub fn new(
+        web: &webkit2gtk::WebView,
+        events: &Events,
+        window: &Window,
+        cx: &App,
+        pump: Rc<Task<()>>,
+    ) -> Self {
+        let host = Rc::new(gtk::Window::new(gtk::WindowType::Toplevel));
+        let owner = Rc::new(Owner {
+            window: Cell::new(window.window_handle()),
+            app: cx.to_async(),
+        });
+        host.set_default_size(920, 640);
+        host.add(web);
+        host.set_focus(Some(web));
+        let auto_show = events.plugin.is_none();
+        if auto_show {
+            track_origin(&host, web, events.clone());
+        } else {
+            host.set_title(&title(None));
+        }
+        let close = host.connect_delete_event(|window, _| {
+            window.hide();
+            glib::Propagation::Stop
+        });
+        let weak = Rc::downgrade(&owner);
+        keyboard::install(&host, events, move |host| {
+            if let Some(owner) = weak.upgrade() {
+                owner.focus(host);
+            }
+        });
+        let events = events.clone();
+        host.connect_focus_in_event(move |host, _| {
+            if host.is_visible() {
+                events.send(Event::PageFocused);
+            }
+            glib::Propagation::Proceed
+        });
+        Self {
+            host,
+            owner,
+            auto_show,
+            close: Some(close),
+            _pump: pump,
+        }
+    }
+
+    pub fn attach(&self, window: &Window) {
+        self.owner.window.set(window.window_handle());
+    }
+
+    pub fn focus_host(&self) {
+        if self.host.is_active() {
+            self.owner.focus(&self.host);
+        }
+    }
+
+    pub fn focus(&self) {
+        reveal(&self.host);
+    }
+
+    pub fn element(&self, cx: &App, attachment: Weak<AnyWindowHandle>) -> AnyElement {
+        let host = Rc::downgrade(&self.host);
+        column()
+            .relative()
+            .size_full()
+            .gap_2()
+            .items_center()
+            .justify_center()
+            .child(self.visibility(attachment.clone()))
+            .child(muted(
+                "On Wayland, this page opens in a separate window.",
+                cx,
+            ))
+            .child(
+                Button::new("show-webkit-window")
+                    .label("Show Window")
+                    .small()
+                    .on_click(move |_, window, _| {
+                        if let Some(host) = host.upgrade()
+                            && attached(&attachment, window)
+                        {
+                            reveal(&host);
+                        }
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn visibility(&self, attachment: Weak<AnyWindowHandle>) -> AnyElement {
+        let host = self.host.clone();
+        let auto_show = self.auto_show;
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                if !attached(&attachment, window)
+                    || bounds.intersect(&window.content_mask().bounds).is_empty()
+                {
+                    return;
+                }
+                window.use_keyed_state(
+                    ("webkit-wayland", Rc::as_ptr(&host) as usize),
+                    cx,
+                    |window, cx| {
+                        if auto_show
+                            && !host.is_visible()
+                            && window.is_window_active()
+                            && !window.has_focused_input(cx)
+                        {
+                            host.set_focus_on_map(false);
+                            host.show_all();
+                        }
+                        Visible(host.clone(), attachment.clone())
+                    },
+                );
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+}
+
+impl Drop for Companion {
+    fn drop(&mut self) {
+        if let Some(handler) = self.close.take() {
+            self.host.disconnect(handler);
+        }
+        self.host.hide();
+        self.host.close();
+    }
+}
+
+fn reveal(host: &gtk::Window) {
+    host.set_focus_on_map(true);
+    host.show_all();
+    host.present();
+}
+
+fn track_origin(host: &Rc<gtk::Window>, web: &webkit2gtk::WebView, events: Events) {
+    let update = move |host: &gtk::Window, web: &webkit2gtk::WebView| {
+        let label = web
+            .uri()
+            .as_deref()
+            .filter(|uri| !events.reflects_password(uri))
+            .and_then(origin);
+        host.set_title(&title(label.as_deref()));
+    };
+    update(host, web);
+    let weak = Rc::downgrade(host);
+    web.connect_uri_notify(move |web| {
+        if let Some(host) = weak.upgrade() {
+            update(&host, web);
+        }
+    });
+}
+
+fn origin(uri: &str) -> Option<String> {
+    location::document(uri).map(|url| url.origin().ascii_serialization())
+}
+
+fn title(origin: Option<&str>) -> String {
+    match origin {
+        Some(value) => format!("{value} — Codevisor Rust Alpha"),
+        None => "Codevisor Rust Alpha".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn companion_titles_identify_the_site_without_exposing_private_values() {
+        assert_eq!(origin("https://user:secret@example.org/"), None);
+        let label = origin("https://example.org:8043/path?token=private#fragment");
+        assert_eq!(
+            origin("http://ipv4-127-0-0-1.proxy.localhost:51130/").as_deref(),
+            Some("http://127.0.0.1:51130")
+        );
+        assert_eq!(
+            title(label.as_deref()),
+            "https://example.org:8043 — Codevisor Rust Alpha"
+        );
+        assert_eq!(origin("file:///private/index.html"), None);
+        assert_eq!(origin("about:blank"), None);
+    }
+}

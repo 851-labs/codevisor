@@ -23,7 +23,7 @@ impl ChatPane {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if &self.question.as_ref()?.request != request {
+        if !self.writable_session(cx) || &self.question.as_ref()?.request != request {
             return None;
         }
         if request.setup().is_some() {

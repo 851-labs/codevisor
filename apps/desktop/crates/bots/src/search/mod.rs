@@ -1,6 +1,6 @@
 mod view;
 
-use crate::{art::Artwork, mascot::Mascot};
+use crate::{MachineFavorites, art::Artwork, mascot::Mascot};
 use gpui::{
     App, Context, Entity, EventEmitter, Focusable, Global, KeyBinding, ScrollStrategy,
     UniformListScrollHandle, Window, prelude::*,
@@ -12,13 +12,15 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 use icu_normalizer::{DecomposingNormalizer, properties::CanonicalCombiningClassMapBorrowed};
+use std::collections::HashMap;
 
 pub(crate) struct SearchMenu {
     input: Entity<InputState>,
     results: Results,
     scroll: UniformListScrollHandle,
     focus_on_mount: bool,
-    art: Option<Artwork>,
+    art: HashMap<String, Artwork>,
+    favorites_scope: Option<std::rc::Weak<()>>,
 }
 
 #[derive(Clone, Copy)]
@@ -31,10 +33,32 @@ pub(crate) enum Kind {
 pub(crate) struct Choice {
     pub id: String,
     pub name: String,
+    pub machine: Option<String>,
     pub icon: IconName,
     pub mascot: Option<Mascot>,
     pub checked: bool,
     pub enabled: bool,
+}
+
+impl Choice {
+    fn label(&self) -> String {
+        match &self.machine {
+            Some(machine) => format!("{} — {machine}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    pub fn machine(id: &str, name: &str, enabled: bool, selected: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            machine: None,
+            icon: IconName::Monitor,
+            mascot: None,
+            enabled,
+            checked: selected == id,
+        }
+    }
 }
 
 pub(crate) struct Picked(pub Option<String>);
@@ -48,7 +72,7 @@ impl SearchMenu {
     pub fn new(
         kind: Kind,
         choices: Vec<Choice>,
-        art: Option<&Artwork>,
+        art: Option<&HashMap<String, Artwork>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -69,12 +93,49 @@ impl SearchMenu {
             }
         })
         .detach();
+        let mut results = Results::new(kind, choices);
+        let favorites_scope = matches!(kind, Kind::Machines).then(|| MachineFavorites::scope(cx));
+        if favorites_scope.is_some() {
+            results.set_favorites(MachineFavorites::ids(cx));
+            cx.observe_global::<MachineFavorites>(|menu, cx| {
+                if !menu.current() {
+                    cx.emit(Picked(None));
+                    return;
+                }
+                menu.results.set_favorites(MachineFavorites::ids(cx));
+                if let Some(index) = menu.results.highlighted {
+                    menu.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+                }
+                cx.notify();
+            })
+            .detach();
+        }
         Self {
             input,
-            results: Results::new(kind, choices),
+            results,
             scroll: UniformListScrollHandle::default(),
             focus_on_mount: true,
-            art: art.map(|art| art.watch(cx)),
+            favorites_scope,
+            art: art
+                .into_iter()
+                .flatten()
+                .map(|(id, art)| (id.clone(), art.watch(cx)))
+                .collect(),
+        }
+    }
+
+    fn current(&self) -> bool {
+        self.favorites_scope
+            .as_ref()
+            .is_none_or(|scope| scope.upgrade().is_some())
+    }
+
+    fn toggle_favorite(&self, id: &str, cx: &mut Context<Self>) {
+        if self.current()
+            && matches!(self.results.kind, Kind::Machines)
+            && self.results.choices.iter().any(|choice| choice.id == id)
+        {
+            MachineFavorites::toggle(id, cx);
         }
     }
 
@@ -128,6 +189,7 @@ impl Kind {
 
 struct Results {
     choices: Vec<Choice>,
+    favorites: Vec<String>,
     terms: Vec<String>,
     rows: Vec<usize>,
     highlighted: Option<usize>,
@@ -145,9 +207,10 @@ enum Movement {
 
 impl Results {
     fn new(kind: Kind, choices: Vec<Choice>) -> Self {
-        let terms = choices.iter().map(|choice| fold(&choice.name)).collect();
+        let terms = choices.iter().map(|choice| fold(&choice.label())).collect();
         let mut results = Self {
             choices,
+            favorites: Vec::new(),
             terms,
             rows: Vec::new(),
             highlighted: None,
@@ -156,6 +219,18 @@ impl Results {
         };
         results.rebuild();
         results
+    }
+
+    fn set_favorites(&mut self, ids: &[String]) {
+        if self.favorites == ids {
+            return;
+        }
+        let highlighted = self.highlighted.and_then(|i| self.rows.get(i)).copied();
+        self.favorites = ids.to_vec();
+        self.rebuild();
+        if let Some(choice) = highlighted {
+            self.highlighted = self.rows.iter().position(|&index| index == choice);
+        }
     }
 
     fn filter(&mut self, query: &str) -> bool {
@@ -173,7 +248,7 @@ impl Results {
             .highlighted
             .and_then(|i| self.choice(i))
             .map(|choice| choice.id.clone());
-        self.terms = choices.iter().map(|choice| fold(&choice.name)).collect();
+        self.terms = choices.iter().map(|choice| fold(&choice.label())).collect();
         self.choices = choices;
         self.rebuild();
         if let Some(id) = selected
@@ -210,6 +285,14 @@ impl Results {
                 .filter(|(_, term)| all || term.contains(&query))
                 .map(|(i, _)| i),
         );
+        if !self.favorites.is_empty() {
+            self.rows.sort_by_key(|&i| {
+                self.favorites
+                    .iter()
+                    .position(|id| id == &self.choices[i].id)
+                    .unwrap_or(usize::MAX)
+            });
+        }
         self.highlighted = None;
         if self.auto_highlight() {
             self.navigate(Movement::First);

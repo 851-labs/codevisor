@@ -35,8 +35,7 @@ impl<'a> Tree<'a> {
                 }
             }
         }
-        tree.archived
-            .sort_by(|a, b| b.archived_at.cmp(&a.archived_at));
+        tree.archived.sort_by_cached_key(|ws| ws.archive_sort_key());
         let links = parent_links(nav);
         let mut parents = HashMap::new();
         let mut hidden = HashSet::new();
@@ -169,4 +168,43 @@ fn cyclic<'a>(parents: &HashMap<&'a str, &'a str>) -> Vec<&'a str> {
         }
     }
     cycles
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn archives_use_creation_time_when_missing_and_break_equal_instants_by_id() {
+        let mut nav = Navigation::default();
+        for (id, archived, created) in [
+            (
+                "c",
+                Some("2026-01-02T01:00:00+01:00"),
+                "2026-01-01T00:00:00Z",
+            ),
+            ("d", Some("2026-01-04T00:00:00Z"), "2026-01-01T00:00:00Z"),
+            ("b", Some("2026-01-02T00:00:00Z"), "2025-12-31T00:00:00Z"),
+            ("a", None, "2026-01-03T00:00:00Z"),
+        ] {
+            nav.workspaces.push(
+                serde_json::from_value(json!({
+                    "id": id, "serverId": "host", "projectId": "project", "name": id,
+                    "handle": id, "isArchived": true, "archivedAt": archived, "createdAt": created
+                }))
+                .unwrap(),
+            );
+        }
+
+        let tree = Tree::new(&nav, &ServerState::default());
+
+        assert_eq!(
+            tree.archived
+                .iter()
+                .map(|ws| ws.id.as_str())
+                .collect::<Vec<_>>(),
+            ["d", "a", "b", "c"]
+        );
+    }
 }

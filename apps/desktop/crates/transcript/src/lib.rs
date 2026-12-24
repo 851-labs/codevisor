@@ -1,40 +1,56 @@
+mod accounts;
 mod api;
 mod attachment;
 mod attachment_group;
+mod bot_history;
+mod bot_thread;
 mod drag;
+mod excerpt;
 mod feed;
 mod find_index;
 mod group;
 mod interaction;
+mod keyboard;
 mod markdown;
 mod media;
+pub use media::ComposerFile;
 mod model;
 mod output;
 mod pictures;
+mod plugin;
+mod previews;
 pub mod question;
 mod question_view;
 mod quote;
 mod read_file;
 mod render;
+mod retry;
+mod reveal;
 mod rows;
 mod search;
 mod segments;
 mod selection;
 mod setup;
+mod subagent;
 mod tool;
 mod viewer;
 mod workflow;
 
-use api::Api;
+pub use accounts::OpenHarnessAccounts;
+pub use api::Attachment;
+pub use bot_history::{BotAction, BotDelivery, BotPending};
 use desktop_core::Client;
-use feed::{Request, Update};
+use feed::{Request, Source, Update};
 use gpui::{Context, EventEmitter, FollowMode, ListAlignment, ListState, Task, Window, px};
 use model::History;
+pub use plugin::AppAttribution;
+pub use retry::RetryTurn;
 use rows::{Disclosure, Kind, Line, Row};
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
+pub use subagent::OpenSubagent;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscriptEvent {
@@ -43,31 +59,58 @@ pub enum TranscriptEvent {
     RefreshSession,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenDocument {
+    pub path: String,
+    pub line: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenMarkdownLink {
+    pub url: String,
+    pub destination: desktop_browser::BrowserLinkDestination,
+}
+
+pub struct DismissLivePreview;
+
 pub struct TranscriptPane {
     client: Client,
+    session_id: String,
+    harness_id: Option<String>,
     history: History,
     rows: Vec<Line>,
     disclosure: Disclosure,
+    earlier_steps: render::EarlierSteps,
     list: ListState,
     focus: gpui::FocusHandle,
     host: Option<question_view::Host>,
+    conversation: Option<bot_history::Conversation>,
+    bot_thread: bot_thread::Page,
+    subagent: Option<subagent::Availability>,
     search: search::Search,
     documents: markdown::Documents,
     selection: selection::Selection,
     media: media::Media,
+    plugins: plugin::PluginApps,
+    retry_enabled: bool,
+    tool_reveal: Option<reveal::ToolReveal>,
     quote: quote::Reveal,
     output_pages: HashMap<String, usize>,
-    requests: async_channel::Sender<Request>,
+    feed: Option<feed::Subscription>,
     pending: HashSet<Request>,
     errors: HashMap<Request, String>,
     connection: Option<String>,
     ready: bool,
-    _stream: Task<()>,
-    _inbox: Task<()>,
     ticker: Option<Task<()>>,
 }
 
 impl EventEmitter<TranscriptEvent> for TranscriptPane {}
+impl EventEmitter<OpenDocument> for TranscriptPane {}
+impl EventEmitter<OpenHarnessAccounts> for TranscriptPane {}
+impl EventEmitter<OpenMarkdownLink> for TranscriptPane {}
+impl EventEmitter<DismissLivePreview> for TranscriptPane {}
+impl EventEmitter<RetryTurn> for TranscriptPane {}
+impl EventEmitter<OpenSubagent> for TranscriptPane {}
 
 impl TranscriptPane {
     pub fn new(
@@ -76,24 +119,49 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let api = Api::new(client.clone(), &session_id);
-        let (requests, rx) = async_channel::unbounded();
-        let (tx, inbox) = async_channel::bounded(8);
-        let stream = desktop_ui::run(cx, feed::run(api, rx, tx), |pane, result, _| {
-            if let Err(error) = result {
-                pane.connection = Some(error.to_string());
+        Self::open(client, session_id, Source::Chat, window, cx)
+    }
+
+    fn open(
+        client: Client,
+        session_id: String,
+        source: Source,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::create(client, session_id, Some(source), window, cx)
+    }
+
+    pub fn new_pending(
+        client: Client,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::create(client, session_id, None, window, cx)
+    }
+
+    fn create(
+        client: Client,
+        session_id: String,
+        source: Option<Source>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subagent =
+            matches!(source, Some(Source::Subagent(_))).then_some(subagent::Availability::Loading);
+        let bot_thread = source
+            .as_ref()
+            .map_or(bot_thread::Page::Conversation, bot_thread::Page::new);
+        let conversation = matches!(source, Some(Source::BotConversation))
+            .then(|| bot_history::Conversation::new(&client, &session_id, cx));
+        let feed = source.map(|source| source.subscribe(&client, &session_id, cx));
+        cx.on_release(|pane, cx| {
+            if let Some(conversation) = &mut pane.conversation {
+                conversation.typing.release(cx);
             }
-        });
-        let inbox = cx.spawn(async move |weak, cx| {
-            while let Ok(update) = inbox.recv().await {
-                if weak
-                    .update(cx, |pane, cx| pane.receive(update, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
+        })
+        .detach();
         let list = ListState::new(0, ListAlignment::Top, px(320.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
@@ -103,182 +171,133 @@ impl TranscriptPane {
             cx.defer(move |cx| {
                 let _ = weak.update(cx, |pane, cx| {
                     pane.selection.did_scroll();
-                    if near_top && let Some(cursor) = &pane.history.before {
+                    if near_top && let Some(cursor) = &pane.visible_history().before {
                         pane.load(Request::Older(cursor.clone()), cx);
                     }
                     cx.notify();
                 });
             });
         });
-        cx.on_release(|pane, cx| {
-            if let Some(viewer) = pane.media.viewer.take() {
-                viewer.release(cx);
-            }
-        })
-        .detach();
+        let focus = cx.focus_handle();
+        cx.on_focus_out(&focus, window, |pane, _, _, cx| pane.reset_selection(cx))
+            .detach();
         Self {
+            plugins: plugin::PluginApps::new(window, cx),
             media: media::Media::new(client.clone(), cx),
             client,
+            session_id,
+            harness_id: None,
             history: History::default(),
             rows: Vec::new(),
             disclosure: Disclosure::default(),
+            earlier_steps: Default::default(),
             list,
-            focus: cx.focus_handle(),
+            focus,
             host: None,
+            conversation,
+            bot_thread,
+            subagent,
             search: search::Search::new(window, cx),
             documents: Default::default(),
             selection: Default::default(),
+            retry_enabled: false,
+            tool_reveal: None,
             quote: Default::default(),
             output_pages: HashMap::new(),
-            requests,
+            feed,
             pending: HashSet::new(),
             errors: HashMap::new(),
             connection: None,
             ready: false,
-            _stream: stream,
-            _inbox: inbox,
             ticker: None,
         }
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let _ = self.requests.try_send(Request::Refresh);
+        if let Some(feed) = &self.feed {
+            let _ = feed.requests.try_send(Request::Refresh);
+        }
         self.errors.clear();
-        cx.notify();
-    }
-
-    pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dismiss_viewer(window, cx);
-        self.reset_selection(cx);
-        self.search.open = true;
-        self.search.input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-        self.search_rows(true, cx);
-        cx.notify();
-    }
-
-    fn keyboard(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.question_focused(window, cx) {
-            return;
-        }
-        let key = &event.keystroke;
-        if let Some(viewer) = &self.media.viewer {
-            match key.key.as_str() {
-                "escape" => self.dismiss_viewer(window, cx),
-                _ if viewer.is_document() && key.modifiers.secondary(cx) => return,
-                "space" => self.toggle_size(cx),
-                "left" => self.step_viewer(-1, window, cx),
-                "right" => self.step_viewer(1, window, cx),
-                "c" if key.modifiers.secondary(cx) => self.copy_preview(cx),
-                _ => return,
-            }
-            cx.stop_propagation();
-            return;
-        }
-        if key.key == "escape"
-            && (self.selection.extent.is_some()
-                || !self.search.open && gpui_base::TextSelection::has_selection(window, cx))
-        {
-            self.reset_selection(cx);
-            gpui_base::TextSelection::clear(window, cx);
-            cx.stop_propagation();
-            return;
-        }
-        if key.modifiers.secondary(cx) && key.key == "a" {
-            self.select_transcript(&gpui_component::input::SelectAll, window, cx);
-            return;
-        }
-        if key.modifiers.secondary(cx) && key.key == "f" {
-            self.find(window, cx);
-            cx.stop_propagation();
-            return;
-        }
-        if self.search.open
-            || key.modifiers.control
-            || key.modifiers.shift
-            || key.modifiers.alt
-            || key.modifiers.platform
-        {
-            return;
-        }
-        let page = (self.list.viewport_bounds().size.height - px(32.)).max(px(24.));
-        match key.key.as_str() {
-            "home" => self.list.scroll_to(gpui::ListOffset::default()),
-            "end" => self.list.set_follow_mode(FollowMode::Tail),
-            "pageup" => self.list.scroll_by(-page),
-            "pagedown" => self.list.scroll_by(page),
-            "up" => self.list.scroll_by(px(-24.)),
-            "down" => self.list.scroll_by(px(24.)),
-            _ => return,
-        }
-        if self.list.logical_scroll_top().item_ix == 0
-            && let Some(cursor) = &self.history.before
-            && !self.list.is_following_tail()
-        {
-            self.load(Request::Older(cursor.clone()), cx);
-        }
-        cx.stop_propagation();
+        self.media
+            .thumbnails
+            .update(cx, |cache, _| cache.retry_failed());
+        self.media
+            .excerpts
+            .update(cx, |cache, _| cache.retry_failed());
         cx.notify();
     }
 
     fn receive(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::RefreshSession => cx.emit(TranscriptEvent::RefreshSession),
-            Update::Connection(status) => self.connection = status,
+            Update::Thread(Some(details)) => self.bot_thread.install(details, &self.client, cx),
+            Update::Thread(None) => cx.emit(bot_thread::Back),
+            Update::Connection(status) => {
+                self.connection = status;
+                self.remeasure_error();
+            }
             Update::Finished(request, error) => {
-                let older = matches!(request, Request::Older(_));
                 self.pending.remove(&request);
                 if let Some(error) = error {
-                    self.errors.insert(request, error);
-                }
-                if older {
-                    self.continue_reveal(cx);
+                    self.errors.insert(request.clone(), error);
                 }
                 self.list.remeasure();
-            }
-            Update::History(mut history) => {
-                history.questions.reconcile(&self.history.questions);
-                history.settle_pending();
-                for old in self
-                    .history
-                    .turns
-                    .iter()
-                    .rev()
-                    .filter(|t| t.item.is_generating)
-                {
-                    if let Some(new) = history
-                        .turns
-                        .iter()
-                        .rev()
-                        .find(|t| t.item.id == old.item.id)
-                        && new.live_work() != old.live_work()
-                    {
-                        for key in ["planning", "implementation"] {
-                            self.disclosure
-                                .sections
-                                .remove(&format!("{}:{key}", old.item.id));
-                        }
-                    }
+                if matches!(request, Request::Older(_) | Request::Details(..)) {
+                    self.continue_reveal(cx);
                 }
-                self.ready = true;
-                self.history = history;
-                self.tick_while_active(cx);
-                self.project(cx);
+                self.continue_tool_reveal(Some(&request), cx);
             }
+            Update::Subagent(update) => {
+                self.subagent = Some(update.availability);
+                if let Some(history) = update.history {
+                    self.install_history(history, cx);
+                }
+                self.ready = update.availability != subagent::Availability::Loading;
+            }
+            Update::Conversation(history, log) => {
+                if let Some(conversation) = &mut self.conversation {
+                    conversation.log = *log;
+                    self.install_history(history, cx);
+                }
+            }
+            Update::History(history) => self.install_history(history, cx),
         }
         cx.notify();
     }
 
+    fn install_history(&mut self, mut history: History, cx: &mut Context<Self>) {
+        history.questions.reconcile(&self.history.questions);
+        history.settle_pending();
+        for old in self
+            .history
+            .turns
+            .iter()
+            .rev()
+            .filter(|t| t.item.is_generating)
+        {
+            if let Some(new) = history
+                .turns
+                .iter()
+                .rev()
+                .find(|t| t.item.id == old.item.id)
+                && old.live_work()
+                && !new.live_work()
+            {
+                self.disclosure.finish_live_work(old);
+            }
+        }
+        self.ready = true;
+        self.history = history;
+        self.tick_while_active(cx);
+        self.project(cx);
+        self.continue_reveal(cx);
+        self.continue_tool_reveal(None, cx);
+    }
+
     fn tick_while_active(&mut self, cx: &mut Context<Self>) {
-        if !self.history.turns.iter().any(|t| t.item.is_generating)
-            && !self.history.setups.iter().any(|s| s.running())
+        if self.conversation.is_some()
+            || (!self.history.turns.iter().any(|t| t.item.is_generating)
+                && !self.history.setups.iter().any(|s| s.running()))
         {
             self.ticker = None;
         } else if self.ticker.is_none() {
@@ -294,9 +313,11 @@ impl TranscriptPane {
     }
 
     fn load(&mut self, request: Request, cx: &mut Context<Self>) {
-        if self.pending.insert(request.clone()) {
+        if let Some(feed) = &self.feed
+            && self.pending.insert(request.clone())
+        {
             self.errors.remove(&request);
-            let _ = self.requests.try_send(request);
+            let _ = feed.requests.try_send(request);
             cx.notify();
         }
     }
@@ -320,7 +341,12 @@ impl TranscriptPane {
     }
 
     fn project(&mut self, cx: &mut Context<Self>) {
-        let rows = if self.host.is_some() {
+        if self.feed.is_none() {
+            return;
+        }
+        let rows = if let Some(conversation) = &self.conversation {
+            conversation.rows(&self.history, &self.disclosure, self.interactive())
+        } else if self.host.is_some() {
             rows::timeline(&self.history, &self.disclosure)
         } else {
             rows::archive(&self.history, &self.disclosure)
@@ -341,6 +367,9 @@ impl TranscriptPane {
                 self.rows.len() - (rows.len() - i)
             };
             if !rows[i].unchanged(&self.rows[old])
+                || (self.bot_thread.is_reader() || self.conversation.is_some())
+                    && i == rows.len() - suffix
+                || rows[i].message().is_some_and(|row| row.kind == Kind::Error)
                 || (old == 0) != (i == 0)
                 || (old + 1 == self.rows.len()) != (i + 1 == rows.len())
             {
@@ -348,7 +377,11 @@ impl TranscriptPane {
             }
         }
         self.selection.remap(&rows);
+        let lost_pip = self.plugins.reconcile(&rows);
         self.rows = rows;
+        if lost_pip {
+            self.remeasure_apps(cx);
+        }
         if self.search.open {
             self.search_rows(false, cx);
         }
@@ -364,15 +397,8 @@ impl TranscriptPane {
         else {
             return;
         };
-        match row.kind {
-            Kind::Header { expanded, .. } => {
-                self.disclosure.sections.insert(id.into(), !expanded);
-            }
-            _ => {
-                if !self.disclosure.tools.remove(id) {
-                    self.disclosure.tools.insert(id.into());
-                }
-            }
+        if !self.disclosure.toggle(row) {
+            return;
         }
         self.list.pause_following_tail();
         self.list.remeasure_items(index..index + 1);
@@ -385,9 +411,14 @@ impl Row {
         let Kind::Block(key) = &self.kind else {
             return None;
         };
-        self.tool()?.deferred.as_ref()?;
+        let payload = self.tool()?.deferred.as_ref()?;
+        let id = if self.turn.mirrored_agents.is_some() {
+            payload["detailResource"]["itemId"].as_str()?.to_owned()
+        } else {
+            self.turn.item.id.clone()
+        };
         Some(Request::Tool(
-            self.turn.item.id.clone(),
+            id,
             key.clone(),
             self.turn.blocks[key].revision,
         ))

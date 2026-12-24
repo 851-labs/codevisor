@@ -1,5 +1,7 @@
+mod machines;
+
 use super::*;
-use crate::conversation::{Activity, Motion};
+use crate::conversation::{Activity, Motion, Navigation};
 use serde_json::json;
 
 fn workspace(id: &str) -> String {
@@ -64,10 +66,9 @@ fn roster() -> Roster {
             {"id": workspace("c"), "createdAt": "", "sidebarPosition": "0000000000002"}
         ]
     })).unwrap();
-    Roster {
-        conversations: nav.conversations(bots),
-        sections: Sections::default(),
-    }
+    let mut roster = Roster::default();
+    roster.replace("", nav.snapshot("", bots));
+    roster
 }
 
 #[test]
@@ -75,17 +76,17 @@ fn previews_and_attention_use_the_matching_session_and_only_attached_agents() {
     let roster = roster();
     let a = roster.by_id("a").unwrap();
     assert_eq!(a.preview, "Hello everyone");
-    assert_eq!(a.motion(false), Motion::Waiting);
-    assert_eq!(a.motion(true), Motion::Watching);
+    assert_eq!(roster.motion(a, false), Motion::Waiting);
+    assert_eq!(roster.motion(a, true), Motion::Watching);
     let attention = a.attention.unwrap();
     assert!(attention.unread);
     assert_eq!(attention.sequence, 19);
     let b = roster.by_id("b").unwrap();
     assert_eq!(b.preview, "Attachment: first.png");
-    assert_eq!(b.motion(false), Motion::Sleeping);
+    assert_eq!(roster.motion(b, false), Motion::Sleeping);
     let c = roster.by_id("c").unwrap();
     assert_eq!(c.activity, Activity::Failed);
-    assert_eq!(c.motion(true), Motion::Calling);
+    assert_eq!(roster.motion(c, true), Motion::Calling);
     assert_eq!(roster.by_id("d").unwrap().activity, Activity::NeedsInput);
     assert_eq!(roster.by_id("e").unwrap().activity, Activity::Working);
 }
@@ -149,7 +150,7 @@ fn waiting_sidebar_state_alone_does_not_replace_a_preview_with_an_action_prompt(
         }]
     }))
     .unwrap();
-    let conversation = nav.conversations(vec![bot]).pop().unwrap();
+    let conversation = nav.snapshot("", vec![bot]).conversations.pop().unwrap();
     assert_eq!(conversation.activity, Activity::Idle);
     assert_eq!(conversation.preview, "Ready when you are");
 }
@@ -263,24 +264,38 @@ fn a_section_outage_keeps_navigation_live_and_preserves_disclosures_until_recove
         collapsed: [WORK].into(),
         ..Default::default()
     };
-    let failed = |conversations| Snapshot {
-        conversations,
-        sections: Err(anyhow::anyhow!("offline")),
-    };
-    assert!(r.apply(failed(roster().conversations)).is_err());
+    let failed = || Err(anyhow::anyhow!("offline"));
+    r.replace(
+        "",
+        Snapshot {
+            conversations: roster().conversations,
+            ..Snapshot::default()
+        },
+    );
+    assert!(r.update_sections(failed()).is_err());
     assert_eq!(display.restore(prefs, &r).as_deref(), Some("sb"));
     display.remember(&r);
     assert!(display.preferences.collapsed.contains(&WORK));
     let work = grouped();
-    r.apply(Snapshot {
-        conversations: work.conversations,
-        sections: Ok(work.sections),
-    })
-    .unwrap();
+    r.replace(
+        "",
+        Snapshot {
+            conversations: work.conversations,
+            ..Snapshot::default()
+        },
+    );
+    r.update_sections(Ok(work.sections)).unwrap();
     assert!(!display.prune(&r.sections));
     let mut refreshed = roster();
     refreshed.conversations[0].bot.name = "New name".into();
-    assert!(r.apply(failed(refreshed.conversations)).is_err());
+    r.replace(
+        "",
+        Snapshot {
+            conversations: refreshed.conversations,
+            ..Snapshot::default()
+        },
+    );
+    assert!(r.update_sections(failed()).is_err());
     assert_eq!(r.by_id("b").unwrap().bot.name, "New name");
     assert_eq!(r.sections.membership("b"), Some(WORK));
     assert!(!r.rows(&display).contains(&Row::Bot(2)));

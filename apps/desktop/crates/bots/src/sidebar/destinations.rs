@@ -1,6 +1,10 @@
 use super::{BotSidebar, roster::Roster};
-use crate::avatar::symbol;
 use crate::search::{Choice, Kind, Picked, SearchMenu};
+use crate::{
+    avatar::symbol,
+    conversation::{Bot, qualified, valid_id},
+};
+use desktop_core::ConnectionId;
 use gpui::{Context, KeyDownEvent, Window, prelude::*};
 use gpui_component::{
     Sizable,
@@ -10,14 +14,127 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 pub struct BotDestination<'a> {
+    pub machine_id: &'a str,
+    pub machine_name: &'a str,
+    pub connection: ConnectionId,
+    pub is_archived: bool,
     pub id: &'a str,
     pub name: &'a str,
     pub session_id: &'a str,
 }
 
+pub(super) struct PendingOpen {
+    origin: super::Origin,
+    key: String,
+    session: String,
+    archived: bool,
+}
+
+impl PendingOpen {
+    pub fn new(origin: super::Origin, bot: &Bot) -> Self {
+        Self {
+            origin,
+            key: bot.key(),
+            session: bot.session_key(),
+            archived: bot.is_archived,
+        }
+    }
+}
+
 impl BotSidebar {
+    pub(super) fn finish_pending_open(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = &self.pending_open else {
+            return;
+        };
+        if !pending.origin.current() {
+            self.pending_open = None;
+            return;
+        }
+        if self
+            .server(&pending.origin.machine.id)
+            .is_none_or(|s| !s.available())
+        {
+            return;
+        }
+        let Some(pending) = self.pending_open.take() else {
+            return;
+        };
+        if self
+            .roster
+            .by_session(&pending.session)
+            .is_some_and(|bot| bot.matches(&pending.key) && bot.is_archived == pending.archived)
+        {
+            self.open(Some(pending.session), cx);
+        } else if self.selected().is_some_and(|bot| bot.is_archived) {
+            self.open(None, cx);
+        }
+    }
+
     pub fn destinations(&self) -> impl Iterator<Item = BotDestination<'_>> {
-        self.roster.active().map(|bot| BotDestination {
+        self.roster.active().filter_map(|bot| self.destination(bot))
+    }
+
+    pub fn is_archived_on(&self, machine_id: &str, session_id: &str) -> Option<bool> {
+        let bot = self.roster.resolve_session(Some(machine_id), session_id)?;
+        self.server(machine_id)?
+            .status
+            .archive_state(bot.is_archived)
+    }
+
+    pub fn bot_destination(&self, machine_id: &str, bot_id: &str) -> Option<BotDestination<'_>> {
+        if !valid_id(machine_id) || !valid_id(bot_id) {
+            return None;
+        }
+        let bot = &self.roster.by_id(&qualified(machine_id, bot_id))?.bot;
+        self.destination(bot)
+    }
+
+    pub fn session_destination(
+        &self,
+        machine_id: Option<&str>,
+        session_id: &str,
+    ) -> Option<BotDestination<'_>> {
+        if machine_id.is_none()
+            && (self.route_error.is_some() || self.servers.iter().any(|s| !s.available()))
+        {
+            return None;
+        }
+        let bot = self.roster.resolve_session(machine_id, session_id)?;
+        self.destination(bot)
+    }
+
+    pub fn open_destination(
+        &mut self,
+        connection: ConnectionId,
+        session_id: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(server) = self
+            .servers
+            .iter()
+            .find(|s| s.client.connection_id() == connection && s.available())
+        else {
+            return false;
+        };
+        let session = qualified(&server.machine.id, session_id);
+        if self
+            .roster
+            .by_session(&session)
+            .is_none_or(|bot| bot.is_archived)
+        {
+            return false;
+        }
+        self.open(Some(session), cx);
+        true
+    }
+
+    fn destination<'a>(&'a self, bot: &'a Bot) -> Option<BotDestination<'a>> {
+        let server = self.server(&bot.server_id).filter(|s| s.available())?;
+        Some(BotDestination {
+            machine_id: &bot.server_id,
+            machine_name: &server.label,
+            connection: server.client.connection_id(),
+            is_archived: bot.is_archived,
             id: &bot.id,
             name: &bot.name,
             session_id: &bot.session_id,
@@ -28,15 +145,13 @@ impl BotSidebar {
         if self.search.is_some() || self.roster.active().next().is_none() {
             return;
         }
-        let menu = cx.new(|cx| {
-            SearchMenu::new(
-                Kind::Bots,
-                self.roster.choices(),
-                Some(&self.art),
-                window,
-                cx,
-            )
-        });
+        let art = self
+            .servers
+            .iter()
+            .map(|s| (s.machine.id.clone(), s.art.clone()))
+            .collect();
+        let menu =
+            cx.new(|cx| SearchMenu::new(Kind::Bots, self.search_choices(), Some(&art), window, cx));
         cx.subscribe(&menu, |sidebar, menu, picked: &Picked, cx| {
             if sidebar.search.as_ref() != Some(&menu) {
                 return;
@@ -45,13 +160,34 @@ impl BotSidebar {
             if let Some(id) = &picked.0
                 && let Some(c) = sidebar.roster.by_id(id).filter(|c| !c.bot.is_archived)
             {
-                sidebar.open(Some(c.bot.session_id.clone()), cx);
+                sidebar.open(Some(c.bot.session_key()), cx);
             }
             cx.notify();
         })
         .detach();
         self.search = Some(menu);
         cx.notify();
+    }
+
+    fn search_choices(&self) -> Vec<Choice> {
+        let mut choices = self.roster.choices();
+        if self.servers.len() > 1 {
+            for choice in &mut choices {
+                let machine = crate::conversation::split_key(&choice.id).0;
+                choice.machine = self.server(machine).map(|server| server.label.clone());
+            }
+        }
+        choices
+    }
+
+    pub(super) fn update_search(&mut self, cx: &mut Context<Self>) {
+        let Some(search) = &self.search else { return };
+        let choices = self.search_choices();
+        if choices.is_empty() {
+            self.search = None;
+        } else {
+            search.update(cx, |menu, cx| menu.replace(choices, cx));
+        }
     }
 
     pub(super) fn search_button(&self, cx: &Context<Self>) -> Popover {
@@ -100,7 +236,7 @@ impl BotSidebar {
                 };
                 let session = target
                     .filter(|bot| !self.display.selected(bot))
-                    .map(|bot| bot.session_id.clone());
+                    .map(Bot::session_key);
                 if let Some(session) = session {
                     self.open(Some(session), cx);
                 }
@@ -116,7 +252,8 @@ impl Roster {
     pub(super) fn choices(&self) -> Vec<Choice> {
         self.active()
             .map(|bot| Choice {
-                id: bot.id.clone(),
+                id: bot.key(),
+                machine: None,
                 name: bot.name.clone(),
                 icon: symbol(bot.symbol_name.as_deref()),
                 mascot: bot.mascot.clone(),

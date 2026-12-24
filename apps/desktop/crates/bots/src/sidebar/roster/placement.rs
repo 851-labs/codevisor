@@ -17,7 +17,7 @@ impl Roster {
         let bot = &source.bot;
         match rows.get(target).copied() {
             Some(Row::Section(id)) if self.sections.membership(&bot.id) != Some(id) => {
-                return Ok(self.move_bot(&bot.id, Some(id)).map(|changes| Placement {
+                return Ok(self.move_bot(moving, Some(id)).map(|changes| Placement {
                     changes,
                     order: None,
                 }));
@@ -25,7 +25,7 @@ impl Roster {
             Some(row @ Row::Bot(_))
                 if self
                     .bot(row)
-                    .is_none_or(|b| b.is_archived || b.id == bot.id) =>
+                    .is_none_or(|b| b.is_archived || b.matches(moving)) =>
             {
                 return Ok(None);
             }
@@ -37,7 +37,7 @@ impl Roster {
         let above = rows[..boundary]
             .iter()
             .rev()
-            .find(|&&row| self.bot(row).is_none_or(|b| b.id != bot.id));
+            .find(|&&row| self.bot(row).is_none_or(|b| !b.matches(moving)));
         let (section, previous) = match above {
             None => (None, None),
             Some(Row::Section(id)) => (Some(*id), None),
@@ -63,12 +63,18 @@ impl Roster {
             .iter()
             .filter(|c| !c.bot.is_archived && self.sections.membership(&c.bot.id) == section)
             .collect();
-        let origin = siblings.iter().position(|c| c.bot.id == bot.id);
+        let origin = siblings
+            .iter()
+            .position(|c| c.bot.server_id == bot.server_id && c.bot.id == bot.id);
         if let Some(index) = origin {
             siblings.remove(index);
         }
         let insert = previous
-            .and_then(|p| siblings.iter().position(|c| c.bot.id == p.id))
+            .and_then(|p| {
+                siblings
+                    .iter()
+                    .position(|c| c.bot.server_id == p.server_id && c.bot.id == p.id)
+            })
             .map_or(0, |i| i + 1);
         if origin == Some(insert) {
             return Ok(None);

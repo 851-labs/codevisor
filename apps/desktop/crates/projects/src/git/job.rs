@@ -13,6 +13,7 @@ use tokio::{
 
 use super::{
     api::{CloneRequest, CloneResponse, Flow, Login, clone_response, verification_link},
+    checkout::Destination,
     progress::Progress,
 };
 use crate::catalog::Project;
@@ -31,7 +32,7 @@ pub(super) enum Update {
 }
 
 pub(super) enum Outcome {
-    Cloned(Project),
+    Cloned(Box<Project>),
     SignedIn(Option<String>),
     Cancelled,
 }
@@ -40,31 +41,45 @@ type Updates = mpsc::Sender<Update>;
 type Cancel = oneshot::Receiver<()>;
 
 impl Job {
-    pub fn start(self, client: Client) -> (oneshot::Sender<()>, mpsc::Receiver<Update>) {
-        let (stop, mut cancel) = oneshot::channel();
+    pub fn start(self, target: Destination) -> (oneshot::Sender<()>, mpsc::Receiver<Update>) {
+        let (stop, cancel) = oneshot::channel();
         let (updates, receiver) = mpsc::channel(32);
         desktop_core::spawn(async move {
-            if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
-                let _ = updates.send(Update::Finished(Ok(Outcome::Cancelled))).await;
-                return;
-            }
-            let result = match self {
-                Self::Clone(request) => clone(&client, &request, &updates, cancel).await,
-                Self::SignIn(host) => sign_in(&client, &host, &updates, cancel).await,
-            };
+            let result = self.run(&target, &updates, cancel).await;
             let _ = updates.send(Update::Finished(result)).await;
         });
         (stop, receiver)
     }
+
+    async fn run(
+        self,
+        target: &Destination,
+        updates: &Updates,
+        mut cancel: Cancel,
+    ) -> Result<Outcome> {
+        tokio::select! {
+            biased;
+            _ = &mut cancel => return Ok(Outcome::Cancelled),
+            verified = target.verified() => { verified?; }
+        }
+        if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+            return Ok(Outcome::Cancelled);
+        }
+        match self {
+            Self::Clone(request) => clone(target, &request, updates, cancel).await,
+            Self::SignIn(host) => sign_in(target, &host, updates, cancel).await,
+        }
+    }
 }
 
 async fn sign_in(
-    client: &Client,
+    target: &Destination,
     host: &str,
     updates: &Updates,
     mut cancel: Cancel,
 ) -> Result<Outcome> {
-    let mut flow: Flow = client
+    let mut flow: Flow = target
+        .checked()?
         .post("/v1/git/auth/login", &json!({ "host": host }))
         .await?;
     let id = flow.id.clone();
@@ -72,7 +87,9 @@ async fn sign_in(
 
     loop {
         ensure!(
-            flow.id == id && flow.host.eq_ignore_ascii_case(host),
+            !matches!(id.trim(), "" | "." | "..")
+                && flow.id == id
+                && flow.host.eq_ignore_ascii_case(host),
             "Unexpected Git sign-in response."
         );
         let update = match flow.state {
@@ -96,27 +113,35 @@ async fn sign_in(
         let _ = updates.send(update).await;
         flow = tokio::select! {
             biased;
-            _ = &mut cancel => return cancel_job(client, &path).await,
+            signal = &mut cancel => return cancel_job(target, &path, signal).await,
             next = async {
                 sleep(Duration::from_secs(1)).await;
-                client.get(&path).await
+                target.checked()?.get(&path).await
             } => next?,
         };
     }
 }
 
-async fn cancel_job(client: &Client, path: &str) -> Result<Outcome> {
-    client.delete::<()>(path).await?;
+async fn cancel_job(
+    target: &Destination,
+    path: &str,
+    signal: Result<(), oneshot::error::RecvError>,
+) -> Result<Outcome> {
+    if signal.is_ok() && target.checked().is_ok() {
+        target.route.verified().await?;
+        target.checked()?.delete::<()>(path).await?;
+    }
     Ok(Outcome::Cancelled)
 }
 
 async fn clone(
-    client: &Client,
+    target: &Destination,
     request: &CloneRequest,
     updates: &Updates,
     cancel: Cancel,
 ) -> Result<Outcome> {
-    let progress = clone_to_completion(client, request, updates, cancel);
+    let progress = clone_to_completion(target, request, updates, cancel);
+    let client = target.checked()?;
     tokio::pin!(progress);
     tokio::select! {
         result = &mut progress => result,
@@ -125,12 +150,13 @@ async fn clone(
 }
 
 async fn clone_to_completion(
-    client: &Client,
+    target: &Destination,
     request: &CloneRequest,
     updates: &Updates,
     mut cancel: Cancel,
 ) -> Result<Outcome> {
-    let post = client
+    let post = target
+        .checked()?
         .request(Method::POST, "/v1/projects/from-git?background=1")?
         .json(request);
     let path = format!("/v1/projects/from-git/{}", segment(&request.id));
@@ -138,7 +164,9 @@ async fn clone_to_completion(
 
     loop {
         match response {
-            CloneResponse::Complete(project) => return Ok(Outcome::Cloned(project.selectable()?)),
+            CloneResponse::Complete(project) => {
+                return Ok(Outcome::Cloned(Box::new(target.accept(project)?)));
+            }
             CloneResponse::Pending { id, progress } => {
                 ensure!(id.eq_ignore_ascii_case(&request.id), "Unexpected clone ID.");
                 if let Some(value) = progress {
@@ -148,10 +176,10 @@ async fn clone_to_completion(
         }
         response = tokio::select! {
             biased;
-            _ = &mut cancel => return cancel_job(client, &path).await,
+            signal = &mut cancel => return cancel_job(target, &path, signal).await,
             next = async {
                 sleep(Duration::from_millis(500)).await;
-                clone_response(client.request(Method::GET, &path)?).await
+                clone_response(target.checked()?.request(Method::GET, &path)?).await
             } => next?,
         };
     }
@@ -204,6 +232,37 @@ fn log_line(data: &[u8], id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routes::Routes;
+    use futures_util::FutureExt as _;
+
+    #[test]
+    fn cancellation_wins_before_preflight_and_revoked_jobs_cannot_start() {
+        let client = Client::new("https://destination.invalid", None).unwrap();
+        let mut routes = Routes::new(client, Some("to".into()));
+        let destination = Destination::from(routes.current.clone());
+        routes.revoke();
+        for cancelled in [true, false] {
+            let (updates, _receiver) = mpsc::channel(1);
+            let (stop, cancel) = oneshot::channel();
+            if cancelled {
+                stop.send(()).unwrap();
+            }
+            let job = Job::Clone(CloneRequest::new(
+                "job".into(),
+                "git@git.example:team/site",
+                "Site",
+            ));
+            let result = job
+                .run(&destination, &updates, cancel)
+                .now_or_never()
+                .unwrap();
+            if cancelled {
+                assert!(matches!(result, Ok(Outcome::Cancelled)));
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
 
     #[test]
     fn setup_logs_are_scoped_to_the_requested_clone_and_hide_credential_urls() {

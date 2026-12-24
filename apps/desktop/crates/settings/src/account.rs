@@ -36,17 +36,26 @@ impl CloudSession {
         })
     }
 
-    async fn send(&self, method: Method, path: &str) -> Result<reqwest::Response> {
-        let response = self
-            .http
+    fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        self.http
             .request(method, format!("{}/api/{path}", self.origin))
             .header(AUTHORIZATION, self.authorization.clone())
-            .send()
-            .await?;
+    }
+
+    pub(super) fn plugin_consent_request(&self) -> reqwest::RequestBuilder {
+        self.request(Method::POST, "plugins/consent")
+    }
+
+    pub(super) fn plugin_policy_request(&self) -> reqwest::RequestBuilder {
+        self.http.get(format!("{}/plugins/policy", self.origin))
+    }
+
+    async fn send(&self, method: Method, path: &str) -> Result<reqwest::Response> {
+        let response = self.request(method, path).send().await?;
         desktop_core::checked(response).await
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    pub(super) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         Ok(self.send(Method::GET, path).await?.json().await?)
     }
 }
@@ -54,8 +63,14 @@ impl CloudSession {
 impl SettingsPane {
     pub fn set_cloud_session(&mut self, session: Option<CloudSession>, cx: &mut Context<Self>) {
         self.cloud = session;
+        if self.machine.is_none() {
+            cx.notify();
+            return;
+        }
         if self.history.current == Page::Tab(SettingsTab::Account) {
             self.open_current(cx);
+        } else if self.history.current == Page::Catalog && !self.busy() {
+            self.reload(cx);
         }
     }
 }
@@ -95,30 +110,32 @@ struct Agent {
     connected_at: Option<String>,
 }
 
+#[derive(Default)]
 struct Account {
-    connection: Connection,
+    connection: Option<Connection>,
     session: Option<Session>,
     providers: Option<Vec<Provider>>,
     agents: Option<Agents>,
 }
 
-pub(super) async fn load(client: &Client, cloud: Option<&CloudSession>) -> Result<Box<dyn Screen>> {
-    let connection = client.get("/v1/cloud").await?;
+pub(super) fn local() -> Box<dyn Screen> {
+    Box::new(Account::default())
+}
+
+pub(super) async fn load(
+    client: &Client,
+    cloud: Option<&CloudSession>,
+    agents: bool,
+) -> Result<Box<dyn Screen>> {
     let mut account = Account {
-        connection,
-        session: None,
-        providers: None,
-        agents: None,
+        connection: Some(client.get("/v1/cloud").await?),
+        ..Default::default()
     };
     if let Some(cloud) = cloud {
         account.session = cloud.get("auth/get-session").await.ok();
         if account.session.is_some() {
-            let (providers, flags) = tokio::join!(
-                cloud.get("auth/list-accounts"),
-                client.get::<general::Flags>("/v1/feature-flags")
-            );
-            account.providers = providers.ok();
-            if flags.is_ok_and(|f| f.enabled("connectedAgents")) {
+            account.providers = cloud.get("auth/list-accounts").await.ok();
+            if agents {
                 account.agents = cloud.get("connected-agents").await.ok();
             }
         }
@@ -128,7 +145,6 @@ pub(super) async fn load(client: &Client, cloud: Option<&CloudSession>) -> Resul
 
 impl Screen for Account {
     fn body(&self, ui: &Ui) -> Div {
-        let connection = &self.connection;
         let mut rows = vec![];
         if let Some(session) = &self.session {
             let user = &session.user;
@@ -136,22 +152,24 @@ impl Screen for Account {
                 user.name.clone().unwrap_or_else(|| "Signed in".into()),
                 user.email.clone().unwrap_or_default(),
             ));
-        } else if ui.pane.cloud.is_some() {
+        } else if self.connection.is_some() && ui.pane.cloud.is_some() {
             rows.push(retry(ui, "session", "Couldn’t verify your Cloud session."));
         }
-        let status = if connection.connected {
-            "Connected"
-        } else {
-            "Disconnected"
-        };
-        let state = connection
-            .state
-            .as_deref()
-            .filter(|s| !s.eq_ignore_ascii_case(status))
-            .unwrap_or_default();
-        rows.push(ui.line("Codevisor Cloud", state.to_owned()).child(status));
-        if let Some(manager) = &connection.managed_by {
-            rows.push(ui.line("Managed by", "").child(manager.clone()));
+        if let Some(connection) = &self.connection {
+            let status = if connection.connected {
+                "Connected"
+            } else {
+                "Disconnected"
+            };
+            let state = connection
+                .state
+                .as_deref()
+                .filter(|s| !s.eq_ignore_ascii_case(status))
+                .unwrap_or_default();
+            rows.push(ui.line("Codevisor Cloud", state.to_owned()).child(status));
+            if let Some(manager) = &connection.managed_by {
+                rows.push(ui.line("Managed by", "").child(manager.clone()));
+            }
         }
         rows.push(ui.link(
             "profile-account",
@@ -163,12 +181,16 @@ impl Screen for Account {
             "",
             Action::event(SettingsEvent::Account),
         ));
-        rows.push(ui.link(
-            "manage-cloud",
-            "Manage Connections",
-            "",
-            Action::event(SettingsEvent::Machines),
-        ));
+        rows.push(if self.connection.is_some() {
+            ui.link(
+                "manage-cloud",
+                "Manage Connections",
+                "",
+                Action::go(Page::Tab(SettingsTab::Machines)),
+            )
+        } else {
+            ui.connect("Manage connections to your machines.")
+        });
         let mut view = ui.stack().child(ui.section("Account", rows));
         if self.session.is_some() {
             let mut providers = vec![];
@@ -191,9 +213,8 @@ impl Screen for Account {
             view = view.child(ui.section("Connected Accounts", providers));
             if ui
                 .pane
-                .flags
-                .as_ref()
-                .is_some_and(|f| f.enabled("connectedAgents"))
+                .features(ui.cx)
+                .is_some_and(FeatureFlags::connected_agents)
             {
                 view = view.child(self.agents(ui));
             }
@@ -265,6 +286,27 @@ impl Account {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_plugin_policy_and_private_consent_use_distinct_cloud_routes() {
+        let session = CloudSession::new("https://cloud.example.test:8443", "test").unwrap();
+        let policy = session.plugin_policy_request().build().unwrap();
+        assert_eq!(policy.method(), Method::GET);
+        assert_eq!(
+            policy.url().as_str(),
+            "https://cloud.example.test:8443/plugins/policy"
+        );
+        assert!(!policy.headers().contains_key(AUTHORIZATION));
+
+        let consent = session.plugin_consent_request().build().unwrap();
+        assert_eq!(consent.method(), Method::POST);
+        assert_eq!(
+            consent.url().as_str(),
+            "https://cloud.example.test:8443/api/plugins/consent"
+        );
+        assert_eq!(consent.headers()[AUTHORIZATION], "Bearer test");
+    }
+
     #[test]
     fn cloud_credentials_require_a_trusted_origin_and_a_separate_session() {
         for origin in [

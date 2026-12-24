@@ -130,11 +130,13 @@ impl Review {
     }
 
     fn reconcile_marks(&self, previous: &Viewed, cx: &mut Context<Self>) {
-        if let Some(state) = &self.state {
+        if let Some(state) = &self.state
+            && let Some(page) = self.changes.page()
+        {
             let (collapse, expand) =
                 self.preferences
                     .viewed
-                    .reconcile(previous, &self.prepared, &self.prepared);
+                    .reconcile(previous, &page.prepared, &page.prepared);
             state.update(cx, |state, cx| {
                 state.set_files_collapsed(collapse, true, cx);
                 state.set_files_collapsed(expand, false, cx);

@@ -1,24 +1,46 @@
-use crate::{MachinesPane, Page, machine::Invite, operation::failure};
+use crate::{
+    MachinesPane, Page, invite::Invite, machine::ServerInfo, operation::failure, sandbox::Sandbox,
+};
 use chrono::Utc;
 use gpui::{ClipboardItem, Context};
 use std::time::Duration;
 
 const PRESENCE: Duration = Duration::from_secs(10);
 const SETUP: Duration = Duration::from_secs(2);
+const PAUSE_UNCONFIRMED: &str =
+    "The provider hasn’t confirmed the pause. Check the status before trying again.";
 
 impl MachinesPane {
+    pub fn show_connected_machine(&mut self, cx: &mut Context<Self>) {
+        if self.sandboxes
+            || self.write.is_some()
+            || self.confirmation.is_some()
+            || matches!(self.page, Page::KeyReview(_))
+        {
+            return;
+        }
+        if let Some(current) = self.data.current() {
+            self.open_machine(current.id.clone(), cx);
+        } else {
+            self.open_current = true;
+            if self.read.is_none() {
+                self.load_data(cx);
+            }
+        }
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.write.is_some() || self.confirmation.is_some() {
             return;
         }
         match &self.page {
-            Page::Main | Page::Roles => self.load_data(cx),
+            Page::Main | Page::Roles | Page::Added(_) => self.load_data(cx),
             Page::Machine(id) if self.data.machine(id).is_some_and(|m| m.is_current) => {
                 self.local_status(cx)
             }
             Page::Machine(_) => self.load_data(cx),
             Page::Sandbox { id, expanded, .. } => self.sandbox_status(id.clone(), *expanded, cx),
-            Page::Editor(_) | Page::Invite(_) | Page::Vendors => return,
+            Page::Editor(_) | Page::Invite(_) | Page::Vendors | Page::KeyReview(_) => return,
         }
         cx.notify();
     }
@@ -26,18 +48,48 @@ impl MachinesPane {
     fn load_data(&mut self, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let sandboxes = self.sandboxes;
+        let check_network = !sandboxes && self.lan.as_ref().is_some_and(|lan| lan.enabled);
         self.read = Some(desktop_ui::run(
             cx,
-            async move { api.load(sandboxes).await },
-            |pane, result, _| {
+            async move {
+                let (data, denied) = tokio::join!(api.load(sandboxes), async {
+                    if check_network {
+                        api.network_denied().await
+                    } else {
+                        None
+                    }
+                });
+                Ok((data?, denied))
+            },
+            |pane, result, cx| {
                 pane.read = None;
                 match result {
-                    Ok(data) => {
+                    Ok((mut data, denied)) => {
+                        if let Some(denied) = denied
+                            && let Some(lan) = &mut pane.lan
+                            && lan.enabled
+                        {
+                            lan.denied = denied;
+                        }
+                        pane.reconcile_sandboxes(&mut data.sandboxes);
+                        data.hosts = std::mem::take(&mut pane.data.hosts);
                         pane.data = data;
                         pane.loaded = true;
-                        pane.error = None;
+                        pane.read_error = None;
+                        if pane.suspend_if_key_changed(cx) {
+                            return;
+                        }
+                        if std::mem::take(&mut pane.open_current) {
+                            if let Some(current) = pane.data.current() {
+                                pane.open_machine(current.id.clone(), cx);
+                            } else {
+                                pane.error = Some("The connected machine isn’t listed.".into());
+                            }
+                        }
                     }
-                    Err(error) => pane.error = Some(failure(&error, "Couldn’t load settings.")),
+                    Err(error) => {
+                        pane.read_error = Some(failure(&error, "Couldn’t load settings."))
+                    }
                 }
             },
         ));
@@ -50,44 +102,93 @@ impl MachinesPane {
             .as_ref()
             .is_some_and(|i| i.platform == "linux");
         let api = self.api.clone();
-        self.read = Some(desktop_ui::run(
-            cx,
-            async move { Ok(api.local_detail(linux).await) },
-            |pane, result, _| {
-                pane.read = None;
-                match result {
-                    Ok(detail) => pane.detail = detail,
-                    Err(_) => pane.error = Some("Couldn’t check the machine.".into()),
-                }
-            },
-        ));
+        self.read =
+            Some(desktop_ui::run(
+                cx,
+                async move {
+                    Ok(tokio::join!(
+                        api.local_detail(linux),
+                        api.server.get::<ServerInfo>("/v1/info")
+                    ))
+                },
+                |pane, result, cx| {
+                    pane.read = None;
+                    match result {
+                        Ok((detail, info)) => {
+                            if let Ok(info) = info {
+                                if pane.data.current().is_none_or(|m| m.id != info.id)
+                                    || pane.data.info.as_ref().is_some_and(|old| {
+                                        old.cloud_device_id != info.cloud_device_id
+                                    })
+                                {
+                                    pane.home(cx);
+                                    pane.message = Some("The connected machine changed.".into());
+                                    return;
+                                }
+                                pane.data.info = Some(info);
+                            }
+                            pane.detail = detail;
+                            pane.read_error = None;
+                        }
+                        Err(_) => pane.read_error = Some("Couldn’t check the machine.".into()),
+                    }
+                },
+            ));
     }
 
     fn sandbox_status(&mut self, id: String, expanded: bool, cx: &mut Context<Self>) {
         let api = self.api.clone();
+        let Some(source) = self.data.sandbox(&id).map(|s| s.source) else {
+            return;
+        };
         self.read = Some(desktop_ui::run(
             cx,
-            async move { api.details(&id, expanded).await },
-            |pane, result, _| {
+            async move { source.details(&api, &id, expanded).await },
+            |pane, result, cx| {
                 pane.read = None;
                 match result {
-                    Ok((sandbox, lines)) => {
+                    Ok((mut sandbox, lines)) => {
                         if let Page::Sandbox { log, .. } = &mut pane.page {
                             *log = lines;
                         }
                         if let Some(previous) =
                             pane.data.sandboxes.iter_mut().find(|s| s.id == sandbox.id)
                         {
+                            if !sandbox.reconcile(previous, Utc::now()) {
+                                pane.error = Some(PAUSE_UNCONFIRMED.into());
+                            }
                             *previous = sandbox;
                         }
-                        pane.error = None;
+                        pane.read_error = None;
+                    }
+                    Err(error)
+                        if error
+                            .downcast_ref::<desktop_core::ServerError>()
+                            .is_some_and(|e| e.status == reqwest::StatusCode::NOT_FOUND) =>
+                    {
+                        if let Page::Sandbox { id, .. } = &pane.page {
+                            pane.data.sandboxes.retain(|s| &s.id != id);
+                        }
+                        pane.home(cx);
+                        pane.message = Some("This sandbox is no longer available.".into());
                     }
                     Err(error) => {
-                        pane.error = Some(failure(&error, "Couldn’t load sandbox details."))
+                        pane.read_error = Some(failure(&error, "Couldn’t load sandbox details."))
                     }
                 }
             },
         ));
+    }
+
+    fn reconcile_sandboxes(&mut self, current: &mut [Sandbox]) {
+        let now = Utc::now();
+        for previous in self.data.sandboxes.iter().filter(|s| s.transitioning()) {
+            if let Some(sandbox) = current.iter_mut().find(|s| s.id == previous.id)
+                && !sandbox.reconcile(previous, now)
+            {
+                self.error = Some(PAUSE_UNCONFIRMED.into());
+            }
+        }
     }
 
     pub(super) fn toggle_log(&mut self, cx: &mut Context<Self>) {
@@ -113,6 +214,13 @@ impl MachinesPane {
             cx,
         );
         self.refresh(cx);
+        self.resume_polling(cx);
+    }
+
+    pub(super) fn resume_polling(&mut self, cx: &mut Context<Self>) {
+        if self.polling.is_some() {
+            self.update_polling(true, cx);
+        }
     }
 
     pub(super) fn update_polling(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -144,17 +252,22 @@ impl MachinesPane {
         }
         if matches!(self.page, Page::Main) && self.sandboxes && self.loaded {
             let api = self.api.clone();
+            let cloud = self.data.cloud_connected();
             self.read = Some(desktop_ui::run(
                 cx,
-                async move { api.list().await },
+                async move { api.list(cloud).await },
                 |pane, result, _| {
                     pane.read = None;
                     match result {
-                        Ok(list) => {
+                        Ok(update) => {
+                            let (mut list, warning) = update.apply(&pane.data.sandboxes);
+                            pane.reconcile_sandboxes(&mut list);
                             pane.data.sandboxes = list;
-                            pane.error = None;
+                            pane.read_error = warning;
                         }
-                        Err(e) => pane.error = Some(failure(&e, "Couldn’t refresh sandboxes.")),
+                        Err(e) => {
+                            pane.read_error = Some(failure(&e, "Couldn’t refresh sandboxes."))
+                        }
                     }
                 },
             ));
@@ -164,24 +277,35 @@ impl MachinesPane {
     }
 
     pub(super) fn show_invite(&mut self, invite: Invite, cx: &mut Context<Self>) {
-        let duration = (invite.expires_at - Utc::now())
-            .to_std()
-            .unwrap_or_default();
         self.show(Page::Invite(invite), cx);
-        self.expiry = Some(cx.spawn(async move |weak, cx| {
-            cx.background_executor().timer(duration).await;
-            let _ = weak.update(cx, |pane, cx| {
-                pane.home(cx);
-                pane.message = Some("The one-time invite expired.".into());
-            });
+        self.tick_seconds(cx);
+    }
+
+    pub(super) fn tick_seconds(&mut self, cx: &mut Context<Self>) {
+        self.ticker = Some(cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let updated = weak.update(cx, |pane, cx| {
+                    if let Page::Invite(invite) = &pane.page
+                        && invite.remaining(Utc::now()).is_none()
+                    {
+                        pane.home(cx);
+                        pane.message = Some("The one-time invite expired.".into());
+                    }
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
         }));
     }
 
     pub(super) fn copy_invite(&mut self, cx: &mut Context<Self>) {
         if let Page::Invite(invite) = &self.page
-            && invite.expires_at > Utc::now()
+            && invite.remaining(Utc::now()).is_some()
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(invite.code.clone()));
+            cx.write_to_clipboard(ClipboardItem::new_string(invite.code.raw.clone()));
             self.message = Some("Invite copied.".into());
             cx.notify();
         }

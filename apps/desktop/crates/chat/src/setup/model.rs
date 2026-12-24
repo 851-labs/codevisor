@@ -1,17 +1,5 @@
+use desktop_core::browser_use::Configuration as Browser;
 use desktop_transcript::question::{Answer, Answers, Request, Setup};
-use serde::Deserialize;
-
-#[derive(Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Browser {
-    extension_setup_mode: Option<String>,
-    #[serde(default)]
-    unpacked_extension_installed: bool,
-    #[serde(default)]
-    chrome_connected: bool,
-    chrome_available: Option<bool>,
-    extension_flow_supported: Option<bool>,
-}
 
 #[derive(PartialEq, Eq)]
 pub(super) enum Mode {
@@ -91,9 +79,7 @@ impl Mode {
                 action: None,
             },
             Self::Chrome(Some(config)) => {
-                let available = config.chrome_available != Some(false)
-                    && config.extension_flow_supported != Some(false);
-                if config.chrome_connected || !available {
+                if config.chrome_connected || !config.supports_setup() {
                     return Card {
                         title: chrome,
                         detail: if config.chrome_connected {
@@ -104,7 +90,7 @@ impl Mode {
                         action: None,
                     };
                 }
-                if config.extension_setup_mode.as_deref() == Some("webStore") {
+                if config.web_store() {
                     return Card {
                         title: "Add Codevisor to Chrome",
                         detail: if config.unpacked_extension_installed {

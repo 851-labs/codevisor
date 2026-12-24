@@ -18,42 +18,28 @@ impl Render for AccountPane {
             Page::Agents(_) | Page::Disconnect(_) => "Connected Agents",
             _ => "Account",
         };
-        let body = match &self.page {
-            Page::Home => match &self.approval {
-                Some(approval) => v.approval(approval),
-                None => v.account(),
-            },
-            Page::Email(form) => v.email(form),
-            Page::EnterCode(form) => v.enter_code(form),
-            Page::Accounts(list) => v.accounts(list.as_deref()),
-            Page::Agents(list) => v.agents(list.as_ref()),
-            #[cfg(feature = "relay")]
-            Page::Trust(review) => v.trust_key(review),
-            Page::Delete => v.confirm(
-                "Delete Cloud Account?".into(),
-                "This permanently deletes your Cloud account and disconnects all your machines. This cannot be undone.",
-                "Delete Cloud Account",
-            ),
-            Page::Disconnect(agent) => v.confirm(
-                format!("Disconnect {}?", agent.name),
-                "It stops working right away. To use it again, add Codevisor to it and allow it again.",
-                "Disconnect",
-            ),
-        };
         let mut content = column().w_full().max_w(px(680.)).flex_none().gap(px(16.));
-        if matches!(self.page, Page::Home | Page::Accounts(_) | Page::Agents(_))
-            && self.approval.is_none()
-        {
-            content = content.children(v.error());
-        }
-        if self.browser.is_some() {
-            content = content.child(
-                row()
-                    .gap(px(8.))
-                    .child(Spinner::new().small())
-                    .child(v.note("Finish signing in in your browser.").flex_1())
-                    .child(v.cancel()),
-            );
+        if let Some(code) = self.browser.as_ref().and_then(Browser::sign_in_code) {
+            content = content.child(v.sign_in_prompt(code));
+        } else {
+            if matches!(self.page, Page::Home | Page::Accounts(_) | Page::Agents(_))
+                && self.approval.is_none()
+            {
+                content = content.children(v.error());
+            }
+            if self.browser.is_some() {
+                content = content.child(
+                    row()
+                        .gap(px(8.))
+                        .child(Spinner::new().small())
+                        .child(
+                            v.note("Finish connecting your account in your browser.")
+                                .flex_1(),
+                        )
+                        .child(v.cancel()),
+                );
+            }
+            content = content.child(v.page());
         }
         column()
             .id("account-pane")
@@ -121,7 +107,7 @@ impl Render for AccountPane {
                     .px(px(20.))
                     .pb(px(20.))
                     .pt(px(6.))
-                    .child(content.child(body)),
+                    .child(content),
             )
     }
 }
@@ -131,6 +117,57 @@ struct View<'a, 'b> {
     cx: &'a Context<'b, AccountPane>,
 }
 impl View<'_, '_> {
+    fn page(&self) -> Div {
+        match &self.p.page {
+            Page::Home => match &self.p.approval {
+                Some(approval) => self.approval(approval),
+                None => self.account(),
+            },
+            Page::Email(form) => self.email(form),
+            Page::EnterCode(form) => self.enter_code(form),
+            Page::Accounts(list) => self.accounts(list.as_deref()),
+            Page::Agents(list) => self.agents(list.as_ref()),
+            #[cfg(feature = "relay")]
+            Page::Trust(review) => self.trust_key(review),
+            Page::Delete => self.confirm(
+                "Delete Cloud Account?".into(),
+                "This permanently deletes your Cloud account and disconnects all your machines. This cannot be undone.",
+                "Delete Cloud Account",
+            ),
+            Page::Disconnect(agent) => self.confirm(
+                format!("Disconnect {}?", agent.name),
+                "It stops working right away. To use it again, add Codevisor to it and allow it again.",
+                "Disconnect",
+            ),
+        }
+    }
+
+    fn sign_in_prompt(&self, code: &str) -> Div {
+        let instruction = "If this code matches the one in your browser, choose “Connect machine” there, then return to Codevisor.";
+        self.sheet(
+            "Sign in to Codevisor",
+            self.code_card(code.to_owned(), instruction),
+            self.footer().child(
+                self.button("Open Browser", |p, _, cx| p.open_sign_in(cx))
+                    .disabled(false)
+                    .primary(),
+            ),
+        )
+    }
+
+    fn code_card(&self, code: String, prompt: &'static str) -> Div {
+        self.card()
+            .child(
+                div()
+                    .text_center()
+                    .text_size(px(24.))
+                    .line_height(px(32.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(code),
+            )
+            .child(self.note(prompt).text_center())
+    }
+
     fn button(
         &self,
         label: &'static str,
@@ -285,6 +322,10 @@ impl View<'_, '_> {
                     }),
             ),
         );
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(registration) = desktop_ui::browser_sign_in::setting(self.cx) {
+            body = body.child(self.card().child(registration));
+        }
         if let Some(session) = &p.session {
             if let Some(error) = session.hub_error {
                 body = body.child(self.note(if error == Problem::Protocol {

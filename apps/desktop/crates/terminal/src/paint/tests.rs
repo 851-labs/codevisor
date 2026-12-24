@@ -5,6 +5,28 @@ use crate::{
 };
 
 #[test]
+fn missing_configured_fonts_fall_through_in_order_and_keep_the_default_cascade() {
+    let mut face = font("Default Mono");
+    face.fallbacks = Some(FontFallbacks::from_fonts(vec!["Symbols".into()]));
+    let default = TerminalFont {
+        face,
+        metrics: Default::default(),
+    };
+    let families = ["Missing", "Mono", "Other", "Mono", "Default Mono"].map(String::from);
+    let chosen = default
+        .configured_face(&families, |candidate| {
+            candidate.family.as_str() != "Missing"
+        })
+        .unwrap();
+    assert_eq!(chosen.family.as_str(), "Mono");
+    assert_eq!(
+        chosen.fallbacks.unwrap().fallback_list(),
+        ["Other", "Default Mono", "Symbols"]
+    );
+    assert!(default.configured_face(&families, |_| false).is_none());
+}
+
+#[test]
 fn the_grid_insets_all_four_edges_and_snaps_zoom_to_physical_pixels() {
     let bounds = Bounds::new(point(px(7.), px(13.)), size(px(568.), px(380.)));
     let metrics = size(px(7.02), px(15.5));

@@ -1,46 +1,65 @@
 mod actions;
 mod destinations;
 mod dialogs;
+mod documents;
 mod drag;
+mod loading;
 mod menu;
 mod profile;
+mod refresh;
+mod requests;
 mod roster;
+mod routes;
 mod view;
 
 use crate::{
     BotEditorOptions, BotEvent,
-    art::Artwork,
-    conversation::Bot,
-    editor::{Editor, Target},
+    conversation::{Bot, qualified, valid_id},
+    editor::{Editor, EditorHost, Target},
     search::SearchMenu,
 };
 use desktop_core::Client;
-use desktop_ui::run;
+use desktop_ui::run_in;
 pub use destinations::BotDestination;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, ListAlignment, ListOffset, ListState, Task, Window, px,
 };
-use profile::{Preferences, Profile};
-use roster::{Display, Roster, Row, Snapshot};
-use std::{io, path::Path};
+pub(crate) use loading::Availability;
+pub use profile::MachineFavorites;
+use profile::Profile;
+use roster::{Display, Roster, Row};
+use routes::{Origin, Server, Status};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 use uuid::Uuid;
 
 pub struct BotSidebar {
-    client: Client,
+    initial: Option<Client>,
+    discovery: Option<Task<()>>,
+    routed: bool,
+    routes: routes::Routes,
+    servers: Vec<Server>,
+    route_error: Option<String>,
+    generation: Rc<()>,
     editor_options: BotEditorOptions,
+    editors: EditorHost,
+    opening: Option<actions::Operation>,
+    pending_open: Option<destinations::PendingOpen>,
+    directory: Option<PathBuf>,
     profile: Option<Profile>,
-    loaded: bool,
+    mount: Option<gpui::WeakEntity<crate::BotsHome>>,
+    restore: loading::Restore,
     roster: Roster,
     display: Display,
     rows: Vec<Row>,
     list: ListState,
     focus: FocusHandle,
     search: Option<gpui::Entity<SearchMenu>>,
-    art: Artwork,
     device: Uuid,
-    loading: Option<Task<()>>,
-    queued: bool,
-    writing: bool,
+    writing: Option<actions::Operation>,
     load_error: Option<String>,
     write_error: Option<String>,
 }
@@ -55,7 +74,7 @@ impl gpui::Focusable for BotSidebar {
 
 impl BotSidebar {
     pub fn new(client: Client, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::start(client, None, cx)
+        Self::start(client, None, "", cx)
     }
 
     pub fn new_with_profile(
@@ -65,8 +84,7 @@ impl BotSidebar {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let profile = Profile::open(profile_dir, machine_id, cx);
-        Self::start(client, Some(profile), cx)
+        Self::start(client, Some(profile_dir.to_owned()), machine_id, cx)
     }
 
     pub fn reset_local(profile_dir: &Path, cx: &mut App) -> Task<io::Result<()>> {
@@ -81,75 +99,91 @@ impl BotSidebar {
         Profile::reset(profile_dir, Some(machine_id), cx)
     }
 
-    fn start(client: Client, profile: Option<Profile>, cx: &mut Context<Self>) -> Self {
-        let mut sidebar = Self {
-            art: Artwork::new(client.clone(), cx),
-            client,
+    fn start(
+        client: Client,
+        directory: Option<PathBuf>,
+        machine: &str,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = weak.update(cx, |sidebar, cx| sidebar.discover(cx));
+        });
+        Self {
+            initial: Some(client),
+            discovery: None,
+            routed: false,
+            routes: routes::Routes::default(),
+            servers: Vec::new(),
+            generation: Rc::default(),
+            route_error: None,
+            editors: EditorHost::default(),
             editor_options: BotEditorOptions::default(),
-            profile,
-            loaded: false,
+            opening: None,
+            pending_open: None,
+            directory,
+            profile: None,
+            mount: None,
+            restore: loading::Restore::Idle,
             roster: Roster::default(),
-            display: Display::default(),
+            display: Display::new(machine),
             rows: vec![],
             list: ListState::new(0, ListAlignment::Top, px(48.)),
             focus: cx.focus_handle(),
             search: None,
             device: Uuid::new_v4(),
-            loading: None,
-            queued: false,
-            writing: false,
+            writing: None,
             load_error: None,
             write_error: None,
-        };
-        sidebar.refresh(cx);
-        sidebar
-    }
-
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.loading.is_some() || self.writing {
-            self.queued = true;
-            return;
         }
-        let client = self.client.clone();
-        let preferences = self
-            .profile
-            .as_ref()
-            .filter(|_| !self.loaded)
-            .map(Profile::read);
-        self.queued = false;
-        self.loading = Some(run(
-            cx,
-            async move {
-                let roster = Roster::load(&client).await?;
-                let preferences = match preferences {
-                    Some(read) => read.await.ok(),
-                    None => None,
-                };
-                Ok((roster, preferences))
-            },
-            |sidebar, result, cx| {
-                sidebar.loading = None;
-                match result {
-                    Ok((roster, preferences)) => sidebar.receive(roster, preferences, cx),
-                    Err(error) => sidebar.load_error = Some(error.to_string()),
-                }
-                if sidebar.queued {
-                    sidebar.refresh(cx);
-                }
-            },
-        ));
     }
 
     pub fn set_selected_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
-        if !self.display.select(session_id) {
+        self.set_selected_on(&self.display.home.clone(), session_id, cx);
+    }
+
+    pub fn set_selected_on(
+        &mut self,
+        machine_id: &str,
+        session_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !machine_id.is_empty() && !valid_id(machine_id) {
             return;
         }
-        self.remember(false);
-        self.rebuild(true, cx);
+        if session_id.as_deref().is_some_and(|id| !valid_id(id)) {
+            return;
+        }
+        let active = if self.initial.is_some() {
+            machine_id == self.display.home
+        } else {
+            self.server(machine_id)
+                .is_some_and(|s| s.status.registered())
+        };
+        if !active {
+            return;
+        }
+        let session = session_id.map(|id| qualified(machine_id, &id));
+        if self.display.select(session) {
+            self.pending_open = None;
+            self.remember(false);
+            self.rebuild(true, cx);
+        }
     }
 
     pub fn set_editor_options(&mut self, options: BotEditorOptions) {
         self.editor_options = options;
+        self.configure_editors();
+    }
+
+    fn configure_editors(&mut self) {
+        let mut options = self.editor_options.for_editor(self.routed);
+        for server in &self.servers {
+            if server.status.registered() {
+                options = options.with_machine(&server.machine.id, server.client.clone());
+            }
+        }
+        self.editors.set(options);
     }
 
     pub fn new_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -184,40 +218,27 @@ impl BotSidebar {
         self.roster.by_session(self.display.selected.as_deref()?)
     }
 
-    fn receive(
-        &mut self,
-        roster: Snapshot,
-        preferences: Option<Preferences>,
-        cx: &mut Context<Self>,
-    ) {
-        let reveal = self.selected().is_none();
-        self.load_error = self
-            .roster
-            .apply(roster)
-            .err()
-            .map(|error| format!("Couldn't refresh bot sections. {error}"));
-        self.loaded = true;
-        if let Some(search) = &self.search {
-            let choices = self.roster.choices();
-            if choices.is_empty() {
-                self.search = None;
-            } else {
-                search.update(cx, |menu, cx| menu.replace(choices, cx));
-            }
-        }
-        let restored = preferences.and_then(|prefs| self.display.restore(prefs, &self.roster));
-        self.remember(self.load_error.is_none());
-        self.rebuild(reveal, cx);
-        if let Some(session) = restored {
-            cx.emit(BotEvent::OpenSession(session));
-        }
+    fn server(&self, machine: &str) -> Option<&Server> {
+        self.servers
+            .iter()
+            .find(|server| server.machine.id == machine)
     }
 
     fn can_edit_sections(&self) -> bool {
-        self.loaded && !self.writing && self.load_error.is_none()
+        !self.servers.is_empty()
+            && self.route_error.is_none()
+            && self.writing.is_none()
+            && !self.restore.pending()
+            && self
+                .servers
+                .iter()
+                .all(|s| matches!(s.status, Status::Ready))
     }
 
     fn remember(&mut self, sections_changed: bool) {
+        if self.restore.pending() {
+            return;
+        }
         let pruned = sections_changed && self.display.prune(&self.roster.sections);
         if let Some(profile) = &self.profile
             && (self.display.remember(&self.roster) || pruned)
@@ -227,6 +248,9 @@ impl BotSidebar {
     }
 
     fn toggle(&mut self, row: Row, cx: &mut Context<Self>) {
+        if self.restore.pending() {
+            return;
+        }
         self.display.toggle(row);
         if let Some(profile) = &self.profile {
             profile.save(&self.display.preferences);
@@ -235,32 +259,133 @@ impl BotSidebar {
     }
 
     fn edit(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = Editor::open(
-            self.client.clone(),
-            self.editor_options.clone(),
-            target,
+        let machine = match &target {
+            Target::Create => &self.display.home,
+            Target::Edit(bot) | Target::Fork(bot) => &bot.server_id,
+        };
+        let Some(server) = self.server(machine).filter(|s| s.status.registered()) else {
+            self.write_error = Some("Connect to the bot’s machine and try again.".into());
+            cx.notify();
+            return;
+        };
+        if self.opening.is_some() || self.writing.is_some() {
+            return;
+        }
+        let origin = server.origin();
+        let route = origin.clone();
+        let connection = origin.connection();
+        self.write_error = None;
+        let task = run_in(
             window,
             cx,
+            async move {
+                match &target {
+                    Target::Create => origin.verify().await?,
+                    Target::Edit(bot) | Target::Fork(bot) => origin.verify_bot(bot).await?,
+                }
+                Ok((origin, target))
+            },
+            move |sidebar, result, window, cx| {
+                sidebar.opening = None;
+                match result {
+                    Ok((origin, target)) if origin.current() => {
+                        sidebar.show_editor(origin, target, window, cx)
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        sidebar.write_error = Some(error.to_string());
+                        sidebar.refresh_machine(connection, cx);
+                    }
+                }
+            },
         );
-        cx.subscribe(&editor, |sidebar, _, event: &BotEvent, cx| {
-            match event {
-                BotEvent::Changed => sidebar.reload_after_write(cx),
-                BotEvent::OpenSession(id) => sidebar.set_selected_session(Some(id.clone()), cx),
-                BotEvent::Home => sidebar.set_selected_session(None, cx),
+        self.opening = Some(actions::Operation {
+            origin: route,
+            _task: task,
+        });
+        cx.notify();
+    }
+
+    fn show_editor(
+        &mut self,
+        origin: Origin,
+        target: Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let editor = Editor::open(origin.client.clone(), &self.editors, target, window, cx);
+        cx.subscribe(&editor, move |sidebar, _, event: &BotEvent, cx| {
+            if !origin.current() {
+                return;
             }
-            cx.emit(event.clone());
+            match event {
+                BotEvent::Changed => {
+                    sidebar.reload_after_write(cx);
+                    cx.emit(BotEvent::Changed);
+                }
+                BotEvent::OpenSession(id) => sidebar.emit_session(&origin, id.clone(), cx),
+                BotEvent::Home => sidebar.open(None, cx),
+                BotEvent::OpenMachineSession {
+                    machine_id,
+                    session_id,
+                    ..
+                } => {
+                    if sidebar.server(machine_id).is_some_and(|server| {
+                        server
+                            .origin()
+                            .accepts_editor_session(&server.status, event)
+                    }) {
+                        sidebar.pending_open = None;
+                        sidebar.set_selected_on(machine_id, Some(session_id.clone()), cx);
+                        cx.emit(event.clone());
+                    } else {
+                        sidebar.write_error = Some(
+                            "Bot saved. Reconnect to its machine to open the conversation.".into(),
+                        );
+                        cx.notify();
+                    }
+                }
+            }
         })
         .detach();
     }
 
-    fn reload_after_write(&mut self, cx: &mut Context<Self>) {
-        self.loading = None;
-        self.refresh(cx);
+    fn open(&mut self, session: Option<String>, cx: &mut Context<Self>) {
+        self.pending_open = None;
+        let Some(session) = session else {
+            self.set_selected_session(None, cx);
+            cx.emit(BotEvent::Home);
+            return;
+        };
+        let Some(bot) = self.roster.by_session(&session) else {
+            return;
+        };
+        let Some(server) = self.server(&bot.server_id) else {
+            return;
+        };
+        if matches!(server.status, Status::Checking) {
+            self.pending_open = Some(destinations::PendingOpen::new(server.origin(), bot));
+        } else if server.available() {
+            self.emit_session(&server.origin(), bot.session_id.clone(), cx);
+        }
     }
 
-    fn open(&mut self, session: Option<String>, cx: &mut Context<Self>) {
-        self.set_selected_session(session.clone(), cx);
-        cx.emit(session.map_or(BotEvent::Home, BotEvent::OpenSession));
+    fn emit_session(&mut self, origin: &Origin, session_id: String, cx: &mut Context<Self>) {
+        if !origin.current() || !valid_id(&session_id) {
+            return;
+        }
+        self.pending_open = None;
+        let machine_id = origin.machine.id.clone();
+        self.set_selected_on(&machine_id, Some(session_id.clone()), cx);
+        if self.routed {
+            cx.emit(BotEvent::OpenMachineSession {
+                machine_id,
+                session_id,
+                connection: origin.connection(),
+            });
+        } else {
+            cx.emit(BotEvent::OpenSession(session_id));
+        }
     }
 
     fn rebuild(&mut self, reveal: bool, cx: &mut Context<Self>) {

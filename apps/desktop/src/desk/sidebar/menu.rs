@@ -1,52 +1,13 @@
-use super::{Desk, groups::Id};
+use super::groups::Id;
 use crate::profile::{Grouping, RowDetail};
-use desktop_core::navigation::Attention;
-use gpui::{Context, WeakEntity, Window};
+use gpui::{Context, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit_assets::IconName;
 use uuid::Uuid;
 
-#[derive(Clone)]
-pub(super) struct Menu(WeakEntity<Desk>);
+use crate::desk::popup::Menu;
 
 impl Menu {
-    pub fn new(cx: &Context<Desk>) -> Self {
-        Self(cx.weak_entity())
-    }
-
-    fn cover_browser(&self, cx: &mut Context<PopupMenu>) {
-        let menu = cx.entity();
-        let id = menu.entity_id();
-        let _ = self.0.update(cx, |desk, cx| {
-            desk.sidebar_menu = Some(id);
-            cx.notify();
-        });
-        let owner = self.0.clone();
-        let clear = move |cx: &mut gpui::App| {
-            let _ = owner.update(cx, |desk, cx| {
-                if desk.sidebar_menu == Some(id) {
-                    desk.sidebar_menu = None;
-                    cx.notify();
-                }
-            });
-        };
-        let dismiss = clear.clone();
-        cx.subscribe(&menu, move |_, _, _: &gpui::DismissEvent, cx| dismiss(cx))
-            .detach();
-        cx.on_release(move |_, cx| clear(cx)).detach();
-    }
-
-    fn item(
-        &self,
-        label: impl Into<gpui::SharedString>,
-        action: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
-    ) -> PopupMenuItem {
-        let owner = self.0.clone();
-        PopupMenuItem::new(label).on_click(move |_, window, cx| {
-            let _ = owner.update(cx, |desk, cx| action(desk, window, cx));
-        })
-    }
-
     fn create(&self, moving: Option<String>) -> PopupMenuItem {
         self.item("New Section…", move |desk, window, cx| {
             desk.section_prompt(None, moving.clone(), window, cx)
@@ -82,7 +43,7 @@ impl Menu {
                             .item(title, move |desk, _, cx| {
                                 desk.state.grouping = option;
                                 desk.state.collapsed.remove(&Id::List.key());
-                                desk.save(cx);
+                                desk.save_sidebar(cx);
                                 cx.notify();
                             })
                             .checked(selected == option),
@@ -108,7 +69,7 @@ impl Menu {
                             if !desk.state.row_details.remove(&detail) {
                                 desk.state.row_details.insert(detail);
                             }
-                            desk.save(cx);
+                            desk.save_sidebar(cx);
                             cx.notify();
                         })
                         .checked(details.contains(&detail)),
@@ -116,6 +77,42 @@ impl Menu {
                 }
                 menu
             })
+    }
+
+    pub fn tab(&self, id: &str, mut menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
+        let Some(owner) = self.0.upgrade() else {
+            return menu;
+        };
+        self.cover_browser(cx);
+        let desk = owner.read(cx);
+        let Some(pane) = desk.nav.pane(id) else {
+            return menu;
+        };
+        if let Some(item) = self.chat_rename(desk, pane, cx) {
+            menu = menu.item(item);
+        }
+        if let Some(item) = self.pane_mark(desk, pane, cx) {
+            menu = menu.item(item).separator();
+        }
+        if desk
+            .state
+            .preview(&pane.workspace_id)
+            .is_some_and(|p| p.pane == id)
+        {
+            let ws = pane.workspace_id.clone();
+            let id = id.to_owned();
+            menu = menu.item(
+                self.item("Keep Tab", move |desk, _, cx| {
+                    desk.keep_document(&ws, &id, cx)
+                })
+                .icon(IconName::Pin),
+            );
+        }
+        let id = id.to_owned();
+        menu.item(
+            self.item("Close Tab", move |desk, w, cx| desk.close_tab(&id, w, cx))
+                .icon(IconName::X),
+        )
     }
 
     pub fn workspace(
@@ -150,13 +147,23 @@ impl Menu {
             if let Some(session) = desk.nav.main_session(ws)
                 && let Some(attention) = session.attention()
             {
-                menu = menu.item(self.mark(session.id.clone(), attention));
+                menu = menu.item(self.mark(
+                    desk.client.connection_id(),
+                    session.id.clone(),
+                    attention,
+                ));
             }
             let ws_id = id.to_owned();
             let pinned = desk.state.pinned.contains(id);
             menu = menu.item(
                 self.item(if pinned { "Unpin" } else { "Pin" }, move |desk, _, cx| {
-                    desk.pin(ws_id.clone(), cx)
+                    if desk.state.pinned.contains(&ws_id) != pinned
+                        || desk.nav.workspace(&ws_id).is_none_or(|ws| ws.is_archived)
+                        || !desk.listing().tree.can_pin(&ws_id)
+                    {
+                        return;
+                    }
+                    desk.pin(ws_id.clone(), cx);
                 })
                 .icon(IconName::Pin)
                 .disabled(!desk.listing().tree.can_pin(id)),
@@ -220,16 +227,6 @@ impl Menu {
         )
     }
 
-    pub fn mark(&self, session: String, attention: Attention) -> PopupMenuItem {
-        let (label, icon) = if attention.unread {
-            ("Mark as Read", IconName::MailOpen)
-        } else {
-            ("Mark as Unread", IconName::Mail)
-        };
-        self.item(label, move |desk, _, cx| desk.mark(&session, attention, cx))
-            .icon(icon)
-    }
-
     pub fn section(&self, id: Uuid, mut menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
         let Some(owner) = self.0.upgrade() else {
             return menu;
@@ -276,30 +273,5 @@ impl Menu {
             .icon(IconName::Trash)
             .danger(),
         )
-    }
-}
-
-impl Desk {
-    pub(in crate::desk) fn mark(&mut self, id: &str, attention: Attention, cx: &mut Context<Self>) {
-        if self.nav.session(id).and_then(|s| s.attention()) != Some(attention) {
-            return;
-        }
-        let id = id.to_owned();
-        self.manual_unread = (!attention.unread
-            && self.current().and_then(|p| p.session_id()) == Some(id.as_str()))
-        .then(|| (id.clone(), attention.sequence));
-        let client = self.client.clone();
-        desktop_ui::run(
-            cx,
-            async move { attention.toggle(&id, &client).await },
-            |desk, result, _| {
-                if let Err(e) = result {
-                    desk.manual_unread = None;
-                    desk.notice = Some(e.to_string());
-                }
-                desk.refresh();
-            },
-        )
-        .detach();
     }
 }

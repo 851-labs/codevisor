@@ -6,7 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-relay = ["dep:desktop-relay", "dep:dirs", "dep:tempfile"]
+relay = ["dep:desktop-relay", "dep:tempfile"]
 
 [dependencies]
 anyhow.workspace = true
@@ -16,7 +16,6 @@ chrono.workspace = true
 desktop-core.workspace = true
 desktop-relay = { path = "../relay", optional = true }
 desktop-ui.workspace = true
-dirs = { version = "6", optional = true }
 futures-util.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true

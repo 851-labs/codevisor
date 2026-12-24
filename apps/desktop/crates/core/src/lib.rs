@@ -1,6 +1,10 @@
+pub mod browser_use;
 mod client;
+pub mod download_name;
 mod endpoint;
 pub mod navigation;
+pub mod preferences;
+pub mod profile_path;
 pub mod sections;
 
 pub use client::{Client, ConnectionId, ServerError, Socket, checked};

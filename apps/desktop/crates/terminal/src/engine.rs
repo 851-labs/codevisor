@@ -11,6 +11,7 @@ use crate::{
     TerminalEvent,
     protocol::{Created, Frame, Outbound, Outbox, Replay, Session},
     screen::{ClipboardReply, Effect, Local, Screen, Snapshot, Viewport},
+    settings::Settings,
     transport::{Heartbeat, Link, Received},
 };
 
@@ -21,6 +22,7 @@ pub(super) struct ClipboardRequest {
 }
 
 pub(super) enum Command {
+    Configure(Arc<Settings>),
     Resize(Viewport),
     Focus(bool),
     Accessibility(bool),
@@ -32,11 +34,28 @@ pub(super) enum Command {
     Reset,
     ReadOnly(bool),
     Copy(ClipboardType),
+    CopyOnSelect(ClipboardType),
     Paste { text: String, confirmed: bool },
     ClipboardReply(ClipboardRequest, String),
     Local(Local),
     Reconnect,
     FirstInput(String),
+}
+
+impl Command {
+    fn available_after_exit(&self) -> bool {
+        matches!(
+            self,
+            Self::Configure(_)
+                | Self::Resize(_)
+                | Self::Accessibility(_)
+                | Self::Visible(_)
+                | Self::Copy(_)
+                | Self::CopyOnSelect(_)
+                | Self::Local(_)
+                | Self::Reset
+        )
+    }
 }
 
 pub(super) enum Update {
@@ -61,6 +80,7 @@ pub(super) struct Engine {
     heartbeat: Heartbeat,
     connection: u64,
     failures: u32,
+    exited: bool,
     focused: bool,
     read_only: bool,
     first_input: Option<String>,
@@ -83,6 +103,7 @@ impl Engine {
             heartbeat: Heartbeat::new(),
             connection: 0,
             failures: 0,
+            exited: false,
             focused: false,
             read_only: false,
             first_input: None,
@@ -199,7 +220,14 @@ impl Engine {
     }
 
     async fn command(&mut self, command: Command) -> Result<()> {
+        if self.exited && !command.available_after_exit() {
+            return Ok(());
+        }
         match command {
+            Command::Configure(settings) => {
+                self.screen.configure(settings);
+                self.dirty = true;
+            }
             Command::Resize(viewport) => {
                 let appearance = self.screen.resize(viewport);
                 self.dirty = true;
@@ -239,8 +267,10 @@ impl Engine {
                 let hide = self.send(Outbound::Hide).await;
                 blur.and(hide)?;
             }
-            Command::Copy(target) => {
-                if let Some(text) = self.screen.selected_text() {
+            Command::Copy(target) | Command::CopyOnSelect(target) => {
+                let explicit = matches!(command, Command::Copy(_));
+                if let Some(text) = self.screen.copy(explicit) {
+                    self.dirty |= explicit;
                     self.update(Update::Copy(target, text)).await;
                 }
             }
@@ -360,6 +390,8 @@ impl Engine {
                 self.flush_history().await?;
                 self.replay.last = self.replay.last.max(seq);
                 self.link = Link::Stopped;
+                self.exited = true;
+                self.first_input = None;
                 let code = exit_code.unwrap_or_default();
                 self.screen.echo.clear();
                 let effects = self.screen.finish_sync();
@@ -409,7 +441,7 @@ impl Engine {
     }
 
     fn allows_clipboard(&self) -> bool {
-        self.focused && !self.outbox.hidden && !self.read_only
+        !self.exited && self.focused && !self.outbox.hidden && !self.read_only
     }
 
     async fn effects(&mut self, effects: Vec<Effect>) -> Result<()> {

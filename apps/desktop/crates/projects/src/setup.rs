@@ -37,7 +37,7 @@ pub(crate) struct Branch {
 }
 
 pub(crate) struct Draft {
-    pub project: Project,
+    pub project: Box<Project>,
     pub location: Location,
     pub remember: bool,
     base: Option<Base>,
@@ -84,7 +84,7 @@ impl Draft {
             Location::ProjectDirectory
         };
         Self {
-            project,
+            project: Box::new(project),
             location,
             remember: false,
             base: None,
@@ -97,7 +97,7 @@ impl Draft {
     }
 
     pub fn branch_checkouts(&self) -> Vec<String> {
-        let mut projects: Vec<_> = std::iter::once(&self.project)
+        let mut projects: Vec<_> = std::iter::once(self.project.as_ref())
             .chain(&self.linked)
             .filter(|p| p.is_git())
             .collect();
@@ -106,7 +106,7 @@ impl Draft {
     }
 
     pub fn record(&mut self, updated: Project) {
-        if let Some(entry) = std::iter::once(&mut self.project)
+        if let Some(entry) = std::iter::once(self.project.as_mut())
             .chain(&mut self.linked)
             .find(|entry| entry.id.eq_ignore_ascii_case(&updated.id))
         {
@@ -162,7 +162,7 @@ impl Draft {
     }
 
     pub fn next_update(&self) -> Option<(&Project, Changes)> {
-        std::iter::once(&self.project)
+        std::iter::once(self.project.as_ref())
             .chain(&self.linked)
             .find_map(|project| self.changes_for(project).map(|changes| (project, changes)))
     }

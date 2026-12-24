@@ -1,11 +1,11 @@
-use super::{Direction, Tree};
+use super::{Direction, Tree, geometry::valid_ratio};
 
 #[derive(Clone, Copy)]
 struct Region {
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
 }
 
 impl Region {
@@ -16,7 +16,7 @@ impl Region {
         bottom: 1.,
     };
 
-    fn divide(self, direction: Direction, ratio: f32) -> (Self, Self) {
+    fn divide(self, direction: Direction, ratio: f64) -> (Self, Self) {
         if direction.horizontal() {
             let x = self.left + (self.right - self.left) * ratio;
             (Self { right: x, ..self }, Self { left: x, ..self })
@@ -26,39 +26,16 @@ impl Region {
         }
     }
 
-    fn distance(self, other: Self, direction: Direction) -> Option<f32> {
-        let (edge, from, to, next_from, next_to) = match direction {
-            Direction::Left => (
-                self.left == other.right,
-                self.top,
-                self.bottom,
-                other.top,
-                other.bottom,
-            ),
-            Direction::Right => (
-                self.right == other.left,
-                self.top,
-                self.bottom,
-                other.top,
-                other.bottom,
-            ),
-            Direction::Up => (
-                self.top == other.bottom,
-                self.left,
-                self.right,
-                other.left,
-                other.right,
-            ),
-            Direction::Down => (
-                self.bottom == other.top,
-                self.left,
-                self.right,
-                other.left,
-                other.right,
-            ),
+    fn distance(self, other: Self, direction: Direction) -> Option<f64> {
+        let dx = other.left.midpoint(other.right) - self.left.midpoint(self.right);
+        let dy = other.top.midpoint(other.bottom) - self.top.midpoint(self.bottom);
+        let ahead = match direction {
+            Direction::Left => dx < 0.,
+            Direction::Right => dx > 0.,
+            Direction::Up => dy < 0.,
+            Direction::Down => dy > 0.,
         };
-        (edge && from < next_to && next_from < to)
-            .then(|| ((from + to) - (next_from + next_to)).abs())
+        ahead.then(|| dx.hypot(dy))
     }
 }
 
@@ -72,7 +49,7 @@ impl Tree {
                 first,
                 second,
             } => {
-                let (a, b) = area.divide(*direction, *ratio);
+                let (a, b) = area.divide(*direction, valid_ratio(*ratio).unwrap_or(0.5).into());
                 first.regions(a, out);
                 second.regions(b, out);
             }
@@ -116,6 +93,27 @@ mod tests {
         assert!(tree.adjacent("a", Right).is_none());
         assert!(tree.adjacent("absent", Down).is_none());
         assert!(tree.adjacent("b", Up).is_none());
+    }
+
+    #[test]
+    fn directional_focus_uses_normalized_centers_and_breaks_ties_in_tree_order() {
+        use Direction::*;
+        let mut layout = Layout::default();
+        layout.reconcile(["wide", "top", "bottom"]);
+        layout.group("top", "wide", Right);
+        layout.group("bottom", "top", Down);
+        let tree = &mut layout.tabs[0];
+        assert_eq!(tree.adjacent("wide", Up), Some("top"));
+        assert_eq!(tree.adjacent("wide", Down), Some("bottom"));
+        assert_eq!(tree.adjacent("wide", Right), Some("top"));
+        tree.resize("top", "bottom", 0.1);
+        assert_eq!(tree.adjacent("wide", Right), Some("bottom"));
+
+        assert!(layout.float("bottom"));
+        let visible = layout.docked().unwrap();
+        assert_eq!(visible.adjacent("wide", Right), Some("top"));
+        assert_eq!(visible.adjacent("wide", Down), None);
+        assert_eq!(visible.adjacent("bottom", Left), None);
     }
 
     #[test]

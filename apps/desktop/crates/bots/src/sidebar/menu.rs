@@ -3,11 +3,13 @@ use crate::{editor::Target, sections::Section};
 use gpui::{Context, WeakEntity, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit_assets::IconName;
+use std::rc::{Rc, Weak};
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub(super) struct Menu {
     owner: WeakEntity<BotSidebar>,
+    generation: Weak<()>,
 }
 
 #[derive(Clone, Copy)]
@@ -20,9 +22,10 @@ enum BotAction {
 }
 
 impl Menu {
-    pub fn new(cx: &Context<BotSidebar>) -> Self {
+    pub fn new(sidebar: &BotSidebar, cx: &Context<BotSidebar>) -> Self {
         Self {
             owner: cx.weak_entity(),
+            generation: Rc::downgrade(&sidebar.generation),
         }
     }
 
@@ -33,6 +36,9 @@ impl Menu {
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
+        if self.generation.upgrade().is_none() {
+            return menu;
+        }
         let Some(owner) = self.owner.upgrade() else {
             return menu;
         };
@@ -40,7 +46,11 @@ impl Menu {
         let Some(conversation) = sidebar.roster.by_id(id) else {
             return menu;
         };
-        if sidebar.writing {
+        if sidebar.writing.is_some()
+            || sidebar
+                .server(&conversation.bot.server_id)
+                .is_none_or(|server| !server.available())
+        {
             return menu.label("Updating…");
         }
         if conversation.bot.is_archived {
@@ -59,7 +69,7 @@ impl Menu {
         }
 
         if let Some(attention) = conversation.attention {
-            let session = conversation.bot.session_id.clone();
+            let key = id.to_owned();
             let (label, icon) = if attention.unread {
                 ("Mark as Read", IconName::MailOpen)
             } else {
@@ -67,16 +77,16 @@ impl Menu {
             };
             menu = menu
                 .item(self.item(label, icon, move |sidebar, _, cx| {
-                    sidebar.mark(session.clone(), attention, cx);
+                    sidebar.mark(&key, attention, cx);
                 }))
                 .separator();
         }
         menu = menu
             .item(self.action(id, "Edit", IconName::Pencil, BotAction::Edit))
             .item(self.action(id, "Fork…", IconName::GitFork, BotAction::Fork));
-        if sidebar.can_edit_sections() {
+        if sidebar.can_edit_sections() && !sidebar.roster.ambiguous_member(&conversation.bot) {
             let sections = sidebar.roster.sections.items.clone();
-            let current = sidebar.roster.sections.membership(id);
+            let current = sidebar.roster.sections.membership(&conversation.bot.id);
             let moving = id.to_owned();
             let actions = self.clone();
             menu = menu.separator().submenu_with_icon(
@@ -127,12 +137,16 @@ impl Menu {
         let target = |label: String, to: Option<Uuid>| {
             let id = id.to_owned();
             let owner = self.owner.clone();
+            let generation = self.generation.clone();
             PopupMenuItem::new(label)
                 .checked(current == to)
                 .on_click(move |_, _, cx| {
+                    if generation.upgrade().is_none() {
+                        return;
+                    }
                     let _ = owner.update(cx, |sidebar, cx| {
                         if let Some(changes) = sidebar.roster.move_bot(&id, to) {
-                            sidebar.change_sections(Ok(changes), cx);
+                            sidebar.change_sections(Some(&id), Ok(changes), cx);
                         }
                     });
                 })
@@ -145,6 +159,9 @@ impl Menu {
     }
 
     pub fn section(&self, id: Uuid, menu: PopupMenu, cx: &Context<PopupMenu>) -> PopupMenu {
+        if self.generation.upgrade().is_none() {
+            return menu;
+        }
         let Some(owner) = self.owner.upgrade() else {
             return menu;
         };
@@ -153,7 +170,7 @@ impl Menu {
         let Some(index) = sections.iter().position(|s| s.id == id) else {
             return menu;
         };
-        if sidebar.writing {
+        if sidebar.writing.is_some() {
             return menu.label("Updating…");
         }
         if !sidebar.can_edit_sections() {
@@ -178,7 +195,7 @@ impl Menu {
         .item(
             self.item("Delete Section", IconName::Trash, move |sidebar, _, cx| {
                 let changes = sidebar.roster.sections.delete(id);
-                sidebar.change_sections(Ok(changes), cx);
+                sidebar.change_sections(None, Ok(changes), cx);
             })
             .danger(),
         )
@@ -194,8 +211,11 @@ impl Menu {
         self.item(label, icon, move |sidebar, _, cx| {
             let sections = &sidebar.roster.sections;
             if let Some(index) = sections.items.iter().position(|section| section.id == id) {
-                sidebar
-                    .change_sections(sections.reorder(id, index.saturating_add_signed(delta)), cx);
+                sidebar.change_sections(
+                    None,
+                    sections.reorder(id, index.saturating_add_signed(delta)),
+                    cx,
+                );
             }
         })
     }
@@ -223,9 +243,13 @@ impl Menu {
         action: impl Fn(&mut BotSidebar, &mut Window, &mut Context<BotSidebar>) + 'static,
     ) -> PopupMenuItem {
         let owner = self.owner.clone();
+        let generation = self.generation.clone();
         PopupMenuItem::new(label)
             .icon(icon)
             .on_click(move |_, window, cx| {
+                if generation.upgrade().is_none() {
+                    return;
+                }
                 let _ = owner.update(cx, |sidebar, cx| action(sidebar, window, cx));
             })
     }

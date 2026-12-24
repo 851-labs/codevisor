@@ -1,26 +1,32 @@
-use gpui::{AppContext, Context, Entity, UniformListScrollHandle, Window};
-use gpui_component::input::{InputEvent, InputState};
+use gpui::{Context, Entity, UniformListScrollHandle, Window};
 
 use crate::{
     ChatPane,
     action::{Action, Delivery},
-    config::{Pick, Setting},
-    navigation::Cursor,
+    config::Pick,
+    model_picker::ModelPicker,
+    navigation::{Cursor, Navigation},
     slash::{Availability, Command, Token},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    Models,
-    Parameters,
     Attach,
     Slash,
+}
+
+impl Kind {
+    pub fn navigation(self) -> Navigation {
+        match self {
+            Self::Slash => Navigation::Inline,
+            _ => Navigation::Menu,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Selection {
     Slash(Command),
-    Pick(Pick),
     Attach(bool),
 }
 
@@ -28,94 +34,29 @@ pub(crate) struct Entry {
     pub title: String,
     pub description: String,
     pub source: String,
-    pub selected: bool,
     pub action: Selection,
 }
 
+#[derive(Default)]
 pub(crate) struct Menu {
     pub kind: Option<Kind>,
     pub rows: Vec<Entry>,
     pub cursor: Cursor,
     pub scroll: UniformListScrollHandle,
-    pub search: Entity<InputState>,
+    pub picker: Option<Entity<ModelPicker>>,
     token: Option<Token>,
 }
 
 impl Menu {
-    pub fn new(window: &mut Window, cx: &mut Context<ChatPane>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
-        cx.subscribe_in(
-            &search,
-            window,
-            |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
-                    this.menu.cursor.reset();
-                    this.update_matches(cx);
-                    this.menu
-                        .scroll
-                        .scroll_to_item(0, gpui::ScrollStrategy::Top);
-                }
-                InputEvent::PressEnter { .. } => {
-                    this.accept_selected(window, cx);
-                }
-                _ => {}
-            },
-        )
-        .detach();
-        Self {
-            kind: None,
-            rows: Vec::new(),
-            cursor: Cursor::default(),
-            scroll: UniformListScrollHandle::new(),
-            search,
-            token: None,
-        }
-    }
     pub fn visible(&self) -> bool {
-        matches!(
-            self.kind,
-            Some(Kind::Models | Kind::Parameters | Kind::Attach)
-        ) || !self.rows.is_empty()
-    }
-    pub fn close(&mut self) {
-        self.kind = None;
-        self.cursor.reset();
-        self.rows.clear();
+        self.kind == Some(Kind::Attach) || !self.rows.is_empty()
     }
 
-    fn setting(&mut self, setting: &Setting, group: &str, switch: Option<&str>, query: &str) {
-        for value in &setting.options {
-            let source = if value.group.is_empty() {
-                group.to_string()
-            } else {
-                format!("{group} · {}", value.group)
-            };
-            if !query.is_empty()
-                && ![&value.name, &value.value, &source]
-                    .iter()
-                    .any(|term| term.to_lowercase().contains(query))
-            {
-                continue;
-            }
-            let pick = match switch {
-                Some(harness) => Pick::Switch {
-                    harness: harness.into(),
-                    id: setting.id.clone(),
-                    value: value.value.clone(),
-                },
-                None => Pick::Config {
-                    id: setting.id.clone(),
-                    value: value.value.clone(),
-                },
-            };
-            self.rows.push(Entry {
-                title: value.name.clone(),
-                description: String::new(),
-                source,
-                selected: switch.is_none() && setting.current_value == value.value,
-                action: Selection::Pick(pick),
-            });
-        }
+    pub fn close(&mut self) {
+        self.kind = None;
+        self.picker = None;
+        self.cursor.reset();
+        self.rows.clear();
     }
 }
 
@@ -128,26 +69,10 @@ impl ChatPane {
             self.close_menu(window, cx);
             return;
         }
+        self.menu.close();
         self.menu.kind = Some(kind);
-        self.menu.cursor.reset();
         self.menu.scroll = UniformListScrollHandle::new();
-        if matches!(kind, Kind::Models | Kind::Parameters) {
-            self.menu.search.update(cx, |input, cx| {
-                input.set_value("", window, cx);
-                input.set_placeholder(
-                    if kind == Kind::Models {
-                        "Search models"
-                    } else {
-                        "Search model parameters"
-                    },
-                    window,
-                    cx,
-                );
-                input.focus(window, cx);
-            });
-        } else {
-            self.focus_editor(window, cx);
-        }
+        self.focus_editor(window, cx);
         self.update_matches(cx);
     }
 
@@ -158,8 +83,14 @@ impl ChatPane {
     }
 
     pub(crate) fn sync_slash(&mut self, cx: &mut Context<Self>) {
+        if self.menu.picker.is_some() {
+            return;
+        }
         let editor = self.editor.read(cx);
-        let token = if self.is_bot || editor.is_composing() {
+        let token = if self.bot != crate::BotState::Ordinary
+            || self.draft.queue_attribution().is_some()
+            || editor.is_composing()
+        {
             None
         } else {
             Token::parse(editor.text(), editor.selected_range(), editor.tokens())
@@ -185,13 +116,6 @@ impl ChatPane {
     }
 
     pub(crate) fn update_matches(&mut self, cx: &mut Context<Self>) {
-        let highlighted = self
-            .menu
-            .cursor
-            .index
-            .and_then(|index| self.menu.rows.get(index))
-            .filter(|row| matches!(row.action, Selection::Pick(_)))
-            .map(|row| row.action.clone());
         self.menu.rows.clear();
         let Some(kind) = self.menu.kind else {
             cx.notify();
@@ -204,7 +128,6 @@ impl ChatPane {
                         title: title.into(),
                         description: String::new(),
                         source: String::new(),
-                        selected: false,
                         action: Selection::Attach(photos),
                     });
                 }
@@ -228,88 +151,15 @@ impl ChatPane {
                             title: item.title,
                             description: item.description,
                             source: item.source.into(),
-                            selected: false,
                             action: Selection::Slash(item.command),
                         })
                         .collect();
                 }
             }
-            Kind::Models => {
-                let query = self.menu.search.read(cx).value().trim().to_lowercase();
-                let active = self.harness().to_string();
-                let current = self
-                    .catalog
-                    .harnesses
-                    .iter()
-                    .find(|c| c.harness.id == active);
-                if let Some(setting) = self.configuration.model() {
-                    self.menu.setting(
-                        setting,
-                        current.map_or(&active, |c| &c.harness.name),
-                        None,
-                        &query,
-                    );
-                }
-                if self.detail.as_ref().is_some_and(|d| d.fresh())
-                    && self.outbox.read(cx).entries.is_empty()
-                {
-                    for c in self
-                        .catalog
-                        .harnesses
-                        .iter()
-                        .filter(|c| c.harness.id != active)
-                    {
-                        if let Some(setting) = c.config_options.iter().find(|s| s.model()) {
-                            self.menu.setting(
-                                setting,
-                                &c.harness.name,
-                                Some(&c.harness.id),
-                                &query,
-                            );
-                        }
-                    }
-                }
-            }
-            Kind::Parameters => {
-                let query = self.menu.search.read(cx).value().trim().to_lowercase();
-                for option in self.configuration.parameters() {
-                    self.menu.setting(option, &option.name, None, &query);
-                }
-                if !self.is_bot {
-                    if let Some(modes) = &self.configuration.modes {
-                        for mode in &modes.available_modes {
-                            if mode.name.to_lowercase().contains(&query)
-                                || mode.id.to_lowercase().contains(&query)
-                            {
-                                self.menu.rows.push(Entry {
-                                    title: mode.name.clone(),
-                                    description: String::new(),
-                                    source: "Mode".into(),
-                                    selected: mode.id == modes.current_mode_id,
-                                    action: Selection::Pick(Pick::Mode(mode.id.clone())),
-                                });
-                            }
-                        }
-                    } else if let Some(setting) =
-                        self.configuration.options.iter().find(|s| s.mode())
-                    {
-                        self.menu.setting(setting, &setting.name, None, &query);
-                    }
-                }
-            }
         }
-        if let Some(highlighted) = highlighted {
-            self.menu.cursor.index = self
-                .menu
-                .rows
-                .iter()
-                .position(|row| row.action == highlighted);
-        }
-        let searching = matches!(kind, Kind::Models | Kind::Parameters)
-            && !self.menu.search.read(cx).value().trim().is_empty();
         self.menu
             .cursor
-            .reconcile(kind, self.menu.rows.len(), searching);
+            .reconcile(kind.navigation(), self.menu.rows.len(), false);
         cx.notify();
     }
 
@@ -325,7 +175,7 @@ impl ChatPane {
     }
 
     pub(crate) fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if !self.can_compose(cx) || self.busy.is_some() {
             return;
         }
         if self.loading_commands() {
@@ -335,16 +185,10 @@ impl ChatPane {
             return;
         };
         let action = row.action.clone();
-        let selected = row.selected;
         let title = row.title.clone();
         self.close_menu(window, cx);
         match action {
             Selection::Attach(photos) => self.browse(photos, window, cx),
-            Selection::Pick(pick) => {
-                if !selected {
-                    self.pick(pick, window, cx);
-                }
-            }
             Selection::Slash(command) => {
                 let Some(token) = self.menu.token.take() else {
                     return;

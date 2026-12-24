@@ -1,7 +1,10 @@
 use desktop_ui::{column, icon, row};
 use gpui::{Context, Render, Role, SharedString, Window, div, prelude::*, px, relative};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, button::ButtonVariants as _, scroll::Scrollbar,
+    ActiveTheme as _, Disableable as _,
+    button::ButtonVariants as _,
+    menu::{DropdownMenu, PopupMenuItem},
+    scroll::Scrollbar,
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
@@ -14,6 +17,45 @@ use crate::{
 };
 
 impl AddProject {
+    fn header(&self, cx: &Context<Self>) -> impl IntoElement {
+        let header = row()
+            .w_full()
+            .gap(px(12.))
+            .justify_between()
+            .child(heading("Add Project"));
+        let Some(name) = self.target.name.as_ref().filter(|_| self.targets.len() > 1) else {
+            return header;
+        };
+        let targets = self.targets.clone();
+        let current = self.target.clone();
+        let weak = cx.weak_entity();
+        header.child(
+            button("add-project-machine", "")
+                .label(name.clone())
+                .accessibility_label(format!("Machine, {name}"))
+                .tooltip("The machine the project’s folder is on")
+                .max_w(px(254.))
+                .disabled(!self.ready_for_action())
+                .dropdown_caret(true)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for route in &targets {
+                        let Some(name) = &route.name else { continue };
+                        let target = route.clone();
+                        let weak = weak.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(name.clone())
+                                .checked(route.same(&current))
+                                .on_click(move |_, _, cx| {
+                                    let _ =
+                                        weak.update(cx, |this, cx| this.select_target(&target, cx));
+                                }),
+                        );
+                    }
+                    menu.scrollable(true).max_h(px(300.))
+                }),
+        )
+    }
+
     fn tile(&self, folder: &Recent, cx: &Context<Self>) -> impl IntoElement + use<> {
         let selected = self.recent.selected() == Some(folder.path.as_str());
         let path = folder.path.clone();
@@ -129,7 +171,7 @@ impl AddProject {
         sheet()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .child(heading("Add Project"))
+            .child(self.header(cx))
             .child(self.grid(cx))
             .when_some(self.add_error.as_ref(), |view, message| {
                 view.child(error(message, cx))

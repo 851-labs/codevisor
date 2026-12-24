@@ -2,11 +2,10 @@ mod placement;
 
 use super::profile::Preferences;
 use crate::{
-    conversation::{Bot, Conversation, Navigation},
-    sections::{Changes, Namespace, Order, Sections},
+    conversation::{AgentActivity, Bot, Conversation, Motion, Snapshot, qualified, valid_id},
+    sections::{Changes, Order, Sections},
 };
 use anyhow::Result;
-use desktop_core::Client;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -14,16 +13,13 @@ use uuid::Uuid;
 pub(super) struct Roster {
     pub conversations: Vec<Conversation>,
     pub sections: Sections,
-}
-
-pub(super) struct Snapshot {
-    conversations: Vec<Conversation>,
-    sections: Result<Sections>,
+    activity: HashMap<String, AgentActivity>,
 }
 
 #[derive(Default)]
 pub(super) struct Display {
     pub selected: Option<String>,
+    pub home: String,
     pub preferences: Preferences,
     navigated: bool,
 }
@@ -41,29 +37,34 @@ pub(super) struct Placement {
 }
 
 impl Roster {
-    pub async fn load(client: &Client) -> Result<Snapshot> {
-        let (conversations, sections) = tokio::join!(
-            Self::load_conversations(client),
-            Sections::load(client, Namespace::Bots)
-        );
-        Ok(Snapshot {
-            conversations: conversations?,
-            sections,
-        })
-    }
-
-    async fn load_conversations(client: &Client) -> Result<Vec<Conversation>> {
-        let bots = client.get::<Vec<Bot>>("/v1/bots").await?;
-        if bots.is_empty() {
-            return Ok(Vec::new());
+    pub fn replace(&mut self, machine: &str, snapshot: Snapshot) {
+        self.remove(machine);
+        if let Some(agents) = snapshot.agents {
+            self.activity.insert(machine.to_owned(), agents);
         }
-        let navigation: Navigation = client.get("/v1/navigation").await?;
-        Ok(navigation.conversations(bots))
+        self.conversations.extend(snapshot.conversations);
+        self.sort();
     }
 
-    pub fn apply(&mut self, snapshot: Snapshot) -> Result<()> {
-        self.conversations = snapshot.conversations;
-        self.sections = snapshot.sections?;
+    pub fn remove(&mut self, machine: &str) {
+        self.activity.remove(machine);
+        self.conversations.retain(|c| c.bot.server_id != machine);
+    }
+
+    pub fn needs_activity(&self, machine: &str) -> bool {
+        !self.conversations.is_empty() && !self.activity.contains_key(machine)
+    }
+
+    pub fn motion(&self, conversation: &Conversation, open: bool) -> Motion {
+        conversation.motion(open, self.activity.values())
+    }
+
+    pub fn sort(&mut self) {
+        self.conversations.sort_by(Conversation::compare);
+    }
+
+    pub fn update_sections(&mut self, sections: Result<Sections>) -> Result<()> {
+        self.sections = sections?;
         Ok(())
     }
 
@@ -113,9 +114,7 @@ impl Roster {
     }
 
     pub fn by_id(&self, id: &str) -> Option<&Conversation> {
-        self.conversations
-            .iter()
-            .find(|c| c.bot.id.eq_ignore_ascii_case(id))
+        self.conversations.iter().find(|c| c.bot.matches(id))
     }
 
     pub fn active(&self) -> impl Iterator<Item = &Bot> {
@@ -129,7 +128,23 @@ impl Roster {
         self.conversations
             .iter()
             .map(|c| &c.bot)
-            .find(|bot| bot.session_id.eq_ignore_ascii_case(id))
+            .find(|bot| bot.owns(id))
+    }
+
+    pub fn resolve_session(&self, machine: Option<&str>, id: &str) -> Option<&Bot> {
+        if !valid_id(id) || machine.is_some_and(|server| !valid_id(server)) {
+            return None;
+        }
+        if let Some(machine) = machine {
+            return self.by_session(&qualified(machine, id));
+        }
+        let mut matches = self
+            .conversations
+            .iter()
+            .map(|c| &c.bot)
+            .filter(|bot| bot.session_id.eq_ignore_ascii_case(id));
+        let bot = matches.next()?;
+        matches.next().is_none().then_some(bot)
     }
 
     pub fn step(&self, rows: &[Row], display: &Display, offset: isize) -> Option<String> {
@@ -143,7 +158,7 @@ impl Roster {
             None => 0,
             Some(i) => ((i as i128 + offset as i128).rem_euclid(bots.len() as i128)) as usize,
         };
-        (Some(next) != current).then(|| bots[next].session_id.clone())
+        (Some(next) != current).then(|| bots[next].session_key())
     }
 
     pub fn replacement(&self, rows: &[Row], id: &str) -> Option<String> {
@@ -155,28 +170,54 @@ impl Roster {
             .filter(|bot| !bot.is_archived)
         {
             if found {
-                return Some(bot.session_id.clone());
+                return Some(bot.session_key());
             }
-            found = bot.id.eq_ignore_ascii_case(id);
+            found = bot.matches(id);
             if !found {
                 previous = Some(bot);
             }
         }
         if found {
-            previous.map(|bot| bot.session_id.clone())
+            previous.map(Bot::session_key)
         } else {
             None
         }
     }
 
+    pub fn ambiguous_member(&self, bot: &Bot) -> bool {
+        self.conversations
+            .iter()
+            .any(|c| c.bot.server_id != bot.server_id && c.bot.id.eq_ignore_ascii_case(&bot.id))
+    }
+
     pub fn move_bot(&self, id: &str, section: Option<Uuid>) -> Option<Changes> {
         let active = self.by_id(id).filter(|c| !c.bot.is_archived)?;
+        if self.ambiguous_member(&active.bot) {
+            return None;
+        }
         let changes = self.sections.move_member(&active.bot.id, section);
         (!changes.is_empty()).then_some(changes)
     }
 }
 
 impl Display {
+    pub fn new(home: &str) -> Self {
+        Self {
+            home: home.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    pub fn begin_mode(&mut self) {
+        self.selected = None;
+        self.navigated = false;
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+        self.navigated = true;
+    }
+
     pub fn select(&mut self, session: Option<String>) -> bool {
         if self.selected == session {
             return false;
@@ -195,12 +236,18 @@ impl Display {
             .preferences
             .last_bot_id
             .as_deref()
-            .and_then(|id| roster.by_id(id))
+            .and_then(|id| {
+                if id.contains('|') {
+                    roster.by_id(id)
+                } else {
+                    roster.by_id(&qualified(&self.home, id))
+                }
+            })
             .filter(|c| !c.bot.is_archived);
         let bot = remembered
             .map(|conversation| &conversation.bot)
             .or_else(|| roster.active().next())?;
-        self.selected = Some(bot.session_id.clone());
+        self.selected = Some(bot.session_key());
         self.selected.clone()
     }
 
@@ -220,17 +267,20 @@ impl Display {
             return false;
         };
         let prefs = &mut self.preferences;
-        if prefs.last_bot_id.as_ref() == Some(&bot.id) {
+        let key = if bot.server_id == self.home {
+            bot.id.clone()
+        } else {
+            bot.key()
+        };
+        if prefs.last_bot_id.as_ref() == Some(&key) {
             return false;
         }
-        prefs.last_bot_id = Some(bot.id.clone());
+        prefs.last_bot_id = Some(key);
         true
     }
 
     pub fn selected(&self, bot: &Bot) -> bool {
-        self.selected
-            .as_deref()
-            .is_some_and(|id| id.eq_ignore_ascii_case(&bot.session_id))
+        self.selected.as_deref().is_some_and(|id| bot.owns(id))
     }
 
     pub fn toggle(&mut self, row: Row) {

@@ -11,6 +11,17 @@ pub fn toolbar(
     enabled: bool,
     cx: &App,
 ) -> Option<AnyElement> {
+    toolbar_with_avatar(calls, client, target, enabled, |_| None, cx)
+}
+
+pub fn toolbar_with_avatar(
+    calls: &Entity<VoiceCallCenter>,
+    client: Client,
+    target: CallTarget,
+    enabled: bool,
+    avatar: impl Fn(&mut App) -> Option<AnyView> + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
     if !calls.read(cx).can_start(&target, enabled) {
         return None;
     }
@@ -21,8 +32,9 @@ pub fn toolbar(
             .child(symbol("phone", 15.))
             .hover(|s| s.bg(cx.theme().muted))
             .on_click(move |_, _, cx| {
+                let portrait = avatar(cx);
                 calls.update(cx, |this, cx| {
-                    this.start(client.clone(), target.clone(), enabled, cx)
+                    this.start_with_avatar(client.clone(), target.clone(), enabled, portrait, cx)
                 })
             })
             .into_any_element(),
@@ -30,29 +42,48 @@ pub fn toolbar(
 }
 
 pub fn banner(calls: &Entity<VoiceCallCenter>, session_id: &str, cx: &App) -> Option<AnyElement> {
-    let message = calls.read(cx).failure(session_id)?.to_owned();
+    Some(notice(calls, calls.read(cx).failure(session_id)?, cx))
+}
+
+pub fn banner_for(
+    calls: &Entity<VoiceCallCenter>,
+    server_id: &str,
+    session_id: &str,
+    cx: &App,
+) -> Option<AnyElement> {
+    Some(notice(
+        calls,
+        calls.read(cx).failure_for(server_id, session_id)?,
+        cx,
+    ))
+}
+
+fn notice(calls: &Entity<VoiceCallCenter>, message: &str, cx: &App) -> AnyElement {
+    let message = SharedString::from(message.to_owned());
     let calls = calls.clone();
     let color = cx.theme().danger;
-    Some(
-        row()
-            .w_full()
-            .p(px(10.))
-            .gap(px(8.))
-            .rounded(px(12.))
-            .text_size(px(11.))
-            .text_color(color)
-            .bg(color.opacity(0.08))
-            .child(handset())
-            .child(div().flex_1().child(message))
-            .child(
-                button("voice.call.dismiss", "Dismiss", 20., 20.)
-                    .child(symbol("x", 12.))
-                    .on_click(move |_, _, cx| {
-                        calls.update(cx, |this, cx| this.dismiss_failure(cx))
-                    }),
-            )
-            .into_any_element(),
-    )
+    row()
+        .id("voice.call.failure")
+        .role(Role::Alert)
+        .aria_label(message.clone())
+        .min_w_0()
+        .max_w(px(360.))
+        .px(px(8.))
+        .py(px(4.))
+        .gap(px(8.))
+        .rounded(px(12.))
+        .text_size(px(11.))
+        .text_color(color)
+        .bg(color.opacity(0.08))
+        .child(handset())
+        .child(div().min_w_0().truncate().child(message.clone()))
+        .tooltip(move |window, cx| Tooltip::new(message.clone()).build(window, cx))
+        .child(
+            button("voice.call.dismiss", "Dismiss", 20., 20.)
+                .child(symbol("x", 12.))
+                .on_click(move |_, _, cx| calls.update(cx, |this, cx| this.dismiss_failure(cx))),
+        )
+        .into_any_element()
 }
 
 fn symbol(name: &str, width: f32) -> Svg {
@@ -77,6 +108,11 @@ fn button(
     let title = title.into();
     row()
         .id(id)
+        .role(Role::Button)
+        .aria_label(title.clone())
+        .accessibility_id(id)
+        .tab_index(0)
+        .focus_visible(|s| s.border_2().border_color(rgb(0x3984ff)))
         .justify_center()
         .flex_shrink_0()
         .cursor_pointer()
@@ -88,84 +124,22 @@ fn button(
 }
 
 impl VoiceCallCenter {
-    pub(super) fn show_panel(&mut self, cx: &mut Context<Self>) {
-        if self.panel.is_some() {
-            return;
-        }
-        let center = cx.entity();
-        cx.defer(move |cx| {
-            if center.read(cx).active().is_none() || center.read(cx).panel.is_some() {
-                return;
-            }
-            let home = cx
-                .active_window()
-                .and_then(|w| w.update(cx, |_, window, _| window.bounds()).ok());
-            let bounds = placement(home, center.read(cx).anchor, cx);
-            let options = WindowOptions {
-                window_bounds: bounds.map(WindowBounds::Windowed),
-                titlebar: None,
-                focus: false,
-                kind: if cfg!(any(target_os = "macos", target_os = "windows")) {
-                    WindowKind::PopUp
-                } else {
-                    WindowKind::Floating
-                },
-                app_owns_titlebar_drag: true,
-                is_resizable: false,
-                is_minimizable: false,
-                window_background: WindowBackgroundAppearance::Transparent,
-                ..Default::default()
-            };
-            let owner = center.downgrade();
-            let opened = cx.open_window(options, move |window, cx| {
-                #[cfg(target_os = "macos")]
-                configure_mac_panel(window);
-                window.set_window_title("Voice call");
-                center.update(cx, |this, cx| {
-                    if this.active().is_none() || this.panel.is_some() {
-                        window.remove_window();
-                        return;
-                    }
-                    this.panel = Some(window.window_handle());
-                    cx.observe_window_bounds(window, |this, window, cx| {
-                        let origin = window.bounds().origin;
-                        if this.anchor != Some(origin) {
-                            this.anchor = Some(origin);
-                            cx.emit(super::PanelPosition {
-                                x: origin.x.into(),
-                                y: origin.y.into(),
-                            });
-                        }
-                    })
-                    .detach();
-                });
-                let weak = center.downgrade();
-                window.on_window_should_close(cx, move |window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        if this.panel != Some(window.window_handle()) {
-                            return;
-                        }
-                        this.panel = None;
-                        this.end(cx)
-                    });
-                    true
-                });
-                center.clone()
-            });
-            cx.spawn(async move |cx| {
-                if let Err(error) = opened.await {
-                    let _ = owner.update(cx, |this, cx| this.finish(Some(error.to_string()), cx));
-                }
-            })
-            .detach();
-        });
-    }
-
     fn summary(&self, call: &Call, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = format!("Drag to move. Click to open {}.", call.target.name);
-        let avatar = match &self.avatar {
-            Some(render) => render(&call.target, cx),
-            None => row()
+        static DIGITS: std::sync::LazyLock<FontFeatures> = std::sync::LazyLock::new(|| {
+            FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+        });
+        let title = if cfg!(windows) {
+            format!(
+                "Drag the level bars to move. Click to open {}.",
+                call.target.name
+            )
+        } else {
+            format!("Drag to move. Click to open {}.", call.target.name)
+        };
+        let avatar = match (&call.portrait, &self.avatar) {
+            (Some(portrait), _) => portrait.clone().into_any_element(),
+            (_, Some(render)) => render(&call.target, cx),
+            _ => row()
                 .justify_center()
                 .rounded_full()
                 .bg(cx.theme().muted)
@@ -173,18 +147,36 @@ impl VoiceCallCenter {
                 .child(symbol("phone", 17.))
                 .into_any_element(),
         };
-        let mut status = call.status().title().to_string();
-        if let Some(live) = &call.live {
-            status.push_str(&format!(" · {}", elapsed(live.since.elapsed().as_secs())));
-        }
+        let label = if self.is_reconnecting() {
+            "Reconnecting"
+        } else {
+            call.status().title()
+        };
+        let status = match call.session.since() {
+            Some(since) => format!("{label} · {}", elapsed(since.elapsed().as_secs())),
+            None => label.to_owned(),
+        };
         row()
             .id("voice.call.open")
+            .role(Role::Button)
+            .aria_label(format!("Open {}", call.target.name))
+            .aria_description(status.clone())
+            .tab_index(0)
+            .rounded_full()
+            .focus_visible(|s| s.bg(cx.theme().muted))
             .gap(px(8.))
             .cursor_pointer()
-            .child(avatar)
+            .child(
+                div()
+                    .size(px(36.))
+                    .flex_none()
+                    .overflow_hidden()
+                    .rounded_full()
+                    .child(avatar),
+            )
             .child(
                 column()
-                    .w(px(114.))
+                    .w(px(124.))
                     .gap(px(1.))
                     .child(
                         div()
@@ -197,6 +189,9 @@ impl VoiceCallCenter {
                     .child(
                         div()
                             .id("voice.call.status")
+                            .role(Role::Status)
+                            .accessibility_id("voice.call.status")
+                            .font_features(DIGITS.clone())
                             .whitespace_nowrap()
                             .text_size(px(11.))
                             .line_height(px(14.))
@@ -215,16 +210,18 @@ impl VoiceCallCenter {
                     && let Some(start) = this.drag
                 {
                     let delta = event.position - start;
-                    if delta.x.abs().max(delta.y.abs()) >= px(3.) {
+                    if delta.x.abs().max(delta.y.abs()) > px(3.) {
                         this.drag = None;
                         window.start_window_move();
                     }
                 }
             }))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.drag.take().is_some()
-                    && let Some(target) = this.active()
-                {
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if matches!(event, ClickEvent::Mouse(_)) && this.drag.take().is_none() {
+                    return;
+                }
+                if let Some(target) = this.active() {
+                    cx.activate(true);
                     cx.emit(OpenChat {
                         server_id: target.server_id.clone(),
                         session_id: target.session_id.clone(),
@@ -249,10 +246,10 @@ impl Render for VoiceCallCenter {
             .bg(cx.theme().muted)
             .when(muted, |b| b.text_color(cx.theme().red))
             .child(symbol(mic, 14.));
-        let mute = if call.live.is_some() {
+        let mute = if call.session.since().is_some() {
             mute.on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx)))
         } else {
-            mute.opacity(0.45).cursor_default()
+            mute.tab_stop(false).opacity(0.45).cursor_default()
         };
         let end = button("voice.call.end", "End call", 48., 32.)
             .bg(cx.theme().red)
@@ -261,6 +258,10 @@ impl Render for VoiceCallCenter {
             .on_click(cx.listener(|this, _, _, cx| this.end(cx)));
         let pill = row()
             .id("voice.call.pill")
+            .role(Role::Group)
+            .aria_label("Voice call")
+            .accessibility_id("voice.call.pill")
+            .tab_group()
             .gap(px(8.))
             .pl(px(8.))
             .pr(px(10.))
@@ -285,25 +286,6 @@ impl Render for VoiceCallCenter {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn configure_mac_panel(window: &Window) {
-    use objc2_app_kit::{NSFloatingWindowLevel, NSView};
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return;
-    };
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return;
-    };
-    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
-    if let Some(panel) = view.window() {
-        panel.setLevel(NSFloatingWindowLevel);
-        panel.setHasShadow(false);
-        panel.setHidesOnDeactivate(false);
-    }
-}
-
 fn bars(call: &Call, window: &Window, cx: &App) -> impl IntoElement {
     let (loudness, animating) = call.meter.sample(std::time::Instant::now());
     if animating {
@@ -317,6 +299,10 @@ fn bars(call: &Call, window: &Window, cx: &App) -> impl IntoElement {
         cx.theme().primary
     };
     row()
+        .when(cfg!(windows), |bars| {
+            bars.window_control_area(WindowControlArea::Drag)
+                .cursor_grab()
+        })
         .h(px(18.))
         .gap(px(2.5))
         .px(px(4.))
@@ -340,33 +326,6 @@ fn elapsed(seconds: u64) -> String {
     } else {
         format!("{}:{:02}", seconds / 60, seconds % 60)
     }
-}
-
-fn placement(
-    home: Option<Bounds<Pixels>>,
-    anchor: Option<Point<Pixels>>,
-    cx: &App,
-) -> Option<Bounds<Pixels>> {
-    let size = size(px(372.), px(101.));
-    let home = home.or_else(|| cx.primary_display().map(|display| display.visible_bounds()))?;
-    let mut origin = anchor.unwrap_or_else(|| {
-        point(
-            home.center().x - size.width / 2.,
-            home.bottom() - size.height - px(40.),
-        )
-    });
-    let screen = cx
-        .displays()
-        .into_iter()
-        .find(|screen| screen.bounds().contains(&origin))
-        .or_else(|| cx.primary_display())?
-        .visible_bounds();
-    origin.x = origin.x.min(screen.right() - size.width).max(screen.left());
-    origin.y = origin
-        .y
-        .min(screen.bottom() - size.height)
-        .max(screen.top());
-    Some(Bounds::new(origin, size))
 }
 
 #[cfg(test)]

@@ -1,0 +1,144 @@
+use gpui::{AnyElement, App, Image, ImageFormat, ObjectFit, img, prelude::*, px};
+use gpui_component::{ActiveTheme, Icon};
+use gpui_kit_assets::IconName;
+use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, OnceLock},
+};
+
+const DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/assets.bin"));
+const ASSOCIATIONS: &str = include_str!(
+    "../../../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Resources/FileIcons/associations.json"
+);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Associations {
+    file_names: HashMap<String, String>,
+    file_extensions: HashMap<String, String>,
+}
+
+struct Asset {
+    svg: &'static [u8],
+    template: bool,
+    image: OnceLock<Arc<Image>>,
+}
+
+static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
+    let packed: HashMap<String, (usize, usize, bool)> =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/icons.json"))).unwrap();
+    packed
+        .into_iter()
+        .map(|(id, (start, end, template))| {
+            (
+                id,
+                Asset {
+                    svg: &DATA[start..end],
+                    template,
+                    image: OnceLock::new(),
+                },
+            )
+        })
+        .collect()
+});
+
+static TYPES: LazyLock<Associations> =
+    LazyLock::new(|| serde_json::from_str(ASSOCIATIONS).unwrap());
+
+fn file_type(path: &str) -> Option<&'static str> {
+    let name = path.rsplit(['/', '\\']).next()?.to_lowercase();
+    TYPES
+        .file_names
+        .get(&name)
+        .or_else(|| {
+            name.match_indices('.')
+                .find_map(|(offset, _)| TYPES.file_extensions.get(&name[offset + 1..]))
+        })
+        .map(String::as_str)
+}
+
+fn asset(path: &str, dark: bool) -> Option<&'static Asset> {
+    let kind = file_type(path)?;
+    if dark && let Some(asset) = ASSETS.get(&format!("dark-{kind}")) {
+        return Some(asset);
+    }
+    ASSETS.get(&format!("file-{kind}"))
+}
+
+pub fn file(path: &str, size: f32, cx: &App) -> AnyElement {
+    let Some(asset) = asset(path, cx.theme().is_dark()) else {
+        return Icon::new(IconName::FileText)
+            .size(px(size))
+            .into_any_element();
+    };
+    if asset.template {
+        return Icon::default()
+            .data(asset.svg)
+            .size(px(size))
+            .into_any_element();
+    }
+    let image = asset
+        .image
+        .get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Svg, asset.svg.to_vec())));
+    img(image.clone())
+        .size(px(size))
+        .object_fit(ObjectFit::Contain)
+        .into_any_element()
+}
+
+pub fn harness(id: &str, size: f32) -> Icon {
+    ASSETS
+        .get(&format!("harness-{id}"))
+        .map_or_else(
+            || Icon::new(IconName::Sparkles),
+            |art| Icon::default().data(art.svg),
+        )
+        .size(px(size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filenames_win_then_longest_extension_regardless_of_case_or_platform() {
+        for (path, expected) in [
+            ("/src/package.json", Some("npm")),
+            (r"C:\work\index.D.TS", Some("typescriptdef")),
+            ("/readme.MD", Some("markdown")),
+            ("build/out.rs", Some("rust")),
+            ("notes.txt", None),
+            ("lib.rs/", None),
+            ("workspace/file.unknown-extension", None),
+        ] {
+            assert_eq!(file_type(path), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn light_dark_and_template_art_follow_the_swift_catalog() {
+        let light = asset("code.rs", false).unwrap();
+        let dark = asset("code.rs", true).unwrap();
+        assert_ne!(light.svg, dark.svg);
+        assert!(!dark.template);
+        assert!(asset("index.md", false).unwrap().template);
+        assert_eq!(
+            asset("index.md", true).unwrap().svg,
+            asset("index.md", false).unwrap().svg
+        );
+        assert!(ASSETS.contains_key("harness-muse-code"));
+    }
+
+    #[test]
+    fn every_file_association_in_the_shared_catalog_has_embedded_artwork() {
+        for name in TYPES
+            .file_extensions
+            .values()
+            .chain(TYPES.file_names.values())
+        {
+            let asset = &ASSETS[&format!("file-{name}")];
+            assert!(asset.svg.windows(4).any(|token| token == b"<svg"), "{name}");
+        }
+    }
+}

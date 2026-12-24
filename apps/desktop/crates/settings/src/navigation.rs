@@ -23,6 +23,18 @@ pub enum SettingsTab {
 
 use SettingsTab::*;
 
+fn scroll_position(key: &str, current: f32, extent: f32, height: f32) -> Option<f32> {
+    let step = (height - 32.).max(1.);
+    let next = match key {
+        "home" => 0.,
+        "end" => -extent,
+        "pageup" => current + step,
+        "pagedown" => current - step,
+        _ => return None,
+    };
+    Some(next.clamp(-extent.max(0.), 0.))
+}
+
 impl SettingsPane {
     pub fn current_tab(&self) -> SettingsTab {
         self.history.current.tab()
@@ -54,11 +66,11 @@ pub(super) enum Page {
     Tab(SettingsTab),
     Project(String),
     Harness(String),
-    Providers(String, String),
+    HarnessAccounts(harnesses::AccountPage),
     Catalog,
     Plugin(String),
     Native,
-    PluginList(String, String),
+    PluginList(String, plugins::ListKind),
 }
 
 impl Default for Page {
@@ -72,7 +84,7 @@ impl Page {
         match self {
             Self::Tab(tab) => *tab,
             Self::Project(_) => Projects,
-            Self::Harness(_) | Self::Providers(..) => Harnesses,
+            Self::Harness(_) | Self::HarnessAccounts(_) => Harnesses,
             Self::Catalog | Self::Plugin(_) | Self::Native | Self::PluginList(..) => Plugins,
         }
     }
@@ -82,40 +94,11 @@ impl Page {
             Self::Tab(tab) => tab.info().0,
             Self::Project(_) => "Project",
             Self::Harness(_) => "Harness",
-            Self::Providers(..) => "Providers",
+            Self::HarnessAccounts(_) => "Accounts",
             Self::Catalog => "Browse Plugins",
             Self::Plugin(_) => "Plugin",
             Self::Native => "Import MCP Servers",
-            Self::PluginList(_, title) => title,
-        }
-    }
-
-    pub async fn load(
-        &self,
-        client: &Client,
-        alpha: bool,
-        cloud: Option<&CloudSession>,
-    ) -> Result<Box<dyn Screen>> {
-        match self {
-            Self::Tab(General) => general::load(client).await,
-            Self::Tab(Account) => account::load(client, cloud).await,
-            Self::Tab(Developer) => general::developer(client).await,
-            Self::Tab(Voice) => general::voice(client).await,
-            Self::Tab(Notifications) => notifications::load().await,
-            Self::Tab(Shortcuts) => Ok(Box::new(shortcuts::ShortcutsPage)),
-            Self::Tab(Updates) => updates::load(client, alpha, false).await,
-            Self::Tab(Skills) => skills::load(client).await,
-            Self::Tab(Projects) => projects::load(client, None).await,
-            Self::Project(id) => projects::load(client, Some(id)).await,
-            Self::Tab(Harnesses) => harnesses::load(client, None).await,
-            Self::Harness(id) => harnesses::load(client, Some(id)).await,
-            Self::Providers(id, account) => harnesses::providers(client, id, account).await,
-            Self::Tab(Plugins) => plugins::load(client, None).await,
-            Self::Plugin(id) => plugins::load(client, Some(id)).await,
-            Self::PluginList(id, title) => plugins::list(client, id, title).await,
-            Self::Catalog => plugins::catalog(client).await,
-            Self::Native => plugins::native(client).await,
-            Self::Tab(Machines | Sandboxes) => unreachable!("handled by the shell"),
+            Self::PluginList(_, kind) => kind.title(),
         }
     }
 }
@@ -128,6 +111,13 @@ pub(super) struct History {
 }
 
 impl History {
+    fn buttons(&self, busy: bool) -> (bool, bool) {
+        (
+            !busy && !self.back.is_empty(),
+            !busy && !self.forward.is_empty(),
+        )
+    }
+
     pub fn visit(&mut self, page: Page) {
         if self.current == page {
             return;
@@ -168,23 +158,59 @@ impl History {
 }
 
 impl SettingsPane {
+    pub fn history_buttons(&self) -> (bool, bool) {
+        self.history.buttons(self.busy())
+    }
+
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        self.travel(true, cx);
+    }
+
+    pub fn forward(&mut self, cx: &mut Context<Self>) {
+        self.travel(false, cx);
+    }
+
     fn travel(&mut self, back: bool, cx: &mut Context<Self>) {
-        if self.saving || self.form.is_some() || self.confirmation.is_some() {
+        if self.busy() {
             return;
+        }
+        if !self.features(cx).is_some_and(FeatureFlags::voice) {
+            self.history.hide_voice();
         }
         if self.history.travel(back) {
             self.open_current(cx);
         }
     }
 
-    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         if key.key == "escape" {
             self.dismiss(cx);
+        } else if key.key == "enter"
+            && !key.modifiers.modified()
+            && !event.is_held
+            && self.focus.is_focused(window)
+            && self.form.is_some()
+            && self.confirmation.is_none()
+            && matches!(self.current_tab(), Harnesses | Plugins | Skills)
+        {
+            self.submit(cx);
+        } else if !self.machine_page.active()
+            && !key.modifiers.modified()
+            && self.focus.is_focused(window)
+            && let Some(y) = scroll_position(
+                &key.key,
+                self.scroll.offset().y.into(),
+                self.scroll.max_offset().y.into(),
+                self.scroll.bounds().size.height.into(),
+            )
+        {
+            self.scroll.set_offset(gpui::point(px(0.), px(y)));
+            cx.notify();
         } else if key.modifiers.secondary(cx) {
             match key.key.as_str() {
-                "[" => self.travel(true, cx),
-                "]" => self.travel(false, cx),
+                "[" => self.back(cx),
+                "]" => self.forward(cx),
                 "enter" => self.submit(cx),
                 _ => return,
             }
@@ -202,7 +228,8 @@ impl SettingsPane {
             &[Developer],
         ];
         let theme = cx.theme();
-        let locked = self.form.is_some() || self.confirmation.is_some() || self.saving;
+        let locked = self.busy();
+        let voice = self.features(cx).is_some_and(FeatureFlags::voice);
         column()
             .id("settings-sidebar")
             .role(gpui::Role::ListBox)
@@ -222,7 +249,7 @@ impl SettingsPane {
                     group
                         .iter()
                         .copied()
-                        .filter(|tab| *tab != Voice || self.voice_enabled())
+                        .filter(|tab| *tab != Voice || voice)
                         .map(|tab| {
                             let (title, glyph, color) = tab.info();
                             let selected = tab == self.history.current.tab();
@@ -275,7 +302,9 @@ impl SettingsPane {
     }
 
     fn toolbar(&self, cx: &Context<Self>) -> Div {
-        let locked = self.form.is_some() || self.confirmation.is_some();
+        let locked = self.has_dialog();
+        let close = if locked { "Cancel" } else { "Close" };
+        let (back, forward) = self.history_buttons();
         let title = if self.confirmation.is_some() {
             "Confirm"
         } else if let Some(form) = &self.form {
@@ -297,18 +326,20 @@ impl SettingsPane {
                         .ghost()
                         .small()
                         .icon(IconName::ChevronLeft)
+                        .accessibility_label("Back")
                         .tooltip("Back")
-                        .disabled(self.saving || self.history.back.is_empty())
-                        .on_click(cx.listener(|pane, _, _, cx| pane.travel(true, cx))),
+                        .disabled(!back)
+                        .on_click(cx.listener(|pane, _, _, cx| pane.back(cx))),
                 )
                 .child(
                     Button::new("forward")
                         .ghost()
                         .small()
                         .icon(IconName::ChevronRight)
+                        .accessibility_label("Forward")
                         .tooltip("Forward")
-                        .disabled(self.saving || self.history.forward.is_empty())
-                        .on_click(cx.listener(|pane, _, _, cx| pane.travel(false, cx))),
+                        .disabled(!forward)
+                        .on_click(cx.listener(|pane, _, _, cx| pane.forward(cx))),
                 )
             })
             .child(
@@ -320,12 +351,13 @@ impl SettingsPane {
                     .text_size(px(15.))
                     .child(title.to_owned()),
             )
-            .when(!locked, |bar| {
+            .when(!locked && !self.machine_page.active(), |bar| {
                 bar.child(
                     Button::new("reload")
                         .ghost()
                         .small()
                         .icon(IconName::RefreshCw)
+                        .accessibility_label("Refresh")
                         .tooltip("Refresh")
                         .loading(self.loading.is_some() || self.saving)
                         .on_click(cx.listener(|pane, _, _, cx| pane.refresh(cx))),
@@ -336,28 +368,63 @@ impl SettingsPane {
                     .ghost()
                     .small()
                     .icon(IconName::Close)
-                    .tooltip(if locked { "Cancel" } else { "Close" })
-                    .disabled(self.saving)
+                    .accessibility_label(close)
+                    .tooltip(close)
+                    .disabled(self.saving())
                     .on_click(cx.listener(|pane, _, _, cx| pane.dismiss(cx))),
             )
     }
 
-    pub(super) fn layout(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let ui = Ui::new(self, cx);
-        let theme = cx.theme();
+    fn content(&self, ui: &Ui) -> Div {
         let body = if let Some(confirm) = &self.confirmation {
             ui.confirmation(confirm)
         } else if let Some(form) = &self.form {
-            form.body(&ui)
+            form.body(ui)
         } else if let Some(screen) = &self.screen {
-            screen.body(&ui)
-        } else if self.loading.is_some() {
+            screen.body(ui)
+        } else if self.loading.is_some() || self.saving || self.machine_page.active() {
             ui.empty("Loading…")
         } else {
             ui.actions()
                 .child(ui.button("retry", "Try Again", Action::new(SettingsPane::refresh)))
         };
-        row()
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(
+                column()
+                    .id("settings-content")
+                    .when_some(self.confirmation.as_ref(), |content, confirm| {
+                        content
+                            .role(gpui::Role::AlertDialog)
+                            .aria_label(confirm.title.clone())
+                            .aria_description(confirm.detail.clone())
+                    })
+                    .when_some(
+                        self.form.as_ref().filter(|_| self.confirmation.is_none()),
+                        |content, form| {
+                            content
+                                .role(gpui::Role::Dialog)
+                                .aria_label(form.title.clone())
+                        },
+                    )
+                    .size_full()
+                    .track_scroll(&self.scroll)
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(20.))
+                    .pt(px(6.))
+                    .pb(px(20.))
+                    .child(body),
+            )
+            .child(gpui_component::scroll::Scrollbar::vertical(&self.scroll))
+    }
+
+    pub(super) fn layout(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let layout = row()
             .id("settings")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
@@ -367,68 +434,42 @@ impl SettingsPane {
             .text_color(theme.foreground)
             .text_size(px(13.))
             .line_height(px(18.))
-            .child(self.sidebar(cx))
-            .child(
-                column()
-                    .h_full()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.toolbar(cx))
-                    .when_some(self.error.as_ref(), |col, error| {
-                        col.child(
-                            div()
-                                .mx(px(18.))
-                                .py(px(6.))
-                                .text_color(theme.danger)
-                                .child(error.clone()),
-                        )
-                    })
-                    .when_some(self.message.as_ref(), |col, message| {
-                        col.child(ui.note(message.clone()).mx(px(18.)))
-                    })
-                    .child(
+            .child(self.sidebar(cx));
+        let body = column().h_full().flex_1().min_w_0().min_h_0();
+        if let MachinePage::Mounted { view, .. } = &self.machine_page {
+            return layout.child(body.overflow_hidden().child(view.clone()));
+        }
+        let ui = Ui::new(self, cx);
+        layout.child(
+            body.child(self.toolbar(cx))
+                .when_some(self.error.as_ref(), |col, error| {
+                    col.child(
                         div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .child(
-                                column()
-                                    .id("settings-content")
-                                    .size_full()
-                                    .track_scroll(&self.scroll)
-                                    .overflow_y_scroll()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .px(px(20.))
-                                    .pt(px(6.))
-                                    .pb(px(20.))
-                                    .child(body),
-                            )
-                            .child(gpui_component::scroll::Scrollbar::vertical(&self.scroll)),
+                            .id("settings-error")
+                            .role(gpui::Role::Alert)
+                            .aria_label(error.clone())
+                            .mx(px(18.))
+                            .py(px(6.))
+                            .text_color(theme.danger)
+                            .child(error.clone()),
                     )
-                    .when(self.confirmation.is_none(), |col| {
-                        col.when_some(self.form.as_ref(), |col, form| col.child(form.footer(&ui)))
-                    }),
-            )
+                })
+                .when_some(self.message.as_ref(), |col, message| {
+                    col.child(
+                        ui.note(message.clone())
+                            .id("settings-status")
+                            .role(gpui::Role::Status)
+                            .aria_label(message.clone())
+                            .mx(px(18.)),
+                    )
+                })
+                .child(self.content(&ui))
+                .when(self.confirmation.is_none(), |col| {
+                    col.when_some(self.form.as_ref(), |col, form| col.child(form.footer(&ui)))
+                }),
+        )
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn back_and_forward_follow_details_and_drop_deleted_items() {
-        let mut history = History::default();
-        history.visit(Page::Tab(Projects));
-        history.visit(Page::Project("first".into()));
-        assert!(history.travel(true));
-        assert_eq!(history.current, Page::Tab(Projects));
-        assert!(history.travel(false));
-        history.forget_current();
-        assert_eq!(history.current, Page::Tab(Projects));
-        assert!(history.travel(true));
-        assert_eq!(history.current, Page::Tab(General));
-        history.visit(Page::Tab(Developer));
-        assert!(!history.travel(false));
-    }
-}
+mod tests;

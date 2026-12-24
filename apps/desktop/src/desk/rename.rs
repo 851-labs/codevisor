@@ -1,4 +1,4 @@
-use super::{Desk, Overlay};
+use super::{Desk, Overlay, Pane, workspace::is_primary};
 use crate::controls::pill;
 use desktop_core::segment;
 use desktop_ui::{column, row, run_in};
@@ -90,6 +90,75 @@ impl Render for Rename {
 }
 
 impl Desk {
+    pub(super) fn can_rename_chat(&self, pane: &Pane, cx: &gpui::App) -> bool {
+        self.nav
+            .workspace(&pane.workspace_id)
+            .is_some_and(|ws| !ws.is_archived && !is_primary(ws, pane))
+            && self
+                .chat_owner(pane, cx)
+                .is_some_and(|(_, session)| !session.is_archived)
+    }
+
+    pub(super) fn rename_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self
+            .nav
+            .pane(id)
+            .filter(|p| self.can_rename_chat(p, cx))
+            .cloned()
+        else {
+            return;
+        };
+        let Some((client, session)) = self.chat_owner(&pane, cx) else {
+            return;
+        };
+        let connection = client.connection_id();
+        let title = session.title;
+        self.name_dialog(
+            "Rename chat",
+            "Rename",
+            title.clone(),
+            window,
+            cx,
+            move |desk, name, window, cx| {
+                let current = desk
+                    .nav
+                    .pane(&pane.id)
+                    .filter(|p| {
+                        p.workspace_id == pane.workspace_id
+                            && p.session_id() == pane.session_id()
+                            && p.resource_server_id == pane.resource_server_id
+                            && desk.can_rename_chat(p, cx)
+                    })
+                    .and_then(|p| desk.chat_owner(p, cx));
+                let Some((client, session)) = current.filter(|(client, chat)| {
+                    client.connection_id() == connection && chat.title == title
+                }) else {
+                    desk.notice =
+                        Some("This chat changed. Reopen Rename to see the current title.".into());
+                    cx.notify();
+                    return;
+                };
+                let path = format!("/v1/sessions/{}", segment(&session.id));
+                let body = json!({"title":name,"titleIntent":"rename"});
+                run_in(
+                    window,
+                    cx,
+                    async move { client.patch::<Value>(&path, &body).await },
+                    move |desk, result, _, cx| match result {
+                        Ok(_) if connection == desk.client.connection_id() => desk.refresh(),
+                        Ok(_) => {
+                            if let Some(peer) = desk.peer(connection) {
+                                peer.read(cx).refresh();
+                            }
+                        }
+                        Err(error) => desk.notice = Some(error.to_string()),
+                    },
+                )
+                .detach();
+            },
+        );
+    }
+
     pub(super) fn rename_workspace(
         &mut self,
         id: &str,

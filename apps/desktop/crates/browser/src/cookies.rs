@@ -1,13 +1,13 @@
 use crate::{location, platform::WebView};
 use anyhow::Result;
 use desktop_core::{Client, background};
-use futures::lock::Mutex;
+use futures::{FutureExt, channel::oneshot, future::Shared, lock::Mutex};
 use gpui::Global;
 use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,
     collections::BTreeMap,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -102,17 +102,51 @@ pub struct Change {
 }
 
 #[derive(Default)]
-pub struct Profiles(BTreeMap<String, Profile>);
+pub struct Profiles(BTreeMap<String, Registration>);
 impl Global for Profiles {}
 
 impl Profiles {
-    pub fn get(&mut self, origin: &str) -> Profile {
-        self.0.entry(origin.to_owned()).or_default().clone()
+    pub fn get(&mut self, key: &str) -> Profile {
+        let entry = self.0.entry(key.to_owned()).or_default();
+        Profile {
+            sync: Rc::downgrade(&entry.sync),
+            retired: entry.retired.clone(),
+        }
+    }
+
+    pub fn retire(&mut self, key: &str) {
+        self.0.remove(key);
     }
 }
 
-#[derive(Clone, Default)]
-pub struct Profile(Rc<Mutex<Arc<State>>>, Rc<Cell<Option<Instant>>>);
+struct Registration {
+    sync: Rc<CookieSync>,
+    retired: Shared<oneshot::Receiver<()>>,
+    _lifetime: oneshot::Sender<()>,
+}
+
+impl Default for Registration {
+    fn default() -> Self {
+        let (lifetime, retired) = oneshot::channel();
+        Self {
+            sync: Rc::default(),
+            retired: retired.shared(),
+            _lifetime: lifetime,
+        }
+    }
+}
+
+#[derive(Default)]
+struct CookieSync {
+    state: Mutex<Arc<State>>,
+    last_poll: Cell<Option<Instant>>,
+}
+
+#[derive(Clone)]
+pub struct Profile {
+    sync: Weak<CookieSync>,
+    retired: Shared<oneshot::Receiver<()>>,
+}
 
 #[derive(Default)]
 struct State {
@@ -128,8 +162,31 @@ struct Plan {
 }
 
 impl Profile {
+    pub(crate) fn is_active(&self) -> bool {
+        self.retired.clone().now_or_never().is_none()
+    }
+
+    pub async fn generation(&self) -> u64 {
+        let Some(sync) = self.sync.upgrade() else {
+            return 0;
+        };
+        sync.state.lock().await.generation
+    }
+
+    pub fn loaded_generation(&self) -> Option<u64> {
+        let sync = self.sync.upgrade()?;
+        Some(sync.state.try_lock()?.generation)
+    }
+
     pub async fn poll(&self, view: &WebView, client: &Client, interval: Duration) {
-        if self.1.get().is_some_and(|last| last.elapsed() < interval) || self.0.try_lock().is_none()
+        let Some(sync) = self.sync.upgrade() else {
+            return;
+        };
+        if sync
+            .last_poll
+            .get()
+            .is_some_and(|last| last.elapsed() < interval)
+            || sync.state.try_lock().is_none()
         {
             return;
         }
@@ -137,8 +194,25 @@ impl Profile {
     }
 
     pub async fn synchronize(&self, view: &WebView, client: &Client) -> Result<u64> {
-        let mut current = self.0.lock().await;
-        self.1.set(Some(Instant::now()));
+        let sync = self
+            .sync
+            .upgrade()
+            .ok_or_else(|| anyhow::anyhow!("Browser profile reset"))?;
+        self.while_active(sync.synchronize(view, client)).await
+    }
+
+    pub async fn while_active<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
+        futures::select_biased! {
+            _ = self.retired.clone().fuse() => anyhow::bail!("Browser profile reset"),
+            result = work.fuse() => result,
+        }
+    }
+}
+
+impl CookieSync {
+    async fn synchronize(&self, view: &WebView, client: &Client) -> Result<u64> {
+        let mut current = self.state.lock().await;
+        self.last_poll.set(Some(Instant::now()));
         let state = current.clone();
         let local = read(view).await?;
         let request = client.clone();
@@ -274,6 +348,44 @@ mod tests {
             same_site: "strict".into(),
             expires: None,
         }
+    }
+
+    #[tokio::test]
+    async fn reset_cancels_an_inflight_exchange_and_reopens_without_deletion_mutations() {
+        let mut profiles = Profiles::default();
+        let old = profiles.get("first");
+        let other = profiles.get("second");
+        for profile in [&old, &other] {
+            let stored = cookie("saved");
+            let state = State {
+                baseline: Jar::from([(stored.key(), stored.clone())]),
+                revisions: Revisions::from([(stored.key(), 7)]),
+                initialized: true,
+                generation: 9,
+            };
+            let sync = profile.sync.upgrade().unwrap();
+            *sync.state.lock().await = Arc::new(state);
+        }
+        let (release, pending) = oneshot::channel::<()>();
+        let mut exchange = std::pin::pin!(old.while_active(async { Ok(pending.await?) }));
+        assert!(futures::poll!(&mut exchange).is_pending());
+        profiles.retire("first");
+        release.send(()).unwrap();
+        assert!(exchange.await.is_err());
+        assert_eq!(old.loaded_generation(), None);
+        assert_eq!(other.loaded_generation(), Some(9));
+
+        let fresh = profiles.get("first");
+        assert_eq!(fresh.loaded_generation(), Some(0));
+        let sync = fresh.sync.upgrade().unwrap();
+        assert!(
+            sync.state
+                .lock()
+                .await
+                .exchange(&Jar::new())
+                .mutations
+                .is_empty()
+        );
     }
 
     #[test]

@@ -1,87 +1,115 @@
-use super::{Control, LaunchEvent, Launcher};
-use crate::{
-    overlay::Overlay,
-    picker::{Item, Pick, Picker},
+use super::{Control, Launcher};
+use desktop_chat::{
+    ManageHarnesses,
+    model_picker::{ModelPicker, PickerChip, PickerEvent, PickerKind, PickerMenu},
 };
 use desktop_projects::ProjectPicker;
-use gpui::{Context, Entity, FocusHandle, Window, prelude::*};
-use gpui_kit_assets::IconName;
+use gpui::{App, Context, Entity, Window, prelude::*};
+use gpui_component::popover::Popover;
 
 pub(super) enum Menu {
-    Modal(Overlay),
-    Add(FocusHandle, Entity<ProjectPicker>),
+    Machine(Entity<super::machine_picker::MachinePicker>),
+    Model(Entity<ModelPicker>),
     Picker(Control, Entity<ProjectPicker>),
 }
 
 impl Launcher {
-    pub(super) fn models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending.is_some() || !self.models_ready() {
+    pub(super) fn model_chip(&self, chip: PickerChip<'_>, cx: &Context<Self>) -> Popover {
+        let kind = chip.kind();
+        let picker = self.model_picker();
+        let disabled = self.configuration_locked() || !self.routed() || self.draft.target.pending();
+        chip.popover(
+            picker,
+            disabled,
+            cx,
+            cx.listener(move |this, open, w, cx| {
+                if *open {
+                    this.show_picker(kind, w, cx);
+                } else if this.picker_kind(cx) == Some(kind) {
+                    this.close_picker(cx);
+                }
+            }),
+        )
+    }
+
+    pub(super) fn model_picker(&self) -> Option<&Entity<ModelPicker>> {
+        if let Some(Menu::Model(picker)) = &self.menu {
+            Some(picker)
+        } else {
+            None
+        }
+    }
+
+    fn picker_kind(&self, cx: &App) -> Option<PickerKind> {
+        self.model_picker().map(|picker| picker.read(cx).kind())
+    }
+
+    fn contents(&self, kind: PickerKind) -> PickerMenu {
+        match kind {
+            PickerKind::Models => self.catalog.model_menu(self.selection.model()),
+            PickerKind::Modes => self.selection.config().map_or_else(
+                || PickerMenu::settings(kind, &[]),
+                |config| config.mode_menu(),
+            ),
+            PickerKind::Parameters => PickerMenu::settings(kind, self.selection.options()),
+        }
+    }
+
+    pub(super) fn show_picker(
+        &mut self,
+        kind: PickerKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.configuration_locked() || !self.routed() || self.draft.target.pending() {
             return;
         }
-        let models = self.catalog.models();
-        let mut choices = models
-            .iter()
-            .map(|m| Item::new(&m.name, &m.section).terms(&m.value))
-            .collect::<Vec<_>>();
-        choices.push(Item::new("Manage Harnesses…", "Settings").icon(IconName::Settings));
-        let picker = cx.new(|cx| Picker::new("Search models", choices, window, cx));
-        cx.subscribe_in(&picker, window, move |this, _, event: &Pick, window, cx| {
-            this.dismiss(window, cx);
-            if let Pick::Selected(index) = event {
-                if let Some(model) = models.get(*index) {
-                    if this.model.as_ref() != Some(model) {
-                        this.draft.parameters.clear();
-                    }
-                    this.model = Some(model.clone());
-                    this.draft.preferred = Some(model.key());
-                    this.save_draft(cx);
-                    cx.emit(LaunchEvent::Preferred(model.key()));
-                } else {
-                    cx.emit(LaunchEvent::Settings);
-                }
-            }
-        })
-        .detach();
-        self.menu = Some(Menu::Modal(Overlay::new(picker, 425., 432.)));
+        self.dismiss_commands(cx);
+        let menu = self.contents(kind);
+        let picker = cx.new(|cx| ModelPicker::new(menu, window, cx));
+        cx.subscribe_in(&picker, window, Self::picker_event)
+            .detach();
+        self.menu = Some(Menu::Model(picker));
+        if kind == PickerKind::Models && self.catalog.stale() && self.loading.is_none() {
+            self.load_models(cx);
+        }
         cx.notify();
     }
 
-    pub(super) fn parameters_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending.is_some() {
-            return;
-        }
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let mut fields = Vec::new();
-        let mut choices = Vec::new();
-        for option in self.catalog.options(&model.harness) {
-            let current = self
-                .draft
-                .parameters
-                .get(&option.id)
-                .unwrap_or(&option.current_value);
-            for choice in &option.options {
-                let mut item = Item::new(&choice.name, &option.name);
-                if &choice.value == current {
-                    item = item.icon(IconName::Check);
-                }
-                fields.push((option.id.clone(), choice.value.clone()));
-                choices.push(item);
+    pub(super) fn refresh_picker(&mut self, cx: &mut Context<Self>) {
+        if let Some(picker) = self.model_picker() {
+            let kind = picker.read(cx).kind();
+            let menu = self.contents(kind);
+            if menu.is_empty() && kind != PickerKind::Models {
+                self.close_picker(cx);
+            } else {
+                picker.update(cx, |picker, cx| picker.update_menu(menu, cx));
             }
         }
-        let picker = cx.new(|cx| Picker::new("Model parameters", choices, window, cx));
-        cx.subscribe_in(&picker, window, move |this, _, event: &Pick, window, cx| {
-            if let Pick::Selected(index) = event {
-                let (field, value) = fields[*index].clone();
-                this.draft.parameters.insert(field, value);
-                this.save_draft(cx);
+    }
+
+    fn picker_event(
+        &mut self,
+        picker: &Entity<ModelPicker>,
+        event: &PickerEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model_picker() != Some(picker) {
+            return;
+        }
+        self.dismiss(window, cx);
+        match event {
+            PickerEvent::Model(model) => self.resolve_model(model.clone(), true, cx),
+            PickerEvent::Setting { .. } | PickerEvent::Mode(_) => self.configure(event, cx),
+            PickerEvent::Manage(harness_id) => {
+                self.catalog.invalidate();
+                cx.emit(ManageHarnesses {
+                    harness_id: harness_id.clone(),
+                });
             }
-            this.dismiss(window, cx);
-        })
-        .detach();
-        self.menu = Some(Menu::Modal(Overlay::new(picker, 370., 320.)));
-        cx.notify();
+            PickerEvent::Dismiss => {}
+        }
     }
 
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {

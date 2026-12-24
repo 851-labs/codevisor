@@ -1,11 +1,23 @@
 mod account_api;
 mod accounts;
-use account_api::AccountApi;
+mod claude;
+mod credentials;
+mod devin;
+mod machines;
+mod page;
 mod providers;
+mod routes;
+mod sign_in;
 
 use super::*;
+pub(super) use crate::routes::MachineRoutes as HarnessRoutes;
+use crate::routes::{Host, valid_id};
+use account_api::AccountApi;
 use accounts::Auth;
-pub(super) use providers::providers;
+use claude::Question;
+use fleet::Fleet;
+pub(super) use page::AccountPage;
+use page::Scope;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,68 +64,50 @@ struct Install {
     recommended: bool,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Lifecycle {
     phase: String,
+    failed_phase: Option<String>,
+    terminal_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Reports {
-    entries: Vec<Report>,
+struct Harnesses {
+    all: Vec<Harness>,
+    question: Option<Question>,
 }
-#[derive(Deserialize)]
-struct Report {
-    value: Value,
-    #[serde(default)]
-    deleted: bool,
-}
-
-struct Harnesses(Vec<Harness>);
 struct Detail {
     harness: Harness,
-    can_uninstall: bool,
+    fleet: Fleet,
+    question: Option<Question>,
 }
 
-pub(super) async fn load(client: &Client, id: Option<&String>) -> Result<Box<dyn Screen>> {
-    let mut all: Vec<Harness> = client.get("/v1/harnesses?include=lifecycle").await?;
+const CATALOG: &str = "/v1/harnesses?include=lifecycle";
+
+pub(super) async fn load(client: &Client, id: Option<&str>) -> Result<Box<dyn Screen>> {
     if let Some(id) = id {
-        let Some(mut harness) = all.into_iter().find(|h| h.id == *id) else {
-            anyhow::bail!("Harness unavailable")
-        };
-
-        let can_uninstall = client
-            .get::<Reports>("/v1/sync/harness-readiness")
-            .await
-            .is_ok_and(|reports| reports.can_uninstall(id));
-        if let Some(auth) = &mut harness.auth {
-            auth.load(id, client).await;
-        }
-        return Ok(Box::new(Detail {
-            harness,
-            can_uninstall,
-        }));
+        return Ok(Box::new(Detail::load(client, id).await?));
     }
+    let (catalog, question) = tokio::join!(
+        client.get::<Vec<Harness>>(CATALOG),
+        claude::question(client, None)
+    );
+    let mut all = catalog?;
     all.sort_by_cached_key(|h| h.name.to_lowercase());
-    Ok(Box::new(Harnesses(all)))
-}
-
-impl Reports {
-    fn can_uninstall(&self, id: &str) -> bool {
-        self.entries
-            .iter()
-            .filter(|entry| !entry.deleted)
-            .filter_map(|entry| entry.value["harnesses"].as_array())
-            .flatten()
-            .any(|h| {
-                h["id"] == id
-                    && h["canUninstall"]
-                        .as_bool()
-                        .or_else(|| h["installed"].as_bool())
-                        == Some(true)
-            })
-    }
+    Ok(Box::new(Harnesses { all, question }))
 }
 
 impl Harness {
+    async fn find(client: &Client, id: &str) -> Result<Self> {
+        anyhow::ensure!(valid_id(id), "Invalid harness");
+        let all = client.get::<Vec<Harness>>(CATALOG).await?;
+        let mut matching = all.into_iter().filter(|h| h.id == id);
+        let Some(harness) = matching.next() else {
+            anyhow::bail!("Harness unavailable");
+        };
+        anyhow::ensure!(matching.next().is_none(), "Ambiguous harness");
+        Ok(harness)
+    }
+
     fn path(&self) -> String {
         format!("/v1/harnesses/{}", segment(&self.id))
     }
@@ -140,14 +134,31 @@ impl Harness {
             .as_ref()
             .is_some_and(|l| matches!(l.phase.as_str(), "updating" | "installing" | "uninstalling"))
     }
+    fn supports_accounts(&self) -> bool {
+        matches!(self.id.as_str(), "pi" | "opencode" | "devin")
+            || self.auth.as_ref().is_some_and(Auth::required)
+    }
+
     fn status(&self) -> String {
-        if let Some(l) = &self.lifecycle
-            && l.phase != "idle"
-        {
-            return l.phase.clone();
+        if let Some(l) = &self.lifecycle {
+            match l.phase.as_str() {
+                "installing" => return "Installing…".into(),
+                "uninstalling" => return "Uninstalling…".into(),
+                "updating" => return "Updating…".into(),
+                "failed" => {
+                    return match l.failed_phase.as_deref() {
+                        Some("installing") => "Installation failed",
+                        Some("uninstalling") => "Uninstall failed",
+                        Some("updating") => "Update failed",
+                        _ => "Setup failed",
+                    }
+                    .into();
+                }
+                _ => (),
+            }
         }
         if !self.ready() {
-            return "Not installed on this machine".into();
+            return "Not installed on the connected machine".into();
         }
         if !self.on() {
             return "Off".into();
@@ -166,43 +177,83 @@ impl Harness {
     }
     fn row(&self, ui: &Ui) -> Div {
         let go = Action::go(Page::Harness(self.id.clone()));
-        let label = if !self.installed() {
-            "Add…"
-        } else if self.auth.is_some() {
-            "Accounts…"
-        } else {
-            "Details…"
+        let accounts = self.current_accounts(ui).filter(|_| self.installed());
+        let details = accounts.is_some();
+        let (label, action) = match accounts {
+            Some(entry) => entry,
+            None if !self.installed() => ("Add…", go.clone()),
+            None => ("Details…", go.clone()),
         };
         ui.line(self.name.clone(), self.status())
-            .child(ui.button(self.id.clone(), label, go))
+            .when(details, |r| {
+                r.child(
+                    ui.button(format!("details-{}", self.id), "Details…", go)
+                        .accessibility_label(format!("{} details and machines", self.name))
+                        .ghost(),
+                )
+            })
+            .child(
+                ui.button(self.id.clone(), label, action)
+                    .accessibility_label(format!("{} {label}", self.name)),
+            )
             .when(self.installed(), |r| r.child(self.toggle(ui)))
     }
-    fn uninstall(&self) -> Action {
-        general::write_setting("/v1/sync/harnesses",self.id.clone(),
-            json!({"name":self.name,"symbolName":self.symbol_name,"enabled":false,"installed":false,"uninstall":true}))
-            .confirm(format!("Uninstall {}?",self.name),"Applies to machines using global settings. Chats and accounts are kept.","Uninstall")
+    fn uninstall(&self, targets: &[&str]) -> Action {
+        let preference = json!({
+            "name":self.name,"symbolName":self.symbol_name,"enabled":false,"installed":false,"uninstall":true
+        });
+        let names = targets.join(", ");
+        general::write_setting("/v1/sync/harnesses", self.id.clone(), preference)
+            .confirm(
+                format!("Uninstall {}?", self.name),
+                format!("This disables the harness on all machines using global settings. These machines report they can uninstall it when they sync.\n\n{names}\n\nChats and accounts are kept."),
+                "Uninstall",
+            )
     }
 }
 
 impl Screen for Harnesses {
     fn in_progress(&self) -> bool {
-        self.0.iter().any(Harness::busy)
+        self.all.iter().any(Harness::busy)
     }
     fn body(&self, ui: &Ui) -> Div {
         let scan = Call::Post("/v1/harnesses/rescan".into(), json!({})).save();
         let refresh = Call::Post("/v1/harnesses/auth/refresh?mode=settle".into(), json!({})).save();
+        let available: Vec<_> = self
+            .all
+            .iter()
+            .filter(|h| !h.installed())
+            .map(|h| {
+                (
+                    h.name.clone(),
+                    false,
+                    Action::go(Page::Harness(h.id.clone())),
+                )
+            })
+            .collect();
+        let show_available = !ui.query.is_empty() || available.len() == self.all.len();
         let mut view = ui
             .stack()
+            .when_some(
+                self.question
+                    .as_ref()
+                    .and_then(|question| question.section(ui)),
+                |view, section| view.child(section),
+            )
             .child(
                 ui.actions()
                     .child(ui.button("scan", "Rescan", scan))
-                    .child(ui.button("refresh-auth", "Refresh Accounts", refresh)),
+                    .child(ui.button("refresh-auth", "Refresh Accounts", refresh))
+                    .child(ui.menu("add-harness", "Add Harness", available)),
             )
             .child(ui.search());
         let mut any = false;
         for (title, installed) in [("Harnesses", true), ("Add Harness", false)] {
+            if !installed && !show_available {
+                continue;
+            }
             let rows: Vec<_> = self
-                .0
+                .all
                 .iter()
                 .filter(|h| h.installed() == installed && ui.matches(&h.name))
                 .map(|h| h.row(ui))
@@ -225,10 +276,24 @@ impl Screen for Detail {
     }
     fn body(&self, ui: &Ui) -> Div {
         let h = &self.harness;
-        let mut rows=vec![ui.line(h.name.clone(),h.status())
-            .when(h.installed(),|r|r.child(h.toggle(ui)))
-            .when(!h.installed(),|r|r.child(ui.button("add","Add",Call::Patch(h.path(),json!({"enabled":true})).save()
-                .confirm(format!("Add {}?",h.name),"Codevisor will enable this harness on machines using global settings.","Add"))))];
+        let mut rows = vec![self.heading(ui)];
+        if let Some(lifecycle) = h.lifecycle.as_ref()
+            && lifecycle.phase == "installing"
+            && lifecycle.terminal_id.is_some()
+        {
+            let key = format!("harness-lifecycle:{}", h.id);
+            rows.push(
+                ui.line(
+                    "Installation",
+                    "View installer output on the connected machine.",
+                )
+                .child(ui.button(
+                    "install-output",
+                    "Open Terminal",
+                    Action::event(SettingsEvent::Terminal(key)),
+                )),
+            );
+        }
         if let Some(path) = &h.readiness.path {
             rows.push(ui.line("Executable", path.clone()));
         }
@@ -250,13 +315,29 @@ impl Screen for Detail {
                     ),
             );
         }
-        let mut view = ui.stack().child(ui.section("", rows));
+        let mut view = ui
+            .stack()
+            .when_some(
+                self.question
+                    .as_ref()
+                    .and_then(|question| question.section(ui)),
+                |view, section| view.child(section),
+            )
+            .child(ui.section("", rows));
         if !h.ready() {
             let mut options = vec![];
             for method in &h.install_methods {
-                let install=Call::Post(format!("{}/install",h.path()),json!({"methodId":method.id})).save()
-                    .confirm(format!("Install {}?",h.name),format!("This runs the following command on this machine and enables the harness.\n{}",method.command),"Install");
-                let help = if method.recommended {
+                let command = &method.command;
+                let install = Call::Post(format!("{}/install", h.path()), json!({"methodId":method.id}))
+                    .save()
+                    .review(
+                        format!("Install {}?", h.name),
+                        format!("This runs the following command on the connected machine and enables the harness on machines using global settings.\n\n{command}"),
+                        "Install",
+                    );
+                let help = if !method.available {
+                    "Unavailable on the connected machine"
+                } else if method.recommended {
                     "Recommended"
                 } else {
                     ""
@@ -264,6 +345,10 @@ impl Screen for Detail {
                 options.push(
                     ui.line(method.label.clone(), help).child(
                         ui.button(method.id.clone(), "Install…", install)
+                            .accessibility_label(format!(
+                                "Install {} using {}",
+                                h.name, method.label
+                            ))
                             .disabled(!method.available || h.busy() || ui.busy()),
                     ),
                 );
@@ -274,13 +359,15 @@ impl Screen for Detail {
             if !options.is_empty() {
                 view = view.child(ui.section("Installation", options));
             }
-        } else if let Some(auth) = &h.auth {
-            view = view.child(auth.section(ui, h));
         }
-        if self.can_uninstall && h.installed() {
+        if h.supports_accounts() || self.fleet.machines.len() > 1 {
+            view = view.child(self.machines(ui));
+        }
+        let targets = self.fleet.uninstall_targets(&h.id);
+        if !targets.is_empty() && h.installed() {
             view = view.child(
                 ui.actions().child(
-                    ui.button("uninstall", "Uninstall…", h.uninstall())
+                    ui.button("uninstall", "Uninstall…", h.uninstall(&targets))
                         .danger()
                         .disabled(ui.busy() || h.busy()),
                 ),
@@ -290,19 +377,61 @@ impl Screen for Detail {
     }
 }
 
+impl SettingsPane {
+    pub fn sign_in_to_claude(&mut self, cx: &mut Context<Self>) {
+        if self.busy() || self.client().is_some_and(Client::is_remote) {
+            return;
+        }
+        if let Some(host) = self.current_host() {
+            AccountPage::new(host, "claude-code")
+                .sign_in()
+                .invoke(self, cx);
+        } else {
+            self.show_harness("claude-code", cx);
+        }
+    }
+}
+
+impl Detail {
+    async fn load(client: &Client, id: &str) -> Result<Self> {
+        let (harness, fleet, question) = tokio::join!(
+            Harness::find(client, id),
+            Fleet::load(client, "/v1/sync/harness-readiness"),
+            claude::question(client, Some(id)),
+        );
+        Ok(Self {
+            harness: harness?,
+            fleet,
+            question,
+        })
+    }
+
+    fn heading(&self, ui: &Ui) -> Div {
+        let h = &self.harness;
+        let row = ui.line(h.name.clone(), h.status());
+        if h.installed() {
+            return row.child(h.toggle(ui));
+        }
+        if !h.ready() && h.install_methods.iter().any(|m| m.available) {
+            return row;
+        }
+        let add = Call::Patch(h.path(), json!({"enabled":true}))
+            .save()
+            .review(
+                format!("Add {}?", h.name),
+                "Codevisor will enable this harness and request installation on machines using global settings.",
+                "Add",
+            );
+        row.child(
+            ui.button("add", "Add…", add)
+                .disabled(ui.busy() || h.busy()),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn uninstall_requires_an_eligible_non_deleted_machine() {
-        let reports:Reports=serde_json::from_value(json!({"entries":[
-            {"deleted":true,"value":{"harnesses":[{"id":"x","canUninstall":true}]}},
-            {"value":{"harnesses":[{"id":"x","installed":true,"canUninstall":false},{"id":"y","installed":true}]}}
-        ]})).unwrap();
-        assert!(!reports.can_uninstall("x"));
-        assert!(reports.can_uninstall("y"));
-    }
-
     #[test]
     fn desired_preference_survives_an_unauthenticated_harness() {
         let harness: Harness =

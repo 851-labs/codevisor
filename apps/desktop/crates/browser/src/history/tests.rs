@@ -17,6 +17,124 @@ fn path(profile: &BrowserProfile) -> PathBuf {
         .join(format!("{}.json", profile.key))
 }
 
+fn thumbnail(width: u32) -> std::sync::Arc<gpui::Image> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(width, 16)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    std::sync::Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        png.into_inner(),
+    ))
+}
+
+async fn icons(profile: &BrowserProfile) -> crate::favicon::Icons {
+    let (ready, icons) = oneshot::channel();
+    replay(
+        profile,
+        [disk::Command::LoadIcons(profile.key.clone(), ready)],
+    )
+    .await;
+    icons.await.unwrap()
+}
+
+#[tokio::test]
+async fn page_thumbnails_survive_restart_only_for_visited_origins_in_that_profile() {
+    use disk::Command::*;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = BrowserProfile::new(dir.path(), "first");
+    let other = BrowserProfile::new(dir.path(), "second");
+    let page = url::Url::parse(&visit(1).url).unwrap();
+    let key = profile.key.clone();
+    let missing = page.join("//other.test/").unwrap();
+    replay(
+        &profile,
+        [
+            Record(key.clone(), visit(1)),
+            Icon(key.clone(), page.origin(), thumbnail(16)),
+            Icon(key.clone(), missing.origin(), thumbnail(16)),
+        ],
+    )
+    .await;
+    replay(&other, [Record(other.key.clone(), visit(1))]).await;
+    let saved = icons(&profile).await;
+    assert!(saved.image(&page.join("/another").unwrap()).is_some());
+    assert!(saved.image(&missing).is_none());
+    assert!(icons(&other).await.image(&page).is_none());
+    let files = || {
+        fs::read_dir(path(&profile).parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|ext| ext == "png"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(files().len(), 1);
+    let file = files().pop().unwrap();
+    assert!(
+        !file
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .contains("example")
+    );
+    for invalid in [
+        thumbnail(65).bytes().to_vec(),
+        vec![0; 24 * 1024 + 1],
+        b"invalid".to_vec(),
+    ] {
+        fs::write(&file, invalid).unwrap();
+        assert!(icons(&profile).await.image(&page).is_none());
+    }
+    let (reply, cleared) = oneshot::channel();
+    replay(
+        &profile,
+        [
+            Clear(key.clone(), reply),
+            Icon(key, page.origin(), thumbnail(16)),
+        ],
+    )
+    .await;
+    cleared.await.unwrap().unwrap();
+    assert!(files().is_empty());
+}
+
+#[tokio::test]
+async fn evicting_the_last_visit_for_an_origin_removes_its_thumbnail() {
+    use disk::Command::*;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = BrowserProfile::new(dir.path(), "first");
+    let page = url::Url::parse(&visit(1).url).unwrap();
+    let key = profile.key.clone();
+    replay(
+        &profile,
+        [
+            Record(key.clone(), visit(1)),
+            Record(key.clone(), visit(2)),
+            Icon(key.clone(), page.origin(), thumbnail(16)),
+        ],
+    )
+    .await;
+    let new_visit = |n| {
+        Record(
+            key.clone(),
+            Visit {
+                url: format!("https://another.test/{n}"),
+                title: "Other".into(),
+            },
+        )
+    };
+    replay(&profile, (0..MAX_HISTORY - 1).map(new_visit)).await;
+    assert!(icons(&profile).await.image(&page).is_some());
+    replay(&profile, [new_visit(MAX_HISTORY)]).await;
+    assert_eq!(
+        fs::read_dir(path(&profile).parent().unwrap())
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
 async fn replay(
     profile: &BrowserProfile,
     commands: impl IntoIterator<Item = disk::Command>,
@@ -171,6 +289,10 @@ async fn profile_reset_includes_unopened_machines_without_removing_unrelated_dat
     fs::write(&unrelated, b"other").unwrap();
     let orphan = path(&closed).with_extension("partial.pending");
     fs::write(&orphan, b"interrupted write").unwrap();
+    let icon = path(&closed).with_extension(format!("{}.png", "7".repeat(64)));
+    fs::write(&icon, b"stale icon").unwrap();
+    let unrelated_image = path(&closed).with_extension("unrelated.png");
+    fs::write(&unrelated_image, b"other image").unwrap();
     let (tx, done) = oneshot::channel();
     replay(
         &profile,
@@ -186,6 +308,8 @@ async fn profile_reset_includes_unopened_machines_without_removing_unrelated_dat
     assert!(replay(&closed, []).await.0.is_empty());
     assert_eq!(fs::read(unrelated).unwrap(), b"other");
     assert!(!orphan.exists());
+    assert!(!icon.exists());
+    assert_eq!(fs::read(unrelated_image).unwrap(), b"other image");
 }
 
 #[cfg(unix)]

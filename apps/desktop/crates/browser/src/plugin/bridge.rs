@@ -1,4 +1,4 @@
-use super::Launch;
+use super::{Launch, Plugin, PluginDisplayMode, display::DisplayUpdate};
 use crate::location;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -8,7 +8,9 @@ pub enum Message {
     Title(String),
     Open(Url),
     Session(String),
-    Script(String),
+    Chat { view_id: String, text: String },
+    Display(PluginDisplayMode, Option<String>),
+    Layout(DisplayUpdate),
     Teardown,
     Failed,
 }
@@ -25,9 +27,24 @@ enum Payload {
     SetTitle {
         value: String,
     },
+    Message {
+        #[serde(rename = "viewId")]
+        view_id: String,
+        text: String,
+    },
     DisplayMode {
+        mode: PluginDisplayMode,
         #[serde(rename = "requestId")]
         request_id: Option<String>,
+    },
+    AppModes {
+        modes: Vec<Value>,
+    },
+    Size {
+        height: f64,
+    },
+    PrefersBorder {
+        value: bool,
     },
     RequestTeardown,
     FrameFailed,
@@ -40,12 +57,14 @@ impl Launch {
         }
         match serde_json::from_str::<Payload>(data).ok()? {
             Payload::OpenLink { url } | Payload::OpenUrl { value: url } => {
-                if let Some(id) = Url::parse(&url).ok().as_ref().and_then(location::session) {
+                if let Some(id) = location::session(&url)
+                    && !self.contains_secret(&url)
+                {
                     return Some(Message::Session(id));
                 }
                 self.external(&url).map(Message::Open)
             }
-            Payload::SetTitle { value } => {
+            Payload::SetTitle { value } if matches!(self.plugin, Plugin::Pane { .. }) => {
                 let title = value.trim();
                 if title.is_empty()
                     || title.contains(char::is_control)
@@ -55,21 +74,60 @@ impl Launch {
                 }
                 Some(Message::Title(title.chars().take(256).collect()))
             }
-            Payload::DisplayMode { request_id } => Some(Message::Script(format!(
-                r#"window.codevisorHost?.displayModeChanged("fullscreen", {})"#,
-                json!(request_id)
+            Payload::Message { view_id, text } => {
+                let Plugin::App { view, .. } = &self.plugin else {
+                    return None;
+                };
+                let text = text.trim();
+                if &view_id != view
+                    || text.is_empty()
+                    || self.contains_secret(text)
+                    || text
+                        .chars()
+                        .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
+                {
+                    return None;
+                }
+                Some(Message::Chat {
+                    view_id,
+                    text: text.into(),
+                })
+            }
+            Payload::DisplayMode { mode, request_id } => Some(Message::Display(mode, request_id)),
+            Payload::AppModes { modes } => Some(Message::Layout(DisplayUpdate::Modes(
+                modes
+                    .into_iter()
+                    .filter_map(|item| serde_json::from_value(item).ok())
+                    .collect(),
             ))),
+            Payload::Size { height } if height.is_finite() => {
+                Some(Message::Layout(DisplayUpdate::Height(height)))
+            }
+            Payload::PrefersBorder { value } => {
+                Some(Message::Layout(DisplayUpdate::PrefersBorder(value)))
+            }
             Payload::FrameFailed => Some(Message::Failed),
             Payload::RequestTeardown => Some(Message::Teardown),
+            _ => None,
         }
     }
 
-    pub fn install_script(&self, pane_id: &str, dark: bool, handler: &str) -> String {
-        let state = state(pane_id, dark);
+    pub fn install_script(&self, pane_id: &str, dark: bool, handler: &str, proof: &str) -> String {
+        let mut state = state(pane_id, dark);
+        if let Plugin::Pane {
+            workspace: Some(workspace),
+            ..
+        } = &self.plugin
+        {
+            state["context"]["workspaceId"] = json!(workspace.id);
+            state["context"]["cwd"] = json!(workspace.cwd);
+        }
         let origin = json!(self.url.origin().ascii_serialization());
+        let path = json!(&self.url[url::Position::BeforePath..]);
         let handler = json!(handler);
+        let proof = json!(proof);
         format!(
-            "({})({origin},{handler},{state})",
+            "({})({origin},{handler},{state},{path},{proof})",
             include_str!("bridge.js")
         )
     }

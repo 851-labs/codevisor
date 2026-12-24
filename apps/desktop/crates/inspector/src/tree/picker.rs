@@ -1,4 +1,4 @@
-use super::*;
+use super::{entry::file_icon, *};
 use desktop_ui::{column, icon, muted, row};
 use gpui_component::{
     ActiveTheme,
@@ -6,6 +6,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName as I;
+use std::collections::HashSet;
 
 enum Choice {
     Header(String),
@@ -15,6 +16,7 @@ enum Choice {
 #[derive(Default)]
 pub(super) struct Picker {
     recent: Vec<Arc<Entry>>,
+    retired: HashSet<String>,
     choices: Vec<Choice>,
     cursor: Option<usize>,
 }
@@ -27,13 +29,29 @@ enum Selection {
 }
 
 impl Picker {
+    pub(super) fn retire(&mut self, removed: &scope::Subtrees) {
+        self.retired.extend(
+            self.recent
+                .iter()
+                .filter(|entry| removed.contains(&entry.path))
+                .map(|entry| entry.path.clone()),
+        );
+    }
+
     fn rebuild(&mut self, model: &Model) {
         self.choices.clear();
+        self.retired.retain(|path| model.index(path).is_none());
         if !model.searching {
-            if !self.recent.is_empty() {
+            let mut recent = self
+                .recent
+                .iter()
+                .filter(|entry| {
+                    !self.retired.contains(&entry.path) && model.available(&entry.path, false)
+                })
+                .peekable();
+            if recent.peek().is_some() {
                 self.choices.push(Choice::Header("Recent".into()));
-                self.choices
-                    .extend(self.recent.iter().cloned().map(Choice::Entry));
+                self.choices.extend(recent.cloned().map(Choice::Entry));
             }
             if !model.rows.is_empty() {
                 let root = paths::name(model.root.trim_end_matches(['/', '\\']));
@@ -67,6 +85,16 @@ impl Picker {
         }
     }
 
+    fn choose(&mut self, entry: &Arc<Entry>) -> bool {
+        let Some(index) = self.choices.iter().position(
+            |choice| matches!(choice, Choice::Entry(current) if Arc::ptr_eq(current, entry)),
+        ) else {
+            return false;
+        };
+        self.cursor = Some(index);
+        true
+    }
+
     fn selection(&self, root: &str, new_tab: bool) -> Option<Selection> {
         let Choice::Entry(entry) = self.choices.get(self.cursor?)? else {
             return None;
@@ -91,6 +119,32 @@ impl Tree {
         let mut tree = Self::new(client, root, window, cx);
         tree.picker = Some(Picker::default());
         tree
+    }
+
+    pub(crate) fn set_recents(&mut self, recent: &crate::FileRecents, cx: &mut Context<Self>) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        let paths = recent.paths(&self.model.root);
+        if picker.recent.iter().map(|file| &file.path).eq(paths.iter()) {
+            return;
+        }
+        picker.retired.retain(|path| paths.contains(path));
+        picker.recent = paths
+            .iter()
+            .map(|path| {
+                Arc::new(Entry {
+                    path: path.clone(),
+                    name: paths::name(path).into(),
+                    is_directory: false,
+                    is_symbolic_link: false,
+                })
+            })
+            .collect();
+        if !self.model.searching {
+            self.update_picker();
+            cx.notify();
+        }
     }
 
     pub(super) fn update_picker(&mut self) {
@@ -137,7 +191,10 @@ impl Tree {
             .gap(px(6.))
             .px(px(8.))
             .text_size(px(13.));
-        let entry = match &picker.choices[index] {
+        let Some(choice) = picker.choices.get(index) else {
+            return div().into_any_element();
+        };
+        let entry = match choice {
             Choice::Header(title) => {
                 return line
                     .child(
@@ -154,7 +211,10 @@ impl Tree {
         let parent = paths::parent(&relative);
         let active = picker.cursor == Some(index);
         let tip = entry.path.clone();
+        let clicked = entry.clone();
         line.id(("open-choice", index))
+            .role(Role::Button)
+            .aria_label(relative.clone())
             .rounded(px(6.))
             .cursor_pointer()
             .when(active, |s| {
@@ -162,7 +222,7 @@ impl Tree {
                     .text_color(cx.theme().primary_foreground)
             })
             .when(!active, |s| s.hover(|s| s.bg(cx.theme().accent)))
-            .child(icon(view::file_icon(entry, false), 16.))
+            .child(file_icon(entry, 16., cx))
             .child(div().min_w_0().truncate().child(entry.name.clone()))
             .when(!parent.is_empty(), |s| {
                 s.child(
@@ -178,11 +238,14 @@ impl Tree {
             })
             .tooltip(move |win, cx| Tooltip::new(tip.clone()).build(win, cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if let Some(picker) = &mut this.picker {
-                    picker.cursor = Some(index);
+                if this
+                    .picker
+                    .as_mut()
+                    .is_some_and(|picker| picker.choose(&clicked))
+                {
+                    this.confirm(event.modifiers().secondary(cx), window, cx);
+                    cx.notify();
                 }
-                this.confirm(event.modifiers().secondary(cx), window, cx);
-                cx.notify();
             }))
             .into_any_element()
     }
@@ -285,7 +348,7 @@ mod tests {
     fn entry(name: &str, folder: bool) -> Entry {
         Entry {
             path: format!("/repo/{name}"),
-            name: name.into(),
+            name: crate::paths::name(name).into(),
             is_directory: folder,
             is_symbolic_link: false,
         }
@@ -297,20 +360,24 @@ mod tests {
         model.list(
             "/repo".into(),
             super::Listing {
+                path: Some("/repo".into()),
                 entries: vec![entry("src", true), entry("main.rs", false)],
                 skipped_directories: 0,
                 truncated: false,
             },
         );
         let mut picker = Picker {
-            recent: vec![Arc::new(entry("notes.md", false))],
+            recent: vec![
+                Arc::new(entry("gone.md", false)),
+                Arc::new(entry("src/notes.md", false)),
+            ],
             ..Picker::default()
         };
         picker.rebuild(&model);
         assert!(matches!(picker.choices[0], Choice::Header(_)));
         assert_eq!(
             picker.selection(&model.root, false),
-            Some(Selection::Current("/repo/notes.md".into()))
+            Some(Selection::Current("/repo/src/notes.md".into()))
         );
         assert_eq!(picker.step(true), Some(3));
         assert_eq!(
@@ -332,5 +399,48 @@ mod tests {
         model.search(Some(Vec::new()));
         picker.rebuild(&model);
         assert_eq!(picker.selection(&model.root, false), None);
+    }
+
+    #[test]
+    fn a_removed_recent_under_an_unlisted_folder_stays_hidden_until_seen_again() {
+        let mut model = Model::new("/repo".into());
+        let mut picker = Picker {
+            recent: vec![
+                Arc::new(entry("src/old.md", false)),
+                Arc::new(entry("src2/other.md", false)),
+            ],
+            ..Picker::default()
+        };
+        picker.retire(&model.invalidate(["/repo/src"]));
+        picker.rebuild(&model);
+        assert_eq!(
+            picker.selection(&model.root, false),
+            Some(Selection::Current("/repo/src2/other.md".into()))
+        );
+        model.search(Some(vec![entry("src/old.md", false)]));
+        picker.rebuild(&model);
+        model.search(None);
+        picker.rebuild(&model);
+        assert_eq!(
+            picker.selection(&model.root, false),
+            Some(Selection::Current("/repo/src/old.md".into()))
+        );
+    }
+
+    #[test]
+    fn an_old_click_cannot_open_the_new_result_at_the_same_position() {
+        let mut model = Model::new("/repo".into());
+        let mut picker = Picker::default();
+        model.search(Some(vec![entry("before", false)]));
+        picker.rebuild(&model);
+        let before = model.rows[0].entry.clone();
+        model.search(Some(vec![entry("after", false)]));
+        picker.rebuild(&model);
+        assert!(!picker.choose(&before));
+        assert!(picker.choose(&model.rows[0].entry));
+        assert_eq!(
+            picker.selection(&model.root, false),
+            Some(Selection::Current("/repo/after".into()))
+        );
     }
 }

@@ -1,11 +1,13 @@
 use super::{
-    Connect, Dismiss, Form,
+    Connect,
+    ConnectEvent::Dismiss,
+    Form,
     api::{Operation, SignIn},
     fields::{Field, web_url},
 };
 use crate::{controls, sheet};
 use desktop_ui::{column, muted, row};
-use gpui::{Context, Div, KeyDownEvent, Render, Window, div, prelude::*, px};
+use gpui::{Context, Div, KeyDownEvent, Render, Stateful, Window, div, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Sizable,
     input::{Escape, Input},
@@ -14,6 +16,39 @@ use gpui_kit_assets::IconName;
 
 impl Render for Connect {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sheet = if let Some(form) = &self.form
+            && let Some(guide) = form.guide()
+        {
+            self.guide_sheet(form, guide, cx)
+        } else {
+            self.standard_sheet(cx)
+        };
+        sheet
+            .capture_action(cx.listener(|_, _: &Escape, _, cx| {
+                cx.emit(Dismiss);
+                cx.stop_propagation();
+            }))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, w, cx| {
+                let key = &event.keystroke;
+                if key.key == "escape" {
+                    cx.emit(Dismiss);
+                } else if key.key == "enter"
+                    && key.modifiers == gpui::Modifiers::default()
+                    && view.focus.is_focused(w)
+                    && view.form.as_ref().and_then(Form::guide).is_some()
+                {
+                    view.submit(w, cx);
+                } else {
+                    return;
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+            }))
+    }
+}
+
+impl Connect {
+    fn standard_sheet(&self, cx: &Context<Self>) -> Stateful<Div> {
         let loading = self.task.is_some();
         let mut title = format!("Connect {}", self.request.name);
         let mut body = column().gap(px(12.));
@@ -50,17 +85,6 @@ impl Render for Connect {
                 )
             });
         sheet::overlay(&self.focus, IconName::Puzzle, title, body, actions, cx)
-            .capture_action(cx.listener(|_, _: &Escape, _, cx| {
-                cx.emit(Dismiss);
-                cx.stop_propagation();
-            }))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, w, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.emit(Dismiss);
-                    w.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
     }
 }
 
@@ -118,7 +142,7 @@ impl Form {
         body
     }
 
-    fn field(
+    pub(super) fn field(
         &self,
         index: usize,
         field: &Field,
@@ -165,7 +189,9 @@ impl Form {
         column()
             .id(("plugin-field", index))
             .gap(px(4.))
-            .child(field.label.clone())
+            .when(self.guide().is_none() || !field.text_input(), |s| {
+                s.child(field.label.clone())
+            })
             .child(control)
             .when_some(field.help.clone(), |s, text| {
                 s.child(muted(text, cx).text_size(px(12.)))

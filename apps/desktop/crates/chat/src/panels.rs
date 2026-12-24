@@ -1,3 +1,5 @@
+mod delivery;
+
 use desktop_ui::{column, icon, row};
 use gpui::{AnyElement, Context, Div, FontWeight, div, prelude::*, px};
 use gpui_component::ActiveTheme;
@@ -13,6 +15,9 @@ use crate::{
 impl ChatPane {
     pub(crate) fn panels(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut panels = Vec::new();
+        if let Some(messages) = self.pending_messages(cx) {
+            panels.push(messages);
+        }
         if let Some(detail) = &self.detail {
             if let Some(plan) = detail
                 .session_plan
@@ -22,13 +27,16 @@ impl ChatPane {
                 panels.push(self.todos(plan, cx).into_any_element());
             }
             if let Some(goal) = &detail.goal
+                && !self.bot.conversation()
                 && !self.draft.revising()
             {
                 panels.push(self.goal_banner(goal, cx).into_any_element());
             }
-            if let Some(queue) = self.queue_panel(cx) {
-                panels.push(queue.into_any_element());
-            }
+        }
+        if let Some(queue) = self.queue_panel(cx) {
+            panels.push(queue.into_any_element());
+        }
+        if let Some(detail) = &self.detail {
             if let Some(gate) = &detail.update_gate {
                 panels.push(
                     notice(

@@ -164,6 +164,16 @@ impl Field {
             )
     }
 
+    pub fn selection(&self, choice: &Choice) -> Value {
+        if self.kind == Kind::Number
+            && let Ok(number) = choice.value.parse()
+        {
+            Value::Number(number)
+        } else {
+            Value::Text(choice.value.clone())
+        }
+    }
+
     pub fn applicable(&self, values: &Values) -> bool {
         self.visible_when.as_ref().is_none_or(|condition| {
             matches!(values.get(&condition.key), Some(Value::Text(value)) if *value == condition.value)
@@ -303,7 +313,7 @@ impl Field {
 pub(crate) fn initial_values(fields: &[Field], saved: &Values) -> Values {
     fields
         .iter()
-        .filter(|f| f.kind != Kind::Secret)
+        .filter(|field| !field.secret())
         .filter_map(|field| {
             let value = saved
                 .get(&field.key)
@@ -339,7 +349,10 @@ pub(crate) fn validated(
     for field in fields.iter().filter(|f| f.applicable(draft)) {
         let value = draft.get(&field.key).map(Value::text).unwrap_or_default();
         if value.trim().is_empty() {
-            if field.required && !secrets.contains(&field.key) && !field.awaiting_choices() {
+            if field.required
+                && !(field.secret() && secrets.contains(&field.key))
+                && !field.awaiting_choices()
+            {
                 return Err(Invalid::at(
                     &field.key,
                     format!("{} is required.", field.label),

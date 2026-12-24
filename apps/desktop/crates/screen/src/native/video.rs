@@ -1,11 +1,13 @@
-use crate::session::{Picture, Pictures, Updates, render_image};
+use super::{assembly::Assembly, timing::Timing};
+use crate::metrics::Rate;
+use crate::session::{Picture, Pictures, Updates, render_image, turned_image};
 use anyhow::{Context, Result, ensure};
 use codevisor_media::{Event, MediaSession, ReceivedFrame};
 use gpui::RenderImage;
-use image::{RgbaImage, imageops};
+use image::RgbaImage;
 use rust_h265::{DecodeLimits, Decoder, parse_nal};
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use yuv::{YuvPlanarImage, YuvRange, YuvStandardMatrix, yuv420_to_bgra, yuv444_to_bgra};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -52,7 +54,11 @@ impl Layout {
     }
 }
 
-fn decode(decoder: &mut Decoder, mut data: &[u8], expected: (u32, u32)) -> Result<RgbaImage> {
+fn decode(
+    decoder: &mut Decoder,
+    mut data: &[u8],
+    expected: (u32, u32),
+) -> Result<(RgbaImage, bool)> {
     let mut result = None;
     while !data.is_empty() {
         let length = u32::from_be_bytes(data.get(..4).context("Truncated HEVC length")?.try_into()?)
@@ -80,7 +86,8 @@ fn decode(decoder: &mut Decoder, mut data: &[u8], expected: (u32, u32)) -> Resul
     let (width, height) = (f.width, f.height);
     ensure!(
         (width, height) == expected && matches!(f.chroma_format_idc, 1 | 3),
-        "Unexpected tile dimensions or format"
+        "Unexpected tile {width} × {height}, format {}",
+        f.chroma_format_idc
     );
     let full = f.chroma_format_idc == 3;
     let stride = if full { width } else { width.div_ceil(2) };
@@ -94,26 +101,38 @@ fn decode(decoder: &mut Decoder, mut data: &[u8], expected: (u32, u32)) -> Resul
         width,
         height,
     };
-    let mut pixels = RgbaImage::new(width, height);
+    Ok((convert_planes(&planes, full)?, full))
+}
+
+fn convert_planes(planes: &YuvPlanarImage<'_, u8>, full: bool) -> Result<RgbaImage> {
+    let mut pixels = RgbaImage::new(planes.width, planes.height);
     let convert = if full { yuv444_to_bgra } else { yuv420_to_bgra };
     convert(
-        &planes,
+        planes,
         &mut pixels,
-        width * 4,
-        YuvRange::Limited,
+        planes.width * 4,
+        if full {
+            YuvRange::Full
+        } else {
+            YuvRange::Limited
+        },
         YuvStandardMatrix::Bt709,
     )?;
     Ok(pixels)
 }
 
 struct Decoded {
-    layout: Layout,
-    id: u8,
+    update: Option<u32>,
+    timing: Option<Timing>,
+    full: bool,
     turns: u8,
     token: Option<u64>,
     image: Arc<RenderImage>,
 }
-type Work = (ReceivedFrame, u8);
+enum Work {
+    Frame(ReceivedFrame, u32),
+    Rotate,
+}
 #[derive(Default, Clone)]
 struct Lane {
     sender: Option<mpsc::Sender<Work>>,
@@ -126,41 +145,63 @@ struct Completed {
     result: Result<Decoded>,
 }
 
-fn worker(layout: Layout, id: u8, output: mpsc::Sender<Completed>) -> mpsc::Sender<Work> {
+fn worker(
+    layout: Layout,
+    id: u8,
+    output: mpsc::Sender<Completed>,
+    orientation: watch::Receiver<u8>,
+) -> mpsc::Sender<Work> {
     let (tx, mut rx) = mpsc::channel::<Work>(3);
     let lane = tx.downgrade();
     tokio::task::spawn_blocking(move || {
         let size = (layout.width, layout.stripe_height(id));
         let mut decoder = None;
-        while let Some((frame, turns)) = rx.blocking_recv() {
+        let mut latest = None;
+        while let Some(work) = rx.blocking_recv() {
             if output.is_closed() || lane.strong_count() == 0 {
                 break;
             }
-            if frame.keyframe {
-                decoder = Some(Decoder::with_limits(DecodeLimits {
-                    max_picture_pixels: size.0.next_multiple_of(64) as u64
-                        * size.1.next_multiple_of(64) as u64,
-                    ..DecodeLimits::default()
-                }));
-            }
-            let Some(codec) = decoder.as_mut() else {
-                continue;
-            };
-            let result = decode(codec, &frame.data, size).map(|image| {
-                let rotated = match turns {
-                    1 => imageops::rotate90(&image),
-                    2 => imageops::rotate180(&image),
-                    3 => imageops::rotate270(&image),
-                    _ => image,
-                };
-                Decoded {
-                    layout,
-                    id,
-                    turns,
-                    token: frame.ltr_token,
-                    image: render_image(rotated),
+            let turns = *orientation.borrow();
+            let result = match work {
+                Work::Frame(frame, update) => {
+                    if frame.keyframe {
+                        decoder = Some(Decoder::with_limits(DecodeLimits {
+                            max_picture_pixels: size.0.next_multiple_of(64) as u64
+                                * size.1.next_multiple_of(64) as u64,
+                            ..DecodeLimits::default()
+                        }));
+                    }
+                    let Some(codec) = decoder.as_mut() else {
+                        continue;
+                    };
+                    decode(codec, &frame.data, size).map(|(pixels, full)| {
+                        let image = render_image(pixels);
+                        let turned = turned_image(&image, turns);
+                        latest = Some((image, full));
+                        Decoded {
+                            update: Some(update),
+                            timing: Timing::read(&frame),
+                            full,
+                            turns,
+                            token: frame.ltr_token,
+                            image: turned,
+                        }
+                    })
                 }
-            });
+                Work::Rotate => {
+                    let Some((image, full)) = &latest else {
+                        continue;
+                    };
+                    Ok(Decoded {
+                        update: None,
+                        timing: None,
+                        full: *full,
+                        turns,
+                        token: None,
+                        image: turned_image(image, turns),
+                    })
+                }
+            };
             if result.is_err() {
                 decoder = None;
             }
@@ -179,61 +220,113 @@ fn worker(layout: Layout, id: u8, output: mpsc::Sender<Completed>) -> mpsc::Send
     tx
 }
 
-pub async fn receive(media: &MediaSession, pictures: Pictures, updates: &Updates) -> Result<()> {
+pub async fn receive(
+    media: &MediaSession,
+    pictures: Pictures,
+    updates: &Updates,
+    mut orientation: watch::Receiver<u8>,
+    sound: &super::audio::Sink,
+) -> Result<()> {
     let (send, mut decoded) = mpsc::channel::<Completed>(8);
     let mut layout: Option<Layout> = None;
     let mut lanes: Vec<Lane> = Vec::new();
-    let mut stripes = Vec::new();
+    let mut tiles = Assembly::new(0);
     let mut failures = 0;
-    let mut turns = 0;
+    let mut rate = Rate::new();
+    let mut rtt = std::time::Duration::ZERO;
+    let mut turns = *orientation.borrow_and_update();
     enum Update {
         Video(Event),
         Tile(Completed),
+        Rotate,
+        Sample,
     }
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let update = tokio::select! {
+            _=tick.tick()=>Update::Sample,
+            changed = orientation.changed() => {changed?; Update::Rotate},
             event = media.next_event() => Update::Video(event.context("Media connection closed.")?),
             Some(tile) = decoded.recv() => Update::Tile(tile),
         };
         match update {
+            Update::Sample => {
+                let stats = media.stats();
+                let direct = media
+                    .transport()
+                    .connection()
+                    .paths()
+                    .iter()
+                    .any(|p| p.selected && !p.is_relay);
+                rtt = stats.rtt;
+                updates.send_modify(|s| {
+                    if let Some(bps) = rate.sample(stats.bytes_received) {
+                        s.metrics.bps = bps * 8.;
+                    }
+                    s.metrics.native(stats, direct);
+                });
+            }
+            Update::Rotate => {
+                turns = *orientation.borrow_and_update();
+                tiles = Assembly::new(lanes.len() as u8);
+                for sender in lanes.iter().filter_map(|lane| lane.sender.as_ref()) {
+                    let _ = sender.try_send(Work::Rotate);
+                }
+            }
             Update::Video(event) => match event {
                 Event::Frame(frame) => {
                     let id = frame.stream;
                     let next = Layout::parse(&frame.meta, id)?;
-                    let rotation = updates.borrow().device.turns();
-                    if layout != Some(next) || rotation != turns {
+                    if layout != Some(next) {
                         if layout.is_some_and(|old| {
                             (next.generation.wrapping_sub(old.generation) as i32) < 0
                         }) {
                             continue;
                         }
-                        let rotated = rotation != turns;
                         layout = Some(next);
-                        stripes = vec![None; next.count as usize];
+                        tiles = Assembly::new(next.count);
                         lanes = vec![Lane::default(); next.count as usize];
-                        turns = rotation;
-                        if rotated || !frame.keyframe {
+                        if !frame.keyframe {
                             for i in 0..next.count {
                                 media.request_refresh(i, true);
                             }
                         }
                     }
+                    let number = u32::from_be_bytes(frame.meta[2..6].try_into()?);
+                    tiles.received(number, frame.meta[6], id);
                     let lane = &mut lanes[id as usize];
                     if (lane.sender.is_none() || lane.waiting_for_keyframe) && !frame.keyframe {
-                        media.request_refresh(id, true);
-                        continue;
+                        lane.waiting_for_keyframe = true;
+                    } else {
+                        let queue = lane.sender.get_or_insert_with(|| {
+                            worker(next, id, send.clone(), orientation.clone())
+                        });
+                        lane.waiting_for_keyframe =
+                            queue.try_send(Work::Frame(frame, number)).is_err();
                     }
-                    let queue = lane
-                        .sender
-                        .get_or_insert_with(|| worker(next, id, send.clone()));
-                    lane.waiting_for_keyframe = queue.try_send((frame, rotation)).is_err();
                     if lane.waiting_for_keyframe {
+                        tiles.resolve(Some(number), id, None);
                         media.request_refresh(id, true);
                     }
+                }
+                Event::Datagram {
+                    kind: codevisor_media::DatagramKind::Cursor,
+                    payload,
+                } => {
+                    crate::cursor::RemoteCursor::datagram(updates, &payload);
+                }
+                Event::Datagram {
+                    kind: codevisor_media::DatagramKind::Audio,
+                    payload,
+                } => {
+                    sound.receive(&payload);
+                    continue;
                 }
                 Event::FrameSkipped { stream, .. } => {
                     if let Some(lane) = lanes.get_mut(stream as usize) {
                         lane.waiting_for_keyframe = true;
+                        tiles.skipped(stream);
                         media.request_refresh(stream, true);
                     }
                 }
@@ -243,35 +336,49 @@ pub async fn receive(media: &MediaSession, pictures: Pictures, updates: &Updates
                 if lane.strong_count() == 0 {
                     continue;
                 }
-                let tile = match result {
-                    Ok(tile) => tile,
+                match result {
                     Err(error) => {
                         failures += 1;
                         if failures > 4 {
                             return Err(error.context("Unable to decode the host video."));
                         }
                         lanes[id as usize] = Lane::default();
+                        tiles.reset_lane(id);
                         media.request_refresh(id, true);
-                        continue;
                     }
-                };
-                if Some(tile.layout) != layout || tile.turns != turns {
-                    continue;
-                }
-                if let Some(token) = tile.token {
-                    media.ack_ltr(tile.id, token);
-                }
-                stripes[tile.id as usize] = Some(tile.image);
-                if let Some(images) = stripes.iter().cloned().collect::<Option<Vec<_>>>() {
-                    failures = 0;
-                    pictures.send_replace(Some(Arc::new(Picture {
-                        width: tile.layout.width,
-                        height: tile.layout.height,
-                        turns,
-                        stripes: images,
-                    })));
+                    Ok(tile) => {
+                        if let Some(token) = tile.token {
+                            media.ack_ltr(id, token);
+                        }
+                        if tile.turns == turns {
+                            let format = if tile.full {
+                                "HEVC 4:4:4"
+                            } else {
+                                "HEVC 4:2:0"
+                            };
+                            if updates.borrow().metrics.format != format {
+                                updates.send_modify(|s| s.metrics.format = format);
+                            }
+                            if let (Some(n), Some(t)) = (tile.update, tile.timing) {
+                                tiles.measure(n, t);
+                            }
+                            tiles.resolve(tile.update, id, Some(tile.image));
+                        }
+                    }
                 }
             }
+        }
+        if let Some(layout) = layout
+            && let Some(stripes) = tiles.snapshot()
+        {
+            failures = 0;
+            pictures.send_replace(Some(Arc::new(Picture {
+                timing: tiles.timing.map(|t| t.decoded(rtt)),
+                width: layout.width,
+                height: layout.height,
+                turns,
+                stripes,
+            })));
         }
     }
 }
@@ -295,14 +402,79 @@ mod tests {
     }
 
     #[test]
-    fn decodes_length_prefixed_hevc_to_bgra() {
-        let frame=hex::decode(concat!(
+    fn full_chroma_uses_the_hosts_full_video_range() {
+        let planes = YuvPlanarImage {
+            y_plane: &[16, 235, 128, 255],
+            y_stride: 2,
+            u_plane: &[128; 4],
+            u_stride: 2,
+            v_plane: &[128; 4],
+            v_stride: 2,
+            width: 2,
+            height: 2,
+        };
+        let image = convert_planes(&planes, true).unwrap();
+        assert_eq!(image.get_pixel(0, 0).0, [16, 16, 16, 255]);
+        assert_eq!(image.get_pixel(1, 0).0, [235, 235, 235, 255]);
+    }
+
+    fn sample() -> Vec<u8> {
+        hex::decode(concat!(
             "0000001840010c01ffff01600000030090000003000003001e928090",
             "0000002942010101600000030090000003000003001ea0208105964a924caf016808000003000800000300c840",
             "000000074401c172b42240",
             "000000132801af1d80f7cf80fff1cc1fca5e173395af1f"
-        )).unwrap();
-        let image = decode(&mut Decoder::new(), &frame, (64, 64)).unwrap();
+        )).unwrap()
+    }
+
+    #[tokio::test]
+    async fn rotates_a_static_tile_without_requesting_or_acknowledging_another_frame() {
+        let layout = Layout {
+            width: 64,
+            height: 64,
+            rows: 64,
+            count: 1,
+            generation: 1,
+        };
+        let (send, mut output) = mpsc::channel(2);
+        let (rotate, orientation) = watch::channel(0);
+        let input = worker(layout, 0, send, orientation);
+        let now = std::time::Instant::now();
+        input
+            .send(Work::Frame(
+                ReceivedFrame {
+                    stream: 0,
+                    frame: 1,
+                    keyframe: true,
+                    refresh: false,
+                    ltr_token: Some(17),
+                    meta: Vec::new(),
+                    data: sample().into(),
+                    first_packet_at: now,
+                    completed_at: now,
+                    recovery: Default::default(),
+                },
+                1,
+            ))
+            .await
+            .unwrap();
+        let first = output.recv().await.unwrap().result.unwrap();
+        assert_eq!(first.token, Some(17));
+        for turns in [1, 3, 0] {
+            rotate.send_replace(turns);
+            input.send(Work::Rotate).await.unwrap();
+            let tile = output.recv().await.unwrap().result.unwrap();
+            assert_eq!(tile.turns, turns);
+            assert_eq!(tile.token, None);
+            assert_eq!(Arc::ptr_eq(&first.image, &tile.image), turns == 0);
+        }
+    }
+
+    #[test]
+    fn decodes_length_prefixed_hevc_to_bgra() {
+        let frame = sample();
+        let (image, full) = decode(&mut Decoder::new(), &frame, (64, 64)).unwrap();
+        assert!(!full);
         let [b, g, r, a] = image.get_pixel(32, 32).0;
         assert!(r > 220 && g < 40 && b < 40 && a == 255);
         assert!(decode(&mut Decoder::new(), &frame[..frame.len() - 1], (64, 64)).is_err());

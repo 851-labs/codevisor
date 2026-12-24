@@ -1,5 +1,6 @@
 use std::mem;
 
+use desktop_transcript::AppAttribution;
 use gpui::{Context, Entity, Window};
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +37,7 @@ impl ComposerDraft {
 
 struct QueueEdit {
     id: String,
+    attribution: Option<AppAttribution>,
     original_files: Vec<Entity<Chip>>,
 }
 
@@ -50,6 +52,10 @@ impl DraftState {
         self.queue.as_ref().map(|edit| edit.id.as_str())
     }
 
+    pub fn queue_attribution(&self) -> Option<&AppAttribution> {
+        self.queue.as_ref()?.attribution.as_ref()
+    }
+
     pub fn goal(&self) -> bool {
         self.queue.is_none() && self.saved.goal != GoalMode::Off
     }
@@ -58,15 +64,21 @@ impl DraftState {
         self.queue.is_none() && matches!(self.saved.goal, GoalMode::Editing { .. })
     }
 
-    fn begin_queue(&mut self, id: String, files: &mut Vec<Entity<Chip>>) {
-        if let Some(edit) = &mut self.queue {
-            edit.id = id;
-        } else {
-            self.queue = Some(QueueEdit {
-                id,
-                original_files: mem::take(files),
-            });
-        }
+    fn begin_queue(
+        &mut self,
+        id: String,
+        attribution: Option<AppAttribution>,
+        files: &mut Vec<Entity<Chip>>,
+    ) {
+        let original_files = self
+            .queue
+            .take()
+            .map_or_else(|| mem::take(files), |edit| edit.original_files);
+        self.queue = Some(QueueEdit {
+            id,
+            attribution,
+            original_files,
+        });
     }
 
     fn leave_queue(&mut self, files: &mut Vec<Entity<Chip>>) -> bool {
@@ -138,12 +150,26 @@ impl ChatPane {
             .map(|file| self.uploaded(file.clone(), cx))
             .collect();
         self.draft.saved = draft;
+        if self.bot.conversation() && self.draft.goal() {
+            self.retention.emit(self.draft.end_goal(false), cx);
+        }
         if let Some(edit) = &mut self.draft.queue {
             edit.original_files = files;
             return;
         }
         self.files = files;
         self.show_draft(window, cx);
+    }
+
+    pub(crate) fn restore_bot_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let queued = self.draft.leave_queue(&mut self.files);
+        let goal = self.draft.goal();
+        if goal {
+            self.retention.emit(self.draft.end_goal(false), cx);
+        }
+        if queued || goal {
+            self.show_draft(window, cx);
+        }
     }
 
     pub(crate) fn retain_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -197,7 +223,6 @@ impl ChatPane {
 
     fn show_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.history.reset_cursor();
-        self.preview = None;
         self.set_editor(self.draft.saved.prompt.clone(), false, window, cx);
     }
 
@@ -219,7 +244,7 @@ impl ChatPane {
     }
 
     pub(crate) fn edit_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if !self.can_compose(cx) || self.bot.conversation() || self.busy.is_some() {
             return;
         }
         if self.draft.queue_id() != Some(id) {
@@ -231,7 +256,8 @@ impl ChatPane {
                 return;
             };
             self.history.reset_cursor();
-            self.draft.begin_queue(item.id.clone(), &mut self.files);
+            self.draft
+                .begin_queue(item.id.clone(), item.attribution.clone(), &mut self.files);
             self.files = item
                 .attachments
                 .iter()
@@ -246,7 +272,11 @@ impl ChatPane {
         let Some(goal) = self.detail.as_ref().and_then(|d| d.goal.as_ref()) else {
             return;
         };
-        if self.busy.is_some() || self.draft.revising() {
+        if !self.can_compose(cx)
+            || self.bot.conversation()
+            || self.busy.is_some()
+            || self.draft.revising()
+        {
             return;
         }
         self.draft.leave_queue(&mut self.files);
@@ -311,10 +341,15 @@ mod tests {
             "  🐚 <codevisor-quote role=\"assistant\" message=\"42\">a\nb</codevisor-quote> ";
         let original = snapshot(state.change_text(prompt.into()).unwrap());
         assert_eq!(to_value(&original).unwrap()["prompt"], prompt);
-        state.begin_queue("first".into(), &mut files);
+        let source =
+            serde_json::from_value(json!({"kind":"app","viewId":"view","plugin":"Charts"}))
+                .unwrap();
+        state.begin_queue("first".into(), Some(source), &mut files);
+        assert_eq!(state.queue_attribution().unwrap().sender(), "Charts");
         assert_eq!(state.change_text("queued edits".into()), None);
-        state.begin_queue("second".into(), &mut files);
+        state.begin_queue("second".into(), None, &mut files);
         assert_eq!(state.queue_id(), Some("second"));
+        assert_eq!(state.queue_attribution(), None);
         assert_eq!(state.change_text(String::new()), None);
         assert!(state.leave_queue(&mut files));
         assert_eq!(state.saved, original);
@@ -347,7 +382,7 @@ mod tests {
                 ..Default::default()
             };
             let mut files = Vec::new();
-            restored.begin_queue("first".into(), &mut files);
+            restored.begin_queue("first".into(), None, &mut files);
             assert!(!restored.goal());
             restored.leave_queue(&mut files);
             assert!(restored.revising());

@@ -9,9 +9,14 @@ license.workspace = true
 gpui.workspace = true
 gpui-base = { version = "=1.1.0", default-features = false }
 gpui-component = { workspace = true, features = ["syntect"] }
+desktop-browser = { path = "../browser" }
 desktop-core.workspace = true
+desktop-icons.workspace = true
+desktop-media.workspace = true
 anyhow.workspace = true
+arboard = { version = "3.7", features = ["wayland-data-control"] }
 desktop-ui.workspace = true
+dirs = "6"
 async-channel.workspace = true
 base64.workspace = true
 chrono.workspace = true
@@ -20,6 +25,8 @@ gpui-kit-assets.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
+tiny-skia = "0.12"
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 url.workspace = true

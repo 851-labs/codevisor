@@ -1,20 +1,45 @@
 use crate::{
     TranscriptPane,
-    find_index::{Index, Results},
+    find_index::{Index, Navigation, Results},
 };
 use desktop_ui::{muted, row};
-use gpui::{Context, Div, Entity, KeyDownEvent, ListOffset, Task, Window, div, prelude::*, px};
+use gpui::{
+    App, Bounds, Context, Div, Entity, Focusable, Hsla, ListOffset, Pixels, Task, Window, div,
+    prelude::*, px, rgb,
+};
 use gpui_component::{
     ActiveTheme, Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     input::{Escape, Input, InputEvent, InputState},
 };
+
+const FIND_CLEARANCE: f32 = 60.;
+
+fn match_offset(viewport: Bounds<Pixels>, row: Option<Bounds<Pixels>>) -> Option<Pixels> {
+    if row
+        .is_some_and(|bounds| bounds.top() < viewport.bottom() && bounds.bottom() > viewport.top())
+    {
+        return None;
+    }
+    Some(-(viewport.size.height * 0.3))
+}
+
+pub(crate) fn match_color(active: bool, cx: &App) -> Hsla {
+    let (color, opacity) = match (active, cx.theme().is_dark()) {
+        (true, false) => (0xff9500, 0.85),
+        (true, true) => (0xff9f0a, 0.75),
+        (false, false) => (0xffcc00, 0.5),
+        (false, true) => (0xffd60a, 0.35),
+    };
+    rgb(color).opacity(opacity).into()
+}
+
 pub(crate) struct Search {
-    pub input: Entity<InputState>,
+    input: Entity<InputState>,
     pub open: bool,
     pub results: Results,
     index: Index,
-    pending: isize,
+    navigation: Navigation,
     dirty: bool,
     task: Option<Task<()>>,
     pub generation: u64,
@@ -23,10 +48,15 @@ pub(crate) struct Search {
 impl Search {
     pub fn new(window: &mut Window, cx: &mut Context<TranscriptPane>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat"));
-        cx.subscribe(&input, |pane, _, event: &InputEvent, cx| match event {
-            InputEvent::Change => pane.search_rows(true, cx),
-            InputEvent::PressEnter { shift, .. } => pane.advance(*shift, cx),
-            _ => {}
+        cx.subscribe_in(&input, window, |pane, _, event: &InputEvent, window, cx| {
+            if !pane.search.open {
+                return;
+            }
+            match event {
+                InputEvent::Change => pane.search_rows(true, cx),
+                InputEvent::PressEnter { shift, .. } => pane.find_next(!*shift, window, cx),
+                _ => {}
+            }
         })
         .detach();
         Self {
@@ -34,23 +64,81 @@ impl Search {
             open: false,
             results: Results::default(),
             index: Index::default(),
-            pending: 0,
+            navigation: Navigation::Idle,
             dirty: false,
             task: None,
             generation: 0,
         }
     }
+
+    pub fn take_reveal(&mut self) -> bool {
+        self.navigation.take_reveal()
+    }
+
+    pub fn cancel_reveal(&mut self) {
+        self.navigation = Navigation::Idle;
+    }
+
+    fn clear_results(&mut self) {
+        self.task = None;
+        self.dirty = false;
+        self.results = Results::default();
+        self.cancel_reveal();
+        self.generation += 1;
+    }
 }
 
 impl TranscriptPane {
+    fn cancel_target_reveals(&mut self) {
+        self.quote = Default::default();
+        self.tool_reveal = None;
+    }
+
+    pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.bot_thread.viewer() {
+            return viewer.update(cx, |pane, cx| pane.find(window, cx));
+        }
+        self.dismiss_viewer(window, cx);
+        self.clear_transcript_selection(window, cx);
+        if !self.search.open {
+            self.search.open = true;
+            self.search_rows(true, cx);
+        }
+        self.search.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn find_next(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.bot_thread.viewer() {
+            return viewer.update(cx, |pane, cx| pane.find_next(forward, window, cx));
+        }
+        if !self.search.open {
+            self.find(window, cx);
+            return;
+        }
+        if self
+            .search
+            .navigation
+            .step(forward, &mut self.search.results)
+        {
+            self.search.generation += 1;
+            self.reveal_hit(cx);
+        }
+    }
+
+    pub(crate) fn find_focused(&self, window: &Window, cx: &App) -> bool {
+        self.search.open && self.search.input.focus_handle(cx).is_focused(window)
+    }
+
     pub(crate) fn search_rows(&mut self, reset: bool, cx: &mut Context<Self>) {
         if !reset && self.search.task.is_some() {
             self.search.dirty = true;
             return;
         }
         let query = self.search.input.read(cx).value();
-        self.search.task = None;
-        self.search.dirty = false;
         let start = self
             .search
             .results
@@ -58,13 +146,15 @@ impl TranscriptPane {
             .and_then(|r| self.rows.iter().position(|line| line.id() == r.id))
             .unwrap_or_else(|| self.list.logical_scroll_top().item_ix);
         if reset {
-            self.search.results = Results::default();
-            self.search.generation += 1;
-            self.search.pending = 0;
+            self.cancel_target_reveals();
+            self.search.clear_results();
             cx.notify();
         }
         if query.is_empty() {
             return;
+        }
+        if reset {
+            self.search.navigation = Navigation::Searching(0);
         }
         let rows = self.rows.clone();
         let index = self.search.index.clone();
@@ -74,54 +164,50 @@ impl TranscriptPane {
             move |pane, result, cx| {
                 pane.search.task = None;
                 let Ok((index, mut results)) = result else {
+                    pane.search.navigation = Navigation::Idle;
                     return;
                 };
-                if !reset {
-                    results.preserve(&pane.search.results);
-                }
-                results.advance(std::mem::take(&mut pane.search.pending));
+                let reveal = pane
+                    .search
+                    .navigation
+                    .publish(&mut results, &pane.search.results);
                 pane.search.index = index;
                 pane.search.results = results;
                 pane.search.generation += 1;
-                if reset {
+                if reveal {
                     pane.reveal_hit(cx);
                 }
-                if pane.search.dirty {
+                if std::mem::take(&mut pane.search.dirty) {
                     pane.search_rows(false, cx);
                 }
             },
         ));
     }
 
-    fn advance(&mut self, reverse: bool, cx: &mut Context<Self>) {
-        let delta = if reverse { -1 } else { 1 };
-        if self.search.task.is_some() && self.search.results.count == 0 {
-            self.search.pending += delta;
-            return;
-        }
-        self.search.results.advance(delta);
-        self.search.generation += 1;
-        self.reveal_hit(cx);
-    }
-
     fn reveal_hit(&mut self, cx: &mut Context<Self>) {
         if let Some(hit) = self.search.results.current()
             && let Some(item_ix) = self.rows.iter().position(|r| r.id() == hit.id)
         {
-            self.list.scroll_to(ListOffset {
-                item_ix,
-                offset_in_item: px(-52.),
-            });
+            self.cancel_target_reveals();
+            if let Some(offset_in_item) = match_offset(
+                self.list.viewport_bounds(),
+                self.list.bounds_for_item(item_ix),
+            ) {
+                self.list.pause_following_tail();
+                self.list.scroll_to(ListOffset {
+                    item_ix,
+                    offset_in_item,
+                });
+            }
             cx.notify();
         }
     }
 
-    fn close_search(&mut self, cx: &mut Context<Self>) {
-        self.search.task = None;
+    pub(crate) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.clear_results();
         self.search.open = false;
-        self.search.results = Results::default();
         self.search.index = Index::default();
-        self.search.generation += 1;
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -132,69 +218,90 @@ impl TranscriptPane {
         } else {
             format!("{} of {count}", self.search.results.active + 1)
         };
-        row()
-            .absolute()
-            .right(px(16.))
-            .top(px(12.))
+        let button = |id: &'static str, icon, label: &'static str, help: &'static str| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .size(px(26.))
+                .icon(icon)
+                .accessibility_label(label)
+                .tooltip(help)
+        };
+        let previous = button(
+            "previous",
+            IconName::ChevronUp,
+            "Previous match",
+            "Previous match (⇧↩)",
+        )
+        .disabled(count == 0)
+        .on_click(cx.listener(|pane, _, window, cx| pane.find_next(false, window, cx)));
+        let next = button(
+            "next",
+            IconName::ChevronDown,
+            "Next match",
+            "Next match (↩)",
+        )
+        .disabled(count == 0)
+        .on_click(cx.listener(|pane, _, window, cx| pane.find_next(true, window, cx)));
+        let controls = row()
             .occlude()
             .w(px(340.))
             .max_w(gpui::relative(0.92))
             .h(px(36.))
             .rounded_full()
             .shadow_md()
-            .gap(px(4.))
+            .gap(px(6.))
             .pl(px(12.))
             .pr(px(4.))
             .bg(cx.theme().background)
             .border_1()
             .border_color(cx.theme().border)
             .capture_action(cx.listener(|pane, _: &Escape, window, cx| {
-                pane.close_search(cx);
-                pane.focus.focus(window, cx);
+                pane.close_search(window, cx);
                 cx.stop_propagation();
-            }))
-            .on_key_down(cx.listener(|pane, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    pane.close_search(cx);
-                    cx.stop_propagation();
-                }
             }))
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(&self.search.input)
                         .small()
+                        .aria_label("Find in chat")
                         .appearance(false)
                         .prefix(desktop_ui::icon(IconName::Search, 13.)),
                 ),
             )
             .when(!self.search.input.read(cx).value().is_empty(), |bar| {
-                bar.child(muted(label, cx).text_size(px(11.)))
+                bar.child(muted(label, cx).text_size(px(12.)).whitespace_nowrap())
             })
+            .child(row().child(previous).child(next))
             .child(
-                Button::new("previous")
-                    .ghost()
-                    .small()
-                    .disabled(count == 0)
-                    .icon(IconName::ChevronUp)
-                    .tooltip("Previous match")
-                    .on_click(cx.listener(|pane, _, _, cx| pane.advance(true, cx))),
-            )
-            .child(
-                Button::new("next")
-                    .ghost()
-                    .small()
-                    .disabled(count == 0)
-                    .icon(IconName::ChevronDown)
-                    .tooltip("Next match")
-                    .on_click(cx.listener(|pane, _, _, cx| pane.advance(false, cx))),
-            )
-            .child(
-                Button::new("close-find")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Close)
-                    .tooltip("Close find")
-                    .on_click(cx.listener(|pane, _, _, cx| pane.close_search(cx))),
-            )
+                button("close-find", IconName::Close, "Close find", "Close (esc)")
+                    .on_click(cx.listener(|pane, _, window, cx| pane.close_search(window, cx))),
+            );
+        row()
+            .w_full()
+            .h(px(FIND_CLEARANCE))
+            .flex_none()
+            .justify_end()
+            .pr(px(16.))
+            .child(controls)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size};
+
+    #[test]
+    fn find_uses_the_list_below_the_controls_and_leaves_visible_rows_in_place() {
+        let bounds = |top, height| Bounds::new(point(px(0.), px(top)), size(px(640.), px(height)));
+        let viewport = bounds(FIND_CLEARANCE, 500.);
+        assert_eq!(match_offset(viewport, Some(bounds(60., 48.))), None);
+        assert_eq!(match_offset(viewport, Some(bounds(-40., 800.))), None);
+        assert_eq!(
+            match_offset(viewport, Some(bounds(560., 48.))),
+            Some(px(-150.))
+        );
+        assert_eq!(match_offset(viewport, None), Some(px(-150.)));
     }
 }

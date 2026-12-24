@@ -36,6 +36,9 @@ impl Browser {
             .px(px(16.))
             .py(px(10.))
             .child(heading("Choose Folder"))
+            .when_some(self.route.name.clone(), |view, name| {
+                view.child(caption(name, cx).min_w_0().truncate().ml(px(6.)))
+            })
             .child(div().flex_1())
             .child(
                 tool("home", IconName::House, "Home")

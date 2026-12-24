@@ -52,9 +52,9 @@ pub(super) struct Live {
 }
 
 impl Live {
-    pub fn new() -> Self {
+    pub fn new(since: Instant) -> Self {
         Self {
-            since: Instant::now(),
+            since,
             recent: VecDeque::with_capacity(36),
             quiet: 6,
         }
@@ -132,6 +132,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn meter_uses_loudest_audio_in_each_direction_and_ignores_video() {
+        let stats = serde_json::from_value(serde_json::json!([
+            {"type":"media-source","kind":"audio","audioLevel":0.4},
+            {"type":"media-source","kind":"audio","audioLevel":0.1},
+            {"type":"inbound-rtp","kind":"audio","audioLevel":0.2},
+            {"type":"inbound-rtp","kind":"video","audioLevel":1.0},
+            {"type":"inbound-rtp","kind":"audio","audioLevel":0.05}
+        ]))
+        .unwrap();
+        assert_eq!(
+            Level::from_stats(stats),
+            Level {
+                microphone: 0.4,
+                speaker: 0.2
+            }
+        );
+    }
+
+    #[test]
     fn level_animation_continues_from_its_current_height_and_stops() {
         use std::time::Duration;
         let mut meter = Meter::default();
@@ -147,7 +166,7 @@ mod tests {
 
     #[test]
     fn speaking_overrides_mute_until_six_quiet_samples() {
-        let mut live = Live::new();
+        let mut live = Live::new(Instant::now());
         live.take(Level {
             microphone: 0.25,
             speaker: 0.009,

@@ -4,7 +4,7 @@ use crate::{
     search::SearchMenu,
     sheet,
 };
-use desktop_ui::{icon, muted, row};
+use desktop_ui::{muted, row};
 use gpui::{Anchor, Context, Div, WeakEntity, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
@@ -21,31 +21,97 @@ impl Editor {
             .aria_label("Bot name")
             .small()
             .appearance(false)
-            .disabled(matches!(self.operation, Some(Operation::Saving)));
+            .disabled(matches!(
+                self.operation,
+                Some(Operation::Saving | Operation::Sandbox(_))
+            ));
         sheet::card(cx)
             .child(sheet::field("Name").child(input.w(px(260.))))
             .child(sheet::divider(cx))
             .child(sheet::field("Machine").child(self.machine_picker(cx)))
+            .when_some(self.sandbox_notice(), |card, notice| {
+                card.child(self.sandbox_status(notice, cx))
+            })
+    }
+
+    fn sandbox_status(&self, notice: String, cx: &Context<Self>) -> Div {
+        let checking = self.profiles.loading.is_some();
+        let refresh = !checking && (self.profiles.error.is_some() || !self.profiles.can_save());
+        row()
+            .w_full()
+            .gap(px(6.))
+            .pb(px(6.))
+            .when(self.sandbox_starting() || checking, |row| {
+                row.child(Spinner::new().small())
+            })
+            .child(muted(notice, cx).flex_1().text_size(px(12.)))
+            .when(refresh, |row| {
+                row.child(
+                    Button::new("refresh-sandboxes")
+                        .small()
+                        .ghost()
+                        .label("Refresh")
+                        .disabled(self.operation.is_some())
+                        .on_click(cx.listener(|editor, _, _, cx| editor.load_profiles(cx))),
+                )
+            })
+    }
+
+    fn sandbox_notice(&self) -> Option<String> {
+        if let Some(Operation::Sandbox(phase)) = &self.operation {
+            return phase.notice().map(str::to_owned);
+        }
+        if self.profiles.loading.is_some() {
+            return Some("Checking sandbox availability…".into());
+        }
+        if let Some(error) = &self.profiles.error {
+            return Some(format!("Couldn’t load sandbox profiles. {error}"));
+        }
+        let profile = self.profiles.selected.as_ref()?;
+        Some(
+            profile
+                .unavailable
+                .clone()
+                .unwrap_or_else(|| format!("This bot will run in a new {}.", profile.machine_noun)),
+        )
     }
 
     fn machine_picker(&self, cx: &Context<Self>) -> Div {
         if self.setup.is_some() {
             return row().child(Spinner::new().small());
         }
-        if self.machine.is_none() || self.target.edited().is_some() {
-            return muted(self.machine_name().to_owned(), cx).truncate();
-        }
-        if self.destinations.is_empty() {
+        if self.machine.is_none()
+            || self.target.edited().is_some()
+            || self.fleet_loading.is_some()
+            || self.fleet_error.is_some()
+        {
             return row()
+                .gap(px(6.))
                 .min_w_0()
-                .gap(px(5.))
-                .child(icon(IconName::Monitor, 12.).text_color(cx.theme().muted_foreground))
-                .child(gpui::div().truncate().child(self.machine_name().to_owned()));
+                .child(muted(self.machine_name().to_owned(), cx).truncate())
+                .when(self.fleet_loading.is_some(), |d| {
+                    d.child(Spinner::new().small())
+                })
+                .when_some(self.fleet_error.clone(), |d, error| {
+                    d.child(
+                        Button::new("retry-machines")
+                            .ghost()
+                            .small()
+                            .label("Retry Machines")
+                            .tooltip(error)
+                            .disabled(self.operation.is_some())
+                            .on_click(cx.listener(|editor, _, _, cx| editor.load_destinations(cx))),
+                    )
+                });
         }
         let trigger = dropdown("machine", self.machine_name(), self.operation.is_some())
             .ghost()
             .dropdown_caret(false)
-            .icon(IconName::Monitor)
+            .icon(if self.profiles.selected.is_some() {
+                IconName::Box
+            } else {
+                IconName::Monitor
+            })
             .accessibility_label(format!("Machine, {}", self.machine_name()));
         row().child(
             SearchMenu::popup("bot-machine", trigger, self.machine_menu.as_ref(), cx)
@@ -63,7 +129,7 @@ impl Editor {
     pub(super) fn model_section(&self, cx: &Context<Self>) -> Div {
         let group = sheet::section("Model");
         let Some(active) = self.catalog.as_ref().and_then(Catalog::selected) else {
-            let content = if self.models.is_some() {
+            let content = if self.setup.is_some() || self.models.is_some() {
                 row()
                     .min_h(px(38.))
                     .justify_between()
@@ -110,12 +176,12 @@ impl Editor {
                 let source = self
                     .machine
                     .as_ref()
-                    .map_or("the source machine", |m| m.name.as_str());
+                    .map_or("the source machine", |m| m.name());
                 group.child(
                     muted(
                         format!(
                             "Showing models from {source}. {} must support the selected model.",
-                            to.name
+                            to.label()
                         ),
                         cx,
                     )

@@ -32,7 +32,6 @@ pub(crate) fn decode(data: &[u8]) -> serde_json::Result<Incoming> {
     })
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn hello(
     name: &str,
     runs_on: Option<&crate::HostMachine>,

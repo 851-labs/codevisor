@@ -3,8 +3,11 @@ use crate::{
     catalog::{Account, Profile},
     cloud::Consent,
     fields::{Field, Invalid, Values},
-    machine::{Added, Enrollment, Invite, NetworkAccess, PathPolicy, Roster, ServerInfo, is_local},
+    invite::{self, Invite, InviteCode},
+    machine::{Added, Enrollment, PathPolicy, ServerInfo, is_local, origin_url},
+    removal::Removal,
     sandbox::{Launch, Lifecycle, Sandbox},
+    sandbox_api::Source,
     setup,
 };
 use anyhow::{Result, ensure};
@@ -12,24 +15,25 @@ use desktop_core::{Client, ServerError, checked};
 use reqwest::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::{Value, json};
-use url::Url;
 
 pub(crate) enum Operation {
     Connect(Direct),
     Invite,
     Add(Enrollment),
     Join {
-        code: String,
+        code: InviteCode,
         name: String,
     },
-    Disconnect(String),
+    Disconnect(Removal),
     Edit {
+        machine: String,
         device: String,
         name: String,
         icon: Option<String>,
     },
     Lan(bool),
     Desktop(setup::Action),
+    ContinueSetup(setup::Progress),
     Enable(u32),
     Save(Save),
     DeleteProvider(String),
@@ -45,7 +49,8 @@ pub(crate) enum Done {
     Connect(Direct),
     Invite(Invite),
     Added(Added),
-    Disconnected(Roster),
+    Joined,
+    Disconnected(Removal),
     Lan { enabled: bool, denied: bool },
     Desktop(Box<setup::Outcome>),
     Enabled(Consent),
@@ -54,7 +59,8 @@ pub(crate) enum Done {
     AddedProvider(Account),
     SavedProfile(Profile),
     Created(Box<Sandbox>),
-    DeletedSandbox,
+    ChangedSandbox(Box<Sandbox>),
+    DeletedSandbox(String),
     Updated,
 }
 
@@ -70,7 +76,13 @@ impl Operation {
             Self::Desktop(
                 setup::Action::Remove | setup::Action::Unshare | setup::Action::StopScreen,
             ) => "Stopping sharing…",
-            Self::Desktop(_) => "Setting up the desktop…",
+            Self::Desktop(setup::Action::SetUp) => "Checking desktop…",
+            Self::Desktop(setup::Action::ShareScreen) => "Sharing screen…",
+            Self::Desktop(setup::Action::InstallScreenPackages) => {
+                "Installing screen sharing packages…"
+            }
+            Self::Desktop(_) => "Replacing desktop…",
+            Self::ContinueSetup(progress) => progress.label(),
             Self::Enable(_) => "Enabling…",
             Self::DeleteProvider(_) | Self::DeleteProfile(_) => "Deleting…",
             Self::Create(_) => "Creating sandbox…",
@@ -82,7 +94,12 @@ impl Operation {
         }
     }
 
-    pub async fn run(self, api: Api) -> Result<Done> {
+    pub async fn run(self, api: Api, source: Source) -> Result<Done> {
+        if source == Source::Cloud
+            || (api.cloud.is_some() && matches!(self, Self::Invite | Self::Add(_)))
+        {
+            api.cloud_identity().await?;
+        }
         let client = &api.server;
         match self {
             Self::Connect(direct) => {
@@ -100,41 +117,51 @@ impl Operation {
                     .json(&enrollment)
                     .send()
                     .await?;
-                Ok(Done::Added(checked(response).await?.json().await?))
+                let added: Added = checked(response).await?.json().await?;
+                ensure!(
+                    !added.machine.id.trim().is_empty() && added.machine.can_disconnect(),
+                    "Unexpected machine response."
+                );
+                Ok(Done::Added(added))
             }
             Self::Join { code, name } => {
-                let mut body = json!({"inviteCode":code});
-                if !name.is_empty() {
-                    body["machineName"] = Value::String(name);
-                }
-                client.post::<Value>("/v1/cloud/connect", &body).await?;
-                Ok(Done::Updated)
+                invite::join(client, code, &name).await?;
+                Ok(Done::Joined)
             }
-            Self::Disconnect(id) => {
-                let roster = client.get::<Roster>("/v1/machines").await?;
+            Self::Disconnect(target) => {
+                target.run(&api).await?;
+                Ok(Done::Disconnected(target))
+            }
+            Self::Edit {
+                machine,
+                device,
+                name,
+                icon,
+            } => {
+                let (info, presence) = api.cloud_identity().await?;
+                let current = info.cloud_device_id.as_deref() == Some(device.as_str());
                 ensure!(
-                    roster
-                        .machines
-                        .iter()
-                        .any(|m| m.id == id && m.can_disconnect()),
-                    "This machine can’t be disconnected."
+                    presence.machines.iter().any(|d| d.device_id == device
+                        && d.ephemeral.is_none()
+                        && if current {
+                            machine == info.id
+                        } else {
+                            d.identifies(&machine)
+                        }),
+                    "This machine changed."
                 );
-                Ok(Done::Disconnected(
-                    client
-                        .delete(&format!("/v1/machines/{}", path_id(&id)?))
-                        .await?,
-                ))
-            }
-            Self::Edit { device, name, icon } => {
-                api.cloud
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("Sign in to Codevisor Cloud."))?
+                api.session()?
                     .rename(&device, &name, icon.as_deref())
                     .await?;
                 Ok(Done::Updated)
             }
             Self::Lan(allowed) => {
-                let policy: PathPolicy = client
+                let local = api
+                    .local
+                    .as_ref()
+                    .filter(|client| !client.is_remote())
+                    .ok_or_else(|| anyhow::anyhow!("A local Codevisor server is required."))?;
+                let policy: PathPolicy = local
                     .put("/v1/cloud/direct-paths", &json!({"allowed":allowed}))
                     .await?;
                 let enabled = match policy.path_policy.as_deref() {
@@ -142,54 +169,59 @@ impl Operation {
                     Some("relay-only") => false,
                     _ => allowed,
                 };
-                let denied = enabled
-                    && client
-                        .get::<NetworkAccess>("/v1/cloud/local-network")
-                        .await
-                        .is_ok_and(|response| response.permission == "denied");
+                let denied = enabled && api.network_denied().await == Some(true);
                 Ok(Done::Lan { enabled, denied })
             }
             Self::Desktop(action) => Ok(Done::Desktop(Box::new(
                 setup::change(client, action).await?,
             ))),
+            Self::ContinueSetup(progress) => {
+                Ok(Done::Desktop(Box::new(progress.advance(client).await?)))
+            }
             Self::Enable(version) => {
-                let cloud = api
-                    .cloud
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("Sign in to Codevisor Cloud."))?;
+                let cloud = api.session()?;
                 Ok(Done::Enabled(cloud.consent(Some(version)).await?))
             }
-            Self::Save(save) => save.submit(&api).await,
+            Self::Save(save) => save.submit(&api, source).await,
             Self::DeleteProvider(id) => {
-                let path = format!("/v1/sandbox-accounts/{}?cascade=true", path_id(&id)?);
-                client.delete::<Value>(&path).await?;
+                let path = format!("sandbox-accounts/{}?cascade=true", path_id(&id)?);
+                source.delete(&api, &path).await?;
                 Ok(Done::Updated)
             }
             Self::DeleteProfile(id) => {
-                client
-                    .delete::<Value>(&format!("/v1/sandbox-profiles/{}", path_id(&id)?))
+                source
+                    .delete(&api, &format!("sandbox-profiles/{}", path_id(&id)?))
                     .await?;
                 Ok(Done::Updated)
             }
-            Self::Create(request) => {
-                Ok(Done::Created(client.post("/v1/sandboxes", &request).await?))
-            }
-            Self::Lifecycle { id, action } => change_sandbox(client, id, action).await,
+            Self::Create(request) => create_sandbox(&api, source, request).await,
+            Self::Lifecycle { id, action } => change_sandbox(&api, source, id, action).await,
         }
     }
 }
 
-async fn change_sandbox(client: &Client, id: String, action: Lifecycle) -> Result<Done> {
-    let path = format!("/v1/sandboxes/{}", path_id(&id)?);
-    let current: Sandbox = client.get(&path).await?;
+async fn create_sandbox(api: &Api, source: Source, request: Launch) -> Result<Done> {
+    let created = source.post(api, "sandboxes", &request).await?;
+    path_id(&created.id)?;
     ensure!(
-        current.id == id && current.actions().contains(&action),
+        created.project_id == request.project_id
+            && created.profile_id.as_ref() == Some(&request.profile_id),
+        "Unexpected sandbox response."
+    );
+    Ok(Done::Created(Box::new(created)))
+}
+
+async fn change_sandbox(api: &Api, source: Source, id: String, action: Lifecycle) -> Result<Done> {
+    let path = format!("sandboxes/{}", path_id(&id)?);
+    let current = source.sandbox(api, &id).await?;
+    ensure!(
+        current.actions().contains(&action),
         "The sandbox changed. Refresh before trying again."
     );
     let suffix = match action {
         Lifecycle::Destroy => {
-            client.delete::<Value>(&path).await?;
-            return Ok(Done::DeletedSandbox);
+            source.delete(api, &path).await?;
+            return Ok(Done::DeletedSandbox(id));
         }
         Lifecycle::Restore => {
             let launch = Launch {
@@ -197,19 +229,25 @@ async fn change_sandbox(client: &Client, id: String, action: Lifecycle) -> Resul
                     .profile_id
                     .ok_or_else(|| anyhow::anyhow!("Missing profile."))?,
                 project_id: current.project_id,
+                project_name: None,
+                repo_url: None,
                 restore_from: Some(id),
                 name: None,
             };
-            return Ok(Done::Created(client.post("/v1/sandboxes", &launch).await?));
+            return create_sandbox(api, source, launch).await;
         }
         Lifecycle::Wake => "wake",
         Lifecycle::Pause => "pause",
         Lifecycle::Retry => "retry",
     };
-    client
-        .post::<Value>(&format!("{path}/{suffix}"), &json!({}))
+    let mut updated = source
+        .post(api, &format!("{path}/{suffix}"), &json!({}))
         .await?;
-    Ok(Done::Updated)
+    ensure!(updated.id == id, "Unexpected sandbox identifier.");
+    if action == Lifecycle::Pause {
+        updated.requested_pause(chrono::Utc::now());
+    }
+    Ok(Done::ChangedSandbox(Box::new(updated)))
 }
 
 pub(crate) struct Direct {
@@ -219,23 +257,8 @@ pub(crate) struct Direct {
 
 impl Direct {
     pub fn new(origin: &str, token: &str) -> Result<Self, &'static str> {
-        let raw = origin.trim();
-        let parsed = Url::parse(raw)
-            .map_err(|_| "Enter the full server URL, including http:// or https://.")?;
-        if !matches!(parsed.scheme(), "http" | "https")
-            || !parsed.has_host()
-            || parsed.username() != ""
-            || parsed.password().is_some()
-            || parsed.query().is_some()
-            || parsed.fragment().is_some()
-            || parsed.path() != "/"
-            || raw.contains(char::is_control)
-            || raw.contains('\\')
-        {
-            return Err(
-                "Enter only the server origin. Use the separate token field for credentials.",
-            );
-        }
+        let parsed = origin_url(origin)
+            .ok_or("Enter an HTTP or HTTPS server address without a path or credentials.")?;
         let token = token.trim();
         if token.contains(char::is_control) {
             return Err("Check the connection token.");
@@ -279,11 +302,10 @@ impl Save {
         }
     }
 
-    async fn submit(self, api: &Api) -> Result<Done> {
+    async fn submit(self, api: &Api, source: Source) -> Result<Done> {
         let (method, path) = self.endpoint()?;
-        let response = api
-            .settings_request(&self.provider, method, &path)
-            .await?
+        let response = source
+            .request(api, method, &path)?
             .json(&self)
             .send()
             .await?;
@@ -293,10 +315,25 @@ impl Save {
             return Self::refusal(status, body);
         }
         if self.name.is_some() {
-            return Ok(Done::SavedProfile(response.json().await?));
+            let mut profile: Profile = response.json().await?;
+            ensure!(
+                profile.provider == self.provider
+                    && self.id.as_ref().is_none_or(|id| id == &profile.id)
+                    && profile.account_id == self.account_id,
+                "Unexpected profile response."
+            );
+            profile.source = source;
+            return Ok(Done::SavedProfile(profile));
         }
+        let mut provider: Account = response.json().await?;
+        ensure!(
+            provider.provider == self.provider
+                && self.id.as_ref().is_none_or(|id| id == &provider.id),
+            "Unexpected provider response."
+        );
         if self.id.is_none() {
-            return Ok(Done::AddedProvider(response.json().await?));
+            provider.source = source;
+            return Ok(Done::AddedProvider(provider));
         }
         Ok(Done::Updated)
     }
@@ -352,4 +389,55 @@ pub(crate) fn failure(error: &anyhow::Error, fallback: &str) -> String {
         }
     }
     fallback.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_provider_and_profile_endpoints_use_the_right_collection_and_escaped_id() {
+        let mut save = Save {
+            id: None,
+            provider: "daytona".into(),
+            label: None,
+            name: None,
+            account_id: None,
+            values: Values::new(),
+        };
+        assert_eq!(
+            save.endpoint().unwrap(),
+            (Method::POST, "sandbox-accounts".into())
+        );
+        save.id = Some("a/b".into());
+        assert_eq!(
+            save.endpoint().unwrap(),
+            (Method::PUT, "sandbox-accounts/a%2Fb".into())
+        );
+        save.name = Some("Profile".into());
+        assert_eq!(
+            save.endpoint().unwrap(),
+            (Method::PUT, "sandbox-profiles/a%2Fb".into())
+        );
+        assert!(serde_json::to_value(&save).unwrap().get("id").is_none());
+    }
+
+    #[test]
+    fn structured_refusals_preserve_choices_and_identify_invalid_fields_without_showing_raw_errors()
+    {
+        let body = json!({"error":"private","code":"sandboxChoiceNeeded","details":{"field":{
+            "key":"teamId","label":"Team","type":"choice","required":true,
+            "choices":[{"value":"one","label":"First"}]
+        }}});
+        let Ok(Done::Choose(field)) = Save::refusal(StatusCode::CONFLICT, body) else {
+            panic!("missing offer");
+        };
+        assert_eq!(field.choices.unwrap()[0].label, "First");
+        let body = json!({"error":{"code":"sandboxFieldInvalid","message":"private","details":{"key":"memory"}}});
+        let Ok(Done::Refused(invalid)) = Save::refusal(StatusCode::BAD_REQUEST, body) else {
+            panic!("unrecognized refusal");
+        };
+        assert_eq!(invalid.key, "memory");
+        assert!(!invalid.message.contains("private"));
+    }
 }

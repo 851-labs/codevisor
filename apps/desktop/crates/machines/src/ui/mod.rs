@@ -1,7 +1,10 @@
 mod controls;
 mod desktop;
 mod editor;
+mod enrollment;
 mod machines;
+mod roles;
+mod sandbox_details;
 mod sandboxes;
 
 use crate::{
@@ -36,6 +39,7 @@ impl View<'_, '_> {
         column()
             .id("machines-settings")
             .track_focus(&self.pane.focus)
+            .tab_group()
             .on_key_down(self.cx.listener(MachinesPane::key))
             .size_full()
             .overflow_hidden()
@@ -51,13 +55,33 @@ impl View<'_, '_> {
         let pane = self.pane;
         let title = self.title();
         let root = matches!(pane.page, Page::Main) && pane.confirmation.is_none();
-        let refreshable = !matches!(pane.page, Page::Editor(_) | Page::Invite(_) | Page::Vendors);
+        let refreshable = !matches!(
+            pane.page,
+            Page::Editor(_) | Page::Invite(_) | Page::Vendors | Page::KeyReview(_)
+        );
         row()
             .px(px(14.))
             .gap(px(5.))
             .h(px(48.))
             .flex_none()
-            .child(self.icon_button("back", IconName::ChevronLeft, "Back", MachinesPane::back))
+            .child(
+                self.icon_button("back", IconName::ChevronLeft, "Back", MachinesPane::back)
+                    .disabled(
+                        (root && pane.history.is_some_and(|(can_back, _)| !can_back))
+                            || pane
+                                .write
+                                .as_ref()
+                                .is_some_and(|work| work.stop_message().is_none()),
+                    ),
+            )
+            .when_some(pane.history.filter(|_| root), |bar, (_, forward)| {
+                bar.child(
+                    self.icon_button("forward", IconName::ChevronRight, "Forward", |_, cx| {
+                        cx.emit(MachineEvent::Forward)
+                    })
+                    .disabled(!forward || pane.write.is_some()),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -67,10 +91,23 @@ impl View<'_, '_> {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .when_some(pane.write.as_ref(), |bar, work| {
-                bar.child(Spinner::new().small())
-                    .child(self.note(work.label))
-            })
+            .when_some(
+                pane.write.as_ref().filter(|_| pane.installing().is_none()),
+                |bar, work| {
+                    bar.child(Spinner::new().small())
+                        .child(
+                            self.note(work.label)
+                                .id("operation-status")
+                                .role(gpui::Role::Status),
+                        )
+                        .when(work.stop_message().is_some(), |bar| {
+                            bar.child(
+                                self.button("stop-setup", "Stop Waiting", MachinesPane::back)
+                                    .disabled(false),
+                            )
+                        })
+                },
+            )
             .when(pane.read.is_some() && pane.loaded, |bar| {
                 bar.child(Spinner::new().small())
             })
@@ -105,6 +142,20 @@ impl View<'_, '_> {
                     )
                 })
             })
+            .when(pane.history.is_some(), |bar| {
+                bar.child(self.icon_button(
+                    "close",
+                    IconName::X,
+                    if pane.editing() { "Cancel" } else { "Close" },
+                    |pane, cx| {
+                        if pane.editing() {
+                            pane.back(cx);
+                        } else {
+                            cx.emit(MachineEvent::Close);
+                        }
+                    },
+                ))
+            })
     }
 
     fn title(&self) -> String {
@@ -128,7 +179,12 @@ impl View<'_, '_> {
         if let Some(confirmation) = &pane.confirmation {
             return self.confirmation(confirmation).into_any_element();
         }
+        if let Some(installation) = pane.installing() {
+            return self.installing(installation).into_any_element();
+        }
         match &pane.page {
+            Page::KeyReview(device_id) => return self.key_review(device_id).into_any_element(),
+            Page::Added(added) => return self.added(added).into_any_element(),
             Page::Vendors => return self.vendors().into_any_element(),
             Page::Editor(editor) if editor.guide => return self.image_guide().into_any_element(),
             Page::Editor(editor) if !editor.editing_profile() => {
@@ -143,10 +199,18 @@ impl View<'_, '_> {
                 content = content.child(self.warning(warning.clone()));
             }
         }
-        if let Some(error) = &pane.error {
-            content = content.child(self.warning(error.clone()));
+        if let Some(error) = pane.error.as_ref().or(pane.read_error.as_ref()) {
+            content = content.child(
+                self.warning(error.clone())
+                    .id("machines-error")
+                    .role(gpui::Role::Alert),
+            );
         } else if let Some(message) = &pane.message {
-            content = content.child(self.note(message.clone()));
+            content = content.child(
+                self.note(message.clone())
+                    .id("machines-feedback")
+                    .role(gpui::Role::Status),
+            );
         }
         let body = match &pane.page {
             Page::Main if !pane.loaded && pane.read.is_some() => self.loading(),
@@ -187,7 +251,10 @@ impl View<'_, '_> {
             .child(div().child(confirmation.message.clone()));
         let actions = self
             .actions()
-            .child(self.button("cancel", "Cancel", MachinesPane::back))
+            .child(
+                self.button("cancel", "Cancel", MachinesPane::back)
+                    .track_focus(&self.pane.cancel_focus),
+            )
             .child(
                 self.button("confirm", confirmation.accept, MachinesPane::confirm)
                     .map(|button| {
@@ -200,4 +267,45 @@ impl View<'_, '_> {
             );
         self.sheet(&confirmation.title, body, actions)
     }
+}
+
+fn safe_line(raw: &str) -> String {
+    let line: String = raw
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .collect();
+    let lower = line.to_ascii_lowercase();
+    const SENSITIVE: &[&str] = &[
+        "bearer",
+        "authorization",
+        "password",
+        "api_key",
+        "api-key",
+        "apikey",
+        "token",
+        "invite",
+        "secret",
+        "private key",
+        "cookie:",
+        "signature=",
+        "access_key",
+        "cvi1.",
+    ];
+    if SENSITIVE.iter().any(|s| lower.contains(s))
+        || (lower.contains("://") && lower.contains(['@', '?', '#']))
+    {
+        return "[redacted]".into();
+    }
+    line.chars().take(500).collect()
+}
+
+#[test]
+fn setup_and_sandbox_diagnostics_are_filtered_as_displayed() {
+    assert_eq!(safe_line("Ready\n\u{202e}"), "Ready");
+    assert_eq!(safe_line("Tok\u{202e}en=mock"), "[redacted]");
+    assert_eq!(safe_line("cv\ti1.mock"), "[redacted]");
+    assert_eq!(safe_line("https://mock.invalid/?id=x"), "[redacted]");
+    assert_eq!(safe_line(&"🏁".repeat(510)).chars().count(), 500);
 }

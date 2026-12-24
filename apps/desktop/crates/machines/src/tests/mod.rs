@@ -1,4 +1,6 @@
 mod machines;
+mod providers;
+mod sandboxes;
 
 use crate::{
     api::Data,
@@ -107,8 +109,14 @@ fn lifecycle_depends_on_both_power_and_state() {
         (json!({"state":"archived","keptInCloud":true}), vec![]),
         (
             json!({"state":"archived","keptInCloud":true,"cloudRecovery":true}),
+            vec![],
+        ),
+        (
+            json!({"state":"archived","keptInCloud":true,"cloudRecovery":true,"workspaceId":"w"}),
             vec![Restore],
         ),
+        (json!({"createdOn":"other-mac"}), vec![Destroy]),
+        (json!({"power":"unrecognized"}), vec![]),
         (json!({"state":"future"}), vec![]),
     ] {
         let mut current = base.clone();
@@ -118,5 +126,41 @@ fn lifecycle_depends_on_both_power_and_state() {
             .extend(patch.as_object().unwrap().clone());
         let sandbox: Sandbox = serde_json::from_value(current).unwrap();
         assert!(sandbox.actions() == expected, "{patch}");
+    }
+}
+
+#[test]
+fn launch_preserves_the_selected_project_source_even_before_cloud_sync() {
+    let mut data = Data::default();
+    data.catalog.vendors.providers.push(vendor());
+    data.catalog.accounts.push(account());
+    data.catalog.profiles.push(
+        serde_json::from_value(json!({
+            "id":"profile","provider":"daytona","name":"Linux","accountId":"abc","values":{}
+        }))
+        .unwrap(),
+    );
+    let projects = serde_json::from_value(json!([
+        {"id":"one","name":"App","repoUrl":"https://example.invalid/app.git"},
+        {"id":"two","name":"Playground","isScratch":true}
+    ]))
+    .unwrap();
+    let mut form = Editor::launch(&data, projects, Some("profile"));
+    for (id, expected) in [
+        (
+            "one",
+            json!({"profileId":"profile","projectId":"one","projectName":"App","repoUrl":"https://example.invalid/app.git"}),
+        ),
+        (
+            "two",
+            json!({"profileId":"profile","projectId":"two","projectName":"Playground"}),
+        ),
+    ] {
+        form.draft
+            .insert("projectId".into(), Value::Text(id.into()));
+        let Ok(Operation::Create(request)) = form.operation() else {
+            panic!("expected a launch")
+        };
+        assert_eq!(serde_json::to_value(request).unwrap(), expected);
     }
 }

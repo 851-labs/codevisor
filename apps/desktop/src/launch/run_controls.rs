@@ -1,46 +1,18 @@
 use super::{Control, Launcher, Menu};
+use desktop_chat::model_picker::PickerTrigger;
 use desktop_ui::{icon, row};
-use gpui::{
-    AccessibleAction, Anchor, App, Context, Div, Focusable, Interactivity, SharedString,
-    StyleRefinement, Window, div, prelude::*, px,
-};
+use gpui::{Anchor, Context, Div, Focusable, SharedString, StyleRefinement, div, prelude::*, px};
 use gpui_component::{
-    ActiveTheme, Disableable, Selectable, Sizable,
+    ActiveTheme, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     popover::Popover,
 };
 use gpui_kit_assets::IconName;
 
-#[derive(IntoElement)]
-struct PickerChip(Button);
-
-impl InteractiveElement for PickerChip {
-    fn interactivity(&mut self) -> &mut Interactivity {
-        self.0.interactivity()
-    }
-}
-
-impl StatefulInteractiveElement for PickerChip {}
-
-impl Selectable for PickerChip {
-    fn selected(self, open: bool) -> Self {
-        Self(self.0.open(open).aria_expanded(open))
-    }
-
-    fn is_selected(&self) -> bool {
-        self.0.is_open()
-    }
-}
-
-impl RenderOnce for PickerChip {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.0
-    }
-}
-
 impl Launcher {
     pub(super) fn run_controls(&self, cx: &Context<Self>) -> Div {
         row()
+            .group("project-choices")
             .min_w_0()
             .gap(px(4.))
             .px(px(6.))
@@ -48,21 +20,38 @@ impl Launcher {
             .rounded_full()
             .border_1()
             .border_color(cx.theme().border)
-            .shadow_sm()
-            .bg(cx.theme().background.opacity(0.58))
-            .child(self.run_picker(Control::Project, cx))
-            .when(self.draft.target.location().is_some(), |group| {
+            .shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(4.), gpui::black().opacity(0.065))
+                    .blur_radius(px(11.)),
+            ])
+            .bg(cx.theme().background)
+            .when_some(self.machine_control(cx), |group, picker| {
                 group
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(1.))
-                            .h(px(14.))
-                            .bg(cx.theme().border)
-                            .when(self.hovered.is_some(), |divider| divider.opacity(0.)),
-                    )
-                    .child(self.run_picker(Control::Location, cx))
+                    .child(picker)
+                    .child(div().flex_none().w(px(1.)).h(px(14.)).bg(cx.theme().border))
             })
+            .child(self.run_picker(Control::Project, cx))
+            .when(
+                self.draft.sandbox.is_none()
+                    && (self.draft.target.location().is_some()
+                        || self
+                            .draft
+                            .target
+                            .missing()
+                            .is_some_and(|m| !m.repo_key.is_empty())),
+                |group| {
+                    group
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(1.))
+                                .h(px(14.))
+                                .bg(cx.theme().border)
+                                .group_hover("project-choices", |divider| divider.opacity(0.)),
+                        )
+                        .child(self.run_picker(Control::Location, cx))
+                },
+            )
     }
 
     fn run_picker(&self, control: Control, cx: &Context<Self>) -> Popover {
@@ -99,7 +88,7 @@ impl Launcher {
             }))
     }
 
-    fn trigger(&self, control: Control, cx: &Context<Self>) -> PickerChip {
+    fn trigger(&self, control: Control, cx: &Context<Self>) -> PickerTrigger {
         let (id, label, help) = match control {
             Control::Project => (
                 "project",
@@ -109,12 +98,17 @@ impl Launcher {
             Control::Location => ("location", "Run location", "Where this chat's commands run"),
         };
         let (image, text) = match (control, self.draft.target.selection()) {
-            (Control::Project, None) => (IconName::Folders, "No project"),
+            (Control::Project, None) => (IconName::Folder, "No project"),
             (Control::Project, Some(project)) => (IconName::Folder, project.name.as_str()),
             (Control::Location, Some(project)) if project.new_worktree => {
                 (IconName::GitBranchPlus, "New worktree")
             }
             (Control::Location, _) => (IconName::Folder, "Project directory"),
+        };
+        let text = match (control, self.draft.target.missing()) {
+            (Control::Project, Some(missing)) => missing.name.as_str(),
+            (Control::Location, Some(missing)) if missing.new_worktree => "New worktree",
+            _ => text,
         };
         let value: SharedString = text.to_owned().into();
         let hover = cx.theme().foreground.opacity(0.06);
@@ -122,7 +116,7 @@ impl Launcher {
             .custom(ButtonCustomVariant::new(cx).hover(hover).active(hover))
             .small()
             .h(px(26.))
-            .px(px(6.))
+            .px(px(8.))
             .min_w_0()
             .max_w_full()
             .rounded(px(13.))
@@ -130,15 +124,6 @@ impl Launcher {
             .accessibility_id(id)
             .accessibility_label(label)
             .tooltip(help)
-            .disabled(self.sending.is_some())
-            .on_hover(cx.listener(move |this, inside, _, cx| {
-                if *inside {
-                    this.hovered = Some(control);
-                } else if this.hovered == Some(control) {
-                    this.hovered = None;
-                }
-                cx.notify();
-            }))
             .child(
                 row()
                     .min_w_0()
@@ -147,19 +132,17 @@ impl Launcher {
                     .child(icon(image, 12.).text_color(cx.theme().muted_foreground))
                     .child(div().min_w_0().truncate().child(value.clone())),
             );
-        PickerChip(button)
-            .aria_value(value)
-            .when(self.sending.is_none(), |chip| {
-                let toggle = cx.listener(move |this, _: &(), window, cx| {
-                    if matches!(this.menu, Some(Menu::Picker(active, _)) if active == control) {
-                        this.dismiss(window, cx);
-                    } else {
-                        this.open_picker(control, window, cx);
-                    }
-                });
-                chip.on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                    toggle(&(), window, cx)
-                })
-            })
+        PickerTrigger::new(
+            button,
+            value,
+            self.configuration_locked() || !self.routed(),
+            cx.listener(move |this, _, window, cx| {
+                if matches!(this.menu, Some(Menu::Picker(active, _)) if active == control) {
+                    this.dismiss(window, cx);
+                } else {
+                    this.open_picker(control, window, cx);
+                }
+            }),
+        )
     }
 }

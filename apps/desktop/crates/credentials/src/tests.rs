@@ -310,3 +310,27 @@ fn assert_redacted(error: anyhow::Error) {
     let bytes = b"secret".map(|byte| byte.to_string()).join(",");
     assert!(!report.replace(char::is_whitespace, "").contains(&bytes));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn temporary_profile_credentials_are_restored_and_removed_across_system_aliases() -> Result<()> {
+    block_on(async {
+        for alias in ["var", "tmp"] {
+            let path = Path::new("/").join(alias).join("test-profile");
+            let original = Store::new(&path);
+            original.set(Direct, SERVER, "old").await?;
+            let canonical = Path::new("/private").join(alias).join("test-profile");
+            let current = reopen(&original, &canonical);
+            assert_eq!(current.get(Direct, SERVER).await?.as_deref(), Some("old"));
+            current.set(Direct, SERVER, "replacement").await?;
+            assert_eq!(
+                current.get(Direct, SERVER).await?.as_deref(),
+                Some("replacement")
+            );
+            current.delete(Direct, SERVER).await?;
+            assert!(original.get(Direct, SERVER).await?.is_none());
+            assert!(current.get(Direct, SERVER).await?.is_none());
+        }
+        Ok(())
+    })
+}

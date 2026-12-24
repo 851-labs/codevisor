@@ -1,4 +1,5 @@
 mod click;
+mod report;
 mod scroll;
 
 use alacritty_terminal::{
@@ -19,15 +20,39 @@ use crate::{
     screen::{Local, Snapshot},
 };
 use click::Click;
+use report::{Reports, mouse_sequence};
 
 type Hit = (CellPoint<usize>, Side);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Press {
+    Report,
+    Select,
+    Paste,
+}
+
+impl Press {
+    fn for_event(event: &MouseDownEvent, transferring_focus: bool, captured: bool) -> Option<Self> {
+        if transferring_focus && event.is_focusing() && !event.first_mouse {
+            return None;
+        }
+        if captured {
+            return Some(Self::Report);
+        }
+        match event.button {
+            MouseButton::Left => Some(Self::Select),
+            MouseButton::Middle => Some(Self::Paste),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Pointer {
     scroll: scroll::Wheel,
     selecting: bool,
     last: Option<Hit>,
-    reporting: Option<MouseButton>,
+    reports: Reports,
     press: Option<Click>,
     scroll_task: Option<Task<()>>,
     scroll_speed: i32,
@@ -49,14 +74,28 @@ impl Pointer {
 }
 
 impl TerminalPane {
+    fn mouse_mode(&self) -> TermMode {
+        let mut mode = self.mode();
+        if !self.settings.mouse_reporting {
+            mode.remove(TermMode::MOUSE_MODE);
+        }
+        mode
+    }
+
+    pub(super) fn mouse_captured(&self, modifiers: Modifiers) -> bool {
+        captured(self.mouse_mode(), modifiers, self.settings.capture_shift)
+    }
+
     pub(super) fn link_under_pointer(
         &self,
         position: Point<Pixels>,
         modifiers: Modifiers,
         cx: &Context<Self>,
     ) -> Option<Link> {
-        let reporting = self.mode().intersects(TermMode::MOUSE_MODE);
-        if !link_modifiers(modifiers, Modifiers::secondary_key(cx), reporting) {
+        let reporting = self.mouse_mode().intersects(TermMode::MOUSE_MODE);
+        if self.mouse_captured(modifiers)
+            || !link_modifiers(modifiers, Modifiers::secondary_key(cx), reporting)
+        {
             return None;
         }
         let (screen, index) = self.screen_index(position)?;
@@ -108,28 +147,30 @@ impl TerminalPane {
         let Some((cell, side)) = self.cell_at(e.position) else {
             return;
         };
+        let transferring_focus = window.is_window_active() && !self.handle.is_focused(window);
         self.focus(window, cx);
-        let mode = self.mode();
+        let Some(action) =
+            Press::for_event(e, transferring_focus, self.mouse_captured(e.modifiers))
+        else {
+            return;
+        };
+        let mode = self.mouse_mode();
         self.pointer.last = Some((cell, side));
-        if mode.intersects(TermMode::MOUSE_MODE) && !e.modifiers.shift {
-            self.pointer.reporting = Some(e.button);
-            self.command(Command::Mouse(mouse_sequence(
-                mode,
-                button(e.button),
-                cell,
-                false,
-                e.modifiers,
-            )));
+        if action == Press::Report {
+            if let Some(data) = self
+                .pointer
+                .reports
+                .press(mode, e.button, cell, e.modifiers)
+            {
+                self.command(Command::Mouse(data));
+            }
             if e.button != MouseButton::Left {
                 cx.stop_propagation();
             }
             return;
         }
-        if e.button == MouseButton::Middle {
+        if action == Press::Paste {
             self.paste_selection(window, cx);
-            return;
-        }
-        if e.button != MouseButton::Left {
             return;
         }
         self.pointer.press = if e.click_count == 1 {
@@ -163,7 +204,7 @@ impl TerminalPane {
         let Some((cell, side)) = self.cell_at(e.position) else {
             return;
         };
-        let mode = self.mode();
+        let mode = self.mouse_mode();
         let inside = self.geometry.bounds.contains(&e.position);
         let last = self.pointer.move_to((cell, side), inside);
         if last.map(|p| p.0) != Some(cell) && e.modifiers.secondary(cx) {
@@ -175,19 +216,11 @@ impl TerminalPane {
                 return;
             }
             self.command(Command::Local(Local::Extend(cell, side)));
-        } else if !e.modifiers.shift
+        } else if self.mouse_captured(e.modifiers)
             && last.map(|p| p.0) != Some(cell)
-            && (mode.contains(TermMode::MOUSE_MOTION)
-                || (mode.contains(TermMode::MOUSE_DRAG) && self.pointer.reporting.is_some()))
+            && let Some(data) = self.pointer.reports.motion(mode, cell, e.modifiers)
         {
-            let code = self.pointer.reporting.map_or(3, button) + 32;
-            self.command(Command::Mouse(mouse_sequence(
-                mode,
-                code,
-                cell,
-                false,
-                e.modifiers,
-            )));
+            self.command(Command::Mouse(data));
         }
     }
 
@@ -195,15 +228,13 @@ impl TerminalPane {
         let Some((cell, side)) = self.cell_at(e.position) else {
             return;
         };
-        if self.pointer.reporting == Some(e.button) {
-            self.command(Command::Mouse(mouse_sequence(
-                self.mode(),
-                button(e.button),
-                cell,
-                true,
-                e.modifiers,
-            )));
-            self.pointer.reporting = None;
+        let mode = self.mouse_mode();
+        if let Some(data) = self
+            .pointer
+            .reports
+            .release(mode, e.button, cell, e.modifiers)
+        {
+            self.command(Command::Mouse(data));
         } else if self.pointer.selecting && e.button == MouseButton::Left {
             let target = self
                 .pointer
@@ -220,7 +251,7 @@ impl TerminalPane {
             }
             self.pointer.selecting = false;
             self.pointer.scroll_task = None;
-            self.update_primary();
+            self.copy_on_select();
         }
     }
 
@@ -262,7 +293,7 @@ impl TerminalPane {
     }
 
     pub(super) fn dragging(&self) -> bool {
-        self.pointer.selecting || self.pointer.reporting.is_some()
+        self.pointer.selecting || self.pointer.reports.active()
     }
 
     pub(super) fn wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -270,16 +301,23 @@ impl TerminalPane {
             return;
         };
         cx.stop_propagation();
-        let mode = self.mode();
+        let mode = self.mouse_mode();
         let mac_scale = cfg!(target_os = "macos").then(|| window.scale_factor());
-        if let Some(command) = self
-            .pointer
-            .scroll
-            .command(e, self.geometry, mac_scale, mode, cell)
-        {
+        if let Some(command) = self.pointer.scroll.command(
+            e,
+            self.geometry,
+            mac_scale,
+            mode,
+            cell,
+            self.settings.capture_shift,
+        ) {
             self.command(command);
         }
     }
+}
+
+fn captured(mode: TermMode, modifiers: Modifiers, capture_shift: bool) -> bool {
+    mode.intersects(TermMode::MOUSE_MODE) && (!modifiers.shift || capture_shift)
 }
 
 fn link_modifiers(modifiers: Modifiers, mut shortcut: Modifiers, reporting: bool) -> bool {
@@ -287,50 +325,30 @@ fn link_modifiers(modifiers: Modifiers, mut shortcut: Modifiers, reporting: bool
     modifiers == shortcut
 }
 
-fn button(button: MouseButton) -> u8 {
-    match button {
-        MouseButton::Left => 0,
-        MouseButton::Middle => 1,
-        MouseButton::Right => 2,
-        MouseButton::Navigate(_) => 3,
-    }
-}
-
-fn mouse_sequence(
-    mode: TermMode,
-    code: u8,
-    cell: CellPoint<usize>,
-    release: bool,
-    m: Modifiers,
-) -> String {
-    let flags = 4 * u8::from(m.shift) + 8 * u8::from(m.alt) + 16 * u8::from(m.control);
-    let x = cell.column.0 + 1;
-    let y = cell.line + 1;
-    if mode.contains(TermMode::SGR_MOUSE) {
-        let action = if release { 'm' } else { 'M' };
-        return format!("\x1b[<{};{x};{y}{action}", code + flags);
-    }
-    let max = if mode.contains(TermMode::UTF8_MOUSE) {
-        2015
-    } else {
-        95
-    };
-    if x > max || y > max {
-        return String::new();
-    }
-    let code = if release { 3 } else { code };
-    let coordinate = |n: usize| char::from_u32(n as u32 + 32).unwrap_or_default();
-    format!(
-        "\x1b[M{}{}{}",
-        char::from(code + flags + 32),
-        coordinate(x),
-        coordinate(y)
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_focus_clicks_do_not_start_a_selection_or_press_a_button_in_the_terminal_app() {
+        let mut event = MouseDownEvent {
+            button: MouseButton::Left,
+            ..Default::default()
+        };
+        for (captured, action) in [(false, Press::Select), (true, Press::Report)] {
+            event.first_mouse = false;
+            assert_eq!(Press::for_event(&event, true, captured), None);
+            assert_eq!(Press::for_event(&event, false, captured), Some(action));
+            event.first_mouse = true;
+            assert_eq!(Press::for_event(&event, true, captured), Some(action));
+        }
+        event.first_mouse = false;
+        event.button = MouseButton::Middle;
+        assert_eq!(Press::for_event(&event, true, false), Some(Press::Paste));
+        event.button = MouseButton::Right;
+        assert_eq!(Press::for_event(&event, true, true), Some(Press::Report));
+        assert_eq!(Press::for_event(&event, true, false), None);
+    }
 
     #[test]
     fn activation_requires_one_undragged_press_and_the_same_target_on_release() {

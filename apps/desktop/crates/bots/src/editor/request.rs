@@ -4,6 +4,7 @@ use desktop_core::Client;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub(crate) enum Target {
     Create,
     Edit(Bot),
@@ -89,8 +90,19 @@ impl Target {
 impl Request {
     pub async fn send(self, client: &Client) -> Result<Bot> {
         match self {
-            Self::Post(path, body) => client.post(&path, &body).await,
-            Self::Patch(path, body) => client.patch(&path, &body).await,
+            Self::Post(path, body) => {
+                let bot: Bot = client.post(&path, &body).await?;
+                ensure!(
+                    body["id"].as_str() == Some(bot.id.as_str()),
+                    "The server returned a different bot."
+                );
+                Ok(bot)
+            }
+            Self::Patch(path, body) => {
+                let bot: Bot = client.patch(&path, &body).await?;
+                ensure!(bot.path() == path, "The server returned a different bot.");
+                Ok(bot)
+            }
         }
     }
 }

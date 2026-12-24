@@ -9,6 +9,11 @@ struct TransferHandle {
     _pump: Rc<Task<()>>,
 }
 
+struct Owner {
+    events: Events,
+    pump: Rc<Task<()>>,
+}
+
 pub(super) fn install(
     context: &WebContext,
     web: &webkit2gtk::WebView,
@@ -16,31 +21,36 @@ pub(super) fn install(
     pump: Rc<Task<()>>,
 ) -> glib::SignalHandlerId {
     let weak = web.downgrade();
-    let events = events.clone();
+    let owner = Rc::new(Owner {
+        events: events.clone(),
+        pump,
+    });
     context.connect_download_started(move |_, download| {
         let Some(source) = download.web_view() else {
             download.cancel();
             return;
         };
         if weak.upgrade().as_ref() == Some(&source) {
-            watch(download, events.clone(), pump.clone());
+            watch(download, Rc::downgrade(&owner));
         }
     })
 }
 
-fn watch(download: &Download, events: Events, pump: Rc<Task<()>>) {
+fn watch(download: &Download, owner: Weak<Owner>) {
     let result = Rc::new(Cell::new(None));
     let offered = Rc::new(Cell::new(false));
     let terminal = result.clone();
     let started = offered.clone();
-    let sink = events.clone();
+    let sink = owner.clone();
     download.connect_failed(move |_, error| {
         if error.matches(DownloadError::CancelledByUser) {
             terminal.set(Some(Progress::Canceled));
         } else {
             terminal.set(Some(Progress::Failed));
-            if !started.get() {
-                sink.send(Event::DownloadFailed);
+            if !started.get()
+                && let Some(owner) = sink.upgrade()
+            {
+                owner.events.send(Event::DownloadFailed);
             }
         }
     });
@@ -54,25 +64,31 @@ fn watch(download: &Download, events: Events, pump: Rc<Task<()>>) {
         if offered.replace(true) {
             return true;
         }
+        let Some(owner) = owner.upgrade() else {
+            download.cancel();
+            return true;
+        };
         if download
             .response()
             .is_some_and(|response| response.status_code() >= 400)
         {
             download.cancel();
-            events.send(Event::DownloadFailed);
+            owner.events.send(Event::DownloadFailed);
             return true;
         }
         let transfer = TransferHandle {
             download: download.clone(),
             result: result.clone(),
-            _pump: pump.clone(),
+            _pump: owner.pump.clone(),
         };
         let source = download
             .response()
             .and_then(|r| r.uri())
             .or_else(|| download.request().and_then(|r| r.uri()))
             .unwrap_or_default();
-        events.download(&source, name.to_owned(), Box::new(transfer));
+        owner
+            .events
+            .download(&source, name.to_owned(), Box::new(transfer));
         true
     });
 }

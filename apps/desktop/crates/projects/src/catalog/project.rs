@@ -2,7 +2,7 @@ use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer};
 
-use super::date;
+use super::{date, remote};
 use crate::{
     paths,
     setup::{Base, Location},
@@ -17,6 +17,10 @@ pub(crate) struct Project {
     #[serde(default, deserialize_with = "run_location")]
     pub default_run_location: Option<Location>,
     repo_key: Option<String>,
+    #[serde(default, deserialize_with = "remote::deserialize")]
+    repo_url: Option<remote::Remote>,
+    #[serde(skip)]
+    pub(super) last_workspace: Option<DateTime<Utc>>,
     #[serde(deserialize_with = "date")]
     pub(super) created_at: Option<DateTime<Utc>>,
     pub(super) origin: Option<String>,
@@ -60,11 +64,24 @@ impl Project {
             .filter(|key| !key.trim().is_empty())
     }
 
+    pub fn remote(&self) -> Option<&str> {
+        let remote = self.repo_url.as_ref()?;
+        (remote.key == self.repository()?).then_some(remote.url.as_str())
+    }
+
+    pub fn belongs_to(&self, machine: &str) -> bool {
+        self.machine().is_none_or(|id| id == machine)
+    }
+
     pub fn member_order(&self, other: &Self) -> std::cmp::Ordering {
         self.created_at
             .cmp(&other.created_at)
             .then_with(|| self.machine().cmp(&other.machine()))
-            .then_with(|| self.id.cmp(&other.id))
+            .then_with(|| {
+                self.id
+                    .to_ascii_uppercase()
+                    .cmp(&other.id.to_ascii_uppercase())
+            })
     }
 
     pub fn is_git(&self) -> bool {

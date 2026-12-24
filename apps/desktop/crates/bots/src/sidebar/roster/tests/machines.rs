@@ -1,0 +1,152 @@
+use super::*;
+
+fn combined() -> Roster {
+    let mut combined = Roster::default();
+    for machine in ["remote", "local"] {
+        let mut bots = roster().conversations;
+        for conversation in &mut bots {
+            conversation.bot.server_id = machine.into();
+            if machine == "remote" {
+                conversation.preview = "Remote preview".into();
+            }
+        }
+        combined.replace(
+            machine,
+            Snapshot {
+                conversations: bots,
+                ..Snapshot::default()
+            },
+        );
+    }
+    combined
+}
+
+#[test]
+fn same_ids_on_two_machines_do_not_cross_select_step_or_archive() {
+    let roster = combined();
+    let mut display = Display::new("local");
+    display.select(Some(qualified("remote", "SB")));
+    let rows = roster.rows(&display);
+    assert_eq!(rows.iter().filter(|&&row| row == Row::Archived).count(), 1);
+    assert_eq!(roster.by_id("remote|B").unwrap().preview, "Remote preview");
+    assert!(!display.selected(roster.by_session("local|sb").unwrap()));
+    assert!(display.selected(roster.by_session("remote|sb").unwrap()));
+    assert_eq!(
+        roster.step(&rows, &display, -1).as_deref(),
+        Some("local|sb")
+    );
+    assert_eq!(
+        roster.replacement(&rows, "remote|b").as_deref(),
+        Some("local|sc")
+    );
+    assert_eq!(
+        roster.replacement(&rows, "local|b").as_deref(),
+        Some("remote|sb")
+    );
+    assert!(roster.ambiguous_member(roster.by_session("local|sb").unwrap()));
+    assert_eq!(
+        roster
+            .choices()
+            .into_iter()
+            .map(|c| c.id)
+            .collect::<Vec<_>>(),
+        [
+            "local|b", "remote|b", "local|c", "remote|c", "local|a", "remote|a"
+        ]
+    );
+}
+
+#[test]
+fn deep_links_and_archive_lookup_require_an_unambiguous_origin() {
+    let mut r = combined();
+    assert!(r.resolve_session(None, "sd").is_none());
+    assert!(r.resolve_session(Some("LOCAL"), "sd").is_none());
+    assert!(r.resolve_session(Some("missing"), "sd").is_none());
+    assert!(r.resolve_session(Some(""), "local|sd").is_none());
+    let mut restored = r.by_id("remote|d").unwrap().bot.clone();
+    restored.is_archived = false;
+    r.conversations
+        .iter_mut()
+        .find(|c| c.bot.matches("remote|d"))
+        .unwrap()
+        .update_bot(restored);
+    assert!(!r.resolve_session(Some("remote"), "SD").unwrap().is_archived);
+    assert!(r.resolve_session(Some("local"), "sd").unwrap().is_archived);
+    r.remove("remote");
+    assert!(r.resolve_session(Some("remote"), "sd").is_none());
+    assert_eq!(r.resolve_session(None, "sd").unwrap().server_id, "local");
+}
+
+#[test]
+fn profile_selection_restores_the_peer_or_the_legacy_home_without_matching_another_copy() {
+    let roster = combined();
+    let mut display = Display::new("local");
+    display.select(Some("remote|sa".into()));
+    assert!(display.remember(&roster));
+    assert_eq!(
+        Display::new("local")
+            .restore(display.preferences.clone(), &roster)
+            .as_deref(),
+        Some("remote|sa")
+    );
+    display.select(Some("local|sa".into()));
+    assert!(display.remember(&roster));
+    assert_eq!(display.preferences.last_bot_id.as_deref(), Some("a"));
+    assert_eq!(
+        Display::new("local")
+            .restore(display.preferences, &roster)
+            .as_deref(),
+        Some("local|sa")
+    );
+}
+
+#[test]
+fn a_changed_bot_identity_or_unrelated_navigation_cannot_authorize_actions() {
+    use crate::conversation::verify_bots;
+    let bot = combined().by_id("remote|b").unwrap().bot.clone();
+    let bots = std::slice::from_ref(&bot);
+    assert!(verify_bots("remote", bots).is_ok());
+    assert!(verify_bots("local", bots).is_err());
+    let mut other = bot.clone();
+    other.session_id = "different".into();
+    assert!(bot.require_current(&other).is_err());
+    assert!(verify_bots("remote", &[bot.clone(), other]).is_err());
+    for session in [
+        json!({"id":"sb", "serverId":"local"}),
+        json!({"id":"sb", "workspaceId":"wrong"}),
+    ] {
+        let nav: Navigation =
+            serde_json::from_value(json!({"sessions":[session],"workspaces":[]})).unwrap();
+        assert!(nav.verify("remote", bots).is_err());
+    }
+    let nav: Navigation = serde_json::from_value(json!({
+        "sessions": [],
+        "workspaces": [
+            {"id":bot.workspace_id,"createdAt":"","mainSessionId":"sb"},
+            {"id":"alias","createdAt":"","mainSessionId":"SB"}
+        ]
+    }))
+    .unwrap();
+    assert!(nav.verify("remote", bots).is_err());
+}
+
+#[test]
+fn activity_from_a_peer_without_bots_only_affects_the_qualified_parent_until_disconnect() {
+    let mut r = combined();
+    let worker: Navigation = serde_json::from_value(json!({
+        "workspaces":[],
+        "sessions":[
+            {"id":"agent","serverId":"worker","createdByAgentId":"SB","createdByAgentMachineId":"remote","sidebarState":"inProgress"},
+            {"id":"foreign","serverId":"other","createdByAgentId":"sb","createdByAgentMachineId":"local","sidebarState":"inProgress"},
+            {"id":"unowned","createdByAgentId":"sb","sidebarState":"inProgress"}
+        ]
+    })).unwrap();
+    let motion = |roster: &Roster, key: &str| roster.motion(roster.by_id(key).unwrap(), false);
+    assert!(r.needs_activity("worker"));
+    r.replace("worker", worker.snapshot("worker", vec![]));
+    assert!(!r.needs_activity("worker"));
+    assert_eq!(motion(&r, "local|b"), Motion::Sleeping);
+    assert_eq!(motion(&r, "remote|b"), Motion::Waiting);
+    r.remove("worker");
+    assert_eq!(motion(&r, "remote|b"), Motion::Sleeping);
+}

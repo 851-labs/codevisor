@@ -2,51 +2,63 @@ mod fields;
 mod machines;
 mod projects;
 mod request;
+mod review;
+mod sandbox;
 mod view;
 
 pub use machines::BotEditorOptions;
-use machines::{Delivery, Destination};
+use machines::{Delivery, Destination, Identity, LiveRoutes, Saved};
+pub(crate) use machines::{EditorHost, Route};
 use request::Request;
 pub(crate) use request::Target;
+pub use sandbox::{
+    BotSandboxFuture, BotSandboxGuest, BotSandboxProfile, BotSandboxRequest, BotSandboxReservation,
+    BotSandboxes,
+};
 
 use crate::{
     BotEvent,
     art::Artwork,
-    conversation::Bot,
     mascot::{Mascot, Options, Picker},
-    models::{Catalog, Pick},
+    models::{Catalog, Draft, Pick},
     projects::Project,
     search::SearchMenu,
     sheet::{self, Sheet},
 };
 use anyhow::{Context as _, Result};
-use desktop_core::{Client, navigation::Machine};
+use desktop_core::Client;
 use desktop_ui::run;
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Task, Window,
     prelude::*,
 };
 use gpui_component::{WindowExt, input::InputState, notification::Notification};
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 use uuid::Uuid;
 
 pub(crate) struct Editor {
     client: Client,
     config: BotEditorOptions,
+    routes: LiveRoutes,
     target: Target,
     id: Uuid,
     name: Entity<InputState>,
     avatar_focus: FocusHandle,
     move_agents: bool,
-    machine: Option<Machine>,
+    machine: Option<Route>,
     destinations: Vec<Destination>,
+    fleet_loading: Option<Task<()>>,
+    fleet_error: Option<String>,
     destination: Option<Destination>,
+    profiles: sandbox::Profiles,
     machine_menu: Option<Entity<SearchMenu>>,
     art: Artwork,
     options: Option<Rc<Options>>,
     mascot: Option<Mascot>,
     catalog: Option<Catalog>,
+    drafts: HashMap<String, Draft>,
     projects: Option<Vec<Project>>,
+    peers: Vec<projects::Peer>,
     operation: Option<Operation>,
     error: Option<String>,
     setup: Option<Task<()>>,
@@ -56,6 +68,7 @@ pub(crate) struct Editor {
 
 enum Operation {
     Saving,
+    Sandbox(sandbox::Phase),
     Resolving { model: Option<String> },
     ChangingProject { id: String, adding: bool },
 }
@@ -66,11 +79,12 @@ impl EventEmitter<DismissEvent> for Editor {}
 impl Editor {
     pub fn open(
         client: Client,
-        config: BotEditorOptions,
+        host: &EditorHost,
         target: Target,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
+        let (config, routes) = host.snapshot(&client);
         let editor = cx.new(|cx| {
             let mut editor = Self {
                 name: sheet::input(&target.name(), "Bot name", window, cx),
@@ -78,25 +92,31 @@ impl Editor {
                 art: Artwork::new(client.clone(), cx),
                 client,
                 config,
+                routes,
                 target,
                 id: Uuid::new_v4(),
                 move_agents: true,
                 machine: None,
                 destinations: vec![],
+                fleet_loading: None,
+                fleet_error: None,
                 destination: None,
+                profiles: Default::default(),
                 machine_menu: None,
                 options: None,
                 mascot: None,
                 catalog: None,
+                drafts: HashMap::new(),
                 projects: None,
+                peers: Vec::new(),
                 operation: None,
                 error: None,
                 setup: None,
                 models: None,
                 project_list: None,
             };
+            cx.on_release(Self::release_sandbox).detach();
             editor.load(cx);
-            editor.load_destinations(cx);
             editor
         });
         sheet::present(&editor, window, cx);
@@ -108,8 +128,11 @@ impl Editor {
             return;
         }
         self.error = None;
-        if self.machine.is_none() && self.setup.is_none() {
-            self.load_identity(cx);
+        if self.machine.is_none() {
+            if self.setup.is_none() {
+                self.load_identity(cx);
+            }
+            return;
         }
         if self.models.is_none()
             && self
@@ -128,22 +151,32 @@ impl Editor {
 
     fn load_identity(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
+        let routes = self.routes.clone();
         self.setup = Some(run(
             cx,
             async move {
                 let (machine, options) = tokio::try_join!(
-                    client.get::<Machine>("/v1/info"),
+                    client.get::<Identity>("/v1/info"),
                     client.get::<Options>("/v1/bot-mascots"),
                 )?;
-                Ok((machine, options))
+                Ok((Route::home(client, machine, routes)?, options))
             },
-            |editor, result, _| {
+            |editor, result, cx| {
                 editor.setup = None;
                 match result {
                     Ok((machine, options)) => {
+                        if let Target::Edit(bot) | Target::Fork(bot) = &editor.target
+                            && let Err(error) = bot.require_machine(machine.id())
+                        {
+                            editor.fail(error);
+                            return;
+                        }
                         editor.machine = Some(machine);
                         editor.mascot = Some(options.starting_look(editor.target.saved_look()));
                         editor.options = Some(Rc::new(options));
+                        editor.load(cx);
+                        editor.load_destinations(cx);
+                        editor.load_profiles(cx);
                     }
                     Err(err) => editor.fail(err),
                 }
@@ -152,16 +185,23 @@ impl Editor {
     }
 
     fn machine_name(&self) -> &str {
+        if let Some(profile) = &self.profiles.selected {
+            return &profile.name;
+        }
         self.destination
             .as_ref()
-            .map(|to| to.name.as_str())
-            .or_else(|| self.machine.as_ref().map(|m| m.name.as_str()))
+            .map(Destination::label)
+            .or_else(|| self.machine.as_ref().map(Route::name))
             .unwrap_or("No machine")
     }
 
     fn can_save(&self, cx: &App) -> bool {
+        if self.sandbox_pending() {
+            return true;
+        }
         self.operation.is_none()
             && self.machine_menu.is_none()
+            && self.profiles.can_save()
             && self.mascot.is_some()
             && !self.name.read(cx).value().trim().is_empty()
             && (self.target.edited().is_some()
@@ -187,6 +227,14 @@ impl Editor {
         if self.operation.is_some() {
             return;
         }
+        let route = match self.model_route() {
+            Ok(route) => route,
+            Err(err) => {
+                self.fail(err);
+                cx.notify();
+                return;
+            }
+        };
         let Some(catalog) = &mut self.catalog else {
             return;
         };
@@ -201,13 +249,16 @@ impl Editor {
                 return;
             }
         };
-        let client = self.peer_client().unwrap_or(&self.client).clone();
         self.operation = Some(Operation::Resolving {
             model: pending.model_name().map(str::to_owned),
         });
         run(
             cx,
-            async move { pending.resolve(&client).await },
+            async move {
+                let capability = pending.resolve(&route).await?;
+                route.check()?;
+                Ok(capability)
+            },
             |editor, result, cx| {
                 editor.operation = None;
                 match result {
@@ -227,6 +278,7 @@ impl Editor {
     }
 
     fn submission(&self, cx: &App) -> Result<(Delivery, Request)> {
+        self.model_route()?;
         let delivery = self
             .config
             .delivery(&self.target, self.destination.as_ref())?;
@@ -241,33 +293,50 @@ impl Editor {
         Ok((delivery, request))
     }
 
-    fn saved(&mut self, result: Result<Bot>, window: &mut Window, cx: &mut Context<Self>) {
+    fn saved(&mut self, result: Result<Saved>, window: &mut Window, cx: &mut Context<Self>) {
         self.operation = None;
-        match result {
-            Ok(bot) => {
-                cx.emit(BotEvent::Changed);
-                if let Some(to) = &self.destination {
-                    if let Some(open) = self.config.open_remote.clone() {
-                        let id = to.id.clone();
-                        window.defer(cx, move |window, cx| open(&id, &bot.session_id, window, cx));
-                    } else {
-                        let verb = if matches!(self.target, Target::Fork(_)) {
-                            "Forked"
-                        } else {
-                            "Created"
-                        };
-                        window.push_notification(
-                            Notification::success(format!("{verb} {} on {}", bot.name, to.name)),
-                            cx,
-                        );
-                    }
-                } else if self.target.edited().is_none() {
+        let saved = match result {
+            Ok(saved) => saved,
+            Err(error) => return self.fail(error),
+        };
+        cx.emit(BotEvent::Changed);
+        match saved {
+            Saved::Current(bot) => {
+                if self.target.edited().is_none()
+                    && self
+                        .machine
+                        .as_ref()
+                        .is_some_and(|route| route.check().is_ok())
+                {
                     cx.emit(BotEvent::OpenSession(bot.session_id));
                 }
-                cx.emit(DismissEvent);
             }
-            Err(err) => self.fail(err),
+            Saved::Remote {
+                bot,
+                machine,
+                route,
+            } => {
+                let open = self.config.open_remote.clone();
+                let verb = if matches!(self.target, Target::Fork(_)) {
+                    "Forked"
+                } else {
+                    "Created"
+                };
+                window.defer(cx, move |window, cx| {
+                    if let (Some(open), Some(route)) = (open, route)
+                        && route.check().is_ok()
+                    {
+                        open(route.id(), &bot.session_id, window, cx);
+                        return;
+                    }
+                    window.push_notification(
+                        Notification::success(format!("{verb} {} on {machine}", bot.name)),
+                        cx,
+                    );
+                });
+            }
         }
+        cx.emit(DismissEvent);
     }
 
     fn fail(&mut self, error: anyhow::Error) {
@@ -283,13 +352,19 @@ impl Sheet for Editor {
     fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if self.machine_menu.take().is_some() {
             cx.notify();
-        } else if !matches!(self.operation, Some(Operation::Saving)) {
+        } else if self.profiles.selected.is_some() {
+            self.cancel_sandbox(cx);
+        } else if self.operation.is_none() {
             cx.emit(DismissEvent);
         }
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_save(cx) {
+            return;
+        }
+        if self.profiles.selected.is_some() {
+            self.submit_sandbox(cx);
             return;
         }
         let (delivery, request) = match self.submission(cx) {
@@ -300,13 +375,46 @@ impl Sheet for Editor {
                 return;
             }
         };
+        let name = self.name.read(cx).value();
+        if let Some(review) = review::Review::remote(&delivery, &name, self.move_agents) {
+            let review = review.open(window, cx);
+            let mut approved = Some((delivery, request));
+            cx.subscribe_in(
+                &review,
+                window,
+                move |editor, _, _: &review::Confirmed, window, cx| {
+                    if let Some((delivery, request)) = approved.take() {
+                        editor.save(delivery, request, window, cx);
+                    }
+                },
+            )
+            .detach();
+        } else {
+            self.save(delivery, request, window, cx);
+        }
+    }
+}
+
+impl Editor {
+    fn save(
+        &mut self,
+        delivery: Delivery,
+        request: Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = self.machine.clone() else {
+            return;
+        };
+        if !self.can_save(cx) || self.profiles.selected.is_some() {
+            return;
+        }
         self.error = None;
         self.operation = Some(Operation::Saving);
-        let client = self.client.clone();
         desktop_ui::run_in(
             window,
             cx,
-            async move { delivery.send(request, &client).await },
+            async move { delivery.send(request, &source).await },
             Self::saved,
         )
         .detach();

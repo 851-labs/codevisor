@@ -1,4 +1,6 @@
-use crate::conversation::Bot;
+mod session;
+
+use crate::{conversation::Bot, editor::Route};
 use anyhow::{Result, ensure};
 use desktop_core::{Client, segment};
 use serde::{Deserialize, Deserializer};
@@ -7,6 +9,21 @@ use std::collections::BTreeMap;
 use url::form_urlencoded;
 
 pub(crate) type Selections = BTreeMap<String, String>;
+
+#[derive(Clone)]
+pub(crate) struct Draft {
+    preferred: (String, String),
+    parameters: Selections,
+}
+
+impl From<(String, String)> for Draft {
+    fn from(preferred: (String, String)) -> Self {
+        Self {
+            preferred,
+            parameters: Selections::new(),
+        }
+    }
+}
 
 #[derive(Clone, Deserialize)]
 pub(crate) struct Catalog {
@@ -20,6 +37,8 @@ pub(crate) struct Capability {
     pub harness: Harness,
     #[serde(rename = "configOptions")]
     options: Vec<Field>,
+    #[serde(default, rename = "unappliedConfigSelections")]
+    unapplied: Selections,
 }
 
 #[derive(Clone, Deserialize)]
@@ -37,7 +56,8 @@ struct Readiness {
 
 impl Harness {
     fn available(&self) -> bool {
-        self.enabled != Some(false)
+        !self.id.trim().is_empty()
+            && self.enabled != Some(false)
             && self
                 .readiness
                 .as_ref()
@@ -72,44 +92,46 @@ pub(crate) struct Pick {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ConfigReply {
-    #[serde(default)]
+    config_id: String,
     config_options: Vec<Field>,
 }
 
 impl Catalog {
-    pub async fn load(
-        client: &Client,
-        editing: Option<&Bot>,
-        preferred: Option<(String, String)>,
-    ) -> Result<Self> {
+    pub async fn load(route: &Route, editing: Option<&Bot>, draft: Option<Draft>) -> Result<Self> {
+        let client = route.verified().await?;
         if let Some(bot) = editing {
-            return Self::fetch(client, Some(&bot.harness_id), &bot.config_selections).await;
+            return Self::for_session(client, bot).await;
         }
         let mut catalog = Self::fetch(client, None, &Selections::new()).await?;
-        catalog.seed(preferred);
+        let default = catalog.seed(draft.as_ref().map(|d| d.preferred.clone()));
         if let Some(active) = catalog.harnesses.get_mut(catalog.active) {
-            active.resolve(client).await;
+            if active.resolve(client).await.is_err()
+                && let Some(value) = default
+                && let Some(model) = active.options.iter_mut().find(|f| f.is_model())
+            {
+                model.current_value = value;
+            }
+            if let Some(draft) = draft {
+                active.restore(draft);
+            }
         }
         Ok(catalog)
     }
 
-    fn seed(&mut self, preferred: Option<(String, String)>) {
-        let Some((harness, value)) = preferred else {
-            return;
-        };
-        if let Some(index) = self
+    fn seed(&mut self, preferred: Option<(String, String)>) -> Option<String> {
+        let (harness, value) = preferred?;
+        self.active = self
             .harnesses
             .iter()
-            .position(|cap| cap.harness.id == harness)
-        {
-            self.active = index;
-            let active = &mut self.harnesses[index];
-            if let Some(model) = active.options.iter_mut().find(|field| field.is_model())
-                && model.supports(&value)
-            {
-                model.current_value = value;
-            }
+            .position(|cap| cap.harness.id == harness)?;
+        let model = self.harnesses[self.active]
+            .options
+            .iter_mut()
+            .find(|field| field.is_model())?;
+        if !model.supports(&value) {
+            return None;
         }
+        Some(std::mem::replace(&mut model.current_value, value))
     }
 
     async fn fetch(
@@ -212,31 +234,81 @@ impl Pending {
         ))
     }
 
-    pub async fn resolve(mut self, client: &Client) -> Result<Capability> {
+    pub async fn resolve(mut self, route: &Route) -> Result<Capability> {
+        let client = route.verified().await?;
         if let Some((path, body)) = self.session_request() {
             let reply: ConfigReply = client.post(&path, &body).await?;
+            ensure!(
+                reply.config_id == self.capability.options[self.slot].id,
+                "The session returned a different option."
+            );
             if reply.config_options.iter().any(Field::is_model) {
-                self.capability.options = reply.config_options;
-                self.capability.apply(&Selections::new());
+                self.capability.use_session_fields(reply.config_options);
                 return Ok(self.capability);
             }
-        }
-        if self.model_name().is_some() {
-            self.capability.resolve(client).await;
+            if self.model_name().is_some() {
+                let _ = self.capability.resolve(client).await;
+            }
+        } else {
+            self.capability.resolve(client).await?;
         }
         Ok(self.capability)
     }
 }
 
 impl Capability {
-    async fn resolve(&mut self, client: &Client) {
-        let Some(model) = self.model() else { return };
-        let selections = Selections::from([(model.id.clone(), model.current_value.clone())]);
-        if let Ok(resolved) = Catalog::fetch(client, Some(&self.harness.id), &selections).await
-            && let Some(updated) = resolved.harnesses.into_iter().next()
+    pub fn draft(&self) -> Option<Draft> {
+        let model = self.model()?;
+        Some(Draft {
+            preferred: (self.harness.id.clone(), model.current_value.clone()),
+            parameters: self
+                .parameters()
+                .iter()
+                .map(|field| (field.id.clone(), field.current_value.clone()))
+                .collect(),
+        })
+    }
+
+    fn restore(&mut self, draft: Draft) {
+        let (harness, value) = draft.preferred;
+        if harness == self.harness.id
+            && self
+                .model()
+                .is_some_and(|model| model.current_value == value)
         {
-            *self = updated;
+            self.apply(&draft.parameters);
         }
+    }
+
+    async fn resolve(&mut self, client: &Client) -> Result<()> {
+        let Some(model) = self.model() else {
+            return Ok(());
+        };
+        let selections = Selections::from([(model.id.clone(), model.current_value.clone())]);
+        let resolved = Catalog::fetch(client, Some(&self.harness.id), &selections).await?;
+        self.accept_resolution(resolved)
+    }
+
+    fn accept_resolution(&mut self, resolved: Catalog) -> Result<()> {
+        let Some(model) = self.model() else {
+            anyhow::bail!("Choose a model.")
+        };
+        let Some(updated) = resolved
+            .harnesses
+            .into_iter()
+            .find(|other| other.harness.id == self.harness.id)
+        else {
+            anyhow::bail!("This harness is no longer available.");
+        };
+        ensure!(
+            !updated.unapplied.contains_key(&model.id)
+                && updated.model().is_some_and(|chosen| chosen.id == model.id
+                    && chosen.current_value == model.current_value
+                    && chosen.supports(&model.current_value)),
+            "This model is no longer available on the selected machine."
+        );
+        *self = updated;
+        Ok(())
     }
 
     pub fn model(&self) -> Option<&Field> {
@@ -273,6 +345,7 @@ impl Capability {
         for field in &mut self.options {
             if let Some(value) = selections
                 .get(&field.id)
+                .filter(|_| !self.unapplied.contains_key(&field.id))
                 .filter(|value| field.supports(value))
             {
                 field.current_value.clone_from(value);
@@ -291,7 +364,8 @@ impl Field {
     }
 
     fn is_model(&self) -> bool {
-        self.category.as_deref() == Some("model") && !self.options.is_empty()
+        (self.category.as_deref() == Some("model") || self.category.is_none() && self.id == "model")
+            && !self.options.is_empty()
     }
 
     fn priority(&self) -> u8 {

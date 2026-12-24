@@ -1,6 +1,7 @@
 mod accessibility;
 mod clipboard;
 mod colors;
+mod config;
 mod control;
 mod echo;
 mod engine;
@@ -13,6 +14,7 @@ mod prompts;
 mod protocol;
 mod screen;
 mod selection;
+mod settings;
 mod transport;
 mod view;
 
@@ -24,12 +26,14 @@ use desktop_core::Client;
 use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window};
 use tokio::{sync::oneshot, task::JoinHandle};
 
+pub use config::reload_ghostty_config;
 use engine::{Command, Engine, Update};
 use ime::Composition;
 use keyboard::Keyboard;
 use mouse::Pointer;
 use paint::Geometry;
 use protocol::Session;
+pub use protocol::delete_server_shell;
 use screen::{Snapshot, Viewport};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,11 +44,15 @@ pub enum TerminalEvent {
 
 pub struct TerminalPane {
     session: Session,
+    shell: clipboard::Shell,
+    settings: Arc<settings::Settings>,
+    config_revision: Option<u64>,
     worker: Option<Worker>,
     handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
     screen: Option<Arc<Snapshot>>,
     geometry: Geometry,
+    font: paint::TerminalFont,
     font_size: f32,
     viewport: Option<Viewport>,
     pointer: Pointer,
@@ -77,6 +85,7 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let shell = clipboard::Shell::from_directory(&cwd);
         let session = Session::new(client, terminal_key, cwd);
         paint::register_fonts(cx);
         keyboard::register(cx);
@@ -85,14 +94,19 @@ impl TerminalPane {
             cx.on_focus(&handle, window, Self::focus_changed),
             cx.on_blur(&handle, window, Self::focus_changed),
             cx.observe_window_activation(window, Self::focus_changed),
+            config::subscribe(cx),
         ];
-        Self {
+        let mut pane = Self {
             worker: Some(Worker::new(session.clone(), None, cx)),
             session,
+            shell,
+            settings: Arc::default(),
+            config_revision: None,
             handle,
             _subscriptions: subscriptions,
             screen: None,
             geometry: Geometry::default(),
+            font: cx.global::<paint::TerminalFont>().clone(),
             font_size: paint::FONT_SIZE,
             viewport: None,
             pointer: Pointer::default(),
@@ -107,7 +121,14 @@ impl TerminalPane {
             cursor_on: true,
             bell: false,
             clipboard_prompt: None,
-        }
+        };
+        pane.sync_ghostty_config(cx);
+        pane
+    }
+
+    pub fn with_server_platform(mut self, platform: &str) -> Self {
+        self.shell = self.shell.for_platform(platform);
+        self
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -212,6 +233,7 @@ impl TerminalPane {
         self.read_only = false;
         self.accessibility_active = false;
         self.worker = Some(Worker::new(self.session.clone(), Some(deletion), cx));
+        self.command(Command::Configure(self.settings.clone()));
         if !self.visible {
             self.command(Command::Visible(false));
         }
@@ -250,6 +272,9 @@ impl TerminalPane {
     }
 
     fn layout(&mut self, geometry: Geometry, viewport: Viewport) {
+        if self.config_revision.is_none() {
+            return;
+        }
         self.geometry = geometry;
         if self.viewport == Some(viewport) {
             return;
@@ -294,25 +319,25 @@ impl TerminalPane {
                     self.cursor_on = true;
                     self.blink = None;
                 }
+                if self.screen.as_ref().and_then(|s| s.selection) != screen.selection {
+                    let weak = cx.weak_entity();
+                    cx.defer(move |cx| {
+                        let _ = weak.update_in(cx, |pane, window, _| {
+                            window.notify_text_selection_changed(&pane.handle);
+                        });
+                    });
+                }
                 self.screen = Some(screen);
             }
             Update::Copy(target, text) => clipboard::write(target, text, cx),
             Update::Clipboard(target, text) => {
-                let weak = cx.weak_entity();
-                cx.defer(move |cx| {
-                    let _ = weak.update_in(cx, |pane, window, cx| {
-                        if pane.writable() && pane.focused(window) {
-                            clipboard::write(target, text, cx);
-                        }
-                    });
+                self.defer_clipboard(cx, move |pane, window, cx| {
+                    pane.write_from_terminal(target, text, window, cx);
                 });
             }
             Update::ClipboardRead(request) => {
-                let weak = cx.weak_entity();
-                cx.defer(move |cx| {
-                    let _ = weak.update_in(cx, |pane, window, cx| {
-                        pane.request_clipboard(request, window, cx)
-                    });
+                self.defer_clipboard(cx, move |pane, window, cx| {
+                    pane.request_clipboard(request, window, cx);
                 });
             }
             Update::Bell => self.bell = true,
@@ -375,6 +400,10 @@ impl Worker {
         let (commands, rx) = async_channel::unbounded();
         let (updates, responses) = async_channel::bounded(8);
         let job = desktop_core::spawn(async move {
+            if let Err(error) = session.validate() {
+                let _ = updates.send(Update::Status(Some(error.to_string()))).await;
+                return;
+            }
             if let Some(deletion) = deletion
                 && let Err(error) = deletion.await.map_err(anyhow::Error::from).and_then(|r| r)
             {

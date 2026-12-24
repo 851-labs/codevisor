@@ -1,65 +1,71 @@
-use super::{BotSidebar, roster::Placement};
+use super::{BotSidebar, Origin, Status, documents::Document, roster::Placement};
 use crate::{
     BotEvent,
     conversation::{Attention, Bot},
-    sections::{Changes, Namespace, Sections},
+    sections::Changes,
 };
 use anyhow::Result;
 use chrono::Utc;
 use desktop_ui::run;
-use gpui::Context;
+use gpui::{Context, Task};
+
+pub(super) struct Operation {
+    pub origin: Origin,
+    pub _task: Task<()>,
+}
 
 enum Completion {
     Refresh,
-    Sections(Sections),
-    Archive {
-        session: String,
-        replacement: Option<String>,
-    },
+    Sections(Document),
+    Archive(Box<Bot>),
     Delete {
-        session: String,
+        bot: Box<Bot>,
         warning: Option<String>,
     },
 }
 
 impl BotSidebar {
     pub(super) fn archive(&mut self, bot: Bot, archived: bool, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        let replacement = self.roster.replacement(&self.rows, &bot.id);
+        let Some(origin) = self.bot_origin(&bot) else {
+            return;
+        };
         self.write(
-            async move {
-                bot.archive(archived, &client).await?;
-                if archived {
-                    Ok(Completion::Archive {
-                        session: bot.session_id,
-                        replacement,
-                    })
-                } else {
-                    Ok(Completion::Refresh)
-                }
+            origin,
+            move |route| async move {
+                route.verify_bot(&bot).await?;
+                let updated = bot.archive(archived, &route.client).await?;
+                Ok(Completion::Archive(Box::new(updated)))
             },
             cx,
         );
     }
 
-    pub(super) fn delete(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(conversation) = self.roster.by_id(id).filter(|c| c.bot.is_archived) else {
+    pub(super) fn delete(&mut self, bot: Bot, cx: &mut Context<Self>) {
+        if !bot.is_archived {
+            return;
+        }
+        let Some(origin) = self.bot_origin(&bot) else {
             return;
         };
-        let bot = conversation.bot.clone();
-        let mut cleanup = self.roster.sections.move_member(id, None);
+        let mut cleanup = self.roster.sections.move_member(&bot.id, None);
+        if self.roster.ambiguous_member(&bot) {
+            cleanup = Changes::default();
+        }
         self.stamp(&mut cleanup);
-        let client = self.client.clone();
         self.write(
-            async move {
-                client.delete::<()>(&bot.path()).await?;
-                let warning = cleanup
-                    .save(&client, Namespace::Bots)
-                    .await
-                    .err()
-                    .map(|error| format!("Bot deleted. Couldn’t clear its section: {error}"));
+            origin,
+            move |route| async move {
+                route.verify_bot(&bot).await?;
+                route.client.delete::<()>(&bot.path()).await?;
+                let mut warning = None;
+                if !cleanup.is_empty() {
+                    route.verify().await?;
+                    if let Err(error) = Document::save(&route.client, cleanup).await {
+                        warning = Some(format!("Bot deleted. Couldn’t clear its section: {error}"));
+                    }
+                }
                 Ok(Completion::Delete {
-                    session: bot.session_id,
+                    bot: Box::new(bot),
                     warning,
                 })
             },
@@ -67,19 +73,43 @@ impl BotSidebar {
         );
     }
 
-    pub(super) fn mark(&mut self, session: String, attention: Attention, cx: &mut Context<Self>) {
-        let client = self.client.clone();
+    pub(super) fn mark(&mut self, key: &str, attention: Attention, cx: &mut Context<Self>) {
+        let Some(conversation) = self.roster.by_id(key) else {
+            return;
+        };
+        if conversation.bot.is_archived || conversation.attention != Some(attention) {
+            return;
+        }
+        let bot = conversation.bot.clone();
+        let Some(origin) = self.bot_origin(&bot) else {
+            return;
+        };
         self.write(
-            async move {
-                attention.toggle(&session, &client).await?;
+            origin,
+            move |route| async move {
+                route.verify_bot(&bot).await?;
+                attention.toggle(&bot.session_id, &route.client).await?;
                 Ok(Completion::Refresh)
             },
             cx,
         );
     }
 
-    pub(super) fn change_sections(&mut self, changes: Result<Changes>, cx: &mut Context<Self>) {
+    fn bot_origin(&self, bot: &Bot) -> Option<Origin> {
+        let current = &self.roster.by_id(&bot.key())?.bot;
+        bot.require_current(current).ok()?;
+        let server = self.server(&bot.server_id).filter(|s| s.available())?;
+        Some(server.origin())
+    }
+
+    pub(super) fn change_sections(
+        &mut self,
+        moving: Option<&str>,
+        changes: Result<Changes>,
+        cx: &mut Context<Self>,
+    ) {
         self.place(
+            moving,
             changes.map(|changes| {
                 Some(Placement {
                     changes,
@@ -90,7 +120,12 @@ impl BotSidebar {
         );
     }
 
-    pub(super) fn place(&mut self, placement: Result<Option<Placement>>, cx: &mut Context<Self>) {
+    pub(super) fn place(
+        &mut self,
+        moving: Option<&str>,
+        placement: Result<Option<Placement>>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_edit_sections() {
             return;
         }
@@ -106,18 +141,37 @@ impl BotSidebar {
         if placement.changes.is_empty() && placement.order.is_none() {
             return;
         }
+        let bot = moving
+            .and_then(|key| self.roster.by_id(key))
+            .map(|c| c.bot.clone());
+        let origin = if let Some(bot) = &bot {
+            if bot.is_archived || self.roster.ambiguous_member(bot) {
+                return;
+            }
+            self.bot_origin(bot)
+        } else if moving.is_none() && placement.order.is_none() {
+            self.server(&self.display.home).map(|s| s.origin())
+        } else {
+            None
+        };
+        let Some(origin) = origin else { return };
         self.stamp(&mut placement.changes);
-        let client = self.client.clone();
         self.write(
-            async move {
-                if let Some(order) = placement.order {
-                    order.save(&client).await?;
+            origin,
+            move |route| async move {
+                match bot {
+                    Some(bot) => route.verify_bot(&bot).await?,
+                    None => route.verify().await?,
                 }
-                Ok(placement
-                    .changes
-                    .save(&client, Namespace::Bots)
-                    .await?
-                    .map_or(Completion::Refresh, Completion::Sections))
+                if let Some(order) = placement.order {
+                    order.save(&route.client).await?;
+                    if placement.changes.is_empty() {
+                        return Ok(Completion::Refresh);
+                    }
+                    route.verify().await?;
+                }
+                let document = Document::save(&route.client, placement.changes).await?;
+                Ok(Completion::Sections(document))
             },
             cx,
         );
@@ -129,61 +183,97 @@ impl BotSidebar {
             .stamp(changes, Utc::now().timestamp_millis(), self.device);
     }
 
-    fn write(
-        &mut self,
-        work: impl Future<Output = Result<Completion>> + Send + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        if self.writing {
+    fn write<F>(&mut self, origin: Origin, work: impl FnOnce(Origin) -> F, cx: &mut Context<Self>)
+    where
+        F: Future<Output = Result<Completion>> + Send + 'static,
+    {
+        if self.writing.is_some() || !origin.current() {
             return;
         }
-        self.writing = true;
-        self.loading = None;
         self.write_error = None;
-        run(cx, work, |sidebar, result, cx| {
-            sidebar.writing = false;
-            match result {
-                Ok(completion) => {
-                    sidebar.complete(completion, cx);
-                    cx.emit(BotEvent::Changed);
-                }
-                Err(error) => sidebar.write_error = Some(error.to_string()),
+        for server in &mut self.servers {
+            if server.client.connection_id() == origin.connection() {
+                server.loading = None;
             }
-            sidebar.refresh(cx);
-        })
-        .detach();
+        }
+        let route = origin.clone();
+        let pending = work(origin.clone());
+        let verify = origin.clone();
+        let task = run(
+            cx,
+            async move {
+                let result = pending.await?;
+                verify.verify().await?;
+                Ok(result)
+            },
+            move |sidebar, result, cx| {
+                sidebar.writing = None;
+                if !route.current() {
+                    return;
+                }
+                match result {
+                    Ok(completion) => {
+                        sidebar.complete(&route, completion, cx);
+                        cx.emit(BotEvent::Changed);
+                        sidebar.reload_machine_after_write(route.connection(), cx);
+                    }
+                    Err(error) => {
+                        sidebar.write_error = Some(error.to_string());
+                        sidebar.refresh_machine(route.connection(), cx);
+                    }
+                }
+            },
+        );
+        self.writing = Some(Operation {
+            origin,
+            _task: task,
+        });
         cx.notify();
     }
 
-    fn complete(&mut self, completion: Completion, cx: &mut Context<Self>) {
+    fn complete(&mut self, origin: &Origin, completion: Completion, cx: &mut Context<Self>) {
         match completion {
-            Completion::Archive {
-                session,
-                replacement,
-            } => {
-                if self.is_open(&session) {
+            Completion::Archive(bot) => {
+                let key = bot.key();
+                let replace = bot.is_archived && self.display.selected(&bot);
+                let replacement = self.roster.replacement(&self.rows, &key);
+                if let Some(conversation) = self
+                    .roster
+                    .conversations
+                    .iter_mut()
+                    .find(|c| c.bot.matches(&key))
+                {
+                    conversation.update_bot(*bot);
+                    self.roster.sort();
+                }
+                if replace {
                     self.open(replacement, cx);
                 }
+                self.publish(false, cx);
             }
-            Completion::Delete { session, warning } => {
+            Completion::Delete { bot, warning } => {
                 self.write_error = warning;
-                if self.is_open(&session) {
+                let key = bot.key();
+                self.roster.conversations.retain(|c| !c.bot.matches(&key));
+                self.publish(false, cx);
+                if self.display.selected(&bot) {
                     self.open(None, cx);
                 }
             }
             Completion::Refresh => {}
             Completion::Sections(sections) => {
-                self.roster.sections = sections;
-                self.remember(true);
-                self.rebuild(false, cx);
+                if let Some(server) = self
+                    .servers
+                    .iter_mut()
+                    .find(|s| s.client.connection_id() == origin.connection())
+                {
+                    server.sections = sections;
+                    if server.available() {
+                        server.status = Status::Ready;
+                    }
+                    self.publish(false, cx);
+                }
             }
         }
-    }
-
-    fn is_open(&self, session: &str) -> bool {
-        self.display
-            .selected
-            .as_deref()
-            .is_some_and(|id| id.eq_ignore_ascii_case(session))
     }
 }

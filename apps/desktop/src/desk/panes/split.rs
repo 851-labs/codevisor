@@ -1,26 +1,58 @@
+mod activity;
+
 use super::{Desk, Pane};
-use crate::{desk::commands::Command, layout::Direction};
+use crate::layout::{Direction, floating::Size};
 use desktop_ui::{icon, row};
 use gpui::{
-    Anchor, Context, Div, EntityId, FontWeight, Render, Role, Stateful, Window, div, prelude::*, px,
+    Context, Div, EntityId, FontWeight, Render, Role, Stateful, Window, div, prelude::*, px,
 };
-use gpui_component::{
-    ActiveTheme, Sizable,
-    button::{Button, ButtonVariants},
-    menu::{DropdownMenu, PopupMenuItem},
-};
+use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 
-pub(in crate::desk) fn pane_icon(pane: &Pane) -> IconName {
-    match pane.pane_type.as_str() {
-        "terminal" => IconName::SquareTerminal,
-        "browser" => IconName::Globe,
-        "review" => IconName::FileDiff,
-        "file" => IconName::File,
-        "chat" => IconName::MessageSquare,
-        "screen-sharing" => IconName::Monitor,
-        "simulator" => IconName::Smartphone,
-        _ => IconName::PanelTop,
+impl Desk {
+    pub(in crate::desk) fn pane_icon(
+        &self,
+        pane: &Pane,
+        size: f32,
+        cx: &gpui::App,
+    ) -> gpui::AnyElement {
+        if let Some(status) = pane.terminal_agent_status() {
+            return activity::indicator(status, "terminal", cx);
+        }
+        if pane.pane_type == "chat"
+            && let Some(icon) = self.chat_tab_icon(pane, cx)
+        {
+            return icon;
+        }
+        let page_icon = match self.views.get(&pane.id) {
+            Some(super::Content::Browser(_, view)) => view.read(cx).favicon(cx),
+            _ => self.browser_tabs.labels.icon(pane),
+        };
+        if let Some(logo) = page_icon {
+            return gpui::img(logo)
+                .size(px(size))
+                .flex_none()
+                .into_any_element();
+        }
+        if matches!(pane.pane_type.as_str(), "file" | "markdown")
+            && let Some(path) = pane
+                .resource_id
+                .as_deref()
+                .filter(|path| !path.is_empty() && !path.ends_with(['/', '\\']))
+        {
+            return desktop_icons::file(&desktop_inspector::FilePane::file_name(path), size, cx);
+        }
+        let glyph = match pane.pane_type.as_str() {
+            "terminal" => IconName::SquareTerminal,
+            "browser" => IconName::Globe,
+            "review" => IconName::FileDiff,
+            "file" | "markdown" => IconName::File,
+            "chat" => IconName::MessageSquare,
+            "screen-sharing" => IconName::Monitor,
+            "simulator" => IconName::Smartphone,
+            _ => IconName::PanelTop,
+        };
+        icon(glyph, size).into_any_element()
     }
 }
 
@@ -68,8 +100,6 @@ impl Desk {
         let title = self.pane_title(pane).to_owned();
         let name = pane.id.clone();
         let activate = name.clone();
-        let weak = cx.weak_entity();
-        let menu_owner = weak.clone();
         let drag = SplitDrag {
             owner: cx.entity_id(),
             source: name.clone(),
@@ -104,7 +134,7 @@ impl Desk {
                             .flex_none()
                             .justify_center()
                             .text_color(cx.theme().muted_foreground)
-                            .child(icon(pane_icon(pane), 12.)),
+                            .child(self.pane_icon(pane, 12., cx)),
                     )
                     .child(
                         div()
@@ -117,49 +147,7 @@ impl Desk {
                             .child(title),
                     ),
             )
-            .child(
-                Button::new(format!("pane-actions-{name}"))
-                    .ghost()
-                    .xsmall()
-                    .label("•••")
-                    .tooltip("Pane actions")
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
-                        for (label, command) in [
-                            ("Split Right", Command::Split(Direction::Right)),
-                            ("Split Left", Command::Split(Direction::Left)),
-                            ("Split Down", Command::Split(Direction::Down)),
-                            ("Split Up", Command::Split(Direction::Up)),
-                            ("Move Split to Tab", Command::DetachSplit),
-                            ("Close", Command::Close),
-                        ] {
-                            let weak = weak.clone();
-                            let name = name.clone();
-                            if matches!(command, Command::Close | Command::DetachSplit) {
-                                menu = menu.separator();
-                            }
-                            menu =
-                                menu.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {
-                                    let _ = weak.update(cx, |desk, cx| {
-                                        if desk
-                                            .layout()
-                                            .and_then(|l| l.active())
-                                            .is_some_and(|tree| tree.contains(&name))
-                                        {
-                                            desk.select_pane(&name, w, cx);
-                                            desk.perform(command, w, cx);
-                                        }
-                                    });
-                                }));
-                        }
-                        menu
-                    })
-                    .on_open_change(move |open, _, cx| {
-                        let _ = menu_owner.update(cx, |desk, cx| {
-                            desk.pane_menu_open = *open;
-                            cx.notify();
-                        });
-                    }),
-            )
+            .child(self.pane_actions(&name, cx))
     }
 
     pub(super) fn split_target(
@@ -190,6 +178,16 @@ impl Desk {
                         delta.x / e.bounds.size.width,
                         delta.y / e.bounds.size.height,
                     );
+                    let area = Size {
+                        width: e.bounds.size.width.into(),
+                        height: e.bounds.size.height.into(),
+                    };
+                    if !next.can_split(area) {
+                        if desk.split_drop.take().is_some() {
+                            cx.notify();
+                        }
+                        return;
+                    }
                     if desk
                         .split_drop
                         .as_ref()

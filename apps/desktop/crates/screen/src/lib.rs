@@ -1,29 +1,43 @@
 #![forbid(unsafe_code)]
 mod api;
 mod clipboard;
+mod cursor;
+mod desktop_preview;
+mod display;
 mod input;
+mod link;
+mod metadata;
+mod metrics;
 mod native;
+mod picture;
+mod preferences;
+mod preview;
+pub use desktop_preview::DesktopPreview;
+pub use preferences::reset_local;
+pub use preview::{ComputerPreview, ComputerPreviewEvent};
+mod resolution;
+mod selection;
 mod session;
+mod setup;
 mod simulator;
+pub use simulator::{SimulatorCommand, SimulatorCommandItem};
 mod surface;
 mod view;
+mod viewer;
 mod vnc;
 
-use api::{Host, Identity};
+use api::Identity;
 use desktop_core::Client;
-use gpui::{
-    App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, Task, Window, prelude::*,
-};
-use gpui_component::input::{InputEvent, InputState};
-use serde_json::{Value, json};
-use session::{Access, Command, Snapshot};
-use std::{collections::HashMap, sync::Arc};
-use tokio::sync::{mpsc, watch};
+use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, Subscription, Window};
+use link::Link;
+use session::Snapshot;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScreenEvent {
     Title(String),
     Metadata(String),
+    Setup { command: Option<String> },
     Close,
 }
 
@@ -33,32 +47,35 @@ pub struct ScreenPane {
     simulator: bool,
     visible: bool,
     preferred: Option<String>,
+    display_request: Option<selection::DisplayRequest>,
     title: String,
     sim: simulator::Simulator,
     view: Snapshot,
+    arrived: std::cell::Cell<Option<std::time::Instant>>,
     link: Option<Link>,
     focus: FocusHandle,
     control: bool,
     buttons: u8,
     pointer: input::Pointer,
-    modifiers: u8,
-    keys: HashMap<String, input::Key>,
-    pinching: bool,
+    capture: input::Control,
+    keyboard: input::Keyboard,
+    composition: input::Composition,
+    scroll: input::Scroll,
+    settings: Option<viewer::Draft>,
+    local_screenshots: bool,
+    dismissed_switch: bool,
+    _keys: Subscription,
     menu: Option<&'static str>,
     alert: Option<String>,
-    dynamic: bool,
-    resize: Option<Task<()>>,
-    last_size: Option<(u16, u16)>,
-}
-struct Link {
-    tx: mpsc::Sender<Command>,
-    _task: Task<()>,
+    resolution: resolution::Resolution,
 }
 
 impl EventEmitter<ScreenEvent> for ScreenPane {}
 impl Focusable for ScreenPane {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.simulator_input()
+            .map(|input| input.focus_handle(cx))
+            .unwrap_or_else(|| self.focus.clone())
     }
 }
 
@@ -86,7 +103,8 @@ impl ScreenPane {
             identity: Identity::new(&pane_id),
             simulator,
             visible: true,
-            preferred: selection(metadata.as_deref(), simulator),
+            preferred: metadata::initial(metadata.as_deref(), simulator),
+            display_request: None,
             title: if simulator {
                 "Simulator"
             } else {
@@ -95,24 +113,32 @@ impl ScreenPane {
             .into(),
             sim: Default::default(),
             view: Default::default(),
+            arrived: Default::default(),
             link: None,
+            _keys: Self::intercept(focus.clone(), cx),
             focus,
             control: true,
             buttons: 0,
             pointer: input::Pointer { x: 0., y: 0. },
-            modifiers: 0,
-            keys: HashMap::new(),
-            pinching: false,
+            capture: Default::default(),
+            keyboard: Default::default(),
+            composition: Default::default(),
+            scroll: Default::default(),
+            settings: None,
+            local_screenshots: true,
+            dismissed_switch: false,
             menu: None,
             alert: None,
-            dynamic: false,
-            resize: None,
-            last_size: None,
+            resolution: Default::default(),
         };
         if simulator {
-            pane.field("Search simulators", "", window, cx);
+            simulator::install_shortcuts(cx);
+            pane.init_search(window, cx);
             pane.refresh(cx);
         } else {
+            if pane.client.is_remote() {
+                desktop_preview::track(cx);
+            }
             pane.connect(false, cx);
         }
         pane
@@ -124,214 +150,84 @@ impl ScreenPane {
         }
         self.visible = visible;
         if !visible {
-            self.release(cx);
             self.disconnect(cx);
-            if self.sim.poll.take().is_some() {
-                self.sim.busy = None;
-            }
+            self.sim.poll = None;
+            self.menu = None;
         } else if self.simulator {
-            if self.sim.busy.is_none() {
-                self.refresh(cx);
-            }
+            self.refresh(cx);
         } else {
             self.connect(false, cx);
         }
         cx.notify();
     }
 
-    fn field(
-        &mut self,
-        label: &'static str,
-        value: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(label)
-                .default_value(value.to_owned())
-        });
-        cx.subscribe(&input, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify()
-            }
-        })
-        .detach();
-        self.sim.field = Some(input);
-    }
-
-    fn connect(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.disconnect(cx);
-        if !self.visible {
-            return;
-        }
-        let target = if self.simulator {
-            self.preferred.as_ref().map(|id| format!("simulator:{id}"))
-        } else {
-            None
-        };
-        if self.simulator && target.is_none() {
-            return;
-        }
-        let host = Host {
-            client: self.client.clone(),
-            identity: self.identity.clone(),
-            target,
-        };
-        let preferred = if self.simulator {
-            None
-        } else {
-            self.preferred.clone()
-        };
-        let (tx, rx) = mpsc::channel(256);
-        let (updates, mut stream) = watch::channel(Snapshot::default());
-        desktop_core::spawn(session::run(host, preferred, open, rx, updates));
-        let task = cx.spawn(async move |weak, cx| {
-            while stream.changed().await.is_ok() {
-                let next = stream.borrow_and_update().clone();
-                if weak.update(cx, |pane, cx| pane.receive(next, cx)).is_err() {
-                    break;
-                }
-            }
-        });
-        self.link = Some(Link { tx, _task: task });
-        cx.notify();
-    }
-
     fn receive(&mut self, next: Snapshot, cx: &mut Context<Self>) {
-        if !self.simulator && next.live() && next.selected != self.view.selected && self.view.live()
-        {
-            self.persist(next.selected.clone(), cx);
-        }
-        if let Some(text) = &next.clipboard
+        if let Some(machine) = &next.machine
             && self
                 .view
-                .clipboard
+                .machine
                 .as_ref()
-                .is_none_or(|old| !Arc::ptr_eq(old, text))
+                .is_none_or(|old| !Arc::ptr_eq(old, machine))
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.as_ref().clone()));
+            self.control = !machine.saved.view_only;
+            self.local_screenshots = !machine.saved.forward_screenshots;
+            self.resolution.enabled = machine.saved.dynamic_resolution;
         }
-        if !next.live() || next.access != Access::Granted && !self.simulator {
-            self.buttons = 0;
-            self.keys.clear();
-            self.modifiers = 0;
+        self.observe_display(&next, cx);
+        if self.simulator {
+            self.observe_device(&next, cx);
+        } else if !next.live() {
+            self.menu = None;
+            self.settings = None;
         }
-        if !next.live() {
-            self.last_size = None;
+        self.accept_control(&next);
+        self.receive_clipboard(&next, cx);
+        if !next.live() || next.selected != self.view.selected {
+            self.resolution.reset();
+        } else if !next.resizable {
+            self.resolution.pause();
         }
+        let changed = self.simulator && self.view.device != next.device;
         self.replace(next, cx);
+        if changed {
+            self.prepare_face(cx);
+        }
         cx.notify();
     }
 
     fn replace(&mut self, next: Snapshot, cx: &mut App) {
-        if let Some(old) = self.view.picture.take() {
-            for image in &old.stripes {
-                if !next
-                    .picture
-                    .as_ref()
-                    .is_some_and(|p| p.stripes.iter().any(|i| Arc::ptr_eq(i, image)))
-                {
-                    cx.drop_image(image.clone(), None);
-                }
-            }
+        if let Some(image) = self.view.cursor.replaced(&next.cursor) {
+            cx.drop_image(image, None);
+        }
+        if let (Some(old), Some(new)) = (&self.view.picture, &next.picture)
+            && Arc::ptr_eq(old, new)
+        {
+            self.view = next;
+            return;
+        }
+        if next.painted.is_some() && next.picture.is_some() {
+            self.arrived.set(Some(std::time::Instant::now()));
+        }
+        if let Some(old) = &self.view.picture {
+            old.release_replaced(next.picture.as_deref(), cx);
         }
         self.view = next;
     }
 
     fn disconnect(&mut self, cx: &mut App) {
+        self.suspend_input();
+        self.drop_control();
         self.link = None;
-        self.resize = None;
-        self.last_size = None;
-        self.keys.clear();
-        self.buttons = 0;
-        self.modifiers = 0;
+        self.display_request = None;
+        self.sim.clear_motion();
+        self.settings = None;
+        self.resolution.reset();
         self.replace(Snapshot::default(), cx);
     }
 
-    fn send(&self, cmd: Command) {
-        if let Some(link) = &self.link {
-            if link.tx.capacity() < 64
-                && (matches!(
-                    &cmd,
-                    Command::Input(input::Input::Move(..) | input::Input::Scroll(..))
-                ) || matches!(&cmd, Command::Simulator(value) if value["touch"]["phase"]=="moved"))
-            {
-                return;
-            }
-            let _ = link.tx.try_send(cmd);
-        }
-    }
-
-    fn choose(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        self.menu = None;
-        if !self.simulator && self.view.provider == "v2" && self.view.live() {
-            if let Some(id) = id {
-                self.send(Command::Switch(id));
-            }
-        } else {
-            self.disconnect(cx);
-            self.persist(id, cx);
-            if self.simulator {
-                self.sim.settings = None;
-                self.sync_device(cx);
-            } else {
-                self.connect(false, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    fn persist(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.preferred == id {
-            return;
-        }
-        self.preferred = id;
-        let mut data = json!({"schemaVersion":1});
-        if let Some(id) = &self.preferred {
-            data[selection_key(self.simulator)] = json!(id);
-        }
-        cx.emit(ScreenEvent::Metadata(data.to_string()));
-    }
-}
-
-fn selection_key(simulator: bool) -> &'static str {
-    if simulator {
-        "udid"
-    } else {
-        "preferredDisplayId"
-    }
-}
-fn selection(metadata: Option<&str>, simulator: bool) -> Option<String> {
-    let data: Value = serde_json::from_str(metadata?).ok()?;
-    if data["schemaVersion"] != 1 {
-        return None;
-    }
-    data[selection_key(simulator)]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::selection;
-
-    #[test]
-    fn restores_only_the_expected_version_and_pane_kind() {
-        let sim = Some(r#"{"schemaVersion":1,"udid":"ABC"}"#);
-        assert_eq!(selection(sim, true).as_deref(), Some("ABC"));
-        assert_eq!(selection(sim, false), None);
-        let display = Some(r#"{"schemaVersion":1,"preferredDisplayId":"vnc:desktop"}"#);
-        assert_eq!(selection(display, false).as_deref(), Some("vnc:desktop"));
-        assert_eq!(selection(display, true), None);
-        for data in [
-            None,
-            Some("broken"),
-            Some(r#"{"schemaVersion":2,"udid":"ABC"}"#),
-            Some(r#"{"schemaVersion":1,"udid":""}"#),
-        ] {
-            assert_eq!(selection(data, true), None);
+    fn remember(&self, change: preferences::Change) {
+        if let Some(machine) = &self.view.machine {
+            machine.remember(change);
         }
     }
 }

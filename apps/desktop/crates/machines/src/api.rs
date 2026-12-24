@@ -1,18 +1,18 @@
 use crate::{
-    catalog::{Account, Accounts, Availability, Catalog, Profiles, Vendors, cloud_hosted},
-    cloud::{CloudSession, Consent, Presence},
-    fields::Options,
-    machine::{Link, Machine, Roles, Roster, ServerInfo, Stats},
-    sandbox::{Log, Project, Sandbox},
+    catalog::{Account, Catalog},
+    cloud::{CloudSession, Consent, Device, Presence},
+    hosts::SandboxHost,
+    machine::{Link, Machine, NetworkAccess, Roles, Roster, ServerInfo, Stats},
+    sandbox::{Project, Sandbox},
     setup::Desktop,
 };
 use anyhow::{Result, ensure};
 use desktop_core::{Client, segment};
-use reqwest::{Method, RequestBuilder};
 
 #[derive(Clone)]
 pub(crate) struct Api {
     pub server: Client,
+    pub local: Option<Client>,
     pub cloud: Option<CloudSession>,
 }
 
@@ -24,6 +24,7 @@ pub(crate) struct Data {
     pub presence: Presence,
     pub roles: Option<Roles>,
     pub catalog: Catalog,
+    pub hosts: Vec<SandboxHost>,
     pub sandboxes: Vec<Sandbox>,
     pub consent: Option<Consent>,
     pub warnings: Vec<String>,
@@ -40,6 +41,68 @@ impl Data {
 
     pub fn current(&self) -> Option<&Machine> {
         self.machines.iter().find(|m| m.is_current)
+    }
+
+    pub fn device(&self, machine: &Machine) -> Option<&Device> {
+        self.presence.for_machine(machine, self.info.as_ref())
+    }
+
+    pub fn cloud_connected(&self) -> bool {
+        self.info
+            .as_ref()
+            .is_some_and(|info| self.presence.matches(info))
+    }
+
+    pub fn set_roster(&mut self, machines: Vec<Machine>) {
+        self.machines = machines;
+        if let Some(server) = &self.info {
+            self.presence.merge(&mut self.machines, server);
+        }
+    }
+
+    pub fn enrolled(&self, id: &str) -> Option<&Machine> {
+        self.machines.iter().find(|m| {
+            m.can_disconnect()
+                && (m.id == id || self.device(m).is_some_and(|d| d.identifies(id)))
+                && self.device(m).is_none_or(|d| d.ephemeral.is_none())
+        })
+    }
+
+    pub fn needs_update(&self, machine: &Machine) -> bool {
+        !machine.is_current
+            && machine.online
+            && self.device(machine).is_some_and(|d| d.tunnel.is_none())
+    }
+
+    pub fn role_device(&self, machine: &Machine) -> Option<&str> {
+        if machine.is_current {
+            return self.roles.as_ref()?.machine_id.as_deref();
+        }
+        self.device(machine)
+            .map(|device| device.device_id.as_str())
+            .or_else(|| self.machine(&machine.id)?.id.strip_prefix("cloud:"))
+    }
+
+    pub fn held_roles(&self, id: &str) -> Vec<&str> {
+        let (Some(roles), Some(machine)) = (&self.roles, self.machine(id)) else {
+            return vec![];
+        };
+        let device = self.role_device(machine);
+        let held = |holder: Option<&str>| holder.is_some() && holder == device;
+        let local = roles
+            .roles
+            .iter()
+            .filter(|r| (r.held && machine.is_current) || (!r.held && held(r.holder.as_deref())))
+            .map(|r| r.role.as_str());
+        let cloud = roles
+            .cloud
+            .iter()
+            .filter(|r| held(r.holder.as_deref()))
+            .map(|r| r.role.as_str());
+        let mut names: Vec<_> = local.chain(cloud).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     pub fn enablement_required(&self) -> bool {
@@ -60,83 +123,90 @@ pub(crate) struct LocalDetail {
 }
 
 impl Api {
+    pub fn new(server: Client) -> Self {
+        Self {
+            local: (!server.is_remote()).then(|| server.clone()),
+            server,
+            cloud: None,
+        }
+    }
+
+    pub async fn network_denied(&self) -> Option<bool> {
+        self.local
+            .as_ref()?
+            .get::<NetworkAccess>("/v1/cloud/local-network")
+            .await
+            .ok()
+            .map(|response| response.permission == "denied")
+    }
+
+    pub fn session(&self) -> Result<&CloudSession> {
+        self.cloud
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Sign in to Codevisor Cloud."))
+    }
+
+    pub async fn cloud_identity(&self) -> Result<(ServerInfo, Presence)> {
+        let cloud = self.session()?;
+        let (info, presence) =
+            tokio::try_join!(self.server.get::<ServerInfo>("/v1/info"), cloud.machines())?;
+        ensure!(
+            presence.matches(&info),
+            "The server and Cloud account don’t match."
+        );
+        Ok((info, presence))
+    }
+
+    pub(super) async fn machine_context(&self) -> Data {
+        let (info, presence) = tokio::join!(self.server.get::<ServerInfo>("/v1/info"), async {
+            match &self.cloud {
+                Some(session) => session.machines().await,
+                None => Ok(Presence::default()),
+            }
+        });
+        let mut data = Data::default();
+        data.info = optional(info, "server details", &mut data.warnings);
+        if let Some(presence) = optional(presence, "Cloud machine details", &mut data.warnings) {
+            data.presence = presence;
+            if self.cloud.is_some()
+                && data
+                    .info
+                    .as_ref()
+                    .is_some_and(|s| s.cloud_device_id.is_some())
+                && !data.cloud_connected()
+            {
+                data.warnings.push("Couldn’t verify that this server belongs to your Cloud account. Showing server settings only.".into());
+            }
+        }
+        data
+    }
+
     pub async fn load(&self, sandboxes: bool) -> Result<Data> {
         if sandboxes {
             return self.load_sandboxes().await;
         }
-        let (roster, info, link, roles, presence) = tokio::join!(
+        let (mut data, roster, link, roles) = tokio::join!(
+            self.machine_context(),
             self.server.get::<Roster>("/v1/machines"),
-            self.server.get::<ServerInfo>("/v1/info"),
             self.server.get::<Link>("/v1/cloud"),
             self.server.get::<Roles>("/v1/roles"),
-            async {
-                match &self.cloud {
-                    Some(session) => session.machines().await,
-                    None => Ok(Presence::default()),
-                }
-            },
         );
-        let mut warnings = Vec::new();
-        Ok(Data {
-            machines: roster?.machines,
-            info: optional(info, "server details", &mut warnings),
-            link: optional(link, "Cloud status", &mut warnings),
-            roles: optional(roles, "roles", &mut warnings),
-            presence: optional(presence, "Cloud machine details", &mut warnings)
-                .unwrap_or_default(),
-            warnings,
-            ..Data::default()
-        })
-    }
-
-    async fn load_sandboxes(&self) -> Result<Data> {
-        let (vendors, accounts, profiles, availability, list, machines, info, consent) = tokio::join!(
-            self.server.get::<Vendors>("/v1/sandbox-providers"),
-            self.server.get::<Accounts>("/v1/sandbox-accounts"),
-            self.server.get::<Profiles>("/v1/sandbox-profiles"),
-            self.server
-                .get::<Availability>("/v1/sandbox-profiles/availability"),
-            self.list(),
-            self.server.get::<Roster>("/v1/machines"),
-            self.server.get::<ServerInfo>("/v1/info"),
-            async {
-                match &self.cloud {
-                    Some(session) => session.consent(None).await.map(Some),
-                    None => Ok(None),
-                }
+        let machines = match roster {
+            Ok(roster) => roster.machines,
+            Err(error) => {
+                let Some(info) = data.info.as_ref().filter(|i| data.presence.matches(i)) else {
+                    return Err(error);
+                };
+                data.warnings.push(
+                    "Couldn’t load the server’s machine list. Showing Cloud machines.".into(),
+                );
+                vec![info.current()]
             }
-        );
-        if accounts.is_err()
-            && profiles.is_err()
-            && list.is_err()
-            && let Err(error) = vendors
-        {
-            return Err(error);
-        }
-        let mut warnings = Vec::new();
-        let catalog = Catalog {
-            vendors: optional(vendors, "sandbox vendors", &mut warnings).unwrap_or_default(),
-            accounts: optional(accounts, "providers", &mut warnings)
-                .map(|a| a.accounts)
-                .unwrap_or_default(),
-            profiles: optional(profiles, "profiles", &mut warnings)
-                .map(|p| p.profiles)
-                .unwrap_or_default(),
-            availability: optional(availability, "profile availability", &mut warnings)
-                .map(|a| a.profiles)
-                .unwrap_or_default(),
         };
-        Ok(Data {
-            catalog,
-            sandboxes: optional(list, "sandboxes", &mut warnings).unwrap_or_default(),
-            machines: optional(machines, "machines", &mut warnings)
-                .map(|r| r.machines)
-                .unwrap_or_default(),
-            info: optional(info, "server details", &mut warnings),
-            consent: optional(consent, "sandbox consent", &mut warnings).flatten(),
-            warnings,
-            ..Data::default()
-        })
+        data.set_roster(machines);
+        data.link = optional(link, "Cloud status", &mut data.warnings);
+        data.roles = optional(roles, "roles", &mut data.warnings);
+        Ok(data)
     }
 
     pub async fn local_detail(&self, linux: bool) -> LocalDetail {
@@ -158,60 +228,10 @@ impl Api {
         }
     }
 
-    pub async fn list(&self) -> Result<Vec<Sandbox>> {
-        self.server.get("/v1/sandboxes").await
-    }
-
-    pub async fn details(&self, id: &str, logs: bool) -> Result<(Sandbox, Option<Log>)> {
-        let path = format!("/v1/sandboxes/{}", path_id(id)?);
-        let (sandbox, log) = tokio::join!(self.server.get::<Sandbox>(&path), async {
-            if logs {
-                self.server
-                    .get::<Log>(&format!("{path}/log?last=100"))
-                    .await
-                    .ok()
-            } else {
-                None
-            }
-        });
-        let sandbox = sandbox?;
-        ensure!(sandbox.id == id, "Unexpected sandbox identifier.");
-        Ok((sandbox, log))
-    }
-
-    pub async fn options(&self, id: &str) -> Result<Options> {
-        self.server
-            .get(&format!("/v1/sandbox-accounts/{}/maximums", path_id(id)?))
-            .await
-    }
-
     pub async fn projects(&self) -> Result<Vec<Project>> {
         let mut projects = self.server.get::<Vec<Project>>("/v1/projects").await?;
         projects.retain(|p| !p.is_bot);
         Ok(projects)
-    }
-
-    pub async fn settings_request(
-        &self,
-        provider: &str,
-        method: Method,
-        path: &str,
-    ) -> Result<RequestBuilder> {
-        if let Some(cloud) = &self.cloud
-            && cloud_hosted(provider)
-        {
-            let (info, presence) =
-                tokio::try_join!(self.server.get::<ServerInfo>("/v1/info"), cloud.machines())?;
-            ensure!(
-                presence
-                    .machines
-                    .iter()
-                    .any(|m| Some(&m.device_id) == info.cloud_device_id.as_ref()),
-                "The server and Cloud account don’t match."
-            );
-            return Ok(cloud.request(method, path));
-        }
-        self.server.request(method, &format!("/v1/{path}"))
     }
 }
 
@@ -223,7 +243,11 @@ pub(crate) fn path_id(id: &str) -> Result<String> {
     Ok(segment(id))
 }
 
-fn optional<T>(result: Result<T>, resource: &str, warnings: &mut Vec<String>) -> Option<T> {
+pub(super) fn optional<T>(
+    result: Result<T>,
+    resource: &str,
+    warnings: &mut Vec<String>,
+) -> Option<T> {
     match result {
         Ok(value) => Some(value),
         Err(_) => {

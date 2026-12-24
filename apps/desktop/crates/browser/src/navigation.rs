@@ -1,4 +1,4 @@
-use crate::location;
+use crate::{commands::Command, location};
 use anyhow::{Result, ensure};
 use desktop_core::{Client, segment};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ struct Credentials {
 #[derive(Clone)]
 pub struct Proxy {
     pub profile: String,
-    pub search: Option<reqwest::Client>,
+    pub web: Option<reqwest::Client>,
     pub base: Url,
     pub username: String,
     pub password: String,
@@ -29,10 +29,10 @@ impl Proxy {
             !username.is_empty() && !password.is_empty(),
             "Missing proxy session"
         );
-        let search = crate::suggestions::client(&base, &username, &password).ok();
+        let web = crate::suggestions::client(&base, &username, &password).ok();
         Ok(Self {
             profile,
-            search,
+            web,
             base,
             username,
             password,
@@ -74,7 +74,7 @@ impl Visit {
     pub async fn restore(client: &Client, pane_id: &str) -> Option<Url> {
         let path = state_path(pane_id)?;
         let saved = client.get::<Navigation>(&path).await.ok()?.navigation?;
-        location::navigation(&saved.url).filter(location::shareable)
+        location::document(&saved.url).filter(location::shareable)
     }
 
     pub async fn publish(&self, client: &Client, pane_id: &str) -> Result<()> {
@@ -115,6 +115,7 @@ pub struct Page {
     pub zoom: u16,
 }
 
+pub(super) const DEFAULT_ZOOM: u16 = 100;
 const ZOOM: &[u16] = &[
     25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500,
 ];
@@ -122,9 +123,19 @@ const ZOOM: &[u16] = &[
 impl Page {
     pub fn new(initial: Option<&str>) -> Self {
         let url = initial
-            .filter(|url| !location::contains_plugin_path(url))
             .and_then(location::navigation)
             .unwrap_or_else(|| Url::parse(location::HOME).unwrap());
+        Self::opening(url)
+    }
+
+    pub fn blank() -> Self {
+        let mut page = Self::opening(Url::parse("about:blank").unwrap());
+        page.loading = false;
+        page.committed = Some(page.url.clone());
+        page
+    }
+
+    fn opening(url: Url) -> Self {
         Self {
             url,
             back: false,
@@ -132,16 +143,21 @@ impl Page {
             loading: true,
             last_visit: None,
             committed: None,
-            zoom: 100,
+            zoom: DEFAULT_ZOOM,
         }
     }
 
     pub fn apply(&mut self, snapshot: Snapshot) -> Option<Visit> {
+        let url = if self.url.as_str() == "about:blank" && snapshot.url == "about:blank" {
+            self.url.clone()
+        } else {
+            location::document(&snapshot.url)?
+        };
         let was_loading = self.loading;
         self.loading = snapshot.loading;
         self.back = snapshot.back;
         self.forward = snapshot.forward;
-        self.url = location::navigation(&snapshot.url)?;
+        self.url = url;
         if self.loading {
             return None;
         }
@@ -154,7 +170,13 @@ impl Page {
         Some(visit)
     }
 
-    pub fn download_started(&mut self) {
+    pub fn clear_session(&mut self) {
+        self.back = false;
+        self.forward = false;
+        self.committed = None;
+    }
+
+    pub fn cancel_provisional(&mut self) {
         if self.loading
             && let Some(url) = &self.committed
         {
@@ -163,18 +185,48 @@ impl Page {
         self.loading = false;
     }
 
-    pub fn zoom_target(&self, step: i8) -> Option<u16> {
-        match step.cmp(&0) {
-            std::cmp::Ordering::Less => ZOOM.iter().copied().rev().find(|&z| z < self.zoom),
-            std::cmp::Ordering::Greater => ZOOM.iter().copied().find(|&z| z > self.zoom),
-            std::cmp::Ordering::Equal => Some(100),
+    pub fn zoom_target(&self, command: Command) -> Option<u16> {
+        match command {
+            Command::ZoomOut => ZOOM.iter().copied().rev().find(|&z| z < self.zoom),
+            Command::ZoomIn => ZOOM.iter().copied().find(|&z| z > self.zoom),
+            Command::ZoomReset if self.zoom != DEFAULT_ZOOM => Some(DEFAULT_ZOOM),
+            _ => None,
         }
+    }
+
+    pub fn zoom_factor(&self) -> f64 {
+        f64::from(self.zoom) / f64::from(DEFAULT_ZOOM)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blank_child_waits_for_its_own_document_and_only_publishes_public_visits() {
+        let mut page = Page::blank();
+        assert_eq!(page.url.as_str(), "about:blank");
+        assert_eq!(location::editable(&page.url), "");
+        let snapshot = |url: &str, loading| Snapshot {
+            url: url.into(),
+            loading,
+            ..Default::default()
+        };
+        assert!(page.apply(snapshot("about:blank", true)).is_none());
+        assert!(page.loading);
+        assert!(page.apply(snapshot("about:blank", false)).is_none());
+        assert!(!page.loading);
+        assert!(
+            page.apply(snapshot("https://auth.test/?code=private", false))
+                .is_none()
+        );
+        assert!(page.last_visit.is_none());
+        let visit = page
+            .apply(snapshot("http://proxy.localhost:8080/done", false))
+            .unwrap();
+        assert_eq!(visit.url, "http://localhost:8080/done");
+    }
 
     #[test]
     fn publish_only_finished_public_locations_even_when_a_title_changes() {
@@ -207,6 +259,30 @@ mod tests {
         assert!(page.apply(state(url, "Home", false)).is_none());
         assert!(page.apply(state("about:blank", "Blank", false)).is_none());
         assert_eq!(page.url.as_str(), "http://localhost:8080/home");
+    }
+
+    #[test]
+    fn provisional_placeholders_do_not_replace_a_real_document_or_its_history() {
+        let mut page = Page::new(None);
+        let document = page
+            .apply(Snapshot {
+                url: "https://docs.test/start".into(),
+                back: true,
+                ..Default::default()
+            })
+            .unwrap();
+        for url in ["about:blank", "", "unqualified", "file:///tmp/index.html"] {
+            assert!(
+                page.apply(Snapshot {
+                    url: url.into(),
+                    title: "Placeholder".into(),
+                    ..Default::default()
+                })
+                .is_none()
+            );
+            assert!(page.back);
+            assert_eq!(page.url.as_str(), document.url);
+        }
     }
 
     #[test]
@@ -252,21 +328,55 @@ mod tests {
             })
             .is_none()
         );
-        page.download_started();
+        page.cancel_provisional();
         assert!(!page.loading);
         assert_eq!(page.url.as_str(), document.url);
         assert_eq!(page.last_visit, Some(document));
     }
 
     #[test]
-    fn zoom_uses_browser_presets_and_stops_at_the_limits() {
+    fn stop_restores_the_previous_page_until_the_session_is_replaced() {
         let mut page = Page::new(None);
-        assert_eq!(page.zoom_target(1), Some(110));
-        assert_eq!(page.zoom_target(-1), Some(90));
+        let load = |page: &mut Page| {
+            page.apply(Snapshot {
+                url: "https://page.test/".into(),
+                back: true,
+                forward: true,
+                ..Default::default()
+            });
+            page.apply(Snapshot {
+                url: "https://next.test/".into(),
+                loading: true,
+                back: true,
+                ..Default::default()
+            });
+        };
+        load(&mut page);
+        page.cancel_provisional();
+        assert_eq!(page.url.as_str(), "https://page.test/");
+        assert!(!page.loading && page.back);
+        load(&mut page);
+        page.clear_session();
+        page.cancel_provisional();
+        assert_eq!(page.url.as_str(), "https://next.test/");
+        assert!(!page.back && !page.forward);
+    }
+
+    #[test]
+    fn zoom_uses_browser_presets_and_stops_at_the_limits() {
+        use Command::*;
+        let mut page = Page::new(None);
+        assert_eq!(page.zoom_target(ZoomReset), None);
+        assert_eq!(page.zoom_target(ZoomIn), Some(110));
+        assert_eq!(page.zoom_target(ZoomOut), Some(90));
         page.zoom = 500;
-        assert_eq!(page.zoom_target(1), None);
+        assert_eq!(page.zoom_target(ZoomIn), None);
+        assert_eq!(page.zoom_target(ZoomOut), Some(400));
+        assert_eq!(page.zoom_target(ZoomReset), Some(100));
         page.zoom = 25;
-        assert_eq!(page.zoom_target(-1), None);
-        assert_eq!(page.zoom_target(0), Some(100));
+        assert_eq!(page.zoom_target(ZoomOut), None);
+        assert_eq!(page.zoom_target(ZoomIn), Some(33));
+        assert_eq!(page.zoom_target(ZoomReset), Some(100));
+        assert_eq!(page.zoom_target(ZoomMenu), None);
     }
 }

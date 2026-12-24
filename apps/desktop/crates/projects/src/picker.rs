@@ -1,5 +1,7 @@
 mod add;
+mod checkout;
 mod choices;
+mod loading;
 mod location;
 mod navigation;
 mod recent;
@@ -7,8 +9,7 @@ mod view;
 
 use std::rc::Rc;
 
-use desktop_core::Client;
-use desktop_ui::run_in;
+use desktop_core::{Client, ConnectionId};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Point, Task, Window,
     prelude::*,
@@ -16,9 +17,11 @@ use gpui::{
 use gpui_component::input::InputState;
 
 use crate::{
-    ManageProjects, PickerTarget, ProjectDirectory, ProjectEvent, ProjectPreferences, Selection,
+    AddProjectTarget, ManageProjects, MissingCheckout, PickerTarget, ProjectDirectory,
+    ProjectEvent, ProjectPreferences, Selection,
     catalog::{Catalog, Project},
-    setup::Draft,
+    git::CloneSheet,
+    routes::{Route, Routes},
     widgets::{field, focus},
 };
 use add::AddProject;
@@ -26,8 +29,8 @@ use choices::Choices;
 use location::RunLocation;
 
 pub struct ProjectPicker {
-    client: Client,
-    machine: Option<String>,
+    routes: Routes,
+    pending: Option<MissingCheckout>,
     entry: Entry,
     page: Page,
     opening_focus: FocusHandle,
@@ -35,13 +38,16 @@ pub struct ProjectPicker {
     choices: Choices,
     catalog: Rc<Catalog>,
     loading: Option<Task<()>>,
+    peers: Peers,
     error: Option<String>,
     parked_pointer: Option<Point<Pixels>>,
 }
 
 enum Entry {
     Combined,
-    AddProject,
+    AddProject { added_id: Option<String> },
+    Checkout(MissingCheckout),
+    PendingLocation(MissingCheckout),
     Menu(PickerTarget),
 }
 
@@ -58,7 +64,7 @@ impl Entry {
         match self {
             Self::Combined => prefs.last_selection(machine),
             Self::Menu(target) => target.selection(),
-            Self::AddProject => None,
+            Self::AddProject { .. } | Self::Checkout(_) | Self::PendingLocation(_) => None,
         }
     }
 }
@@ -67,17 +73,27 @@ enum Page {
     Opening,
     Projects,
     Add(Entity<AddProject>),
+    Checkout(Entity<CloneSheet>),
     Location(Entity<RunLocation>),
+}
+
+enum Peers {
+    Unloaded,
+    Loading { _task: Task<()> },
+    Loaded { partial: bool },
 }
 
 pub(crate) enum AddEvent {
     Cancel,
     ReloadProjects,
+    Target(Route),
     Added(Project),
 }
 
 impl EventEmitter<ProjectEvent> for ProjectPicker {}
 impl EventEmitter<ManageProjects> for ProjectPicker {}
+impl EventEmitter<MissingCheckout> for ProjectPicker {}
+impl EventEmitter<AddProjectTarget> for ProjectPicker {}
 
 impl ProjectPicker {
     pub fn new(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -109,10 +125,99 @@ impl ProjectPicker {
         Self::build(
             client,
             Some(machine.to_owned()),
-            Entry::AddProject,
+            Entry::AddProject { added_id: None },
             window,
             cx,
         )
+    }
+
+    pub fn checkout(
+        client: Client,
+        missing: MissingCheckout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(
+            client,
+            Some(missing.machine_id.clone()),
+            Entry::Checkout(missing),
+            window,
+            cx,
+        )
+    }
+
+    pub fn pending_location(
+        client: Client,
+        missing: MissingCheckout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(
+            client,
+            Some(missing.machine_id.clone()),
+            Entry::PendingLocation(missing),
+            window,
+            cx,
+        )
+    }
+
+    pub fn set_routes(
+        &mut self,
+        routes: Vec<(String, String, Client)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.routes.current.clone();
+        if !self.routes.replace(routes) {
+            return;
+        }
+        if !self.routes.current.live() {
+            self.unavailable(window, cx);
+            return;
+        }
+        if before.same(&self.routes.current) {
+            if self.entry.shows_projects() {
+                self.peers = Peers::Unloaded;
+                Rc::make_mut(&mut self.catalog).clear_peers();
+                self.reindex(cx);
+            }
+            match &self.page {
+                Page::Projects => {
+                    self.load_peers(window, cx);
+                    cx.notify();
+                    return;
+                }
+                Page::Add(add) => {
+                    add.update(cx, |add, cx| add.set_targets(self.routes.choices(), cx));
+                    return;
+                }
+                Page::Location(_) => return,
+                Page::Checkout(sheet) if sheet.read(cx).connected() => return,
+                Page::Checkout(_) => return self.unavailable(window, cx),
+                _ => {}
+            }
+        }
+        self.reset(window, cx);
+    }
+
+    pub fn set_missing_checkout(
+        &mut self,
+        missing: Option<&MissingCheckout>,
+        cx: &mut Context<Self>,
+    ) {
+        let missing = missing.filter(|m| m.machine_id == self.machine_id());
+        if self.entry.shows_projects() && self.pending.as_ref() != missing {
+            self.pending = missing.cloned();
+            self.reindex(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn added_project_id(&self) -> Option<&str> {
+        match &self.entry {
+            Entry::AddProject { added_id } if self.routes.current.live() => added_id.as_deref(),
+            _ => None,
+        }
     }
 
     fn combined(&self) -> bool {
@@ -120,6 +225,9 @@ impl ProjectPicker {
     }
 
     pub fn directory(&self, selection: &Selection) -> Option<ProjectDirectory> {
+        if !self.routes.current.live() {
+            return None;
+        }
         self.catalog
             .project(&selection.id)
             .map(ProjectDirectory::from)
@@ -151,8 +259,8 @@ impl ProjectPicker {
         let source = machine.as_deref().unwrap_or_else(|| client.base_url());
         let choices = Choices::new(&catalog, source, entry.current(source, prefs), prefs, "");
         let mut picker = Self {
-            client,
-            machine,
+            routes: Routes::new(client, machine),
+            pending: None,
             entry,
             page,
             opening_focus,
@@ -160,80 +268,51 @@ impl ProjectPicker {
             choices,
             catalog,
             loading: None,
+            peers: Peers::Unloaded,
             error: None,
             parked_pointer: None,
         };
-        picker.reload(window, cx);
-        if matches!(picker.entry, Entry::AddProject) {
-            picker.add(window, cx);
+        if matches!(picker.entry, Entry::Checkout(_)) {
+            picker.error = Some("Waiting for verified machines.".into());
+        } else {
+            picker.reload(window, cx);
+            if matches!(picker.entry, Entry::AddProject { .. }) {
+                picker.add(window, cx);
+            }
         }
         picker
     }
 
-    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        let machine = self.machine.clone();
-        let ordered = self.entry.shows_projects();
-        self.error = None;
-        self.loading = Some(run_in(
-            window,
-            cx,
-            async move {
-                if let (Some(machine), false) = (&machine, ordered) {
-                    Catalog::load_projects(&client, machine).await
-                } else {
-                    Catalog::load(&client, machine.as_deref()).await
-                }
-            },
-            |this, result, window, cx| {
-                this.loading = None;
-                match result {
-                    Ok(catalog) => this.loaded(catalog, window, cx),
-                    Err(err) => this.error = Some(err.to_string()),
-                }
-                if let Page::Add(add) = &this.page {
-                    add.update(cx, |add, cx| {
-                        let result = match &this.error {
-                            Some(message) => Err(message.clone()),
-                            None => Ok(this.catalog.clone()),
-                        };
-                        add.catalog_loaded(result, cx);
-                    });
-                }
-            },
-        ));
-        cx.notify();
-    }
-
-    fn loaded(&mut self, catalog: Catalog, window: &mut Window, cx: &mut Context<Self>) {
-        self.catalog = Rc::new(catalog);
-        if let Entry::Menu(PickerTarget::RunLocation(selection)) = &self.entry {
-            match Draft::for_selection(&self.catalog, selection) {
-                Ok(draft) => self.use_project(draft, window, cx),
-                Err(err) => self.error = Some(err.to_string()),
-            }
-        } else if self.entry.shows_projects() {
-            self.reindex(cx);
-        }
-    }
-
-    fn machine(&self) -> &str {
-        self.machine
+    pub fn machine_id(&self) -> &str {
+        let target = &self.routes.current;
+        target
+            .id
             .as_deref()
             .or_else(|| self.catalog.projects.first().and_then(Project::machine))
-            .unwrap_or_else(|| self.client.base_url())
+            .unwrap_or_else(|| target.client.base_url())
+    }
+
+    pub fn connection_id(&self) -> Option<ConnectionId> {
+        self.routes
+            .current
+            .checked()
+            .ok()
+            .map(Client::connection_id)
     }
 
     fn reindex(&mut self, cx: &App) {
         let prefs = cx.global::<ProjectPreferences>();
-        let current = self.entry.current(self.machine(), prefs);
+        let current = self.entry.current(self.machine_id(), prefs);
         let mut choices = Choices::new(
             &self.catalog,
-            self.machine(),
+            self.machine_id(),
             current,
             prefs,
             &self.search.read(cx).value(),
         );
+        if let Some(missing) = &self.pending {
+            choices.mark_missing(missing);
+        }
         if let Some(index) = self.choices.matches.active() {
             choices.restore(&self.choices.rows[index].key);
         }
@@ -247,6 +326,7 @@ impl Focusable for ProjectPicker {
             Page::Opening => self.opening_focus.clone(),
             Page::Projects => self.search.focus_handle(cx),
             Page::Add(add) => add.focus_handle(cx),
+            Page::Checkout(sheet) => sheet.focus_handle(cx),
             Page::Location(location) => location.focus_handle(cx),
         }
     }

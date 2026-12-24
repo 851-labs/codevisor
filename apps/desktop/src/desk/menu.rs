@@ -1,14 +1,18 @@
+mod context;
+mod items;
 use super::{
     Direction::*,
     commands::Command::{self, *},
 };
+pub(crate) use context::State;
 use gpui::{App, KeyBinding, Menu, MenuItem as Item, OsAction, SystemMenuType, actions};
 use gpui_component::input;
+pub(super) use items::BROWSER;
 
 actions!(
     desktop,
     [
-        About, Quit, Hide, HideOthers, ShowAll, Minimize, Zoom, FullScreen
+        About, ShowSetup, Quit, Hide, HideOthers, ShowAll, Minimize, Zoom, FullScreen
     ]
 );
 
@@ -25,7 +29,7 @@ pub(crate) fn install(cx: &mut App) {
             KeyBinding::new("cmd-m", Minimize, None),
             KeyBinding::new("cmd-ctrl-f", FullScreen, None),
         ]);
-        cx.set_menus(menus());
+        cx.set_menus(State::default().menus());
     }
 }
 
@@ -40,6 +44,8 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
         ("cmd-b", "ctrl-b", ToggleSidebar),
         ("cmd-alt-b", "ctrl-alt-b", ToggleInspector),
         ("cmd-f", "ctrl-f", Find),
+        ("cmd-g", "ctrl-g", FindNext),
+        ("cmd-shift-g", "ctrl-shift-g", FindPrevious),
         ("cmd-shift-a", "ctrl-shift-a", Archive),
         ("cmd-d", "ctrl-d", Split(Right)),
         ("cmd-shift-d", "ctrl-shift-d", Split(Down)),
@@ -63,19 +69,28 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
         ("cmd-8", "ctrl-8", SelectTab(7)),
         ("cmd-9", "ctrl-9", SelectTab(8)),
     ];
-    pairs
-        .into_iter()
-        .map(|(apple, other, action)| {
-            let context = if matches!(action, PreviousWorkspace | NextWorkspace) {
-                "Desktop || (Desktop > (Input && mode != editor))"
-            } else if !mac && reserved_for_terminal(action) {
-                "Desktop && !Terminal"
-            } else {
-                "Desktop"
-            };
-            KeyBinding::new(if mac { apple } else { other }, action, Some(context))
-        })
-        .collect()
+    let mut keys = Vec::new();
+    if !mac {
+        keys.extend([
+            KeyBinding::new("ctrl-q", Quit, Some("Desktop && !Terminal")),
+            KeyBinding::new("f11", FullScreen, Some("Desktop && !Terminal")),
+            KeyBinding::new("ctrl-shift-p", Palette, Some("Desktop")),
+            KeyBinding::new("ctrl-shift-w", Close, Some("Desktop")),
+        ]);
+    }
+    keys.extend(pairs.into_iter().map(|(apple, other, action)| {
+        let context = if matches!(action, FindNext | FindPrevious) {
+            "ChatSearch"
+        } else if matches!(action, PreviousWorkspace | NextWorkspace) {
+            "Desktop || (Desktop > (Input && mode != editor))"
+        } else if !mac && reserved_for_terminal(action) {
+            "Desktop && !Terminal"
+        } else {
+            "Desktop"
+        };
+        KeyBinding::new(if mac { apple } else { other }, action, Some(context))
+    }));
+    keys
 }
 
 fn reserved_for_terminal(command: Command) -> bool {
@@ -83,90 +98,6 @@ fn reserved_for_terminal(command: Command) -> bool {
         command,
         NewChat | NewTab | Close | ToggleSidebar | Find | Palette | Back | Forward | Split(Right)
     )
-}
-
-fn menus() -> Vec<Menu> {
-    vec![
-        Menu::new("Codevisor Rust").items([
-            Item::action("About Codevisor Rust Alpha", About),
-            Item::separator(),
-            Item::action("Settings…", Settings),
-            Item::action("Codevisor Account…", Account),
-            Item::separator(),
-            Item::os_submenu("Services", SystemMenuType::Services),
-            Item::separator(),
-            Item::action("Hide Codevisor Rust", Hide),
-            Item::action("Hide Others", HideOthers),
-            Item::action("Show All", ShowAll),
-            Item::separator(),
-            Item::action("Quit Codevisor Rust", Quit),
-        ]),
-        Menu::new("File").items([
-            Item::action("New Chat", NewChat),
-            Item::action("New Bot…", NewBot),
-            Item::action("New Project…", NewProject),
-            Item::separator(),
-            Item::action("New Tab", NewTab),
-            Item::action("Close Split", Close),
-            Item::action("Reopen Closed Pane", Reopen),
-            Item::separator(),
-            Item::action("Archive Workspace…", Archive),
-            Item::action("Connect to Server…", Connect),
-        ]),
-        Menu::new("Edit").items([
-            Item::os_action("Undo", input::Undo, OsAction::Undo),
-            Item::os_action("Redo", input::Redo, OsAction::Redo),
-            Item::separator(),
-            Item::os_action("Cut", input::Cut, OsAction::Cut),
-            Item::os_action("Copy", input::Copy, OsAction::Copy),
-            Item::os_action("Paste", input::Paste, OsAction::Paste),
-            Item::os_action("Select All", input::SelectAll, OsAction::SelectAll),
-            Item::separator(),
-            Item::action("Find…", Find),
-        ]),
-        Menu::new("View").items([
-            Item::action("Command Palette…", Palette),
-            Item::separator(),
-            Item::action("Switch to Bots", Bots),
-            Item::action("Switch to Code", Code),
-            Item::action("Show/Hide Sidebar", ToggleSidebar),
-            Item::action("Show/Hide Inspector", ToggleInspector),
-            Item::separator(),
-            Item::action("Split Left", Split(Left)),
-            Item::action("Split Right", Split(Right)),
-            Item::action("Split Up", Split(Up)),
-            Item::action("Split Down", Split(Down)),
-            Item::action("Move Split to Tab", DetachSplit),
-            Item::separator(),
-            Item::action("Toggle Full Screen", FullScreen),
-        ]),
-        Menu::new("Go").items([
-            Item::action("Back", Back),
-            Item::action("Forward", Forward),
-            Item::separator(),
-            Item::action("Previous Sidebar Item", PreviousItem),
-            Item::action("Next Sidebar Item", NextItem),
-            Item::action("Previous Workspace", PreviousWorkspace),
-            Item::action("Next Workspace", NextWorkspace),
-            Item::separator(),
-            Item::action("Previous Tab in Workspace", PreviousTab),
-            Item::action("Next Tab in Workspace", NextTab),
-            Item::submenu(Menu::new("Select Tab").items(
-                (0..9).map(|index| Item::action(format!("Tab {}", index + 1), SelectTab(index))),
-            )),
-            Item::separator(),
-            Item::action("Previous Split", PreviousSplit),
-            Item::action("Next Split", NextSplit),
-            Item::action("Focus Split Left", FocusSplit(Left)),
-            Item::action("Focus Split Right", FocusSplit(Right)),
-            Item::action("Focus Split Above", FocusSplit(Up)),
-            Item::action("Focus Split Below", FocusSplit(Down)),
-        ]),
-        Menu::new("Window").items([
-            Item::action("Minimize", Minimize),
-            Item::action("Zoom", Zoom),
-        ]),
-    ]
 }
 
 #[cfg(test)]
@@ -188,6 +119,32 @@ mod tests {
                         .iter()
                         .any(|b| b.action().partial_eq(&SelectTab(tab)))
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_control_chords_belong_to_the_shell_and_shift_shortcuts_reach_the_window() {
+        use gpui::{KeyContext, Keymap, Keystroke};
+        let map = Keymap::new(bindings(false));
+        let layers = ["Root", "Desktop", "Terminal"].map(|name| KeyContext::parse(name).unwrap());
+        let resolve = |chord, depth| {
+            map.bindings_for_input(&[Keystroke::parse(chord).unwrap()], &layers[..depth])
+                .0
+        };
+        for chord in [
+            "ctrl-k", "ctrl-w", "ctrl-d", "ctrl-q", "ctrl-t", "ctrl-b", "ctrl-f", "ctrl-n",
+            "ctrl-[", "ctrl-]", "f11",
+        ] {
+            assert!(!resolve(chord, 2).is_empty(), "{chord} needed on desktop");
+            assert!(
+                resolve(chord, 3).is_empty(),
+                "{chord} intercepted inside terminal"
+            );
+        }
+        for (chord, command) in [("ctrl-shift-p", Palette), ("ctrl-shift-w", Close)] {
+            for depth in [2, 3] {
+                assert!(resolve(chord, depth)[0].action().partial_eq(&command));
             }
         }
     }

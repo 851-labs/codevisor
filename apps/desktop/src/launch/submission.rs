@@ -1,0 +1,230 @@
+use super::{
+    Chat, Identity, LaunchEvent, Launcher, Promotion,
+    start::{Prepared, Start},
+};
+use desktop_chat::{ComposerDraft, composer, model_picker::PickerKind};
+use desktop_core::navigation::Pane;
+use desktop_ui::run_in;
+use gpui::{Context, Window};
+
+impl Launcher {
+    pub(super) fn unsupported_goal(&self) -> bool {
+        self.draft.goal
+            && !self.draft.identity.created()
+            && self
+                .selection
+                .config()
+                .is_some_and(|config| !config.supports_goals())
+    }
+
+    pub(super) fn can_submit(&self, cx: &Context<Self>) -> bool {
+        let editor = self.editor.read(cx);
+        if self.readonly()
+            || !self.routed()
+            || self.fleet.waiting_for_connection()
+            || self
+                .draft
+                .target
+                .missing()
+                .is_some_and(|m| m.repo_key.is_empty())
+            || self.menu.is_some()
+            || editor.is_composing()
+            || self.loading_commands()
+        {
+            return false;
+        }
+        if self.show_commands() {
+            return true;
+        }
+        if self.attachments.staging()
+            || self.unsupported_goal()
+            || self.sandbox_unavailable().is_some()
+            || matches!(
+                self.promotion,
+                Promotion::Running { .. } | Promotion::Failed(_)
+            )
+        {
+            return false;
+        }
+        let has_text = editor.text().chars().any(|c| !c.is_whitespace());
+        if !has_text && (self.draft.goal || self.draft.files.is_empty()) {
+            return false;
+        }
+        if self.draft.identity.created() {
+            return true;
+        }
+        self.models_ready() && !self.selection.pending()
+    }
+
+    pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.readonly() || self.editor.read(cx).is_composing() || self.menu.is_some() {
+            return;
+        }
+        if self.accept_command(window, cx) || !self.can_submit(cx) {
+            return;
+        }
+        if !self.draft.identity.created() && self.selection.config().is_none() {
+            self.show_picker(PickerKind::Models, window, cx);
+            return;
+        }
+        if !self.promotion.ready() {
+            return;
+        }
+        if let Some(missing) = self.draft.target.missing() {
+            cx.emit(LaunchEvent::Checkout(missing.clone()));
+            return;
+        }
+        self.draft.identity.begin();
+        self.save_draft(cx);
+        let text = composer::prompt(self.editor.read(cx)).trim().to_owned();
+        let model = self.selection.model();
+        let request = Start {
+            guest: None,
+            client: self.client.clone(),
+            files: self.draft.files.clone(),
+            attachment_directory: self.draft.store.attachments.clone(),
+            machine: self.draft.machine.clone(),
+            target: self.draft.target.clone(),
+            goal: self.draft.goal,
+            mode: self.draft.mode.clone(),
+            model_field: model.and_then(|model| model.field.clone()),
+            chat: Chat {
+                ids: self.draft.identity.clone(),
+                harness: model.map(|m| m.harness.clone()).unwrap_or_default(),
+                settings: model
+                    .map(|m| m.selections(&self.draft.parameters))
+                    .unwrap_or_default(),
+                text,
+            },
+        };
+        self.resolving = None;
+        self.send_error = None;
+        self.error = None;
+        if self.draft.sandbox.is_some() {
+            self.submit_sandbox(request, window, cx);
+        } else {
+            self.send_on(request, window, cx);
+        }
+    }
+
+    pub(super) fn send_on(&mut self, request: Start, window: &mut Window, cx: &mut Context<Self>) {
+        let client = request.client.clone();
+        let machine = request.machine.clone();
+        let route = self.fleet.route(&machine).cloned();
+        if self.draft.target.pane().is_none()
+            && route
+                .as_ref()
+                .is_none_or(|r| r.client.connection_id() != client.connection_id())
+        {
+            self.send_error = Some("This machine disconnected before the chat could start.".into());
+            cx.notify();
+            return;
+        }
+        let checkpoint = self.draft.store.checkpoint();
+        self.sending = Some(run_in(
+            window,
+            cx,
+            async move {
+                checkpoint.await?;
+                if let Some(route) = route {
+                    route.verify().await?;
+                }
+                request.prepare().await
+            },
+            move |this, result, window, cx| match result {
+                Ok(prepared) => this.deliver(prepared, client, machine, window, cx),
+                Err(error) => this.failed(error, window, cx),
+            },
+        ));
+        cx.notify();
+    }
+
+    fn deliver(
+        &mut self,
+        prepared: Prepared,
+        client: desktop_core::Client,
+        machine: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.draft.identity = prepared.ids;
+        self.save_draft(cx);
+        let connection = client.connection_id();
+        if self.draft.target.pane().is_none()
+            && self
+                .fleet
+                .route(&machine)
+                .is_none_or(|route| route.client.connection_id() != connection)
+        {
+            self.sending = None;
+            self.send_error =
+                Some("The machine disconnected. Reconnect to deliver this draft.".into());
+            cx.notify();
+            return;
+        }
+        let checkpoint = self.draft.store.checkpoint();
+        let route = self.fleet.route(&machine).cloned();
+        self.sending = Some(run_in(
+            window,
+            cx,
+            async move {
+                checkpoint.await?;
+                if let Some(route) = route {
+                    route.verify().await?;
+                }
+                prepared.delivery.send(client).await
+            },
+            move |this, result, window, cx| match result {
+                Ok(follow_up) => {
+                    this.sent(prepared.pane, follow_up, machine, connection, window, cx)
+                }
+                Err(error) => this.failed(error, window, cx),
+            },
+        ));
+    }
+
+    fn failed(&mut self, error: anyhow::Error, window: &mut Window, cx: &mut Context<Self>) {
+        self.sending = None;
+        self.send_error = Some(format!("{error:#}"));
+        self.refresh_commands(cx);
+        self.dismiss_commands(cx);
+        self.focus(window, cx);
+    }
+
+    fn sent(
+        &mut self,
+        pane: Pane,
+        follow_up: Option<ComposerDraft>,
+        machine: String,
+        connection: desktop_core::ConnectionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sending = None;
+        if let (Some(draft), Some(session)) = (follow_up, pane.session_id()) {
+            self.draft.store.save_chat(&machine, session, &draft);
+        }
+        self.editor
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.attachments = Default::default();
+        self.clear_sandbox(cx);
+        self.draft.identity = Identity::default();
+        self.draft.goal = false;
+        let files = std::mem::take(&mut self.draft.files);
+        if let Some(id) = self.draft.target.pane() {
+            self.draft
+                .store
+                .save_launcher(&self.draft.machine, Some(id), None);
+            self.lock_pane(cx);
+        } else {
+            self.save_draft(cx);
+            if self.draft.target.pending() {
+                self.reload(cx);
+            }
+        }
+        for file in files {
+            file.discard(&self.draft.store.attachments);
+        }
+        cx.emit(LaunchEvent::Sent(Box::new(pane), connection));
+    }
+}

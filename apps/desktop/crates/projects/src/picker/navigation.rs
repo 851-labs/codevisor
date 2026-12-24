@@ -4,10 +4,14 @@ use gpui::{App, Context, Entity, Focusable, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 
 use super::{
-    AddEvent, Entry, Page, ProjectPicker, add::AddProject, choices::Action, location::RunLocation,
+    AddEvent, Entry, Page, Peers, ProjectPicker,
+    add::AddProject,
+    choices::{Action, Pick},
+    location::{Options, RunLocation},
 };
 use crate::{
-    ManageProjects, PickerTarget, ProjectEvent, ProjectPreferences, Selection,
+    AddProjectTarget, ManageProjects, MissingCheckout, PickerTarget, ProjectEvent,
+    ProjectPreferences, Selection,
     catalog::Project,
     menu::{Command, MenuHost, Target},
     setup::Draft,
@@ -47,7 +51,7 @@ impl ProjectPicker {
     pub(super) fn toggle(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value();
         let prefs = cx.global_mut::<ProjectPreferences>();
-        self.choices.toggle(key, prefs, &self.catalog, &query);
+        self.choices.toggle(key, prefs, &query);
         self.parked_pointer = Some(window.mouse_position());
         focus(&self.search, window, cx);
         cx.emit(ProjectEvent::Changed);
@@ -55,24 +59,32 @@ impl ProjectPicker {
     }
 
     pub(super) fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.routes.current.live() || !matches!(self.page, Page::Projects) {
+            return;
+        }
         let Some(choice) = self.choices.rows.get(index) else {
             return;
         };
-        match choice.draft(
-            &self.catalog,
-            self.machine(),
-            cx.global::<ProjectPreferences>(),
-        ) {
-            Some(draft) => self.use_project(draft, window, cx),
-            None => self.selected(None, cx),
+        match choice.pick(self.machine_id(), cx.global::<ProjectPreferences>()) {
+            Some(Pick::Project(draft)) => self.use_project(draft, window, cx),
+            Some(Pick::Missing(missing)) => cx.emit(missing),
+            Some(Pick::NoProject) => self.selected(None, cx),
+            None => {
+                self.error =
+                    Some("This project is unavailable. Reload projects to try again.".into());
+                cx.notify();
+            }
         }
     }
 
-    fn selected(&self, selection: Option<Selection>, cx: &mut Context<Self>) {
+    pub(super) fn selected(&self, selection: Option<Selection>, cx: &mut Context<Self>) {
+        if !self.routes.current.live() {
+            return;
+        }
         let remember_location =
             matches!(&self.page, Page::Location(menu) if menu.read(cx).remembers_location());
         cx.global_mut::<ProjectPreferences>().remember(
-            self.machine(),
+            self.machine_id(),
             selection.as_ref(),
             remember_location,
         );
@@ -88,7 +100,7 @@ impl ProjectPicker {
         if !draft.project.is_git()
             || matches!(
                 self.entry,
-                Entry::Menu(PickerTarget::Projects(_)) | Entry::AddProject
+                Entry::Menu(PickerTarget::Projects(_)) | Entry::AddProject { .. }
             )
         {
             self.selected(Some(draft.selection()), cx);
@@ -96,24 +108,51 @@ impl ProjectPicker {
         }
         draft.link(&self.catalog);
         let direct = matches!(self.entry, Entry::Menu(PickerTarget::RunLocation(_)));
+        self.show_location(Options::new(draft, direct), window, cx);
+    }
+
+    pub(super) fn show_location(
+        &mut self,
+        options: Options,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let location =
-            cx.new(|cx| RunLocation::new(self.client.clone(), draft, direct, window, cx));
-        cx.subscribe(&location, |this, _, project: &Project, cx| {
+            cx.new(|cx| RunLocation::new(self.routes.current.clone(), options, window, cx));
+        cx.subscribe(&location, |this, sender, missing: &MissingCheckout, cx| {
+            if matches!(&this.page, Page::Location(page) if page == &sender)
+                && this.routes.current.live()
+            {
+                cx.emit(missing.clone());
+            }
+        })
+        .detach();
+        cx.subscribe(&location, |this, sender, project: &Project, cx| {
+            if !matches!(&this.page, Page::Location(page) if page == &sender) {
+                return;
+            }
             Rc::make_mut(&mut this.catalog).update(project);
             cx.emit(ProjectEvent::Changed);
         })
         .detach();
-        cx.subscribe(&location, |_, _, event: &ManageProjects, cx| {
-            cx.emit(event.clone())
+        cx.subscribe(&location, |this, sender, event: &ManageProjects, cx| {
+            if matches!(&this.page, Page::Location(page) if page == &sender) {
+                cx.emit(event.clone())
+            }
         })
         .detach();
         cx.subscribe_in(
             &location,
             window,
-            |this, _, event: &ProjectEvent, window, cx| match event {
-                ProjectEvent::Close if this.combined() => this.show_list(window, cx),
-                ProjectEvent::Selected(selection) => this.selected(selection.clone(), cx),
-                _ => cx.emit(event.clone()),
+            |this, sender, event: &ProjectEvent, window, cx| {
+                if !matches!(&this.page, Page::Location(page) if page == sender) {
+                    return;
+                }
+                match event {
+                    ProjectEvent::Close if this.combined() => this.show_list(window, cx),
+                    ProjectEvent::Selected(selection) => this.selected(selection.clone(), cx),
+                    _ => cx.emit(event.clone()),
+                }
             },
         )
         .detach();
@@ -129,51 +168,93 @@ impl ProjectPicker {
         }
     }
 
+    pub(super) fn emit_add_target(&self, cx: &mut Context<Self>) {
+        if self.routes.current.live() && self.routes.current.name.is_some() {
+            cx.emit(AddProjectTarget {
+                machine_id: self.machine_id().into(),
+            });
+        }
+    }
+
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.routes.current.live() {
+            return;
+        }
+        if matches!(self.peers, Peers::Loading { .. }) {
+            self.peers = Peers::Unloaded;
+        }
         if self.error.is_some() {
             self.reload(window, cx);
         }
+        let mut target = self.routes.current.clone();
+        if target.id.is_none() {
+            target.id = self
+                .catalog
+                .projects
+                .first()
+                .and_then(|p| p.machine())
+                .map(str::to_owned);
+        }
         let add = cx.new(|cx| {
             AddProject::new(
-                self.client.clone(),
-                self.machine
-                    .clone()
-                    .or_else(|| self.catalog.projects.first()?.machine().map(str::to_owned)),
+                target,
+                self.routes.choices(),
                 self.loading.is_none().then(|| self.catalog.clone()),
                 window,
                 cx,
             )
         });
-        cx.subscribe_in(
-            &add,
-            window,
-            |this, _, event: &AddEvent, window, cx| match event {
-                AddEvent::Cancel if matches!(this.entry, Entry::AddProject) => {
-                    cx.emit(ProjectEvent::Close)
-                }
-                AddEvent::Cancel => this.show_list(window, cx),
-                AddEvent::ReloadProjects => this.reload(window, cx),
-                AddEvent::Added(project) => {
-                    if this.loading.is_some() && this.combined() {
-                        this.reload(window, cx);
-                    }
-                    this.page = Page::Projects;
-                    Rc::make_mut(&mut this.catalog).adopt(project);
-                    if this.combined() {
-                        this.reindex(cx);
-                    }
-                    cx.emit(ProjectEvent::Changed);
-                    this.use_project(Draft::new(project.clone()), window, cx);
-                }
-            },
-        )
-        .detach();
+        cx.subscribe_in(&add, window, Self::on_add).detach();
         self.page = Page::Add(add);
         cx.notify();
     }
 
+    fn on_add(
+        &mut self,
+        sender: &Entity<AddProject>,
+        event: &AddEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(&self.page, Page::Add(page) if page == sender) || !self.routes.current.live() {
+            return;
+        }
+        match event {
+            AddEvent::Cancel if matches!(self.entry, Entry::AddProject { .. }) => {
+                cx.emit(ProjectEvent::Close)
+            }
+            AddEvent::Cancel => self.show_list(window, cx),
+            AddEvent::ReloadProjects => self.reload(window, cx),
+            AddEvent::Target(route) => {
+                if !sender.read(cx).ready_for_action() || !self.routes.select(route) {
+                    return;
+                }
+                self.pending = None;
+                self.reset(window, cx);
+                self.emit_add_target(cx);
+            }
+            AddEvent::Added(project) => {
+                if self.loading.is_some() && self.combined() {
+                    self.reload(window, cx);
+                }
+                self.page = Page::Projects;
+                let added = Rc::make_mut(&mut self.catalog).adopt(project);
+                if let Entry::AddProject { added_id } = &mut self.entry {
+                    *added_id = added.then(|| project.id.clone());
+                }
+                if self.combined() {
+                    self.reindex(cx);
+                }
+                cx.emit(ProjectEvent::Changed);
+                self.use_project(Draft::new(project.clone()), window, cx);
+            }
+        }
+    }
+
     fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Projects;
+        self.reindex(cx);
+        self.load_peers(window, cx);
         focus(&self.search, window, cx);
         cx.notify();
     }

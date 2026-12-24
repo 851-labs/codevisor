@@ -6,6 +6,15 @@ enum Source {
 }
 
 impl Source {
+    fn success_event(self, api: &Origin, token: &Token) -> AccountEvent {
+        let origin = api.as_str().to_owned();
+        let token = token.value().to_owned();
+        match self {
+            Self::Interactive => AccountEvent::SignedIn { origin, token },
+            Self::Remembered => AccountEvent::Restored { origin, token },
+        }
+    }
+
     fn failure_event(self, error: Problem) -> Option<AccountEvent> {
         matches!((self, error), (Self::Remembered, Problem::Expired))
             .then_some(AccountEvent::SignedOut)
@@ -64,7 +73,7 @@ impl Validated {
             (None, None) => Arc::new(Identity::new()?),
         };
         let local_machine = match local {
-            Some(local) => local.register(&cloud, &token, &snapshot.machines).await,
+            Some(local) => local.resolve(&cloud.origin, &token).await,
             None => Ok(None),
         };
         Ok(Self {
@@ -84,7 +93,7 @@ impl AccountPane {
         let Ok(token) = Token::new(token) else {
             return false;
         };
-        if self.origin.is_err()
+        if !self.can_persist()
             || self.session.is_some()
             || self.pending_restore.is_some()
             || self.browser.is_some()
@@ -141,7 +150,7 @@ impl AccountPane {
             self.local.clone(),
         );
         self.run(cx, validation, move |pane, result, cx| match result {
-            Ok(login) => pane.signed_in(login, cx),
+            Ok(login) => pane.signed_in(login, source, cx),
             Err(e) => {
                 pane.error = Some(e);
                 if let Some(event) = source.failure_event(e) {
@@ -151,7 +160,7 @@ impl AccountPane {
         });
     }
 
-    fn signed_in(&mut self, login: Validated, cx: &mut Context<Self>) {
+    fn signed_in(&mut self, login: Validated, source: Source, cx: &mut Context<Self>) {
         #[cfg(feature = "relay")]
         self.close_remotes(cx);
         let Validated {
@@ -182,10 +191,7 @@ impl AccountPane {
             refresh: None,
             refresh_error,
         });
-        cx.emit(AccountEvent::SignedIn {
-            origin: cloud.api.as_str().to_owned(),
-            token: token.value().to_owned(),
-        });
+        cx.emit(source.success_event(&cloud.api, &token));
     }
 }
 
@@ -203,6 +209,29 @@ mod tests {
         assert!(matches!(
             Snapshot::initial(Err(Problem::Expired)),
             Err(Problem::Expired)
+        ));
+    }
+
+    #[test]
+    fn restoring_access_does_not_request_another_token_write() {
+        let api = Origin::parse("https://api.example:443").unwrap();
+        let token = Token::new("unchanged".into()).unwrap();
+        let restored = Source::Remembered.success_event(&api, &token);
+        let interactive = Source::Interactive.success_event(&api, &token);
+
+        for event in [&restored, &interactive] {
+            let debug = format!("{event:?}");
+            assert!(!debug.contains("unchanged") && !debug.contains("api.example"));
+        }
+        assert!(matches!(
+            restored,
+            AccountEvent::Restored { origin, token }
+                if origin == "https://api.example" && token == "unchanged"
+        ));
+        assert!(matches!(
+            interactive,
+            AccountEvent::SignedIn { origin, token }
+                if origin == "https://api.example" && token == "unchanged"
         ));
     }
 

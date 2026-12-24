@@ -1,7 +1,7 @@
 use crate::{
     error::{Problem, Result},
     links::Origin,
-    roster::{Machine, Roster},
+    roster::{Machine, Roster, Sandbox},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -21,10 +21,17 @@ const CHANGED: Problem =
     Problem::Message("The machine key changed again. Review it before trusting it.");
 
 type Keys = BTreeMap<String, String>;
+type Registrations = BTreeMap<String, Registration>;
+
+#[derive(Clone)]
+struct Registration {
+    key: String,
+    ephemeral: Option<Sandbox>,
+}
 
 pub(crate) struct Pins {
     store: Store,
-    registered: Keys,
+    registered: Registrations,
     saved: Keys,
 }
 
@@ -39,6 +46,7 @@ pub(crate) struct Review {
     pub name: String,
     pub previous: String,
     pub presented: String,
+    ephemeral: Option<Sandbox>,
 }
 
 pub(crate) enum Trust<'a> {
@@ -62,7 +70,11 @@ impl Pins {
 
     pub fn trust(&self, machine: &Machine) -> Trust<'_> {
         let key = machine.target.public_key();
-        if self.registered.get(machine.id()).map(String::as_str) != Some(key) {
+        if !self
+            .registered
+            .get(machine.id())
+            .is_some_and(|entry| entry.key == key && entry.ephemeral == machine.ephemeral)
+        {
             return Trust::Checking;
         }
         if !valid_key(key) {
@@ -84,12 +96,14 @@ impl Pins {
             name: machine.name.clone(),
             previous: previous.to_owned(),
             presented: machine.target.public_key().to_owned(),
+            ephemeral: machine.ephemeral.clone(),
         })
     }
 
     pub async fn confirm(&self, review: Review) -> Result<Arc<Self>> {
-        if self.registered.get(&review.id) != Some(&review.presented)
-            || self.saved.get(&review.id) != Some(&review.previous)
+        if !self.registered.get(&review.id).is_some_and(|entry| {
+            entry.key == review.presented && entry.ephemeral == review.ephemeral
+        }) || self.saved.get(&review.id) != Some(&review.previous)
         {
             return Err(CHANGED);
         }
@@ -100,10 +114,18 @@ impl Pins {
     }
 }
 
-fn registered_keys(roster: &Roster) -> Keys {
+fn registrations(roster: &Roster) -> Registrations {
     roster
         .registrations()
-        .map(|m| (m.id().to_owned(), m.target.public_key().to_owned()))
+        .map(|m| {
+            (
+                m.id().to_owned(),
+                Registration {
+                    key: m.target.public_key().to_owned(),
+                    ephemeral: m.ephemeral.clone(),
+                },
+            )
+        })
         .collect()
 }
 
@@ -125,13 +147,7 @@ struct FileContents {
 }
 
 fn profile_folder() -> Result<PathBuf> {
-    match std::env::var_os("CODEVISOR_DESKTOP_DATA") {
-        Some(path) if path.is_empty() => Err(UNAVAILABLE),
-        Some(path) => Ok(PathBuf::from(path)),
-        None => dirs::data_local_dir()
-            .map(|path| path.join("Codevisor Rust Alpha"))
-            .ok_or(UNAVAILABLE),
-    }
+    desktop_core::profile_path::configured().map_err(|_| UNAVAILABLE)
 }
 
 impl Store {
@@ -149,11 +165,11 @@ impl Store {
         previous: Option<Arc<Pins>>,
     ) -> Result<Arc<Pins>> {
         let previous = previous.filter(|pins| pins.store == self);
-        self.update(registered_keys(roster), Update::Reconcile(previous))
+        self.update(registrations(roster), Update::Reconcile(previous))
             .await
     }
 
-    async fn update(self, registered: Keys, update: Update) -> Result<Arc<Pins>> {
+    async fn update(self, registered: Registrations, update: Update) -> Result<Arc<Pins>> {
         tokio::task::spawn_blocking(move || {
             let saved = self
                 .persist(&registered, update)
@@ -168,7 +184,7 @@ impl Store {
         .map_err(|_| UNAVAILABLE)?
     }
 
-    fn persist(&self, registered: &Keys, update: Update) -> anyhow::Result<Keys> {
+    fn persist(&self, registered: &Registrations, update: Update) -> anyhow::Result<Keys> {
         let file = crate::pin_file::PinFile::lock(&self.folder)?;
         let path = file.path;
         let mut contents: FileContents = match fs::read(&path) {
@@ -194,7 +210,7 @@ impl Store {
     }
 }
 
-fn apply(saved: &mut Keys, registered: &Keys, update: Update) -> Result<bool> {
+fn apply(saved: &mut Keys, registered: &Registrations, update: Update) -> Result<bool> {
     if !saved.values().all(|key| valid_key(key)) {
         return Err(UNAVAILABLE);
     }
@@ -211,13 +227,16 @@ fn apply(saved: &mut Keys, registered: &Keys, update: Update) -> Result<bool> {
             if let Some(previous) = previous {
                 pin_missing(saved, &previous.saved);
             }
-            pin_missing(saved, registered);
+            pin_missing(saved, registered.iter().map(|(id, entry)| (id, &entry.key)));
             Ok(saved.len() != before)
         }
     }
 }
 
-fn pin_missing(saved: &mut Keys, candidates: &Keys) {
+fn pin_missing<'a>(
+    saved: &mut Keys,
+    candidates: impl IntoIterator<Item = (&'a String, &'a String)>,
+) {
     for (id, key) in candidates {
         if let Entry::Vacant(slot) = saved.entry(id.clone())
             && valid_key(key)

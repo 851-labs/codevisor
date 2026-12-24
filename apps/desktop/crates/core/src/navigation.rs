@@ -1,9 +1,13 @@
+mod activity;
+
+pub use activity::{AgentPaneStatus, TerminalActivity};
 use serde::Deserialize;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Machine {
+    pub machine_id: Option<String>,
     pub id: String,
     pub name: String,
     pub platform: String,
@@ -38,6 +42,7 @@ pub struct Project {
     pub is_scratch: bool,
     #[serde(default)]
     pub is_bot: bool,
+    pub repo_key: Option<String>,
     pub locations: Vec<Location>,
     pub default_run_location: Option<String>,
     pub worktree_base: Option<WorktreeBase>,
@@ -77,6 +82,8 @@ pub struct Session {
     pub unread_count: u64,
     #[serde(default)]
     pub has_unread_error: bool,
+    #[serde(default)]
+    pub action_required: bool,
     pub created_by_agent_id: Option<String>,
     pub created_by_agent_machine_id: Option<String>,
     pub forked_from_agent_id: Option<String>,
@@ -140,6 +147,26 @@ pub struct Workspace {
     pub labels: HashMap<String, String>,
 }
 
+impl Workspace {
+    fn order_id(&self) -> impl Ord + '_ {
+        uuid::Uuid::parse_str(&self.id).map_err(|_| self.id.as_str())
+    }
+
+    pub fn archive_sort_key(&self) -> impl Ord + '_ {
+        let timestamp = self.archived_at.as_deref().unwrap_or(&self.created_at);
+        let instant = chrono::DateTime::parse_from_rfc3339(timestamp)
+            .map(|date| date.naive_utc())
+            .ok()
+            .or_else(|| {
+                timestamp
+                    .parse::<chrono::NaiveDate>()
+                    .ok()?
+                    .and_hms_opt(0, 0, 0)
+            });
+        (std::cmp::Reverse(instant), instant.map(|_| self.order_id()))
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Git {
@@ -174,6 +201,8 @@ pub struct Pane {
     pub checkout_id: Option<String>,
     pub metadata: Option<String>,
     pub live_title: Option<String>,
+    #[serde(default, deserialize_with = "activity::terminal_activity")]
+    pub terminal_activity: Option<TerminalActivity>,
     pub position: Option<String>,
     pub revision: u64,
     pub created_at: String,
@@ -225,8 +254,8 @@ impl Navigation {
         }
         self.workspaces.sort_by(|a, b| {
             ordered(&a.sidebar_position, &b.sidebar_position)
-                .then_with(|| b.created_at.cmp(&a.created_at))
-                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| a.server_id.cmp(&b.server_id))
+                .then_with(|| a.order_id().cmp(&b.order_id()))
         });
         self.panes.sort_by(|a, b| {
             ordered(&a.position, &b.position)
@@ -332,6 +361,41 @@ fn ordered(a: &Option<String>, b: &Option<String>) -> std::cmp::Ordering {
 mod restoration_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn workspace_position_ties_use_server_then_id_regardless_of_creation_time() {
+        let mut nav = Navigation::default();
+        let other_server = "00000000-0000-0000-0000-00000000000a";
+        let lower = "00000000-0000-0000-0000-00000000000b";
+        let higher = "00000000-0000-0000-0000-00000000000C";
+        let earlier_position = "00000000-0000-0000-0000-00000000000d";
+        for (id, server, position, day) in [
+            (other_server, "second", "1111111111112", 4),
+            (higher, "first", "1111111111112", 3),
+            (lower, "first", "1111111111112", 2),
+            (earlier_position, "second", "1111111111111", 1),
+        ] {
+            nav.workspaces.push(
+                serde_json::from_value(json!({
+                    "id": id, "serverId": server, "projectId": "project", "name": id,
+                    "handle": id, "isArchived": false, "sidebarPosition": position,
+                    "createdAt": format!("2026-01-0{day}T00:00:00Z")
+                }))
+                .unwrap(),
+            );
+        }
+
+        nav.normalize();
+
+        assert_eq!(
+            nav.workspaces
+                .iter()
+                .map(|ws| ws.id.as_str())
+                .collect::<Vec<_>>(),
+            [earlier_position, lower, higher, other_server]
+        );
+    }
+
     #[test]
     fn legacy_attach_only_records_never_start_a_shell() {
         let mut nav = Navigation::default();

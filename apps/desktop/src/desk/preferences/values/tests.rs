@@ -1,0 +1,176 @@
+use super::*;
+
+fn document(values: Value) -> Preferences {
+    let entries: Vec<_> = values.as_object().unwrap().iter().map(|(key, value)| {
+        json!({"key": key, "value": value, "deleted": value.is_null(), "timestamp": {"wallMs": 10, "counter": 0, "deviceId": "other"}})
+    }).collect();
+    serde_json::from_value(json!({"namespace": "client-preferences", "entries": entries})).unwrap()
+}
+
+fn capture(state: &ServerState) -> Values {
+    let mut values = Values::default();
+    values.sidebar(state);
+    values
+}
+
+fn merge(state: &mut ServerState, values: Value) {
+    Incoming {
+        document: &document(values),
+        edits: &Changes::default(),
+    }
+    .apply(state);
+}
+
+#[test]
+fn swift_workspace_and_project_ids_round_trip_without_changing_machine_ids() {
+    let workspace = "FF0F08D5-C9D9-4C82-A79D-DC93036801AC";
+    let project = "EF11ADA6-72E3-4F47-AE4D-93D145A86D93";
+    let mut state = ServerState::default();
+    let values = json!({
+        "sidebar.grouping":"project",
+        "sidebar.pinnedWorkspaces":[workspace],
+        "sidebar.projectOrder":[project, "repo|github.com/example/Desk"],
+        "sidebar.machineOrder":["Mac-One", workspace]
+    });
+    merge(&mut state, values.clone());
+    assert!(state.pinned.contains(&workspace.to_ascii_lowercase()));
+    assert_eq!(state.grouping, Grouping::Project);
+    assert!(
+        state
+            .group_order
+            .contains(&format!("project:{}", project.to_ascii_lowercase()))
+    );
+    assert!(state.group_order.contains(&format!("machine:{workspace}")));
+    let saved = capture(&state);
+    for (key, value) in values.as_object().unwrap() {
+        assert_eq!(&saved.0[key.as_str()], value);
+    }
+}
+
+#[test]
+fn legacy_details_respect_handle_and_worktree_precedence_and_the_default_after_delete() {
+    let mut state = ServerState::default();
+    merge(
+        &mut state,
+        json!({"sidebar.rowDetails":["machine","worktree"]}),
+    );
+    assert_eq!(
+        state.row_details,
+        [RowDetail::Machine, RowDetail::Handle].into()
+    );
+    merge(
+        &mut state,
+        json!({"sidebar.rowDetails":["handle"], "sidebar.rowDetail.worktree":false}),
+    );
+    assert!(state.row_details.is_empty());
+    merge(
+        &mut state,
+        json!({"sidebar.rowDetail.worktree":false, "sidebar.rowDetail.handle":true}),
+    );
+    assert_eq!(state.row_details, [RowDetail::Handle].into());
+    merge(&mut state, json!({"sidebar.rowDetails":null}));
+    assert_eq!(state.row_details, ServerState::default().row_details);
+}
+
+#[test]
+fn absent_and_unknown_keys_stay_local_and_only_tombstones_reset_state() {
+    let mut state = ServerState {
+        grouping: Grouping::Machine,
+        group_order: vec!["machine:keep".into(), "project:remove".into()],
+        pinned: ["old".to_owned()].into(),
+        ..Default::default()
+    };
+    merge(
+        &mut state,
+        json!({"sidebar.grouping":"unknown","sidebar.pinnedWorkspaces":[false],"sidebar.projectOrder":null}),
+    );
+    assert_eq!(state.grouping, Grouping::Machine);
+    assert_eq!(state.group_order, ["machine:keep"]);
+    assert!(state.pinned.contains("old"));
+    merge(
+        &mut state,
+        json!({"sidebar.grouping":null,"sidebar.pinnedWorkspaces":null}),
+    );
+    assert_eq!(state.grouping, Grouping::Flat);
+    assert!(state.pinned.is_empty());
+}
+
+#[test]
+fn initial_load_and_pane_navigation_never_publish_changes() {
+    let mut baseline = Values::default();
+    let mut state = ServerState::default();
+    let mut edits = Changes::default();
+    baseline
+        .record(capture(&state), &Preferences::default(), &mut edits)
+        .unwrap();
+    state.selected = Some("host".into());
+    state.sidebar = false;
+    state.sidebar_width = 448.;
+    baseline
+        .record(capture(&state), &Preferences::default(), &mut edits)
+        .unwrap();
+    assert!(edits.is_empty());
+    state.grouping = Grouping::Machine;
+    baseline
+        .record(capture(&state), &Preferences::default(), &mut edits)
+        .unwrap();
+    assert!(edits.pending(GROUPING));
+    assert!(!edits.pending(PINS));
+    assert!(!edits.pending("sidebar.rowDetail.status"));
+}
+
+#[test]
+fn a_refresh_preserves_independent_edits_and_pending_favorites() {
+    let mut state = ServerState::default();
+    let mut before = capture(&state);
+    before.favorites(&[], Some(json!([])));
+    state.grouping = Grouping::Machine;
+    state.pinned.insert("local".into());
+    let mut edits = Changes::default();
+    let mut after = capture(&state);
+    after.favorites(
+        &["current".into()],
+        Some(json!([{"harnessID":"pi","modelValue":"model"}])),
+    );
+    before
+        .record(after, &Preferences::default(), &mut edits)
+        .unwrap();
+    let remote = document(json!({
+        "sidebar.grouping":"flat",
+        "sidebar.pinnedWorkspaces":["remote"],
+        "sidebar.rowDetail.handle":false,
+        "composer.favoriteModels":[],
+        "composer.favoriteProjects":["other"]
+    }));
+    let refresh = Incoming {
+        document: &remote,
+        edits: &edits,
+    };
+    refresh.apply(&mut state);
+    assert_eq!(state.grouping, Grouping::Machine);
+    assert_eq!(state.pinned, ["local".to_owned()].into());
+    assert!(!state.row_details.contains(&RowDetail::Handle));
+    assert!(refresh.models().is_none());
+    assert!(refresh.list(PROJECTS).is_none());
+}
+
+#[test]
+fn loading_model_history_is_not_a_favorite_edit_and_peer_reset_clears_only_favorites() {
+    let mut before = Values::default();
+    before.favorites(&[], None);
+    let mut after = Values::default();
+    after.favorites(&[], Some(json!([{"harnessID":"h","modelValue":"m"}])));
+    let mut edits = Changes::default();
+    before
+        .record(after, &Preferences::default(), &mut edits)
+        .unwrap();
+    assert!(edits.is_empty());
+    let remote =
+        document(json!({"composer.favoriteModels":null, "composer.favoriteProjects":null}));
+    let refresh = Incoming {
+        document: &remote,
+        edits: &edits,
+    };
+    assert_eq!(refresh.models(), Some(json!([])));
+    assert_eq!(refresh.list(PROJECTS), Some(vec![]));
+}

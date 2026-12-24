@@ -8,7 +8,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::{Page, ProjectPicker};
+use super::{Entry, Page, Peers, ProjectPicker};
 use crate::{
     ProjectEvent,
     menu::{self, Target},
@@ -21,6 +21,7 @@ impl Render for ProjectPicker {
             Page::Projects => self.projects(cx).into_any_element(),
             Page::Opening => self.opening(cx).into_any_element(),
             Page::Add(add) => add.clone().into_any_element(),
+            Page::Checkout(sheet) => sheet.clone().into_any_element(),
             Page::Location(location) => location.clone().into_any_element(),
         }
     }
@@ -28,6 +29,12 @@ impl Render for ProjectPicker {
 
 impl ProjectPicker {
     fn projects(&self, cx: &Context<Self>) -> impl IntoElement {
+        let partial = matches!(self.peers, Peers::Loaded { partial: true });
+        let reload = if partial {
+            "Some machines didn’t respond. Reload projects"
+        } else {
+            "Reload Projects"
+        };
         menu::bindings(menu_sheet(), cx)
             .child(
                 row()
@@ -38,10 +45,10 @@ impl ProjectPicker {
                             .flex_1()
                             .child(search(&self.search, cx).aria_label("Search projects")),
                     )
-                    .when(self.combined() || self.error.is_some(), |view| {
+                    .when(self.combined() || partial || self.error.is_some(), |view| {
                         view.child(
-                            tool("reload-projects", IconName::RefreshCw, "Reload Projects")
-                                .disabled(self.loading.is_some())
+                            tool("reload-projects", IconName::RefreshCw, reload)
+                                .disabled(self.busy())
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.reload(window, cx)),
                                 ),
@@ -49,7 +56,7 @@ impl ProjectPicker {
                     }),
             )
             .child(self.list(cx))
-            .when(self.loading.is_some(), |view| {
+            .when(self.busy(), |view| {
                 view.child(spinner("Loading projects…", cx))
             })
             .when_some(self.error.as_ref(), |view, message| {
@@ -61,8 +68,12 @@ impl ProjectPicker {
     fn opening(&self, cx: &Context<Self>) -> impl IntoElement {
         menu::bindings(sheet(), cx)
             .track_focus(&self.opening_focus)
-            .child(heading("Run location"))
-            .when(self.loading.is_some(), |view| {
+            .child(heading(match self.entry {
+                Entry::Checkout(_) => "Set Up Project",
+                Entry::AddProject { .. } => "Add Project",
+                _ => "Run location",
+            }))
+            .when(self.busy(), |view| {
                 view.child(spinner("Loading project…", cx))
             })
             .when_some(self.error.as_ref(), |view, message| {
@@ -78,7 +89,7 @@ impl ProjectPicker {
                     )
                     .child(
                         button("retry-open", "Try Again")
-                            .disabled(self.loading.is_some())
+                            .disabled(self.busy() || !self.routes.current.live())
                             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
                     ),
             )
@@ -127,10 +138,9 @@ impl ProjectPicker {
             .when(count > 0, |view| {
                 view.child(list).child(Scrollbar::vertical(&matches.scroll))
             })
-            .when(
-                count == 0 && self.loading.is_none() && self.error.is_none(),
-                |view| view.child(caption("No matching projects", cx).text_center()),
-            )
+            .when(count == 0 && !self.busy() && self.error.is_none(), |view| {
+                view.child(caption("No matching projects", cx).text_center())
+            })
     }
 
     fn project_row(&self, index: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -138,16 +148,33 @@ impl ProjectPicker {
         let key = SharedString::from(choice.key.clone());
         let click = key.clone();
         let weak = cx.weak_entity();
-        let project = choice.project(&self.catalog);
+        let project = choice.project();
+        let member = choice.member(self.machine_id());
+        let missing = project.is_some() && member.is_none();
         let (name, path, image) = match project {
             None => ("No project", "", IconName::Folders),
-            Some(project) => (project.name.as_str(), project.path(), IconName::Folder),
+            Some(project) => (
+                project.name.as_str(),
+                member.map_or("", |p| p.path()),
+                IconName::Folder,
+            ),
         };
         let active = self.choices.matches.active() == Some(index);
-        let label = if path.is_empty() {
+        let description = if missing {
+            let machine = self
+                .routes
+                .current
+                .name
+                .as_deref()
+                .unwrap_or("this machine");
+            format!("Set up on {machine}")
+        } else {
+            path.to_owned()
+        };
+        let label = if description.is_empty() {
             name.into()
         } else {
-            format!("{name}  {path}")
+            format!("{name}  {description}")
         };
         let (star, action) = if choice.favorite {
             (IconName::StarOff, "Remove from Favorites")
@@ -156,10 +183,13 @@ impl ProjectPicker {
         };
         menu_choice(key.clone(), label, image, choice.selected, active, cx)
             .aria_label(name.to_owned())
-            .aria_description(path.to_owned())
+            .aria_description(description)
             .aria_value(if choice.favorite { "Favorite" } else { "" })
             .child(div().min_w_0().truncate().child(name.to_owned()))
             .child(div().flex_1())
+            .when(missing, |item| {
+                item.child(caption("Set Up…", cx).flex_none())
+            })
             .when(self.combined() && !path.is_empty(), |item| {
                 item.child(
                     caption(path.to_owned(), cx)
@@ -168,7 +198,7 @@ impl ProjectPicker {
                 )
             })
             .when(
-                self.combined() && project.is_some_and(|p| p.is_git()),
+                self.combined() && member.is_some_and(|p| p.is_git()),
                 |item| item.child(icon(IconName::ChevronRight, 12.)),
             )
             .child(self.star(index, star, action, cx))
@@ -250,6 +280,23 @@ impl ProjectPicker {
                         }),
                     )
                     .on_click(cx.listener(|this, _, window, cx| this.footer_action(window, cx))),
+            )
+            .when(
+                !self.combined() && self.routes.current.name.is_some(),
+                |view| {
+                    let target = self.routes.current.clone();
+                    view.child(
+                        tool("add-project", IconName::Plus, "Add Project…").on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                if matches!(this.page, Page::Projects)
+                                    && target.same(&this.routes.current)
+                                {
+                                    this.emit_add_target(cx);
+                                }
+                            },
+                        )),
+                    )
+                },
             )
             .when(self.combined(), |view| {
                 view.child(

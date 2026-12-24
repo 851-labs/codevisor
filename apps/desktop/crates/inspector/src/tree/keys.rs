@@ -133,9 +133,12 @@ impl Tree {
 
     pub(super) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.message = None;
-        if self.form.take().is_none() && self.model.searching {
-            self.search.update(cx, |s, cx| s.set_value("", window, cx));
-            self.search(cx);
+        if self.form.take().is_none() {
+            self.show_search = false;
+            if self.model.searching {
+                self.search.update(cx, |s, cx| s.set_value("", window, cx));
+                self.search(cx);
+            }
         }
         self.focus.focus(window, cx);
         cx.notify();
@@ -171,7 +174,9 @@ impl Tree {
             }
             return;
         } else if let Some(command) = Command::key(stroke, stroke.modifiers.secondary(cx)) {
-            self.perform_key(command, window, cx);
+            if !event.is_held || command != Command::Delete {
+                self.perform_key(command, window, cx);
+            }
         } else {
             return;
         }
@@ -196,11 +201,7 @@ impl Tree {
                     self.begin(Edit::Rename(path.to_owned()), window, cx);
                 }
             }
-            Command::Delete => {
-                if let Some(path) = self.model.selection.iter().next() {
-                    self.delete(self.model.targets(path), window, cx);
-                }
-            }
+            Command::Delete => self.delete(window, cx),
             Command::Type(text) => {
                 if let Some(index) = self.model.find(self.typed.append(text)) {
                     self.reveal(index, false, cx);

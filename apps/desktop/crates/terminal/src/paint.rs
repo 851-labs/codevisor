@@ -8,7 +8,7 @@ use alacritty_terminal::{
 };
 use gpui::{
     App, Bounds, Font, FontFallbacks, Global, Hsla, Pixels, Point, StrikethroughStyle, TextAlign,
-    TextRun, UnderlineStyle, Window, fill, font, outline, point, px, size,
+    TextRun, TextSystem, UnderlineStyle, Window, fill, font, outline, point, px, size,
 };
 use gpui_component::ActiveTheme;
 
@@ -20,15 +20,67 @@ use crate::{
 };
 
 pub(super) const FONT_SIZE: f32 = 13.0 * 0.9;
+const BACKGROUND_OPACITY: f32 = 0.01;
 
-struct TerminalFont {
-    face: Font,
-    metrics: gpui::Size<Pixels>,
+#[derive(Clone)]
+pub(super) struct TerminalFont {
+    pub face: Font,
+    pub metrics: gpui::Size<Pixels>,
 }
 impl Global for TerminalFont {}
 
-pub(super) fn font_family(cx: &App) -> gpui::SharedString {
-    cx.global::<TerminalFont>().face.family.clone()
+impl TerminalFont {
+    pub fn configured(&self, families: &[String], system: &TextSystem) -> Self {
+        let face = self.configured_face(families, |candidate| {
+            let id = system.resolve_font(candidate);
+            system
+                .get_font_for_id(id)
+                .is_some_and(|resolved| resolved.family == candidate.family)
+        });
+        face.map_or_else(|| self.clone(), |face| Self::measure(face, system))
+    }
+
+    fn configured_face(
+        &self,
+        families: &[String],
+        available: impl Fn(&Font) -> bool,
+    ) -> Option<Font> {
+        let mut names = families.iter();
+        let mut face = names
+            .by_ref()
+            .map(|name| font(name.clone()))
+            .find(available)?;
+        let symbols = self
+            .face
+            .fallbacks
+            .iter()
+            .flat_map(FontFallbacks::fallback_list);
+        let mut fallbacks = Vec::new();
+        for family in names
+            .map(String::as_str)
+            .chain([self.face.family.as_str()])
+            .chain(symbols.map(String::as_str))
+        {
+            if family != face.family.as_str() && !fallbacks.iter().any(|name| name == family) {
+                fallbacks.push(family.to_owned());
+            }
+        }
+        face.fallbacks = Some(FontFallbacks::from_fonts(fallbacks));
+        Some(face)
+    }
+
+    fn measure(face: Font, system: &TextSystem) -> Self {
+        let id = system.resolve_font(&face);
+        let advance = system
+            .advance(id, px(FONT_SIZE), 'M')
+            .map_or(px(7.), |s| s.width);
+        let height =
+            system.ascent(id, px(FONT_SIZE)).abs() + system.descent(id, px(FONT_SIZE)).abs();
+        Self {
+            face,
+            metrics: size(advance, height),
+        }
+    }
 }
 
 pub(super) fn register_fonts(cx: &mut App) {
@@ -62,14 +114,7 @@ pub(super) fn register_fonts(cx: &mut App) {
     face.fallbacks = Some(FontFallbacks::from_fonts(vec![
         "Symbols Nerd Font Mono".into(),
     ]));
-    let system = cx.text_system();
-    let id = system.resolve_font(&face);
-    let advance = system
-        .advance(id, px(FONT_SIZE), 'M')
-        .map_or(px(7.), |s| s.width);
-    let height = system.ascent(id, px(FONT_SIZE)).abs() + system.descent(id, px(FONT_SIZE)).abs();
-    let metrics = size(advance, height);
-    cx.set_global(TerminalFont { face, metrics });
+    cx.set_global(TerminalFont::measure(face, cx.text_system()));
 }
 
 #[derive(Clone, Copy, Default)]
@@ -81,16 +126,7 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
-    pub fn measure(bounds: Bounds<Pixels>, font_size: f32, window: &Window, cx: &App) -> Self {
-        Self::fit(
-            bounds,
-            cx.global::<TerminalFont>().metrics,
-            font_size,
-            window.scale_factor(),
-        )
-    }
-
-    fn fit(
+    pub fn fit(
         bounds: Bounds<Pixels>,
         metrics: gpui::Size<Pixels>,
         font_size: f32,
@@ -139,9 +175,12 @@ pub(super) struct Grid<'a> {
 }
 
 impl Grid<'_> {
-    pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    pub fn paint(&self, bounds: Bounds<Pixels>, face: &Font, window: &mut Window, cx: &mut App) {
         let palette = Palette::new(Theme::current(cx), &self.screen.colors);
-        window.paint_quad(fill(bounds, palette.background()));
+        window.paint_quad(fill(
+            bounds,
+            palette.background().opacity(BACKGROUND_OPACITY),
+        ));
         for (row, cells) in self
             .screen
             .cells
@@ -169,13 +208,13 @@ impl Grid<'_> {
                     window.paint_quad(fill(rect, style.background));
                 }
                 if !style.flags.contains(Flags::HIDDEN) {
-                    style.text(&cells[col..end], rect, self.geometry, window, cx);
+                    style.text(&cells[col..end], rect, self.geometry, face, window, cx);
                 }
                 style.draw_cursor(rect, window);
                 col = end;
             }
         }
-        self.overlay(&palette, window, cx);
+        self.overlay(&palette, face, window, cx);
     }
 
     fn style(&self, cell: &Cell, row: usize, col: usize, palette: &Palette) -> Style {
@@ -190,8 +229,15 @@ impl Grid<'_> {
                 || (cell.flags.contains(Flags::WIDE_CHAR)
                     && range.contains(CellPoint::new(at.line, Column(col + 1))))
         }) {
-            foreground = palette.background();
-            background = palette.get(Color::Named(NamedColor::Foreground));
+            foreground = self
+                .screen
+                .settings
+                .selection_foreground
+                .map_or_else(|| palette.background(), |rgb| palette.get(Color::Spec(rgb)));
+            background = self.screen.settings.selection_background.map_or_else(
+                || palette.get(Color::Named(NamedColor::Foreground)),
+                |rgb| palette.get(Color::Spec(rgb)),
+            );
         } else if cell.flags.contains(Flags::DIM) {
             foreground = background.blend(foreground.opacity(0.5));
         }
@@ -228,7 +274,7 @@ impl Grid<'_> {
         }
     }
 
-    fn overlay(&self, palette: &Palette, window: &mut Window, cx: &mut App) {
+    fn overlay(&self, palette: &Palette, face: &Font, window: &mut Window, cx: &mut App) {
         let composing = !self.ime.text.is_empty();
         let (text, underlined, opacity) = if composing {
             (self.ime.text.replace(['\r', '\n'], " "), true, 1.)
@@ -245,7 +291,7 @@ impl Grid<'_> {
         window.paint_quad(fill(area, palette.background()));
         let run = TextRun {
             len: text.len(),
-            font: cx.global::<TerminalFont>().face.clone(),
+            font: face.clone(),
             color,
             background_color: None,
             strikethrough: None,
@@ -296,6 +342,7 @@ impl Style {
         cells: &[Cell],
         rect: Bounds<Pixels>,
         geometry: Geometry,
+        face: &Font,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -323,7 +370,7 @@ impl Style {
         if text.is_empty() {
             return;
         }
-        let mut font = cx.global::<TerminalFont>().face.clone();
+        let mut font = face.clone();
         if self.flags.contains(Flags::BOLD) {
             font = font.bold();
         }

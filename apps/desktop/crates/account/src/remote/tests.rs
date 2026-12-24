@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
+mod reconnect;
+
 struct Fixture {
     _dir: TempDir,
     store: Store,
@@ -34,17 +36,29 @@ impl Fixture {
     }
 
     fn start(&mut self, id: &str) -> Arc<Attempt> {
-        let machine = self.roster.get(id).unwrap();
+        self.start_route(id, None)
+    }
+
+    fn start_route(&mut self, id: &str, sandbox: Option<&str>) -> Arc<Attempt> {
+        let machine = self.roster.registration(id).unwrap();
         let mut work = None;
+        assert!(matches!(
+            self.remotes.select(machine, sandbox, |attempt| {
+                work = Some(attempt);
+                Task::ready(())
+            }),
+            Some(Selection::Started)
+        ));
+        work.expect("machine should be selectable")
+    }
+
+    fn reject(&mut self, id: &str, sandbox: Option<&str>) {
+        let machine = self.roster.registration(id).unwrap();
         assert!(
             self.remotes
-                .select(machine, |attempt| {
-                    work = Some(attempt);
-                    Task::ready(())
-                })
+                .select(machine, sandbox, |_| panic!("unexpected dial"))
                 .is_none()
         );
-        work.expect("machine should be selectable")
     }
 
     fn connected(&mut self, id: &str) -> oneshot::Receiver<()> {
@@ -94,15 +108,17 @@ async fn selection_reuses_a_remote_client_and_sign_out_releases_every_bridge_onc
     assert_eq!(f.remotes.status(machine_a), Status::Connecting);
     assert!(
         f.remotes
-            .select(machine_a, |_| panic!("duplicate dial"))
+            .select(machine_a, None, |_| panic!("duplicate dial"))
             .is_none()
     );
     let (connection, mut first) = connection();
     let opened = f.remotes.finish(&attempt, Ok(connection)).unwrap();
-    let selected = f
+    let Some(Selection::Open(selected)) = f
         .remotes
-        .select(machine_a, |_| panic!("unexpected redial"))
-        .unwrap();
+        .select(machine_a, None, |_| panic!("unexpected redial"))
+    else {
+        panic!("expected bridge reuse")
+    };
     for event in [opened, selected] {
         let printed = format!("{event:?}");
         assert!(!printed.contains("127.0.0.1") && !printed.contains("bridge-only"));
@@ -143,7 +159,7 @@ async fn only_the_affected_bridge_is_revoked_on_route_change_offline_or_removal(
     assert_eq!(next.try_recv(), Err(TryRecvError::Closed));
     assert!(
         f.remotes
-            .select(f.roster.get("A").unwrap(), |_| panic!("offline dial"))
+            .select(f.roster.get("A").unwrap(), None, |_| panic!("offline dial"))
             .is_none()
     );
     assert_eq!(second.try_recv(), Err(TryRecvError::Empty));
@@ -178,18 +194,27 @@ async fn changed_key_revokes_immediately_and_requires_persisted_review_before_re
     assert!(f.remotes.review(current).is_none());
     assert!(
         f.remotes
-            .select(current, |_| panic!("unverified dial"))
+            .select(current, None, |_| panic!("unverified dial"))
             .is_none()
     );
     f.remotes.pins = f.store.clone().reconcile(&f.roster, None).await;
     assert_eq!(f.remotes.status(current), Status::KeyChanged);
     assert!(
         f.remotes
-            .select(current, |_| panic!("untrusted dial"))
+            .select(current, None, |_| panic!("untrusted dial"))
             .is_none()
     );
     let review = f.remotes.review(current).unwrap();
-    f.remotes.pins = f.remotes.pins.as_ref().unwrap().confirm(review).await;
+    let confirmed = f
+        .remotes
+        .pins
+        .as_ref()
+        .unwrap()
+        .confirm(review.clone())
+        .await
+        .unwrap();
+    f.remotes.reviewed(&f.roster, &review, confirmed);
+    assert_eq!(f.remotes.reconnect_candidates(&f.roster, None), ["A"]);
     let dial = f.start("A");
     assert_eq!(dial.pin, machine("A", 2)["publicKey"]);
 }
@@ -201,20 +226,19 @@ async fn late_success_cannot_reopen_a_cancelled_attempt_even_after_the_original_
     let stale = f.start("A");
     let mut replacement = initial.clone();
     replacement["serverId"] = json!("replacement");
-    assert!(f.change(replacement).is_empty());
+    disconnected(f.change(replacement), &["A"]);
     assert!(f.change(initial).is_empty());
     let current = f.start("A");
     let (late, mut closed) = connection();
     assert!(f.remotes.finish(&stale, Ok(late)).is_none());
     assert_eq!(closed.try_recv(), Err(TryRecvError::Closed));
-    assert!(
-        f.remotes
-            .finish(&current, Err(anyhow::anyhow!("transport error")))
-            .is_none()
-    );
+    assert!(matches!(
+        f.remotes.finish(&current, Err(anyhow::anyhow!("transport error"))),
+        Some(AccountEvent::DisconnectRemote(id)) if id == "A"
+    ));
     assert_eq!(f.remotes.status(f.roster.get("A").unwrap()), Status::Retry);
     let retry = f.start("A");
-    assert!(f.remotes.close().is_empty());
+    disconnected(f.remotes.close(), &["A"]);
     let (late, mut closed) = connection();
     assert!(f.remotes.finish(&retry, Ok(late)).is_none());
     assert_eq!(closed.try_recv(), Err(TryRecvError::Closed));
@@ -241,7 +265,7 @@ async fn the_picker_offers_only_routes_permitted_by_the_authenticated_welcome() 
         assert!(matches!(f.remotes.status(target), Status::Unavailable(_)));
         assert!(
             f.remotes
-                .select(target, |_| panic!("unapproved route"))
+                .select(target, None, |_| panic!("unapproved route"))
                 .is_none()
         );
     }
@@ -257,7 +281,7 @@ async fn changing_the_relay_map_or_direct_path_permission_revokes_existing_route
     assert!(f.remotes.reconcile(&f.roster).is_empty());
     assert!(
         f.remotes
-            .select(f.roster.get("B").unwrap(), |_| panic!(
+            .select(f.roster.get("B").unwrap(), None, |_| panic!(
                 "direct path without consent"
             ))
             .is_none()
@@ -271,11 +295,101 @@ async fn changing_the_relay_map_or_direct_path_permission_revokes_existing_route
     assert_eq!(second.try_recv(), Err(TryRecvError::Closed));
     let stale = f.start("A");
     f.remotes.configure(config("off", 7843));
-    assert!(f.remotes.reconcile(&f.roster).is_empty());
+    disconnected(f.remotes.reconcile(&f.roster), &["A"]);
     assert!(f.remotes.finish(&stale, Ok(connection().0)).is_none());
     assert!(
         f.remotes
-            .select(f.roster.get("A").unwrap(), |_| panic!("tunnel disabled"))
+            .select(f.roster.get("A").unwrap(), None, |_| panic!(
+                "tunnel disabled"
+            ))
             .is_none()
     );
+}
+
+fn sandbox(id: &str, key: u8, owner: &str) -> Value {
+    let mut device = machine(id, key);
+    device["ephemeral"] = json!({"provider":"daytona","ownerDeviceId":owner});
+    device
+}
+
+#[tokio::test]
+async fn a_sandbox_bridge_requires_an_explicit_one_to_one_device_mapping() {
+    let cloud = sandbox("A", 1, "codevisor-cloud");
+    let mut f = Fixture::new(json!([cloud, sandbox("B", 2, "host"), machine("host", 3)])).await;
+    f.reject("host", Some("box"));
+    for invalid in [None, Some(""), Some(" "), Some(".."), Some("a/b")] {
+        f.reject("A", invalid);
+    }
+
+    let attempt = f.start_route("A", Some("box"));
+    f.reject("B", Some("box"));
+    let (bridge, mut closed) = connection();
+    assert!(matches!(f.remotes.finish(&attempt, Ok(bridge)),
+        Some(AccountEvent::ConnectRemote {machine_id,..}) if machine_id == "A"));
+    assert!(f.remotes.reconcile(&f.roster).is_empty());
+    f.reject("A", None);
+    f.reject("A", Some("another"));
+    f.reject("B", Some("box"));
+    let device = f.roster.registration("A").unwrap();
+    assert!(
+        matches!(f.remotes.select(device, Some("box"), |_| panic!("duplicate dial")),
+        Some(Selection::Open(AccountEvent::ConnectRemote { machine_id,.. })) if machine_id == "A")
+    );
+
+    disconnected(f.change(sandbox("A", 1, "host")), &["A"]);
+    assert_eq!(closed.try_recv(), Err(TryRecvError::Closed));
+    f.reject("A", Some("box"));
+    let next = f.start_route("B", Some("box"));
+    f.roster.apply(Change::Remove("host".into()));
+    disconnected(f.remotes.reconcile(&f.roster), &["B"]);
+    assert!(f.roster.registration("B").is_none());
+    assert!(f.remotes.finish(&next, Ok(connection().0)).is_none());
+}
+
+#[tokio::test]
+async fn access_tracks_verified_changes_including_hidden_sandboxes_and_excludes_the_local_server() {
+    let mut f = Fixture::new(json!([
+        machine("local", 1),
+        machine("remote", 2),
+        sandbox("box", 3, "local")
+    ]))
+    .await;
+    let access = |f: &Fixture| f.remotes.access(&f.roster, Some("local")).unwrap();
+    assert_eq!(access(&f).local_device_id.as_deref(), Some("local"));
+    assert!(access(&f).changed_keys.is_empty());
+
+    f.change(machine("local", 4));
+    f.change(machine("remote", 5));
+    f.change(sandbox("box", 6, "local"));
+    assert!(access(&f).changed_keys.is_empty());
+    f.reject("box", Some("sandbox"));
+    f.remotes.pins = f.store.clone().reconcile(&f.roster, None).await;
+    assert_eq!(
+        access(&f).changed_keys,
+        ["box".to_owned(), "remote".to_owned()].into()
+    );
+    f.reject("box", Some("sandbox"));
+    let box_device = f.roster.registration("box").unwrap();
+    let review = f.remotes.review(box_device).unwrap();
+    f.remotes.pins = f.remotes.pins.as_ref().unwrap().confirm(review).await;
+    assert_eq!(access(&f).changed_keys, ["remote".to_owned()].into());
+    f.reject("box", None);
+    assert_eq!(
+        f.start_route("box", Some("sandbox")).pin,
+        machine("box", 6)["publicKey"]
+    );
+}
+
+#[tokio::test]
+async fn access_requires_a_live_enabled_endpoint_and_readable_trust_store() {
+    let mut f = Fixture::new(json!([machine("A", 1)])).await;
+    assert!(f.remotes.close().is_empty());
+    assert!(f.remotes.access(&f.roster, None).is_none());
+    f.remotes.configure(config("off", 7842));
+    assert!(f.remotes.access(&f.roster, None).is_none());
+    f.remotes.configure(config("on", 7842));
+    assert!(f.remotes.access(&f.roster, None).is_some());
+    f.remotes.pins = Err(crate::Problem::Network);
+    assert!(f.remotes.access(&f.roster, None).is_none());
+    f.reject("A", None);
 }

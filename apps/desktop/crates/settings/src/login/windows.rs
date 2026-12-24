@@ -1,5 +1,7 @@
 use super::NAME;
 
+const DRIVE_FIXED: u32 = 3;
+
 struct RunValue {
     key: &'static str,
     name: &'static str,
@@ -7,7 +9,7 @@ struct RunValue {
 }
 
 impl RunValue {
-    fn for_executable(path: &str) -> Option<Self> {
+    fn for_executable(path: &str, drive_type: impl FnOnce(&[u16; 4]) -> u32) -> Option<Self> {
         let path = path.strip_prefix(r"\\?\").unwrap_or(path);
         let [drive, b':', b'\\', ..] = path.as_bytes() else {
             return None;
@@ -24,7 +26,11 @@ impl RunValue {
         }
 
         let command = format!("\"{path}\"");
-        (command.encode_utf16().count() <= 260).then_some(Self {
+        let root = [u16::from(*drive), u16::from(b':'), u16::from(b'\\'), 0];
+        if command.encode_utf16().count() > 260 || drive_type(&root) != DRIVE_FIXED {
+            return None;
+        }
+        Some(Self {
             key: r"Software\Microsoft\Windows\CurrentVersion\Run",
             name: NAME,
             command,
@@ -43,10 +49,18 @@ mod registry {
         types::ToRegValue,
     };
 
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+
     pub(in crate::login) fn run(request: Request, executable: &Path) -> State {
-        let Some(mut value) = executable.to_str().and_then(RunValue::for_executable) else {
+        let candidate = executable.to_str().and_then(|path| {
+            RunValue::for_executable(path, |root| unsafe { GetDriveTypeW(root.as_ptr()) })
+        });
+        let Some(mut value) = candidate else {
             return State::Ineligible(
-                "Install codevisor-desktop.exe in a Codevisor Rust Alpha folder on a local drive to enable Open at login.",
+                "Install codevisor-desktop.exe in a Codevisor Rust Alpha folder on a fixed local drive to enable Open at login.",
             );
         };
         request.apply(&mut value)
@@ -91,6 +105,7 @@ mod tests {
     fn startup_value_contains_only_the_quoted_alpha_executable() {
         let value = RunValue::for_executable(
             r"\\?\C:\Program Files\Codevisor Rust Alpha\codevisor-desktop.exe",
+            |_| DRIVE_FIXED,
         )
         .unwrap();
         assert_eq!(value.name, "Codevisor Rust Alpha");
@@ -102,21 +117,38 @@ mod tests {
     }
 
     #[test]
+    fn only_a_verified_fixed_drive_can_supply_the_login_command() {
+        let path = r"Z:\Codevisor Rust Alpha\codevisor-desktop.exe";
+        for kind in [0, 1, 2, 3, 4, 5, 6] {
+            let value = RunValue::for_executable(path, |root| {
+                assert_eq!(String::from_utf16(root).unwrap(), "Z:\\\0");
+                kind
+            });
+            assert_eq!(value.is_some(), kind == 3, "drive type {kind}");
+        }
+    }
+
+    #[test]
     fn invalid_commands_never_reach_the_registry() {
         for path in [
             r"codevisor-desktop.exe",
+            r"\\server\share\Codevisor Rust Alpha\codevisor-desktop.exe",
+            r"\\?\UNC\server\share\Codevisor Rust Alpha\codevisor-desktop.exe",
             r"C:\Program Files\Codevisor\Codevisor.exe",
             r"C:\Users\dev\Downloads\codevisor-desktop.exe",
             r"C:\checkout\packages\automation\dist\codevisor-desktop.exe",
             r#"C:\prefix" --arg "\Codevisor Rust Alpha\codevisor-desktop.exe"#,
             "C:\\bad\npath\\Codevisor Rust Alpha\\codevisor-desktop.exe",
         ] {
-            assert!(RunValue::for_executable(path).is_none(), "{path}");
+            assert!(
+                RunValue::for_executable(path, |_| DRIVE_FIXED).is_none(),
+                "{path}"
+            );
         }
         let long = format!(
             r"C:\{}\Codevisor Rust Alpha\codevisor-desktop.exe",
             "🦀".repeat(120)
         );
-        assert!(RunValue::for_executable(&long).is_none());
+        assert!(RunValue::for_executable(&long, |_| DRIVE_FIXED).is_none());
     }
 }

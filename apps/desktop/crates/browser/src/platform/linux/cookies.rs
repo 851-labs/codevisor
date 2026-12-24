@@ -5,7 +5,8 @@ use webkit2gtk::CookieManagerExt;
 
 impl WebView {
     fn manager(&self) -> Result<webkit2gtk::CookieManager> {
-        self.web
+        self.page
+            .web
             .website_data_manager()
             .and_then(|m| m.cookie_manager())
             .context("No cookie store")

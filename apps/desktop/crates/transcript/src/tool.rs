@@ -1,4 +1,4 @@
-use crate::{api::Attachment, output::Output};
+use crate::{api::Attachment, output::Output, plugin::PluginApp};
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 use std::sync::Arc;
@@ -6,13 +6,20 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub(crate) struct Tool {
     pub id: String,
+    pub task_id: Option<String>,
+    pub has_input: bool,
+    pub continues: bool,
+    pub prompt: Option<Arc<str>>,
+    pub message: Option<Arc<str>>,
     pub title: String,
     pub kind: String,
     pub status: String,
+    pub bot_step: Option<crate::bot_history::Step>,
     pub exit_code: Option<i64>,
     pub added: u64,
     pub removed: u64,
     pub parts: Vec<Part>,
+    pub apps: Vec<PluginApp>,
     pub generated: Option<Attachment>,
     pub deferred: Option<Arc<Value>>,
 }
@@ -31,14 +38,30 @@ impl Tool {
         let kind = string(payload, "kind");
         let title = payload["title"]
             .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(if kind.is_empty() { "Tool" } else { &kind })
-            .to_owned();
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(if kind.is_empty() { "Tool" } else { &kind });
+        let title = if matches!(kind.as_str(), "agent" | "subagent") {
+            payload["rawInput"]["description"]
+                .as_str()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| title.strip_prefix("Agent: ").unwrap_or(title))
+        } else {
+            title
+        };
         let mut tool = Self {
             id: string(payload, "toolCallId"),
-            title,
+            task_id: payload["_meta"]["codevisorSubagent"]["taskId"]
+                .as_str()
+                .filter(|id| !id.trim().is_empty())
+                .map(str::to_owned),
+            has_input: !payload["rawInput"].is_null(),
+            continues: payload["_meta"]["codevisorSubagent"]["continues"] == true,
+            prompt: payload["rawInput"]["prompt"].as_str().map(Arc::from),
+            message: payload["rawInput"]["message"].as_str().map(Arc::from),
+            title: title.to_owned(),
             kind,
             status: string(payload, "status"),
+            bot_step: None,
             exit_code: payload["exitCode"].as_i64(),
             added: 0,
             removed: 0,
@@ -47,6 +70,7 @@ impl Tool {
                 .filter(|v| !v.is_null())
                 .map(|_| Arc::new(payload.clone())),
             parts: Vec::new(),
+            apps: Vec::new(),
             generated: generated_image(payload),
         };
         for location in array(&payload["locations"]) {
@@ -230,6 +254,29 @@ impl Tool {
 
     pub fn settled(&self) -> bool {
         matches!(self.status.as_str(), "completed" | "failed" | "cancelled")
+    }
+
+    pub fn is_agent(&self, has_children: bool) -> bool {
+        has_children || matches!(self.kind.as_str(), "agent" | "subagent")
+    }
+
+    pub fn deferred_field(&self, name: &str) -> bool {
+        self.deferred
+            .as_ref()
+            .and_then(|p| p["detailResource"]["fields"].as_array())
+            .is_some_and(|fields| fields.iter().any(|field| field["name"] == name))
+    }
+
+    pub fn agent_candidate(&self) -> bool {
+        self.is_agent(false) || self.task_id.is_some() || self.deferred_field("_meta")
+    }
+
+    pub fn is_header(&self) -> bool {
+        !self.has_input
+            && self.task_id.is_none()
+            && self.parts.is_empty()
+            && self.generated.is_none()
+            && self.apps.is_empty()
     }
 }
 

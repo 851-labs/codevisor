@@ -192,7 +192,7 @@ impl Commands {
                 Command::Compact,
             );
         }
-        if self.fork && availability.has_agent && !availability.running {
+        if self.fork && availability.has_agent && !availability.running && !config.is_side_chat {
             add("fork", "Continue this chat in a new chat", Command::Fork);
         }
         let mut prefixed = Vec::new();

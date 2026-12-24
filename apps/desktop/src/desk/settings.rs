@@ -1,9 +1,39 @@
 use super::{Desk, DeskEvent};
-use crate::{appearance, overlay::Overlay};
-use desktop_machines::{MachineEvent, MachinesPane};
-use desktop_settings::{SettingsEvent, SettingsPane};
-use desktop_terminal::TerminalPane;
-use gpui::{Context, Focusable, Window, prelude::*};
+mod scene;
+use crate::shell::Routes;
+use desktop_chat::ManageHarnesses;
+use desktop_core::ConnectionId;
+use desktop_machines::MachineEvent;
+use desktop_settings::{SettingsPane, SettingsTab};
+use gpui::{Context, Entity, Window};
+pub(crate) use scene::{Event, Scene};
+
+#[derive(Clone)]
+pub(crate) enum Request {
+    Open,
+    Tab(SettingsTab),
+    Project(String),
+    Accounts { machine: String, harness: String },
+    Claude,
+    DesktopSetup,
+}
+
+impl Routes {
+    pub(super) fn configure_settings(
+        &self,
+        desk: &Desk,
+        settings: &mut SettingsPane,
+        cx: &mut Context<SettingsPane>,
+    ) {
+        settings.set_machine_routes(self.settings_peers(desk.machine_id(), &desk.client), cx);
+        let local = if desk.client.is_remote() {
+            self.local.clone()
+        } else {
+            Some(desk.client.clone())
+        };
+        settings.set_voice_client(local, cx);
+    }
+}
 
 impl Desk {
     pub fn set_cloud(
@@ -16,7 +46,7 @@ impl Desk {
         if let Some(view) = self.machines_view.as_ref().and_then(|weak| weak.upgrade()) {
             view.update(cx, |v, cx| v.set_cloud_session(self.cloud.clone(), cx));
         }
-        if let Some(view) = &self.settings_view {
+        if let Some(view) = self.settings_pane() {
             view.update(cx, |v, cx| {
                 v.set_cloud_session(self.account_session.clone(), cx)
             });
@@ -25,125 +55,160 @@ impl Desk {
     }
 
     pub fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = &self.settings_view {
-            view.read(cx).focus_handle(cx).focus(window, cx);
-        } else {
-            self.focus_current(window, cx);
-        }
+        self.focus_current(window, cx);
     }
 
-    pub(super) fn settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = &self.settings_view {
-            view.update(cx, |v, cx| {
-                v.set_cloud_session(self.account_session.clone(), cx)
-            });
-            self.overlay = Some(Overlay::new(view.clone(), 880., 650.));
-            cx.notify();
-            return;
-        }
-        let view = cx.new(|cx| SettingsPane::new(self.client.clone(), w, cx));
-        let preferences = self.profile.read(cx).preferences.settings.clone();
-        view.update(cx, |v, cx| {
-            v.set_preferences(preferences, cx);
-            v.set_cloud_session(self.account_session.clone(), cx);
-        });
-        cx.subscribe_in(&view, w, |this, view, e: &SettingsEvent, w, cx| {
-            match e {
-                SettingsEvent::Account => cx.emit(DeskEvent::Account),
-                SettingsEvent::Close => this.dismiss(w, cx),
-                SettingsEvent::Changed | SettingsEvent::Theme(_) => {
-                    let preferences = view.read(cx).preferences().clone();
-                    if let SettingsEvent::Theme(theme) = e {
-                        appearance::set(theme, cx);
-                    }
-                    let was_enabled = this.profile.read(cx).preferences.settings.system_notifications_enabled;
-                    if !was_enabled && preferences.system_notifications_enabled {
-                        this.notifications.prepare_authorization_if_needed(&preferences);
-                    }
-                    this.profile.update(cx, |profile, _| {
-                        profile.preferences.settings = preferences;
-                        profile.save();
-                    });
-                }
-                SettingsEvent::Machines | SettingsEvent::Sandboxes => {
-                    this.machines(matches!(e, SettingsEvent::Sandboxes), w, cx)
-                }
-                SettingsEvent::Terminal(key) => {
-                    let term = cx.new(|cx| {
-                        TerminalPane::new(this.client.clone(), key.clone(), String::new(), w, cx)
-                    });
-                    term.update(cx, |v, cx| v.focus(w, cx));
-                    this.overlay = Some(Overlay::new(term, 760., 480.));
-                }
-                SettingsEvent::DeleteAppData => {
-                    this.dismiss(w, cx);
-                    cx.emit(DeskEvent::Reset);
-                }
-                SettingsEvent::TestNotification => {
-                    this.dismiss(w, cx);
-                    let manager = this.notifications.clone();
-                    let preferences = this.profile.read(cx).preferences.settings.clone();
-                    desktop_ui::run(
-                        cx,
-                        async move {
-                            let kind = super::ChatAttentionKind::Finished;
-                            Ok(manager.send_test_notification(kind, &preferences).await)
-                        },
-                        |this, result, cx| {
-                            if !matches!(result, Ok(true)) {
-                                this.notice = Some(
-                                    "Unable to send the test notification. Check system notification permissions.".into()
-                                );
-                                cx.notify();
-                            }
-                        },
-                    ).detach();
-                }
-            }
-            cx.notify();
-        })
-        .detach();
-        self.settings_view = Some(view.clone());
-        self.overlay = Some(Overlay::new(view, 880., 650.));
-        cx.notify();
+    pub(super) fn settings_pane(&self) -> Option<Entity<SettingsPane>> {
+        self.settings_view.as_ref()?.upgrade()
     }
 
-    fn machines(&mut self, sandboxes: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| MachinesPane::new(self.client.clone(), sandboxes, w, cx));
-        if let Some(session) = self.cloud.clone() {
-            view.update(cx, |v, cx| v.set_cloud_session(Some(session), cx));
-        }
+    pub(super) fn connect_harness_settings<T: gpui::EventEmitter<ManageHarnesses> + 'static>(
+        view: &gpui::Entity<T>,
+        connection: impl Fn(&T) -> Option<ConnectionId> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.subscribe_in(
-            &view,
-            w,
-            |this, _, event: &MachineEvent, w, cx| match event {
-                MachineEvent::Close => this.settings(w, cx),
-                MachineEvent::Changed => this.refresh(),
-                MachineEvent::Connect(url, token) => {
-                    this.dismiss(w, cx);
-                    cx.emit(DeskEvent::Connect(url.clone(), token.clone()));
-                }
-                MachineEvent::OpenWorkspace(id) => {
-                    this.dismiss(w, cx);
-                    this.pick_workspace(id, w, cx);
-                }
-                MachineEvent::Desktop(id) => {
-                    this.dismiss(w, cx);
-                    #[cfg(feature = "screen")]
-                    if id == this.machine_id() && this.workspace().is_some() {
-                        this.create(super::workspace::Tab::display(false), None, w, cx);
-                        return;
-                    }
-                    this.notice = Some(format!(
-                        "Open a workspace on {id} with screen sharing enabled."
-                    ));
+            view,
+            window,
+            move |this, view, event: &ManageHarnesses, window, cx| {
+                if this.visible && !this.modal_open() {
+                    this.manage_harnesses(
+                        connection(view.read(cx)),
+                        event.harness_id.as_deref(),
+                        window,
+                        cx,
+                    );
                 }
             },
         )
         .detach();
-        view.read(cx).focus_handle(cx).focus(w, cx);
-        self.machines_view = Some(view.downgrade());
-        self.overlay = Some(Overlay::new(view, 880., 650.));
-        cx.notify();
+    }
+
+    pub(super) fn manage_harnesses(
+        &mut self,
+        connection: Option<ConnectionId>,
+        id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let request = if let Some(harness) = id {
+            let Some(machine) = connection.and_then(|key| self.machine_for(key)) else {
+                return;
+            };
+            Request::Accounts {
+                machine: machine.id.clone(),
+                harness: harness.to_owned(),
+            }
+        } else {
+            Request::Tab(SettingsTab::Harnesses)
+        };
+        self.show_settings(request, window, cx);
+    }
+
+    pub fn setup_settings(
+        &mut self,
+        tab: SettingsTab,
+        sign_in: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_settings(
+            if sign_in {
+                Request::Claude
+            } else {
+                Request::Tab(tab)
+            },
+            w,
+            cx,
+        );
+    }
+
+    pub(super) fn refresh_features(&self, cx: &mut Context<Self>) {
+        self.features
+            .update(cx, |features, cx| features.refresh(cx));
+    }
+
+    pub(crate) fn connected_agents(&self, cx: &gpui::App) -> bool {
+        self.features.read(cx).connected_agents()
+    }
+
+    pub(crate) fn refresh_updates(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let alpha = self
+            .profile
+            .read(cx)
+            .preferences
+            .settings
+            .alpha_updates_enabled;
+        self.update_fetch = Some(desktop_ui::run(
+            cx,
+            async move { desktop_settings::UpdateSummary::fetch(&client, alpha).await },
+            |this, result, cx| {
+                this.update_fetch = None;
+                if let Ok(updates) = result
+                    && this.updates != updates
+                {
+                    this.updates = updates;
+                    cx.notify();
+                }
+            },
+        ));
+    }
+
+    pub(super) fn show_updates(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.setup_settings(SettingsTab::Updates, false, w, cx);
+    }
+
+    pub fn settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.show_settings(Request::Open, w, cx);
+    }
+
+    pub(super) fn show_settings(
+        &mut self,
+        request: Request,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.overlay.is_some() {
+            self.dismiss(w, cx);
+        }
+        cx.emit(DeskEvent::Settings(request));
+    }
+
+    pub(super) fn machines(&mut self, sandboxes: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.setup_settings(
+            if sandboxes {
+                SettingsTab::Sandboxes
+            } else {
+                SettingsTab::Machines
+            },
+            false,
+            w,
+            cx,
+        );
+    }
+
+    pub(super) fn desktop_setup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.show_settings(Request::DesktopSetup, w, cx);
+    }
+
+    pub(crate) fn machine_destination(
+        &mut self,
+        event: &MachineEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MachineEvent::OpenWorkspace(id) if self.nav.workspace(id).is_some() => {
+                self.pick_workspace(id, w, cx)
+            }
+            MachineEvent::Desktop(id) if id == self.machine_id() => self.open_desktop(w, cx),
+            MachineEvent::Desktop(_) => {
+                self.notice = Some("Connect to that machine to open its desktop.".into());
+                cx.notify();
+            }
+            _ => {}
+        }
     }
 }

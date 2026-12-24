@@ -5,7 +5,7 @@ use super::{
     workspace::Tab,
 };
 use crate::{
-    layout::NewTab,
+    layout::LocalTab,
     picker::{Item, Pick, Picker},
 };
 use desktop_core::Client;
@@ -38,7 +38,7 @@ struct Offer {
 #[derive(Clone)]
 enum Choice {
     BuiltIn(Command),
-    Plugin(Tab),
+    Plugin(Box<Tab>),
 }
 
 fn offers(plugins: Vec<Plugin>) -> Vec<(String, Tab)> {
@@ -69,6 +69,7 @@ fn offers(plugins: Vec<Plugin>) -> Vec<(String, Tab)> {
 pub(super) struct Blank {
     picker: Entity<Picker>,
     choices: Vec<Choice>,
+    loading: Option<gpui::Task<()>>,
 }
 
 impl EventEmitter<Choice> for Blank {}
@@ -106,29 +107,38 @@ impl Blank {
             }
         })
         .detach();
-        run(
-            cx,
-            async move { client.get::<Vec<Plugin>>("/v1/mcps").await },
-            |this, result, cx| {
-                let Ok(plugins) = result else {
-                    return;
-                };
-                let mut items = Vec::new();
-                for (title, tab) in offers(plugins) {
-                    items.push(Item::new(title, "").icon(IconName::Puzzle));
-                    this.choices.push(Choice::Plugin(tab));
-                }
-                this.picker
-                    .update(cx, |picker, cx| picker.extend(items, cx));
-                cx.notify();
-            },
-        )
-        .detach();
         let choices = actions
             .iter()
             .map(|(command, _, _)| Choice::BuiltIn(*command))
             .collect();
-        Self { picker, choices }
+        let mut view = Self {
+            picker,
+            choices,
+            loading: None,
+        };
+        view.refresh_plugins(client, cx);
+        view
+    }
+
+    pub(super) fn refresh_plugins(&mut self, client: Client, cx: &mut Context<Self>) {
+        self.loading = Some(run(
+            cx,
+            async move { client.get::<Vec<Plugin>>("/v1/mcps").await },
+            |this, result, cx| {
+                this.loading = None;
+                this.choices
+                    .retain(|choice| matches!(choice, Choice::BuiltIn(_)));
+                let builtins = this.choices.len();
+                let mut items = Vec::new();
+                for (title, tab) in offers(result.unwrap_or_default()) {
+                    items.push(Item::new(title, "").icon(IconName::Puzzle));
+                    this.choices.push(Choice::Plugin(Box::new(tab)));
+                }
+                this.picker
+                    .update(cx, |picker, cx| picker.replace_after(builtins, items, cx));
+                cx.notify();
+            },
+        ));
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -174,13 +184,13 @@ impl Desk {
             move |this, _, choice: &Choice, window, cx| {
                 if this
                     .current()
-                    .is_none_or(|pane| pane.id != id || !NewTab::matches(pane))
+                    .is_none_or(|pane| pane.id != id || !LocalTab::is_blank(pane))
                 {
                     return;
                 }
                 match choice {
                     Choice::BuiltIn(command) => this.tab(*command, window, cx),
-                    Choice::Plugin(tab) => this.create(tab.clone(), None, window, cx),
+                    Choice::Plugin(tab) => this.create((**tab).clone(), None, window, cx),
                 }
             },
         )
@@ -195,7 +205,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         let Some(ws) = self.state.selected.clone() else {
-            self.go(None, w, cx);
+            self.navigate(None, w, cx);
             return;
         };
         if direction.is_none() && self.current().is_some_and(|p| p.pane_type == "browser") {
@@ -203,20 +213,19 @@ impl Desk {
             return;
         }
         let split = direction.and_then(|d| Some((self.current()?.id.clone(), d)));
-        self.record_history();
         let Some(layout) = self.state.layouts.get_mut(&ws) else {
             return;
         };
-        let tab = NewTab::new(&ws);
+        let tab = LocalTab::new(&ws);
         let split = split
             .as_ref()
             .map(|(id, direction)| (id.as_str(), *direction));
-        if let Err(reason) = layout.add_blank(&tab, split, true) {
+        if let Err(reason) = layout.add_local(&tab, split, true) {
             self.notice = Some(reason.into());
             return;
         }
-        self.state.new_tabs.push(tab);
-        self.reconcile();
+        self.state.local_tabs.push(tab);
+        self.reconcile(w, cx);
         self.show(true, w, cx);
         self.save(cx);
     }

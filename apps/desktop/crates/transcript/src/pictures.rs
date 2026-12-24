@@ -1,272 +1,226 @@
 use crate::{
-    TranscriptPane,
-    media::{ATTACHMENTS, attachment_id},
+    attachment::{File, Preview},
+    media::{Link, attachment_id, attachment_name, in_document, leaf, link},
+    previews::Thumbnails,
 };
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use desktop_core::{Client, checked, segment};
-use gpui::{
-    App, Context, Entity, Image, ImageCacheError, ImageFormat, ImageSource, RenderImage,
-    SvgRenderer, Task, prelude::*,
-};
-use std::{
-    collections::{HashSet, VecDeque},
-    sync::Arc,
-    time::Duration,
-};
+use desktop_core::{Client, segment};
+use desktop_media::preview;
+use gpui::{Entity, Image, ImageCacheError, ImageFormat, ImageSource, RenderImage};
+use std::sync::Arc;
 
 const IMAGE_LIMIT: usize = 32 * 1024 * 1024;
-const MAX_PREVIEWS: usize = 96;
-const CACHE_BYTES: usize = 64 * 1024 * 1024;
-static LOAD_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Source {
     File(String),
+    Path { session: String, path: String },
     Inline(Arc<str>),
+    Device(preview::DeviceFile),
 }
 
 impl Source {
-    pub fn path(id: &str, thumbnail: bool) -> Result<String> {
-        ensure!(crate::media::valid_id(id), "Invalid attachment");
-        let suffix = if thumbnail { "?preview=1" } else { "" };
-        Ok(format!("/v1/files/{}{suffix}", segment(id)))
-    }
-
-    pub async fn response(client: &Client, id: &str, thumbnail: bool) -> Result<reqwest::Response> {
-        let path = Self::path(id, thumbnail)?;
-        checked(client.request(reqwest::Method::GET, &path)?.send().await?).await
-    }
-
-    pub async fn bytes(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
-        ensure!(
-            response
-                .content_length()
-                .is_none_or(|length| length <= limit as u64),
-            "File too large to preview"
-        );
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            ensure!(
-                bytes.len() + chunk.len() <= limit,
-                "File too large to preview"
-            );
-            bytes.extend_from_slice(&chunk);
+    pub fn markdown(target: &str) -> Option<Self> {
+        if let Some(id) = attachment_id(target) {
+            return Some(Self::File(id));
         }
-        Ok(bytes)
+        inline_payload(target)?;
+        Some(Self::Inline(target.into()))
     }
 
-    pub async fn image(&self, client: &Client, thumbnail: bool) -> Result<Image> {
+    pub fn url(&self) -> Result<String> {
         match self {
-            Self::Inline(uri) => inline_image(uri),
             Self::File(id) => {
-                let response = Self::response(client, id, thumbnail).await?;
-                let mime = response
-                    .headers()
-                    .get("content-type")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or_default()
-                    .to_owned();
-                decode(&mime, Self::bytes(response, IMAGE_LIMIT).await?)
+                ensure!(crate::media::valid_id(id), "Invalid attachment");
+                Ok(format!("/v1/files/{}", segment(id)))
             }
+            Self::Path { path, session } => {
+                ensure!(!path.is_empty() && !session.is_empty(), "Invalid file path");
+                Ok(format!(
+                    "/v1/fs/file?path={}&sessionId={}",
+                    segment(path),
+                    segment(session)
+                ))
+            }
+            Self::Inline(_) | Self::Device(_) => anyhow::bail!("No server location for this file"),
         }
     }
 
-    pub async fn load(self, client: Client, thumbnail: bool, svg: SvgRenderer) -> Result<Picture> {
-        let _slot = LOAD_SLOTS.acquire().await?;
-        let image =
-            tokio::time::timeout(Duration::from_secs(30), self.image(&client, thumbnail)).await??;
-        tokio::task::spawn_blocking(move || {
-            Ok(Picture {
-                render: image.to_image_data(svg)?,
-                original: Arc::new(image),
-            })
-        })
-        .await?
+    pub async fn bytes(&self, client: &Client, limit: u64) -> Result<Vec<u8>> {
+        match self {
+            Self::Device(file) => file.bytes(limit).await,
+            Self::Inline(uri) => {
+                let image = inline_image(uri)?;
+                ensure!(image.bytes.len() as u64 <= limit, "Image too large");
+                Ok(image.bytes)
+            }
+            _ => preview::bytes(preview::fetch(client, &self.url()?).await?, limit).await,
+        }
+    }
+
+    pub async fn thumbnail(self, name: String, client: Client) -> Result<Arc<RenderImage>> {
+        if let Self::Inline(uri) = self {
+            return render_inline(uri).await;
+        }
+        preview::inline(&client, &self.url()?, &name).await
     }
 }
 
-pub(crate) struct Picture {
-    pub render: Arc<RenderImage>,
-    pub original: Arc<Image>,
+pub(crate) async fn render_inline(uri: Arc<str>) -> Result<Arc<RenderImage>> {
+    tokio::task::spawn_blocking(move || {
+        let image = inline_image(&uri)?;
+        render_image(&image.bytes, image.format == ImageFormat::Svg)
+    })
+    .await?
+}
+
+pub(crate) async fn clipboard_image(
+    file: File,
+    client: Client,
+    loaded: Option<Arc<RenderImage>>,
+) -> Result<arboard::ImageData<'static>> {
+    let image = if let Some(image) = loaded {
+        image
+    } else if let Source::Inline(uri) = file.source {
+        render_inline(uri).await?
+    } else {
+        let Preview::Media(kind) = file.preview else {
+            anyhow::bail!("Not an image");
+        };
+        let data = file.source.bytes(&client, IMAGE_LIMIT as u64).await?;
+        tokio::task::spawn_blocking(move || render_image(&data, kind == preview::Kind::Svg))
+            .await??
+    };
+    tokio::task::spawn_blocking(move || pixels(&image)).await?
+}
+
+fn pixels(image: &RenderImage) -> Result<arboard::ImageData<'static>> {
+    let size = image.size(0);
+    let mut bytes = image
+        .as_bytes(0)
+        .ok_or_else(|| anyhow::anyhow!("No image to copy"))?
+        .to_vec();
+    for pixel in bytes.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Ok(arboard::ImageData {
+        width: size.width.0 as usize,
+        height: size.height.0 as usize,
+        bytes: bytes.into(),
+    })
+}
+
+fn render_image(bytes: &[u8], vector: bool) -> Result<Arc<RenderImage>> {
+    if vector {
+        preview::vector(bytes, 2048)
+    } else {
+        preview::raster(bytes)
+    }
+}
+
+fn inline_payload(uri: &str) -> Option<(ImageFormat, &str)> {
+    let (mime, data) = uri.strip_prefix("data:")?.split_once(";base64,")?;
+    let format = ImageFormat::from_mime_type(mime.split(';').next()?)?;
+    (!data.is_empty() && data.len() <= IMAGE_LIMIT).then_some((format, data))
 }
 
 pub(crate) fn inline_image(uri: &str) -> Result<Image> {
-    let (mime, b64) = uri
-        .strip_prefix("data:image/")
-        .and_then(|s| s.split_once(";base64,"))
-        .ok_or_else(|| anyhow::anyhow!("Unsupported image"))?;
-    ensure!(b64.len() <= IMAGE_LIMIT, "Image too large");
-    decode(&format!("image/{mime}"), STANDARD.decode(b64)?)
+    let (format, data) =
+        inline_payload(uri).ok_or_else(|| anyhow::anyhow!("Unsupported image or invalid size"))?;
+    Ok(Image::from_bytes(format, STANDARD.decode(data)?))
 }
 
-fn decode(mime: &str, bytes: Vec<u8>) -> Result<Image> {
-    let format = if bytes.starts_with(b"\x89PNG") {
-        ImageFormat::Png
-    } else if bytes.starts_with(b"\xff\xd8") {
-        ImageFormat::Jpeg
-    } else if bytes.starts_with(b"GIF8") {
-        ImageFormat::Gif
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        ImageFormat::Webp
-    } else {
-        ImageFormat::from_mime_type(mime.split(';').next().unwrap_or_default())
-            .ok_or_else(|| anyhow::anyhow!("Unknown image type"))?
-    };
-    Ok(Image::from_bytes(format, bytes))
+pub(crate) fn markdown_image(
+    cache: &Entity<Thumbnails>,
+    row: &str,
+    target: &str,
+    files: &[File],
+) -> ImageSource {
+    cached_image(cache, row, markdown_target(target, files))
 }
 
-pub(crate) type Loaded = Result<Arc<RenderImage>, ImageCacheError>;
-struct Entry {
-    source: Source,
-    result: Option<Loaded>,
-    waiting: HashSet<String>,
-    last_draw: u64,
-    _task: Task<()>,
+pub(crate) fn document_image(
+    cache: &Entity<Thumbnails>,
+    document: &Source,
+    target: &str,
+) -> ImageSource {
+    let key = document_target(document, target);
+    cached_image(cache, "lightbox", key)
 }
 
-impl Entry {
-    fn release(self, cx: &mut App) {
-        if let Some(Ok(image)) = self.result {
-            cx.drop_image(image, None);
-        }
+fn document_target(document: &Source, target: &str) -> Option<(Source, String)> {
+    if matches!(document, Source::Device(_)) && !target.starts_with("data:") {
+        return None;
     }
-    fn cost(&self) -> usize {
-        let Some(Ok(image)) = &self.result else {
-            return 0;
-        };
-        let size = image.size(0);
-        (size.width.0 as usize)
-            .saturating_mul(size.height.0 as usize)
-            .saturating_mul(4)
-            .saturating_mul(image.frame_count())
-    }
+    markdown_target(target, &[]).or_else(|| relative_image(document, target))
 }
 
-pub(crate) struct Thumbnails {
-    client: Client,
-    entries: VecDeque<Entry>,
-    draw: u64,
-    bytes: usize,
-}
-
-struct LoadedRows(HashSet<String>);
-impl gpui::EventEmitter<LoadedRows> for Thumbnails {}
-
-impl Thumbnails {
-    pub fn new(client: Client, cx: &mut Context<TranscriptPane>) -> Entity<Self> {
-        let cache = cx.new(|cx: &mut Context<Self>| {
-            cx.on_release(|cache, cx| {
-                for entry in cache.entries.drain(..) {
-                    entry.release(cx);
-                }
-            })
-            .detach();
-            Self {
-                client,
-                entries: VecDeque::new(),
-                draw: 0,
-                bytes: 0,
-            }
-        });
-        cx.subscribe(&cache, |pane, _, loaded: &LoadedRows, cx| {
-            for (index, row) in pane.rows.iter().enumerate() {
-                if loaded.0.contains(row.id()) {
-                    pane.list.remeasure_items(index..index + 1);
-                }
-            }
-            cx.notify();
-        })
-        .detach();
-        cache
-    }
-
-    pub fn begin_draw(&mut self, cx: &mut App) {
-        self.trim(cx);
-        self.draw += 1;
-    }
-
-    pub fn poster(&self, source: &Source) -> Option<Arc<RenderImage>> {
-        self.entries
+fn markdown_target(target: &str, files: &[File]) -> Option<(Source, String)> {
+    if let Some(id) = attachment_id(target) {
+        let source = Source::File(id);
+        let name = files
             .iter()
-            .find(|entry| entry.source == *source)?
-            .result
-            .as_ref()?
-            .as_ref()
-            .ok()
-            .cloned()
+            .find(|file| file.source == source)
+            .map(|file| file.name.clone())
+            .or_else(|| attachment_name(target))
+            .unwrap_or_default();
+        return Some((source, name));
     }
-
-    pub fn get(&mut self, source: Source, row: &str, cx: &mut Context<Self>) -> Option<Loaded> {
-        if let Some(index) = self.entries.iter().position(|entry| entry.source == source) {
-            let mut entry = self.entries.remove(index)?;
-            entry.last_draw = self.draw;
-            if entry.result.is_none() && !entry.waiting.contains(row) {
-                entry.waiting.insert(row.into());
-            }
-            let result = entry.result.clone();
-            self.entries.push_back(entry);
-            return result;
-        }
-        let key = source.clone();
-        let work = source
-            .clone()
-            .load(self.client.clone(), true, cx.svg_renderer());
-        let task = desktop_ui::run(cx, work, move |cache, result, cx| {
-            if let Some(entry) = cache.entries.iter_mut().find(|entry| entry.source == key) {
-                entry.result = Some(result.map(|picture| picture.render).map_err(Into::into));
-                cache.bytes = cache.bytes.saturating_add(entry.cost());
-                cx.emit(LoadedRows(std::mem::take(&mut entry.waiting)));
-                cache.trim(cx);
-            }
-        });
-        self.entries.push_back(Entry {
-            source,
-            result: None,
-            waiting: HashSet::from([row.to_owned()]),
-            last_draw: self.draw,
-            _task: task,
-        });
-        self.trim(cx);
-        None
+    if !target.starts_with("data:") {
+        return None;
     }
-
-    fn trim(&mut self, cx: &mut App) {
-        while let Some(entry) = evict(&mut self.entries, self.draw, &mut self.bytes) {
-            entry.release(cx);
-        }
+    if let Some(file) = files
+        .iter()
+        .find(|file| matches!(&file.source, Source::Inline(uri) if uri.as_ref() == target))
+    {
+        return Some((file.source.clone(), file.name.clone()));
     }
+    Some((Source::markdown(target)?, String::new()))
 }
 
-fn evict(entries: &mut VecDeque<Entry>, draw: u64, bytes: &mut usize) -> Option<Entry> {
-    if (entries.len() <= MAX_PREVIEWS && *bytes <= CACHE_BYTES)
-        || entries.front()?.last_draw == draw
+fn relative_image(document: &Source, target: &str) -> Option<(Source, String)> {
+    let Source::Path {
+        session,
+        path: document,
+    } = document
+    else {
+        return None;
+    };
+    let Link::File { path, .. } = link(target)? else {
+        return None;
+    };
+    if path.starts_with(['/', '\\', '~'])
+        || path.contains(':')
+        || path.split(['/', '\\']).any(|part| part == "..")
     {
         return None;
     }
-    let entry = entries.pop_front()?;
-    *bytes = bytes.saturating_sub(entry.cost());
-    Some(entry)
+    let name = leaf(&path)?;
+    if !preview::Kind::media(name)?.is_picture() {
+        return None;
+    }
+    Some((
+        Source::Path {
+            session: session.clone(),
+            path: in_document(document, &path)?,
+        },
+        name.to_owned(),
+    ))
 }
 
-pub(crate) fn markdown_image(cache: &Entity<Thumbnails>, row: &str, target: &str) -> ImageSource {
-    if !target.starts_with(ATTACHMENTS)
-        && (target.starts_with("https://") || target.starts_with("http://"))
-    {
-        return ImageSource::from(target.to_owned());
-    }
-    let source = attachment_id(target).map(Source::File).or_else(|| {
-        target
-            .starts_with("data:image/")
-            .then(|| Source::Inline(target.into()))
-    });
+fn cached_image(
+    cache: &Entity<Thumbnails>,
+    row: &str,
+    key: Option<(Source, String)>,
+) -> ImageSource {
     let cache = cache.clone();
     let row = row.to_owned();
     ImageSource::Custom(Arc::new(move |_, cx| {
-        let Some(source) = &source else {
+        let Some(key) = &key else {
             return Some(Err(ImageCacheError::Asset("Unsupported image".into())));
         };
-        cache.update(cx, |cache, cx| cache.get(source.clone(), &row, cx))
+        cache.update(cx, |cache, cx| cache.get(key.clone(), &row, cx))
     }))
 }
 
@@ -275,38 +229,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_large_table_cannot_evict_its_own_pending_previews() {
-        let mut entries = (0..MAX_PREVIEWS + 2)
-            .map(|n| Entry {
-                source: Source::File(n.to_string()),
-                result: None,
-                last_draw: 1,
-                waiting: HashSet::new(),
-                _task: Task::ready(()),
-            })
-            .collect::<VecDeque<_>>();
-        let mut bytes = 0;
-        assert!(evict(&mut entries, 1, &mut bytes).is_none());
-        entries[2].last_draw = 2;
-        assert_eq!(
-            evict(&mut entries, 2, &mut bytes).unwrap().source,
-            Source::File("0".into())
-        );
-        assert_eq!(
-            evict(&mut entries, 2, &mut bytes).unwrap().source,
-            Source::File("1".into())
-        );
-        assert!(evict(&mut entries, 2, &mut bytes).is_none());
-        bytes = CACHE_BYTES + 1;
-        assert!(evict(&mut entries, 2, &mut bytes).is_none());
-        assert!(evict(&mut entries, 3, &mut bytes).is_some());
+    fn clipboard_pixels_are_straight_rgba_and_leave_the_viewer_unchanged() {
+        let mut image = tiny_skia::Pixmap::new(2, 1).unwrap();
+        image.pixels_mut()[0] = tiny_skia::ColorU8::from_rgba(255, 0, 0, 128).premultiply();
+        let rendered = preview::raster(&image.encode_png().unwrap()).unwrap();
+        let clipboard = pixels(&rendered).unwrap();
+        assert_eq!((clipboard.width, clipboard.height), (2, 1));
+        assert_eq!(clipboard.bytes.as_ref(), &[255, 0, 0, 128, 0, 0, 0, 0]);
+        assert_eq!(&rendered.as_bytes(0).unwrap()[..4], &[0, 0, 255, 128]);
     }
 
-    #[test]
-    fn inline_png_reaches_the_renderer_and_unsupported_data_is_rejected() {
+    #[tokio::test]
+    async fn inline_png_reaches_the_renderer_and_unsupported_data_is_rejected() {
         let uri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-        let image = inline_image(uri).unwrap();
-        let rendered = image.to_image_data(SvgRenderer::new(Arc::new(()))).unwrap();
+        let rendered = render_inline(uri.into()).await.unwrap();
         assert_eq!(rendered.size(0).width.0, 1);
         assert_eq!(rendered.size(0).height.0, 1);
         for invalid in [
@@ -319,16 +255,100 @@ mod tests {
     }
 
     #[test]
-    fn thumbnail_and_original_use_distinct_server_routes_with_one_encoded_id() {
+    fn original_routes_encode_ids_and_session_paths_without_accepting_preview_overrides() {
         let id = attachment_id("https://attachments.codevisor.invalid/a%20b%23c?name=image.png")
             .unwrap();
-        assert_eq!(
-            Source::path(&id, true).unwrap(),
-            "/v1/files/a%20b%23c?preview=1"
-        );
-        assert_eq!(Source::path(&id, false).unwrap(), "/v1/files/a%20b%23c");
+        assert_eq!(Source::File(id).url().unwrap(), "/v1/files/a%20b%23c");
         for invalid in ["..", "a/b", "a\\b", "a\0b"] {
-            assert!(Source::path(invalid, false).is_err());
+            assert!(Source::File(invalid.into()).url().is_err());
         }
+        let source = Source::Path {
+            session: "a+b".into(),
+            path: "a?foo&preview=1".into(),
+        };
+        assert_eq!(
+            source.url().unwrap(),
+            "/v1/fs/file?path=a%3Ffoo%26preview%3D1&sessionId=a%2Bb"
+        );
+        assert!(
+            Source::Inline("data:image/png;base64,QQ==".into())
+                .url()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_device_document_can_render_inline_images_without_fetching_other_files() {
+        let path = if cfg!(windows) {
+            r"C:\picked\guide.md"
+        } else {
+            "/picked/guide.md"
+        };
+        let document = Source::Device(preview::DeviceFile::selected(path.into()).unwrap());
+        for target in [
+            "assets/photo.png",
+            "file:///picked/photo.png",
+            "https://attachments.codevisor.invalid/image?name=photo.png",
+            "https://example.invalid/external.png",
+            "data:text/html;base64,QQ==",
+        ] {
+            assert!(document_target(&document, target).is_none(), "{target}");
+        }
+        let uri = "data:image/png;base64,QQ==";
+        let (source, _) = document_target(&document, uri).unwrap();
+        assert_eq!(source, Source::Inline(uri.into()));
+    }
+
+    #[test]
+    fn only_path_documents_can_load_images_from_their_own_directory() {
+        let document = Source::Path {
+            session: "one".into(),
+            path: "docs/guide.md".into(),
+        };
+        let (source, name) = relative_image(&document, "./assets/hello%20world.png").unwrap();
+        assert_eq!(name, "hello world.png");
+        assert_eq!(
+            source.url().unwrap(),
+            "/v1/fs/file?path=docs%2Fassets%2Fhello%20world.png&sessionId=one"
+        );
+        assert!(relative_image(&Source::File("saved".into()), "image.png").is_none());
+        for target in [
+            "../sibling.png",
+            "%2e%2e/other.svg",
+            "folder%5C..%5Cother.jpg",
+            "/etc/secret.png",
+            "~/secret.png",
+            "file:///tmp/private.png",
+            r"C:\Windows\secret.png",
+            r"\\server\share\secret.png",
+            "//server/image.png",
+            "https://example.org/external.svg",
+            "http://localhost/file.jpg",
+            "photo.png?url=https://example.org/test.png",
+            "docs/page.html",
+            "dir/film.mp4",
+            "file.svg:stream",
+        ] {
+            assert!(relative_image(&document, target).is_none(), "{target}");
+        }
+    }
+
+    #[test]
+    fn markdown_can_only_load_inline_images_and_codevisor_file_ids() {
+        for uri in [
+            "https://example.org/track.png",
+            "https://attachments.codevisor.invalid.example.org/evil.png",
+            "http://localhost/other",
+            "file:///tmp/foo.png",
+            "//other/image",
+            "data:text/html;base64,QQ==",
+            "https://attachments.codevisor.invalid/%2e%2e",
+        ] {
+            assert!(Source::markdown(uri).is_none(), "{uri}");
+        }
+        assert_eq!(
+            Source::markdown("https://attachments.codevisor.invalid/a?name=foo.png"),
+            Some(Source::File("a".into()))
+        );
     }
 }

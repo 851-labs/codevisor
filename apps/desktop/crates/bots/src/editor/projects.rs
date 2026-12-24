@@ -1,19 +1,24 @@
+mod sources;
+
+use super::review::{Confirmed, Review};
 use super::{Editor, Operation, Target};
 use crate::{
     BotEvent,
     conversation::Bot,
-    projects::{self, AddProject, Project},
+    projects::{self, AddProject, Choice, CloneRepository, Project, Registered, Transfer},
     sheet,
 };
 use desktop_ui::{column, icon, muted, row, run};
 use gpui::{Anchor, App, Context, Div, Window, prelude::*, px};
 use gpui_component::{
-    ActiveTheme, Disableable, Sizable,
+    ActiveTheme, Disableable, Sizable, WindowExt,
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
+    notification::Notification,
     spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
+pub(super) use sources::Peer;
 
 fn selected_projects<'a>(
     bot: &'a Bot,
@@ -42,10 +47,12 @@ fn selected_projects<'a>(
 
 impl Editor {
     pub(super) fn load_projects(&mut self, cx: &mut Context<Self>) {
-        let client = self.client.clone();
+        let Some(route) = self.machine.clone() else {
+            return;
+        };
         self.project_list = Some(run(
             cx,
-            async move { Project::list(&client).await },
+            async move { Project::list(&route).await },
             |editor, result, _| {
                 editor.project_list = None;
                 match result {
@@ -74,12 +81,12 @@ impl Editor {
         }
         sheet::section("Projects")
             .child(rows)
-            .child(row().w_full().justify_end().child(self.add_menu(bot, cx)))
+            .child(row().w_full().justify_end().child(self.add_menu(cx)))
     }
 
     fn empty_projects(&self, cx: &App) -> Div {
         let line = row().min_h(px(38.));
-        if self.project_list.is_some() {
+        if self.setup.is_some() || self.project_list.is_some() {
             return line.child(Spinner::new().small());
         }
         let description = match &self.projects {
@@ -114,102 +121,210 @@ impl Editor {
                 .label("Remove")
                 .accessibility_label(format!("Remove {name}"))
                 .tooltip(format!("Remove {name} from this bot"))
-                .disabled(self.operation.is_some())
-                .on_click(
-                    cx.listener(move |editor, _, _, cx| editor.change_project(&project, false, cx)),
-                ),
+                .disabled(self.operation.is_some() || self.projects.is_none())
+                .on_click(cx.listener(move |editor, _, window, cx| {
+                    if let Some(project) = editor
+                        .projects
+                        .iter()
+                        .flatten()
+                        .find(|p| p.id.eq_ignore_ascii_case(&project))
+                        .cloned()
+                    {
+                        editor.review_project(project, false, window, cx);
+                    }
+                })),
         )
     }
 
-    fn add_menu(&self, bot: &Bot, cx: &Context<Self>) -> impl gpui::IntoElement {
+    fn add_menu(&self, cx: &Context<Self>) -> impl gpui::IntoElement {
         let editor = cx.weak_entity();
-        let choices: Vec<_> = self
-            .projects
-            .iter()
-            .flatten()
-            .filter(|project| project.eligible() && !bot.has_project(&project.id))
-            .map(|project| (project.id.clone(), project.name.clone()))
-            .collect();
         Button::new("add-project")
             .small()
             .label("Add Project")
             .dropdown_caret(true)
-            .disabled(self.operation.is_some() || self.project_list.is_some())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
-                for (id, name) in &choices {
-                    let id = id.clone();
+            .disabled(self.operation.is_some() || self.projects.is_none())
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, cx| {
+                let Some(view) = editor.upgrade() else {
+                    return menu;
+                };
+                let view = view.read(cx);
+                for choice in view.available_projects() {
                     let editor = editor.clone();
-                    menu = menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
-                        let _ =
-                            editor.update(cx, |editor, cx| editor.change_project(&id, true, cx));
+                    let name = &choice.project.name;
+                    let mut label = name.clone();
+                    let mut enabled = true;
+                    if let Some(source) = choice.source.as_deref().and_then(|id| view.source(id)) {
+                        enabled = choice.project.remote().is_some();
+                        let action = if enabled {
+                            "Set Up…"
+                        } else {
+                            "No shareable Git remote"
+                        };
+                        label = format!("{name} · {} · {action}", source.name());
+                    }
+                    menu = menu.item(PopupMenuItem::new(label).disabled(!enabled).on_click(
+                        move |_, window, cx| {
+                            let _ = editor.update(cx, |editor, cx| {
+                                editor.pick_project(choice.clone(), window, cx)
+                            });
+                        },
+                    ));
+                }
+                if view.peers.iter().any(|p| p.loading.is_some()) {
+                    menu = menu.label("Loading projects from other machines…");
+                }
+                for peer in view
+                    .peers
+                    .iter()
+                    .filter(|p| p.projects.is_none() && p.loading.is_none())
+                {
+                    let editor = editor.clone();
+                    let id = peer.route.id().to_owned();
+                    let label = format!("Retry loading projects from {}", peer.route.name());
+                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                        let _ = editor.update(cx, |editor, cx| {
+                            if let Some(peer) = editor.peers.iter_mut().find(|p| p.route.id() == id)
+                            {
+                                *peer = Peer::load(peer.route.clone(), cx);
+                                cx.notify();
+                            }
+                        });
                     }));
                 }
                 let editor = editor.clone();
                 menu.scrollable(true).max_h(px(340.)).separator().item(
-                    PopupMenuItem::new("New Project…").on_click(move |_, window, cx| {
-                        let _ = editor.update(cx, |editor, cx| editor.new_project(window, cx));
-                    }),
+                    PopupMenuItem::new("New Project…")
+                        .disabled(view.fleet_loading.is_some())
+                        .on_click(move |_, window, cx| {
+                            let _ = editor.update(cx, |editor, cx| editor.new_project(window, cx));
+                        }),
                 )
             })
     }
 
-    fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let registered = self
-            .projects
-            .iter()
-            .flatten()
-            .flat_map(|p| &p.locations)
-            .map(|location| location.folder_path.clone())
-            .collect();
-        let view = AddProject::open(
-            self.client.clone(),
-            self.machine_name().to_string(),
-            registered,
+    fn pick_project(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = choice.source else {
+            return self.review_project(choice.project, true, window, cx);
+        };
+        let (Some(route), Some(target)) = (self.source(&source), self.machine.clone()) else {
+            return;
+        };
+        if self.operation.is_some() || choice.project.remote().is_none() {
+            return;
+        }
+        if let Err(error) = route.check_transfer_to(&target) {
+            self.fail(error);
+            cx.notify();
+            return;
+        }
+        let transfer = Transfer {
+            source: route.clone(),
+            project: choice.project,
+        };
+        let sheet = CloneRepository::open(target, Some(transfer), window, cx);
+        cx.subscribe_in(
+            &sheet,
             window,
-            cx,
-        );
-        cx.subscribe(&view, |editor, _, project: &Project, cx| {
-            cx.emit(BotEvent::Changed);
-            if !project.eligible() {
-                editor.error = Some(format!(
-                    "{} isn't a git repository, so a bot can't use it.",
-                    project.name
-                ));
-                cx.notify();
-                return;
-            }
-            let projects = editor.projects.get_or_insert_default();
-            if let Some(stale) = projects
-                .iter_mut()
-                .find(|p| p.id.eq_ignore_ascii_case(&project.id))
-            {
-                stale.clone_from(project);
-            } else {
-                projects.push(project.clone());
-            }
-            editor.change_project(&project.id, true, cx);
+            |editor, _, project: &Project, window, cx| {
+                editor.local_project(project, window, cx);
+            },
+        )
+        .detach();
+    }
+
+    fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(home) = self.machine.clone() else {
+            return;
+        };
+        if self.operation.is_some() {
+            return;
+        }
+        let view = AddProject::open(home, self.connected_peers(), window, cx);
+        cx.subscribe_in(
+            &view,
+            window,
+            |editor, _, added: &Registered, window, cx| {
+                if editor
+                    .machine
+                    .as_ref()
+                    .is_some_and(|m| m.id() == added.machine)
+                {
+                    editor.local_project(&added.project, window, cx);
+                } else if let Some(peer) = editor
+                    .peers
+                    .iter_mut()
+                    .find(|p| p.route.id() == added.machine)
+                {
+                    if peer.projects.is_none() {
+                        *peer = Peer::load(peer.route.clone(), cx);
+                    } else {
+                        sources::record(&mut peer.projects, &added.project);
+                    }
+                    window.push_notification(
+                        Notification::success(format!(
+                            "Registered {} on {}. The bot’s projects are unchanged.",
+                            added.project.name,
+                            peer.route.name()
+                        )),
+                        cx,
+                    );
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+    }
+
+    fn local_project(&mut self, project: &Project, window: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(BotEvent::Changed);
+        sources::record(&mut self.projects, project);
+        if project.eligible() {
+            self.review_project(project.clone(), true, window, cx);
+        } else {
+            self.error = Some(format!(
+                "{} isn't a git repository, so a bot can't use it.",
+                project.name
+            ));
+        }
+        cx.notify();
+    }
+
+    fn review_project(
+        &self,
+        project: Project,
+        adding: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bot) = self.target.edited() else {
+            return;
+        };
+        if self.operation.is_some() || adding == bot.has_project(&project.id) {
+            return;
+        }
+        let sheet =
+            Review::project(&bot.name, self.machine_name(), &project, adding).open(window, cx);
+        cx.subscribe(&sheet, move |editor, _, _: &Confirmed, cx| {
+            editor.change_project(project.clone(), adding, cx);
         })
         .detach();
     }
 
-    fn change_project(&mut self, id: &str, adding: bool, cx: &mut Context<Self>) {
-        let Some(bot) = self.target.edited() else {
+    fn change_project(&mut self, project: Project, adding: bool, cx: &mut Context<Self>) {
+        let (Some(bot), Some(route)) = (self.target.edited().cloned(), self.machine.clone()) else {
             return;
         };
-        if self.operation.is_some() || adding == bot.has_project(id) {
+        if self.operation.is_some() || adding == bot.has_project(&project.id) {
             return;
         }
-        let bot_id = bot.id.clone();
-        let project_id = id.to_owned();
         self.operation = Some(Operation::ChangingProject {
-            id: project_id.clone(),
+            id: project.id.clone(),
             adding,
         });
         self.error = None;
-        let client = self.client.clone();
         run(
             cx,
-            async move { projects::change(&client, &bot_id, &project_id, adding).await },
+            async move { projects::change(&route, &bot, &project, adding).await },
             |editor, result, cx| {
                 editor.operation = None;
                 match result {

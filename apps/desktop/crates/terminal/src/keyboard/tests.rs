@@ -277,10 +277,10 @@ fn kitty_blur_releases_held_keys_before_modifiers_once() {
     let mode = TermMode::REPORT_ALL_KEYS_AS_ESC | TermMode::REPORT_EVENT_TYPES;
     let ctrl = Modifiers::control();
     assert_eq!(
-        keyboard.modifiers(ctrl, false, mode).as_deref(),
+        keyboard.modifiers(ctrl, false, mode, None).as_deref(),
         Some("\x1b[57442;5u")
     );
-    assert!(keyboard.modifiers(ctrl, false, mode).is_none());
+    assert!(keyboard.modifiers(ctrl, false, mode, None).is_none());
     let key = Keystroke::parse("ctrl-x").unwrap();
     keyboard.press(&key, mode, Phase::Press);
     keyboard.press(&key, mode, Phase::Repeat);
@@ -289,7 +289,11 @@ fn kitty_blur_releases_held_keys_before_modifiers_once() {
         Some("\x1b[120;5:3u\x1b[57442;1:3u")
     );
     assert!(keyboard.release(&key, mode).is_none());
-    assert!(keyboard.modifiers(Modifiers::none(), false, mode).is_none());
+    assert!(
+        keyboard
+            .modifiers(Modifiers::none(), false, mode, None)
+            .is_none()
+    );
     assert!(keyboard.release_all(mode).is_none());
 }
 
@@ -300,25 +304,79 @@ fn kitty_only_reports_modifiers_when_requested_and_never_releases_a_key_held_bef
     let all = basic | TermMode::REPORT_ALL_KEYS_AS_ESC;
     assert!(
         keyboard
-            .modifiers(Modifiers::shift(), false, basic)
+            .modifiers(Modifiers::shift(), false, basic, None)
             .is_none()
     );
-    assert!(keyboard.modifiers(Modifiers::none(), false, all).is_none());
+    assert!(
+        keyboard
+            .modifiers(Modifiers::none(), false, all, None)
+            .is_none()
+    );
     assert_eq!(
-        keyboard.modifiers(Modifiers::alt(), false, all).as_deref(),
+        keyboard
+            .modifiers(Modifiers::alt(), false, all, None)
+            .as_deref(),
         Some("\x1b[57443;3u")
     );
     assert_eq!(
-        keyboard.modifiers(Modifiers::none(), false, all).as_deref(),
+        keyboard
+            .modifiers(Modifiers::none(), false, all, None)
+            .as_deref(),
         Some("\x1b[57443;1:3u")
     );
     assert_eq!(
-        keyboard.modifiers(Modifiers::none(), true, all).as_deref(),
+        keyboard
+            .modifiers(Modifiers::none(), true, all, None)
+            .as_deref(),
         Some("\x1b[57358;65u")
     );
     let key = Keystroke::parse("a").unwrap();
     assert_eq!(
         keyboard.press(&key, all, Phase::Press).as_deref(),
         Some("\x1b[97;65u")
+    );
+}
+
+#[test]
+fn kitty_pairs_right_option_with_its_release_even_after_the_native_side_is_gone() {
+    let mode = TermMode::REPORT_ALL_KEYS_AS_ESC | TermMode::REPORT_EVENT_TYPES;
+    let mut keyboard = Keyboard::default();
+    for blur in [false, true] {
+        assert_eq!(
+            keyboard
+                .modifiers(Modifiers::alt(), false, mode, Some(OptionSide::Right))
+                .as_deref(),
+            Some("\x1b[57449;3u")
+        );
+        let release = if blur {
+            keyboard.release_all(mode)
+        } else {
+            keyboard.modifiers(Modifiers::none(), false, mode, None)
+        };
+        assert_eq!(release.as_deref(), Some("\x1b[57449;1:3u"));
+        assert!(keyboard.release_all(mode).is_none());
+    }
+}
+
+#[test]
+fn kitty_key_up_keeps_the_shifted_character_when_the_platform_omits_text() {
+    let mut keyboard = Keyboard::default();
+    let mode = TermMode::KITTY_KEYBOARD_PROTOCOL;
+    let mut key = Keystroke::parse("shift-a").unwrap();
+    key.key_char = Some("A".into());
+    keyboard.press(&key, mode, Phase::Press);
+    key.key_char = None;
+    assert_eq!(
+        keyboard.release(&key, mode).as_deref(),
+        Some("\x1b[97:65;2:3u")
+    );
+    let menu = Keystroke::parse("menu").unwrap();
+    assert_eq!(
+        keyboard.press(&menu, mode, Phase::Press).as_deref(),
+        Some("\x1b[57363u")
+    );
+    assert_eq!(
+        keyboard.release(&menu, mode).as_deref(),
+        Some("\x1b[57363;1:3u")
     );
 }
