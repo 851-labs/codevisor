@@ -63,7 +63,7 @@ extension HomeView {
         let bot = environment.bots.bot(serverId: serverId, id: botId),
         environment.botThreads.openThread(of: bot) == nil
       {
-        BotConversationHeader(bot: bot) { inspectedBot = bot }
+        BotConversationHeader(bot: bot) { inspectedChat = .bot(bot) }
           .background {
             WindowFrameProbe { botHeaderWindowBottom = $0.maxY }
           }
@@ -97,7 +97,7 @@ extension HomeView {
     case let .bot(serverId, botId):
       BotConversationScreen(
         serverId: serverId, botId: botId, showsHeader: false,
-        onOpenDetails: { inspectedBot = $0 })
+        onOpenDetails: { inspectedChat = .bot($0) })
     case let .agent(serverId, sessionId, workspaceId):
       AgentChatScreen(serverId: serverId, sessionId: sessionId, workspaceId: workspaceId)
     }

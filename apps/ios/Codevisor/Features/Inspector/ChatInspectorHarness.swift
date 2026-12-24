@@ -2,8 +2,8 @@ import CodevisorCore
 import CodevisorUI
 import SwiftUI
 
-struct BotInspectorHarness: View {
-  let subject: BotInspectorSubject
+struct ChatInspectorHarness: View {
+  let subject: ChatInspectorSubject
   @State private var model = WorkspaceInspectorHarnessModel()
 
   var body: some View {

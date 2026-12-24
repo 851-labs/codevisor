@@ -5,14 +5,14 @@ import SwiftUI
 import UIKit
 
 struct NativeTranscriptView: UIViewControllerRepresentable {
+  @Environment(\.hasGlassChatTitle) private var hasGlassChatTitle
   let presentationSurface: TranscriptPresentationSurface
   let input: TranscriptSurfaceInput
   let callbacks: TranscriptSurfaceCallbacks
 
   func makeUIViewController(context _: Context) -> TranscriptContainerViewController {
     let container = TranscriptContainerViewController()
-    let controller = container.attach(presentationSurface)
-    controller.configure(input, callbacks: callbacks)
+    configure(container)
     return container
   }
 
@@ -20,7 +20,12 @@ struct NativeTranscriptView: UIViewControllerRepresentable {
     _ container: TranscriptContainerViewController,
     context _: Context,
   ) {
-    container.attach(presentationSurface).configure(input, callbacks: callbacks)
+    configure(container)
+  }
+
+  private func configure(_ container: TranscriptContainerViewController) {
+    container.attach(presentationSurface).configure(
+      input, callbacks: callbacks, hidesTopEdgeEffect: hasGlassChatTitle)
   }
 
   static func dismantleUIViewController(

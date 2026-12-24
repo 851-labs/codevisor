@@ -3,12 +3,12 @@ import CodevisorUI
 import ScreenSharingPane
 import SwiftUI
 
-struct BotInspectorMachine: View {
-  let subject: BotInspectorSubject
+struct ChatInspectorMachine: View {
+  let subject: ChatInspectorSubject
   let openDesktop: (ScreenSharingPaneModel) -> Void
   @State private var model = WorkspaceInspectorMachineModel()
 
-  private var serverId: String { subject.bot.serverId }
+  private var serverId: String { subject.serverId }
 
   private var connection: MachineConnectionPresentation? {
     subject.environment.machines.machine(for: serverId).map {

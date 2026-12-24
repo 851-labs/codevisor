@@ -2,7 +2,7 @@ import CodevisorCore
 import CodevisorUI
 import SwiftUI
 
-struct BotInspectorHeader: View {
+struct ChatInspectorHeader: View {
   let name: String
   @Binding var selection: WorkspaceInspectorTab
   let compact: Bool
@@ -15,14 +15,14 @@ struct BotInspectorHeader: View {
         .multilineTextAlignment(.center)
         .padding(.horizontal)
         .accessibilityAddTraits(.isHeader)
-      BotInspectorTabs(selection: $selection)
+      ChatInspectorTabs(selection: $selection)
     }
     .padding(.top, compact ? 0 : 8)
     .padding(.bottom, 4)
   }
 }
 
-private struct BotInspectorTabs: View {
+private struct ChatInspectorTabs: View {
   @Binding var selection: WorkspaceInspectorTab
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Namespace private var indicator

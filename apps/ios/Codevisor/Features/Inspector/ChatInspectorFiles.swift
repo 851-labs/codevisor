@@ -2,7 +2,7 @@ import CodevisorCore
 import CodevisorUI
 import SwiftUI
 
-struct BotInspectorFiles: View {
+struct ChatInspectorFiles: View {
   let directory: String
   let client: any CodevisorServerClienting
   @Environment(\.fileOpener) private var opener
@@ -41,7 +41,7 @@ struct BotInspectorFiles: View {
     }
     if entry.isDirectory {
       NavigationLink {
-        BotInspectorFiles(directory: entry.path, client: client)
+        ChatInspectorFiles(directory: entry.path, client: client)
           .navigationTitle(entry.name)
           .environment(\.fileOpener, opener)
       } label: {

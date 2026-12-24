@@ -248,10 +248,12 @@ struct WorkspaceScreen: View {
         DelayedWorkspaceLoadingView()
       }
     }
-    .navigationTitle(hidesTitleBesideSidebar ? "" : baseTitle)
-    .navigationSubtitle(hidesTitleBesideSidebar ? "" : subtitle)
+    .modifier(
+      AgentChatTitle(
+        title: hidesTitleBesideSidebar ? "" : baseTitle, subtitle: hidesTitleBesideSidebar ? "" : subtitle,
+        session: inspectableChat, workspaceId: resolvedWorkspace?.id)
+    )
     .navigationBarBackButtonHidden(isNewChatPresentation)
-    .navigationBarTitleDisplayMode(.inline)
     .toolbarRole(
       promotionNavigationTitle != nil || (!isDraft && [.chat, .terminal].contains(activePane?.kind))
         ? .editor : .automatic
@@ -361,6 +363,13 @@ struct WorkspaceScreen: View {
       return false
     }
     return !canShowServerContent
+  }
+
+  private var inspectableChat: ChatSession? {
+    guard !isDraft, !isNewChatPresentation, !hidesTitleBesideSidebar, !blocksServerContent, !missing,
+      let pane = activePane, pane.kind == .chat, let id = pane.chatSessionId ?? activeSessionId
+    else { return nil }
+    return session(for: id)
   }
 
   private var baseTitle: String {
