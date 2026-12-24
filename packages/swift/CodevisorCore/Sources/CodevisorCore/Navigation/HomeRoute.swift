@@ -14,7 +14,7 @@ public enum HomeRoute: Hashable, Sendable {
 
   case bot(serverId: String, botId: UUID)
 
-  case agent(serverId: String, sessionId: UUID)
+  case agent(serverId: String, sessionId: UUID, workspaceId: UUID? = nil)
 
   public var isNewChat: Bool {
     if case .newChat = self { return true }

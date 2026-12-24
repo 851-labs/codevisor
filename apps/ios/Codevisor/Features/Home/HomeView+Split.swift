@@ -75,8 +75,8 @@ extension HomeView {
     if case let .bot(serverId, botId) = route {
       BotConversationScreen(
         serverId: serverId, botId: botId, onOpenDetails: { inspectedBot = $0 })
-    } else if case let .agent(serverId, sessionId) = route {
-      AgentChatScreen(serverId: serverId, sessionId: sessionId)
+    } else if case let .agent(serverId, sessionId, workspaceId) = route {
+      AgentChatScreen(serverId: serverId, sessionId: sessionId, workspaceId: workspaceId)
     } else {
       workspaceDetailScreen(for: route)
     }
@@ -151,7 +151,7 @@ struct HomeDetailParameters {
           ChatControllerCache.shared.existingController(sessionId: session.id, serverId: serverId)
         }
       isDraft = false
-    case let .bot(serverId, _), let .agent(serverId, _):
+    case let .bot(serverId, _), let .agent(serverId, _, _):
       self.serverId = serverId
       isDraft = false
     }

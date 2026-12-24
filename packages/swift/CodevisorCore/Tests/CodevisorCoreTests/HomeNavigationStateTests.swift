@@ -39,6 +39,40 @@ struct HomeNavigationStateTests {
     #expect(split.path == [workspaceRoute()])
   }
 
+  @Test("Opening a child chat in a stacked workspace keeps its parent available for Back")
+  func openChildInStackedWorkspace() {
+    let parent = workspaceRoute(anchor: sessionId, chat: sessionId)
+    let child = UUID()
+    var state = HomeNavigationState(path: [parent])
+
+    state.open(workspaceRoute(anchor: child, chat: child), mode: .stack)
+
+    let childPage = HomeRoute.agent(serverId: "machine", sessionId: child, workspaceId: workspaceId)
+    #expect(state.path == [parent, childPage])
+
+    let grandchild = UUID()
+    state.open(workspaceRoute(anchor: grandchild, chat: grandchild), mode: .stack)
+    let grandchildPage = HomeRoute.agent(serverId: "machine", sessionId: grandchild, workspaceId: workspaceId)
+    #expect(state.path == [parent, childPage, grandchildPage])
+  }
+
+  @Test("A separate workspace still opens in full, and split view switches chats in place")
+  func openWorkspaceChat() {
+    let child = UUID()
+    let destination = workspaceRoute(anchor: child, chat: child)
+    let other = HomeRoute.workspace(
+      serverId: "machine", workspaceId: UUID(), anchorSessionId: sessionId, preferredChatSessionId: sessionId)
+    var state = HomeNavigationState(path: [other])
+
+    state.open(destination, mode: .stack)
+    #expect(state.path == [other, destination])
+
+    let sibling = UUID()
+    let next = workspaceRoute(anchor: sibling, chat: sibling)
+    state.open(next, mode: .split)
+    #expect(state.path == [next])
+  }
+
   @Test("A bot conversation is its own detail page, not a workspace")
   func botRouteIsItsOwnPage() {
     let botId = UUID()
