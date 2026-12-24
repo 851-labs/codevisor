@@ -3,15 +3,6 @@ use desktop_ui::{column, icon, row};
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::{ActiveTheme, Disableable, Sizable, button::Button, spinner::Spinner};
 use gpui_kit_assets::IconName;
-use std::{cell::Cell, rc::Rc, time::Instant};
-
-struct Presence(Rc<Cell<Option<Instant>>>);
-
-impl Drop for Presence {
-    fn drop(&mut self) {
-        self.0.set(Some(Instant::now()));
-    }
-}
 
 impl BrowserPane {
     fn commands(element: gpui::Div, cx: &Context<Self>) -> gpui::Div {
@@ -58,9 +49,13 @@ impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.move_to_window(window, cx);
         window.use_keyed_state(("browser-presence", cx.entity_id()), cx, |_, _| {
-            Presence(self.hidden.clone())
+            self.visibility.mount()
         });
-        if let Some(hidden) = self.hidden.take() {
+        let hidden = self.visibility.reveal();
+        if matches!(self.phase, Phase::Dormant) {
+            self.start(crate::Start::Load, window, cx);
+        } else if let Some(hidden) = hidden {
+            self.retention.invalidate();
             if let Some(c) = &mut self.controls {
                 c.zoom_popover = None;
             }
@@ -120,7 +115,7 @@ impl BrowserPane {
             .items_center()
             .justify_center();
         match &self.phase {
-            Phase::Opening | Phase::Showing => {
+            Phase::Opening | Phase::Showing | Phase::Dormant => {
                 let spinner = matches!(self.phase, Phase::Opening)
                     || self.plugin.is_some() && self.page.loading;
                 container

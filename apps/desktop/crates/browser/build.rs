@@ -6,6 +6,7 @@ fn main() {
             "src/platform/macos/Preview.m",
             "src/platform/macos/Cookies.m",
             "src/platform/macos/Download.m",
+            "src/platform/macos/Memory.m",
         ];
         for path in sources.into_iter().chain(["src/platform/macos/Browser.h"]) {
             println!("cargo:rerun-if-changed={path}");

@@ -66,6 +66,10 @@ enum State {
 }
 
 impl Downloads {
+    pub fn in_progress(&self) -> bool {
+        self.items.iter().any(|item| !item.finished())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }

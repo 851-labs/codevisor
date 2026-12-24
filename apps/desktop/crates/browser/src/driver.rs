@@ -12,6 +12,7 @@ use std::{rc::Rc, time::Duration};
 
 impl BrowserPane {
     pub(super) fn detach(&mut self) {
+        self.retention.reset();
         self.session_revision = self.session_revision.wrapping_add(1);
         self.page.clear_session();
         if let Some(c) = &mut self.controls {
@@ -33,6 +34,15 @@ impl BrowserPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        match &event {
+            Event::Popup(..) | Event::Route(crate::BrowserRoute::DeveloperTools) => {
+                self.retention.protect()
+            }
+            Event::State(_) | Event::Navigate(_) | Event::Failed(_) | Event::Download(..) => {
+                self.retention.invalidate()
+            }
+            _ => {}
+        }
         match event {
             Event::Ready => {
                 if !matches!(self.phase, Phase::Opening) {
@@ -168,6 +178,11 @@ impl BrowserPane {
             Event::CopyLink(url) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(url)),
             Event::Plugin(message) => self.plugin_message(message, window, cx),
             Event::Activity(revision, idle) => self.refresh_if_idle(revision, idle),
+            Event::Discardable(revision, page) => {
+                self.retention
+                    .complete(revision, page.as_ref() == Some(&self.page.url));
+                return;
+            }
             Event::Document(revision, state) => {
                 self.document_result(revision, state, window, cx);
                 return;
@@ -183,14 +198,14 @@ impl BrowserPane {
             }
             #[cfg(not(target_os = "macos"))]
             Event::Key(platform::keys::Shortcut::Browser(command)) => {
-                if self.hidden.get().is_none() {
+                if self.visibility.visible() {
                     self.command(command, window, cx);
                 }
                 return;
             }
             #[cfg(not(target_os = "macos"))]
             Event::Key(platform::keys::Shortcut::Desktop(stroke)) => {
-                if self.hidden.get().is_none() {
+                if self.visibility.visible() {
                     window.defer(cx, move |window, cx| {
                         window.dispatch_keystroke(stroke, cx);
                     });
@@ -209,13 +224,13 @@ impl BrowserPane {
             let profile = profile.clone();
             let view = Rc::downgrade(&session.view);
             let client = self.client.clone();
-            let hidden = self.hidden.clone();
+            let visibility = self.visibility.clone();
             self.polling = Some(cx.spawn(async move |weak, cx| {
                 loop {
-                    let interval = Duration::from_secs(if hidden.get().is_some() { 30 } else { 2 });
+                    let interval = Duration::from_secs(if visibility.visible() { 2 } else { 30 });
                     cx.background_executor().timer(interval).await;
                     let Some(view) = view.upgrade() else { break };
-                    if hidden.get().is_none() {
+                    if visibility.visible() {
                         let _ = weak.update(cx, |pane, _| pane.inspect_document(false, false));
                     }
                     profile.poll(&view, &client, interval).await;

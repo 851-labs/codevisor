@@ -104,7 +104,7 @@ const canRefresh = (fields, media = [], pictureInPictureElement = null) => {
     pictureInPictureElement,
     querySelectorAll: (selector) => (selector === "audio,video" ? media : fields)
   }
-  return [...runInNewContext(script("activity.js"), { document })]
+  return [...runInNewContext(script("activity.js"), { document })(false)]
 }
 
 test("refresh checks report just a boolean and protect playing media, PiP, and unsaved form edits", () => {
@@ -121,6 +121,68 @@ test("refresh checks report just a boolean and protect playing media, PiP, and u
     { isContentEditable: true, textContent: "new text" }
   ])
     assert.deepEqual(canRefresh([field]), [false])
+})
+
+const discardable = ({ fields = [], media = [], window = {}, page = {} } = {}) => {
+  const document = {
+    readyState: "complete",
+    querySelectorAll: (selector) => (selector === "audio,video" ? media : fields),
+    querySelector: () => null,
+    getElementsByTagName: () => [],
+    ...page
+  }
+  const environment = {
+    document,
+    window: {
+      frames: { length: 0 },
+      history: { length: 1 },
+      sessionStorage: { length: 0 },
+      ...window
+    },
+    location: { href: "https://example.test" }
+  }
+  const probe = runInNewContext(script("activity.js"), environment)
+  return [...probe(true)]
+}
+
+test("only a quiet page with no browsing context to preserve may be unloaded", () => {
+  for (const window of [
+    { opener: {} },
+    { frames: { length: 1 } },
+    { history: { length: 2 } },
+    { sessionStorage: { length: 1 } }
+  ])
+    assert.deepEqual(discardable({ window }), [false])
+  for (const page of [
+    { readyState: "loading" },
+    { pictureInPictureElement: {} },
+    { querySelector: () => ({}) }
+  ])
+    assert.deepEqual(discardable({ page }), [false])
+  assert.deepEqual(discardable({ media: [{ paused: false, ended: false }] }), [false])
+  assert.deepEqual(discardable({ media: [{ paused: true, srcObject: {} }] }), [false])
+  assert.deepEqual(discardable({ media: [{ paused: true, currentTime: 90 }] }), [false])
+  assert.deepEqual(discardable({ fields: [{ isContentEditable: true, textContent: "" }] }), [false])
+  assert.deepEqual(discardable({ window: { scrollY: 160 } }), [false])
+  assert.deepEqual(discardable({ window: { scrollX: 45 } }), [false])
+  assert.deepEqual(discardable({ page: { getElementsByTagName: () => [{ shadowRoot: {} }] } }), [
+    false
+  ])
+  assert.deepEqual(discardable({ fields: [{ value: "local", defaultValue: "" }] }), [false])
+  assert.deepEqual(discardable(), [true, "https://example.test"])
+})
+
+test("unloading never returns input text or a private URL on failure", () => {
+  const blocked = discardable({
+    fields: [{ isContentEditable: true, textContent: "private text" }]
+  })
+  assert.deepEqual(blocked, [false])
+  const inaccessible = {
+    get length() {
+      throw new Error("denied")
+    }
+  }
+  assert.deepEqual(discardable({ window: { sessionStorage: inaccessible } }), [false])
 })
 
 test("only a top-level plugin with the expected origin receives the native bridge", () => {

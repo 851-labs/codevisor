@@ -351,6 +351,7 @@ unsafe extern "C" fn cvb_evaluated(events: &Events, query: u8, revision: u64, js
         0 => super::Query::Find,
         1 => super::Query::Document,
         2 => super::Query::Activity,
+        3 => super::Query::Discardable,
         _ => return,
     };
     events.evaluated(query, revision, &unsafe { string(json) });

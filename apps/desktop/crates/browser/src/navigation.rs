@@ -170,6 +170,14 @@ impl Page {
         Some(visit)
     }
 
+    pub fn restorable(&self) -> bool {
+        !self.loading
+            && !self.back
+            && !self.forward
+            && self.committed.as_ref() == Some(&self.url)
+            && location::shareable(&self.url)
+    }
+
     pub fn clear_session(&mut self) {
         self.back = false;
         self.forward = false;

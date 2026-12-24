@@ -25,10 +25,12 @@ mod popup;
 pub use popup::BrowserPopup;
 mod preview;
 mod privacy;
+mod retention;
 mod routes;
 mod suggestions;
 mod toolbar;
 mod view;
+mod visibility;
 
 use cookies::Profile;
 use desktop_core::Client;
@@ -44,7 +46,7 @@ use plugin::Plugin;
 pub use plugin::{PluginAppResource, PluginDisplay, PluginDisplayMode};
 pub use preview::{BrowserPreview, BrowserPreviewEvent, PreviewTool};
 pub use routes::{BrowserLinkDestination, BrowserRoute};
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::rc::Rc;
 use suggestions::Suggestions;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +77,8 @@ pub struct BrowserPane {
     polling: Option<Task<()>>,
     activation: activation::Activation,
     diagnosis: Option<Task<()>>,
-    hidden: Rc<Cell<Option<Instant>>>,
+    visibility: Rc<visibility::Visibility>,
+    retention: retention::Tracker,
     focus: FocusHandle,
     controls: Option<Controls>,
     subscriptions: Vec<Subscription>,
@@ -93,6 +96,7 @@ pub struct Titlebar {
 enum Phase {
     Opening,
     Showing,
+    Dormant,
     Stopped,
     Failed(error::PageError),
     Closed,
@@ -285,7 +289,8 @@ impl BrowserPane {
             polling: None,
             activation: Default::default(),
             diagnosis: None,
-            hidden: Rc::default(),
+            visibility: Rc::default(),
+            retention: Default::default(),
             focus: cx.focus_handle(),
             controls: None,
             subscriptions: vec![],
