@@ -18,7 +18,13 @@ gpui-kit-assets.workspace = true
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-image = { version = "0.25", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = [
+  "gif",
+  "ico",
+  "jpeg",
+  "png",
+  "webp"
+] }
 subtle = "2"
 reqwest.workspace = true
 serde.workspace = true
