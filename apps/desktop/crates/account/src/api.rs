@@ -44,6 +44,14 @@ pub(crate) struct Cloud {
     pub providers: Vec<Provider>,
 }
 
+pub struct SessionIdentity(std::sync::Weak<Zeroizing<String>>);
+
+impl SessionIdentity {
+    pub(crate) fn matches(&self, token: &Token) -> bool {
+        self.0.ptr_eq(&Arc::downgrade(&token.0))
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Token(Arc<Zeroizing<String>>);
 impl Token {
@@ -56,6 +64,9 @@ impl Token {
     }
     pub fn value(&self) -> &str {
         &self.0
+    }
+    pub fn identity(&self) -> SessionIdentity {
+        SessionIdentity(Arc::downgrade(&self.0))
     }
     pub fn same_instance(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)

@@ -72,10 +72,7 @@ pub struct Save {
 }
 
 pub(crate) async fn verify_write(client: &Client) -> anyhow::Result<()> {
-    if client.is_runner() {
-        client.verify_runner().await?;
-    }
-    Ok(())
+    client.verify_connection().await
 }
 
 impl Save {

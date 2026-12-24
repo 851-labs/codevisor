@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::{OnceLock, Weak};
+use std::sync::OnceLock;
 
 pub(super) struct Account {
     pub connection: Option<Lookup<Connection>>,
@@ -31,12 +31,14 @@ pub(super) struct Lookup<T> {
     _task: Task<()>,
 }
 
-trait CloudQueries {
+trait AccountContext {
     fn fetch<T: DeserializeOwned + Send + Sync + 'static>(
         &mut self,
         cloud: &CloudSession,
         path: &'static str,
     ) -> Lookup<T>;
+
+    fn session_expired(&mut self, event: CloudSessionExpired);
 }
 
 #[derive(Deserialize)]
@@ -103,15 +105,12 @@ impl Account {
         let scope = Arc::downgrade(self);
         Some(desktop_ui::run(
             cx,
-            async move {
-                let response = desktop_core::checked(request.send().await?).await?;
-                decode_session(&response.bytes().await?)
-            },
+            verify_user(request),
             move |pane, result, cx| {
                 let agents = pane
                     .features(cx)
                     .is_some_and(FeatureFlags::connected_agents);
-                if Self::finish(&scope, result, agents, cx) {
+                if Self::finish(&scope, pane.cloud.as_ref(), result, agents, cx) {
                     pane.loading = None;
                 }
             },
@@ -126,9 +125,10 @@ impl Account {
 
     fn finish(
         scope: &Weak<Self>,
+        current: Option<&CloudSession>,
         result: Result<Option<User>>,
         agents: bool,
-        queries: &mut impl CloudQueries,
+        cx: &mut impl AccountContext,
     ) -> bool {
         let Some(account) = scope.upgrade() else {
             return false;
@@ -136,16 +136,25 @@ impl Account {
         let Some(cloud) = &account.cloud else {
             return false;
         };
-        account.profile.get_or_init(|| match result {
-            Ok(Some(user)) => Ok(Profile {
-                user,
-                providers: queries.fetch(cloud, "auth/list-accounts"),
-                agents: (agents && account.connection.is_some())
-                    .then(|| queries.fetch(cloud, "connected-agents")),
-            }),
-            Ok(None) => Err(Failure::Expired),
-            Err(error) if rejected(&error) => Err(Failure::Expired),
-            Err(_) => Err(Failure::Unavailable),
+        if !current.is_some_and(|current| cloud.same_login(current)) {
+            return false;
+        }
+        account.profile.get_or_init(|| {
+            let profile = match result {
+                Ok(Some(user)) => Ok(Profile {
+                    user,
+                    providers: cx.fetch(cloud, "auth/list-accounts"),
+                    agents: (agents && account.connection.is_some())
+                        .then(|| cx.fetch(cloud, "connected-agents")),
+                }),
+                Ok(None) => Err(Failure::Expired),
+                Err(error) if rejected(&error) => Err(Failure::Expired),
+                Err(_) => Err(Failure::Unavailable),
+            };
+            if matches!(profile, Err(Failure::Expired)) {
+                cx.session_expired(cloud.expired());
+            }
+            profile
         });
         true
     }
@@ -163,10 +172,12 @@ impl Account {
     }
 }
 
+async fn verify_user(request: reqwest::RequestBuilder) -> Result<Option<User>> {
+    let response = desktop_core::checked(request.send().await?).await?;
+    decode_session(&response.bytes().await?)
+}
+
 fn decode_session(bytes: &[u8]) -> Result<Option<User>> {
-    if bytes.trim_ascii().is_empty() {
-        return Ok(None);
-    }
     let Some(session) = serde_json::from_slice::<Option<Session>>(bytes)? else {
         return Ok(None);
     };
@@ -180,7 +191,7 @@ fn rejected(error: &anyhow::Error) -> bool {
         .is_some_and(|error| error.status == reqwest::StatusCode::UNAUTHORIZED)
 }
 
-impl CloudQueries for Context<'_, SettingsPane> {
+impl AccountContext for Context<'_, SettingsPane> {
     fn fetch<T: DeserializeOwned + Send + Sync + 'static>(
         &mut self,
         cloud: &CloudSession,
@@ -188,6 +199,10 @@ impl CloudQueries for Context<'_, SettingsPane> {
     ) -> Lookup<T> {
         let cloud = cloud.clone();
         Lookup::start(self, async move { cloud.get(path).await })
+    }
+
+    fn session_expired(&mut self, event: CloudSessionExpired) {
+        self.emit(event);
     }
 }
 

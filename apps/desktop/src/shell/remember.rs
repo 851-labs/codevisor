@@ -16,13 +16,6 @@ fn can_remember(client: &Client, token: bool) -> bool {
 
 use desktop_account::persistent_origin as persistent_cloud;
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Discovery {
-    server_id: String,
-    machine_id: String,
-}
-
 fn verify_server(machine_id: &str, instance: Option<&str>, expected: &SavedServer) -> Result<()> {
     ensure!(
         machine_id == expected.machine_id
@@ -225,7 +218,7 @@ impl Shell {
                     can_remember(&endpoint, true),
                     "Saved tokens require HTTPS for remote servers."
                 );
-                let report: Discovery = endpoint.get("/v1/discovery").await?;
+                let report = endpoint.discover_installation().await?;
                 verify_server(&report.server_id, Some(&report.machine_id), &expected)?;
                 Some(
                     read.await?

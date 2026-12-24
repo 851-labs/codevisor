@@ -19,7 +19,7 @@ mod shortcuts;
 mod skills;
 mod updates;
 
-pub use account::CloudSession;
+pub use account::{CloudSession, CloudSessionExpired};
 pub use features::FeatureFlags;
 pub use navigation::{LocalNavigation, SettingsTab};
 pub use notifications::{NotificationAuthorization, NotificationService};

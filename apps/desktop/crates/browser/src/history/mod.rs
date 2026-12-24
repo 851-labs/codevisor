@@ -52,17 +52,25 @@ impl BrowserProfile {
 
     fn scoped(root: Option<PathBuf>, owner: stores::Owner) -> Self {
         let root = root.and_then(|path| absolute(&path).ok());
+        let key = Self::store_key(root.as_deref(), &owner);
+        Self { root, key, owner }
+    }
+
+    fn store_key(root: Option<&Path>, owner: &stores::Owner) -> String {
         let (kind, id) = owner.parts();
         let mut hash = Sha256::new();
-        if let Some(root) = &root {
+        if let Some(root) = root {
             hash.update(root.as_os_str().as_encoded_bytes());
         }
         hash.update([0]);
         hash.update(kind);
         hash.update([0]);
         hash.update(id);
-        let key = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        Self { root, key, owner }
+        hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn is_bound_to(&self, root: &Path) -> bool {
+        self.root.as_deref() == Some(root) && self.key == Self::store_key(Some(root), &self.owner)
     }
 
     pub(crate) fn history(&self, cx: &mut App) -> Entity<History> {
@@ -87,6 +95,13 @@ impl BrowserProfile {
         request(root, cx, |reply| disk::Command::Clear(key, reply))
     }
 
+    pub fn preflight_reset_local(profile_directory: &Path, cx: &mut App) -> Task<io::Result<()>> {
+        match absolute(profile_directory) {
+            Ok(root) => request(&root, cx, disk::Command::PreflightReset),
+            Err(error) => Task::ready(Err(error)),
+        }
+    }
+
     pub fn reset_local(profile_directory: &Path, cx: &mut App) -> Task<io::Result<()>> {
         let root = match absolute(profile_directory) {
             Ok(root) => root,
@@ -96,17 +111,18 @@ impl BrowserProfile {
             .default_global::<Histories>()
             .0
             .extract_if(|profile, _| profile.root.as_ref() == Some(&root))
-            .map(|(profile, history)| (profile.key, history))
             .collect();
         let history_reset = request(&root, cx, disk::Command::Reset);
         let sessions = stores::reset(
             &root,
-            active.iter().map(|(key, _)| key.clone()).collect(),
+            active.iter().map(|(profile, _)| profile.clone()).collect(),
             cx,
         );
-        for (key, history) in active {
+        for (profile, history) in active {
             history.update(cx, History::reset);
-            crate::downloads::Downloads::reset(&key, cx);
+            if profile.is_bound_to(&root) {
+                crate::downloads::Downloads::reset(&profile.key, cx);
+            }
         }
         cx.spawn(async move |_| {
             let (history, sessions) = futures::join!(history_reset, sessions);

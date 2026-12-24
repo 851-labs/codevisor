@@ -38,6 +38,7 @@ impl SharedDocument {
         self.loading = None;
         self.debounce = None;
         self.backup_work = None;
+        self.legacy_backup = None;
         self.location = location;
         self.content
             .retarget(&self.location.path, self.media().is_some());

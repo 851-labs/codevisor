@@ -57,6 +57,8 @@ The default build includes the workspace sidebar, split panes, chat, transcript,
 - Code and Bots each remember their last selection in the profile. Switching modes or reopening the client restores an existing workspace without creating missing panes. Direct connections keep separate selections. A saved relay destination cannot grant access to a machine.
 - When you send the first message, the draft appears in the Code sidebar and workspace search while setup or delivery is pending. New Chat starts a separate draft. Reopen an interrupted draft to review it and retry. Discard removes the local draft and its staged files. It leaves any existing server chat, workspace or sandbox in place.
 - Layouts and drafts persist in the Rust profile. When a server supplies an instance ID, outgoing chat messages are saved for that instance and session. Standalone runner drafts and pending messages follow the verified Cloud account and sandbox when its device changes. Restored messages require an explicit retry. New Chat keeps its staged attachments across restarts. If a file is unavailable or an upload in an existing chat was interrupted, select it again.
+- Editor backups and browser storage follow the verified server installation and connection. After upgrading, browser tabs start with fresh site data. If an editor backup from an older build lacks an installation identity, use Save a Copy to recover its text to a new local file. Review the copy before replacing the workspace file.
+- Delete App Data clears browser stores owned by this profile. Moving or copying a profile does not grant it permission to erase stores from the original location. Unmatched records stay under a separate `store-recovery-*` directory.
 - Workspace sections and workspace ordering sync through the server. Pins, row details and grouping are stored in the profile and can sync with a verified local development server. Project order uses the same keys as Swift, with machine-specific ordering kept locally for duplicate project IDs. Native menus, keyboard shortcuts, accessibility, browser downloads, plug-in behavior, media previews and system integrations need further comparison with Swift.
 - Select a linked workspace document in chat to preview it. Choose Edit to change a writable text file. The preview and file tabs share edits and save conflicts. Copying a message with quotes preserves links to the original passages when you paste into the same chat.
 - HTML previews in the editor and chat viewer render the current text with inline CSS and embedded PNG, JPEG and WebP images. They use a private webview on macOS, supported Linux X11 systems and Windows with a compatible WebView2 runtime. Scripts, external resources and other workspace files stay disabled. Wayland and systems without a compatible isolated view show a simplified text layout. Use Show Source or Show Editor for large or complex files.
@@ -72,6 +74,12 @@ For a local regression run with the default app features, use the commands below
 ```sh
 node apps/desktop/dev.mjs test --locked --workspace --exclude desktop-voice --exclude desktop-screen --exclude desktop-relay
 node apps/desktop/dev.mjs test --locked -p desktop-core --test development -- --ignored
+```
+
+To test session expiry, point the following command at a disposable worktree Cloud port. It creates a development login, checks the session, signs it out and checks the expired session.
+
+```sh
+CODEVISOR_DESKTOP_TEST_CLOUD_PORT="$CLOUD_PORT" node apps/desktop/dev.mjs test --locked -p desktop-settings --lib -- --ignored local_cloud_expiry
 ```
 
 ## Runtime and native integration

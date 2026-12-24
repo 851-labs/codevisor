@@ -195,12 +195,15 @@ impl Desk {
         let owner = crate::profile::sidebar::Owner::for_connection(&machine, &client, route);
         let dir = &profile.read(cx).dir;
         let directory = profile.read(cx).directory.clone();
-        let files =
-            desktop_inspector::InspectorProfile::guarded(dir, &owner.draft_key(), move || {
-                directory.checked().is_ok()
-            })
-            .ok();
-        let browser = desktop_browser::BrowserProfile::new(dir, &machine.id);
+        let installation = owner.installation_key();
+        let files = desktop_inspector::InspectorProfile::for_owner(
+            dir,
+            &installation,
+            &owner.draft_key(),
+            move || directory.checked().is_ok(),
+        )
+        .ok();
+        let browser = desktop_browser::BrowserProfile::new(dir, &installation);
         cx.on_release(|desk, _| {
             if let Some(files) = &desk.files
                 && let Err(error) = files.shutdown()

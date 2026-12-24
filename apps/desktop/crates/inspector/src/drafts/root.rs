@@ -12,6 +12,11 @@ pub(super) struct DraftRoot {
     stores: Mutex<Vec<Weak<Store>>>,
 }
 
+pub(super) enum Namespace<'a> {
+    Legacy(&'a str),
+    Owner { owner: &'a str, legacy: &'a str },
+}
+
 impl DraftRoot {
     pub(super) fn for_profile(profile: &Path) -> io::Result<Arc<Self>> {
         static ROOTS: Mutex<Vec<Weak<DraftRoot>>> = Mutex::new(Vec::new());
@@ -37,9 +42,16 @@ impl DraftRoot {
 
     pub(super) fn open(
         self: &Arc<Self>,
-        machine_id: &str,
+        namespace: Namespace<'_>,
         verify: Verifier,
     ) -> io::Result<Arc<Store>> {
+        let (directory, legacy_directory) = match namespace {
+            Namespace::Legacy(machine) => (self.directory.join(digest(machine)), None),
+            Namespace::Owner { owner, legacy } => (
+                self.directory.join(format!("owner-{}", digest(owner))),
+                (!legacy.trim().is_empty()).then(|| self.directory.join(digest(legacy))),
+            ),
+        };
         let mut stores = self.stores.lock().unwrap();
         stores.retain(|store| store.strong_count() > 0);
         for store in stores.iter().filter_map(Weak::upgrade) {
@@ -48,7 +60,8 @@ impl DraftRoot {
         let store = Arc::new(Store {
             root: self.clone(),
             verifier: Mutex::new(Some(verify)),
-            directory: self.directory.join(digest(machine_id)),
+            directory,
+            legacy_directory,
             active: AtomicBool::new(true),
             pending: Mutex::default(),
             io: Mutex::default(),

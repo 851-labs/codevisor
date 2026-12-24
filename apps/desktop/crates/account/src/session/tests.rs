@@ -45,6 +45,19 @@ pub(super) fn session(user: &str) -> Session {
 }
 
 #[test]
+fn external_expiry_identifies_one_login_even_when_the_same_token_is_reused() {
+    let original = session("person");
+    let identity = original.token.identity();
+    assert!(identity.matches(&original.token.clone()));
+    assert!(!identity.matches(&session("someone-else").token));
+    let next = session("person");
+    assert_eq!(original.token.value(), next.token.value());
+    assert!(!identity.matches(&next.token));
+    drop(original);
+    assert!(!identity.matches(&next.token));
+}
+
+#[test]
 fn selection_scope_follows_the_canonical_cloud_and_account_across_logins() {
     let origin = Origin::parse("https://Cloud.example:443/").unwrap();
     let scope = session("account-42").selection_scope(&origin);

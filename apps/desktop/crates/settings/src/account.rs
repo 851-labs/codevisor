@@ -9,15 +9,35 @@ use reqwest::{
     header::{AUTHORIZATION, HeaderValue},
 };
 use serde::de::DeserializeOwned;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use url::Url;
 
 #[derive(Clone)]
 pub struct CloudSession {
+    login: Arc<()>,
     origin: String,
     authorization: HeaderValue,
     http: reqwest::Client,
 }
+
+#[derive(Clone)]
+pub struct CloudSessionExpired {
+    login: Weak<()>,
+}
+
+impl CloudSessionExpired {
+    pub fn matches(&self, session: &CloudSession) -> bool {
+        self.login.ptr_eq(&Arc::downgrade(&session.login))
+    }
+}
+
+impl std::fmt::Debug for CloudSessionExpired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CloudSessionExpired")
+    }
+}
+
+impl EventEmitter<CloudSessionExpired> for SettingsPane {}
 
 impl CloudSession {
     pub fn new(origin: &str, token: &str) -> Result<Self> {
@@ -30,15 +50,29 @@ impl CloudSession {
         ensure!(!token.trim().is_empty(), "A signed-in session is required.");
         let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token.trim()))?;
         authorization.set_sensitive(true);
-        let http = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(25))
-            .build()?;
+            .timeout(std::time::Duration::from_secs(25));
+        if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
+            builder = builder.no_proxy();
+        }
+        let http = builder.build()?;
         Ok(Self {
+            login: Arc::new(()),
             origin: url.origin().ascii_serialization(),
             authorization,
             http,
         })
+    }
+
+    fn same_login(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.login, &other.login)
+    }
+
+    fn expired(&self) -> CloudSessionExpired {
+        CloudSessionExpired {
+            login: Arc::downgrade(&self.login),
+        }
     }
 
     fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
@@ -87,9 +121,7 @@ impl CloudSession {
 impl SettingsPane {
     pub fn set_cloud_session(&mut self, session: Option<CloudSession>, cx: &mut Context<Self>) {
         let changed = match (&self.cloud, &session) {
-            (Some(old), Some(new)) => {
-                old.origin != new.origin || old.authorization != new.authorization
-            }
+            (Some(old), Some(new)) => !old.same_login(new),
             (None, None) => false,
             _ => true,
         };

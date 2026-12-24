@@ -28,12 +28,37 @@ fn runner_drafts_and_launch_storage_follow_the_verified_account_and_sandbox_acro
     assert_eq!(original.pending_scope(), replacement.pending_scope());
     assert_ne!(original, replacement);
     assert_ne!(original.state_key(), replacement.state_key());
+    assert_eq!(
+        original.installation_key(),
+        runner("alice", "box", "old").installation_key()
+    );
+    assert_ne!(original.installation_key(), replacement.installation_key());
     for other in [runner("bob", "box", "old"), runner("alice", "other", "old")] {
         assert_ne!(original.draft_key(), other.draft_key());
+        assert_ne!(original.installation_key(), other.installation_key());
         assert_ne!(original.pending_scope(), other.pending_scope());
     }
     assert_ne!(original.draft_key(), "old");
     assert_eq!(owner().draft_key(), "server");
+}
+
+#[test]
+fn editor_and_browser_data_are_bound_to_one_installation_and_route() {
+    let saved = owner().installation_key();
+    assert_eq!(saved, owner().installation_key());
+    assert_ne!(saved, owner().draft_key());
+    assert_ne!(saved, owner().state_key());
+    let mut current = owner();
+    current.instance = Some("replacement".into());
+    assert_ne!(saved, current.installation_key());
+    current = owner();
+    current.route = Route::Direct("https://machine.example".into());
+    let direct = current.installation_key();
+    assert_ne!(saved, direct);
+    current.route = Route::Direct("https://other.example".into());
+    assert_ne!(direct, current.installation_key());
+    current.instance = None;
+    assert_ne!(current.installation_key(), current.installation_key());
 }
 
 fn bot() -> Bot {

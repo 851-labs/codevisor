@@ -3,6 +3,8 @@ use crate::history::disk::{self, Command, stores::request};
 use futures::channel::oneshot;
 use std::{fs, path::PathBuf};
 
+mod recovery;
+
 fn directory(profile: &BrowserProfile) -> PathBuf {
     profile.root.as_ref().unwrap().join("browser-history")
 }
@@ -42,7 +44,7 @@ async fn execute(
 
 async fn reset_stores(
     profile: &BrowserProfile,
-    active: BTreeSet<String>,
+    active: Vec<BrowserProfile>,
     fail: Option<&str>,
 ) -> (Vec<String>, io::Result<()>) {
     execute(profile, Operation::Reset(active), fail).await
@@ -61,17 +63,17 @@ async fn clearing_history_preserves_unopened_stores_for_reset_and_retries_only_f
     run(&first, [Command::Clear(first.key.clone(), tx)]).await;
     done.await.unwrap().unwrap();
 
-    let active = BTreeSet::from([second.key.clone()]);
+    let active = vec![second.clone()];
     let (cleared, status) = reset_stores(&first, active, Some(&first.key)).await;
     assert!(status.is_err());
     let mut expected = [first.key.clone(), second.key.clone()];
     expected.sort();
     assert_eq!(cleared, expected);
 
-    let (retry, status) = reset_stores(&first, BTreeSet::new(), None).await;
+    let (retry, status) = reset_stores(&first, vec![], None).await;
     status.unwrap();
     assert_eq!(retry, [first.key]);
-    let (remaining, status) = reset_stores(&other, BTreeSet::new(), None).await;
+    let (remaining, status) = reset_stores(&other, vec![], None).await;
     status.unwrap();
     assert_eq!(remaining, [other.key]);
 }
@@ -88,7 +90,7 @@ async fn copied_ownership_and_history_files_cannot_select_a_foreign_store() {
     fs::copy(directory(&foreign).join(name), &copied).unwrap();
     fs::write(copied.with_extension("json"), b"[]").unwrap();
 
-    let (cleared, status) = reset_stores(&local, BTreeSet::new(), None).await;
+    let (cleared, status) = reset_stores(&local, vec![], None).await;
     assert!(status.is_err());
     assert_eq!(cleared, [local.key]);
     assert!(copied.exists());
@@ -98,7 +100,7 @@ async fn copied_ownership_and_history_files_cannot_select_a_foreign_store() {
 async fn a_new_open_cannot_reuse_a_store_until_native_reset_completes() {
     let root = tempfile::tempdir().unwrap();
     let profile = BrowserProfile::new(root.path(), "server");
-    let (reset, pending) = request(Operation::Reset(BTreeSet::from([profile.key.clone()])));
+    let (reset, pending) = request(Operation::Reset(vec![profile.clone()]));
     let (open, registered) = request(Operation::Open(profile.clone()));
     let order = std::cell::RefCell::new(Vec::new());
     let resetting = pending.finish(async |key: &str| {
@@ -122,7 +124,7 @@ async fn a_new_open_cannot_reuse_a_store_until_native_reset_completes() {
 async fn reset_requires_a_clean_store_before_an_unregistered_legacy_machine_can_reopen() {
     let root = tempfile::tempdir().unwrap();
     let profile = BrowserProfile::new(root.path(), "legacy");
-    let (cleared, status) = reset_stores(&profile, BTreeSet::new(), None).await;
+    let (cleared, status) = reset_stores(&profile, vec![], None).await;
     status.unwrap();
     assert!(cleared.is_empty());
 
@@ -149,10 +151,10 @@ async fn redirected_storage_cannot_discover_or_overwrite_native_ownership() {
     let (attempted, status) = execute(&profile, Operation::Open(profile.clone()), None).await;
     assert!(status.is_err());
     assert!(attempted.is_empty());
-    let (cleared, status) = reset_stores(&profile, BTreeSet::new(), None).await;
+    let (cleared, status) = reset_stores(&profile, vec![], None).await;
     assert!(status.is_err());
     assert!(cleared.is_empty());
-    let (remaining, status) = reset_stores(&other, BTreeSet::new(), None).await;
+    let (remaining, status) = reset_stores(&other, vec![], None).await;
     status.unwrap();
     assert_eq!(remaining, [other.key]);
 }

@@ -2,7 +2,9 @@ use super::BrowserProfile;
 use crate::{cookies::Profiles, platform};
 use gpui::{App, Task};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, io, path::Path};
+#[cfg(target_os = "linux")]
+use std::collections::BTreeSet;
+use std::{io, path::Path};
 
 #[derive(Clone, Hash, Eq, PartialEq, Serialize, Deserialize)]
 pub(super) enum Owner {
@@ -28,12 +30,16 @@ impl BrowserProfile {
     }
 }
 
-pub(super) fn reset(root: &Path, keys: BTreeSet<String>, cx: &mut App) -> Task<io::Result<()>> {
+pub(super) fn reset(
+    root: &Path,
+    active: Vec<BrowserProfile>,
+    cx: &mut App,
+) -> Task<io::Result<()>> {
     let profiles = cx.default_global::<Profiles>();
-    for key in &keys {
-        profiles.retire(key);
+    for profile in active.iter().filter(|profile| profile.is_bound_to(root)) {
+        profiles.retire(&profile.key);
     }
-    submit(root, Operation::Reset(keys), cx)
+    submit(root, Operation::Reset(active), cx)
 }
 
 fn submit(root: &Path, operation: Operation, cx: &mut App) -> Task<io::Result<()>> {
@@ -59,7 +65,7 @@ fn submit(root: &Path, operation: Operation, cx: &mut App) -> Task<io::Result<()
 
 pub(super) enum Operation {
     Open(BrowserProfile),
-    Reset(BTreeSet<String>),
+    Reset(Vec<BrowserProfile>),
 }
 
 #[cfg(test)]

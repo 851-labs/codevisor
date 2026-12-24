@@ -29,12 +29,19 @@ pub(super) async fn probe(client: &Client) -> Status {
     let Some(boot) = Boot::current(client) else {
         return changed_server();
     };
-    boot.inspect(
-        client.get("/v1/health"),
-        client.get("/v1/info"),
-        client.verify_development_server(),
-    )
-    .await
+    let status = boot
+        .inspect(
+            client.get("/v1/health"),
+            client.get("/v1/info"),
+            client.verify_development_server(),
+        )
+        .await;
+    if let Status::Ready(machine) = &status
+        && client.bind_local(machine).is_err()
+    {
+        return changed_server();
+    }
+    status
 }
 
 #[derive(Deserialize)]
