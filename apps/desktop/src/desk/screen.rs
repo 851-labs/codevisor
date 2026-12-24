@@ -91,7 +91,6 @@ impl Desk {
             );
             return;
         }
-        // A desktop opened from the machine list may have no active workspace.
         let view = cx.new(|cx| {
             cx.on_release(|term: &mut TerminalPane, _| drop(term.will_delete()))
                 .detach();

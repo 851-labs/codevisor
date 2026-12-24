@@ -31,7 +31,6 @@ impl fmt::Display for ProfilePathError {
 
 impl std::error::Error for ProfilePathError {}
 
-/// Resolve the same application data root for startup and every per-profile store.
 pub fn configured() -> Result<PathBuf> {
     let dir = match std::env::var_os("CODEVISOR_DESKTOP_DATA") {
         Some(path) => PathBuf::from(path),
