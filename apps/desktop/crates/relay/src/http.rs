@@ -1,8 +1,8 @@
 use crate::{
-    Peer,
+    IdentityMismatch, Peer,
     channel::{Channel, Session},
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use futures_util::{Stream, TryStreamExt, stream};
 use http_body_util::{BodyExt, StreamBody, combinators::UnsyncBoxBody};
@@ -32,7 +32,7 @@ enum Reply {
     End,
 }
 
-pub async fn probe(session: &Arc<Session>, peer: &Peer) -> Result<()> {
+pub async fn probe(session: &Arc<Session>, peer: &Peer) -> Result<ServerIdentity> {
     let mut channel = session
         .open(
             "http",
@@ -52,18 +52,25 @@ pub async fn probe(session: &Arc<Session>, peer: &Peer) -> Result<()> {
 
 const MAX_INFO_BYTES: usize = 1024 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
-struct MachineInfo {
+pub struct ServerIdentity {
     id: String,
     cloud_device_id: String,
+    machine_id: Option<String>,
+}
+
+impl ServerIdentity {
+    pub fn server_id(&self) -> &str {
+        &self.id
+    }
 }
 
 async fn verify_identity(
     device_id: &str,
     server_id: Option<&str>,
     chunks: impl Stream<Item = Result<Bytes>>,
-) -> Result<()> {
+) -> Result<ServerIdentity> {
     tokio::pin!(chunks);
     let mut body = Vec::new();
     while let Some(chunk) = chunks.try_next().await? {
@@ -73,13 +80,23 @@ async fn verify_identity(
         );
         body.extend_from_slice(&chunk);
     }
-    let info: MachineInfo = serde_json::from_slice(&body)?;
-    ensure!(info.cloud_device_id == device_id, "Wrong Cloud device");
+    let info: ServerIdentity =
+        serde_json::from_slice(&body).context(IdentityMismatch::InvalidInfo)?;
     ensure!(
-        !info.id.trim().is_empty() && server_id.is_none_or(|id| info.id == id),
-        "Wrong Codevisor server"
+        valid_id(device_id) && info.cloud_device_id == device_id,
+        IdentityMismatch::Device
     );
-    Ok(())
+    ensure!(
+        valid_id(&info.id)
+            && server_id.is_none_or(|id| info.id == id)
+            && info.machine_id.as_deref().is_none_or(valid_id),
+        IdentityMismatch::Server
+    );
+    Ok(info)
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.trim() == id && !id.contains(char::is_control)
 }
 
 pub async fn forward(session: &Arc<Session>, request: Request<Incoming>) -> Result<Response<Body>> {
@@ -174,24 +191,40 @@ mod tests {
             r#"{"id":"other","cloudDeviceId":"cloud"}"#,
             r#"{"id":"cloud","machineId":"cloud"}"#,
             r#"{"id":"server"}"#,
+            r#"{"id":"server","machineId":"","cloudDeviceId":"cloud"}"#,
             "",
         ] {
             assert!(
                 verify_identity("cloud", Some("server"), response(invalid))
                     .await
-                    .is_err(),
+                    .is_err_and(|error| error.is::<IdentityMismatch>()),
                 "{invalid}"
             );
         }
-        assert!(
-            verify_identity(
-                "cloud",
-                None,
-                response(r#"{"id":"","cloudDeviceId":"cloud"}"#)
-            )
+        for invalid in [
+            r#"{"id":"","cloudDeviceId":"cloud"}"#,
+            r#"{"id":"server","cloudDeviceId":"other"}"#,
+            r#"{"id":"server","cloudDeviceId":null}"#,
+        ] {
+            assert!(
+                verify_identity("cloud", None, response(invalid))
+                    .await
+                    .context("discovering server")
+                    .is_err_and(|error| error.is::<IdentityMismatch>()),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lost_probe_response_is_not_an_identity_mismatch() {
+        let frames = stream::iter([
+            Ok(Bytes::from_static(br#"{"id":"server","#)),
+            Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into()),
+        ]);
+        assert!(verify_identity("cloud", Some("server"), frames)
             .await
-            .is_err()
-        );
+            .is_err_and(|error| error.is::<std::io::Error>() && !error.is::<IdentityMismatch>()));
     }
 
     #[tokio::test]

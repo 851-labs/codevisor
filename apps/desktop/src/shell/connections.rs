@@ -182,6 +182,30 @@ impl Shell {
         let background = opening
             .as_ref()
             .is_some_and(|opening| !matches!(opening.target, machines::OpenTarget::Show(_)));
+        let mut resume = false;
+        if let Some(request) = &opening {
+            let owner =
+                crate::profile::sidebar::Owner::for_connection(&machine, &client, route.clone());
+            match self.machines.arrival(&owner, !background) {
+                machines::Arrival::Reject => {
+                    self.reject_relay_identity(&request.device, client.connection_id(), cx);
+                    let message =
+                        "The server identity changed. Reconnect explicitly to verify this machine.";
+                    if let machines::OpenTarget::Draft(source) = request.target {
+                        self.draft_connection_error(source, &request.device, message, cx);
+                    }
+                    self.warning = Some(message.into());
+                    cx.notify();
+                    return;
+                }
+                machines::Arrival::Resume => {
+                    resume = self.current.is_none()
+                        && self.can_return_to_machine()
+                        && matches!(request.target, machines::OpenTarget::Restore);
+                }
+                machines::Arrival::Background => {}
+            }
+        }
         if !background {
             self.token
                 .update(cx, |input, cx| input.set_value("", w, cx));
@@ -306,11 +330,11 @@ impl Shell {
             device,
         });
         self.configure_machines(w, cx);
-        if background && !reselect {
+        if background && !reselect && !resume {
             cx.notify();
             return;
         }
-        if opening.is_none() {
+        if opening.is_none() || background {
             self.desks
                 .last()
                 .unwrap()
@@ -362,6 +386,7 @@ impl Shell {
     }
 
     pub(super) fn select(&mut self, index: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
+        self.machines.cancel_return();
         self.connecting = None;
         self.leave_setup(cx);
         self.account_visibility(false, cx);
@@ -402,6 +427,11 @@ impl Shell {
             .is_some_and(|pending| matches_relay(pending.device.as_deref(), device))
         {
             self.connecting = None;
+            self.connection_failed(
+                "The machine disconnected. Review Machines to reconnect.".into(),
+                w,
+                cx,
+            );
         }
         self.disconnect_matching(
             |server| matches_relay(server.device.as_deref(), device),
@@ -447,6 +477,11 @@ impl Shell {
         let selected = self.current.map(|index| self.desks[index].desk.clone());
         for entry in &self.desks {
             if matches(entry) {
+                if let Some(scene) = self.settings() {
+                    scene.update(cx, |scene, cx| {
+                        scene.disconnected(&entry.desk.downgrade(), cx)
+                    });
+                }
                 desktop_chat::disconnect_outboxes(
                     entry.desk.read(cx).connected_client().connection_id(),
                     cx,

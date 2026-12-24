@@ -76,7 +76,11 @@ impl Shell {
             cx.observe_in(&account, window, |shell, account, w, cx| {
                 if shell.account.as_ref() == Some(&account) {
                     shell.machine_access(account.read(cx).machine_access(), w, cx);
+                    shell.reconcile_recovery(cx);
                     shell.reconnect_available(cx);
+                    if shell.current.is_none() {
+                        cx.notify();
+                    }
                     shell.restore_selection(w, cx);
                 }
             })
@@ -115,6 +119,7 @@ impl Shell {
     pub(super) fn show_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.prepare_account(window, cx);
         if let Some(account) = self.account.clone() {
+            self.machines.cancel_return();
             self.account_visibility(true, cx);
             account.read(cx).focus_handle(cx).focus(window, cx);
             cx.notify();

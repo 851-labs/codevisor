@@ -25,7 +25,7 @@ impl SettingsPane {
             (Page::Tab(Notifications), _) => self.load(cx, notifications::load()),
             (Page::Tab(Shortcuts), _) => self.screen = Some(Box::new(shortcuts::ShortcutsPage)),
             (Page::Tab(Developer), _) => self.screen = Some(Box::new(features::Developer)),
-            (Page::Tab(Account), None) => self.screen = Some(account::local()),
+            (Page::Tab(Account), client) => self.reload_account(client, cx),
             (Page::Tab(tab @ (Machines | Sandboxes)), _) => {
                 if self.machine.is_none() {
                     self.screen = Some(Box::new(Connect));
@@ -35,16 +35,6 @@ impl SettingsPane {
             }
             (_, None) => self.screen = Some(Box::new(Connect)),
             (Page::Tab(Voice), Some(_)) => self.reload_voice(cx),
-            (Page::Tab(Account), Some(client)) => {
-                let cloud = self.cloud.clone();
-                let agents = self
-                    .features(cx)
-                    .is_some_and(FeatureFlags::connected_agents);
-                self.loaded_agents = agents;
-                self.load(cx, async move {
-                    account::load(&client, cloud.as_ref(), agents).await
-                });
-            }
             (Page::Tab(Updates), Some(client)) => {
                 let alpha = self.preferences.alpha_updates_enabled;
                 let routes = self.update_routes.clone();

@@ -1,3 +1,4 @@
+mod approval;
 mod endpoint;
 #[cfg(test)]
 mod tests;
@@ -9,7 +10,8 @@ use crate::{
     pins::{Pins, Review, Trust},
     roster::{Machine, Roster, Sandbox, Target},
 };
-use desktop_relay::Config;
+use approval::Approval;
+use desktop_relay::{Config, IdentityMismatch};
 use endpoint::{Connection, Endpoint};
 use gpui::Task;
 use std::{collections::BTreeMap, sync::Arc};
@@ -19,17 +21,18 @@ pub(crate) struct Remotes {
     direct: bool,
     pub pins: Result<Arc<Pins>>,
     endpoint: Option<Arc<Endpoint>>,
-    approved_keys: BTreeMap<String, String>,
+    approvals: BTreeMap<String, Approval>,
     links: BTreeMap<String, Link>,
 }
 
 struct Link {
     attempt: Arc<Attempt>,
     state: State,
+    _task: Task<()>,
 }
 
 enum State {
-    Connecting { _task: Task<()> },
+    Connecting,
     Ready(Connection),
     Failed,
 }
@@ -64,7 +67,7 @@ impl Remotes {
             direct,
             pins,
             endpoint: None,
-            approved_keys: BTreeMap::new(),
+            approvals: BTreeMap::new(),
             links: BTreeMap::new(),
         }
     }
@@ -123,11 +126,14 @@ impl Remotes {
             return Status::Unavailable("Keys unavailable");
         };
         match pins.trust(machine) {
-            Trust::Changed(_) => return Status::KeyChanged,
-            Trust::Checking => return Status::Unavailable("Verifying…"),
-            Trust::Invalid => return Status::Unavailable("Invalid key"),
-            Trust::Verified(_) => {}
+            Trust::Changed(_) => Status::KeyChanged,
+            Trust::Checking => Status::Unavailable("Verifying…"),
+            Trust::Invalid => Status::Unavailable("Invalid key"),
+            Trust::Verified(_) => self.route_status(machine, endpoint),
         }
+    }
+
+    fn route_status(&self, machine: &Machine, endpoint: &Endpoint) -> Status {
         if !machine.target.online {
             return Status::Unavailable("Offline");
         }
@@ -138,7 +144,7 @@ impl Remotes {
             return Status::Unavailable("No tunnel");
         }
         match self.links.get(machine.id()).map(|link| &link.state) {
-            Some(State::Connecting { .. }) => Status::Connecting,
+            Some(State::Connecting) => Status::Connecting,
             Some(State::Ready(_)) => Status::Connected,
             Some(State::Failed) => Status::Retry,
             None => Status::Connect,
@@ -155,8 +161,8 @@ impl Remotes {
             && self.review(machine).as_ref() == Some(review)
             && matches!(pins.trust(machine), Trust::Verified(key) if key == review.presented)
         {
-            self.approved_keys
-                .insert(review.id.clone(), review.presented.clone());
+            self.approvals
+                .insert(review.id.clone(), Approval::reviewed(machine));
         }
         self.pins = Ok(pins);
     }
@@ -171,6 +177,7 @@ impl Remotes {
             return false;
         };
         link.has_connection(connection)
+            && link.valid()
             && self
                 .endpoint
                 .as_ref()
@@ -192,21 +199,56 @@ impl Remotes {
         {
             return false;
         }
-        self.approved_keys.remove(device);
-        self.links.remove(device);
-        true
+        self.forget(device)
+    }
+
+    pub fn monitor(
+        &self,
+        device: &str,
+    ) -> Option<(
+        desktop_core::ConnectionId,
+        tokio::sync::watch::Receiver<bool>,
+    )> {
+        let State::Ready(connection) = &self.links.get(device)?.state else {
+            return None;
+        };
+        Some((
+            connection.client.connection_id(),
+            connection.proof.rejected.clone(),
+        ))
+    }
+
+    pub fn forget(&mut self, device: &str) -> bool {
+        let link = self.links.remove(device);
+        let approval = self.approvals.remove(device);
+        link.is_some() || approval.is_some()
+    }
+
+    pub fn can_resume(&self, roster: &Roster, local: Option<&str>, device: &str) -> bool {
+        self.approved_machine(roster, local, device).is_some()
+    }
+
+    fn approved_machine<'a>(
+        &self,
+        roster: &'a Roster,
+        local: Option<&str>,
+        device: &str,
+    ) -> Option<&'a Machine> {
+        let machine = roster.get(device)?;
+        let approval = self.approvals.get(device)?;
+        (local != Some(device)
+            && approval.matches(machine, self.pins.as_deref().ok())
+            && self.links.get(device).is_none_or(Link::valid))
+        .then_some(machine)
     }
 
     pub fn destination_pending(&self, roster: &Roster, device: &str) -> bool {
-        let Some(machine) = roster.get(device) else {
-            return false;
-        };
-        self.approved_keys.get(device).map(String::as_str) == Some(machine.target.public_key())
-            && self.status(machine) == Status::Connecting
+        self.approved_machine(roster, None, device)
+            .is_some_and(|machine| self.status(machine) == Status::Connecting)
     }
 
     pub fn reconnect_candidates(&self, roster: &Roster, local: Option<&str>) -> Vec<String> {
-        self.approved_keys
+        self.approvals
             .keys()
             .filter(|id| self.reconnect_target(roster, local, id).is_some())
             .cloned()
@@ -232,10 +274,7 @@ impl Remotes {
         local: Option<&str>,
         id: &str,
     ) -> Option<&'a Machine> {
-        let machine = roster.get(id)?;
-        if local == Some(id) || self.approved_keys.get(id)? != machine.target.public_key() {
-            return None;
-        }
+        let machine = self.approved_machine(roster, local, id)?;
         matches!(self.status(machine), Status::Connect | Status::Retry).then_some(machine)
     }
 
@@ -245,30 +284,43 @@ impl Remotes {
         sandbox_id: Option<&str>,
         start: impl FnOnce(Arc<Attempt>) -> Task<()>,
     ) -> Option<Selection> {
-        if !self.valid_destination(machine, sandbox_id) {
+        let pins = self.pins.as_ref().ok()?.clone();
+        self.select_with_trust(machine, sandbox_id, pins.trust(machine), start)
+    }
+
+    fn select_with_trust(
+        &mut self,
+        machine: &Machine,
+        sandbox_id: Option<&str>,
+        trust: Trust<'_>,
+        start: impl FnOnce(Arc<Attempt>) -> Task<()>,
+    ) -> Option<Selection> {
+        let Trust::Verified(pin) = trust else {
+            return None;
+        };
+        if pin != machine.target.public_key() || !self.valid_destination(machine, sandbox_id) {
             return None;
         }
-        match self.status(machine) {
+        let endpoint = self.endpoint.as_ref()?;
+        match self.route_status(machine, endpoint) {
             Status::Connected => return self.links.get(machine.id())?.event().map(Selection::Open),
             Status::Connect | Status::Retry => {}
             _ => return None,
         }
-        let Trust::Verified(pin) = self.pins.as_ref().ok()?.trust(machine) else {
-            return None;
-        };
         let attempt = Arc::new(Attempt {
             target: machine.target.clone(),
             origin: machine.ephemeral.clone(),
             sandbox_id: sandbox_id.map(str::to_owned),
             pin: pin.to_owned(),
-            endpoint: self.endpoint.clone()?,
+            endpoint: endpoint.clone(),
         });
         let task = start(attempt.clone());
         self.links.insert(
             machine.id().to_owned(),
             Link {
                 attempt,
-                state: State::Connecting { _task: task },
+                state: State::Connecting,
+                _task: task,
             },
         );
         Some(Selection::Started)
@@ -304,29 +356,43 @@ impl Remotes {
         attempt: &Arc<Attempt>,
         result: anyhow::Result<Connection>,
     ) -> Option<AccountEvent> {
-        let link = self.links.get_mut(&attempt.target.device_id)?;
-        if !Arc::ptr_eq(attempt, &link.attempt) || !matches!(link.state, State::Connecting { .. }) {
+        let device = &attempt.target.device_id;
+        let link = self.links.get_mut(device)?;
+        if !Arc::ptr_eq(attempt, &link.attempt) || !matches!(link.state, State::Connecting) {
             return None;
         }
-        let Ok(connection) = result else {
-            link.state = State::Failed;
-            return Some(AccountEvent::DisconnectRemote(
-                attempt.target.device_id.clone(),
-            ));
+        let result = result.and_then(|connection| {
+            Approval::verify(self.approvals.get(device), attempt, &connection.proof)?;
+            Ok(connection)
+        });
+        let connection = match result {
+            Ok(connection) => connection,
+            Err(error) => {
+                if error.is::<IdentityMismatch>()
+                    || desktop_core::sync::is_identity_mismatch(&error)
+                {
+                    self.forget(device);
+                } else {
+                    link.state = State::Failed;
+                }
+                return Some(AccountEvent::DisconnectRemote(device.clone()));
+            }
         };
         if attempt.origin.is_none() {
-            self.approved_keys
-                .insert(attempt.target.device_id.clone(), attempt.pin.clone());
+            self.approvals.insert(
+                device.clone(),
+                Approval::connected(attempt, &connection.proof),
+            );
         }
         link.state = State::Ready(connection);
         link.event()
     }
 
     pub fn reconcile(&mut self, roster: &Roster) -> Vec<AccountEvent> {
-        self.approved_keys.retain(|id, key| {
+        self.approvals.retain(|id, approval| {
             roster
                 .get(id)
-                .is_some_and(|machine| machine.target.public_key() == key.as_str())
+                .is_some_and(|machine| approval.matches(machine, self.pins.as_deref().ok()))
         });
         self.reconcile_links(roster)
     }
@@ -334,10 +400,15 @@ impl Remotes {
     fn reconcile_links(&mut self, roster: &Roster) -> Vec<AccountEvent> {
         let mut events = vec![];
         self.links.retain(|id, link| {
-            let keep = self
-                .endpoint
-                .as_ref()
-                .is_some_and(|e| Arc::ptr_eq(e, &link.attempt.endpoint))
+            let valid = link.valid();
+            if !valid {
+                self.approvals.remove(id);
+            }
+            let keep = valid
+                && self
+                    .endpoint
+                    .as_ref()
+                    .is_some_and(|e| Arc::ptr_eq(e, &link.attempt.endpoint))
                 && roster
                     .registration(id)
                     .is_some_and(|m| link.attempt.matches(m, &self.pins));
@@ -356,6 +427,10 @@ impl Remotes {
 }
 
 impl Attempt {
+    pub fn device(&self) -> &str {
+        &self.target.device_id
+    }
+
     pub async fn connect(&self) -> anyhow::Result<Connection> {
         let mut connection = self
             .endpoint
@@ -382,6 +457,13 @@ impl Attempt {
 }
 
 impl Link {
+    fn valid(&self) -> bool {
+        match &self.state {
+            State::Ready(ready) => ready.proof.valid(),
+            State::Connecting | State::Failed => true,
+        }
+    }
+
     fn has_connection(&self, connection: desktop_core::ConnectionId) -> bool {
         matches!(&self.state, State::Ready(ready) if ready.client.connection_id() == connection)
     }
@@ -390,6 +472,9 @@ impl Link {
         let State::Ready(connection) = &self.state else {
             return None;
         };
+        if !connection.proof.valid() {
+            return None;
+        }
         Some(AccountEvent::ConnectRemote {
             machine_id: self.attempt.target.device_id.clone(),
             client: connection.client.clone(),

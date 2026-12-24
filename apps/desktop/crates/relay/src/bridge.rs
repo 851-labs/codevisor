@@ -1,5 +1,5 @@
 use crate::{
-    Target,
+    ServerIdentity, Target,
     channel::Channel,
     http::{self, Body},
     proxy::{self, Event},
@@ -28,7 +28,7 @@ use std::{
 use subtle::ConstantTimeEq;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::mpsc,
+    sync::{mpsc, watch},
     task::JoinHandle,
     time::timeout,
 };
@@ -41,6 +41,8 @@ pub struct Bridge {
     base: String,
     token: Arc<Zeroizing<String>>,
     task: JoinHandle<()>,
+    identity: ServerIdentity,
+    rejected: watch::Receiver<bool>,
 }
 
 struct Access {
@@ -57,6 +59,8 @@ impl Bridge {
         let token = Arc::new(Zeroizing::new(
             URL_SAFE_NO_PAD.encode(codevisor_net::generate_secret_key()),
         ));
+        let identity = target.identity.clone();
+        let rejected = target.rejected.subscribe();
         let access = Arc::new(Access {
             host,
             token: token.clone(),
@@ -64,7 +68,13 @@ impl Bridge {
         });
         let task = tokio::spawn(serve(listener, access));
         Event::BridgeReady.trace();
-        Ok(Self { base, token, task })
+        Ok(Self {
+            base,
+            token,
+            task,
+            identity,
+            rejected,
+        })
     }
 
     pub fn base_url(&self) -> &str {
@@ -72,6 +82,12 @@ impl Bridge {
     }
     pub fn token(&self) -> &str {
         &self.token
+    }
+    pub fn identity(&self) -> &ServerIdentity {
+        &self.identity
+    }
+    pub fn identity_rejected(&self) -> watch::Receiver<bool> {
+        self.rejected.clone()
     }
     pub async fn shutdown(mut self) {
         self.task.abort();

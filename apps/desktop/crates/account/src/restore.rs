@@ -58,6 +58,10 @@ impl Restore {
         !matches!(self, Self::Fresh | Self::Closed)
     }
 
+    pub fn waiting_to_retry(&self) -> bool {
+        matches!(self, Self::Waiting { timer: Some(_), .. })
+    }
+
     pub fn cancel(&mut self) -> bool {
         let pending = self.pending();
         *self = Self::Closed;

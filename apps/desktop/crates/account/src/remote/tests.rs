@@ -7,8 +7,13 @@ use crate::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::sync::oneshot::{self, error::TryRecvError};
+use tokio::sync::{
+    oneshot::{self, error::TryRecvError},
+    watch,
+};
 
+#[path = "ownership_tests.rs"]
+mod ownership;
 mod reconnect;
 
 struct Fixture {
@@ -63,7 +68,7 @@ impl Fixture {
 
     fn connected(&mut self, id: &str) -> oneshot::Receiver<()> {
         let attempt = self.start(id);
-        let (client, stop) = connection();
+        let (client, stop) = connection_for(id, &format!("server-{id}"), "instance");
         let event = self.remotes.finish(&attempt, Ok(client)).unwrap();
         assert!(matches!(event,AccountEvent::ConnectRemote {machine_id,..} if machine_id==id));
         stop
@@ -83,9 +88,29 @@ fn config(tunnel: &str, port: u16) -> Config {
 }
 
 fn connection() -> (Connection, oneshot::Receiver<()>) {
+    connection_for("A", "server-A", "instance")
+}
+
+fn connection_for(
+    device: &str,
+    server: &str,
+    instance: &str,
+) -> (Connection, oneshot::Receiver<()>) {
     let (lease, stop) = oneshot::channel();
-    let connection =
-        Connection::new("http://127.0.0.1:4321", "bridge-only".to_owned(), lease).unwrap();
+    let proof = endpoint::Proof {
+        identity: serde_json::from_value(json!({
+            "id":server, "cloudDeviceId":device, "machineId":instance
+        }))
+        .unwrap(),
+        rejected: watch::channel(false).1,
+    };
+    let connection = Connection::new(
+        "http://127.0.0.1:4321",
+        "bridge-only".to_owned(),
+        proof,
+        lease,
+    )
+    .unwrap();
     (connection, stop)
 }
 

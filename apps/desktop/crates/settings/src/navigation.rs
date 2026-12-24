@@ -1,3 +1,6 @@
+mod local;
+pub use local::LocalNavigation;
+
 use super::*;
 use gpui::{FontWeight, KeyDownEvent, rgb};
 use gpui_component::{IconName, button::Button};

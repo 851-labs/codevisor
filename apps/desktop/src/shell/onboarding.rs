@@ -242,6 +242,7 @@ impl Shell {
         {
             return;
         }
+        self.machines.cancel_return();
         self.leave_setup(cx);
         if let Some(client) = self.current_client(cx) {
             self.present(Screen::Connecting { slow: false }, w, cx);

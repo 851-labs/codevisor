@@ -127,7 +127,8 @@ impl Shell {
                 .iter()
                 .position(|server| server.desk.downgrade() == *owner)
             else {
-                self.close_settings(cx);
+                let owner = owner.clone();
+                scene.update(cx, |scene, cx| scene.disconnected(&owner, cx));
                 return;
             };
             Some(index)

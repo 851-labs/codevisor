@@ -936,6 +936,10 @@ impl Desk {
         }
     }
 
+    pub(crate) fn owner(&self) -> &crate::profile::sidebar::Owner {
+        &self.owner
+    }
+
     pub fn machine(&self) -> &Machine {
         &self.machine
     }

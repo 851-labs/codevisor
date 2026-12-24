@@ -1,10 +1,15 @@
+mod profile;
+mod view;
+
 use super::*;
 use anyhow::ensure;
+use profile::{Account, Lookup};
 use reqwest::{
     Method,
     header::{AUTHORIZATION, HeaderValue},
 };
 use serde::de::DeserializeOwned;
+use std::sync::Arc;
 use url::Url;
 
 #[derive(Clone)]
@@ -92,223 +97,23 @@ impl SettingsPane {
         if changed {
             self.set_update_cloud(self.cloud.clone(), cx);
         }
-        if self.machine.is_none() {
-            cx.notify();
-            return;
-        }
-        if self.history.current == Page::Tab(SettingsTab::Account) {
-            self.open_current(cx);
-        } else if self.history.current == Page::Catalog && !self.busy() {
-            self.reload(cx);
+        match self.history.current {
+            Page::Tab(SettingsTab::Account) if changed => self.open_current(cx),
+            Page::Tab(SettingsTab::Account) if !self.busy() => self.reload(cx),
+            Page::Catalog if self.machine.is_some() && !self.busy() => self.reload(cx),
+            _ => cx.notify(),
         }
     }
-}
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Connection {
-    connected: bool,
-    state: Option<String>,
-    managed_by: Option<String>,
-}
-#[derive(Deserialize)]
-struct Session {
-    user: User,
-}
-#[derive(Deserialize)]
-struct User {
-    name: Option<String>,
-    email: Option<String>,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Provider {
-    provider_id: String,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Agents {
-    apps: Vec<Agent>,
-    mcp_url: Option<String>,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Agent {
-    client_id: String,
-    name: String,
-    connected_at: Option<String>,
-}
-
-#[derive(Default)]
-struct Account {
-    connection: Option<Connection>,
-    session: Option<Session>,
-    providers: Option<Vec<Provider>>,
-    agents: Option<Agents>,
-}
-
-pub(super) fn local() -> Box<dyn Screen> {
-    Box::new(Account::default())
-}
-
-pub(super) async fn load(
-    client: &Client,
-    cloud: Option<&CloudSession>,
-    agents: bool,
-) -> Result<Box<dyn Screen>> {
-    let mut account = Account {
-        connection: Some(client.get("/v1/cloud").await?),
-        ..Default::default()
-    };
-    if let Some(cloud) = cloud {
-        account.session = cloud.get("auth/get-session").await.ok();
-        if account.session.is_some() {
-            account.providers = cloud.get("auth/list-accounts").await.ok();
-            if agents {
-                account.agents = cloud.get("connected-agents").await.ok();
-            }
-        }
-    }
-    Ok(Box::new(account))
-}
-
-impl Screen for Account {
-    fn body(&self, ui: &Ui) -> Div {
-        let mut rows = vec![];
-        if let Some(session) = &self.session {
-            let user = &session.user;
-            rows.push(ui.line(
-                user.name.clone().unwrap_or_else(|| "Signed in".into()),
-                user.email.clone().unwrap_or_default(),
-            ));
-        } else if self.connection.is_some() && ui.pane.cloud.is_some() {
-            rows.push(retry(ui, "session", "Couldn’t verify your Cloud session."));
-        }
-        if let Some(connection) = &self.connection {
-            let status = if connection.connected {
-                "Connected"
-            } else {
-                "Disconnected"
-            };
-            let state = connection
-                .state
-                .as_deref()
-                .filter(|s| !s.eq_ignore_ascii_case(status))
-                .unwrap_or_default();
-            rows.push(ui.line("Codevisor Cloud", state.to_owned()).child(status));
-            if let Some(manager) = &connection.managed_by {
-                rows.push(ui.line("Managed by", "").child(manager.clone()));
-            }
-        }
-        rows.push(ui.link(
-            "profile-account",
-            if ui.pane.cloud.is_some() {
-                "Manage Account"
-            } else {
-                "Sign In"
-            },
-            "",
-            Action::event(SettingsEvent::Account),
-        ));
-        rows.push(if self.connection.is_some() {
-            ui.link(
-                "manage-cloud",
-                "Manage Connections",
-                "",
-                Action::go(Page::Tab(SettingsTab::Machines)),
-            )
-        } else {
-            ui.connect("Manage connections to your machines.")
-        });
-        let mut view = ui.stack().child(ui.section("Account", rows));
-        if self.session.is_some() {
-            let mut providers = vec![];
-            if let Some(linked) = &self.providers {
-                for provider in linked {
-                    let label = match provider.provider_id.as_str() {
-                        "github" => "GitHub",
-                        "apple" => "Apple",
-                        "credential" => "Email and Password",
-                        _ => continue,
-                    };
-                    providers.push(ui.line(label, "").child(ui.note("Connected")));
-                }
-                if providers.is_empty() {
-                    providers.push(ui.empty("No connected accounts."));
-                }
-            } else {
-                providers.push(retry(ui, "links", "Couldn’t load connected accounts."));
-            }
-            view = view.child(ui.section("Connected Accounts", providers));
-            if ui
-                .pane
-                .features(ui.cx)
-                .is_some_and(FeatureFlags::connected_agents)
-            {
-                view = view.child(self.agents(ui));
-            }
-        }
-        view
-    }
-}
-
-fn retry(ui: &Ui, id: &'static str, title: &'static str) -> Div {
-    ui.line(title, "")
-        .child(ui.button(id, "Retry", Action::new(SettingsPane::refresh)))
-}
-
-impl Account {
-    fn agents(&self, ui: &Ui) -> Div {
-        let Some(agents) = &self.agents else {
-            return ui.section(
-                "Connected Agents",
-                vec![retry(ui, "agents", "Couldn’t load connected agents.")],
-            );
-        };
-        let mut rows = vec![];
-        if let Some(url) = agents.mcp_url.as_ref().filter(|url| action::safe_link(url)) {
-            let value = url.clone();
-            let copy = Action::new(move |_, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()))
-            });
-            rows.push(
-                ui.line("MCP URL", "Add it to Claude, ChatGPT, or any MCP client.")
-                    .child(ui.button("copy-mcp", "Copy URL", copy)),
-            );
-        }
-        for agent in &agents.apps {
-            let id = agent.client_id.clone();
-            let action = Action::new(move |pane, cx| {
-                let Some(cloud) = pane.cloud.clone() else {
-                    return;
-                };
-                let path = format!("connected-agents/{}", segment(&id));
-                pane.run(
-                    cx,
-                    async move {
-                        cloud.send(Method::DELETE, &path).await?;
-                        Ok(())
-                    },
-                    |pane, (), cx| pane.saved(cx),
-                );
-            })
-            .confirm(
-                format!("Disconnect {}?", agent.name),
-                "This agent will lose access to your machines.",
-                "Disconnect",
-            );
-            rows.push(
-                ui.line(
-                    agent.name.clone(),
-                    agent.connected_at.clone().unwrap_or_default(),
-                )
-                .child(ui.button(agent.client_id.clone(), "Disconnect…", action)),
-            );
-        }
-        if agents.apps.is_empty() {
-            rows.push(ui.empty("No connected agents"));
-        }
-        ui.section("Connected Agents", rows)
+    pub(super) fn reload_account(&mut self, client: Option<Client>, cx: &mut Context<Self>) {
+        self.loaded_agents = self
+            .features(cx)
+            .is_some_and(FeatureFlags::connected_agents);
+        let connection =
+            client.map(|client| Lookup::start(cx, async move { client.get("/v1/cloud").await }));
+        let account = Arc::new(Account::new(connection, self.cloud.clone()));
+        self.loading = account.verify(cx);
+        self.screen = Some(Box::new(account));
     }
 }
 

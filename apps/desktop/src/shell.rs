@@ -45,6 +45,7 @@ pub struct Shell {
     calls: Entity<desktop_voice::VoiceCallCenter>,
     notifications: desktop_notifications::ChatNotificationManager,
     profile: Entity<Profile>,
+    recovery_focus: gpui::FocusHandle,
     address: Entity<InputState>,
     token: Entity<InputState>,
     desks: Vec<Server>,
@@ -122,8 +123,19 @@ impl Shell {
             })
             .detach();
         }
-        cx.observe_window_activation(window, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe_window_activation(window, |shell, window, cx| {
+            if window.is_window_active()
+                && !shell.resetting
+                && shell
+                    .account
+                    .as_ref()
+                    .is_some_and(|account| account.read(cx).connection_needs_recovery())
+            {
+                shell.network_changed(cx);
+            }
+            cx.notify();
+        })
+        .detach();
         cx.observe_window_appearance(window, |this, _, cx| {
             if !matches!(
                 this.profile.read(cx).preferences.settings.theme.as_str(),
@@ -219,6 +231,7 @@ impl Shell {
             calls,
             notifications,
             profile: cx.new(|_| profile),
+            recovery_focus: cx.focus_handle(),
             address,
             token,
             desks: Vec::new(),
@@ -341,6 +354,13 @@ impl Shell {
                             Button::new("connect-cloud")
                                 .label(if self.cloud.is_some() {
                                     "Codevisor Account…"
+                                } else if self.restoring_cloud.is_some()
+                                    || self
+                                        .account
+                                        .as_ref()
+                                        .is_some_and(|account| account.read(cx).restoring_session())
+                                {
+                                    "Restoring Codevisor Account…"
                                 } else {
                                     "Sign in to Codevisor Cloud…"
                                 })
@@ -389,6 +409,8 @@ impl Render for Shell {
             guide.clone().into_any_element()
         } else if let Some(index) = self.current {
             self.desks[index].desk.clone().into_any_element()
+        } else if let Some(title) = self.machines.interrupted_machine() {
+            self.reconnecting(title, cx).into_any_element()
         } else {
             self.form(cx).into_any_element()
         };

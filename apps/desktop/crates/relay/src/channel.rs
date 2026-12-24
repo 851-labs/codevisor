@@ -1,5 +1,5 @@
 use crate::{
-    Target,
+    Peer, Relay,
     byte_stream::MAX_CHUNK,
     crypto::{Cipher, TAG_BYTES},
     proxy::{Credentials, Event},
@@ -43,16 +43,10 @@ pub struct Session {
 }
 
 impl Session {
-    pub async fn dial(target: &Target) -> Result<Arc<Self>> {
-        let connection = target
-            .relay
-            .endpoint
-            .connect(&target.peer.addr, ALPN_CHANNELS)
-            .await?;
+    pub async fn dial(relay: &Arc<Relay>, peer: &Peer) -> Result<Arc<Self>> {
+        let connection = relay.endpoint.connect(&peer.addr, ALPN_CHANNELS).await?;
         let stream = connection.open_message_stream().await?;
-        stream
-            .send(MessageKind::Text, &target.relay.device.hello)
-            .await?;
+        stream.send(MessageKind::Text, &relay.device.hello).await?;
         let msg = stream.recv().await?.context("Machine refused connection")?;
         ensure!(msg.kind == MessageKind::Text, "Expected machine welcome");
         let welcome: Value = serde_json::from_slice(&msg.payload)?;
@@ -63,7 +57,7 @@ impl Session {
 
         let (out, rx) = mpsc::channel(OUTBOX);
         let routes = Routes::default();
-        let machine = target.peer.id.clone();
+        let machine = peer.id.clone();
         let task = tokio::spawn(run(stream, rx, routes.clone(), machine.clone()));
         Ok(Arc::new(Self {
             connection,
@@ -71,8 +65,8 @@ impl Session {
             out,
             routes,
             machine,
-            peer: target.peer.key,
-            relay: target.relay.clone(),
+            peer: peer.key,
+            relay: relay.clone(),
             browser: Credentials::default(),
         }))
     }

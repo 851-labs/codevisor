@@ -75,6 +75,14 @@ impl AccountPane {
         false
     }
 
+    pub fn forget_machine(&mut self, _: &str, _: &mut Context<Self>) -> bool {
+        false
+    }
+
+    pub fn can_resume_machine(&self, _: &str) -> bool {
+        false
+    }
+
     pub fn reconnect_candidates(&self) -> Vec<String> {
         Vec::new()
     }

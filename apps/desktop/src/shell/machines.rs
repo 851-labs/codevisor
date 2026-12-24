@@ -1,15 +1,18 @@
 mod reconnect;
+mod recovery;
 use super::{Shell, remember::Persistence};
 use desktop_account::MachineAccess;
 use desktop_core::Client;
 use desktop_machines::{MachineRequest, RemoteAccess, RemoteDestination, SandboxHost};
 use gpui::{App, Context, Window};
+pub(super) use recovery::Arrival;
 
 #[derive(Default)]
 pub(super) struct Machines {
     access: Option<MachineAccess>,
     opening: Option<Opening>,
     reconnect: reconnect::Reconnect,
+    recovery: recovery::Recovery,
 }
 
 #[derive(Clone, Default)]
@@ -121,6 +124,7 @@ impl Shell {
             })
         }) {
             self.machines.reconnect.reject_identity(device);
+            self.machines.recovery.forget(device);
         }
     }
 
@@ -145,7 +149,7 @@ impl Shell {
             let desk = server.desk.read(cx);
             let client = desk.connected_client();
             let trusted = server.device.as_ref().is_some_and(|device| {
-                client.is_relayed()
+                self.owns_relay(device, &client, cx)
                     && access.is_some_and(|access| !access.changed_keys.contains(device))
             });
             if trusted
@@ -249,6 +253,7 @@ impl Shell {
                         pane.connect_machine(device_id, sandbox_id(destination), cx)
                     });
                 if requested {
+                    self.machines.cancel_return();
                     self.machines.opening = Some(Opening {
                         device: device_id.clone(),
                         target: OpenTarget::Show(destination.clone()),
@@ -263,7 +268,10 @@ impl Shell {
                 }
             }
             MachineRequest::Disconnected { device_id } => {
+                account.update(cx, |pane, cx| pane.forget_machine(device_id, cx));
+                self.machines.recovery.forget(device_id);
                 self.remote_disconnected(device_id, w, cx);
+                self.machines.reconnect.reject_identity(device_id);
                 self.network_changed(cx);
             }
             MachineRequest::DirectPathsChanged(allowed) => {
@@ -420,6 +428,9 @@ impl Shell {
     }
 
     pub(super) fn remote_disconnected(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.relay_interrupted(id, cx) {
+            return;
+        }
         let background = self.machines.reconnect.verifying.remove(id);
         if self.machines.reconnect.dialing.remove(id) {
             self.retry_reconnect(id, cx);
@@ -434,7 +445,11 @@ impl Shell {
         } else if opening.is_some() {
             self.warning = Some(message.into());
         }
+        let interrupted = self.machines.recovery.selected_device(id);
         self.drop_relays(Some(id), w, cx);
+        if interrupted {
+            self.recovery_focus.focus(w, cx);
+        }
         self.reconnect_available(cx);
     }
 }

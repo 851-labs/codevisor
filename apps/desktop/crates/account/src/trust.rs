@@ -51,6 +51,37 @@ impl AccountPane {
         rejected
     }
 
+    pub fn forget_machine(&mut self, device: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session) = &mut self.session else {
+            return false;
+        };
+        if device.trim().is_empty() || session.protected_local_id() == Some(device) {
+            return false;
+        }
+        let forgotten = session.remotes.forget(device);
+        let removed = session
+            .roster
+            .apply(roster::Change::Remove(device.to_owned()));
+        let reviewing = matches!(&self.page, Page::Trust(review) if review.id == device);
+        if reviewing {
+            self.committing = false;
+            self.home();
+        }
+        if forgotten || removed || reviewing {
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub fn can_resume_machine(&self, device: &str) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            session
+                .remotes
+                .can_resume(&session.roster, session.protected_local_id(), device)
+        })
+    }
+
     pub fn reconnect_candidates(&self) -> Vec<String> {
         let Some(session) = self.reconnect_session() else {
             return Vec::new();
@@ -131,18 +162,27 @@ impl AccountPane {
     }
 
     fn start_connection(attempt: Arc<remote::Attempt>, cx: &mut Context<Self>) -> Task<()> {
-        let work = attempt.clone();
-        desktop_ui::run(
-            cx,
-            async move { work.connect().await },
-            move |pane, result, cx| {
-                if let Some(session) = &mut pane.session
-                    && let Some(event) = session.remotes.finish(&attempt, result)
-                {
-                    cx.emit(event);
-                }
-            },
-        )
+        cx.spawn(async move |weak, cx| {
+            let work = attempt.clone();
+            let result = desktop_core::background(async move { work.connect().await }).await;
+            let monitor = weak.update(cx, |pane, cx| {
+                let session = pane.session.as_mut()?;
+                let event = session.remotes.finish(&attempt, result)?;
+                cx.emit(event);
+                cx.notify();
+                session.remotes.monitor(attempt.device())
+            });
+            let Ok(Some((connection, mut rejected))) = monitor else {
+                return;
+            };
+            if rejected.wait_for(|rejected| *rejected).await.is_ok() {
+                let _ = weak.update(cx, |pane, cx| {
+                    if pane.reject_relay_identity(attempt.device(), connection, cx) {
+                        cx.emit(AccountEvent::DisconnectRemote(attempt.device().to_owned()));
+                    }
+                });
+            }
+        })
     }
 
     fn machine_session(&mut self, device_id: &str) -> Option<&mut Session> {
