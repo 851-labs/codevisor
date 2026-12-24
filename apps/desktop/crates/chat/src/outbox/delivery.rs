@@ -1,3 +1,5 @@
+mod echo;
+
 use crate::{
     action::{Delivery, Placement, Prompt, Receipt},
     attachments::Chip,
@@ -5,7 +7,10 @@ use crate::{
 };
 use desktop_transcript::AppAttribution;
 use gpui::Entity;
-use std::{collections::VecDeque, time::Instant};
+use std::{
+    collections::VecDeque,
+    time::{Instant, SystemTime},
+};
 
 #[derive(Default)]
 pub(crate) struct Deliveries {
@@ -19,6 +24,8 @@ pub(super) struct Outgoing {
     pub prompt: Prompt,
     order: u64,
     attempted_at: Instant,
+    submitted_at: Option<SystemTime>,
+    pub retrying: bool,
     pub files: Vec<Entity<Chip>>,
     pub state: Attempt,
 }
@@ -61,6 +68,7 @@ pub(crate) struct Message<'a> {
     pub file_count: usize,
     pub sender: Option<&'a str>,
     pub attempted_at: Option<Instant>,
+    pub submitted_at: Option<SystemTime>,
     pub delivery: Delivery,
     pub notice: Notice<'a>,
 }
@@ -155,6 +163,8 @@ impl Deliveries {
             return;
         }
         self.sending.push_back(Outgoing {
+            submitted_at: (restored.is_none() && prompt.delivery.is_bot()).then(SystemTime::now),
+            retrying: restored.is_some(),
             prompt,
             order: self.next_order,
             attempted_at: Instant::now(),
@@ -225,6 +235,7 @@ impl Deliveries {
         let entry = self
             .request(id)
             .filter(|e| matches!(e.state, Attempt::Failed(_)) && e.message().can_retry(runner))?;
+        entry.retrying = true;
         entry.attempted_at = Instant::now();
         entry.state = Attempt::Checking(entry.attempted_at);
         Some(entry)
@@ -439,6 +450,7 @@ impl Pending {
             file_count: self.attachments.len(),
             sender: self.attribution.as_ref().map(AppAttribution::sender),
             attempted_at: None,
+            submitted_at: None,
             delivery: self.delivery(),
             notice: if self.state == Confirmation::WaitingOnTool {
                 Notice::WaitingOnTool
@@ -476,6 +488,7 @@ impl Outgoing {
             file_count: self.files.len().max(self.prompt.attachments.len()),
             sender: None,
             attempted_at: Some(self.attempted_at),
+            submitted_at: self.submitted_at,
             delivery: self.prompt.delivery,
             notice,
         }

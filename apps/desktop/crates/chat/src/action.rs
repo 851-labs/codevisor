@@ -1,4 +1,6 @@
 mod plan;
+mod receipt;
+pub(crate) use receipt::{Placement, Receipt};
 
 pub(crate) use plan::{PlanApproval, PlanFollowUp};
 
@@ -67,65 +69,6 @@ impl Prompt {
             attachments,
             delivery,
             plan: None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Placement {
-    Sent,
-    Steered,
-    Queued,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Receipt {
-    accepted: bool,
-    session_id: Option<String>,
-    queue_item_id: Option<String>,
-    delivered: Option<String>,
-    #[serde(default)]
-    pub steer_declined: bool,
-}
-
-impl Receipt {
-    fn validate(&self, session: &str, message: &str) -> Result<()> {
-        ensure!(self.accepted, "The server didn’t accept this message.");
-        ensure!(
-            self.session_id
-                .as_deref()
-                .is_none_or(|id| id.eq_ignore_ascii_case(session))
-                && self
-                    .queue_item_id
-                    .as_deref()
-                    .is_none_or(|id| id.eq_ignore_ascii_case(message)),
-            "The server acknowledged a different message."
-        );
-        Ok(())
-    }
-
-    fn runner(mut self, session: &str, message: &str, priority: bool) -> Result<Self> {
-        let valid = match (self.delivered.as_deref(), self.queue_item_id.as_deref()) {
-            (Some("sent"), None) => !priority,
-            (Some("sent" | "queued"), Some(id)) => id == message,
-            _ => false,
-        };
-        ensure!(
-            self.accepted && self.session_id.as_deref() == Some(session) && valid,
-            "Couldn’t verify delivery on this runner."
-        );
-        self.steer_declined = false;
-        Ok(self)
-    }
-
-    pub fn placement(&self, requested: Delivery) -> Placement {
-        match self.delivered.as_deref() {
-            Some("sent") => Placement::Sent,
-            Some("steered") => Placement::Steered,
-            Some("queued") => Placement::Queued,
-            _ if self.steer_declined || requested == Delivery::Queue => Placement::Queued,
-            _ => Placement::Steered,
         }
     }
 }
