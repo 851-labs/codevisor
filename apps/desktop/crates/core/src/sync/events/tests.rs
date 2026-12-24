@@ -3,6 +3,49 @@ use crate::navigation::Navigation;
 use serde_json::json;
 
 #[test]
+fn sharing_changes_invalidate_the_machine_once_on_its_own_feed() {
+    let mut events = Events::new("server", 6);
+    let frame = br#"{"id":7,"previousEventId":6,"serverId":"server","kind":"server.features.updated","payload":{}}"#;
+    assert!(events.decode(frame).unwrap().is_none());
+    assert!(std::mem::take(&mut events.features_changed));
+    assert!(events.decode(frame).unwrap().is_none());
+    assert!(!events.features_changed);
+}
+
+#[test]
+fn account_notices_require_a_message_and_an_id_and_ignore_replay() {
+    let mut events = Events::new("server", 0);
+    let notice = |id, payload| {
+        serde_json::to_vec(&json!({
+            "id":id, "serverId":"server", "kind":"harness.notice",
+            "subjectId":"claude-code", "payload":payload
+        }))
+        .unwrap()
+    };
+    for (i, invalid) in [
+        json!({"id":"n1"}),
+        json!({"message":"Check the account."}),
+        json!({"id":"n1","message":" "}),
+        json!({"id":"n1\n","message":"Details"}),
+        json!({"id":"n2","message":"a".repeat(4097)}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(events.decode(&notice(i + 1, invalid)).unwrap().is_none());
+    }
+    let frame = notice(6, json!({"id":"n1","message":"Check the account."}));
+    let Some(Update::HarnessNotice(notice)) = events.decode(&frame).unwrap() else {
+        panic!()
+    };
+    assert_eq!(notice.id, "n1");
+    assert_eq!(notice.message, "Check the account.");
+    let debug = format!("{notice:?}");
+    assert!(!debug.contains("n1") && !debug.contains("account"));
+    assert!(events.decode(&frame).unwrap().is_none());
+}
+
+#[test]
 fn update_pauses_follow_verified_frames_and_release_sessions_individually() {
     let chat = "9629BD0D-B82D-48E3-B325-4621B938005C";
     let mut events = Events::new("server", 0);

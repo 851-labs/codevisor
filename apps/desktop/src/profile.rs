@@ -67,6 +67,21 @@ pub struct ServerState {
     pub preferred_model: Option<(String, String)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) new_chat_destination: Option<crate::launch::RememberedDestination>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) shown_harness_notices: Vec<String>,
+}
+
+impl ServerState {
+    pub(crate) fn remember_harness_notice(&mut self, id: &str) -> bool {
+        const HISTORY: usize = 128;
+        let recent = &mut self.shown_harness_notices;
+        if recent.iter().any(|prior| prior == id) {
+            return false;
+        }
+        recent.push(id.to_owned());
+        recent.drain(..recent.len().saturating_sub(HISTORY));
+        true
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -102,6 +117,7 @@ impl Default for ServerState {
             layouts: Default::default(),
             preferred_model: None,
             new_chat_destination: None,
+            shown_harness_notices: Vec::new(),
         }
     }
 }
@@ -224,6 +240,23 @@ pub(crate) fn write(data: &impl Serialize, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn harness_notices_are_remembered_across_reconnects_per_installation() {
+        let mut original: ServerState = serde_json::from_str("{}").unwrap();
+        assert!(original.remember_harness_notice("n1"));
+        assert!(!original.remember_harness_notice("n1"));
+        let mut restored: ServerState =
+            serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
+        assert!(!restored.remember_harness_notice("n1"));
+        assert!(ServerState::default().remember_harness_notice("n1"));
+        for i in 2..=130 {
+            assert!(restored.remember_harness_notice(&format!("n{i}")));
+        }
+        assert_eq!(restored.shown_harness_notices.len(), 128);
+        assert!(!restored.remember_harness_notice("n130"));
+    }
+
     #[tokio::test]
     async fn two_instances_cannot_overwrite_the_same_desktop_profile() -> Result<()> {
         let dir = tempfile::tempdir()?;

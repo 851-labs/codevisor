@@ -71,6 +71,15 @@ impl Inspector {
         cx.notify();
     }
 
+    pub fn desktop_changed(&mut self, machine: &Machine, cx: &mut Context<Self>) {
+        if self.desktop.target != Target::new(&self.clients.workspace, machine) {
+            self.set_desktop_machine(Some(machine), cx);
+        } else {
+            self.desktop.request = None;
+            self.load_desktop(cx);
+        }
+    }
+
     fn desktop_target(&self) -> Option<&Target> {
         let target = self.desktop.target.as_ref()?;
         (self.tab == Tab::Machine

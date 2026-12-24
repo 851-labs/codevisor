@@ -72,13 +72,18 @@ pub struct UpdateSummary {
 }
 
 impl UpdateSummary {
-    pub async fn fetch(client: &Client, alpha: bool) -> Result<Self> {
-        anyhow::ensure!(
-            !client.is_runner() && routes::trusted(client),
-            "Unverified update connection"
-        );
+    pub async fn fetch(
+        client: &Client,
+        alpha: bool,
+    ) -> Result<(Self, Vec<desktop_core::sync::HarnessNotice>)> {
+        anyhow::ensure!(!client.is_runner(), "Unsupported runner connection");
+        if !routes::trusted(client) {
+            let mut state = State::default();
+            state.apply_harnesses(harness::list(client, false).await?);
+            return Ok((Self::default(), state.harness_notices));
+        }
         let state = api::summary(client, Channel::from(alpha)).await?;
-        Ok(state.summary())
+        Ok((state.summary(), state.harness_notices))
     }
 
     pub fn available(self) -> usize {

@@ -4,7 +4,7 @@ use super::*;
 use Step::*;
 use futures_util::stream::{self, BoxStream};
 use serde_json::json;
-use std::collections::VecDeque;
+use std::{cell::RefCell, collections::VecDeque};
 
 #[tokio::test]
 async fn an_incomplete_pin_never_contacts_the_server() {
@@ -88,6 +88,93 @@ async fn a_foreign_delta_closes_reloads_even_when_both_queues_are_full() {
         rejected(&mut feed).await;
     };
     tokio::join!(task, observe);
+}
+
+#[tokio::test]
+async fn feature_changes_refresh_only_verified_info_without_reloading_navigation() {
+    let mut current = info();
+    current["features"] = json!(["screen-sharing-v1"]);
+    let change = json!({"kind":"server.features.updated","serverId":"server","id":9,"payload":{}});
+    let (mut feed, task) = script(
+        info(),
+        [
+            Info(info()),
+            Snapshot(8),
+            Info(info()),
+            Open(
+                8,
+                vec![
+                    change.clone(),
+                    change,
+                    json!({"kind":"bot.updated","id":10,"serverId":"server"}),
+                ],
+            ),
+            Info(info()),
+            Info(current),
+        ],
+    );
+    let observe = async {
+        snapshot(&mut feed, 8).await;
+        assert!(
+            matches!(feed.updates.recv().await,Some(Update::Machine(status)) if status.supports("screen-sharing-v1"))
+        );
+        assert!(matches!(feed.updates.recv().await, Some(Update::Bots)));
+        drop(feed);
+    };
+    tokio::join!(task, observe);
+}
+
+#[tokio::test]
+async fn a_second_sharing_change_discards_the_in_flight_answer_and_checks_again() {
+    let changes = (2..=3)
+        .map(|id| {
+            json!({
+                "kind":"server.features.updated","serverId":"server","id":id,"payload":{}
+            })
+        })
+        .collect();
+    let mut obsolete = info();
+    obsolete["features"] = json!(["screen-sharing-v1"]);
+    let (mut feed, task) = script(
+        info(),
+        [
+            Info(info()),
+            Snapshot(1),
+            Info(info()),
+            Open(1, changes),
+            Info(info()),
+            DelayedInfo(obsolete),
+            Info(info()),
+        ],
+    );
+    let observe = async {
+        snapshot(&mut feed, 1).await;
+        let Some(Update::Machine(machine)) = feed.updates.recv().await else {
+            panic!()
+        };
+        assert!(!machine.supports("screen-sharing-v1"));
+        drop(feed);
+    };
+    tokio::join!(task, observe);
+}
+
+#[tokio::test]
+async fn an_identity_change_during_feature_refresh_retires_the_feed() {
+    let change = json!({"kind":"server.features.updated","serverId":"server","id":9,"payload":{}});
+    let (mut feed, task) = script(
+        info(),
+        [
+            Info(info()),
+            Snapshot(8),
+            Info(info()),
+            Open(8, vec![change]),
+            Info(info()),
+            Info(replacement()),
+        ],
+    );
+    task.await;
+    snapshot(&mut feed, 8).await;
+    rejected(&mut feed).await;
 }
 
 #[tokio::test]
@@ -196,13 +283,14 @@ fn replacement() -> Value {
 
 enum Step {
     Info(Value),
+    DelayedInfo(Value),
     Snapshot(u64),
     Pause(Value),
     Data(Value),
     Open(u64, Vec<Value>),
 }
 
-struct Script(VecDeque<Step>, watch::Sender<UpdatePause>);
+struct Script(RefCell<VecDeque<Step>>, watch::Sender<UpdatePause>);
 
 fn script<const N: usize>(expected: Value, steps: [Step; N]) -> (Feed, impl Future<Output = ()>) {
     let expected: Machine = serde_json::from_value(expected).unwrap();
@@ -216,7 +304,7 @@ fn script_with_identity<const N: usize>(
     let (tx, updates) = mpsc::channel(4);
     let (reload, reloads) = mpsc::channel(1);
     let task = run(
-        Script(steps.into(), watch::Sender::default()),
+        Script(RefCell::new(steps.into()), watch::Sender::default()),
         expected,
         tx,
         reloads,
@@ -231,25 +319,30 @@ impl Source for Script {
         &self.1
     }
 
-    async fn read_pause(&mut self) -> Option<UpdatePause> {
-        if !matches!(self.0.front(), Some(Pause(_))) {
+    async fn read_pause(&self) -> Option<UpdatePause> {
+        if !matches!(self.0.borrow().front(), Some(Pause(_))) {
             return None;
         }
-        let Some(Pause(value)) = self.0.pop_front() else {
+        let Some(Pause(value)) = self.0.borrow_mut().pop_front() else {
             unreachable!()
         };
         serde_json::from_value(value).ok()
     }
 
-    async fn info(&mut self) -> Result<Value> {
-        let Some(Info(value)) = self.0.pop_front() else {
-            panic!("Unexpected info request")
-        };
-        Ok(value)
+    async fn info(&self) -> Result<Value> {
+        let step = self.0.borrow_mut().pop_front();
+        match step {
+            Some(Info(value)) => Ok(value),
+            Some(DelayedInfo(value)) => {
+                tokio::task::yield_now().await;
+                Ok(value)
+            }
+            _ => panic!("Unexpected info request"),
+        }
     }
 
-    async fn navigation(&mut self) -> Result<Navigation> {
-        match self.0.pop_front() {
+    async fn navigation(&self) -> Result<Navigation> {
+        match self.0.borrow_mut().pop_front() {
             Some(Data(data)) => Ok(serde_json::from_value(data)?),
             Some(Snapshot(event_cursor)) => Ok(Navigation {
                 event_cursor,
@@ -259,8 +352,8 @@ impl Source for Script {
         }
     }
 
-    async fn events(&mut self, cursor: u64) -> Result<Self::Socket> {
-        let Some(Open(since, frames)) = self.0.pop_front() else {
+    async fn events(&self, cursor: u64) -> Result<Self::Socket> {
+        let Some(Open(since, frames)) = self.0.borrow_mut().pop_front() else {
             panic!("Unexpected socket connection")
         };
         assert_eq!(cursor, since);
@@ -285,15 +378,15 @@ async fn only_verified_snapshots_can_release_a_missed_pause_event() {
     ] {
         let machine = serde_json::from_value(info()).unwrap();
         let expected = Identity::server(&machine, None).unwrap();
-        let mut source = Script(
-            [Info(info()), Snapshot(6), Pause(status), Info(actual)].into(),
+        let source = Script(
+            RefCell::new([Info(info()), Snapshot(6), Pause(status), Info(actual)].into()),
             watch::Sender::default(),
         );
         serde_json::from_value::<UpdatePause>(json!({"state":"drained","remaining":0}))
             .unwrap()
             .publish(source.pauses());
         let (tx, _rx) = mpsc::channel(4);
-        let result = publish_snapshot(&mut source, &expected, &tx).await;
+        let result = publish_snapshot(&source, &expected, &tx).await;
         if held && !retry {
             assert!(result.unwrap_err().is::<IdentityMismatch>());
         } else {
@@ -313,23 +406,25 @@ async fn a_live_resume_supersedes_recovery_and_ignores_late_and_foreign_frames()
         json!({"id":6,"kind":"restart.drain.updated","serverId":"server","payload":scope}),
         json!({"id":8,"kind":"restart.drain.updated","serverId":"other","payload":scope}),
     ];
-    let mut source = Script(
-        [
-            Info(info()),
-            Snapshot(6),
-            Pause(json!(null)),
-            Info(info()),
-            Open(6, frames),
-            Info(info()),
-        ]
-        .into(),
+    let source = Script(
+        RefCell::new(
+            [
+                Info(info()),
+                Snapshot(6),
+                Pause(json!(null)),
+                Info(info()),
+                Open(6, frames),
+                Info(info()),
+            ]
+            .into(),
+        ),
         watch::Sender::default(),
     );
     serde_json::from_value::<UpdatePause>(scope)
         .unwrap()
         .publish(source.pauses());
     let (tx, _rx) = mpsc::channel(4);
-    let result = follow(&mut source, &expected, &tx).await.unwrap_err();
+    let result = follow(&source, &expected, &tx).await.unwrap_err();
     assert!(result.is::<IdentityMismatch>());
     assert!(!source.pauses().borrow().active());
 }

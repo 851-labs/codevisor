@@ -76,6 +76,7 @@ pub(super) struct Peer {
 
 pub(super) enum PeerUpdate {
     Navigation,
+    Machine,
     Sidebar,
     Bots,
     BotSections,
@@ -107,24 +108,12 @@ impl Peer {
                             cx.notify();
                         }
                     }
-                    PeerUpdate::Navigation => {
+                    PeerUpdate::Navigation | PeerUpdate::Machine => {
                         let machine = origin.read(cx).machine.clone();
-                        if let Some(peer) = this
-                            .peers
-                            .iter_mut()
-                            .find(|peer| peer.connection == connection)
-                        {
-                            let changed = peer.machine.features != machine.features;
-                            peer.machine = machine;
-                            if changed {
-                                for view in this.views.values() {
-                                    if let super::Content::Chat(_, chat) = view
-                                        && chat.read(cx).connection_id() == connection
-                                    {
-                                        this.configure_chat(chat, w, cx);
-                                    }
-                                }
-                            }
+                        this.update_machine(connection, machine, w, cx);
+                        if matches!(update, PeerUpdate::Machine) {
+                            this.desktop_changed(connection, cx);
+                            return;
                         }
                         this.refresh_agent_sources(w, cx);
                         if !this.visible {
@@ -188,6 +177,58 @@ impl Peer {
 }
 
 impl Desk {
+    pub(super) fn desktop_changed(&self, connection: ConnectionId, cx: &mut Context<Self>) {
+        #[cfg(feature = "screen")]
+        if self.client.connection_id() == connection
+            && let Some(details) = &self.inspector
+        {
+            details
+                .view
+                .update(cx, |view, cx| view.desktop_changed(&self.machine, cx));
+        }
+        if let Some(pane) = self.machines_view.as_ref().and_then(|pane| pane.upgrade())
+            && pane.read(cx).settings_connection() == connection
+        {
+            pane.update(cx, |view, cx| view.refresh(cx));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn update_machine(
+        &mut self,
+        connection: ConnectionId,
+        machine: Machine,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = if self.client.connection_id() == connection {
+            &mut self.machine
+        } else if let Some(peer) = self
+            .peers
+            .iter_mut()
+            .find(|peer| peer.connection == connection)
+        {
+            &mut peer.machine
+        } else {
+            return;
+        };
+        let changed = previous.features != machine.features;
+        *previous = machine;
+        if !changed {
+            return;
+        }
+        for view in self.views.values() {
+            if let super::Content::Chat(_, chat) = view
+                && chat.read(cx).connection_id() == connection
+            {
+                self.configure_chat(chat, w, cx);
+            }
+        }
+        for launcher in self.launchers() {
+            self.configure_launcher(launcher, w, cx);
+        }
+    }
+
     pub(super) fn peer(&self, connection: ConnectionId) -> Option<Entity<Desk>> {
         self.peers
             .iter()

@@ -2,11 +2,16 @@ use super::{Desk, DeskEvent};
 mod scene;
 use crate::shell::Routes;
 use desktop_chat::ManageHarnesses;
-use desktop_core::ConnectionId;
+use desktop_core::{
+    ConnectionId,
+    sync::{self, HarnessNotice},
+};
 use desktop_machines::MachineEvent;
 use desktop_settings::{SettingsPane, SettingsTab};
 use gpui::{Context, Entity, Window};
 pub(crate) use scene::{Event, Scene};
+
+impl gpui::EventEmitter<HarnessNotice> for Desk {}
 
 #[derive(Clone)]
 pub(crate) enum Request {
@@ -141,6 +146,7 @@ impl Desk {
             return;
         }
         let client = self.client.clone();
+        let shown = self.state.shown_harness_notices.clone();
         let alpha = self
             .profile
             .read(cx)
@@ -149,17 +155,51 @@ impl Desk {
             .alpha_updates_enabled;
         self.update_fetch = Some(desktop_ui::run(
             cx,
-            async move { desktop_settings::UpdateSummary::fetch(&client, alpha).await },
+            async move {
+                let (updates, mut notices) =
+                    desktop_settings::UpdateSummary::fetch(&client, alpha).await?;
+                notices.retain(|notice| !shown.contains(&notice.id));
+                if !notices.is_empty() {
+                    client.verify_connection().await?;
+                }
+                Ok::<_, anyhow::Error>((updates, notices))
+            },
             |this, result, cx| {
                 this.update_fetch = None;
-                if let Ok(updates) = result
-                    && this.updates != updates
-                {
+                let (updates, notices) = match result {
+                    Ok(current) => current,
+                    Err(error) => {
+                        if sync::is_identity_mismatch(&error) {
+                            cx.emit(DeskEvent::IdentityMismatch);
+                        }
+                        return;
+                    }
+                };
+                for notice in notices {
+                    cx.emit(notice);
+                }
+                if this.updates != updates {
                     this.updates = updates;
                     cx.notify();
                 }
             },
         ));
+    }
+
+    pub(crate) fn accept_harness_notice(
+        &mut self,
+        notice: &HarnessNotice,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.offline.is_some()
+            || self.loading
+            || self.client.is_runner()
+            || !self.state.remember_harness_notice(&notice.id)
+        {
+            return false;
+        }
+        self.save(cx);
+        true
     }
 
     pub(super) fn show_updates(&mut self, w: &mut Window, cx: &mut Context<Self>) {

@@ -32,6 +32,40 @@ fn target<'a>(
 }
 
 impl Shell {
+    pub(super) fn harness_notice(
+        &mut self,
+        origin: &Entity<Desk>,
+        notice: &desktop_core::sync::HarnessNotice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_component::{
+            WindowExt,
+            notification::{Notification, NotificationDelivery},
+        };
+        let Some(server) = self.desks.iter().find(|server| &server.desk == origin) else {
+            return;
+        };
+        let client = origin.read(cx).connected_client();
+        if self.resetting
+            || (client.is_relayed()
+                && !server
+                    .device
+                    .as_deref()
+                    .is_some_and(|device| self.owns_relay(device, &client, cx)))
+            || !origin.update(cx, |desk, cx| desk.accept_harness_notice(notice, cx))
+        {
+            return;
+        }
+        let mut notification =
+            Notification::info(notice.message.clone()).delivery(NotificationDelivery::InApp);
+        let machine = origin.read(cx).machine().name.trim();
+        if !machine.is_empty() && !machine.contains(char::is_control) {
+            notification = notification.title(machine.to_owned());
+        }
+        window.push_notification(notification, cx);
+    }
+
     pub(super) fn chat_notification(
         &mut self,
         origin: &Entity<Desk>,
