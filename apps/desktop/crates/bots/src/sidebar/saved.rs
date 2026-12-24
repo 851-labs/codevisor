@@ -1,11 +1,13 @@
+mod connect;
 use super::{BotSidebar, Origin, Status, roster::Row};
 use crate::{
     avatar::{avatar, symbol},
     conversation::{Bot, valid_id},
 };
+pub use connect::{BotMachine, ConnectBot};
 use desktop_core::ConnectionId;
 use desktop_ui::{column, row};
-use gpui::{AnyElement, Context, EventEmitter, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, EventEmitter, FontWeight, Role, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
@@ -25,6 +27,8 @@ pub struct SavedBots {
     pub server: String,
     pub installation: String,
     name: String,
+    #[serde(skip)]
+    connect: Option<BotMachine>,
     entries: Arc<[Entry]>,
 }
 
@@ -106,6 +110,7 @@ impl BotSidebar {
             server: machine.id.clone(),
             installation: installation.clone(),
             name: machine.name.clone(),
+            connect: None,
             entries: self
                 .roster
                 .conversations
@@ -164,7 +169,16 @@ impl BotSidebar {
     pub(super) fn saved_row(&self, server: usize, index: usize, cx: &Context<Self>) -> AnyElement {
         let list = &self.saved[server];
         let bot = &list.entries[index];
+        let busy = self.connecting.upgrade();
+        let request = list.request(bot).filter(|action| self.offers(action));
         let status = match self.server(&list.server).map(|s| &s.status) {
+            None if busy
+                .as_ref()
+                .is_some_and(|action| action.points_to(list, bot)) =>
+            {
+                "Connecting…"
+            }
+            None if request.is_some() => "Connect",
             Some(Status::Pending) => "Connecting…",
             Some(_) => "Unavailable",
             None => "Disconnected",
@@ -175,7 +189,7 @@ impl BotSidebar {
             &list.name
         };
         let detail = format!("{status} · {label}");
-        row()
+        let line = row()
             .w_full()
             .py(px(15.))
             .pl(px(16.))
@@ -203,9 +217,26 @@ impl BotSidebar {
                             .h(px(32.))
                             .overflow_hidden()
                             .text_color(cx.theme().muted_foreground)
+                            .when(request.is_some(), |d| d.text_color(cx.theme().primary))
                             .child(detail),
                     ),
-            )
+            );
+        let Some(request) = request else {
+            return line.into_any_element();
+        };
+        let hover = cx.theme().foreground.opacity(0.08);
+        line.id(format!("connect-bot-{}-{}", list.server, bot.id))
+            .role(Role::Button)
+            .aria_label(format!("Connect to {label} and open {}", bot.name))
+            .tab_index(0)
+            .cursor_pointer()
+            .rounded(px(8.5))
+            .hover(move |d| d.bg(hover))
+            .on_click(cx.listener(move |sidebar, _, _, cx| {
+                if sidebar.offers(&request) {
+                    cx.emit(request.clone());
+                }
+            }))
             .into_any_element()
     }
 }

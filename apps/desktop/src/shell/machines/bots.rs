@@ -1,3 +1,4 @@
+mod connect;
 use super::Shell;
 use crate::{
     desk::Desk,
@@ -21,6 +22,7 @@ impl Shell {
         });
         let sidebar = desk.read(cx).bot_list();
         cx.subscribe(&sidebar, Self::bot_list_changed).detach();
+        cx.subscribe(&sidebar, Self::connect_saved_bot).detach();
     }
 
     fn connected_bot_owners<'a>(&'a self, cx: &'a App) -> Vec<&'a Owner> {

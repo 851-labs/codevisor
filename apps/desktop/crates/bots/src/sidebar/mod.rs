@@ -12,7 +12,7 @@ mod requests;
 mod roster;
 mod routes;
 mod saved;
-pub use saved::{BotListUpdate, SavedBots};
+pub use saved::{BotListUpdate, BotMachine, ConnectBot, SavedBots};
 mod view;
 
 use crate::{
@@ -60,6 +60,7 @@ pub struct BotSidebar {
     restore: loading::Restore,
     roster: Roster,
     saved: Vec<SavedBots>,
+    connecting: std::rc::Weak<ConnectBot>,
     display: Display,
     rows: Vec<Row>,
     list: ListState,
@@ -147,6 +148,7 @@ impl BotSidebar {
             restore: loading::Restore::Idle,
             roster: Roster::default(),
             saved: Vec::new(),
+            connecting: Default::default(),
             display: Display::new(machine),
             rows: vec![],
             list: ListState::new(0, ListAlignment::Top, px(48.)),

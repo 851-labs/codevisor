@@ -1,6 +1,6 @@
 use super::{Owner, Route};
 use desktop_account::MachineAccess;
-use desktop_bots::SavedBots;
+use desktop_bots::{BotMachine, ConnectBot, SavedBots};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 #[cfg(test)]
@@ -43,6 +43,24 @@ impl BotAccess<'_> {
             .filter(|key| !key.is_empty())
     }
 
+    fn connection(&self, owner: &Owner) -> Option<BotMachine> {
+        let Route::Relay { account, device } = &owner.route else {
+            return None;
+        };
+        let access = self.access?;
+        if !access.connectable.contains(device)
+            || access.sandboxes.contains_key(device)
+            || self.connected.contains(&owner)
+        {
+            return None;
+        }
+        Some(BotMachine {
+            account: account.clone(),
+            device: device.clone(),
+            verified_key: self.key(owner)?.to_owned(),
+        })
+    }
+
     fn accepts(&self, saved: &Stored, home: &Owner) -> bool {
         let owner = &saved.owner;
         if !owner.matches_bots(&saved.list) || saved.list.is_empty() {
@@ -83,6 +101,13 @@ impl BotAccess<'_> {
 }
 
 impl Owner {
+    pub fn matches_bot_machine(&self, request: &ConnectBot) -> bool {
+        self.runner.is_none()
+            && self.server == request.server
+            && self.instance.as_ref() == Some(&request.installation)
+            && matches!(&self.route, Route::Relay{account,device} if *account==request.machine.account && *device==request.machine.device)
+    }
+
     fn matches_bots(&self, list: &SavedBots) -> bool {
         self.runner.is_none()
             && self.server == list.server
@@ -116,7 +141,10 @@ impl BotLists {
                     .count()
                     == 1
             })
-            .map(|s| s.list.clone())
+            .map(|s| match scope.connection(&s.owner) {
+                Some(machine) => s.list.clone().with_connection(machine),
+                None => s.list.clone(),
+            })
             .collect()
     }
 

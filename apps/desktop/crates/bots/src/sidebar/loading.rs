@@ -123,6 +123,16 @@ impl BotSidebar {
         } else {
             None
         };
+        if self.connecting.upgrade().is_some() {
+            return Availability::Loading;
+        }
+        if self
+            .saved
+            .iter()
+            .any(|list| list.offers_any() && self.server(&list.server).is_none())
+        {
+            return Availability::Unselected;
+        }
         if self.roster.conversations.is_empty() && !self.rows.is_empty() && !pending {
             return Availability::Offline;
         }

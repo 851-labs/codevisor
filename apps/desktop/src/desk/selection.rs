@@ -1,3 +1,4 @@
+mod connect;
 mod resolve;
 
 use super::{Desk, Destination};
@@ -10,6 +11,7 @@ use uuid::Uuid;
 pub(super) struct Selection {
     pending: Option<Mode>,
     keep_code: bool,
+    rejoin: Option<connect::Pending>,
 }
 
 impl Selection {
@@ -166,6 +168,7 @@ impl Desk {
 
     fn request_mode(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
         self.clear_launch_selection();
+        self.selection.rejoin = None;
         self.selection.pending = Some(mode);
         self.state.selected = None;
         self.pending = None;

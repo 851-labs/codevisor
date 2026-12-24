@@ -115,6 +115,15 @@ impl Remotes {
         Some(MachineAccess {
             local_device_id: local.map(str::to_owned),
             changed_keys,
+            connectable: roster
+                .registrations()
+                .filter(|machine| {
+                    Some(machine.id()) != local
+                        && machine.ephemeral.is_none()
+                        && matches!(self.status(machine), Status::Connect | Status::Retry)
+                })
+                .map(|machine| machine.id().to_owned())
+                .collect(),
             verified_keys: roster
                 .registrations()
                 .filter(|machine| Some(machine.id()) != local)

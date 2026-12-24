@@ -173,7 +173,7 @@ impl Desk {
             .update(cx, |sidebar, _| sidebar.set_editor_options(options));
     }
 
-    fn open_bot_session(
+    pub(super) fn open_bot_session(
         &mut self,
         machine: &str,
         connection: ConnectionId,

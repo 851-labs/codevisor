@@ -372,6 +372,36 @@ async fn a_sandbox_bridge_requires_an_explicit_one_to_one_device_mapping() {
 }
 
 #[tokio::test]
+async fn bot_connect_actions_are_limited_to_available_verified_standalone_devices() {
+    let mut offline = machine("offline", 4);
+    offline["online"] = json!(false);
+    let mut f = Fixture::new(json!([
+        machine("local", 1),
+        machine("remote", 2),
+        sandbox("guest", 3, "local"),
+        offline,
+        machine("changed", 5)
+    ]))
+    .await;
+    let eligible = |f: &Fixture| {
+        f.remotes
+            .access(&f.roster, Some("local"))
+            .unwrap()
+            .connectable
+    };
+    assert_eq!(
+        eligible(&f),
+        ["changed".to_owned(), "remote".to_owned()].into()
+    );
+    f.change(machine("changed", 6));
+    assert_eq!(eligible(&f), ["remote".to_owned()].into());
+    f.remotes.pins = f.store.clone().reconcile(&f.roster, None).await;
+    assert_eq!(eligible(&f), ["remote".to_owned()].into());
+    let _stop = f.connected("remote");
+    assert!(eligible(&f).is_empty());
+}
+
+#[tokio::test]
 async fn access_tracks_verified_changes_including_hidden_sandboxes_and_excludes_the_local_server() {
     let mut f = Fixture::new(json!([
         machine("local", 1),

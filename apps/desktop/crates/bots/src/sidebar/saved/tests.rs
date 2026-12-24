@@ -19,6 +19,7 @@ fn list() -> SavedBots {
         installation: "one".into(),
         name: "Studio".into(),
         entries: vec![summary()].into(),
+        connect: None,
     }
 }
 
