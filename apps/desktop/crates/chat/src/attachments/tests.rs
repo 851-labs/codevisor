@@ -125,14 +125,18 @@ async fn only_a_successfully_staged_replacement_releases_the_original_reference(
         chip.task = Some(Task::ready(()));
         staging::Source::File(path.clone())
     };
-    let missing = current.prepare(select(&mut chip)).await;
+    let selected = select(&mut chip);
+    assert!(chip.copying());
+    let missing = current.prepare(selected).await;
     assert!(!chip.finish_staging(missing));
+    assert!(!chip.copying());
     assert!(chip.needs_file());
     assert_eq!(Upload::capture(&chip), saved);
 
     fs::write(&path, "new selection")?;
     let replacement = current.prepare(select(&mut chip)).await;
     assert!(chip.finish_staging(replacement));
+    assert!(!chip.copying());
     fs::remove_file(&path)?;
     let restored: Upload = serde_json::from_slice(&serde_json::to_vec(&Upload::capture(&chip))?)?;
     let Upload::Staged { scope, file } = &restored else {

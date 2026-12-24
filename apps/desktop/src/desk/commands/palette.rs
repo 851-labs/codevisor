@@ -57,8 +57,9 @@ impl Target {
         use Command::*;
         matches!(
             self,
-            Self::Command(NewChat | NewBot | NewProject | Settings | ToggleSidebar | Updates)
-                | Self::Workspace(_)
+            Self::Command(
+                NewChat | NewBot | NewProject | Settings | ToggleSidebar | ShowSettings(_)
+            ) | Self::Workspace(_)
                 | Self::Pending { .. }
                 | Self::Bot { .. }
                 | Self::Peer(_)
@@ -179,7 +180,11 @@ impl Desk {
             return;
         }
         match target {
-            Target::Command(command) => self.perform(*command, window, cx),
+            Target::Command(command) => {
+                if self.menu_state(cx).allows(*command) {
+                    self.perform(*command, window, cx);
+                }
+            }
             Target::RenameChat(id) => self.rename_chat(id, window, cx),
             Target::Rename(id) => {
                 if self.nav.workspace(id).is_some_and(|ws| !ws.is_archived) {

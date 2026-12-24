@@ -26,7 +26,7 @@ pub(super) enum Promotion {
     Running {
         _task: Task<()>,
     },
-    Failed(String),
+    Failed(&'static str),
     Locked,
 }
 
@@ -97,6 +97,10 @@ impl Launcher {
         self.lock_pane(cx);
         cx.emit(super::LaunchEvent::OpenExisting { pane, session });
         true
+    }
+
+    pub(crate) fn copying_attachments(&self) -> bool {
+        self.attachments.staging()
     }
 
     pub(super) fn resume_after_staging(&mut self, cx: &mut Context<Self>) {
@@ -197,10 +201,7 @@ impl Launcher {
                     this.reset_skills(cx);
                     cx.emit(Promoted(pane));
                 }
-                Err(error) => {
-                    this.promotion =
-                        Promotion::Failed(format!("Couldn’t prepare this chat. {error:#}"))
-                }
+                Err(error) => this.promotion = Promotion::Failed(failure_message(&error)),
             },
         );
         self.promotion = Promotion::Running { _task: task };
@@ -321,6 +322,17 @@ impl Existing {
     }
 }
 
+fn failure_message(error: &anyhow::Error) -> &'static str {
+    match error
+        .downcast_ref::<desktop_core::ServerError>()
+        .map(|e| e.status.as_u16())
+    {
+        Some(401 | 403) => "Check your access to this machine, then retry chat setup.",
+        Some(404 | 409 | 410) => "This tab may have changed. Check the workspace, then retry.",
+        _ => "Couldn’t prepare this chat. Check your connection and retry.",
+    }
+}
+
 fn compatible(pane: &Pane, expected: &str) -> bool {
     match pane.session_id() {
         Some(id) => expected.eq_ignore_ascii_case(id),
@@ -331,6 +343,29 @@ fn compatible(pane: &Pane, expected: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_failures_offer_recovery_without_showing_transport_or_server_details() {
+        let problem = |status: &str| {
+            anyhow::Error::new(desktop_core::ServerError {
+                status: status.parse().unwrap(),
+                message: "private request details".into(),
+            })
+            .context("private response")
+        };
+        assert!(failure_message(&problem("403")).contains("access"));
+        assert!(failure_message(&problem("409")).contains("workspace"));
+        for error in [
+            problem("401"),
+            problem("404"),
+            problem("500"),
+            anyhow::anyhow!("private transport details"),
+        ] {
+            let message = failure_message(&error);
+            assert!(message.contains("retry"));
+            assert!(!message.contains("private"));
+        }
+    }
 
     fn side() -> Existing {
         Existing {

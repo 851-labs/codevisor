@@ -1,3 +1,5 @@
+mod subagents;
+
 use super::*;
 use crate::layout::Direction;
 use desktop_core::navigation::{Navigation, Session};

@@ -195,10 +195,13 @@ impl Desk {
             route,
         } = connection;
         let owner = crate::profile::sidebar::Owner::for_connection(&machine, &client, route);
+        let scope = client.machine_scope(&machine);
+        if scope.is_some() {
+            desktop_transcript::register_verified_connection(&client, cx);
+        }
         let dir = &profile.read(cx).dir;
         let directory = profile.read(cx).directory.clone();
         let installation = owner.installation_key();
-        let scope = client.machine_scope(&machine);
         let current = profile.read(cx);
         current
             .drafts
@@ -365,6 +368,7 @@ impl Desk {
         let selection;
         match update {
             Update::IdentityMismatch => {
+                desktop_transcript::retire_transcripts(Some(self.client.connection_id()), cx);
                 self.transcripts.clear();
                 #[cfg(feature = "screen")]
                 {

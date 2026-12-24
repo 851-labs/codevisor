@@ -105,6 +105,8 @@ fn catalog(mac: bool) -> Vec<Section> {
 fn display(keys: &str, mac: bool) -> String {
     if mac {
         keys.into()
+    } else if keys == PALETTE_KEYS {
+        "Ctrl+K / Ctrl+Shift+P".into()
     } else {
         keys.replace("⇧⌘", "Ctrl+Shift+")
             .replace("⌥⌘", "Ctrl+Alt+")
@@ -153,6 +155,7 @@ fn search_text(text: &str) -> String {
 }
 
 type Definition = (&'static str, &'static str, &'static str);
+const PALETTE_KEYS: &str = "⌘K / ⇧⌘K";
 const DEFINITIONS: &[(&str, &[Definition])] = &[
     (
         "Chats",
@@ -213,8 +216,8 @@ const DEFINITIONS: &[(&str, &[Definition])] = &[
             ("Show/Hide Inspector", "⌥⌘B", "While a workspace is open"),
             (
                 "Command Palette…",
-                "⌘K",
-                "Runs commands and jumps to workspaces",
+                PALETTE_KEYS,
+                "Runs commands and jumps to workspaces. In a terminal, use the shortcut with Shift.",
             ),
             ("Settings…", "⌘,", ""),
         ],
@@ -317,6 +320,23 @@ mod tests {
     }
 
     #[test]
+    fn terminal_palette_shortcuts_are_searchable_by_platform() {
+        for (mac, primary, alternate, unsupported) in [
+            (true, "cmd-k", "cmd-shift-k", "cmd-shift-p"),
+            (false, "ctrl-k", "ctrl-shift-p", "ctrl-shift-k"),
+        ] {
+            let groups = catalog(mac);
+            for query in [primary, alternate, "terminal"] {
+                assert!(
+                    matches(&groups, query).contains(&"Command Palette…"),
+                    "{query}"
+                );
+            }
+            assert!(!matches(&groups, unsupported).contains(&"Command Palette…"));
+        }
+    }
+
+    #[test]
     fn desktop_bindings_use_native_modifier_order_and_include_find_and_settings() {
         let mac = catalog(true);
         let other_platforms = catalog(false);
@@ -325,6 +345,7 @@ mod tests {
             ("Previous Workspace", "⌥⌘↑", "Ctrl+Alt+↑"),
             ("Settings…", "⌘,", "Ctrl+,"),
             ("Find…", "⌘F", "Ctrl+F"),
+            ("Command Palette…", "⌘K / ⇧⌘K", "Ctrl+K / Ctrl+Shift+P"),
         ] {
             for (groups, keys) in [(&mac, apple), (&other_platforms, other)] {
                 let item = groups

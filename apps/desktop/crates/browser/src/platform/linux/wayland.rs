@@ -13,7 +13,7 @@ use webkit2gtk::WebViewExt;
 pub(super) struct Companion {
     host: Rc<gtk::Window>,
     owner: Rc<Owner>,
-    auto_show: bool,
+    initial_show: Rc<Cell<bool>>,
     close: Option<glib::SignalHandlerId>,
     _pump: Rc<Task<()>>,
 }
@@ -86,7 +86,7 @@ impl Companion {
         Self {
             host,
             owner,
-            auto_show,
+            initial_show: Rc::new(Cell::new(auto_show)),
             close: Some(close),
             _pump: pump,
         }
@@ -103,6 +103,7 @@ impl Companion {
     }
 
     pub fn focus(&self) {
+        self.initial_show.set(false);
         reveal(&self.host);
     }
 
@@ -136,7 +137,7 @@ impl Companion {
 
     fn visibility(&self, attachment: Weak<AnyWindowHandle>) -> AnyElement {
         let host = self.host.clone();
-        let auto_show = self.auto_show;
+        let initial_show = self.initial_show.clone();
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
@@ -149,11 +150,12 @@ impl Companion {
                     ("webkit-wayland", Rc::as_ptr(&host) as usize),
                     cx,
                     |window, cx| {
-                        if auto_show
-                            && !host.is_visible()
-                            && window.is_window_active()
-                            && !window.has_focused_input(cx)
-                        {
+                        if should_present(
+                            &initial_show,
+                            host.is_visible(),
+                            window.is_window_active(),
+                            window.has_focused_input(cx),
+                        ) {
                             host.set_focus_on_map(false);
                             host.show_all();
                         }
@@ -176,6 +178,10 @@ impl Drop for Companion {
         self.host.hide();
         self.host.close();
     }
+}
+
+fn should_present(initial: &Cell<bool>, visible: bool, active: bool, editing: bool) -> bool {
+    initial.take() && !visible && active && !editing
 }
 
 fn reveal(host: &gtk::Window) {
@@ -216,6 +222,23 @@ fn title(origin: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remounting_after_a_palette_action_never_covers_the_destination_window() {
+        let initial = Cell::new(true);
+        assert!(should_present(&initial, false, true, false));
+        assert!(!should_present(&initial, false, true, false));
+        for (visible, active, editing) in [
+            (true, true, false),
+            (false, false, false),
+            (false, true, true),
+        ] {
+            let initial = Cell::new(true);
+            assert!(!should_present(&initial, visible, active, editing));
+            assert!(!should_present(&initial, false, true, false));
+        }
+        assert!(!should_present(&Cell::new(false), false, true, false));
+    }
 
     #[test]
     fn companion_titles_identify_the_site_without_exposing_private_values() {

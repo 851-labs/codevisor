@@ -1,6 +1,7 @@
 use super::{Log, Outbox, Typing};
 use crate::{
     TranscriptPane, bot_thread,
+    cache::Revocation,
     feed::Source,
     model::History,
     rows::{self, Disclosure, Line},
@@ -58,6 +59,10 @@ impl Log {
 impl TranscriptPane {
     pub fn set_bot_archived(&mut self, archived: bool, cx: &mut Context<Self>) {
         let Some(conversation) = &mut self.conversation else {
+            if archived && self.cache.is_some() {
+                self.forget_snapshot(Revocation::Chat, cx);
+                cx.notify();
+            }
             return;
         };
         if conversation.archived == archived {
@@ -101,13 +106,16 @@ impl TranscriptPane {
         if let Some(mut previous) = self.conversation.take() {
             previous.typing.release(cx);
         }
+        let switching = self.feed.is_some();
         let source = if bot {
+            self.forget_snapshot(Revocation::Chat, cx);
             self.conversation = Some(Conversation::new(&self.client, &self.session_id, cx));
             Source::BotConversation
         } else {
-            Source::Chat
+            Source::Chat {
+                capture: !switching && self.host.is_some() && self.open_snapshot_cache(cx),
+            }
         };
-        let switching = self.feed.is_some();
         self.feed = Some(source.subscribe(&self.client, &self.session_id, cx));
         self.bot_thread = bot_thread::Page::Conversation;
         self.pending.clear();

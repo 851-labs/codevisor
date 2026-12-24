@@ -23,7 +23,7 @@ impl Shell {
                 if cx.active_window().is_some()
                     || !matches!(
                         command,
-                        Command::Settings | Command::Updates | Command::Account
+                        Command::Settings | Command::ShowSettings(_) | Command::Account
                     )
                 {
                     cx.propagate();

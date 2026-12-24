@@ -20,7 +20,7 @@ enum Notice {
 impl Launcher {
     pub(super) fn notice(&self, cx: &Context<Self>) -> Option<Div> {
         let (error, kind) = match &self.promotion {
-            Promotion::Failed(message) => (message.as_str(), Notice::Promotion),
+            Promotion::Failed(message) => (*message, Notice::Promotion),
             Promotion::Locked => ("This pane has changed. Your draft was kept.", Notice::Info),
             _ if self.attachments.error.is_some() => {
                 (self.attachments.error.as_deref()?, Notice::Attachment)

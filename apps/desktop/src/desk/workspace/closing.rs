@@ -1,4 +1,4 @@
-use super::{ClosedPane, Desk, is_primary};
+use super::{ClosedPane, Content, Desk, is_primary};
 mod turn;
 use desktop_core::{navigation::Pane, segment};
 use desktop_ui::run_in;
@@ -188,6 +188,18 @@ impl Desk {
             cx.notify();
             return;
         };
+        if validated
+            .iter()
+            .any(|(pane, _)| match self.views.get(&pane.id) {
+                Some(Content::New(launcher)) => launcher.read(cx).copying_attachments(),
+                Some(Content::Chat(_, chat)) => chat.read(cx).copying_attachments(cx),
+                _ => false,
+            })
+        {
+            self.notice = Some("Wait for files to finish copying before closing this tab.".into());
+            cx.notify();
+            return;
+        }
         if suppress {
             self.profile.update(cx, |profile, _| {
                 profile
@@ -200,11 +212,14 @@ impl Desk {
         self.notice = None;
         let mut local_change = false;
         for (pane, stop) in validated {
+            let closed = ClosedPane::capture(self, &pane, cx);
             if crate::layout::LocalTab::matches(&pane) {
                 self.state.local_tabs.retain(|tab| tab.id != pane.id);
+                if let Some(closed) = closed {
+                    self.remember_closed(closed);
+                }
                 local_change = true;
             } else {
-                let closed = ClosedPane::capture(self, &pane);
                 if self.client.is_runner() {
                     local_change |= self.close_runner_pane(&pane, closed, cx);
                 } else {
@@ -315,7 +330,12 @@ impl Desk {
                 if this.nav.pane(&pane.id).is_some_and(|current| {
                     this.nav
                         .workspace(&pane.workspace_id)
-                        .is_none_or(|ws| !can_close(ws, &pane, current))
+                        .is_none_or(|ws| {
+                            !can_close(ws, &pane, current)
+                                && !closed.as_ref().is_some_and(|saved| {
+                                    saved.promoted_during_close(ws, current, &this.machine.id)
+                                })
+                        })
                 }) {
                     this.refresh();
                     return;

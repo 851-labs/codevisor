@@ -136,7 +136,7 @@ impl Secondary {
                 .update(cx, |pane, cx| {
                     pane.find_next(*command == Command::FindNext, window, cx)
                 }),
-            (Command::Settings | Command::Account | Command::Updates, _) => {
+            (Command::Settings | Command::Account | Command::ShowSettings(_), _) => {
                 let _ = self.opener.update(cx, |_, main, cx| {
                     main.activate_window();
                     main.dispatch_action(Box::new(*command), cx);

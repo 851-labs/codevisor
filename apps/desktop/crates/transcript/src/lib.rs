@@ -4,6 +4,7 @@ mod attachment;
 mod attachment_group;
 mod bot_history;
 mod bot_thread;
+mod cache;
 mod drag;
 mod excerpt;
 mod feed;
@@ -40,6 +41,7 @@ mod workflow;
 pub use accounts::OpenHarnessAccounts;
 pub use api::Attachment;
 pub use bot_history::{BotAction, BotDelivery, BotPending};
+pub use cache::{clear_transcript_previews, register_verified_connection, retire_transcripts};
 use desktop_core::Client;
 use feed::{Request, Source, Update};
 use gpui::{Context, EventEmitter, FollowMode, ListAlignment, ListState, Task, Window, px};
@@ -79,6 +81,7 @@ pub struct TranscriptPane {
     client: Client,
     session_id: String,
     harness_id: Option<String>,
+    cache: Option<cache::SessionCache>,
     history: History,
     rows: Vec<Line>,
     disclosure: Disclosure,
@@ -122,7 +125,13 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::open(client, session_id, Source::Chat, window, cx)
+        Self::open(
+            client,
+            session_id,
+            Source::Chat { capture: false },
+            window,
+            cx,
+        )
     }
 
     fn open(
@@ -158,6 +167,11 @@ impl TranscriptPane {
             .map_or(bot_thread::Page::Conversation, bot_thread::Page::new);
         let conversation = matches!(source, Some(Source::BotConversation))
             .then(|| bot_history::Conversation::new(&client, &session_id, cx));
+        let cache = if source.is_none() {
+            cache::SessionCache::pending(&client, &session_id, cx)
+        } else {
+            None
+        };
         let feed = source.map(|source| source.subscribe(&client, &session_id, cx));
         cx.on_release(|pane, cx| {
             if let Some(conversation) = &mut pane.conversation {
@@ -191,6 +205,7 @@ impl TranscriptPane {
             client,
             session_id,
             harness_id: None,
+            cache,
             history: History::default(),
             rows: Vec::new(),
             disclosure: Disclosure::default(),
@@ -237,7 +252,11 @@ impl TranscriptPane {
             Update::Thread(Some(details)) => self.bot_thread.install(details, &self.client, cx),
             Update::Thread(None) => cx.emit(bot_thread::Back),
             Update::Connection(status) => {
-                self.connection = status;
+                self.connection = if self.cached_display().is_some() {
+                    status.map(|_| "Reconnecting…".into())
+                } else {
+                    status
+                };
                 self.remeasure_error();
             }
             Update::Finished(request, error) => {
@@ -269,6 +288,17 @@ impl TranscriptPane {
                 self.errors.clear();
                 self.history = History::default();
                 self.install_history(history, cx);
+            }
+            Update::Latest(history, snapshot) => {
+                if let Some(cache) = &mut self.cache {
+                    cache.record(snapshot);
+                }
+                self.install_history(history, cx);
+            }
+            Update::ForgetSnapshot(scope) => {
+                self.forget_snapshot(scope, cx);
+                self.connection = Some("Couldn’t verify access to this chat.".into());
+                self.remeasure_error();
             }
             Update::History(history) => self.install_history(history, cx),
         }

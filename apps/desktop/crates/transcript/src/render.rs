@@ -1,3 +1,4 @@
+mod cached;
 mod delivery;
 mod marker;
 mod message;
@@ -22,6 +23,16 @@ use gpui_kit_assets::IconName;
 
 impl Render for TranscriptPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.media.viewer.is_none()
+            && let Some(display) = self.cached_display()
+        {
+            return column()
+                .id("transcript-pane")
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .child(display.view(self.connection.is_some(), cx));
+        }
         self.plugins.begin_draw();
         if let Some(viewer) = self.bot_thread.viewer() {
             return column()

@@ -31,6 +31,17 @@ impl LaunchDraft {
             || self.identity.created()
     }
 
+    pub(crate) fn unsent_reservation(&self) -> Option<&str> {
+        self.identity
+            .reserved()
+            .filter(|id| !id.is_empty() && self.has_content())
+    }
+
+    pub(crate) fn renew_reservation(&mut self) {
+        self.identity = Identity::default();
+        self.identity.reserve();
+    }
+
     pub(crate) fn is_reserved_for(&self, session: &str) -> bool {
         !session.is_empty()
             && self

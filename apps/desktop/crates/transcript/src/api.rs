@@ -41,6 +41,17 @@ pub(crate) struct AutoResume {
     pub state: Option<String>,
 }
 
+#[derive(Debug)]
+pub(crate) struct SessionMismatch;
+
+impl std::fmt::Display for SessionMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Transcript does not belong to this chat")
+    }
+}
+
+impl std::error::Error for SessionMismatch {}
+
 impl Page {
     pub fn validate_session(&self, session: &str) -> Result<()> {
         ensure!(
@@ -49,7 +60,7 @@ impl Page {
                     .items
                     .iter()
                     .all(|item| item.session_id.eq_ignore_ascii_case(session)),
-            "Transcript does not belong to this chat"
+            SessionMismatch
         );
         Ok(())
     }

@@ -129,3 +129,68 @@ async fn reopening_then_starting_elsewhere_preserves_the_same_attachment_through
     writer.await?;
     Ok(())
 }
+
+fn reserved(text: &str) -> LaunchDraft {
+    let mut draft = saved(text);
+    draft.renew_reservation();
+    draft
+}
+
+#[tokio::test]
+async fn only_unsent_reservations_follow_a_replacement_pane_with_a_fresh_id() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let (drafts, writer) = Drafts::load(dir.path())?;
+    let note = reserved("Please keep this note");
+    let session = note.unsent_reservation().unwrap();
+    drafts.save_launcher("host", Some("old"), Some(note.clone()));
+    drafts.save_launcher("peer", Some("old"), Some(reserved("Peer note")));
+    drafts.save_launcher("host", Some("open"), Some(reserved("Newer note")));
+    assert!(
+        drafts
+            .reassign_side("host", "old", "open", session)
+            .is_none()
+    );
+    assert!(
+        drafts
+            .reassign_side("peer", "old", "new", session)
+            .is_none()
+    );
+    assert!(
+        drafts
+            .reassign_side("host", "old", "new", "wrong")
+            .is_none()
+    );
+    let fresh = drafts.reassign_side("host", "old", "new", session).unwrap();
+    assert_ne!(fresh, session);
+    assert!(drafts.launcher("host", Some("old")).is_none());
+    assert!(
+        drafts
+            .reassign_side("host", "old", "another", session)
+            .is_none()
+    );
+    drop(drafts);
+    writer.await?;
+    let (drafts, writer) = Drafts::load(dir.path())?;
+    let reopened = drafts.launcher("host", Some("new")).unwrap();
+    assert_eq!(reopened.text, note.text);
+    assert_eq!(reopened.unsent_reservation(), Some(fresh.as_str()));
+    assert_eq!(
+        drafts.launcher("peer", Some("old")).unwrap().text,
+        "Peer note"
+    );
+    assert_eq!(
+        drafts.launcher("host", Some("open")).unwrap().text,
+        "Newer note"
+    );
+    drop(drafts);
+    writer.await?;
+    Ok(())
+}
+
+#[test]
+fn empty_placeholders_and_started_submissions_are_not_new_reservations() {
+    assert!(reserved("").unsent_reservation().is_none());
+    assert!(saved("sending").unsent_reservation().is_none());
+    assert!(LaunchDraft::default().unsent_reservation().is_none());
+}

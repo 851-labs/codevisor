@@ -164,7 +164,7 @@ impl Desk {
                     && !self.archived(),
                 |d| d.child(self.tab_button(cx)),
             )
-            .when(self.archived(), |d| {
+            .when(self.archived() && !self.client.is_runner(), |d| {
                 d.child(
                     crate::controls::pill("restore-workspace", "Restore workspace", cx)
                         .child("Restore workspace")
@@ -223,7 +223,10 @@ impl Render for Desk {
                     .on_action(cx.listener(|this, action: &Command, window, cx| {
                         if this.menu_state(cx).allows(*action) {
                             this.perform(*action, window, cx);
-                        } else if !matches!(action, Command::Back | Command::Forward) {
+                        } else if !matches!(
+                            action,
+                            Command::Back | Command::Forward | Command::Reopen
+                        ) {
                             cx.propagate();
                         }
                     }))

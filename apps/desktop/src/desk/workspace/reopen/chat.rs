@@ -1,5 +1,5 @@
-use super::{Layout, Pane, Target};
-use desktop_core::navigation::{Navigation, Workspace};
+use super::{Layout, Pane, Target, mounted};
+use desktop_core::navigation::{Navigation, Session, Workspace};
 
 pub(super) struct Chat<'a> {
     server: &'a str,
@@ -16,14 +16,11 @@ impl<'a> Chat<'a> {
         Some(Self { server, session })
     }
 
-    pub(super) fn resolve<'p>(
+    pub(super) fn live_session<'n>(
         &self,
-        workspace: &Workspace,
-        layout: &Layout,
-        nav: &Navigation,
-        (server, owner): (&str, &Navigation),
-        peers: impl IntoIterator<Item = (&'p str, &'p Navigation)>,
-    ) -> Option<Target> {
+        server: &str,
+        owner: &'n Navigation,
+    ) -> Option<&'n Session> {
         if self.server != server {
             return None;
         }
@@ -37,9 +34,22 @@ impl<'a> Chat<'a> {
                 return None;
             }
         }
+        Some(session)
+    }
 
+    pub(super) fn resolve<'p>(
+        &self,
+        workspace: &Workspace,
+        layout: &Layout,
+        nav: &Navigation,
+        (server, owner): (&str, &Navigation),
+        peers: impl IntoIterator<Item = (&'p str, &'p Navigation)>,
+    ) -> Option<Target> {
+        let session = self.live_session(server, owner)?;
         if nav.panes.iter().any(|pane| self.conflicts(pane)) {
-            return self.existing(workspace, layout, nav);
+            return mounted(workspace, layout, nav)
+                .find(|pane| self.matches(pane, &workspace.server_id))
+                .map(|pane| Target::Select(pane.id.clone()));
         }
 
         let guest = server != workspace.server_id;
@@ -67,20 +77,6 @@ impl<'a> Chat<'a> {
             return None;
         }
         Some(Target::Create)
-    }
-
-    fn existing(&self, workspace: &Workspace, layout: &Layout, nav: &Navigation) -> Option<Target> {
-        let mut leaves = Vec::new();
-        for tab in &layout.tabs {
-            tab.leaves(&mut leaves);
-        }
-        leaves.into_iter().find_map(|id| {
-            let pane = nav.pane(id)?;
-            (pane.id == id
-                && pane.workspace_id == workspace.id
-                && self.matches(pane, &workspace.server_id))
-            .then(|| Target::Select(id.to_owned()))
-        })
     }
 
     pub(super) fn matches(&self, pane: &Pane, host: &str) -> bool {

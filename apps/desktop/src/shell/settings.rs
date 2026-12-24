@@ -5,7 +5,7 @@ use crate::desk::{
 };
 use desktop_machines::{MachineEvent, MachineRequest};
 use desktop_notifications::ChatAttentionKind;
-use desktop_settings::{SettingsEvent, SettingsTab};
+use desktop_settings::SettingsEvent;
 use gpui::{Bounds, Context, Entity, Window, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_component::Root;
 
@@ -21,7 +21,7 @@ impl Shell {
         }
         match command {
             Command::Settings => self.open_settings(Request::Open, w, cx),
-            Command::Updates => self.open_settings(Request::Tab(SettingsTab::Updates), w, cx),
+            Command::ShowSettings(tab) => self.open_settings(Request::Tab(*tab), w, cx),
             Command::Account => {
                 tray::show(w, cx);
                 self.show_account(w, cx);

@@ -316,7 +316,7 @@ fn step<'a>(
             };
             let (connection, mut tabs) = workspace_tabs(ws);
             stops.push(Stop::Workspace(Row::new(connection, ws, tabs.main)));
-            tabs.apply_visibility(ws.is_archived, group.closed, row.selected);
+            tabs.apply_visibility(group.closed, row.selected);
             for tab in tabs.side {
                 if row.selected && tab.selected {
                     selected = Some(stops.len());
