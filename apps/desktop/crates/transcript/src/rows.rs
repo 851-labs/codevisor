@@ -5,7 +5,7 @@ mod timeline;
 pub(crate) use bot::bot_timeline;
 pub(crate) use history::EarlierHistory;
 pub(crate) use location::WorkLocation;
-pub(crate) use timeline::{archive, timeline};
+pub(crate) use timeline::{RowUpdate, archive, timeline};
 
 use crate::{
     group,
@@ -154,8 +154,13 @@ impl Line {
 }
 
 pub(crate) fn project(history: &History, disclosure: &Disclosure) -> Vec<Row> {
+    project_from(history, disclosure, 0)
+}
+
+fn project_from(history: &History, disclosure: &Disclosure, start: usize) -> Vec<Row> {
     let mut rows = Vec::new();
-    if history.before.is_some()
+    if start == 0
+        && history.before.is_some()
         && let Some(first) = history.turns.first()
     {
         rows.push(Row::older(first));
@@ -164,7 +169,7 @@ pub(crate) fn project(history: &History, disclosure: &Disclosure) -> Vec<Row> {
     let latest = history.turns.iter().rfind(|turn| {
         turn.item.role == "assistant" && turn.item.origin.as_deref() != Some("event")
     });
-    for turn in &history.turns {
+    for turn in &history.turns[start..] {
         if turn.item.origin.as_deref() == Some("event") && turn.item.role != "user" {
             continue;
         }

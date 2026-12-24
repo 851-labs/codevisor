@@ -20,6 +20,7 @@ mod output;
 mod pictures;
 mod plugin;
 mod previews;
+mod projection;
 mod prompts;
 pub mod question;
 mod question_view;
@@ -344,10 +345,10 @@ impl TranscriptPane {
             }
         }
         self.ready = true;
-        self.history = history;
+        let previous = std::mem::replace(&mut self.history, history);
         self.schedule_usage_update(cx);
         self.tick_while_active(cx);
-        self.project(cx);
+        self.project_update(Some(&previous), cx);
         self.continue_reveal(cx);
         self.continue_tool_reveal(None, cx);
     }
@@ -396,61 +397,6 @@ impl TranscriptPane {
         {
             self.load(request, cx);
         }
-    }
-
-    fn project(&mut self, cx: &mut Context<Self>) {
-        if self.feed.is_none() {
-            return;
-        }
-        let mut rows = if let Some(conversation) = &self.conversation {
-            conversation.rows(&self.history, &self.disclosure, self.interactive())
-        } else if self.host.is_some() {
-            rows::timeline(&self.history, &self.disclosure)
-        } else {
-            rows::archive(&self.history, &self.disclosure)
-        };
-        if let (Some(Line::Message(last)), Some(Line::Message(previous))) =
-            (rows.last_mut(), self.rows.last())
-            && last.id == previous.id
-            && let (Kind::Waiting(current), Kind::Waiting(shown)) = (&mut last.kind, &previous.kind)
-        {
-            std::sync::Arc::make_mut(current).retain_previous(shown);
-        }
-        let (prefix, suffix) = common_ends(&self.rows, &rows);
-        if prefix + suffix != rows.len() || self.rows.len() != rows.len() {
-            self.list.splice_focusable(
-                prefix..self.rows.len() - suffix,
-                rows[prefix..rows.len() - suffix]
-                    .iter()
-                    .map(|row| self.question_focus(row)),
-            );
-        }
-        for i in (0..prefix).chain(rows.len() - suffix..rows.len()) {
-            let old = if i < prefix {
-                i
-            } else {
-                self.rows.len() - (rows.len() - i)
-            };
-            if !rows[i].unchanged(&self.rows[old])
-                || (self.bot_thread.is_reader() || self.conversation.is_some())
-                    && i == rows.len() - suffix
-                || rows[i].message().is_some_and(|row| row.kind == Kind::Error)
-                || (old == 0) != (i == 0)
-                || (old + 1 == self.rows.len()) != (i + 1 == rows.len())
-            {
-                self.list.remeasure_items(i..i + 1);
-            }
-        }
-        self.selection.remap(&rows);
-        let lost_pip = self.plugins.reconcile(&rows);
-        self.rows = rows;
-        if lost_pip {
-            self.remeasure_apps(cx);
-        }
-        if self.search.open {
-            self.search_rows(false, cx);
-        }
-        cx.notify();
     }
 
     fn toggle(&mut self, id: &str, cx: &mut Context<Self>) {
