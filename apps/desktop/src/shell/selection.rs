@@ -10,6 +10,9 @@ impl Shell {
             return;
         }
         let source = self.desks[index].desk.clone();
+        if self.continue_bot_connection(&source, window, cx) {
+            return;
+        }
         let Some(plan) = source.read(cx).selection_plan(
             |device| {
                 self.restoring_cloud.is_some()

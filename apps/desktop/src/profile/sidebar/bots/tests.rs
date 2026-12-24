@@ -216,3 +216,31 @@ fn damaged_names_never_prevent_other_profile_preferences_from_loading() {
         Some(super::super::Mode::Bots)
     );
 }
+
+#[test]
+fn only_a_verified_disconnected_peer_can_offer_a_bot_connection() {
+    let mut trusted = keys();
+    let peer = peer("device");
+    let home = owner("local", Route::Development);
+    let away = [&home];
+    let here = [&home, &peer];
+    assert!(access(&trusted, &away).connection(&peer).is_none());
+    trusted.connectable.insert("device".into());
+    let offered = access(&trusted, &away).connection(&peer).unwrap();
+    assert_eq!(offered.device, "device");
+    assert_eq!(offered.account, "current");
+    assert_eq!(offered.verified_key, "first");
+    assert!(access(&trusted, &here).connection(&peer).is_none());
+    assert!(access(&trusted, &here).connection(&home).is_none());
+    trusted.sandboxes.insert(
+        "device".into(),
+        desktop_account::SandboxDevice {
+            provider: "apple-container".into(),
+            owner_device_id: "local".into(),
+        },
+    );
+    assert!(access(&trusted, &away).connection(&peer).is_none());
+    trusted.sandboxes.clear();
+    trusted.changed_keys.insert("device".into());
+    assert!(access(&trusted, &away).connection(&peer).is_none());
+}
