@@ -4,7 +4,7 @@ use crate::{
     config::Pick,
     submission::Busy,
 };
-use gpui::{App, Context, Window};
+use gpui::{App, Context, Focusable, Window};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum BotState {
@@ -42,6 +42,9 @@ impl ChatPane {
         let state = self.outbox.read(cx).bot;
         if self.bot == state {
             return;
+        }
+        if !state.writable() && self.editor.focus_handle(cx).is_focused(window) {
+            self.pane_focus.focus(window, cx);
         }
         self.bot = state;
         self.menu.close();
@@ -85,6 +88,9 @@ impl ChatPane {
         self.sync_active_question(window, cx);
         self.invalidate_question(false, cx);
         self.sync_previews(window, cx);
+        if self.pane_focus.is_focused(window) && self.can_compose(cx) {
+            self.focus(window, cx);
+        }
         cx.notify();
     }
 

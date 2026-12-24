@@ -88,6 +88,7 @@ impl Render for ChatPane {
             let error = loading.then(|| self.load_error.clone()).flatten();
             return column()
                 .id("chat-pane")
+                .track_focus(&self.pane_focus)
                 .size_full()
                 .overflow_hidden()
                 .bg(cx.theme().background)
@@ -137,6 +138,7 @@ impl Render for ChatPane {
             .when(!approval, |dock| dock.child(self.composer(cx)));
         column()
             .id("chat-pane")
+            .track_focus(&self.pane_focus)
             .relative()
             .size_full()
             .min_w_0()

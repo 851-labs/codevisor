@@ -28,6 +28,39 @@ impl Endpoint {
 }
 
 impl Desk {
+    pub(crate) fn open_guest_notification(
+        &mut self,
+        source: ConnectionId,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.visible || self.loading || self.offline.is_some() {
+            return false;
+        }
+        let Some(machine) = self.machine_for(source) else {
+            return false;
+        };
+        let host = Host {
+            server: &self.machine.id,
+            nav: &self.nav,
+        };
+        let Some(pane) = host.guest(&machine.id, id, self.state.selected.as_deref()) else {
+            return false;
+        };
+        if self
+            .session_client(Some(&machine.id))
+            .is_none_or(|owner| owner.connection_id() != source)
+            || self.bot_path(&machine.id, id, cx).is_some()
+        {
+            return false;
+        }
+        let pane = pane.clone();
+        self.pending_tool = None;
+        self.reveal_pane(&pane, None, window, cx);
+        true
+    }
+
     pub fn pick_session(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_selection();
         self.pending_session = None;

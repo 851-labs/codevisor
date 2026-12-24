@@ -128,6 +128,7 @@ pub struct ChatPane {
     plugin: Option<Entity<plugin::Connect>>,
     answer: Entity<TextareaState>,
     secret: Entity<InputState>,
+    pane_focus: FocusHandle,
     question_focus: FocusHandle,
     option_scroll: gpui::ScrollHandle,
     reveal_option: std::rc::Rc<std::cell::Cell<bool>>,
@@ -360,6 +361,7 @@ impl ChatPane {
             editor,
             answer,
             secret,
+            pane_focus: cx.focus_handle(),
             question_focus,
             option_scroll: gpui::ScrollHandle::new(),
             reveal_option: Default::default(),
@@ -421,7 +423,11 @@ impl ChatPane {
         {
             return;
         }
-        if !self.can_compose(cx) || self.focus_plugin(window, cx) {
+        if !self.can_compose(cx) {
+            self.pane_focus.focus(window, cx);
+            return;
+        }
+        if self.focus_plugin(window, cx) {
             return;
         }
         if let Some(picker) = &self.menu.picker {

@@ -1,7 +1,8 @@
-use desktop_notifications::{ChatAttentionEvent, ChatAttentionKind, ChatNotificationManager};
+use desktop_notifications::ChatNotificationManager;
 mod archive_selection;
 mod archived;
 mod attention;
+pub(crate) use attention::Announcement;
 mod blank;
 mod bots;
 mod browser;
@@ -233,7 +234,7 @@ impl Desk {
             if desk.visible && w.is_window_active() {
                 cx.notify();
             }
-            if desk.visible && w.is_window_active() && desk.overlay.is_none() {
+            if desk.visible && w.is_window_active() && !desk.modal_open() {
                 desk.read_current(cx);
             }
         })
@@ -423,62 +424,27 @@ impl Desk {
                 }
                 self.loading = false;
                 selection = self.archive_selection(cx);
+                let changes = attention::changes(
+                    attention::Origin::Snapshot,
+                    &self.machine.id,
+                    &self.nav,
+                    &nav.sessions,
+                );
                 self.nav = *nav;
+                self.publish_attention(changes, cx);
                 self.publish_bot_navigation(cx);
                 self.inspector_activity(cx);
                 self.refresh_sections(cx);
                 self.refresh_preferences(cx);
             }
             Update::Delta(delta) => {
-                for session in delta.sessions() {
-                    let Some(kind) =
-                        attention(&session.sidebar_state).filter(|_| !session.is_archived)
-                    else {
-                        if self
-                            .nav
-                            .session(&session.id)
-                            .is_some_and(|old| attention(&old.sidebar_state).is_some())
-                        {
-                            self.notifications
-                                .clear_notifications(&self.machine.id, &session.id);
-                        }
-                        continue;
-                    };
-                    if self.nav.session(&session.id).is_some_and(|old| {
-                        old.latest_attention_sequence == session.latest_attention_sequence
-                            && old.sidebar_state == session.sidebar_state
-                    }) {
-                        continue;
-                    }
-                    if crate::shell::tray::active(cx)
-                        || self.visible
-                            && window.is_window_active()
-                            && self.current().is_some_and(|pane| {
-                                pane.session_id() == Some(&session.id)
-                                    && pane
-                                        .resource_server_id
-                                        .as_ref()
-                                        .is_none_or(|id| *id == self.machine.id)
-                            })
-                    {
-                        continue;
-                    }
-                    self.notifications.deliver(
-                        ChatAttentionEvent {
-                            session_id: session.id.clone(),
-                            server_id: self.machine.id.clone(),
-                            session_title: session.title.clone(),
-                            kind,
-                            bot_message: None,
-                        },
-                        self.profile
-                            .read(cx)
-                            .preferences
-                            .settings
-                            .notification_delivery(),
-                        window.is_window_active(),
-                    );
-                }
+                let previous_cursor = self.nav.event_cursor;
+                let changes = attention::changes(
+                    attention::Origin::Live,
+                    &self.machine.id,
+                    &self.nav,
+                    delta.sessions(),
+                );
                 selection = if self
                     .state
                     .selected
@@ -502,6 +468,9 @@ impl Desk {
                 }
                 let refresh_bots = delta.affects_bot_navigation();
                 self.nav.apply(*delta);
+                if self.nav.event_cursor > previous_cursor {
+                    self.publish_attention(changes, cx);
+                }
                 if refresh_bots {
                     self.publish_bot_navigation(cx);
                 }
@@ -1029,13 +998,5 @@ impl Desk {
         self.overlay = None;
         self.focus_current(window, cx);
         cx.notify();
-    }
-}
-
-fn attention(state: &str) -> Option<ChatAttentionKind> {
-    match state {
-        "unread" => Some(ChatAttentionKind::Finished),
-        "waitingForUser" | "errored" => Some(ChatAttentionKind::ActionRequired),
-        _ => None,
     }
 }

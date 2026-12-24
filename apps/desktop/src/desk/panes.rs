@@ -423,36 +423,6 @@ impl Desk {
         }
     }
 
-    pub(super) fn read_current(&self, cx: &App) {
-        if self.archived() {
-            return;
-        }
-        let Some((client, session)) = self.current().and_then(|pane| self.chat_owner(pane, cx))
-        else {
-            return;
-        };
-        if self.manual_unread.as_ref().is_some_and(|mark| {
-            mark.matches(
-                client.connection_id(),
-                &session.id,
-                session.latest_attention_sequence,
-            )
-        }) {
-            return;
-        }
-        if let Some(owner) = self.machine_for(client.connection_id()) {
-            self.notifications
-                .clear_notifications(&owner.id, &session.id);
-        }
-        let Some(attention) = session.attention().filter(|a| a.unread) else {
-            return;
-        };
-        let id = session.id;
-        desktop_core::spawn(async move {
-            let _ = attention.toggle(&id, &client).await;
-        });
-    }
-
     pub(super) fn tree(
         &self,
         tree: &Tree,

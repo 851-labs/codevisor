@@ -52,11 +52,30 @@ impl<'a> TabIndex<'a> {
         }
     }
 
-    fn agent_chat(&self, id: &str) -> bool {
+    pub fn session(&self, server: &str, id: &str) -> Option<&'a Session> {
+        let session = self.sessions.get(id).copied().or_else(|| {
+            self.sessions
+                .values()
+                .copied()
+                .find(|s| s.id.eq_ignore_ascii_case(id))
+        })?;
+        session
+            .server_id
+            .as_deref()
+            .is_none_or(|id| id == server)
+            .then_some(session)
+    }
+
+    fn agent_chat(&self, server: &str, id: &str) -> bool {
         self.panes
             .get(id)
+            .filter(|p| {
+                p.resource_server_id
+                    .as_deref()
+                    .is_none_or(|id| id == server)
+            })
             .and_then(|p| p.session_id())
-            .and_then(|id| self.sessions.get(id))
+            .and_then(|id| self.session(server, id))
             .is_some_and(|s| s.created_by_agent_id.is_some() && !s.is_detached)
     }
 
@@ -71,7 +90,7 @@ impl<'a> TabIndex<'a> {
             session: ws
                 .main_session_id
                 .as_deref()
-                .and_then(|id| self.sessions.get(id).copied()),
+                .and_then(|id| self.session(&ws.server_id, id)),
             side: Vec::new(),
         };
         let Some(layout) = layout else {
@@ -98,7 +117,7 @@ impl<'a> TabIndex<'a> {
             if !selected {
                 leaves.clear();
                 tab.leaves(&mut leaves);
-                if leaves.iter().all(|id| self.agent_chat(id)) {
+                if leaves.iter().all(|id| self.agent_chat(&ws.server_id, id)) {
                     continue;
                 }
             }
@@ -169,6 +188,31 @@ mod tests {
         let mut layout = Layout::default();
         layout.reconcile(nav.panes.iter().map(|p| p.id.as_str()));
         (nav, layout)
+    }
+
+    #[test]
+    fn a_remote_tab_cannot_use_the_hosts_agent_or_status_with_the_same_id() {
+        let (mut nav, layout) = fixture();
+        nav.panes
+            .iter_mut()
+            .find(|p| p.id == "agent")
+            .unwrap()
+            .resource_server_id = Some("guest".into());
+        nav.sessions
+            .iter_mut()
+            .find(|s| s.id == "agent")
+            .unwrap()
+            .server_id = Some("server".into());
+        let index = TabIndex::new(&nav);
+        assert!(index.session("guest", "agent").is_none());
+        assert!(index.session("server", "AGENT").is_some());
+        assert!(
+            index
+                .tabs(&nav.workspaces[0], Some(&layout))
+                .side
+                .iter()
+                .any(|t| t.pane.id == "agent")
+        );
     }
 
     #[test]

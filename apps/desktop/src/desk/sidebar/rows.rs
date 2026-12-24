@@ -235,7 +235,16 @@ impl Desk {
                         self.sections.scroll.scroll_to_item(offset + elements.len());
                     }
                     let row = Row::new(connection, workspace, Some(tab.pane));
-                    let line = desk.tab_row(&tab, focused, &row, cx).ml(px(indent + 8.));
+                    let glyph = desk.pane_icon_with(tab.pane, 14., cx, |server, connection, id| {
+                        let (owner, index) = indices.get(server)?;
+                        if owner.client.connection_id() != connection {
+                            return None;
+                        }
+                        index.session(server, id)
+                    });
+                    let line = desk
+                        .tab_row(&tab, focused, &row, glyph, cx)
+                        .ml(px(indent + 8.));
                     let line = if !workspace.is_archived
                         && let Some(layout) = desk.state.layouts.get(&workspace.id)
                         && let Some(tree) = layout.tabs.iter().find(|t| t.contains(&tab.pane.id))
@@ -350,6 +359,7 @@ impl Desk {
         tab: &SidebarTab<'_>,
         focused: bool,
         target: &Row,
+        glyph: gpui::AnyElement,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let pane = tab.pane;
@@ -362,7 +372,6 @@ impl Desk {
             .preview(&pane.workspace_id)
             .is_some_and(|p| p.pane == pane.id);
         let selected = focused && tab.selected;
-        let glyph = self.pane_icon(pane, 14., cx);
         let hover = cx.theme().foreground.opacity(0.06);
         row()
             .id(format!("tab-{id}"))

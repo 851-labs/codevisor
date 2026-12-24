@@ -264,6 +264,7 @@ impl Shell {
             }
         })
         .detach();
+        cx.subscribe_in(&desk, w, Self::chat_notification).detach();
         cx.subscribe_in(&desk, w, |this, desk, event: &DeskEvent, w, cx| {
             if matches!(event, DeskEvent::IdentityMismatch) {
                 this.identity_mismatch(desk, w, cx);
@@ -360,29 +361,6 @@ impl Shell {
                 .update(cx, |desk, cx| desk.open_destination(destination, w, cx));
         }
         self.check_first_run(w, cx);
-    }
-
-    pub(super) fn open_session(
-        &mut self,
-        machine: &str,
-        session: &str,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(index) = self.desks.iter().position(|entry| {
-            entry
-                .desk
-                .read(cx)
-                .machine_id()
-                .eq_ignore_ascii_case(machine)
-        }) else {
-            return false;
-        };
-        self.select(Some(index), w, cx);
-        self.desks[index]
-            .desk
-            .update(cx, |desk, cx| desk.pick_session(session, w, cx));
-        true
     }
 
     pub(super) fn show_connections(&mut self, w: &mut Window, cx: &mut Context<Self>) {
