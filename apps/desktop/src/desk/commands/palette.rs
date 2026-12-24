@@ -312,15 +312,16 @@ mod tests {
         assert!(matches!(pick(0), Some(Target::RenameChat(id)) if id=="chat"));
         assert!(Target::selected(&catalog.targets, &Pick::Selected(0), false).is_none());
         assert!(matches!(pick(1), Some(Target::Command(Command::Pin))));
-        assert!(matches!(pick(2), Some(Target::Command(Command::NewChat))));
-        assert!(matches!(pick(3), Some(Target::Command(Command::Settings))));
+        assert!(matches!(pick(2), Some(Target::Command(Command::Archive))));
+        assert!(matches!(pick(3), Some(Target::Command(Command::NewChat))));
+        assert!(matches!(pick(4), Some(Target::Command(Command::Settings))));
         assert!(matches!(
-            Target::selected(&catalog.targets, &Pick::Selected(4), false),
+            Target::selected(&catalog.targets, &Pick::Selected(5), false),
             Some(Target::Pending { owner, id }) if *owner == connection && *id == launch
         ));
-        assert!(matches!(pick(5), Some(Target::Peer(peer)) if peer.connection == connection));
-        assert!(matches!(pick(6), Some(Target::Bot { session, .. }) if session == "bot"));
-        assert!(pick(7).is_none());
+        assert!(matches!(pick(6), Some(Target::Peer(peer)) if peer.connection == connection));
+        assert!(matches!(pick(7), Some(Target::Bot { session, .. }) if session == "bot"));
+        assert!(pick(8).is_none());
     }
 
     #[test]

@@ -6,7 +6,7 @@ const WORKSPACE: &str = "124b14ab-4d6f-43d7-9e42-d5515bf6f100";
 const MAIN: &str = "6525a11c-83b3-44ed-8139-e6c99b2dbeaf";
 const SIDE: &str = "a4333eac-42ae-4d19-8691-e0e8332e742c";
 
-fn navigation() -> Navigation {
+pub(in crate::desk) fn navigation() -> Navigation {
     let session = |id: &str| {
         json!({
             "id":id, "workspaceId":WORKSPACE, "projectId":PROJECT,"serverId":"dev",

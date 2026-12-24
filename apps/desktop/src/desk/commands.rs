@@ -67,7 +67,7 @@ use Command::*;
 impl Command {
     pub(super) fn supported_on_runner(self) -> bool {
         match self {
-            NewBot | NewProject | SideChat | Browser | Archive | Bots => false,
+            NewBot | NewProject | SideChat | Browser | Bots => false,
             #[cfg(feature = "screen")]
             Screen | Simulator => false,
             _ => true,

@@ -84,7 +84,7 @@ fn background_edits_preserve_the_active_machine() {
     assert!(!activates(Action::Keep));
     assert!(!activates(Action::Pin { was_pinned: false }));
     assert!(!activates(Action::Close));
-    assert!(!activates(Action::ChangeArchive));
+    assert!(!activates(Action::Restore));
     assert!(!activates(Action::CreateSection("Notes".into())));
 }
 

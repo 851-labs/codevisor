@@ -45,7 +45,7 @@ pub(super) enum Action {
     NewTab,
     Close,
     Keep,
-    ChangeArchive,
+    Restore,
     Pin {
         was_pinned: bool,
     },
@@ -211,13 +211,12 @@ impl Request {
                 }
             }
             _ if desk.offline.is_some() => {}
-            Action::ChangeArchive | Action::Move(..) | Action::CreateSection(_)
+            Action::Restore | Action::Move(..) | Action::CreateSection(_)
                 if desk.client.is_runner() => {}
-            Action::ChangeArchive => {
-                if desk.visible && !self.row.archived {
-                    desk.will_archive(id, window, cx);
+            Action::Restore => {
+                if self.row.archived {
+                    desk.change_archive(id.clone(), false, window, cx)
                 }
-                desk.set_archived(id.clone(), !self.row.archived, window, cx)
             }
             _ if self.row.archived => {}
             Action::NewTab => {

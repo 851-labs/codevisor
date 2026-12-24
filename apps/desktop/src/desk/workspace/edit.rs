@@ -1,4 +1,8 @@
+mod archive;
+mod runner;
 use super::Desk;
+use archive::Archive;
+pub(in crate::desk) use archive::Archives;
 use desktop_core::{
     ConnectionId,
     navigation::{Navigation, Workspace},
@@ -38,11 +42,11 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.client.is_runner() {
-            return;
-        }
         if !archive {
-            self.set_archived(id, false, window, cx);
+            if !self.client.is_runner() && self.nav.workspace(&id).is_some_and(|ws| ws.is_archived)
+            {
+                self.restore_workspace(id, window, cx);
+            }
             return;
         }
         self.archive_workspace_on(self.client.connection_id(), &id, window, cx);
@@ -55,39 +59,19 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.confirm_archive(owner, id, window, cx, move |this, id, window, cx| {
-            if owner == this.client.connection_id() {
-                this.will_archive(&id, window, cx);
-                this.set_archived(id, true, window, cx);
-            } else if let Some(peer) = this.peer(owner) {
-                peer.update(cx, |desk, cx| desk.set_archived(id, true, window, cx));
-            }
-        });
-    }
-
-    pub(in crate::desk) fn confirm_archive(
-        &mut self,
-        owner: ConnectionId,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        archive: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
-    ) {
         if !self.visible || window.has_active_prompt() {
             return;
         }
-        let Some(edit) = self
-            .sidebar_desk(owner, cx)
-            .and_then(|host| host.editable_workspace(id, cx))
-            .filter(|edit| !edit.workspace.is_archived)
-        else {
-            return;
+        let archive = match Archive::capture(self, owner, id, cx) {
+            Ok(archive) => archive,
+            Err(error) => {
+                self.notice = Some(format!("{error:#}"));
+                cx.notify();
+                return;
+            }
         };
-        if self.notice.as_deref() == Some(REVIEW) {
-            self.notice = None;
-            cx.notify();
-        }
-        let message = archive_message(&edit.workspace.name, &edit.machine);
+        self.notice = None;
+        let message = archive.message();
         self.focus.focus(window, cx);
         let response = window.prompt(
             PromptLevel::Warning,
@@ -112,49 +96,26 @@ impl Desk {
                     {
                         desk.focus_current(window, cx);
                     }
-                    if !confirmed {
-                        return;
-                    }
-                    if !desk
-                        .sidebar_desk(owner, cx)
-                        .is_some_and(|host| edit.matches(host, cx))
-                    {
-                        desk.notice = Some(REVIEW.into());
+                    if confirmed && let Err(error) = archive.begin(desk, window, cx) {
+                        desk.notice = Some(format!("{error:#}"));
                         cx.notify();
-                        return;
                     }
-                    archive(desk, edit.workspace.id, window, cx);
                 });
             });
         })
         .detach();
     }
 
-    pub(in crate::desk) fn set_archived(
-        &self,
-        id: String,
-        archive: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.client.is_runner() {
-            return;
-        }
+    fn restore_workspace(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let path = format!("/v1/workspaces/{}", segment(&id));
         let client = self.client.clone();
         run_in(
             window,
             cx,
             async move {
-                if archive {
-                    client
-                        .post::<Value>(&format!("{path}/archive"), &json!({}))
-                        .await
-                } else {
-                    client
-                        .patch::<Value>(&path, &json!({"isArchived":false}))
-                        .await
-                }
+                client
+                    .patch::<Value>(&path, &json!({"isArchived":false}))
+                    .await
             },
             move |this, result, _, _| {
                 if let Err(e) = result {
@@ -199,11 +160,13 @@ pub(in crate::desk) struct WorkspaceEdit {
 impl WorkspaceEdit {
     pub(in crate::desk) fn matches(&self, host: &Desk, cx: &gpui::App) -> bool {
         host.editable_workspace(&self.workspace.id, cx)
-            .is_some_and(|next| {
-                next.bot == self.bot
-                    && next.machine == self.machine
-                    && same_workspace(&self.workspace, &next.workspace)
-            })
+            .is_some_and(|next| self.same_target(&next))
+    }
+
+    fn same_target(&self, next: &Self) -> bool {
+        next.bot == self.bot
+            && next.machine == self.machine
+            && same_workspace(&self.workspace, &next.workspace)
     }
 }
 
@@ -215,11 +178,25 @@ fn same_workspace(original: &Workspace, current: &Workspace) -> bool {
         && original.name == current.name
         && original.project_id == current.project_id
         && original.is_archived == current.is_archived
+        && original.root_directory == current.root_directory
+        && original.default_checkout_id == current.default_checkout_id
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replacing_the_checkout_invalidates_an_open_archive_confirmation() {
+        let original: Workspace = serde_json::from_value(json!({
+            "id":"w", "projectId":"p", "serverId":"linux","handle":"w",
+            "isArchived":false,"createdAt":"initial","name":"Workspace","rootDirectory":"/main"
+        }))
+        .unwrap();
+        let mut other = original.clone();
+        other.root_directory = Some("/different".into());
+        assert!(!same_workspace(&original, &other));
+    }
+
     #[test]
     fn confirmation_names_the_target_even_if_its_title_spans_multiple_lines() {
         assert_eq!(

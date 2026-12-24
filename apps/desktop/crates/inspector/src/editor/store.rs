@@ -15,6 +15,31 @@ struct Connections(HashMap<ConnectionId, Documents>);
 
 impl Global for Connections {}
 
+impl InspectorProfile {
+    pub fn has_unsaved_edits(profile: Option<&Self>, connection: ConnectionId, cx: &App) -> bool {
+        let documents = profile
+            .map(|p| &p.documents)
+            .or_else(|| cx.try_global::<Connections>()?.0.get(&connection));
+        documents.is_some_and(|store| {
+            store
+                .open
+                .borrow()
+                .values()
+                .filter_map(WeakEntity::upgrade)
+                .any(|doc| needs_protection(doc.read(cx)))
+        })
+    }
+}
+
+fn needs_protection(doc: &SharedDocument) -> bool {
+    let buffer = &doc.content.buffer;
+    buffer.dirty
+        || buffer.saving
+        || doc.backup_work.is_some()
+        || doc.backup_error.is_some()
+        || doc.rename.pending()
+}
+
 impl Documents {
     fn scope(profile: Option<&InspectorProfile>, client: &Client, cx: &mut App) -> Self {
         if let Some(profile) = profile {
@@ -68,14 +93,8 @@ impl Documents {
                 return;
             };
             let doc = document.read(cx);
-            let buffer = &doc.content.buffer;
-            let protect = buffer.dirty
-                || buffer.saving
-                || doc.backup_work.is_some()
-                || doc.backup_error.is_some()
-                || doc.rename.pending();
             let id = document.entity_id();
-            if protect && doc.draft.as_ref().is_some_and(|file| file.active()) {
+            if needs_protection(doc) && doc.draft.as_ref().is_some_and(|file| file.active()) {
                 pending.borrow_mut().entry(id).or_insert(document);
             } else {
                 pending.borrow_mut().remove(&id);

@@ -404,7 +404,8 @@ mod tests {
         assert!(offers(&chat, &Connect));
         assert!(offers(&chat, &Settings));
         assert!(offers(&chat, &ToggleInspector));
-        for action in [Archive, NewProject, NewBot] {
+        assert!(offers(&chat, &Archive));
+        for action in [NewProject, NewBot] {
             assert!(!offers(&chat, &action));
         }
 

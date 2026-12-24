@@ -12,6 +12,20 @@ fn validate_length(encoded: usize, overhead: usize) -> Result<()> {
 }
 
 impl Client {
+    pub async fn patch_no_content(&self, path: &str, body: &impl Serialize) -> Result<()> {
+        let response = self
+            .json_request(Method::PATCH, path, body)?
+            .send()
+            .await
+            .map_err(|e| e.without_url())?;
+        let response = super::checked(response).await?;
+        ensure!(
+            response.status() == reqwest::StatusCode::NO_CONTENT,
+            "The machine didn’t confirm the change. Refresh to check its status."
+        );
+        Ok(())
+    }
+
     pub fn validate_runner_prompt(&self, body: &impl Serialize) -> Result<()> {
         validate_length(serde_json::to_vec(&self.prompt(body))?.len(), 0)
     }
