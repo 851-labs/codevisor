@@ -28,11 +28,14 @@ fn both_draft_and_foreground_connections_check_the_live_device() {
         })
     };
     let local = Client::new("http://127.0.0.1:31415", None).unwrap();
+    assert_eq!(local.verified_server_id(), None);
     assert!(local.confirm_identity(None, info(None, "instance")).is_ok());
+    assert_eq!(local.verified_server_id(), Some("server"));
     let client = relay();
     let machine = client
         .confirm_identity(Some("one"), info(Some("one"), "instance"))
         .unwrap();
+    assert_eq!(client.verified_server_id(), Some("server"));
     assert_eq!(client.machine_scope(&machine).as_deref(), Some("instance"));
     assert!(
         client

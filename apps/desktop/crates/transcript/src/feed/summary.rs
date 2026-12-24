@@ -37,6 +37,7 @@ impl Session {
         if let Some(connection_id) = self.chat_connection
             && !self.refresh
             && self.summary.is_none()
+            && self.progress.is_none()
             && !self.changed
             && !self.snapshot
             && event.is_summary_after(self.cursor)
@@ -72,10 +73,14 @@ impl Session {
 
     fn take_refresh(&mut self) -> Option<Update> {
         let summary = self.summary.take();
+        let progress = self.progress.take();
         if std::mem::take(&mut self.refresh) {
             return Some(Update::RefreshSession);
         }
-        let summary = summary?;
+        let Some(summary) = summary else {
+            return progress.map(Update::Progress);
+        };
+
         if self.changed || self.snapshot || self.cursor != summary.cursor {
             return Some(Update::RefreshSession);
         }

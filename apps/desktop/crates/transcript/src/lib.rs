@@ -20,6 +20,7 @@ mod output;
 mod pictures;
 mod plugin;
 mod previews;
+mod prompts;
 pub mod question;
 mod question_view;
 mod quote;
@@ -44,7 +45,7 @@ pub use api::Attachment;
 pub use bot_history::{BotAction, BotDelivery, BotPending};
 pub use cache::{clear_transcript_previews, register_verified_connection, retire_transcripts};
 use desktop_core::Client;
-pub use feed::SessionSummaryUpdate;
+pub use feed::{QueueUpdate, SessionProgress, SessionSummaryUpdate};
 use feed::{Request, Source, Update};
 use gpui::{Context, EventEmitter, FollowMode, ListAlignment, ListState, Task, Window, px};
 use model::History;
@@ -114,6 +115,8 @@ pub struct TranscriptPane {
 
 impl EventEmitter<TranscriptEvent> for TranscriptPane {}
 impl EventEmitter<SessionSummaryUpdate> for TranscriptPane {}
+impl EventEmitter<QueueUpdate> for TranscriptPane {}
+impl EventEmitter<SessionProgress> for TranscriptPane {}
 impl EventEmitter<OpenDocument> for TranscriptPane {}
 impl EventEmitter<OpenHarnessAccounts> for TranscriptPane {}
 impl EventEmitter<OpenMarkdownLink> for TranscriptPane {}
@@ -253,6 +256,8 @@ impl TranscriptPane {
         match update {
             Update::RefreshSession => cx.emit(TranscriptEvent::RefreshSession),
             Update::SessionSummary(update) => self.publish_summary(*update, cx),
+            Update::Queue(update) => return cx.emit(*update),
+            Update::Progress(progress) => return cx.emit(progress),
             Update::Thread(Some(details)) => self.bot_thread.install(details, &self.client, cx),
             Update::Thread(None) => cx.emit(bot_thread::Back),
             Update::Connection(status) => {

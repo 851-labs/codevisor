@@ -23,6 +23,30 @@ fn sent(id: &str) -> Result<Receipt, String> {
 }
 
 #[test]
+fn a_live_prompt_acknowledges_only_its_own_send_before_or_after_http_completion() {
+    for before in [true, false] {
+        let mut entries = super::Deliveries::default();
+        super::start(&mut entries, "mine");
+        if before {
+            entries.finish("mine", Ok(super::receipt("sent")));
+        }
+        assert!(!entries.confirm_chat(|id| id == "peer"));
+        assert!(entries.confirm_chat(|id| id == "mine"));
+        assert!(!entries.awaiting_echo("mine"));
+        if !before {
+            entries.finish("mine", Err("timeout".into()));
+        }
+        assert!(entries.is_empty());
+    }
+    let mut bot = super::Deliveries::default();
+    bot.push(super::bot_prompt("bot"), vec![]);
+    assert!(!bot.confirm_chat(|_| true));
+    let mut runner = super::Deliveries::new(true);
+    super::start(&mut runner, "runner");
+    assert!(!runner.confirm_chat(|_| true));
+}
+
+#[test]
 fn fresh_send_uses_the_feed_in_either_order_and_checks_only_the_unconfirmed_message() {
     for early in [true, false] {
         let mut chat = chat(BotState::Ordinary);
@@ -79,7 +103,7 @@ fn unclear_receipts_and_changed_chat_modes_keep_full_recovery() {
         let mode = chat.live_mode(&prompt);
         assert!(matches!(
             chat.settle_receipt("one", mode, response),
-            FollowUp::Reload { .. }
+            FollowUp::Reload
         ));
     }
     let mut chat = chat(BotState::Active);
@@ -89,7 +113,7 @@ fn unclear_receipts_and_changed_chat_modes_keep_full_recovery() {
     chat.bot = BotState::Archived;
     assert_eq!(
         chat.settle_receipt("test", mode, sent("test")),
-        FollowUp::Reload { declined: false }
+        FollowUp::Reload
     );
 }
 
@@ -106,7 +130,7 @@ fn before_a_steer_is_declined_the_same_queue_item_can_already_be_visible() {
     let ack = serde_json::from_value(result).unwrap();
     assert_eq!(
         chat.settle_receipt("message", mode, Ok(ack)),
-        FollowUp::Queue { declined: true }
+        FollowUp::Queue
     );
     assert!(chat.entries.awaiting_echo("message"));
     let unrelated = snapshot(
@@ -127,7 +151,7 @@ fn an_acknowledged_steer_waits_for_a_visible_next_step_without_reloading_on_abso
     let response = serde_json::from_value(ack("note", "steered")).unwrap();
     assert_eq!(
         chat.settle_receipt("note", mode, Ok(response)),
-        FollowUp::Queue { declined: false }
+        FollowUp::Queue
     );
     let transient = snapshot(json!([{"id":"note","text":"same text"}]), json!([]));
     assert!(!chat.entries.settle_queued("note", &transient));
@@ -152,7 +176,7 @@ fn a_replayed_receipt_cannot_depend_on_a_second_live_event() {
     let mode = chat.live_mode(&prompt);
     assert_eq!(
         chat.settle_receipt("one", mode, Err("offline".into())),
-        FollowUp::Reload { declined: false }
+        FollowUp::Reload
     );
     chat.entries.retry("one").unwrap();
     chat.entries
@@ -161,7 +185,7 @@ fn a_replayed_receipt_cannot_depend_on_a_second_live_event() {
     let mode = chat.live_mode(&retry);
     assert_eq!(
         chat.settle_receipt("one", mode, sent("one")),
-        FollowUp::Reload { declined: false }
+        FollowUp::Reload
     );
 }
 

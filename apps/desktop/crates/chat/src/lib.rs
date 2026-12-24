@@ -111,7 +111,7 @@ pub struct ChatPane {
     detail: Option<Detail>,
     bot: BotState,
     refresh_task: Option<Task<()>>,
-    reload: bool,
+    reload: Option<state::Refresh>,
     scope: Option<Scope>,
     catalog: Catalog,
     capabilities: Option<Task<()>>,
@@ -217,6 +217,10 @@ impl ChatPane {
                 })
         });
         Self::wire_retry(&transcript, window, cx);
+        cx.subscribe_in(&transcript, window, Self::session_progress)
+            .detach();
+        cx.subscribe_in(&transcript, window, Self::queue_update)
+            .detach();
         cx.subscribe_in(&transcript, window, Self::session_summary)
             .detach();
         cx.subscribe(
@@ -268,7 +272,7 @@ impl ChatPane {
         .detach();
         cx.observe_in(&transcript, window, |this, transcript, window, cx| {
             this.sync_thread(transcript.read(cx).has_open_bot_thread(), cx);
-            this.confirm_bot_messages(cx);
+            this.confirm_messages(cx);
             if !this.api.client.is_runner() {
                 this.sync_previews(window, cx);
                 this.restore_plugin_tabs(window, cx);
@@ -376,7 +380,7 @@ impl ChatPane {
             detail: None,
             bot: BotState::Loading,
             refresh_task: None,
-            reload: false,
+            reload: None,
             scope: None,
             catalog: Catalog::default(),
             capabilities: None,
@@ -491,7 +495,7 @@ impl ChatPane {
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_task = None;
-        self.reload = false;
+        self.reload = None;
         self.transcript.update(cx, |view, cx| view.refresh(cx));
         self.refresh(window, cx);
         cx.emit(ChatEvent::Changed);

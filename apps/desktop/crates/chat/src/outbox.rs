@@ -1,6 +1,7 @@
 mod bot;
 mod delivery;
 mod lifecycle;
+mod queue;
 mod receipt;
 mod retry;
 mod snapshot;
@@ -12,7 +13,7 @@ use crate::{
     action::{Effect, Prompt, SessionApi, SteerAction},
     attachments::Chip,
     retention::SessionKey,
-    session::{Detail, Echoes, Queued, RunnerRead, SessionReads},
+    session::{Detail, SessionReads},
 };
 use delivery::{Attempt, Deliveries, QueueSnapshot};
 pub(crate) use delivery::{Message, Notice};
@@ -25,6 +26,7 @@ use gpui::{
 use lifecycle::retire_replaced;
 pub(crate) use lifecycle::track_upload;
 pub use lifecycle::{disconnect_outboxes, reset_outboxes};
+use queue::QueueState;
 pub use retry::first_prompt_received;
 pub use snapshot::OutboxSnapshot;
 use snapshot::Persistence;
@@ -70,6 +72,8 @@ pub(crate) struct Outbox {
     pub(super) reads: SessionReads,
     next_sequence: u64,
     queue_task: Option<Task<()>>,
+    earlier_task: Option<Task<()>>,
+    queue: QueueState,
     empty_queue_at: Option<u64>,
     requests: HashMap<String, Task<()>>,
     progress: Vec<Task<()>>,
@@ -81,14 +85,6 @@ struct Finished {
     error: Option<String>,
 }
 impl EventEmitter<Finished> for Outbox {}
-
-struct VisibleQueue {
-    cursor: u64,
-    read: Option<RunnerRead>,
-    items: Option<Vec<Queued>>,
-    earlier: Option<Echoes>,
-}
-impl EventEmitter<VisibleQueue> for Outbox {}
 
 impl Outbox {
     fn new(api: SessionApi) -> Self {
@@ -103,6 +99,8 @@ impl Outbox {
             paused: false,
             next_sequence: 0,
             queue_task: None,
+            earlier_task: None,
+            queue: QueueState::default(),
             empty_queue_at: None,
             requests: HashMap::new(),
             progress: Vec::new(),
@@ -129,39 +127,7 @@ impl Outbox {
             pending.open.insert(key, entity.downgrade());
             entity
         });
-        cx.subscribe(&outbox, |pane, outbox, queue: &VisibleQueue, cx| {
-            if outbox.read(cx).bot != BotState::Ordinary
-                || !outbox.read(cx).reads.current(queue.read, queue.cursor)
-            {
-                return;
-            }
-            let Some(detail) = pane
-                .detail
-                .as_mut()
-                .filter(|d| d.event_cursor == queue.cursor && d.read == queue.read)
-            else {
-                return;
-            };
-            if let Some(items) = &queue.items {
-                detail.prompt_queue.clone_from(items);
-            }
-            if let Some(echoes) = &queue.earlier {
-                detail.earlier_echoes.clone_from(echoes);
-            }
-            outbox.update(cx, |outbox, cx| {
-                if queue.earlier.is_some() {
-                    outbox.next_sequence = detail.next_sequence();
-                }
-                let snapshot = if queue.items.is_some() {
-                    QueueSnapshot::Visible
-                } else {
-                    QueueSnapshot::Ordinary
-                };
-                outbox.entries.reconcile(detail, snapshot);
-                outbox.drain(cx);
-            });
-        })
-        .detach();
+        Self::watch_queue(&outbox, cx);
         cx.subscribe_in(
             &outbox,
             window,
@@ -199,8 +165,7 @@ impl Outbox {
         }
         self.bot = state;
         if state != BotState::Ordinary {
-            self.queue_task = None;
-            self.empty_queue_at = None;
+            self.reset_queue();
         }
         self.drain(cx);
     }
@@ -246,7 +211,7 @@ impl Outbox {
             return false;
         }
         if rollback {
-            self.queue_task = None;
+            self.reset_queue();
             self.next_sequence = 0;
             self.echo_checks.clear();
             self.entries.forget_confirmations();
@@ -258,19 +223,14 @@ impl Outbox {
 
     pub fn reconcile(&mut self, detail: &Detail, cx: &mut Context<Self>) {
         if !self.install(detail) {
+            if !detail.runner && self.reads.cursor().is_some_and(|c| c > detail.event_cursor) {
+                self.publish_queue(None, cx);
+            }
             return;
         }
         if self.bot == BotState::Ordinary {
             self.reconcile_queue(detail, cx);
         } else {
-            self.drain(cx);
-        }
-    }
-
-    pub fn reconcile_queue(&mut self, detail: &Detail, cx: &mut Context<Self>) {
-        if self.active() && self.reads.current(detail.read, detail.event_cursor) {
-            self.entries.reconcile(detail, QueueSnapshot::Ordinary);
-            self.load_queue(detail, cx);
             self.drain(cx);
         }
     }
@@ -300,69 +260,6 @@ impl Outbox {
             && detail.accept_rename(update)
     }
 
-    fn record_queue(&mut self, queue: &VisibleQueue, was_empty: bool) {
-        self.empty_queue_at = (was_empty
-            && self.delivery_idle()
-            && self.reads.current(queue.read, queue.cursor)
-            && queue.items.as_ref().is_some_and(Vec::is_empty))
-        .then_some(queue.cursor);
-    }
-
-    fn load_queue(&mut self, detail: &Detail, cx: &mut Context<Self>) {
-        self.empty_queue_at = None;
-        let was_empty = detail.prompt_queue.is_empty() && self.delivery_idle();
-        let api = self.api.clone();
-        let cursor = detail.event_cursor;
-        let read = detail.read;
-        let gap = if self.entries.is_empty() {
-            Ok(None)
-        } else {
-            detail.gap(self.next_sequence)
-        };
-        if matches!(gap, Ok(None)) {
-            self.next_sequence = detail.next_sequence();
-        }
-        let fetch_queue = !detail.runner;
-        if !fetch_queue && !matches!(gap, Ok(Some(_))) {
-            self.queue_task = None;
-            return;
-        }
-        self.queue_task = Some(run(
-            cx,
-            async move {
-                let items = if fetch_queue {
-                    api.visible_queue().await.ok()
-                } else {
-                    None
-                };
-                let earlier = match gap {
-                    Ok(Some(gap)) => gap.read(&api).await.ok(),
-                    _ => None,
-                };
-                Ok(VisibleQueue {
-                    cursor,
-                    read,
-                    items,
-                    earlier,
-                })
-            },
-            move |this, result, cx| {
-                if read.is_some() && !this.reads.current(read, cursor) {
-                    return;
-                }
-                this.queue_task = None;
-                if this.active()
-                    && let Ok(queue) = result
-                {
-                    this.record_queue(&queue, was_empty);
-                    if queue.items.is_some() || queue.earlier.is_some() {
-                        cx.emit(queue);
-                    }
-                }
-            },
-        ));
-    }
-
     pub fn steer(&mut self, id: &str, action: SteerAction, cx: &mut Context<Self>) {
         if self.steer_task.is_some() || self.bot != BotState::Ordinary {
             return;
@@ -381,7 +278,7 @@ impl Outbox {
                 }
                 this.steer_task = None;
                 if let Ok(Effect::Removed(id)) = &result {
-                    this.queue_task = None;
+                    this.invalidate_queue();
                     this.entries.withdraw(id);
                 }
                 cx.emit(Finished {

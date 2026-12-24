@@ -8,20 +8,48 @@ use gpui::{Context, Entity, EventEmitter, Window};
 use std::time::Duration;
 
 const ECHO_TIMEOUT: Duration = Duration::from_millis(1500);
-const QUEUED_WARNING: &str = "Couldn’t steer this turn. Message queued.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum FollowUp {
-    Reload { declined: bool },
+    Reload,
     Live,
-    Queue { declined: bool },
+    Queue,
 }
 
 enum DeliveryUpdate {
-    Queued { id: String, declined: bool },
+    Queued { id: String },
     Check { id: String },
 }
 impl EventEmitter<DeliveryUpdate> for Outbox {}
+
+impl ChatPane {
+    pub(crate) fn confirm_messages(&self, cx: &mut Context<Self>) {
+        if self.bot != BotState::Ordinary {
+            self.confirm_bot_messages(cx);
+            return;
+        }
+        let Some(server) = self.api.client.verified_server_id() else {
+            return;
+        };
+        let state = self.outbox.read(cx);
+        if self.api.client.is_runner()
+            || state.entries.is_empty()
+            || !state.active()
+            || state.bot != BotState::Ordinary
+            || !state.bound_to(server, &self.session_id)
+        {
+            return;
+        }
+        self.outbox.update(cx, |state, cx| {
+            let transcript = self.transcript.read(cx);
+            if state.entries.confirm_chat(|message| {
+                transcript.has_chat_prompt(self.connection_id(), &self.session_id, message)
+            }) {
+                state.drain(cx);
+            }
+        });
+    }
+}
 
 impl Outbox {
     pub(super) fn watch_receipts(
@@ -37,11 +65,7 @@ impl Outbox {
                     return;
                 }
                 match event {
-                    DeliveryUpdate::Queued { id, declined } => {
-                        if *declined {
-                            pane.error = Some(QUEUED_WARNING.into());
-                            cx.notify();
-                        }
+                    DeliveryUpdate::Queued { id } => {
                         if let Some(detail) = &pane.detail {
                             outbox.update(cx, |this, cx| this.check_queue(id, detail, cx));
                         }
@@ -99,16 +123,12 @@ impl Outbox {
                 }
                 this.requests.remove(&id);
                 let action = this.settle_receipt(&id, mode, result.map_err(|e| e.to_string()));
-                if !matches!(action, FollowUp::Reload { .. }) && this.entries.awaiting_echo(&id) {
+                if action != FollowUp::Reload && this.entries.awaiting_echo(&id) {
                     this.watch_echo(&id, cx);
                 }
                 match action {
-                    FollowUp::Reload { declined } => cx.emit(Finished {
-                        error: declined.then(|| QUEUED_WARNING.into()),
-                    }),
-                    FollowUp::Queue { declined } => {
-                        cx.emit(DeliveryUpdate::Queued { id, declined })
-                    }
+                    FollowUp::Reload => cx.emit(Finished { error: None }),
+                    FollowUp::Queue => cx.emit(DeliveryUpdate::Queued { id }),
                     FollowUp::Live => {}
                 }
                 this.drain(cx);
@@ -127,16 +147,13 @@ impl Outbox {
             .as_ref()
             .ok()
             .filter(|_| mode == Some(self.bot))
-            .and_then(|receipt| {
-                let placement = receipt.verified_placement(&self.api.session, id)?;
-                Some((placement, receipt.steer_declined))
-            });
-        let declined = self.entries.finish(id, result);
+            .and_then(|receipt| receipt.verified_placement(&self.api.session, id));
+        self.entries.finish(id, result);
         match verified {
-            None => FollowUp::Reload { declined },
-            Some((Placement::Sent, _)) => FollowUp::Live,
+            None => FollowUp::Reload,
+            Some(Placement::Sent) => FollowUp::Live,
             Some(_) if self.bot.conversation() => FollowUp::Live,
-            Some((_, declined)) => FollowUp::Queue { declined },
+            Some(_) => FollowUp::Queue,
         }
     }
 

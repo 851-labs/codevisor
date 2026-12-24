@@ -1,8 +1,10 @@
+mod refresh;
+pub(crate) use refresh::Refresh;
 use std::time::Duration;
 
 use desktop_core::segment;
 use desktop_transcript::{SessionSummaryUpdate, TranscriptPane};
-use desktop_ui::{run, run_in};
+use desktop_ui::run;
 use gpui::{Context, Entity, Window};
 
 use crate::{
@@ -24,7 +26,7 @@ impl ChatPane {
             && self.bot == crate::BotState::Ordinary
             && self.session_id == self.api.session
             && self.refresh_task.is_none()
-            && !self.reload
+            && self.reload.is_none()
             && self.load_error.is_none()
             && self.busy.is_none()
             && self.question.is_none()
@@ -40,64 +42,7 @@ impl ChatPane {
         self.refresh(window, cx);
     }
 
-    pub(crate) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(detail) = &mut self.detail {
-            detail.invalidate_summary();
-        }
-        if self.refresh_task.is_some() {
-            self.reload = true;
-            return;
-        }
-        let api = self.api.clone();
-        let connection = api.client.connection_id();
-        let read = self.outbox.read(cx).reads.begin();
-        self.refresh_task = Some(run_in(
-            window,
-            cx,
-            async move { api.detail(read).await },
-            move |this, result, window, cx| {
-                if read.is_some() && this.connection_id() != connection {
-                    return;
-                }
-                this.refresh_task = None;
-                if read.is_some() {
-                    let outbox = this.outbox.read(cx);
-                    if !outbox.active() {
-                        return;
-                    }
-                    let cursor = result.as_ref().ok().map(|detail| detail.event_cursor);
-                    if !outbox.reads.accepts(read, cursor) {
-                        this.reload = false;
-                        this.refresh(window, cx);
-                        return;
-                    }
-                }
-                match result {
-                    Ok(detail) if detail.belongs_to(&this.session_id) => {
-                        this.load_error = None;
-                        let runner = detail.runner && read.is_some();
-                        let rollback = this
-                            .detail
-                            .as_ref()
-                            .is_some_and(|prior| detail.event_cursor < prior.event_cursor);
-                        if runner || !rollback {
-                            this.apply_detail(detail, cx);
-                        }
-                    }
-                    Ok(_) => this.load_error = Some("Session does not belong to this chat.".into()),
-                    Err(err) => this.load_error = Some(err.to_string()),
-                }
-                if this.api.client.is_runner() && this.load_error.is_some() {
-                    this.scope = None;
-                }
-                if std::mem::take(&mut this.reload) {
-                    this.refresh(window, cx);
-                }
-            },
-        ));
-    }
-
-    fn apply_detail(&mut self, detail: Detail, cx: &mut Context<Self>) {
+    fn apply_detail(&mut self, mut detail: Detail, through: Option<u64>, cx: &mut Context<Self>) {
         if detail.runner
             && self.detail.as_ref().is_some_and(|prior| {
                 detail.event_cursor < prior.event_cursor
@@ -127,8 +72,10 @@ impl ChatPane {
             pane.set_harness_id(Some(detail.session.harness_id.clone()), cx);
             pane.sync_question(detail.event_cursor, detail.approvals(), cx);
         });
-        self.outbox
-            .update(cx, |outbox, cx| outbox.reconcile(&detail, cx));
+        self.outbox.update(cx, |outbox, cx| match through {
+            Some(cursor) => outbox.reconcile_live(&mut detail, cursor, cx),
+            None => outbox.reconcile(&detail, cx),
+        });
         self.detail = Some(detail);
         if first && self.menu.kind == Some(crate::menu::Kind::Slash) {
             self.refresh_skills(cx);

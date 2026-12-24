@@ -74,7 +74,7 @@ fn bot_bubbles_keep_their_anchor_and_upload_until_confirmed_by_the_conversation(
         "accepted":true,"delivered":"queued","steerDeclined":true
     }))
     .unwrap();
-    assert!(!entries.finish("first", Ok(response)));
+    entries.finish("first", Ok(response));
     let accepted = pending(&entries, 1200);
     assert_eq!(accepted.after_sequence, Some(42));
     assert_eq!(accepted.attachments[0].file_id, "file");
@@ -325,7 +325,7 @@ fn queued_fallback_has_one_row_and_the_authoritative_queue_takes_over() {
     let mut entries = Deliveries::default();
     start(&mut entries, "queued");
     let declined = serde_json::from_value(json!({"accepted":true, "steerDeclined":true})).unwrap();
-    assert!(entries.finish("queued", Ok(declined)));
+    entries.finish("queued", Ok(declined));
     assert_eq!(only(&entries).delivery, Delivery::Queue);
     let queue = snapshot(
         json!([{"id":"QUEUED","text":"same text","attachments":[attachment()]}]),

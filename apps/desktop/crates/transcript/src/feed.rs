@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod bot_tests;
 mod conversation;
+mod live;
+pub use live::{QueueUpdate, SessionProgress};
 mod requests;
 mod runner;
 mod source;
@@ -46,6 +48,8 @@ pub(crate) enum Update {
     Thread(Option<Arc<crate::bot_thread::Details>>),
     Subagent(subagent::Update),
     RefreshSession,
+    Queue(Box<QueueUpdate>),
+    Progress(SessionProgress),
     SessionSummary(Box<SessionSummaryUpdate>),
     Connection(Option<String>),
     Finished(Request, Option<String>),
@@ -84,6 +88,7 @@ struct Session {
     refresh: bool,
     chat_connection: Option<desktop_core::ConnectionId>,
     summary: Option<Box<SessionSummaryUpdate>>,
+    progress: Option<SessionProgress>,
     snapshot: bool,
 }
 
@@ -228,6 +233,9 @@ async fn run(
             None
         };
         session.publish(&tx).await?;
+        let mut live = session
+            .chat_connection
+            .map(|connection| live::Live::new(connection, session.cursor));
         let mut connection = connect(api.clone(), session.cursor, Duration::ZERO);
         let mut flush = Instant::now();
         loop {
@@ -237,6 +245,7 @@ async fn run(
             let pending = session.changed
                 || session.refresh
                 || session.summary.is_some()
+                || session.progress.is_some()
                 || replay.as_ref().is_some_and(runner::Replay::pending);
             tokio::select! {
                 command=rx.recv()=>{
@@ -265,7 +274,8 @@ async fn run(
                                 sleep(backoff(&mut failures)).await;
                                 break;
                             }
-                            connection=connect(api.clone(),session.cursor,backoff(&mut failures));
+                            let since=live.as_ref().map_or(session.cursor,|state|state.received);
+                            connection=connect(api.clone(),since,backoff(&mut failures));
                             continue
                         }
                     };
@@ -273,7 +283,14 @@ async fn run(
                         connection=receive(socket);
                         continue
                     }
-                    if is_runner && !pending {
+                    if let Some(expected)=api.client.verified_server_id()
+                        && live.is_some()
+                        && let Some(actual)=event.envelope.get("serverId")
+                        && actual.as_str()!=Some(expected) {
+                        tx.send(Update::Connection(Some("This chat belongs to a different machine. Reconnect to continue.".into()))).await?;
+                        return Ok(())
+                    }
+                    if (is_runner||live.is_some()) && !pending {
                         flush = Instant::now() + FLUSH_INTERVAL;
                     }
                     if offline {
@@ -282,9 +299,12 @@ async fn run(
                         session.refresh |= !is_runner;
                     }
                     failures=0;
-                    let applied = match &mut replay {
-                        Some(replay) => replay.apply(&mut session, event),
-                        None => session.apply_server(&api, event).await,
+                    let applied = if let Some(replay)=&mut replay {
+                        replay.apply(&mut session,event)
+                    } else if let Some(live)=&mut live {
+                        live.apply(&mut session,&api,event,&tx).await
+                    } else {
+                        session.apply_server(&api,event).await
                     };
                     if applied.is_err() {
                         session.refresh=true;
