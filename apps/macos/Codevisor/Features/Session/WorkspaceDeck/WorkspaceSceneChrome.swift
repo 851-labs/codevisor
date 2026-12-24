@@ -19,11 +19,14 @@ struct WorkspaceSceneChrome<PaneToolbar: ToolbarContent>: View {
   let removesTitle: Bool
   let values: WorkspaceSceneValues
   @ToolbarContentBuilder let toolbar: () -> PaneToolbar
+  @Environment(\.appIsCovered) private var appIsCovered
 
   var body: some View {
     titled
       .toolbar(removing: removesTitle ? .title : nil)
-      .toolbar(content: toolbar)
+      .toolbar {
+        if !appIsCovered { toolbar() }
+      }
       .focusedSceneValue(\.browserPage, values.browser)
       .focusedSceneValue(\.filePane, values.file)
       .focusedSceneValue(\.simulatorPane, values.simulator)

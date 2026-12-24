@@ -5,19 +5,23 @@ struct LaunchCover<Content: View>: View {
   let runtime: AppRuntime
   @ViewBuilder let content: () -> Content
   @State private var gate = LaunchGate()
+  @State private var launchScreenIsVisible = false
   @State private var startIsSlow = false
   @State private var upgrades = LaunchUpgradeLog()
 
   var body: some View {
     let phase = gate.phase(for: snapshot)
+    let appIsCovered = phase != .ready || launchScreenIsVisible
     ZStack {
       content()
         .opacity(phase == .ready ? 1 : 0)
-        .accessibilityHidden(phase != .ready)
-        .toolbar(removing: phase == .ready ? nil : .title)
-        .environment(\.appIsCovered, phase != .ready)
+        .accessibilityHidden(appIsCovered)
+        .toolbar(removing: appIsCovered ? .title : nil)
+        .environment(\.appIsCovered, appIsCovered)
       if phase != .ready {
         LaunchScreen(phase: phase, upgrades: upgrades, actions: actions)
+          .onAppear { launchScreenIsVisible = true }
+          .onDisappear { launchScreenIsVisible = false }
           .transition(.opacity)
       }
     }

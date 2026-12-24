@@ -46,6 +46,7 @@ struct WorkspaceInspectorPresentation: ViewModifier {
 
   @Environment(AppEnvironment.self) private var environment
   @Environment(AdaptivePanelLayout.self) private var panelLayout
+  @Environment(\.appIsCovered) private var appIsCovered
   @ClientPreference(Self.presentedKey, default: false) private var isPresented
   @ClientPreference("workspace.inspectorTab", default: WorkspaceInspectorTab.info) private var tab
   @ClientPreference(FeatureFlag.developerMode.preferenceKey, default: false) private var developerMode
@@ -119,6 +120,7 @@ struct WorkspaceInspectorPresentation: ViewModifier {
       }
       .help(PanelToggleShortcut.inspector.help(isVisible: isVisible))
     }
+    .hidden(appIsCovered)
   }
 
   private var opensDrawer: Bool {
