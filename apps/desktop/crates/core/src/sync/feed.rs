@@ -5,7 +5,10 @@ use crate::{
     navigation::{Machine, Navigation},
 };
 use anyhow::{Context, Result, bail};
-use futures_util::{FutureExt, Stream, StreamExt, future::Fuse};
+use futures_util::{
+    FutureExt, Stream, StreamExt,
+    future::{Fuse, FusedFuture},
+};
 use serde_json::Value;
 use std::time::Duration;
 use tokio::{
@@ -31,30 +34,30 @@ pub fn subscribe(client: Client, expected: &Machine) -> Feed {
     Feed { updates, reload }
 }
 
-pub async fn verify_machine(mut client: Client, expected: &Machine) -> Result<()> {
+pub async fn verify_machine(client: Client, expected: &Machine) -> Result<()> {
     client
         .identity_for(expected)
         .context(IdentityMismatch)?
-        .verify(&mut client)
+        .verify(&client)
         .await?;
     Ok(())
 }
 
-pub async fn verified_navigation(mut client: Client, expected: &Machine) -> Result<Navigation> {
+pub async fn verified_navigation(client: Client, expected: &Machine) -> Result<Navigation> {
     let identity = client.identity_for(expected).context(IdentityMismatch)?;
-    let nav = read_navigation(&mut client, &identity).await?;
-    identity.verify(&mut client).await?;
+    let nav = read_navigation(&client, &identity).await?;
+    identity.verify(&client).await?;
     Ok(nav)
 }
 
 impl Identity {
-    async fn verify(&self, source: &mut impl Source) -> Result<Machine> {
+    async fn verify(&self, source: &impl Source) -> Result<Machine> {
         self.decode(source.info().await?)
     }
 }
 
 async fn run(
-    mut source: impl Source,
+    source: impl Source,
     expected: Option<Identity>,
     tx: mpsc::Sender<Update>,
     mut reloads: mpsc::Receiver<()>,
@@ -66,7 +69,7 @@ async fn run(
         let result = tokio::select! {
             biased;
             _ = tx.closed() => return,
-            result = follow(&mut source, &expected, &tx) => result,
+            result = follow(&source, &expected, &tx) => result,
             command = reloads.recv() => {
                 if command.is_none() {
                     return;
@@ -99,7 +102,7 @@ async fn reject(tx: mpsc::Sender<Update>, reloads: mpsc::Receiver<()>) {
 }
 
 async fn follow(
-    source: &mut impl Source,
+    source: &impl Source,
     expected: &Identity,
     tx: &mpsc::Sender<Update>,
 ) -> Result<()> {
@@ -109,6 +112,7 @@ async fn follow(
 
     let mut events = Events::new(&expected.id, cursor);
     let pauses = source.pauses().clone();
+    let mut features = std::pin::pin!(Fuse::terminated());
     let mut retry = std::pin::pin!(if refresh_pause {
         retry_pause(source, expected).fuse()
     } else {
@@ -118,6 +122,10 @@ async fn follow(
         let update = tokio::select! {
             biased;
             _ = events.mcp_due() => events.take_mcp(),
+            machine = &mut features => {
+                let machine = machine?;
+                (!events.features_changed).then_some(Update::Machine(machine))
+            }
             frame = timeout(FRAME_TIMEOUT, next_frame(&mut socket)) => {
                 let message = frame??;
                 events.decode(&message.into_data())?
@@ -127,6 +135,12 @@ async fn follow(
                 continue;
             }
         };
+        if events.features_changed && features.is_terminated() {
+            events.features_changed = false;
+            if !expected.is_runner() {
+                features.set(refresh_machine(source, expected).fuse());
+            }
+        }
         if let Some(pause) = events.pause.take()
             && !expected.is_runner()
         {
@@ -134,6 +148,9 @@ async fn follow(
             pause.publish(&pauses);
         }
         if let Some(mut update) = update {
+            if expected.is_runner() && matches!(update, Update::HarnessNotice(_)) {
+                continue;
+            }
             if expected.is_runner()
                 && let Update::Delta(delta) = &mut update
             {
@@ -145,7 +162,16 @@ async fn follow(
     }
 }
 
-async fn retry_pause(source: &mut impl Source, expected: &Identity) -> Result<UpdatePause> {
+async fn refresh_machine(source: &impl Source, expected: &Identity) -> Result<Machine> {
+    loop {
+        match expected.verify(source).await {
+            Err(error) if !error.is::<IdentityMismatch>() => sleep(RETRY_DELAY).await,
+            result => return result,
+        }
+    }
+}
+
+async fn retry_pause(source: &impl Source, expected: &Identity) -> Result<UpdatePause> {
     loop {
         sleep(RETRY_DELAY).await;
         if let Some(pause) = source.read_pause().await {
@@ -155,7 +181,7 @@ async fn retry_pause(source: &mut impl Source, expected: &Identity) -> Result<Up
     }
 }
 
-async fn read_navigation(source: &mut impl Source, expected: &Identity) -> Result<Navigation> {
+async fn read_navigation(source: &impl Source, expected: &Identity) -> Result<Navigation> {
     expected.verify(source).await?;
     let mut nav = source.navigation().await?;
     if expected.is_runner() {
@@ -166,7 +192,7 @@ async fn read_navigation(source: &mut impl Source, expected: &Identity) -> Resul
 }
 
 async fn publish_snapshot(
-    source: &mut impl Source,
+    source: &impl Source,
     expected: &Identity,
     tx: &mpsc::Sender<Update>,
 ) -> Result<(u64, bool)> {
@@ -203,10 +229,10 @@ trait Source {
     type Socket: Stream<Item = Frame> + Unpin;
 
     fn pauses(&self) -> &watch::Sender<UpdatePause>;
-    async fn read_pause(&mut self) -> Option<UpdatePause>;
-    async fn info(&mut self) -> Result<Value>;
-    async fn navigation(&mut self) -> Result<Navigation>;
-    async fn events(&mut self, cursor: u64) -> Result<Self::Socket>;
+    async fn read_pause(&self) -> Option<UpdatePause>;
+    async fn info(&self) -> Result<Value>;
+    async fn navigation(&self) -> Result<Navigation>;
+    async fn events(&self, cursor: u64) -> Result<Self::Socket>;
 }
 
 impl Source for Client {
@@ -216,23 +242,23 @@ impl Source for Client {
         self.pause_channel()
     }
 
-    async fn read_pause(&mut self) -> Option<UpdatePause> {
+    async fn read_pause(&self) -> Option<UpdatePause> {
         timeout(RETRY_DELAY, self.get("/v1/restart/drain"))
             .await
             .ok()?
             .ok()
     }
 
-    async fn info(&mut self) -> Result<Value> {
+    async fn info(&self) -> Result<Value> {
         self.verify_development_server().await?;
         self.get("/v1/info").await
     }
 
-    async fn navigation(&mut self) -> Result<Navigation> {
+    async fn navigation(&self) -> Result<Navigation> {
         self.get("/v1/navigation").await
     }
 
-    async fn events(&mut self, cursor: u64) -> Result<Socket> {
+    async fn events(&self, cursor: u64) -> Result<Socket> {
         self.socket(&format!("/v1/events/socket?since={cursor}&sync=1"))
             .await
     }

@@ -11,6 +11,7 @@ pub(super) struct Events<'a> {
     cursor: u64,
     mcp: Option<McpChange>,
     pub(super) pause: Option<crate::UpdatePause>,
+    pub(super) features_changed: bool,
 }
 
 struct McpChange {
@@ -25,6 +26,7 @@ impl<'a> Events<'a> {
             cursor,
             mcp: None,
             pause: None,
+            features_changed: false,
         }
     }
 
@@ -55,6 +57,11 @@ impl<'a> Events<'a> {
             "navigation.changed" => Some(navigation(bytes, event.id)?),
             "bot.updated" => Some(Update::Bots),
             "harness.auth.updated" | "harness.lifecycle.updated" => Some(Update::Catalog),
+            "harness.notice" => payload(bytes).ok().map(Update::HarnessNotice),
+            "server.features.updated" => {
+                self.features_changed = true;
+                None
+            }
             "firstRun.updated" => Some(Update::FirstRun),
             "restart.drain.updated" => {
                 self.pause = payload(bytes).ok();

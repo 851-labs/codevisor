@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::ensure;
+use desktop_core::sync::HarnessNotice;
 use status::{Phase, Run, Subject};
 
 const CATALOG: &str = "/v1/harnesses?include=lifecycle";
@@ -13,6 +14,15 @@ pub(super) struct Harness {
     lifecycle: Option<Lifecycle>,
     settings: Option<Settings>,
     readiness: Option<Readiness>,
+    #[serde(default, rename = "auth", deserialize_with = "notice")]
+    notice: Option<HarnessNotice>,
+}
+
+fn notice<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<HarnessNotice>, D::Error> {
+    let mut auth = serde_json::Value::deserialize(decoder)?;
+    Ok(auth
+        .get_mut("notice")
+        .and_then(|value| serde_json::from_value(value.take()).ok()))
 }
 
 #[derive(Deserialize)]
@@ -111,7 +121,10 @@ impl Harness {
 
 impl State {
     pub fn apply_harnesses(&mut self, rows: Vec<Harness>) {
-        for row in rows {
+        for mut row in rows {
+            if let Some(notice) = row.notice.take() {
+                self.harness_notices.push(notice);
+            }
             if row.listed()
                 && let Some(checked) = row
                     .update_info
@@ -177,6 +190,24 @@ pub(super) async fn check(
 mod tests {
     use super::*;
     use crate::updates::tests::decode;
+
+    #[test]
+    fn notices_survive_hidden_rows_and_invalid_auth_does_not_hide_other_updates() {
+        let mut state = State::default();
+        let rows = decode(json!([
+            {"id":"hidden", "name":"First","settings":{"global":{"installed":false}},
+                "auth":{"notice":{"id":"n1","message":"Your account changed."}}},
+            {"id":"bad","name":"Second","auth":{"notice":{"id":"n1"}}},
+            {"id":"other","name":"Third","auth":false},
+            {"id":"fourth","name":"Fourth","auth":null},
+            {"id":"legacy","name":"Fifth"}
+        ]));
+        state.apply_harnesses(catalog(rows).unwrap());
+        assert_eq!(state.harness_notices.len(), 1);
+        assert_eq!(state.harness_notices[0].id, "n1");
+        assert_eq!(state.harness_notices[0].message, "Your account changed.");
+        assert!(state.notices.is_empty());
+    }
 
     #[test]
     fn ambiguous_or_invalid_ids_cannot_be_used_for_update_checks() {

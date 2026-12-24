@@ -87,6 +87,28 @@ async fn runner_follows_an_empty_workspace_through_first_chat_and_removal() {
 }
 
 #[tokio::test]
+async fn runner_does_not_present_host_account_notices_or_query_desktop_features() {
+    let frames = vec![
+        json!({"kind":"harness.notice","id":2,"serverId":"device","payload":{"id":"n1","message":"Check your account."}}),
+        json!({"kind":"server.features.updated","id":3,"serverId":"device","payload":{}}),
+        json!({"kind":"keepalive","id":3,"serverId":"other"}),
+    ];
+    let (mut feed, task) = runner([
+        Info(runner_info()),
+        Data(runner_snapshot(1, false)),
+        Info(runner_info()),
+        Open(1, frames),
+        Info(runner_info()),
+    ]);
+    task.await;
+    assert!(matches!(
+        feed.updates.recv().await,
+        Some(Update::Snapshot(..))
+    ));
+    rejected(&mut feed).await;
+}
+
+#[tokio::test]
 async fn runner_rejects_foreign_content_before_open_and_after_upgrade() {
     let mut wrong = runner_snapshot(3, true);
     wrong["sessions"][0]["serverId"] = json!("other");

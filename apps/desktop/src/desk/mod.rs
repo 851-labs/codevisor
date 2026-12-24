@@ -411,16 +411,18 @@ impl Desk {
                 cx.notify();
                 return;
             }
+            Update::HarnessNotice(notice) => {
+                cx.emit(notice);
+                return;
+            }
+            Update::Machine(machine) => {
+                self.update_machine(self.client.connection_id(), machine, window, cx);
+                cx.emit(fleet::PeerUpdate::Machine);
+                self.desktop_changed(self.client.connection_id(), cx);
+                return;
+            }
             Update::Snapshot(machine, nav) => {
-                let features_changed = machine.features != self.machine.features;
-                self.machine = machine;
-                if features_changed {
-                    for content in self.views.values() {
-                        if let Content::Chat(_, chat) = content {
-                            self.configure_chat(chat, window, cx);
-                        }
-                    }
-                }
+                self.update_machine(self.client.connection_id(), machine, window, cx);
                 if first || self.offline.is_some() {
                     self.refresh_updates(cx);
                     self.refresh_features(cx);

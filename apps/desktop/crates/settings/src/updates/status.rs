@@ -292,6 +292,7 @@ pub(super) struct State {
     pub runner: Option<runner::Route>,
     pub server: Option<Component>,
     pub harnesses: Vec<Component>,
+    pub harness_notices: Vec<desktop_core::sync::HarnessNotice>,
     pub run: Option<Run>,
     pub pause: Option<Pause>,
     pub checked_at: Option<String>,

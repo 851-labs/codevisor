@@ -161,7 +161,10 @@ pub(super) async fn pause(client: &Client, run: &Run) -> Option<Pause> {
 pub(super) async fn summary(client: &Client, channel: Channel) -> Result<State> {
     let state = read(client, channel, None, false).await;
     ensure!(
-        state.server.is_some() || state.run.is_some() || !state.harnesses.is_empty(),
+        state.server.is_some()
+            || state.run.is_some()
+            || !state.harnesses.is_empty()
+            || !state.harness_notices.is_empty(),
         "Updates unavailable"
     );
     Ok(state)

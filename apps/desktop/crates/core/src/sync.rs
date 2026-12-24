@@ -2,16 +2,20 @@ mod events;
 mod feed;
 #[cfg(test)]
 mod merge_tests;
+mod notice;
 
 use crate::navigation::{Machine, Navigation, Pane};
 use serde::Deserialize;
 use std::{collections::HashSet, fmt};
 
 pub use feed::{Feed, subscribe, verified_navigation, verify_machine};
+pub use notice::HarnessNotice;
 
 #[derive(Debug)]
 pub enum Update {
     Snapshot(Machine, Box<Navigation>),
+    Machine(Machine),
+    HarnessNotice(HarnessNotice),
     Delta(Box<Delta>),
     Catalog,
     UpdateRun,
