@@ -12,6 +12,7 @@ screen = ["dep:desktop-screen"]
 anyhow.workspace = true
 desktop-browser = { path = "../browser" }
 desktop-core.workspace = true
+desktop-media.workspace = true
 desktop-screen = { path = "../screen", optional = true }
 desktop-transcript = { path = "../transcript" }
 desktop-ui.workspace = true
@@ -29,3 +30,6 @@ tempfile.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+[target.'cfg(not(unix))'.dependencies]
+same-file = "=1.0.6"

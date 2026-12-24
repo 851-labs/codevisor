@@ -77,6 +77,7 @@ pub struct Session {
     pub agent_session_id: Option<String>,
     #[serde(default)]
     pub sidebar_state: String,
+    pub sidebar_state_changed_at: Option<String>,
     #[serde(default)]
     pub is_archived: bool,
     pub worktree_name: Option<String>,

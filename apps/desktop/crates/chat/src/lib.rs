@@ -31,6 +31,7 @@ mod session;
 mod setup;
 mod sheet;
 mod slash;
+pub mod staging;
 mod state;
 mod submission;
 mod upload;
@@ -100,6 +101,7 @@ pub struct ChatPane {
     previews: preview::Previews,
     editor: Entity<TextareaState>,
     files: Vec<Entity<Chip>>,
+    file_store: Option<attachments::FileStore>,
     attachment_scroll: gpui::ScrollHandle,
     draft: draft::DraftState,
     retention: retention::Retention,
@@ -361,6 +363,7 @@ impl ChatPane {
             reveal_option: Default::default(),
             menu: Menu::default(),
             files: Vec::new(),
+            file_store: None,
             attachment_scroll: gpui::ScrollHandle::new(),
             draft: draft::DraftState::default(),
             history: History::default(),

@@ -165,12 +165,15 @@ fn add_sound(target: Option<Alert>) -> Action {
             return;
         };
         let store = profile.store.clone();
-        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
-            directories: false,
-            files: true,
-            multiple: false,
-            prompt: Some("Add Sound".into()),
-        });
+        let chosen = desktop_ui::prompt_for_paths(
+            cx,
+            gpui::PathPromptOptions {
+                directories: false,
+                files: true,
+                multiple: false,
+                prompt: Some("Add Sound".into()),
+            },
+        );
         pane.saving = true;
         pane.error = None;
         cx.spawn(async move |weak, cx| {

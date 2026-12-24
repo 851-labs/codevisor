@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "linux", all(test, unix)))]
+pub mod files;
 use crate::{paths, preview::DeviceFile, transfer};
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::{Client, download_name};

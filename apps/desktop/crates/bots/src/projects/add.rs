@@ -217,12 +217,15 @@ impl AddProject {
             return;
         }
 
-        let answer = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose Folder".into()),
-        });
+        let answer = desktop_ui::prompt_for_paths(
+            cx,
+            PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Choose Folder".into()),
+            },
+        );
         cx.spawn(async move |view, cx| {
             let result = answer.await;
             let _ = view.update(cx, |view, cx| {

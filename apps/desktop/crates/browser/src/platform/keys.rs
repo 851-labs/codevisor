@@ -116,6 +116,8 @@ mod tests {
             matches!(shortcut("f11",false,false,false,false),Some(Shortcut::Desktop(stroke)) if stroke.modifiers==Modifiers::none() && stroke.key=="f11")
         );
         assert!(shortcut("w", true, true, false, false).is_none());
+        assert!(shortcut("t", true, true, true, false).is_none());
+        assert!(shortcut("t", false, false, true, false).is_none());
         assert!(shortcut("l", true, false, false, true).is_none());
     }
 
@@ -164,6 +166,7 @@ mod tests {
         ));
         for (key, alt, shift) in [
             ("t", false, false),
+            ("t", false, true),
             ("w", false, false),
             ("q", false, false),
             ("w", false, true),
@@ -179,8 +182,15 @@ mod tests {
                 };
                 assert_eq!(stroke.key, key);
                 assert_eq!(stroke.key_char, None);
-                assert_eq!(stroke.modifiers.alt, alt);
-                assert_eq!(stroke.modifiers.shift, shift);
+                assert_eq!(
+                    stroke.modifiers,
+                    Modifiers {
+                        control: true,
+                        alt,
+                        shift,
+                        ..Default::default()
+                    }
+                );
             }
         }
     }

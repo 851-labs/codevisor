@@ -31,6 +31,7 @@ impl Drafts {
         session: &str,
         snapshot: &OutboxSnapshot,
     ) {
+        let mut released = Vec::new();
         self.pending.send_if_modified(|pending| {
             if pending.generation != self.generation
                 || [machine, instance, session]
@@ -40,6 +41,16 @@ impl Drafts {
                 return false;
             }
             let instances = &mut pending.data.entry(machine.into()).or_default().outboxes;
+            if let Some(old) = instances
+                .get(instance)
+                .and_then(|sessions| sessions.get(session))
+            {
+                if old == snapshot {
+                    return false;
+                }
+                released =
+                    super::attachments::released_files(old.staged_files(), snapshot.staged_files());
+            }
             if snapshot.is_empty() {
                 let Some(sessions) = instances.get_mut(instance) else {
                     return false;
@@ -52,15 +63,13 @@ impl Drafts {
                 }
             } else {
                 let sessions = instances.entry(instance.into()).or_default();
-                if sessions.get(session) == Some(snapshot) {
-                    return false;
-                }
                 sessions.insert(session.into(), snapshot.clone());
             }
             pending.revision += 1;
             pending.flush = true;
             true
         });
+        crate::launch::discard_staged(self, released);
     }
 }
 

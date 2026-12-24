@@ -14,15 +14,18 @@ impl ChatPane {
         cx: &mut Context<Self>,
     ) {
         cx.subscribe_in(transcript, window, Self::retry).detach();
-        cx.observe_self(|pane, cx| {
-            let available = pane.retryable_turn(cx).is_some();
-            pane.transcript
-                .update(cx, |view, cx| view.set_retry_enabled(available, cx));
-        })
-        .detach();
+        cx.observe_self(Self::sync_retry).detach();
+        cx.observe(transcript, |pane, _, cx| pane.sync_retry(cx))
+            .detach();
     }
 
-    fn retryable_turn(&self, cx: &App) -> Option<&str> {
+    fn sync_retry(&mut self, cx: &mut Context<Self>) {
+        let available = self.retryable_turn(cx).is_some();
+        self.transcript
+            .update(cx, |view, cx| view.set_retry_enabled(available, cx));
+    }
+
+    fn retryable_turn<'a>(&self, cx: &'a App) -> Option<&'a str> {
         if !self.can_compose(cx)
             || self.bot.conversation()
             || self.busy.is_some()
@@ -32,9 +35,14 @@ impl ChatPane {
         {
             return None;
         }
-        self.detail
-            .as_ref()?
-            .retry_candidate(self.retried.as_deref())
+        let detail = self.detail.as_ref()?;
+        let assistant = self
+            .transcript
+            .read(cx)
+            .retry_assistant_id(detail.last_assistant(), detail.next_sequence())?;
+        detail
+            .can_retry(assistant, self.retried.as_deref())
+            .then_some(assistant)
     }
 
     fn retry(
@@ -85,15 +93,13 @@ impl ChatPane {
 }
 
 impl Detail {
-    fn retry_candidate(&self, retried: Option<&str>) -> Option<&str> {
-        if self.running()
-            || self.update_gate.is_some()
-            || self.approvals().is_some()
-            || !self.prompt_queue.is_empty()
-        {
-            return None;
-        }
-        self.last_assistant().filter(|id| Some(*id) != retried)
+    fn can_retry(&self, assistant: &str, retried: Option<&str>) -> bool {
+        Some(assistant) != retried
+            && !self.running()
+            && self.update_gate.is_none()
+            && self.auto_resume.is_none()
+            && self.approvals().is_none()
+            && self.prompt_queue.is_empty()
     }
 }
 
@@ -156,26 +162,28 @@ mod tests {
     }
 
     #[test]
-    fn retry_disappears_on_a_new_prompt_or_pending_work_and_cannot_double_send() {
-        let mut raw = json!({
+    fn retry_waits_for_pending_work_and_cannot_double_send() {
+        let raw = json!({
             "session": {"id": "chat"}, "eventCursor": 4, "promptQueue": [],
             "items": [{"role":"assistant", "id":"failed"}]
         });
-        let candidate = |v, retried| {
-            serde_json::from_value::<Detail>(v)
+        let detail: Detail = serde_json::from_value(raw.clone()).unwrap();
+        assert!(detail.can_retry("failed", Some("older")));
+        assert!(!detail.can_retry("failed", Some("failed")));
+
+        for changes in [
+            json!({"session":{"id":"chat","sidebarState":"inProgress"}}),
+            json!({"promptQueue":[{"id":"new","text":"More work"}]}),
+            json!({"autoResume":{"state":"scheduled"}}),
+            json!({"updateGate":{"harnessName":"Codex"}}),
+        ] {
+            let mut pending = raw.clone();
+            pending
+                .as_object_mut()
                 .unwrap()
-                .retry_candidate(retried)
-                .map(str::to_owned)
-        };
-        assert_eq!(candidate(raw.clone(), None).as_deref(), Some("failed"));
-        assert!(candidate(raw.clone(), Some("failed")).is_none());
-        raw["session"]["sidebarState"] = json!("inProgress");
-        assert!(candidate(raw.clone(), None).is_none());
-        raw["session"]["sidebarState"] = json!("errored");
-        raw["items"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"role":"user", "id":"new"}));
-        assert!(candidate(raw, None).is_none());
+                .extend(changes.as_object().unwrap().clone());
+            let detail: Detail = serde_json::from_value(pending).unwrap();
+            assert!(!detail.can_retry("failed", None), "{changes}");
+        }
     }
 }

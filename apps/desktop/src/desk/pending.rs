@@ -1,4 +1,5 @@
 mod discard;
+mod recovery;
 mod rows;
 use super::{
     Desk, Launcher, Pane,
@@ -27,7 +28,7 @@ pub(super) struct Launches {
 
 impl Launches {
     pub(super) fn restore(owner: &Owner, store: &Drafts) -> Self {
-        let storage = owner.draft_key();
+        let storage = owner.chat_storage();
         let scope = owner.pending_scope();
         let entries = store
             .pending_snapshots(&storage, &scope)
@@ -108,7 +109,7 @@ impl Desk {
         if entry.view.is_none() {
             let scope = self.owner.pending_scope();
             let drafts = &self.profile.read(cx).drafts;
-            let Some(saved) = drafts.pending_launch(&self.owner.draft_key(), &scope, id) else {
+            let Some(saved) = drafts.pending_launch(&self.owner.chat_storage(), &scope, id) else {
                 return;
             };
             let view = Self::launcher(
@@ -179,6 +180,14 @@ impl Desk {
                 view: Some(view.clone()),
             },
         );
+        self.replace_home(w, cx);
+        if foreground {
+            self.select_launch(id, w, cx);
+        }
+        self.launches_changed(cx);
+    }
+
+    pub(super) fn replace_home(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.home = Self::launcher(
             self.client.clone(),
             &self.owner,
@@ -189,10 +198,6 @@ impl Desk {
             cx,
         );
         self.configure_launcher(&self.home, w, cx);
-        if foreground {
-            self.select_launch(id, w, cx);
-        }
-        self.launches_changed(cx);
     }
 
     pub(super) fn update_launch(&mut self, view: &Entity<Launcher>, cx: &mut Context<Self>) {

@@ -32,6 +32,7 @@ pub(super) struct Identity {
 enum Progress {
     #[default]
     Draft,
+    Reserved,
     Starting,
     Created {
         pane: Value,
@@ -43,7 +44,13 @@ enum Progress {
 impl Identity {
     pub fn adopt(&mut self, id: &str) {
         self.session = id.to_owned();
-        self.begin();
+        self.reserve();
+    }
+
+    pub fn reserve(&mut self) {
+        if self.progress == Progress::Draft {
+            self.progress = Progress::Reserved;
+        }
     }
 
     pub(super) fn workspace(&self) -> &str {
@@ -66,13 +73,21 @@ impl Identity {
     }
 
     pub fn begin(&mut self) {
-        if self.progress == Progress::Draft {
+        if matches!(self.progress, Progress::Draft | Progress::Reserved) {
             self.progress = Progress::Starting;
         }
     }
 
     pub fn pending_session(&self) -> Option<&str> {
         (self.progress != Progress::Draft).then_some(&self.session)
+    }
+
+    pub(super) fn resume_draft(&mut self) {
+        self.progress = Progress::Reserved;
+    }
+
+    pub(super) fn message(&self) -> &str {
+        &self.message
     }
 
     pub fn created(&self) -> bool {
@@ -95,6 +110,21 @@ impl Identity {
         );
         self.progress = Progress::Created { pane: raw, uploads };
         Ok(pane)
+    }
+
+    pub(super) fn goal_files(
+        &self,
+        files: &[super::files::StagedFile],
+    ) -> anyhow::Result<Option<desktop_chat::ComposerDraft>> {
+        if files.is_empty() {
+            return Ok(None);
+        }
+        let files = files
+            .iter()
+            .map(|file| self.uploaded(&file.id))
+            .collect::<Option<Vec<_>>>()
+            .context("Review the attachments before continuing this chat.")?;
+        Ok(Some(serde_json::from_value(json!({"attachments":files}))?))
     }
 
     fn uploaded(&self, id: &Uuid) -> Option<&Value> {
@@ -188,6 +218,37 @@ impl Start {
                 current.as_ref() == Some(directory),
                 "This project’s checkout changed. Select the project again."
             );
+        }
+        if let Target::Pane(tab) = &self.target {
+            self.client.verify_connection().await?;
+            if self.chat.ids.created() || !self.files.is_empty() {
+                let raw = tab
+                    .bound(&self.client, &self.machine, &self.chat.ids)
+                    .await?;
+                let status = tab
+                    .check_session(
+                        &self.client,
+                        &self.machine,
+                        &self.chat.ids,
+                        self.goal.then_some(self.chat.text.as_str()),
+                    )
+                    .await?;
+                match status {
+                    super::promotion::State::Started => {
+                        return Err(super::promotion::Started.into());
+                    }
+                    super::promotion::State::Received => {
+                        let pane = serde_json::from_value(raw)?;
+                        let files = self
+                            .files
+                            .iter()
+                            .filter_map(|file| self.chat.ids.uploaded(&file.id).cloned())
+                            .collect();
+                        return Ok(self.prepared(pane, files, Destination::Received));
+                    }
+                    super::promotion::State::Available => {}
+                }
+            }
         }
         let check_delivery = self.chat.ids.created() && !self.goal && self.target.pane().is_none();
         let mut uploads = BTreeMap::new();

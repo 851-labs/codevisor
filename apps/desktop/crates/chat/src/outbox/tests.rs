@@ -1,3 +1,5 @@
+mod failures;
+
 use super::{Deliveries, Message, Notice, QueueSnapshot};
 use crate::{
     action::{Delivery, Prompt, Receipt},
@@ -335,6 +337,7 @@ fn queued_fallback_has_one_row_and_the_authoritative_queue_takes_over() {
 
 fn runner_prompt() -> Prompt {
     Prompt {
+        plan: None,
         message_id: "id".into(),
         client_action_id: uuid::Uuid::from_u128(15),
         text: "same text".into(),

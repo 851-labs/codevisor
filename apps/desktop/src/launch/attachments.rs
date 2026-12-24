@@ -148,19 +148,22 @@ impl Launcher {
         }
         let owner = self.attachments.owner(&self.draft);
         let slot = self.draft.slot.as_ref().map(|slot| slot.id);
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(
-                if photos {
-                    "Attach Photos"
-                } else {
-                    "Attach Files"
-                }
-                .into(),
-            ),
-        });
+        let paths = desktop_ui::prompt_for_paths(
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some(
+                    if photos {
+                        "Attach Photos"
+                    } else {
+                        "Attach Files"
+                    }
+                    .into(),
+                ),
+            },
+        );
         cx.spawn_in(window, async move |weak, cx| {
             let Ok(result) = paths.await else { return };
             let _ = weak.update_in(cx, |this, window, cx| {
@@ -191,6 +194,25 @@ impl Launcher {
             });
         })
         .detach();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn clipboard(&self, cx: &Context<Self>) -> gpui::Div {
+        let owner = self.attachments.owner(&self.draft);
+        let slot = self.draft.slot.as_ref().map(|slot| slot.id);
+        desktop_chat::composer::file_paste(
+            gpui::div(),
+            &self.editor,
+            cx,
+            move |this, item, _, cx| {
+                if this.attachments.current(&owner, &this.draft)
+                    && slot == this.draft.slot.as_ref().map(|slot| slot.id)
+                    && !this.readonly()
+                {
+                    this.paste(item, cx);
+                }
+            },
+        )
     }
 
     pub(super) fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
@@ -264,6 +286,9 @@ impl Launcher {
                     this.attachments.error = Some(error.to_string());
                 }
                 this.stage_next(cx);
+                if !this.attachments.staging() {
+                    this.resume_after_staging(cx);
+                }
             },
         );
         self.attachments.staging = Some(Batch { _task: task, count });

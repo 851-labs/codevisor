@@ -256,6 +256,17 @@ impl Launcher {
             return;
         }
         let checkpoint = self.draft.store.checkpoint();
+        let side = match &self.draft.target {
+            super::Target::Pane(tab)
+                if matches!(
+                    prepared.delivery.destination,
+                    super::delivery::Destination::Server
+                ) =>
+            {
+                Some((tab.clone(), self.draft.identity.clone(), machine.clone()))
+            }
+            _ => None,
+        };
         let route = self.fleet.route(&machine).cloned();
         self.sending = Some(run_in(
             window,
@@ -265,12 +276,16 @@ impl Launcher {
                 if let Some(route) = route {
                     route.verify().await?;
                 }
-                prepared.delivery.send(client).await
+                let mut delivery = prepared.delivery;
+                if let Some((tab, ids, server)) = side {
+                    delivery
+                        .check_side_chat(&tab, &client, &server, &ids)
+                        .await?;
+                }
+                delivery.send(client).await
             },
             move |this, result, window, cx| match result {
-                Ok(follow_up) => {
-                    this.sent(prepared.pane, follow_up, machine, connection, window, cx)
-                }
+                Ok(follow_up) => this.sent(prepared.pane, follow_up, connection, window, cx),
                 Err(error) => this.failed(error, window, cx),
             },
         ));
@@ -278,28 +293,38 @@ impl Launcher {
 
     fn failed(&mut self, error: anyhow::Error, window: &mut Window, cx: &mut Context<Self>) {
         self.sending = None;
+        if error.is::<super::promotion::Started>() && self.open_existing(cx) {
+            return;
+        }
         self.send_error = Some(error.to_string());
         self.refresh_commands(cx);
         self.dismiss_commands(cx);
-        if self.draft.slot.is_some() {
+        if self.draft.slot.is_some() || self.draft.target.pane().is_some() {
+            self.last_check = None;
             cx.emit(LaunchEvent::Failed);
         } else {
             self.focus(window, cx);
         }
     }
 
-    fn sent(
+    pub(super) fn sent(
         &mut self,
         pane: Pane,
         follow_up: Option<ComposerDraft>,
-        machine: String,
         connection: desktop_core::ConnectionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.sending = None;
         if let (Some(draft), Some(session)) = (follow_up, pane.session_id()) {
-            self.draft.store.save_chat(&machine, session, &draft);
+            let scope = self
+                .draft
+                .identity
+                .execution
+                .as_ref()
+                .map_or(&self.scope, |target| &target.scope);
+            let storage = crate::drafts::chat_storage(scope);
+            self.draft.store.save_chat(&storage, session, &draft);
         }
         self.editor
             .update(cx, |input, cx| input.set_value("", window, cx));

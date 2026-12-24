@@ -1,6 +1,10 @@
 mod commands;
+#[cfg(target_os = "linux")]
+mod file_paste;
 mod focus;
 pub use commands::{ComposerConfig, ComposerSkills, Selection, Suggestions};
+#[cfg(target_os = "linux")]
+pub use file_paste::file_paste;
 
 use desktop_transcript::TranscriptPane;
 use desktop_ui::{column, icon, row};
@@ -180,6 +184,11 @@ impl ChatPane {
                 weak.update(cx, |this, cx| this.paste_item(item, window, cx))
                     .unwrap_or(false)
             });
+        let clipboard = quotes::clipboard(&self.editor);
+        #[cfg(target_os = "linux")]
+        let clipboard = file_paste(clipboard, &self.editor, cx, |this, item, window, cx| {
+            this.paste_item(item, window, cx);
+        });
         let input = column()
             .gap(px(4.))
             .when_some(self.draft.queue_attribution(), |s, attribution| {
@@ -207,7 +216,7 @@ impl ChatPane {
             })
             .when(!self.files.is_empty(), |s| s.child(self.thumbnails(cx)))
             .child(
-                quotes::clipboard(&self.editor)
+                clipboard
                     .relative()
                     .mx(px(-4.))
                     .py(px(6.))

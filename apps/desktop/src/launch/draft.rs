@@ -22,6 +22,30 @@ pub struct LaunchDraft {
 }
 
 impl LaunchDraft {
+    pub(crate) fn has_content(&self) -> bool {
+        !self.text.is_empty()
+            || !self.files.is_empty()
+            || self.goal
+            || self.mode.is_some()
+            || !self.parameters.is_empty()
+            || self.identity.created()
+    }
+
+    pub(crate) fn is_reserved_for(&self, session: &str) -> bool {
+        !session.is_empty()
+            && self
+                .pending_session()
+                .is_some_and(|id| id.eq_ignore_ascii_case(session))
+    }
+
+    pub(crate) fn delivery_pending(&self) -> bool {
+        self.identity.created()
+    }
+
+    pub(crate) fn follow_up(&self, scope: &str) -> desktop_chat::ComposerDraft {
+        desktop_chat::ComposerDraft::unsent(self.text.clone(), self.goal, &self.files, scope)
+    }
+
     pub fn pending_session(&self) -> Option<&str> {
         self.identity.pending_session()
     }

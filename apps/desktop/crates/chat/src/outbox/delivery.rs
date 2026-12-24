@@ -10,14 +10,15 @@ use std::{collections::VecDeque, time::Instant};
 #[derive(Default)]
 pub(crate) struct Deliveries {
     runner: bool,
+    next_order: u64,
     sending: VecDeque<Outgoing>,
     pending: Vec<Pending>,
 }
 
 pub(super) struct Outgoing {
     pub prompt: Prompt,
+    order: u64,
     attempted_at: Instant,
-    restored: bool,
     pub files: Vec<Entity<Chip>>,
     pub state: Attempt,
 }
@@ -38,6 +39,7 @@ pub(super) enum QueueSnapshot {
 
 struct Pending {
     id: String,
+    order: u64,
     text: String,
     attachments: Vec<Attachment>,
     attribution: Option<AppAttribution>,
@@ -105,10 +107,16 @@ impl Deliveries {
     }
 
     pub fn messages(&self) -> impl Iterator<Item = Message<'_>> {
-        self.pending
-            .iter()
-            .map(Pending::message)
-            .chain(self.sending.iter().map(Outgoing::message))
+        let mut pending = self.pending.iter().peekable();
+        let mut sending = self.sending.iter().peekable();
+        std::iter::from_fn(move || {
+            if let Some(item) = pending.peek()
+                && sending.peek().is_none_or(|entry| item.order <= entry.order)
+            {
+                return pending.next().map(Pending::message);
+            }
+            sending.next().map(Outgoing::message)
+        })
     }
 
     pub(super) fn waiting_on_tool(&self, id: &str) -> Option<&str> {
@@ -148,26 +156,32 @@ impl Deliveries {
         }
         self.sending.push_back(Outgoing {
             prompt,
+            order: self.next_order,
             attempted_at: Instant::now(),
             files,
-            restored: restored.is_some(),
             state: restored.map_or(Attempt::Waiting, Attempt::Failed),
         });
+        self.next_order += 1;
     }
 
     pub(super) fn ready(&mut self) -> Option<&mut Outgoing> {
-        if self
-            .sending
-            .iter()
-            .any(|entry| !entry.delivery().is_bot() && matches!(entry.state, Attempt::Sending(_)))
-        {
+        if self.active_agent_send().is_some() {
             return None;
         }
+        for entry in &mut self.sending {
+            match entry.state {
+                Attempt::Waiting => return Some(entry),
+                Attempt::Checking(_) if !entry.delivery().is_bot() => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn active_agent_send(&self) -> Option<&Outgoing> {
         self.sending
-            .iter_mut()
-            .filter(|item| !item.restored || !matches!(item.state, Attempt::Failed(_)))
-            .find(|item| !item.prompt.delivery.is_bot() || matches!(item.state, Attempt::Waiting))
-            .filter(|item| matches!(item.state, Attempt::Waiting))
+            .iter()
+            .find(|entry| !entry.delivery().is_bot() && matches!(entry.state, Attempt::Sending(_)))
     }
 
     pub(super) fn finish(&mut self, id: &str, result: Result<Receipt, String>) -> bool {
@@ -286,8 +300,13 @@ impl Deliveries {
 
     fn accept(&mut self, id: &str, state: Confirmation) {
         if let Some(entry) = self.remove_request(id) {
-            self.pending.push(Pending::from_prompt(entry.prompt, state));
+            self.insert_pending(Pending::from_outgoing(entry, state));
         }
+    }
+
+    fn insert_pending(&mut self, item: Pending) {
+        let index = self.pending.partition_point(|p| p.order <= item.order);
+        self.pending.insert(index, item);
     }
 
     pub(super) fn discard(&mut self, id: &str) {
@@ -322,11 +341,7 @@ impl Deliveries {
     }
 
     fn observe_queued_send(&mut self, detail: &Detail) {
-        if let Some(entry) = self
-            .sending
-            .iter()
-            .find(|entry| !entry.prompt.delivery.is_bot())
-            && matches!(entry.state, Attempt::Sending(_))
+        if let Some(entry) = self.active_agent_send()
             && entry.prompt.delivery == Delivery::Steer
             && detail
                 .queue()
@@ -353,25 +368,28 @@ impl Deliveries {
             .find(|entry| steer.matches_message(&entry.prompt.message_id, None, self.runner));
         let mut pending = Pending {
             id: steer.id.clone(),
+            order: self.pending.last().map_or(0, |item| item.order),
             text: steer.text.clone(),
             attachments: steer.attachments.clone(),
             attribution: steer.attribution.clone(),
             state: Confirmation::WaitingOnTool,
         };
         if let Some(entry) = local {
+            pending.order = entry.order;
             pending.text.clone_from(&entry.prompt.text);
             pending.attachments.clone_from(&entry.prompt.attachments);
         }
-        self.pending.push(pending);
+        self.insert_pending(pending);
     }
 }
 
 impl Pending {
-    fn from_prompt(prompt: Prompt, state: Confirmation) -> Self {
+    fn from_outgoing(entry: Outgoing, state: Confirmation) -> Self {
         Self {
-            id: prompt.message_id,
-            text: prompt.text,
-            attachments: prompt.attachments,
+            id: entry.prompt.message_id,
+            order: entry.order,
+            text: entry.prompt.text,
+            attachments: entry.prompt.attachments,
             attribution: None,
             state,
         }

@@ -12,14 +12,22 @@ fn unstarted(session: &Session, sent: bool, bot: bool) -> bool {
     !sent
         && !bot
         && !session.is_archived
-        && session
-            .agent_session_id
-            .as_deref()
-            .is_none_or(str::is_empty)
-        && !matches!(
-            session.sidebar_state.as_str(),
-            "inProgress" | "waitingForUser" | "errored"
-        )
+        && session.agent_session_id.as_deref() == Some("")
+        && session.latest_attention_sequence.unwrap_or_default() == 0
+        && session.unread_count == 0
+        && !session.has_unread_error
+        && !session.action_required
+        && matches!(session.sidebar_state.as_str(), "" | "idle")
+}
+
+pub(super) fn started(
+    nav: &desktop_core::navigation::Navigation,
+    server: &str,
+    pane: &Pane,
+) -> bool {
+    nav.workspace(&pane.workspace_id)
+        .and_then(|ws| crate::drafts::local_session(nav, server, pane, ws))
+        .is_some_and(|session| !unstarted(session, false, false))
 }
 
 impl Desk {
@@ -76,13 +84,15 @@ impl Desk {
         let client = self.session_client(pane.resource_server_id.as_deref())?;
         let connection = client.connection_id();
         let owner = self.machine_for(connection)?;
-        let storage = if connection == self.client.connection_id() {
-            self.owner.draft_key()
-        } else if client.is_runner() {
-            self.peer(connection)?.read(cx).owner.draft_key()
+        let (identity, installation) = if connection == self.client.connection_id() {
+            (&self.owner, &self.installation)
         } else {
-            owner.id.clone()
+            let peer = self.peer(connection)?.read(cx);
+            (&peer.owner, &peer.installation)
         };
+        let storage = identity.chat_storage();
+        let machine = identity.draft_key();
+        let attachment_scope = format!("{installation}\0{session}");
         let instance = client.machine_scope(owner);
         let desk = cx.weak_entity();
         let source = pane.id.clone();
@@ -102,6 +112,26 @@ impl Desk {
         let state = self.bot_state_on(connection, session, cx);
         chat.update(cx, |pane, cx| pane.set_bot_state(state, window, cx));
         let drafts = self.profile.read(cx).drafts.clone();
+        if connection == self.client.connection_id()
+            && let Some(ws) = self.nav.workspace(&pane.workspace_id)
+            && let Some(current) =
+                crate::drafts::local_session(&self.nav, &self.machine.id, pane, ws)
+            && current.id.eq_ignore_ascii_case(session)
+        {
+            drafts.continue_side(
+                &crate::drafts::side_storage(&self.owner, &ws.id),
+                &pane.id,
+                &storage,
+                session,
+                &attachment_scope,
+            );
+        }
+        let guard = drafts.clone();
+        chat.update(cx, |view, _| {
+            view.set_attachment_store(attachment_scope, drafts.attachments.clone(), move || {
+                guard.verify_attachments()
+            });
+        });
         if let Some(instance) = instance {
             let pending = drafts.outbox(&storage, &instance, session);
             let store = drafts.clone();
@@ -109,7 +139,7 @@ impl Desk {
             let id = session.to_owned();
             chat.update(cx, |chat, cx| {
                 chat.bind_outbox(
-                    &storage,
+                    &machine,
                     pending,
                     move |saved| store.save_outbox(&host, &instance, &id, saved),
                     cx,
@@ -192,7 +222,7 @@ impl Desk {
         Some(Content::Chat(session.into(), chat))
     }
 
-    pub(super) fn is_new_chat(&self, pane: &Pane, workspace: &Workspace, cx: &App) -> bool {
+    pub(super) fn prepare_side_chat(&self, pane: &Pane, workspace: &Workspace, cx: &App) -> bool {
         if self.client.is_runner()
             || pane.provider_id != "codevisor"
             || pane.pane_type != "chat"
@@ -207,24 +237,38 @@ impl Desk {
             return pane.resource_id.is_none() && pane.resource_kind.is_none();
         };
         let store = &self.profile.read(cx).drafts;
+        let chats = self.owner.chat_storage();
         if self.pending_at(&workspace.id, Some(id), cx).is_some()
-            || store.has_outbox(&self.machine.id, self.machine.machine_id.as_deref(), id)
+            || store.has_outbox(&chats, self.machine.machine_id.as_deref(), id)
         {
             return false;
         }
-        if let Some(saved) = store.launcher(&self.machine.id, Some(&pane.id))
-            && let Some(reserved) = saved.pending_session()
+        let key = crate::drafts::side_storage(&self.owner, &workspace.id);
+        if let Some(session) =
+            crate::drafts::local_session(&self.nav, &self.machine.id, pane, workspace)
         {
-            return reserved.eq_ignore_ascii_case(id);
+            store.restore_side(&key, &chats, pane, session, &self.nav);
+        }
+        let saved = store.launcher(&key, Some(&pane.id));
+        if let Some(saved) = saved.as_ref() {
+            if !saved.is_reserved_for(id) {
+                return false;
+            }
+            if saved.delivery_pending() {
+                return true;
+            }
         }
         let bot = self
             .nav
             .project(&workspace.project_id)
             .is_some_and(|p| p.is_bot);
-        self.nav.session(id).is_some_and(|session| {
-            unstarted(session, self.sent_sessions.contains(id), bot)
-                && store.chat(&self.machine.id, id).is_none()
-        })
+        self.nav.session(id).map_or_else(
+            || saved.is_some(),
+            |session| {
+                unstarted(session, self.sent_sessions.contains(id), bot)
+                    && store.chat(&chats, id).is_none()
+            },
+        )
     }
 
     pub(super) fn new_chat_view(
@@ -257,7 +301,12 @@ impl Desk {
             if let Some(cwd) = cwd {
                 view.set_pane_cwd(cwd, cx);
             }
-            pane.session_id().is_none() || view.adopt_pane(pane, cx)
+            let accepted = pane.session_id().is_none() || view.adopt_pane(pane, cx);
+            if accepted && let Some(session) = pane.session_id().and_then(|id| self.nav.session(id))
+            {
+                view.check_prepared(pane, session, window, cx);
+            }
+            accepted
         });
         accepted.then_some(Content::New(launcher))
     }
@@ -274,7 +323,12 @@ mod tests {
             "id":"chat","projectId":"project","title":"New Chat","harnessId":"test","createdAt":""
         }))
         .unwrap();
+        assert!(!unstarted(&session, false, false));
+        session.agent_session_id = Some(String::new());
         assert!(unstarted(&session, false, false));
+        session.latest_attention_sequence = Some(1);
+        assert!(!unstarted(&session, false, false));
+        session.latest_attention_sequence = Some(0);
         assert!(!unstarted(&session, true, false));
         assert!(!unstarted(&session, false, true));
         session.sidebar_state = "inProgress".into();

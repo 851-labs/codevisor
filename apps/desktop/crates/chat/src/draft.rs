@@ -1,3 +1,5 @@
+mod files;
+
 use std::mem;
 
 use desktop_transcript::AppAttribution;
@@ -5,14 +7,18 @@ use gpui::{Context, Entity, Window};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ChatEvent, ChatPane, attachments::Chip, quotes, retention::Retained, session::Attachment,
+    ChatEvent, ChatPane,
+    attachments::{Chip, Upload},
+    quotes,
+    retention::Retained,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ComposerDraft {
     prompt: String,
-    attachments: Vec<Attachment>,
+    #[serde(with = "files")]
+    attachments: Vec<Upload>,
     goal: GoalMode,
 }
 
@@ -113,7 +119,7 @@ impl DraftState {
         Some(self.changed())
     }
 
-    fn ready_files(&mut self, files: Vec<Attachment>) -> Option<ChatEvent> {
+    fn set_files(&mut self, files: Vec<Upload>) -> Option<ChatEvent> {
         if self.saved.attachments == files {
             return None;
         }
@@ -170,7 +176,7 @@ impl ChatPane {
         let files = draft
             .attachments
             .iter()
-            .map(|file| self.uploaded(file.clone(), cx))
+            .map(|file| self.mount_attachment(file.restore(self.file_store.as_ref(), false), cx))
             .collect();
         self.draft.saved = draft;
         if self.bot.conversation() && self.draft.goal() {
@@ -234,11 +240,8 @@ impl ChatPane {
             .queue
             .as_ref()
             .map_or(&self.files, |edit| &edit.original_files);
-        let ready = files
-            .iter()
-            .filter_map(|f| f.read(cx).attachment().cloned())
-            .collect();
-        if let Some(event) = self.draft.ready_files(ready) {
+        let uploads = files.iter().map(|f| Upload::capture(f.read(cx))).collect();
+        if let Some(event) = self.draft.set_files(uploads) {
             self.retention.emit(event, cx);
         }
         cx.notify();
@@ -385,13 +388,13 @@ mod tests {
     #[test]
     fn attachment_only_draft_emits_on_upload_and_removal_but_not_preview() {
         let file = json!({"fileId":"uploaded","name":"a.txt","sizeBytes":34,"mimeType":"text/plain","kind":"file"});
-        let ready = serde_json::from_value::<Attachment>(file.clone()).unwrap();
+        let ready = Upload::Completed(serde_json::from_value(file.clone()).unwrap());
         let mut state = DraftState::default();
-        let saved = snapshot(state.ready_files(vec![ready.clone()]).unwrap());
+        let saved = snapshot(state.set_files(vec![ready.clone()]).unwrap());
         assert!(!saved.is_empty());
         assert_eq!(to_value(saved).unwrap()["attachments"], json!([file]));
-        assert_eq!(state.ready_files(vec![ready]), None);
-        assert!(snapshot(state.ready_files(Vec::new()).unwrap()).is_empty());
+        assert_eq!(state.set_files(vec![ready]), None);
+        assert!(snapshot(state.set_files(Vec::new()).unwrap()).is_empty());
     }
 
     #[test]
@@ -414,8 +417,10 @@ mod tests {
         assert!(state.runner_notice(true).is_some());
         assert!(state.leave_queue(&mut files));
         assert!(state.runner_notice(false).is_some());
-        assert_eq!(state.saved.attachments[0].file_id, "prior");
-        let draft = snapshot(state.ready_files(Vec::new()).unwrap());
+        assert!(
+            matches!(&state.saved.attachments[0],Upload::Completed(file) if file.file_id=="prior")
+        );
+        let draft = snapshot(state.set_files(Vec::new()).unwrap());
         assert_eq!(draft.prompt, "keep this");
         assert!(state.runner_notice(false).is_none());
     }

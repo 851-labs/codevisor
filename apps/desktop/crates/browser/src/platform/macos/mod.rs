@@ -9,10 +9,11 @@ use crate::{
 use anyhow::{Context as _, Result};
 pub(crate) use download::finished;
 use futures::channel::oneshot;
-use gpui::{AnyElement, App, NativeView, Window};
+use gpui::{AnyElement, App, Focusable, NativeView, WeakFocusHandle, Window};
 use gpui_component::ActiveTheme;
 use serde_json::json;
 use std::{
+    cell::RefCell,
     ffi::{CStr, CString, c_char, c_void},
     ptr::{self, NonNull},
     rc::Rc,
@@ -27,13 +28,18 @@ pub struct WebView {
 struct Owner {
     handle: NonNull<c_void>,
     events: Rc<Events>,
+    page_focus: RefCell<Option<WeakFocusHandle>>,
 }
 
 impl Owner {
     fn new(events: Events, create: impl FnOnce(*const c_void) -> *mut c_void) -> Option<Self> {
         let events = Rc::new(events);
         let handle = NonNull::new(create(Rc::as_ptr(&events).cast()))?;
-        Some(Self { handle, events })
+        Some(Self {
+            handle,
+            events,
+            page_focus: RefCell::default(),
+        })
     }
 
     fn attach(&self, window: &mut Window, cx: &mut App) -> Result<NativeView> {
@@ -45,6 +51,8 @@ impl Owner {
         native.set_background(cx.theme().background, cx);
         if !self.events.is_preview() && self.events.plugin.is_none() {
             commands::reserve(&native);
+            self.page_focus
+                .replace(Some(native.focus_handle(cx).downgrade()));
         }
         Ok(native)
     }
@@ -140,6 +148,15 @@ impl WebView {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.native.focus(window, cx);
+    }
+
+    pub fn page_is_focused(&self, window: &Window) -> bool {
+        self.owner
+            .page_focus
+            .borrow()
+            .as_ref()
+            .and_then(WeakFocusHandle::upgrade)
+            .is_some_and(|focus| focus.is_focused(window))
     }
 
     pub fn load_preview(&self, document: &str) -> Result<()> {

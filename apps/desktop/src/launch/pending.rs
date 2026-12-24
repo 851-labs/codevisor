@@ -33,7 +33,7 @@ pub(crate) struct Slot {
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Execution {
-    scope: String,
+    pub(super) scope: String,
     project: Option<String>,
 }
 
@@ -139,6 +139,18 @@ impl ActiveDraft {
 }
 
 impl Launcher {
+    pub(crate) fn can_recover(&self, cx: &gpui::App) -> bool {
+        !self.readonly()
+            && self.draft.slot.is_none()
+            && self.draft.target.pane().is_none()
+            && !self.attachments.staging()
+            && !self.client.is_runner()
+            && !self.draft.identity.created()
+            && self.draft.files.is_empty()
+            && self.editor.read(cx).value().is_empty()
+            && self.draft.store.has_legacy_home(&self.draft.owner)
+    }
+
     pub(super) fn begin_send(&mut self, cx: &mut Context<Self>) -> bool {
         self.draft.identity.begin();
         self.save_draft(cx);

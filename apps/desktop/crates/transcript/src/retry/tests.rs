@@ -27,8 +27,12 @@ fn failure() -> Value {
 
 fn load(page: Page) -> History {
     let mut history = History::default();
-    history.snapshot_at(page, "2026-01-01T00:00:00Z".parse().unwrap());
+    install(&mut history, page);
     history
+}
+
+fn install(history: &mut History, page: Page) {
+    history.snapshot_at(page, "2026-01-01T00:00:00Z".parse().unwrap());
 }
 
 fn candidate(history: &History) -> Option<RetryTurn> {
@@ -43,7 +47,13 @@ fn resends_the_unmodified_user_message_and_ordered_attachments_even_without_text
         let mut prompt = user();
         prompt["text"] = text.into();
         let files = serde_json::from_value(prompt["attachments"].clone()).unwrap();
-        let history = load(page(vec![prompt, failure()], 1, None));
+        let mut failed = failure();
+        failed.as_object_mut().unwrap().remove("retryable");
+        let history = load(page(vec![prompt, failed], 1, None));
+        assert_eq!(
+            history.retry_assistant_id(Some("failed"), 3, false),
+            Some("failed")
+        );
         assert_eq!(
             candidate(&history),
             Some(RetryTurn {
@@ -54,6 +64,20 @@ fn resends_the_unmodified_user_message_and_ordered_attachments_even_without_text
             })
         );
     }
+}
+
+#[test]
+fn a_retryable_flag_without_detail_does_not_create_an_empty_error_row() {
+    let mut failed = failure();
+    failed["stopKind"] = Value::Null;
+    failed["stopDetail"] = Value::Null;
+    let history = load(page(vec![user(), failed], 1, None));
+    assert_eq!(
+        history.retry_assistant_id(Some("failed"), 3, false),
+        Some("failed")
+    );
+    let rows = rows::project(&history, &Disclosure::default());
+    assert!(!rows.iter().any(|row| row.kind == Kind::Error));
 }
 
 #[test]
@@ -79,13 +103,17 @@ fn runner_retries_only_complete_text_prompts_without_attachments() {
 }
 
 #[test]
-fn forbidden_keeps_retry_unless_the_same_error_requires_sign_in() {
-    let mut denied = failure();
-    denied["stopKind"] = "forbidden".into();
-    let mut history = load(page(vec![user(), denied], 1, None));
-    assert!(candidate(&history).is_some());
-    history.apply_account_event("session.authRequired", &json!({"detail":"Connection lost"}));
-    assert!(candidate(&history).is_none());
+fn matching_sign_in_errors_override_otherwise_retryable_details() {
+    for kind in [Some("harnessFailed"), Some("forbidden"), None] {
+        let mut failed = failure();
+        failed["stopKind"] = json!(kind);
+        failed["retryable"] = false.into();
+        let mut history = load(page(vec![user(), failed], 1, None));
+        assert!(candidate(&history).is_some(), "{kind:?}");
+        history.apply_account_event("session.authRequired", &json!({"detail":"Connection lost"}));
+        assert!(candidate(&history).is_none(), "{kind:?}");
+        assert_eq!(history.retry_assistant_id(Some("failed"), 3, false), None);
+    }
 }
 
 #[test]
@@ -109,6 +137,9 @@ fn markers_never_become_prompts_or_displace_the_latest_failed_turn() {
         after["id"] = "after".into();
         after["sequence"] = 4.into();
         let history = load(page(vec![user(), marker, failed, after], 1, None));
+        assert_eq!(history.retry_assistant_id(None, 5, false), Some("failed"));
+        assert_eq!(history.retry_assistant_id(None, 6, false), None);
+        assert_eq!(history.retry_assistant_id(Some("other"), 5, false), None);
         let prompt = history.retry_prompt(&history.turns[2], false).unwrap();
         assert_eq!(prompt.item.message_id.as_deref(), Some("original"));
         assert!(history.retry_prompt(&history.turns[3], false).is_none());
@@ -147,9 +178,9 @@ fn rejects_unsafe_prompt_sources_partial_bodies_and_malformed_attachments() {
 }
 
 #[test]
-fn requires_an_explicit_retryable_failure_without_a_newer_or_running_turn() {
+fn rejects_missing_failure_signals_unsafe_stops_and_newer_or_running_turns() {
     for changes in [
-        json!({"retryable":false}),
+        json!({"retryable":false,"stopDetail":null}),
         json!({"stopDetail":" "}),
         json!({"compaction":"failed"}),
         json!({"isGenerating":true}),
@@ -180,6 +211,31 @@ fn requires_an_explicit_retryable_failure_without_a_newer_or_running_turn() {
     ] {
         assert_eq!(candidate(&load(page(items, 1, None))), None);
     }
+}
+
+#[test]
+fn a_new_prompt_in_either_snapshot_blocks_the_old_failure() {
+    let history = load(page(vec![user(), failure()], 1, None));
+    assert_eq!(history.retry_assistant_id(None, 4, false), None);
+    assert_eq!(history.retry_assistant_id(Some("older"), 3, false), None);
+
+    let mut next = user();
+    next["id"] = "next".into();
+    next["messageId"] = "new".into();
+    next["sequence"] = 3.into();
+    let mut failed = failure();
+    failed["id"] = "failed-again".into();
+    failed["sequence"] = 4.into();
+    let mut items = vec![user(), failure(), next];
+    let history = load(page(items.clone(), 2, None));
+    assert_eq!(history.retry_assistant_id(Some("failed"), 3, false), None);
+    assert_eq!(history.retry_assistant_id(None, 4, false), None);
+    items.push(failed);
+    let history = load(page(items.clone(), 3, None));
+    assert_eq!(candidate(&history).unwrap().message_id, "new");
+    items[2]["textResource"] = json!({"itemId":"next","entryKey":"message::new",
+        "fields":[{"encoding":"text","name":"text","revision":2,"sizeBytes":50000}]});
+    assert_eq!(candidate(&load(page(items, 4, None))), None);
 }
 
 #[test]
@@ -225,12 +281,15 @@ fn snapshot_revalidates_gates_and_changed_prompts_even_at_the_same_revision() {
     let old_user = history.turns[0].clone();
     let mut prompt = user();
     prompt["messageId"] = "corrected".into();
-    history.snapshot(page(vec![prompt, failure()], 2, None));
+    install(&mut history, page(vec![prompt, failure()], 2, None));
     assert!(!Arc::ptr_eq(&old_user, &history.turns[0]));
     assert_eq!(candidate(&history).unwrap().message_id, "corrected");
     let mut turn = failure();
     turn.as_object_mut().unwrap().remove("retryable");
-    history.snapshot(page(vec![user(), turn], 3, None));
+    install(&mut history, page(vec![user(), turn.clone()], 3, None));
     assert!(history.retry_prompt(&old_failed, false).is_none());
+    assert_eq!(candidate(&history).unwrap().message_id, "original");
+    turn["stopDetail"] = Value::Null;
+    install(&mut history, page(vec![user(), turn], 4, None));
     assert_eq!(candidate(&history), None);
 }

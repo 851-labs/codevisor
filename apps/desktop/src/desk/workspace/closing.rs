@@ -1,18 +1,23 @@
 use super::{ClosedPane, Desk, is_primary};
-use desktop_core::{Client, ConnectionId, navigation::Pane, segment};
+mod turn;
+use desktop_core::{navigation::Pane, segment};
 use desktop_ui::run_in;
 use gpui::{Context, Window};
 use serde_json::{Value, json};
-use uuid::Uuid;
+use turn::Stop;
 
 struct CloseTarget {
     pane: Pane,
-    stop: Option<ConnectionId>,
+    stop: Option<Stop>,
 }
 
 impl CloseTarget {
-    fn matches(&self, current: Option<&Client>) -> bool {
-        self.stop == current.map(Client::connection_id)
+    fn matches(&self, current: Option<&Stop>) -> bool {
+        match (&self.stop, current) {
+            (None, None) => true,
+            (Some(expected), Some(stop)) => expected.matches(stop),
+            _ => false,
+        }
     }
 }
 
@@ -50,9 +55,9 @@ impl Desk {
         self.request_close(items, window, cx);
     }
 
-    fn working_owner(&self, pane: &Pane, cx: &gpui::App) -> Option<Client> {
+    fn working_owner(&self, pane: &Pane, cx: &gpui::App) -> Option<Stop> {
         let (client, session) = self.chat_owner(pane, cx)?;
-        working_chat(&session).then_some(client)
+        Stop::capture(client, session)
     }
 
     fn local_pane(&self, pane: &Pane) -> bool {
@@ -66,6 +71,9 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.checking_close || crate::confirm::active(cx) {
+            return;
+        }
         let Some(ws) = panes
             .first()
             .and_then(|p| self.nav.workspace(&p.workspace_id))
@@ -100,21 +108,48 @@ impl Desk {
         let panes: Vec<_> = panes
             .into_iter()
             .map(|pane| CloseTarget {
-                stop: self
-                    .working_owner(&pane, cx)
-                    .map(|client| client.connection_id()),
+                stop: self.working_owner(&pane, cx),
                 pane,
             })
             .collect();
-        if !panes.iter().any(|target| target.stop.is_some())
-            || !self
-                .profile
-                .read(cx)
-                .preferences
-                .settings
-                .confirm_before_closing_working_chat
+        if !panes.iter().any(|target| target.stop.is_some()) {
+            self.close_validated(panes, false, window, cx);
+            return;
+        }
+        let mut panes = panes;
+        self.checking_close = true;
+        run_in(window, cx, async move {
+            for stop in panes.iter_mut().filter_map(|item| item.stop.as_mut()) {
+                stop.arm().await?;
+            }
+            Ok(panes)
+        }, |this,result,w,cx| {
+            this.checking_close = false;
+            let Ok(panes)=result else {
+                this.notice = Some("Couldn’t verify the working chat. Check its current turn before closing it.".into());
+                this.refresh();
+                return;
+            };
+            if this.visible && this.workspace().is_some_and(|ws|ws.id==panes[0].pane.workspace_id) {
+                this.confirm_close(panes,w,cx);
+            }
+        }).detach();
+    }
+
+    fn confirm_close(
+        &mut self,
+        panes: Vec<CloseTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .profile
+            .read(cx)
+            .preferences
+            .settings
+            .confirm_before_closing_working_chat
         {
-            self.close_validated(panes, window, cx);
+            self.close_validated(panes, false, window, cx);
             return;
         }
         let question = if panes.len() > 1 {
@@ -123,22 +158,14 @@ impl Desk {
             crate::confirm::Question::StopChat
         };
         crate::confirm::ask(question, window, cx, move |this, suppress, w, cx| {
-            if suppress {
-                this.profile.update(cx, |profile, _| {
-                    profile
-                        .preferences
-                        .settings
-                        .confirm_before_closing_working_chat = false;
-                    profile.save();
-                });
-            }
-            this.close_validated(panes, w, cx);
+            this.close_validated(panes, suppress, w, cx);
         });
     }
 
     fn close_validated(
         &mut self,
         panes: Vec<CloseTarget>,
+        suppress: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -152,7 +179,7 @@ impl Desk {
                     && ws.server_id == self.machine.id
                     && can_close(ws, &target.pane, pane)
                     && target.matches(stop.as_ref()))
-                .then(|| (pane.clone(), stop))
+                .then(|| (pane.clone(), target.stop))
             })
             .collect::<Option<Vec<_>>>();
         let Some(validated) = validated else {
@@ -161,6 +188,16 @@ impl Desk {
             cx.notify();
             return;
         };
+        if suppress {
+            self.profile.update(cx, |profile, _| {
+                profile
+                    .preferences
+                    .settings
+                    .confirm_before_closing_working_chat = false;
+                profile.save();
+            });
+        }
+        self.notice = None;
         let mut local_change = false;
         for (pane, stop) in validated {
             if crate::layout::LocalTab::matches(&pane) {
@@ -235,7 +272,7 @@ impl Desk {
     pub(super) fn close_server_pane(
         &mut self,
         pane: Pane,
-        stop: Option<Client>,
+        stop: Option<Stop>,
         closed: Option<ClosedPane>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -250,22 +287,19 @@ impl Desk {
             segment(&pane.id)
         );
         let terminal = self.terminal_view(&pane);
-        let cancel = stop
-            .zip(pane.session_id())
-            .map(|(owner, id)| (owner, format!("/v1/sessions/{}/cancel", segment(id))));
         run_in(
             window,
             cx,
             async move {
-                client.post::<Value>(&path, &json!({})).await?;
-                let mut stopped = true;
-                if let Some((owner, route)) = cancel {
-                    stopped = owner
-                        .post::<Value>(&route, &json!({"clientActionId": Uuid::new_v4()}))
-                        .await
-                        .is_ok();
+                if let Some(stop) = &stop {
+                    client.verify_connection().await?;
+                    stop.recheck().await?;
                 }
-                Ok(stopped)
+                client.post::<Value>(&path, &json!({})).await?;
+                Ok(match stop {
+                    Some(stop) => stop.cancel().await.is_ok(),
+                    None => true,
+                })
             },
             move |this, result, window, cx| {
                 this.finish_plugin_close(&pane.id, result.is_ok(), window, cx);
@@ -275,7 +309,7 @@ impl Desk {
                 }
                 if matches!(result, Ok(false)) {
                     this.notice =
-                        Some("The pane closed, but the agent could not be stopped.".into());
+                        Some("The pane closed. Check the chat to see whether the agent is still working.".into());
                 }
                 this.close_terminal(&pane, terminal, cx);
                 if this.nav.pane(&pane.id).is_some_and(|current| {
@@ -356,18 +390,23 @@ mod tests {
 
     #[test]
     fn closing_a_split_cannot_cancel_a_new_turn_or_a_reconnected_guest() {
-        let client = || Client::new("http://127.0.0.1:3000", None).unwrap();
-        let guest = client();
+        let owner = || {
+            Stop::capture(
+            desktop_core::Client::new("http://127.0.0.1:3000", None).unwrap(),
+            serde_json::from_value(json!({"id":"s","projectId":"p","title":"Chat","harnessId":"h","serverId":"linux","createdAt":"start","sidebarState":"inProgress"})).unwrap()
+        ).unwrap()
+        };
+        let guest = owner();
         let pane: Pane = serde_json::from_value(json!({
             "id":"tab","workspaceId":"w","title":"Chat","providerId":"codevisor","paneType":"chat",
             "revision":1,"createdAt":"","resourceKind":"session","resourceId":"s","resourceServerId":"linux"
         })).unwrap();
         let mut target = CloseTarget {
             pane,
-            stop: Some(guest.connection_id()),
+            stop: Some(guest.clone()),
         };
         assert!(target.matches(Some(&guest.clone())));
-        assert!(!target.matches(Some(&client())));
+        assert!(!target.matches(Some(&owner())));
         assert!(!target.matches(None));
         target.stop = None;
         assert!(!target.matches(Some(&guest)));

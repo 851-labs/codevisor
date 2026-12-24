@@ -210,6 +210,7 @@ impl Outbox {
                 .collect();
         }
         for chip in &files {
+            Chip::resume_staged(chip, &self.api.client, cx);
             Self::observe_upload(chip, cx);
         }
         self.entries.push(prompt, files);

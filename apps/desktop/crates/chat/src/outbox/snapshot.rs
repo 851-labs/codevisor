@@ -2,8 +2,8 @@ use super::{Deliveries, Outbox};
 use crate::{
     ChatPane,
     action::{Delivery, Prompt},
-    attachments::Chip,
-    session::{Attachment, Runner},
+    attachments::{Chip, FileStore, Upload},
+    session::Runner,
     upload::MAX_FILES,
 };
 use gpui::{App, AppContext, Context, Entity};
@@ -31,13 +31,8 @@ struct SavedPrompt {
     text: String,
     delivery: Delivery,
     uploads: Vec<Upload>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum Upload {
-    Completed(Attachment),
-    Interrupted(String),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan: Option<crate::action::PlanFollowUp>,
 }
 
 struct Restored {
@@ -62,6 +57,12 @@ impl OutboxSnapshot {
         self.messages.is_empty()
     }
 
+    pub fn staged_files(&self) -> impl Iterator<Item = &crate::staging::StagedFile> {
+        self.messages
+            .iter()
+            .flat_map(|entry| entry.uploads.iter().filter_map(Upload::staged))
+    }
+
     fn belongs_to(&self, machine: &str, session: &str) -> bool {
         self.machine == machine && self.session == session
     }
@@ -80,11 +81,17 @@ impl ChatPane {
         }
         super::retire_replaced(machine, &self.api, cx);
         self.outbox.update(cx, |outbox, cx| {
-            outbox.bind(machine, saved, Box::new(save), |chip| {
-                let file = cx.new(|_| chip);
-                Outbox::observe_upload(&file, cx);
-                file
-            });
+            outbox.bind(
+                machine,
+                saved,
+                self.file_store.as_ref(),
+                Box::new(save),
+                |chip| {
+                    let file = cx.new(|_| chip);
+                    Outbox::observe_upload(&file, cx);
+                    file
+                },
+            );
             outbox.drain(cx);
         });
         self.confirm_bot_messages(cx);
@@ -97,6 +104,7 @@ impl Outbox {
         &mut self,
         machine: &str,
         saved: Option<OutboxSnapshot>,
+        store: Option<&FileStore>,
         save: Box<dyn Fn(&OutboxSnapshot)>,
         mut make_file: impl FnMut(Chip) -> Entity<Chip>,
     ) {
@@ -122,7 +130,7 @@ impl Outbox {
                 ..Default::default()
             });
         for message in &snapshot.messages {
-            if let Some(restored) = message.restore(self.api.client.is_runner()) {
+            if let Some(restored) = message.restore(self.api.client.is_runner(), store) {
                 let files = restored.files.into_iter().map(&mut make_file).collect();
                 self.entries
                     .insert(restored.prompt, files, Some(restored.reason));
@@ -198,15 +206,6 @@ impl Persistence {
     }
 }
 
-impl Upload {
-    fn capture(chip: &Chip) -> Self {
-        match chip.attachment() {
-            Some(file) => Upload::Completed(file.clone()),
-            None => Upload::Interrupted(chip.display_name().into()),
-        }
-    }
-}
-
 impl SavedPrompt {
     fn capture(prompt: &Prompt, files: impl Iterator<Item = Upload>) -> Self {
         let mut uploads = files.collect::<Vec<_>>();
@@ -218,17 +217,20 @@ impl SavedPrompt {
             client_action_id: prompt.client_action_id,
             text: prompt.text.clone(),
             delivery: prompt.delivery,
+            plan: prompt.plan.clone(),
             uploads,
         }
     }
 
-    fn restore(&self, runner: bool) -> Option<Restored> {
+    fn restore(&self, runner: bool, store: Option<&FileStore>) -> Option<Restored> {
         let valid_id = if runner {
             Runner::valid_message_id(&self.message_id)
         } else {
             !self.message_id.trim().is_empty()
         };
         if !valid_id
+            || (self.plan.is_some()
+                && (runner || !self.uploads.is_empty() || self.delivery.is_bot()))
             || self.client_action_id.is_nil()
             || self.uploads.len() > MAX_FILES
             || (self.text.trim().is_empty() && self.uploads.is_empty())
@@ -240,16 +242,17 @@ impl SavedPrompt {
             client_action_id: self.client_action_id,
             text: self.text.clone(),
             delivery: self.delivery,
+            plan: self.plan.clone(),
             attachments: Vec::new(),
         };
-        let mut missing = Vec::new();
+        let mut pending = false;
         for upload in &self.uploads {
             match upload {
                 Upload::Completed(file) => prompt.attachments.push(file.clone()),
-                Upload::Interrupted(name) => missing.push(name.as_str()),
+                Upload::Staged { .. } | Upload::Interrupted(_) => pending = true,
             }
         }
-        if missing.is_empty() {
+        if !pending {
             return Some(Restored {
                 prompt,
                 files: Vec::new(),
@@ -259,10 +262,7 @@ impl SavedPrompt {
         let files = self
             .uploads
             .iter()
-            .map(|upload| match upload {
-                Upload::Completed(file) => Chip::uploaded(file.clone()),
-                Upload::Interrupted(name) => Chip::interrupted(name.clone()),
-            })
+            .map(|upload| upload.restore(store, true))
             .collect::<Vec<_>>();
         if self.delivery.is_bot() {
             prompt.attachments = files
@@ -271,10 +271,19 @@ impl SavedPrompt {
                 .map(|(index, file)| file.pending_attachment(&self.message_id, index))
                 .collect();
         }
-        let reason = format!(
-            "Upload interrupted. Choose {} again to retry.",
-            missing.join(", ")
-        );
+        let missing: Vec<_> = files
+            .iter()
+            .filter(|f| f.needs_file())
+            .map(Chip::display_name)
+            .collect();
+        let reason = if missing.is_empty() {
+            "Upload interrupted. Retry to finish uploading the saved files.".into()
+        } else {
+            format!(
+                "Upload interrupted. Choose {} again to retry.",
+                missing.join(", ")
+            )
+        };
         Some(Restored {
             prompt,
             files,

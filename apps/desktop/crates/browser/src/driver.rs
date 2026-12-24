@@ -129,6 +129,14 @@ impl BrowserPane {
                 }
             }
             Event::Failed(reason) => {
+                #[cfg(target_os = "macos")]
+                if self
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.view.page_is_focused(window))
+                {
+                    window.focus(&self.focus, cx);
+                }
                 let renew = matches!(
                     reason,
                     Failure::Terminated | Failure::Unauthorized | Failure::Http(407)

@@ -81,6 +81,7 @@ pub(crate) struct Connection {
 
 pub struct Desk {
     owner: crate::profile::sidebar::Owner,
+    installation: String,
     #[cfg(feature = "voice")]
     calls: Entity<desktop_voice::VoiceCallCenter>,
     features: Entity<desktop_settings::FeatureFlags>,
@@ -110,6 +111,7 @@ pub struct Desk {
     live_titles: HashMap<String, String>,
     overlay: Option<Overlay>,
     closed: Vec<workspace::ClosedPane>,
+    checking_close: bool,
     pub(crate) history: history::WindowHistory,
     offline: Option<String>,
     notice: Option<String>,
@@ -196,6 +198,11 @@ impl Desk {
         let dir = &profile.read(cx).dir;
         let directory = profile.read(cx).directory.clone();
         let installation = owner.installation_key();
+        let scope = client.machine_scope(&machine);
+        let current = profile.read(cx);
+        current
+            .drafts
+            .adopt_chats(&owner, scope.as_deref(), &current.preferences);
         let files = desktop_inspector::InspectorProfile::for_owner(
             dir,
             &installation,
@@ -265,6 +272,7 @@ impl Desk {
             launches: pending::Launches::restore(&owner, &profile.read(cx).drafts),
             home: Self::launcher(client.clone(), &owner, &profile, &state, None, window, cx),
             owner,
+            installation,
             replica: preferences::Replica::start(&client, &state, &profile, cx),
             client,
             profile,
@@ -286,6 +294,7 @@ impl Desk {
             live_titles: HashMap::new(),
             overlay: None,
             closed: Vec::new(),
+            checking_close: false,
             history: history::WindowHistory::default(),
             offline: None,
             notice: None,
@@ -618,7 +627,19 @@ impl Desk {
                         .as_ref()
                         .is_none_or(|id| *id == self.machine.id)
                 });
-                return launcher.update(cx, |view, cx| view.reconcile_pane(local, cx));
+                let started =
+                    local.is_some_and(|pane| chats::started(&self.nav, &self.machine.id, pane));
+                return launcher.update(cx, |view, cx| {
+                    if !view.reconcile_pane(local, cx) {
+                        return false;
+                    }
+                    if let Some(pane) = local
+                        && let Some(session) = pane.session_id().and_then(|id| self.nav.session(id))
+                    {
+                        view.check_prepared(pane, session, window, cx);
+                    }
+                    !started || view.retain_on_start(cx)
+                });
             }
             let connection = match content {
                 Content::Chat(_, chat) => Some(chat.read(cx).connection_id()),
