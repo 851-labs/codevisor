@@ -147,4 +147,4 @@ pub(super) async fn rename(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

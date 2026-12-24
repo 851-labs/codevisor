@@ -300,7 +300,7 @@ impl Shell {
             }
             Err(error) => {
                 if is_identity_mismatch(&error) {
-                    self.reject_relay_identity(&opening.device, connection, cx);
+                    self.retire_relay(&opening.device, connection, cx);
                 }
                 error.to_string()
             }

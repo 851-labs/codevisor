@@ -137,15 +137,11 @@ mod tests {
                     .iter()
                     .any(|binding| binding.action().partial_eq(&action))
             };
+            let bots = if mac { "cmd-alt-left" } else { "ctrl-alt-left" };
+            assert!(bound(false, bots, Bots));
+            assert!(!bound(true, bots, Bots));
             for (apple, other, action) in [
                 ("cmd-shift-a", "ctrl-shift-a", Archive),
-                ("cmd-alt-left", "ctrl-alt-left", Bots),
-            ] {
-                let key = if mac { apple } else { other };
-                assert!(bound(false, key, action));
-                assert!(!bound(true, key, action));
-            }
-            for (apple, other, action) in [
                 ("cmd-n", "ctrl-n", NewChat),
                 ("cmd-t", "ctrl-t", NewTab),
                 ("cmd-g", "ctrl-g", FindNext),

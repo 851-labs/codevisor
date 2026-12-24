@@ -1,4 +1,5 @@
 mod preparation;
+mod runner;
 use super::remember::Persistence;
 use super::*;
 
@@ -109,7 +110,7 @@ impl Shell {
                         if let Some((opening, connection)) = relay
                             && desktop_core::sync::is_identity_mismatch(&e)
                         {
-                            this.reject_relay_identity(&opening.device, connection, cx);
+                            this.retire_relay(&opening.device, connection, cx);
                         }
                         this.connection_failed(format!("{e:#}"), window, cx);
                     }
@@ -144,7 +145,7 @@ impl Shell {
                         .eq_ignore_ascii_case(&machine.id)
             });
             if owned && conflict {
-                self.reject_relay_identity(&request.device, client.connection_id(), cx);
+                self.retire_relay(&request.device, client.connection_id(), cx);
             }
             if !owned || conflict {
                 let message = "This machine’s identity changed. Refresh Machines to verify it.";
@@ -188,7 +189,7 @@ impl Shell {
                 crate::profile::sidebar::Owner::for_connection(&machine, &client, route.clone());
             match self.machines.arrival(&owner, !background) {
                 machines::Arrival::Reject => {
-                    self.reject_relay_identity(&request.device, client.connection_id(), cx);
+                    self.retire_relay(&request.device, client.connection_id(), cx);
                     let message =
                         "The server identity changed. Reconnect explicitly to verify this machine.";
                     if let machines::OpenTarget::Draft(source) = request.target {
@@ -268,6 +269,10 @@ impl Shell {
         cx.subscribe_in(&desk, w, Self::chat_notification).detach();
         cx.subscribe_in(&desk, w, Self::harness_notice).detach();
         cx.subscribe_in(&desk, w, |this, desk, event: &DeskEvent, w, cx| {
+            if let DeskEvent::RunnerArchived(owner) = event {
+                this.runner_archived(*owner, w, cx);
+                return;
+            }
             if matches!(event, DeskEvent::IdentityMismatch) {
                 this.identity_mismatch(desk, w, cx);
                 return;
@@ -325,7 +330,9 @@ impl Shell {
                         this.connect_bot_guest(device, sandbox, *refresh, cx);
                     }
                 }
-                DeskEvent::IdentityMismatch | DeskEvent::SandboxProfilesChanged => return,
+                DeskEvent::IdentityMismatch
+                | DeskEvent::SandboxProfilesChanged
+                | DeskEvent::RunnerArchived(_) => return,
                 DeskEvent::Reconnected | DeskEvent::SetupChanged => this.setup_changed(w, cx),
                 DeskEvent::Account => this.show_account(w, cx),
                 DeskEvent::FeaturesChanged => this.sync_agent_access(cx),
@@ -440,7 +447,7 @@ impl Shell {
         let title = server.title.clone();
         if let Some(device) = server.device.clone() {
             let connection = desk.read(cx).connected_client().connection_id();
-            self.reject_relay_identity(&device, connection, cx);
+            self.retire_relay(&device, connection, cx);
         }
         if let Some(origin) = origin {
             self.profile.update(cx, |profile, _| {

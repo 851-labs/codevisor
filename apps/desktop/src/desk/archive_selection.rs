@@ -28,7 +28,7 @@ impl Desk {
         ArchiveSelection::capture(self.workspace(), || self.active_workspace_sections(cx))
     }
 
-    pub(super) fn will_archive(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn did_archive(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match self.archive_selection(cx).requested(id) {
             SelectionChange::Keep => {}
             SelectionChange::Replace(Some((None, next))) => self.pick_workspace(&next, window, cx),

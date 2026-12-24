@@ -176,6 +176,7 @@ impl Menu {
         };
         let archived = ws.is_archived;
         let runner = desk.client.is_runner();
+        let runner_project = runner && desk.runner_project().is_some();
         if !archived {
             menu = menu
                 .item(
@@ -247,29 +248,24 @@ impl Menu {
             }
         }
         if runner {
-            return menu;
+            if archived || !runner_project {
+                return menu;
+            }
+        } else {
+            menu = menu.item(self.rename_item(row));
         }
         let archive = if archived {
-            self.row_item("Restore", row, Action::ChangeArchive)
+            self.row_item("Restore", row, Action::Restore)
         } else {
             let target = row.clone();
             self.item("Archive…", move |desk, w, cx| {
                 if target.owner(desk, cx).is_none() {
                     return;
                 }
-                let row = target.clone();
-                desk.confirm_archive(
-                    target.at.connection,
-                    &target.at.workspace,
-                    w,
-                    cx,
-                    move |desk, _, w, cx| row.perform(Action::ChangeArchive, desk, w, cx),
-                );
+                desk.archive_workspace_on(target.at.connection, &target.at.workspace, w, cx);
             })
         };
-        menu.item(self.rename_item(row))
-            .separator()
-            .item(archive.icon(IconName::Archive))
+        menu.separator().item(archive.icon(IconName::Archive))
     }
 
     pub fn section(&self, id: Uuid, mut menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {

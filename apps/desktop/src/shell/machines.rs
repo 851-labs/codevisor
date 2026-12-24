@@ -118,7 +118,7 @@ impl Routes {
 }
 
 impl Shell {
-    pub(super) fn reject_relay_identity(
+    pub(super) fn retire_relay(
         &mut self,
         device: &str,
         connection: desktop_core::ConnectionId,
