@@ -48,7 +48,7 @@ fn prompt_keys_are_separate_from_scrollback_bounds_and_tui_arrow_keys() {
     ] {
         let key = Keystroke::parse(name).unwrap();
         assert!(
-            matches!(shortcut(&key, mac, false), Some(Command::Local(Local::Prompt(p))) if p == prompt),
+            matches!(shortcut(&key, mac, false), Some(Command::Local(Local::Prompt(p,1))) if p == prompt),
             "{name}"
         );
     }

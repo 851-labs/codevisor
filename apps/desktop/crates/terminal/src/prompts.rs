@@ -124,17 +124,18 @@ impl Prompts {
         self.origin + term.history_size() - term.grid().display_offset()
     }
 
-    pub fn jump<T: EventListener>(&self, term: &mut Term<T>, direction: Prompt) {
+    pub fn jump<T: EventListener>(&self, term: &mut Term<T>, direction: Prompt, count: u8) {
         if term.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
         let top = self.display_origin(term);
         let row = match direction {
-            Prompt::Previous => self.rows.range(..top).next_back(),
+            Prompt::Previous => self.rows.range(..top).rev().take(count.into()).last(),
             Prompt::Next => self
                 .rows
                 .range((Bound::Excluded(top), Bound::Unbounded))
-                .next(),
+                .take(count.into())
+                .last(),
         };
         if let Some(&row) = row {
             let delta = (top as i64 - row as i64) as i32;
@@ -299,7 +300,7 @@ mod tests {
     };
 
     fn jump(screen: &mut Screen, prompt: Prompt) -> char {
-        screen.local(Local::Prompt(prompt));
+        screen.local(Local::Prompt(prompt, 1));
         screen.snapshot().cells[0].c
     }
 
