@@ -90,6 +90,10 @@ impl Validated {
 }
 
 impl AccountPane {
+    pub fn restoring_session(&self) -> bool {
+        self.restore.pending()
+    }
+
     pub fn restore_token(&mut self, token: String, cx: &mut Context<Self>) -> bool {
         let (Ok(origin), Ok(token)) = (&self.origin, Token::new(token)) else {
             return false;

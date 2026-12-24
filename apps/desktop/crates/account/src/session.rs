@@ -1,6 +1,7 @@
 mod login;
 
 use super::*;
+use aws_lc_rs::digest;
 use realtime::Update;
 use roster::{Change, Roster};
 use std::time::Duration;
@@ -52,6 +53,17 @@ impl Snapshot {
 }
 
 impl AccountPane {
+    pub fn selection_scope(&self) -> Option<String> {
+        let session = self.session.as_ref()?;
+        Some(session.selection_scope(self.origin.as_ref().ok()?))
+    }
+
+    pub fn destination_pending(&self, device: &str) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.destination_pending(device))
+    }
+
     fn hub(
         cloud: Cloud,
         token: Token,
@@ -178,6 +190,31 @@ impl AccountPane {
 }
 
 impl Session {
+    fn selection_scope(&self, origin: &Origin) -> String {
+        let mut hash = digest::Context::new(&digest::SHA256);
+        hash.update(b"codevisor-desktop-selection-v1\0");
+        hash.update(origin.as_str().as_bytes());
+        hash.update(b"\0");
+        hash.update(self.user.id.as_bytes());
+        hex::encode(hash.finish().as_ref())
+    }
+
+    #[cfg(not(feature = "relay"))]
+    fn destination_pending(&self, _: &str) -> bool {
+        false
+    }
+
+    #[cfg(feature = "relay")]
+    fn destination_pending(&self, device: &str) -> bool {
+        if device.trim().is_empty() || self.protected_local_id() == Some(device) {
+            return false;
+        }
+        if self.roster_retry.is_some() {
+            return self.waiting_for_roster() || self.refresh.is_some();
+        }
+        self.remotes.destination_pending(&self.roster, device)
+    }
+
     pub(super) fn sign_out(self) -> impl Iterator<Item = AccountEvent> {
         #[cfg(feature = "relay")]
         let closed = {

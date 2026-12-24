@@ -37,6 +37,44 @@ fn session(user: &str) -> Session {
 }
 
 #[test]
+fn selection_scope_follows_the_canonical_cloud_and_account_across_logins() {
+    let origin = Origin::parse("https://Cloud.example:443/").unwrap();
+    let scope = session("account-42").selection_scope(&origin);
+    assert_eq!(
+        scope,
+        "d9e5c7d1aa72f495db9d3d13ee64087f0ae8a185f0335a64594dc9d3d84c78b4"
+    );
+
+    let mut returning = session("account-42");
+    returning.token = Token::new("replacement".into()).unwrap();
+    returning.user.email = Some("changed@example.com".into());
+    let canonical = Origin::parse("https://cloud.example").unwrap();
+    assert_eq!(returning.selection_scope(&canonical), scope);
+    assert_ne!(session("account-43").selection_scope(&origin), scope);
+    let other = Origin::parse("https://cloud.example:8443").unwrap();
+    assert_ne!(returning.selection_scope(&other), scope);
+}
+
+#[test]
+fn destination_waits_only_for_active_initial_discovery_with_relay_support() {
+    let mut active = session("user");
+    active.local_machine = Some(local::LocalMachine { id: "local".into() });
+    active.refresh_error = Some(Problem::Network);
+    assert!(!active.destination_pending("peer"));
+
+    let timer = roster_timer(&mut active, Duration::from_secs(1));
+    assert_eq!(active.destination_pending("peer"), cfg!(feature = "relay"));
+    assert!(!active.destination_pending("local"));
+    assert!(!active.destination_pending(" "));
+
+    assert!(active.take_roster_timer(&timer));
+    active.refresh = Some(Task::ready(()));
+    assert_eq!(active.destination_pending("peer"), cfg!(feature = "relay"));
+    active.refreshed(Err(Problem::Http(403)));
+    assert!(!active.destination_pending("peer"));
+}
+
+#[test]
 fn reconnect_restarts_interrupted_roster_verification_even_with_an_identical_welcome() {
     let mut session = session("user");
     let owner = session.token.clone();
@@ -94,10 +132,14 @@ fn a_restored_login_retries_its_initial_roster_until_the_first_success() {
     ));
     assert!(active.roster.get("verified").is_some());
     assert!(active.refresh_error.is_none());
+    assert!(!active.destination_pending("pending"));
     assert!(matches!(
         active.apply(&owner, SessionUpdate::Refresh(Err(Problem::Network))),
         Effect::None
     ));
+    active.refresh = Some(Task::ready(()));
+    assert!(!active.destination_pending("pending"));
+    assert!(!active.destination_pending("verified"));
 }
 
 #[test]

@@ -6,6 +6,7 @@ pub(crate) use directory::{Directory, ResetTarget};
 pub(crate) mod launch;
 mod reset;
 mod restoration;
+pub(crate) mod sidebar;
 mod storage;
 use crate::{drafts::Drafts, layout::Layout};
 use anyhow::{Context, Result};
@@ -25,6 +26,8 @@ pub(crate) use storage::Receipts;
 #[serde(default)]
 pub struct Preferences {
     pub settings: desktop_settings::SettingsPreferences,
+    #[serde(deserialize_with = "sidebar::preference")]
+    pub(crate) sidebar: sidebar::Selections,
     pub welcomed: bool,
     pub voice_panel: Option<[f32; 2]>,
     pub direct_paths: bool,

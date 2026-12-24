@@ -6,6 +6,7 @@ mod onboarding;
 mod readiness;
 mod remember;
 mod reset;
+mod selection;
 mod settings;
 mod shutdown;
 pub(crate) mod tray;

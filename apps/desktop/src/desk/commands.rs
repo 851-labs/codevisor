@@ -192,13 +192,14 @@ impl Desk {
         match command {
             NewProject => self.new_project(window, cx),
             NewChat => {
-                if self.bots.is_some() {
-                    self.switch_mode(false, window, cx);
-                }
+                self.configure_mode(false, window, cx);
                 self.navigate(None, window, cx);
             }
             NewBot => {
-                self.switch_mode(true, window, cx);
+                if self.bots.is_none() || self.restoring_selection() {
+                    self.configure_mode(true, window, cx);
+                    self.navigate(None, window, cx);
+                }
                 if let Some(bots) = &self.bots {
                     bots.sidebar
                         .update(cx, |sidebar, cx| sidebar.new_bot(window, cx));

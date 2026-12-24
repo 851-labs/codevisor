@@ -170,6 +170,27 @@ impl Shell {
             }
             return;
         }
+        use crate::profile::sidebar::Route;
+        let route = if let Some(request) = &opening {
+            let Some(account) = self
+                .account
+                .as_ref()
+                .and_then(|view| view.read(cx).selection_scope())
+            else {
+                return;
+            };
+            Route::Relay {
+                account,
+                device: request.device.clone(),
+            }
+        } else if !client.is_remote()
+            && std::env::var("CODEVISOR_DESKTOP_DEVELOPMENT_ORIGIN").as_deref()
+                == Ok(client.base_url())
+        {
+            Route::Development
+        } else {
+            Route::Direct(client.base_url().to_owned())
+        };
         let background = opening
             .as_ref()
             .is_some_and(|opening| !matches!(opening.target, machines::OpenTarget::Show(_)));
@@ -180,6 +201,10 @@ impl Shell {
         }
         if !client.is_relayed() {
             self.profile.update(cx, |profile, _| {
+                if route == Route::Development {
+                    crate::profile::sidebar::Owner::new(&machine, route.clone())
+                        .adopt_legacy(&mut profile.preferences);
+                }
                 profile.preferences.last_server = Some(client.base_url().to_owned());
                 profile.save();
             });
@@ -204,8 +229,11 @@ impl Shell {
         }
         let desk = cx.new(|cx| {
             Desk::new(
-                client,
-                machine,
+                crate::desk::Connection {
+                    client,
+                    machine,
+                    route,
+                },
                 self.profile.clone(),
                 self.notifications.clone(),
                 #[cfg(feature = "voice")]
@@ -218,6 +246,12 @@ impl Shell {
             view.history = self.history.clone();
             view.set_cloud(self.cloud.as_ref(), cx);
         });
+        cx.observe_in(&desk, w, |this, desk, w, cx| {
+            if this.current.is_some_and(|i| this.desks[i].desk == desk) {
+                this.restore_selection(w, cx);
+            }
+        })
+        .detach();
         cx.subscribe_in(&desk, w, |this, desk, event: &DeskEvent, w, cx| {
             if matches!(event, DeskEvent::IdentityMismatch) {
                 this.identity_mismatch(desk, w, cx);
@@ -287,6 +321,13 @@ impl Shell {
         if background && !reselect {
             cx.notify();
             return;
+        }
+        if opening.is_none() {
+            self.desks
+                .last()
+                .unwrap()
+                .desk
+                .update(cx, |desk, cx| desk.begin_selection(w, cx));
         }
         self.select(Some(self.desks.len() - 1), w, cx);
         if let Some(machines::OpenTarget::Show(destination)) = opening.map(|o| o.target) {

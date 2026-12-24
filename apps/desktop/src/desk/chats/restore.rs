@@ -29,6 +29,7 @@ impl Endpoint {
 
 impl Desk {
     pub fn pick_session(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_selection();
         self.pending_session = None;
         self.pending = None;
         if self

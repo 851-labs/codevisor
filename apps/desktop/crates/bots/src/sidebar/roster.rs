@@ -21,6 +21,7 @@ pub(super) struct Display {
     pub selected: Option<String>,
     pub home: String,
     pub preferences: Preferences,
+    pub window_selection: bool,
     navigated: bool,
 }
 
@@ -208,7 +209,17 @@ impl Display {
         }
     }
 
+    pub fn reset_home(&mut self, home: &str) {
+        *self = Self {
+            window_selection: self.window_selection,
+            ..Self::new(home)
+        };
+    }
+
     pub fn begin_mode(&mut self) {
+        if self.window_selection {
+            return;
+        }
         self.selected = None;
         self.navigated = false;
     }
@@ -229,26 +240,22 @@ impl Display {
 
     pub fn restore(&mut self, preferences: Preferences, roster: &Roster) -> Option<String> {
         self.preferences = preferences;
-        if self.navigated {
+        if self.window_selection || self.navigated {
             return None;
         }
-        let remembered = self
-            .preferences
-            .last_bot_id
-            .as_deref()
-            .and_then(|id| {
-                if id.contains('|') {
-                    roster.by_id(id)
-                } else {
-                    roster.by_id(&qualified(&self.home, id))
-                }
-            })
-            .filter(|c| !c.bot.is_archived);
-        let bot = remembered
-            .map(|conversation| &conversation.bot)
-            .or_else(|| roster.active().next())?;
+        let bot = self.saved_bot(roster).or_else(|| roster.active().next())?;
         self.selected = Some(bot.session_key());
         self.selected.clone()
+    }
+
+    pub fn saved_bot<'a>(&self, roster: &'a Roster) -> Option<&'a Bot> {
+        let id = self.preferences.last_bot_id.as_deref()?;
+        let conversation = if id.contains('|') {
+            roster.by_id(id)
+        } else {
+            roster.by_id(&qualified(&self.home, id))
+        }?;
+        (!conversation.bot.is_archived).then_some(&conversation.bot)
     }
 
     pub fn prune(&mut self, sections: &Sections) -> bool {
@@ -259,6 +266,9 @@ impl Display {
     }
 
     pub fn remember(&mut self, roster: &Roster) -> bool {
+        if self.window_selection {
+            return false;
+        }
         let Some(bot) = self
             .selected
             .as_deref()
@@ -277,6 +287,10 @@ impl Display {
         }
         prefs.last_bot_id = Some(key);
         true
+    }
+
+    pub fn should_replace(&self, bot: &Bot) -> bool {
+        bot.is_archived && self.selected(bot)
     }
 
     pub fn selected(&self, bot: &Bot) -> bool {

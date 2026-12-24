@@ -20,7 +20,6 @@ use gpui::{Context, Entity, Window, prelude::*};
 pub(super) struct Bots {
     pub home: Entity<BotsHome>,
     pub sidebar: Entity<BotSidebar>,
-    previous: Option<Destination>,
 }
 
 impl Desk {
@@ -39,6 +38,7 @@ impl Desk {
         let sidebar =
             cx.new(|cx| BotSidebar::new_with_profile(client.clone(), &dir, &machine.id, w, cx));
         sidebar.update(cx, |sidebar, cx| {
+            sidebar.use_window_selection(cx);
             sidebar.set_routes(vec![(machine.clone(), client.clone())], cx)
         });
         cx.subscribe_in(&sidebar, w, |this, _, event, w, cx| {
@@ -47,6 +47,9 @@ impl Desk {
         .detach();
         cx.observe(&sidebar, |this, _, cx| {
             this.sync_bot_outboxes(cx);
+            if this.bots.is_some() && this.workspace().is_some() {
+                this.remember_selection(cx);
+            }
             cx.notify();
         })
         .detach();
@@ -146,19 +149,6 @@ impl Desk {
         true
     }
 
-    pub(super) fn switch_mode(&mut self, bots: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.bots.is_some() == bots {
-            return;
-        }
-        let previous = self
-            .bots
-            .as_ref()
-            .and_then(|b| b.previous.clone())
-            .filter(|d| self.nav.pane(&d.pane).is_some());
-        self.configure_mode(bots, w, cx);
-        self.navigate(previous, w, cx);
-    }
-
     pub(super) fn sync_bot_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(workspace) = self.workspace()
             && let Some(project) = self.nav.project(&workspace.project_id)
@@ -176,20 +166,15 @@ impl Desk {
         if self.bots.is_some() == bots {
             return;
         }
-        self.state.sidebar = true;
+        if !bots {
+            self.bot_sidebar.update(cx, |view, cx| {
+                view.set_selected_on(&self.machine.id, None, cx)
+            });
+        }
         self.bots = bots.then(|| {
             let sidebar = self.bot_sidebar.clone();
             let home = cx.new(|cx| BotsHome::from_sidebar(sidebar.clone(), cx));
-            Bots {
-                home,
-                sidebar,
-                previous: self.destination().filter(|d| {
-                    self.nav
-                        .workspace(&d.workspace)
-                        .and_then(|ws| self.nav.project(&ws.project_id))
-                        .is_some_and(|project| !project.is_bot)
-                }),
-            }
+            Bots { home, sidebar }
         });
     }
 

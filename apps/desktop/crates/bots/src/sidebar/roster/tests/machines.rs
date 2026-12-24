@@ -101,6 +101,95 @@ fn profile_selection_restores_the_peer_or_the_legacy_home_without_matching_anoth
 }
 
 #[test]
+fn window_selection_loads_disclosures_without_opening_a_saved_or_default_bot() {
+    let roster = combined();
+    let mut display = Display::new("local");
+    display.window_selection = true;
+    let section = Uuid::from_u128(17);
+    for (saved, expected) in [
+        ("remote|A", Some("remote|sa")),
+        ("B", Some("local|sb")),
+        ("remote|d", None),
+        ("e", None),
+        ("gone|a", None),
+        ("REMOTE|a", None),
+        ("remote|local|a", None),
+    ] {
+        let prefs = Preferences {
+            last_bot_id: Some(saved.into()),
+            collapsed: [section].into(),
+            archived_expanded: true,
+        };
+        assert!(display.restore(prefs, &roster).is_none());
+        assert!(display.selected.is_none());
+        assert_eq!(
+            display.saved_bot(&roster).map(Bot::session_key).as_deref(),
+            expected
+        );
+        assert!(display.preferences.collapsed.contains(&section));
+        assert!(display.preferences.archived_expanded);
+    }
+}
+
+#[test]
+fn window_navigation_survives_late_preferences_and_remounts_without_reviving_retired_bots() {
+    let mut display = Display::new("local");
+    display.window_selection = true;
+    let mut roster = Roster::default();
+    assert!(display.saved_bot(&roster).is_none());
+    display.select(Some("local|sc".into()));
+    let prefs = Preferences {
+        last_bot_id: Some("remote|a".into()),
+        ..Preferences::default()
+    };
+    assert!(display.restore(prefs, &roster).is_none());
+    assert!(display.saved_bot(&roster).is_none());
+    roster = combined();
+    display.begin_mode();
+    assert!(display.selected(roster.by_session("local|sc").unwrap()));
+    assert_eq!(display.saved_bot(&roster).unwrap().key(), "remote|a");
+    roster.remove("remote");
+    assert!(display.saved_bot(&roster).is_none());
+    display.reset_home("next");
+    assert!(display.restore(Preferences::default(), &roster).is_none());
+    assert!(display.selected.is_none());
+}
+
+#[test]
+fn explicit_archival_replaces_only_the_still_selected_bot_in_both_modes() {
+    let roster = combined();
+    let mut display = Display::new("local");
+    let archived = roster.by_session("remote|sd").unwrap();
+    display.select(Some("local|sd".into()));
+    assert!(!display.should_replace(archived));
+    display.select(Some("remote|sd".into()));
+    assert!(display.should_replace(archived));
+    display.window_selection = true;
+    assert!(display.should_replace(archived));
+    display.select(Some("local|sc".into()));
+    assert!(!display.should_replace(archived));
+    assert!(!display.remember(&roster));
+    assert!(display.preferences.last_bot_id.is_none());
+}
+
+#[test]
+fn active_destinations_break_position_ties_by_machine_then_bot_id() {
+    let mut roster = combined();
+    for conversation in &mut roster.conversations {
+        if conversation.bot.id == "a" {
+            conversation.position = "0000000000002".into();
+        }
+    }
+    roster.sort();
+    assert_eq!(
+        roster.active().map(Bot::key).collect::<Vec<_>>(),
+        [
+            "local|b", "remote|b", "local|a", "local|c", "remote|a", "remote|c"
+        ]
+    );
+}
+
+#[test]
 fn a_changed_bot_identity_or_unrelated_navigation_cannot_authorize_actions() {
     use crate::conversation::verify_bots;
     let bot = combined().by_id("remote|b").unwrap().bot.clone();
